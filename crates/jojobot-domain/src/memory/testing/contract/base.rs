@@ -12,7 +12,7 @@ use crate::memory::{
 /// The token is read out of the answer rather than made up beside it. A
 /// setup line that mints its own token proves nothing about the store it is
 /// setting up, and would pass on one that accepts any string.
-async fn add_over_the_screen<M: Memory>(store: &M, new: NewEntity) -> Entity {
+async fn add_over_the_screen(store: &LogMemory, new: NewEntity) -> Entity {
     let id = new.id.clone();
     let Guarded::Blocked {
         attempted,
@@ -42,7 +42,7 @@ async fn add_over_the_screen<M: Memory>(store: &M, new: NewEntity) -> Entity {
 }
 
 /// Fetch the fact the store returned from `capture`, read back by id.
-async fn read_back<M: Memory>(store: &M, subject: &EntityId, id: &FactId) -> Fact {
+async fn read_back(store: &LogMemory, subject: &EntityId, id: &FactId) -> Fact {
     store
         .recall(subject)
         .await
@@ -60,7 +60,7 @@ async fn read_back<M: Memory>(store: &M, subject: &EntityId, id: &FactId) -> Fac
 /// re-computes no part of the answer** — a case that worked out for itself
 /// where a claim ought to have ended up would stay green over a store that
 /// put it somewhere else.
-async fn claim_at<M: Memory>(store: &M, address: &FactAddress) -> Option<Fact> {
+async fn claim_at(store: &LogMemory, address: &FactAddress) -> Option<Fact> {
     store
         .recall(&address.home)
         .await
@@ -71,7 +71,7 @@ async fn claim_at<M: Memory>(store: &M, address: &FactAddress) -> Option<Fact> {
 /// **What the thing IS**, read the way the served answer reads it: one
 /// dense row, folded, off the store rather than off records the caller
 /// folded for itself.
-pub(super) async fn thing_fields<M: Memory>(
+pub(super) async fn thing_fields<M: Memory + ?Sized>(
     store: &M,
     id: &EntityId,
 ) -> std::collections::BTreeMap<String, String> {
@@ -105,7 +105,7 @@ pub(super) async fn thing_fields<M: Memory>(
 }
 
 /// One entity out of the store's own listing — the read path for entities.
-async fn read_entity<M: Memory>(store: &M, id: &EntityId) -> Entity {
+async fn read_entity(store: &LogMemory, id: &EntityId) -> Entity {
     store
         .list_entities(None)
         .await
@@ -118,7 +118,7 @@ async fn read_entity<M: Memory>(store: &M, id: &EntityId) -> Entity {
 // --- facts (slice 1, still binding) --------------------------------------
 
 /// The core invariant: a captured fact is returned by a later recall.
-pub async fn capture_reads_back<M: Memory>(store: &M) {
+pub async fn capture_reads_back(store: &LogMemory) {
     let subject = EntityId::person("person:contract-readback");
     let captured = capture(
         store,
@@ -141,7 +141,7 @@ pub async fn capture_reads_back<M: Memory>(store: &M) {
 /// Both halves, in one read. The refusal alone passes on a store whose
 /// capture is simply broken; the acceptance alone passes on the store that
 /// checked nothing.
-pub async fn derived_from_must_name_a_fact_that_exists<M: Memory>(store: &M) {
+pub async fn derived_from_must_name_a_fact_that_exists(store: &LogMemory) {
     let subject = EntityId::person("person:contract-derived");
     let source = capture(
         store,
@@ -223,7 +223,7 @@ pub async fn derived_from_must_name_a_fact_that_exists<M: Memory>(store: &M) {
 /// Both halves, in one read, exactly as the capture case above: the refusal
 /// alone passes on an edit path that is simply broken; the candidates alone
 /// pass on a store that refuses but reports nothing repairable.
-pub async fn derived_from_on_an_edit_must_name_a_fact_that_exists<M: Memory>(store: &M) {
+pub async fn derived_from_on_an_edit_must_name_a_fact_that_exists(store: &LogMemory) {
     let subject = EntityId::person("person:contract-citation-editpath");
     let source = capture(
         store,
@@ -319,7 +319,7 @@ pub async fn derived_from_on_an_edit_must_name_a_fact_that_exists<M: Memory>(sto
 /// dropped column:** a claim told an actual day still records it, and the
 /// claim's own date is untouched in both. **Without the second half this
 /// passes against a store that silently discards every event date.**
-pub async fn a_claim_can_say_nothing_about_when_the_thing_happened<M: Memory>(store: &M) {
+pub async fn a_claim_can_say_nothing_about_when_the_thing_happened(store: &LogMemory) {
     let subject = EntityId::person("person:contract-summertime");
     ensure(store, &subject).await;
 
@@ -368,7 +368,7 @@ pub async fn a_claim_can_say_nothing_about_when_the_thing_happened<M: Memory>(st
 /// Without the single-day half, a store that always answered `true` — or
 /// that dropped `happened_at` down to the day range 101 started reading —
 /// would still look correct here.
-pub async fn a_claims_span_covers_every_day_it_ran<M: Memory>(store: &M) {
+pub async fn a_claims_span_covers_every_day_it_ran(store: &LogMemory) {
     let subject = EntityId::person("person:contract-spanned");
     ensure(store, &subject).await;
 
@@ -442,7 +442,7 @@ pub async fn a_claims_span_covers_every_day_it_ran<M: Memory>(store: &M) {
 /// The same shape `ValueType::DateRange` was built to prevent for a
 /// caller-declared key — a range with no start half is refused there too.
 /// A NAMED field gets the same floor.
-pub async fn happened_through_with_no_start_is_refused<M: Memory>(store: &M) {
+pub async fn happened_through_with_no_start_is_refused(store: &LogMemory) {
     let subject = EntityId::person("person:contract-openended");
     ensure(store, &subject).await;
 
@@ -468,7 +468,7 @@ pub async fn happened_through_with_no_start_is_refused<M: Memory>(store: &M) {
 /// already on file — which this proves succeeds. The negative proves the
 /// other direction still catches what it must: clearing the start out from
 /// under a standing end.
-pub async fn a_patch_may_widen_a_standing_start_but_not_orphan_one<M: Memory>(store: &M) {
+pub async fn a_patch_may_widen_a_standing_start_but_not_orphan_one(store: &LogMemory) {
     let subject = EntityId::person("person:contract-openended");
     ensure(store, &subject).await;
 
@@ -530,9 +530,7 @@ pub async fn a_patch_may_widen_a_standing_start_but_not_orphan_one<M: Memory>(st
 /// **Three writes and three readings**: silent, then dated, then silent
 /// again. The middle one is what a chain of identical values could not
 /// produce.
-pub async fn the_day_a_thing_happened_is_versioned_like_the_rest_of_the_claim<M: Memory>(
-    store: &M,
-) {
+pub async fn the_day_a_thing_happened_is_versioned_like_the_rest_of_the_claim(store: &LogMemory) {
     let subject = EntityId::person("person:contract-pumpback");
     ensure(store, &subject).await;
 
@@ -590,7 +588,7 @@ pub async fn the_day_a_thing_happened_is_versioned_like_the_rest_of_the_claim<M:
     assert_eq!(now.happened_at, None);
 }
 
-pub async fn preserves_all_fields<M: Memory>(store: &M) {
+pub async fn preserves_all_fields(store: &LogMemory) {
     let subject = EntityId::person("person:contract-fields");
     // A claim that is really there: `derived_from` names one, and naming
     // one that does not exist is refused rather than stored.
@@ -659,7 +657,7 @@ pub async fn preserves_all_fields<M: Memory>(store: &M) {
 
 /// A raw pipe in content survives the round-trip (it must be escaped in the
 /// table, not split into extra cells) — byte-identical.
-pub async fn pipe_in_content_round_trips<M: Memory>(store: &M) {
+pub async fn pipe_in_content_round_trips(store: &LogMemory) {
     let subject = EntityId::person("person:contract-pipe");
     let captured = capture(
         store,
@@ -683,7 +681,7 @@ pub async fn pipe_in_content_round_trips<M: Memory>(store: &M) {
 /// A contract case rather than a codec unit test, because it is a claim
 /// about STORAGE: a fake keeping bytes verbatim answers yes whatever the
 /// codec does, and only the real store can say the escape holds.
-pub async fn a_backslash_in_content_round_trips<M: Memory>(store: &M) {
+pub async fn a_backslash_in_content_round_trips(store: &LogMemory) {
     let subject = EntityId::person("person:contract-backslash");
     let captured = capture(
         store,
@@ -717,7 +715,7 @@ pub async fn a_backslash_in_content_round_trips<M: Memory>(store: &M) {
 /// one indented line and a Windows break — the shapes a writer's prose
 /// carries — captured, read back, then corrected to a different set of
 /// paragraphs and read back again. The chain keeps what each write said.
-pub async fn details_hold_paragraph_breaks_and_round_trip<M: Memory>(store: &M) {
+pub async fn details_hold_paragraph_breaks_and_round_trip(store: &LogMemory) {
     let subject = EntityId::person("person:contract-paragraphs");
     let first =
         "Why the rule exists.\n\nWhat it forbids.\n    an indented line\n\nWhat to do instead.";
@@ -787,7 +785,7 @@ pub async fn details_hold_paragraph_breaks_and_round_trip<M: Memory>(store: &M) 
 /// Both provenance values survive independently — the regression guard for
 /// the collision that dropped/corrupted facts when provenance was folded
 /// into content. Testimony must come back testimony, inference inference.
-pub async fn both_provenances_survive<M: Memory>(store: &M) {
+pub async fn both_provenances_survive(store: &LogMemory) {
     let subject = EntityId::person("person:contract-provenance");
     let testi = capture(
         store,
@@ -822,7 +820,7 @@ pub async fn both_provenances_survive<M: Memory>(store: &M) {
 
 /// Edge whitespace is not significant: capture normalizes it, and the
 /// returned fact is byte-identical to what recall reads back.
-pub async fn edge_whitespace_is_normalized<M: Memory>(store: &M) {
+pub async fn edge_whitespace_is_normalized(store: &LogMemory) {
     let subject = EntityId::person("person:contract-whitespace");
     let captured = capture(
         store,
@@ -838,7 +836,7 @@ pub async fn edge_whitespace_is_normalized<M: Memory>(store: &M) {
 }
 
 /// Two distinct captures are both recallable, each under its own id.
-pub async fn multiple_facts_all_recallable<M: Memory>(store: &M) {
+pub async fn multiple_facts_all_recallable(store: &LogMemory) {
     let subject = EntityId::person("person:contract-multi");
     let a = capture(
         store,
@@ -874,8 +872,8 @@ pub async fn multiple_facts_all_recallable<M: Memory>(store: &M) {
 /// whose summary counts its write log pins zero where it is built. **Paired in
 /// the same case with a write**: no moment above is only worth something beside
 /// a count that moves.
-pub async fn the_write_summary_of_a_store_with_no_writes_answers_and_names_no_moment<M: Memory>(
-    store: &M,
+pub async fn the_write_summary_of_a_store_with_no_writes_answers_and_names_no_moment(
+    store: &LogMemory,
 ) {
     let Some(empty) = store
         .write_summary()
@@ -916,7 +914,7 @@ pub async fn the_write_summary_of_a_store_with_no_writes_answers_and_names_no_mo
 
 /// Facts about one entity never leak into another's recall — each subject's
 /// facts are isolated (a per-entity doc, in the real adapter).
-pub async fn subjects_are_isolated<M: Memory>(store: &M) {
+pub async fn subjects_are_isolated(store: &LogMemory) {
     let solo = EntityId::person("person:contract-solo");
     let duet = EntityId::person("person:contract-duet");
     capture(
@@ -946,7 +944,7 @@ pub async fn subjects_are_isolated<M: Memory>(store: &M) {
 /// header, or a fence — is rejected at capture, never written. This is the
 /// injection guard: a forged subject must not be able to fabricate a fact
 /// row, a table, or a header in someone's doc.
-pub async fn malicious_subjects_are_rejected<M: Memory>(store: &M) {
+pub async fn malicious_subjects_are_rejected(store: &LogMemory) {
     for bad in [
         "person:contract-a|b",
         "person:contract-a\nb",
@@ -977,7 +975,7 @@ pub async fn malicious_subjects_are_rejected<M: Memory>(store: &M) {
 /// caller told a bad handle "reads fine, no facts" can never repair it.
 /// An entity that EXISTS with no facts still recalls empty, and nothing is
 /// created either way.
-pub async fn recall_unknown_is_a_miss_not_an_empty_page<M: Memory>(store: &M) {
+pub async fn recall_unknown_is_a_miss_not_an_empty_page(store: &LogMemory) {
     let never = EntityId::person("person:contract-never-captured");
     let err = store
         .recall(&never)
@@ -1032,7 +1030,7 @@ pub async fn recall_unknown_is_a_miss_not_an_empty_page<M: Memory>(store: &M) {
 /// would step straight past. **Selectable is not writable, and this kind is
 /// where those two part company.** A week of `usage` is the other: computed at
 /// the read, so there is nothing to hold a fact.
-pub async fn every_kind_holds_facts<M: Memory>(store: &M) {
+pub async fn every_kind_holds_facts(store: &LogMemory) {
     for kind in EntityKind::ALL
         .into_iter()
         .filter(|kind| !kind.is_projected())
@@ -1051,7 +1049,7 @@ pub async fn every_kind_holds_facts<M: Memory>(store: &M) {
 
 /// `add_entity` writes an entity of any kind, and the read path returns it
 /// with every frontmatter field intact.
-pub async fn add_entity_reads_back<M: Memory>(store: &M) {
+pub async fn add_entity_reads_back(store: &LogMemory) {
     let id = EntityId("project:contract-atlas".into());
     let added = add(
         store,
@@ -1099,7 +1097,7 @@ pub async fn add_entity_reads_back<M: Memory>(store: &M) {
 /// **The store writes the stamp.** Nothing above it can, which is what
 /// makes *jojobot knew this then* something nobody can claim after the
 /// fact.
-pub async fn a_claim_carries_when_it_was_taken_in<M: Memory>(store: &M) {
+pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
     let subject = EntityId("person:contract-clocks".into());
     add(
         store,
@@ -1275,7 +1273,7 @@ pub async fn a_claim_carries_when_it_was_taken_in<M: Memory>(store: &M) {
 /// which is the whole point of the value · an ordinary derivation with no
 /// source is untouched, so the rule reaches only the claims it is about ·
 /// and **a claim that stops being machine-read stops being held to it**.
-pub async fn a_machine_read_claim_names_what_it_was_read_from<M: Memory>(store: &M) {
+pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory) {
     let subject = EntityId("person:contract-observed".into());
     add(
         store,
@@ -1455,7 +1453,7 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from<M: Memory>(store: 
 }
 
 /// TEMPORARY(9.3.5) kept witness: W: fold override of backing.
-pub async fn a_folded_value_says_who_backs_it<M: Memory>(store: &M) {
+pub async fn a_folded_value_says_who_backs_it(store: &LogMemory) {
     let subject = EntityId("person:contract-backing".into());
     add(
         store,
@@ -1558,7 +1556,7 @@ pub async fn a_folded_value_says_who_backs_it<M: Memory>(store: &M) {
 ///
 /// The three writes carry three certainties, so a build that names one of
 /// them cannot name a right answer by accident.
-pub async fn a_summed_key_has_no_backing_to_report<M: Memory>(store: &M) {
+pub async fn a_summed_key_has_no_backing_to_report(store: &LogMemory) {
     use crate::memory::types::{DeclaredType, Field, Fold, ValueType};
     let subject = EntityId("person:contract-tallied".into());
     add(
@@ -1658,7 +1656,7 @@ pub async fn a_summed_key_has_no_backing_to_report<M: Memory>(store: &M) {
 }
 
 /// TEMPORARY(9.3.5) kept witness: W: fold override of built_on.
-pub async fn a_claims_lineage_is_walkable_from_its_source<M: Memory>(store: &M) {
+pub async fn a_claims_lineage_is_walkable_from_its_source(store: &LogMemory) {
     let subject = EntityId("person:contract-lineage".into());
     add(
         store,
@@ -1821,7 +1819,7 @@ pub async fn a_claims_lineage_is_walkable_from_its_source<M: Memory>(store: &M) 
 }
 
 /// TEMPORARY(9.3.5) kept witness: W: fold override of referring_to.
-pub async fn referring_to_answers_from_the_far_end<M: Memory>(store: &M) {
+pub async fn referring_to_answers_from_the_far_end(store: &LogMemory) {
     let gate = EntityId("event:contract-krusty-fest".into());
     let other = EntityId("event:contract-leaving-party".into());
     let holder = EntityId("person:contract-milhouse".into());
@@ -1940,7 +1938,7 @@ pub async fn referring_to_answers_from_the_far_end<M: Memory>(store: &M) {
 /// declared key is the shape the build ships for an entitlement's `admits`;
 /// the undeclared one is the shape the case above covers, and it is here
 /// again so the two are asked of one store in one answer.
-pub async fn referring_to_follows_a_declared_reference_key<M: Memory>(store: &M) {
+pub async fn referring_to_follows_a_declared_reference_key(store: &LogMemory) {
     store
         .declare_type(
             DeclaredType::new(
@@ -2034,7 +2032,7 @@ pub async fn referring_to_follows_a_declared_reference_key<M: Memory>(store: &M)
 /// id and read back as its current handle, so the far end of the link has to
 /// follow a rename. A record pointing at some other thing is not in the
 /// answer, so a store that returned every holder cannot pass.
-pub async fn referring_to_finds_a_reference_to_a_renamed_target<M: Memory>(store: &M) {
+pub async fn referring_to_finds_a_reference_to_a_renamed_target(store: &LogMemory) {
     store
         .declare_type(
             DeclaredType::new(
@@ -2133,7 +2131,7 @@ pub async fn referring_to_finds_a_reference_to_a_renamed_target<M: Memory>(store
 /// refusal is the cycle, and the fold stays where it was. The edit that makes the
 /// second step possible lands first, so a store that refused everything would not
 /// pass.
-pub async fn undoing_the_newest_manager_cannot_close_a_loop<M: Memory>(store: &M) {
+pub async fn undoing_the_newest_manager_cannot_close_a_loop(store: &LogMemory) {
     for (chain, archive) in [
         (
             [
@@ -2252,7 +2250,7 @@ pub async fn undoing_the_newest_manager_cannot_close_a_loop<M: Memory>(store: &M
 /// The positive is the whole case: after the fold, the bot above the survivor
 /// moves the report, which lands. Without the fold the same move lands too, so
 /// the case is about the fold and nothing else.
-pub async fn a_manager_folded_into_another_keeps_its_reports_in_the_chain<M: Memory>(store: &M) {
+pub async fn a_manager_folded_into_another_keeps_its_reports_in_the_chain(store: &LogMemory) {
     let top = EntityId("bot:contract-fold-summit".into());
     let survivor = EntityId("bot:contract-fold-ridge".into());
     let duplicate = EntityId("bot:contract-fold-spur".into());
@@ -2329,7 +2327,7 @@ pub async fn a_manager_folded_into_another_keeps_its_reports_in_the_chain<M: Mem
 /// The positive is the whole case: the write lands, and the fold still names the
 /// same manager afterwards. A write that moves the bot to somebody else is held
 /// to the chain as before, in the case above.
-pub async fn restating_the_same_manager_is_not_a_change<M: Memory>(store: &M) {
+pub async fn restating_the_same_manager_is_not_a_change(store: &LogMemory) {
     let top = EntityId("bot:contract-restate-fjord".into());
     let mid = EntityId("bot:contract-restate-mesa".into());
     let low = EntityId("bot:contract-restate-canyon".into());
@@ -2390,7 +2388,7 @@ pub async fn restating_the_same_manager_is_not_a_change<M: Memory>(store: &M) {
 /// leave the survivor above itself. The merge is refused with the cycle refusal
 /// and nothing moves. The positive beside it: a merge of two bots on nobody's
 /// chain above each other lands.
-pub async fn a_merge_cannot_fold_a_bot_into_one_that_sits_below_it<M: Memory>(store: &M) {
+pub async fn a_merge_cannot_fold_a_bot_into_one_that_sits_below_it(store: &LogMemory) {
     let duplicate = EntityId("bot:contract-chart-fold-dupe".into());
     let between = EntityId("bot:contract-chart-fold-between".into());
     let survivor = EntityId("bot:contract-chart-fold-keeper".into());
@@ -2473,7 +2471,7 @@ pub async fn a_merge_cannot_fold_a_bot_into_one_that_sits_below_it<M: Memory>(st
 /// Only a managed bot's chain moves it; only the assistant adopts an unmanaged
 /// leaf. Refused and permitted callers are paired, and cycles answer rather
 /// than hanging.
-pub async fn the_chart_is_judged_against_the_chain_read_inside_the_write<M: Memory>(store: &M) {
+pub async fn the_chart_is_judged_against_the_chain_read_inside_the_write(store: &LogMemory) {
     let top = EntityId("bot:contract-chart-apex".into());
     let mid = EntityId("bot:contract-chart-midway".into());
     let low = EntityId("bot:contract-chart-basement".into());
@@ -2679,7 +2677,7 @@ pub async fn the_chart_is_judged_against_the_chain_read_inside_the_write<M: Memo
 /// duplicate with no ceiling merges into the same bot, and the same duplicate
 /// merges when somebody else is the caller, so the refusal cannot be a merge
 /// that never runs.
-pub async fn a_merge_into_the_callers_own_bot_cannot_carry_a_ceiling_onto_it<M: Memory>(store: &M) {
+pub async fn a_merge_into_the_callers_own_bot_cannot_carry_a_ceiling_onto_it(store: &LogMemory) {
     let keeper = EntityId("bot:contract-merge-ceiling-keeper".into());
     let carrier = EntityId("bot:contract-merge-ceiling-carrier".into());
     let plain = EntityId("bot:contract-merge-ceiling-plain".into());
@@ -2764,7 +2762,7 @@ pub async fn a_merge_into_the_callers_own_bot_cannot_carry_a_ceiling_onto_it<M: 
 /// that compared the whole joined value to one handle would find a record only
 /// when it listed that handle alone. A record listing a different target is not
 /// in the answer.
-pub async fn referring_to_finds_a_target_named_in_a_list_of_references<M: Memory>(store: &M) {
+pub async fn referring_to_finds_a_target_named_in_a_list_of_references(store: &LogMemory) {
     store
         .declare_type(
             DeclaredType::new(
@@ -2860,7 +2858,7 @@ pub async fn referring_to_finds_a_target_named_in_a_list_of_references<M: Memory
 /// status, and a mapping that gives a shipped word another meaning. The
 /// instance's own list ADDS words beside the shipped five and need not repeat
 /// them.
-pub async fn a_work_items_status_lands_whatever_word_it_holds<M: Memory>(store: &M) {
+pub async fn a_work_items_status_lands_whatever_word_it_holds(store: &LogMemory) {
     let board = EntityId("project:contract-columns-board".into());
     let plain = EntityId("project:contract-columns-plain".into());
     let in_board = EntityId("work:contract-columns-in-board".into());
@@ -3102,7 +3100,7 @@ pub async fn a_work_items_status_lands_whatever_word_it_holds<M: Memory>(store: 
     );
 }
 
-pub async fn a_child_names_its_parent_and_reads_back<M: Memory>(store: &M) {
+pub async fn a_child_names_its_parent_and_reads_back(store: &LogMemory) {
     let parent = EntityId("project:contract-monorail".into());
     let child = EntityId("project:contract-monorail-funding".into());
 
@@ -3143,7 +3141,7 @@ pub async fn a_child_names_its_parent_and_reads_back<M: Memory>(store: &M) {
 /// **Two entries of a dated series under one parent are two things**, however
 /// few characters their dates differ in. A different date does it; the same
 /// day again is still a near-miss.
-pub async fn a_dated_series_under_one_parent_is_not_a_near_miss<M: Memory>(store: &M) {
+pub async fn a_dated_series_under_one_parent_is_not_a_near_miss(store: &LogMemory) {
     let parent = EntityId("topic:contract-rehearsals".into());
     add(
         store,
@@ -3198,7 +3196,7 @@ pub async fn a_dated_series_under_one_parent_is_not_a_near_miss<M: Memory>(store
 /// 498). **Paired with what still is a near-miss**: a difference in letters beside
 /// a new number, and the same series with no
 /// parent in common.
-pub async fn a_numbered_series_under_one_parent_is_not_a_near_miss<M: Memory>(store: &M) {
+pub async fn a_numbered_series_under_one_parent_is_not_a_near_miss(store: &LogMemory) {
     let parent = EntityId("topic:contract-docket".into());
     add(
         store,
@@ -3273,7 +3271,7 @@ pub async fn a_numbered_series_under_one_parent_is_not_a_near_miss<M: Memory>(st
 /// point: a parent read hands back the branch names and nothing else, so
 /// the caller pays only for the branch it descends into. A grandchild is
 /// not a child, and a leaf has none.
-pub async fn children_are_handles_and_one_level_deep<M: Memory>(store: &M) {
+pub async fn children_are_handles_and_one_level_deep(store: &LogMemory) {
     let root = EntityId("project:contract-springfield".into());
     let track = EntityId("project:contract-springfield-track".into());
     let cars = EntityId("project:contract-springfield-cars".into());
@@ -3337,7 +3335,7 @@ pub async fn children_are_handles_and_one_level_deep<M: Memory>(store: &M) {
 /// and parentage is the newest and least-remembered one. A rename and a
 /// prose replacement both go through here, because both rebuild the page
 /// around the part they came to change.
-pub async fn a_write_that_rewrites_a_child_leaves_it_where_it_was<M: Memory>(store: &M) {
+pub async fn a_write_that_rewrites_a_child_leaves_it_where_it_was(store: &LogMemory) {
     let parent = EntityId("project:contract-kwik-e".into());
     let child = EntityId("project:contract-kwik-e-squishee".into());
     add(
@@ -3401,7 +3399,7 @@ pub async fn a_write_that_rewrites_a_child_leaves_it_where_it_was<M: Memory>(sto
 /// candidates. Collapsing the first into the second would answer "I don't
 /// know that one" to a caller whose real problem is that it never wrote a
 /// handle at all.
-pub async fn a_parent_that_is_not_a_handle_is_refused_before_the_guard<M: Memory>(store: &M) {
+pub async fn a_parent_that_is_not_a_handle_is_refused_before_the_guard(store: &LogMemory) {
     let child = EntityId("project:contract-bad-parent".into());
     for bad in ["Some Project", "person:", "notakind:atlas", "person:Alpha"] {
         let err = store
@@ -3430,7 +3428,7 @@ pub async fn a_parent_that_is_not_a_handle_is_refused_before_the_guard<M: Memory
 /// **A miss is a miss, not a leaf.** Asking for the children of something
 /// that does not exist is an error carrying candidates — never an empty
 /// list, which a caller would read as "this thing has nothing under it".
-pub async fn children_of_an_unknown_entity_is_a_miss<M: Memory>(store: &M) {
+pub async fn children_of_an_unknown_entity_is_a_miss(store: &LogMemory) {
     let known = EntityId("project:contract-ghost-parent".into());
     add(
         store,
@@ -3456,7 +3454,7 @@ pub async fn children_of_an_unknown_entity_is_a_miss<M: Memory>(store: &M) {
 /// nothing resolves is blocked with candidates — and blocked means nothing
 /// is written: not the child, and certainly not the parent it named.
 /// Creation is an intentional act; naming a thing is not creating it.
-pub async fn an_unnamed_parent_is_refused_and_provisions_nothing<M: Memory>(store: &M) {
+pub async fn an_unnamed_parent_is_refused_and_provisions_nothing(store: &LogMemory) {
     let real = EntityId("project:contract-plant".into());
     let typo = EntityId("project:contract-plnt".into());
     // Named so it resembles neither the real parent nor the typo: this
@@ -3526,7 +3524,7 @@ pub async fn an_unnamed_parent_is_refused_and_provisions_nothing<M: Memory>(stor
 /// result naming the offender, not a bare error — and never overridable,
 /// because there is no honest "I checked, they're different" answer when
 /// both handles are the same one.
-pub async fn nothing_may_be_its_own_parent<M: Memory>(store: &M) {
+pub async fn nothing_may_be_its_own_parent(store: &LogMemory) {
     let ouroboros = EntityId("project:contract-ouroboros".into());
     let blocked = store
         .add_entity(NewEntity {
@@ -3578,7 +3576,7 @@ pub async fn nothing_may_be_its_own_parent<M: Memory>(store: &M) {
     );
 }
 
-pub async fn prose_is_replaced_whole_and_reads_back<M: Memory>(store: &M) {
+pub async fn prose_is_replaced_whole_and_reads_back(store: &LogMemory) {
     let bot = EntityId("bot:contract-epsilon".into());
     add(
         store,
@@ -3699,7 +3697,7 @@ pub async fn prose_is_replaced_whole_and_reads_back<M: Memory>(store: &M) {
 }
 
 /// `list_entities(kind)` narrows to one kind and never leaks another's.
-pub async fn list_entities_filters_by_kind<M: Memory>(store: &M) {
+pub async fn list_entities_filters_by_kind(store: &LogMemory) {
     let place = EntityId("place:contract-daredevil-gorge".into());
     let topic = EntityId("topic:contract-widgets".into());
     add(
@@ -3726,7 +3724,7 @@ pub async fn list_entities_filters_by_kind<M: Memory>(store: &M) {
 }
 
 /// An entity's metadata edits in place; the handle is untouched.
-pub async fn update_entity_edits_metadata_in_place<M: Memory>(store: &M) {
+pub async fn update_entity_edits_metadata_in_place(store: &LogMemory) {
     let id = EntityId("thing:contract-red-bike".into());
     add(store, NewEntity::new(id.clone(), "Red Bike", "user-named")).await;
 
@@ -3758,7 +3756,7 @@ pub async fn update_entity_edits_metadata_in_place<M: Memory>(store: &M) {
 /// same guard that screens creation. Otherwise the guard is trivially
 /// side-steppable: create under a throwaway name, then rename onto the
 /// collision — and two people wear one name with no confirmation asked.
-pub async fn update_entity_screens_a_colliding_rename<M: Memory>(store: &M) {
+pub async fn update_entity_screens_a_colliding_rename(store: &LogMemory) {
     let first = EntityId::person("person:contract-renamed-onto");
     let second = EntityId::person("person:contract-renamer");
     add(
@@ -3850,7 +3848,7 @@ pub async fn update_entity_screens_a_colliding_rename<M: Memory>(store: &M) {
 /// is a near-slug of another's — a collision already adjudicated when it was
 /// created — must still be freely renamable: re-screening the immutable
 /// handle turned that one decision into a permanent block on the name field.
-pub async fn update_entity_does_not_re_screen_the_handle<M: Memory>(store: &M) {
+pub async fn update_entity_does_not_re_screen_the_handle(store: &LogMemory) {
     let settled = EntityId::person("person:contract-nearslug");
     let neighbour = EntityId::person("person:contract-nearslugg");
     add(store, NewEntity::new(settled, "Nearslug One", "user-named")).await;
@@ -3881,8 +3879,8 @@ pub async fn update_entity_does_not_re_screen_the_handle<M: Memory>(store: &M) {
 /// reason** (rule 498). The same name under another kind, and a name that
 /// holds another, are often two real things, so the caller may insist, and
 /// insisting means saying why. A refusal on the spelling alone keeps the token.
-pub async fn a_creation_refused_on_the_name_alone_needs_a_reason_beside_the_token<M: Memory>(
-    store: &M,
+pub async fn a_creation_refused_on_the_name_alone_needs_a_reason_beside_the_token(
+    store: &LogMemory,
 ) {
     let held = EntityId::person("person:contract-x");
     add(
@@ -3958,10 +3956,8 @@ pub async fn a_creation_refused_on_the_name_alone_needs_a_reason_beside_the_toke
 /// **A rename and a relabel refused on the name alone take the same reason a
 /// creation does** (rule 498): the token alone is refused again, and the token
 /// with a reason lands.
-pub async fn a_rename_and_a_relabel_refused_on_the_name_alone_need_a_reason_beside_the_token<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_rename_and_a_relabel_refused_on_the_name_alone_need_a_reason_beside_the_token(
+    store: &LogMemory,
 ) {
     let held = EntityId::person("person:contract-zzz");
     add(
@@ -4104,7 +4100,7 @@ pub async fn a_rename_and_a_relabel_refused_on_the_name_alone_need_a_reason_besi
 /// to is the same collision a rename is, so it must face the same gate,
 /// even on a patch that renames nothing — otherwise search would index
 /// two entities answering to one word.
-pub async fn update_entity_screens_a_colliding_alias<M: Memory>(store: &M) {
+pub async fn update_entity_screens_a_colliding_alias(store: &LogMemory) {
     let owner = EntityId::person("person:contract-alias-owner");
     add(
         store,
@@ -4172,7 +4168,7 @@ pub async fn update_entity_screens_a_colliding_alias<M: Memory>(store: &M) {
 /// An alias the entity **already wears** is not a new claim, so re-sending it
 /// is not a collision with itself. Without this, every later patch to an
 /// entity's alias set comes back blocked by the entity's own name.
-pub async fn update_entity_is_not_blocked_by_its_own_labels<M: Memory>(store: &M) {
+pub async fn update_entity_is_not_blocked_by_its_own_labels(store: &LogMemory) {
     let id = EntityId("org:contract-self-labelled".into());
     add(
         store,
@@ -4205,7 +4201,7 @@ pub async fn update_entity_is_not_blocked_by_its_own_labels<M: Memory>(store: &M
 /// about what a thing is called, so they can introduce no collision — and a
 /// gate that fired on them would make an already-settled duplicate name
 /// permanently uneditable in every other field.
-pub async fn update_entity_without_a_rename_is_not_screened<M: Memory>(store: &M) {
+pub async fn update_entity_without_a_rename_is_not_screened(store: &LogMemory) {
     let first = EntityId("org:contract-unscreened".into());
     add(
         store,
@@ -4243,7 +4239,7 @@ pub async fn update_entity_without_a_rename_is_not_screened<M: Memory>(store: &M
 
 /// Updating an entity that doesn't exist errors with the nearest candidates
 /// — it never quietly creates one.
-pub async fn update_entity_unknown_handle_never_creates<M: Memory>(store: &M) {
+pub async fn update_entity_unknown_handle_never_creates(store: &LogMemory) {
     // The near miss the error has to name is this case's own to provision.
     ensure(store, &EntityId("thing:contract-red-bike".into())).await;
     let ghost = EntityId("thing:contract-red-bikee".into());
@@ -4282,7 +4278,7 @@ pub async fn update_entity_unknown_handle_never_creates<M: Memory>(store: &M) {
 /// Every fact read back carries its global address, and that address is
 /// exactly what `update_fact` accepts — the pairing that makes facts
 /// editable at all.
-pub async fn facts_carry_a_usable_address<M: Memory>(store: &M) {
+pub async fn facts_carry_a_usable_address(store: &LogMemory) {
     let subject = EntityId::person("person:contract-addressable");
     let captured = capture(
         store,
@@ -4315,7 +4311,7 @@ pub async fn facts_carry_a_usable_address<M: Memory>(store: &M) {
 
 /// An edit rewrites the row in place — fix-the-source — and the read path
 /// shows the new truth with no second copy left beside it.
-pub async fn update_fact_edits_in_place<M: Memory>(store: &M) {
+pub async fn update_fact_edits_in_place(store: &LogMemory) {
     let subject = EntityId::person("person:contract-editable");
     let captured = capture(
         store,
@@ -4350,7 +4346,7 @@ pub async fn update_fact_edits_in_place<M: Memory>(store: &M) {
 }
 
 /// How many times a claim has been written: its revision, as `recall` serves it.
-async fn writes_of_claim<M: Memory>(store: &M, address: &FactAddress) -> usize {
+async fn writes_of_claim(store: &LogMemory, address: &FactAddress) -> usize {
     store
         .claim_history(address)
         .await
@@ -4370,7 +4366,7 @@ async fn writes_of_claim<M: Memory>(store: &M, address: &FactAddress) -> usize {
 ///
 /// An edit naming the revision the claim is at lands, and one naming none
 /// lands as it always did.
-pub async fn an_edit_against_a_stale_revision_is_refused_and_writes_nothing<M: Memory>(store: &M) {
+pub async fn an_edit_against_a_stale_revision_is_refused_and_writes_nothing(store: &LogMemory) {
     let subject = EntityId::person("person:contract-moved-on-claim");
     let captured = capture(
         store,
@@ -4474,14 +4470,12 @@ pub async fn an_edit_against_a_stale_revision_is_refused_and_writes_nothing<M: M
 ///
 /// **The text is asserted whole**, so a store that wrote anything but the read
 /// text with the one change fails.
-pub async fn a_text_edit_lands_on_the_text_it_read_and_is_refused_when_the_claim_moved<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_text_edit_lands_on_the_text_it_read_and_is_refused_when_the_claim_moved(
+    store: &LogMemory,
 ) {
     use super::super::super::text_edit::{TextEdit, TextField};
-    async fn read_text_edit<M: Memory>(
-        store: &M,
+    async fn read_text_edit(
+        store: &LogMemory,
         address: &FactAddress,
         edit: &TextEdit,
         expected: Option<usize>,
@@ -4579,7 +4573,7 @@ pub async fn a_text_edit_lands_on_the_text_it_read_and_is_refused_when_the_claim
 /// before the patch goes down; a store that still holds one was reached without
 /// that layer, and writing the claim with the change silently left out would
 /// read as a success.
-pub async fn a_store_refuses_a_text_edit_nothing_applied<M: Memory>(store: &M) {
+pub async fn a_store_refuses_a_text_edit_nothing_applied(store: &LogMemory) {
     use super::super::super::text_edit::{TextEdit, TextField};
     let subject = EntityId::person("person:contract-unapplied-edit");
     let mut new = NewFact::about(subject.clone(), "a claim", date(2026, 10, 12));
@@ -4612,7 +4606,7 @@ pub async fn a_store_refuses_a_text_edit_nothing_applied<M: Memory>(store: &M) {
 }
 
 /// Write `text` as the claim's details, against the revision it was read at.
-async fn edit_with<M: Memory>(store: &M, address: &FactAddress, text: String, revision: usize) {
+async fn edit_with(store: &LogMemory, address: &FactAddress, text: String, revision: usize) {
     edit(
         store,
         address,
@@ -4638,7 +4632,7 @@ async fn edit_with<M: Memory>(store: &M, address: &FactAddress, text: String, re
 /// still the day the claim was captured under — without the second, a
 /// build that always overwrote the day with the one supplied (or that
 /// silently dropped the field) would satisfy the first alone.
-pub async fn an_edit_can_carry_a_new_day_and_omitted_leaves_it_alone<M: Memory>(store: &M) {
+pub async fn an_edit_can_carry_a_new_day_and_omitted_leaves_it_alone(store: &LogMemory) {
     let subject = EntityId::person("person:contract-redated");
     let captured = capture(
         store,
@@ -4694,7 +4688,7 @@ pub async fn an_edit_can_carry_a_new_day_and_omitted_leaves_it_alone<M: Memory>(
 /// "was wrong, see flag" shape: it leaves two versions on the page for the
 /// reader to adjudicate, and hides the correction from every default
 /// search, which is precisely where it is needed.
-pub async fn a_refutation_is_an_ordinary_content_edit<M: Memory>(store: &M) {
+pub async fn a_refutation_is_an_ordinary_content_edit(store: &LogMemory) {
     let subject = EntityId::person("person:contract-refutable");
     let captured = capture(
         store,
@@ -4739,7 +4733,7 @@ pub async fn a_refutation_is_an_ordinary_content_edit<M: Memory>(store: &M) {
 
 /// Promotion to testimony is gated on the user's explicit confirmation —
 /// and a refused promotion leaves the fact exactly as it was.
-pub async fn promotion_to_testimony_needs_confirmation<M: Memory>(store: &M) {
+pub async fn promotion_to_testimony_needs_confirmation(store: &LogMemory) {
     let subject = EntityId::person("person:contract-promotable");
     let captured = capture(
         store,
@@ -4792,7 +4786,7 @@ pub async fn promotion_to_testimony_needs_confirmation<M: Memory>(store: &M) {
 /// decide: name provenance again, even to say it is known the same way as
 /// before. An inference is not asked: its new words are an inference whoever
 /// writes them (see `a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it`).
-pub async fn a_content_replacement_without_provenance_is_refused<M: Memory>(store: &M) {
+pub async fn a_content_replacement_without_provenance_is_refused(store: &LogMemory) {
     let subject = EntityId::person("person:contract-wordswap");
     let captured = capture(
         store,
@@ -4846,7 +4840,7 @@ pub async fn a_content_replacement_without_provenance_is_refused<M: Memory>(stor
 /// `testimony` (they back it) and `open` (they are not sure) are both true
 /// and both stored. One field for the two questions makes a session pick
 /// which of them to be wrong about.
-pub async fn a_hedged_claim_round_trips<M: Memory>(store: &M) {
+pub async fn a_hedged_claim_round_trips(store: &LogMemory) {
     let subject = EntityId::person("person:contract-hedged-word");
     let captured = capture(
         store,
@@ -4869,7 +4863,7 @@ pub async fn a_hedged_claim_round_trips<M: Memory>(store: &M) {
 /// **A silent standing follows the provenance**, which is what every claim
 /// written before this field meant — so only a hedge has to be asked for,
 /// and no existing row changed meaning when the column arrived.
-pub async fn standing_defaults_to_what_the_provenance_implies<M: Memory>(store: &M) {
+pub async fn standing_defaults_to_what_the_provenance_implies(store: &LogMemory) {
     let subject = EntityId::person("person:contract-silent-standing");
     let said = capture(
         store,
@@ -4915,7 +4909,7 @@ pub async fn standing_defaults_to_what_the_provenance_implies<M: Memory>(store: 
 /// declares its provenance. A derived claim the operator has since
 /// confirmed is an ordinary row: the axes are independent, and the gate is
 /// on settling an open claim rather than on the pairing.
-pub async fn a_capture_declares_its_own_standing<M: Memory>(store: &M) {
+pub async fn a_capture_declares_its_own_standing(store: &LogMemory) {
     let subject = EntityId::person("person:contract-unbacked-guess");
     ensure(store, &subject).await;
     let settled = capture(
@@ -4948,7 +4942,7 @@ pub async fn a_capture_declares_its_own_standing<M: Memory>(store: &M) {
 /// the standing, and there must still be something for it to close. A
 /// promotion that "works" here is one reading a hedge stored as inference,
 /// which is a claim mis-stored rather than a claim settled.
-pub async fn settling_a_hedge_needs_confirmation_and_keeps_its_provenance<M: Memory>(store: &M) {
+pub async fn settling_a_hedge_needs_confirmation_and_keeps_its_provenance(store: &LogMemory) {
     let subject = EntityId::person("person:contract-settle-gate");
     let hedged = capture(
         store,
@@ -5007,7 +5001,7 @@ pub async fn settling_a_hedge_needs_confirmation_and_keeps_its_provenance<M: Mem
 
 /// **Reopening is free**, exactly as demotion to inference is free. Nothing
 /// is risked by a claim admitting it might be wrong.
-pub async fn reopening_a_settled_claim_needs_no_ceremony<M: Memory>(store: &M) {
+pub async fn reopening_a_settled_claim_needs_no_ceremony(store: &LogMemory) {
     let subject = EntityId::person("person:contract-reopening");
     let settled = capture(
         store,
@@ -5039,7 +5033,7 @@ pub async fn reopening_a_settled_claim_needs_no_ceremony<M: Memory>(store: &M) {
 /// guess says who backs it now and nothing about how sure anyone is, so a
 /// caller who means both says both. The alternative is the coupling the
 /// second field exists to remove — move one and the other follows.
-pub async fn a_patch_moves_only_the_axis_it_names<M: Memory>(store: &M) {
+pub async fn a_patch_moves_only_the_axis_it_names(store: &LogMemory) {
     let subject = EntityId::person("person:contract-confirmed-guess");
     let guess = capture(
         store,
@@ -5102,7 +5096,7 @@ pub async fn a_patch_moves_only_the_axis_it_names<M: Memory>(store: &M) {
 }
 
 /// Demotion needs no ceremony — only promotion is gated.
-pub async fn demotion_to_inference_is_free<M: Memory>(store: &M) {
+pub async fn demotion_to_inference_is_free(store: &LogMemory) {
     let subject = EntityId::person("person:contract-demotable");
     let captured = capture(
         store,
@@ -5126,7 +5120,7 @@ pub async fn demotion_to_inference_is_free<M: Memory>(store: &M) {
 
 /// An unknown address errors with the addresses that do exist, and writes
 /// nothing — the never-guess rule on the update path.
-pub async fn update_fact_unknown_address_never_creates<M: Memory>(store: &M) {
+pub async fn update_fact_unknown_address_never_creates(store: &LogMemory) {
     let subject = EntityId::person("person:contract-missing-row");
     let captured = capture(
         store,
@@ -5165,7 +5159,7 @@ pub async fn update_fact_unknown_address_never_creates<M: Memory>(store: &M) {
 /// different causes and different fixes, so they say different things: an
 /// unknown handle answers with near misses, exactly as `update_entity`
 /// does, and a known entity that simply holds no rows says so plainly.
-pub async fn update_fact_tells_an_unknown_handle_from_an_empty_entity<M: Memory>(store: &M) {
+pub async fn update_fact_tells_an_unknown_handle_from_an_empty_entity(store: &LogMemory) {
     let known = EntityId::person("person:contract-addressee");
     add(
         store,
@@ -5244,7 +5238,7 @@ pub async fn update_fact_tells_an_unknown_handle_from_an_empty_entity<M: Memory>
 /// An edge is written atomically with its fact and comes back on the read
 /// path. This is what makes ask-across an edge walk instead of an AI reading
 /// prose, so it is bound by the same read-back invariant as the row itself.
-pub async fn capture_writes_an_edge_that_reads_back<M: Memory>(store: &M) {
+pub async fn capture_writes_an_edge_that_reads_back(store: &LogMemory) {
     let subject = EntityId::person("person:contract-edged");
     let edge = Edge::new(
         EdgeShape::Location,
@@ -5280,7 +5274,7 @@ pub async fn capture_writes_an_edge_that_reads_back<M: Memory>(store: &M) {
 /// assertion is on the pointer's own address landing in the room, never on
 /// a match against the claim's words, which would pass on a room that reads
 /// content instead of structure.
-pub async fn a_thought_pointing_at_a_thread_is_in_the_room<M: Memory>(store: &M) {
+pub async fn a_thought_pointing_at_a_thread_is_in_the_room(store: &LogMemory) {
     let bot = EntityId("bot:contract-thread-room".into());
     let thread = EntityId("thread:milhouse-moves".into());
     ensure(store, &bot).await;
@@ -5314,7 +5308,7 @@ pub async fn a_thought_pointing_at_a_thread_is_in_the_room<M: Memory>(store: &M)
 /// only ever reads a capacity that is THERE, so a thing that never had one
 /// written stays uncapped no matter how many connection-edged claims land
 /// on it — never refused, never forced through `drop` or `borrow`.
-pub async fn an_uncapped_thing_is_refused_nothing<M: Memory>(store: &M) {
+pub async fn an_uncapped_thing_is_refused_nothing(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-uncapped".into());
     ensure(store, &bot).await;
 
@@ -5351,7 +5345,7 @@ pub async fn an_uncapped_thing_is_refused_nothing<M: Memory>(store: &M) {
 /// here on a `pet` — structurally, on the same key and the same edge shape,
 /// with no kind check anywhere in between. A room at capacity with no drop
 /// named is refused exactly as a bot's is.
-pub async fn a_non_bots_room_enforces_its_capacity_too<M: Memory>(store: &M) {
+pub async fn a_non_bots_room_enforces_its_capacity_too(store: &LogMemory) {
     let pet = EntityId("pet:contract-thought-capacity-not-a-bot".into());
     let a = EntityId("thing:jukebox".into());
     let b = EntityId("thing:battery".into());
@@ -5409,7 +5403,7 @@ pub async fn a_non_bots_room_enforces_its_capacity_too<M: Memory>(store: &M) {
 /// against the known handle, not a containment or non-empty check — a bare
 /// badge is also a non-empty string, and only exact equality against the
 /// real handle fails on one.
-pub async fn a_room_fulls_subject_is_never_a_bare_badge<M: Memory>(store: &M) {
+pub async fn a_room_fulls_subject_is_never_a_bare_badge(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-badge".into());
     let a = EntityId("thing:jukebox".into());
     let b = EntityId("thing:battery".into());
@@ -5465,7 +5459,7 @@ pub async fn a_room_fulls_subject_is_never_a_bare_badge<M: Memory>(store: &M) {
 /// The positive is the room's own working: a thought that carries no such key is
 /// dropped as before, in the case above. The negative here also reads the fold
 /// afterwards, so a refusal that still took the manager would not pass.
-pub async fn a_thought_carrying_a_guarded_key_cannot_be_dropped_to_make_room<M: Memory>(store: &M) {
+pub async fn a_thought_carrying_a_guarded_key_cannot_be_dropped_to_make_room(store: &LogMemory) {
     let bot = EntityId("bot:contract-room-guarded".into());
     let warden = EntityId("bot:contract-room-warden".into());
     let a = EntityId("thing:jukebox".into());
@@ -5531,7 +5525,7 @@ pub async fn a_thought_carrying_a_guarded_key_cannot_be_dropped_to_make_room<M: 
 /// on every other thing, and a store from before the request kind holds them
 /// there. The drop path asks only for the keys that bind a ceiling or the chart
 /// (the positive beside `a_thought_carrying_a_guarded_key_cannot_be_dropped_to_make_room`).
-pub async fn a_thought_carrying_a_request_word_is_dropped_to_make_room<M: Memory>(store: &M) {
+pub async fn a_thought_carrying_a_request_word_is_dropped_to_make_room(store: &LogMemory) {
     let bot = EntityId("bot:contract-room-model".into());
     let a = EntityId("thing:jukebox".into());
     let b = EntityId("thing:battery".into());
@@ -5592,7 +5586,7 @@ pub async fn a_thought_carrying_a_request_word_is_dropped_to_make_room<M: Memory
 /// and archives the named one in the SAME act — never two calls, because a
 /// drop with nothing yet written in its place is a state the room must
 /// never reach.
-pub async fn a_bots_room_enforces_its_capacity<M: Memory>(store: &M) {
+pub async fn a_bots_room_enforces_its_capacity(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-capacity".into());
     let a = EntityId("thing:jukebox".into());
     let b = EntityId("thing:battery".into());
@@ -5706,7 +5700,7 @@ pub async fn a_bots_room_enforces_its_capacity<M: Memory>(store: &M) {
 /// the kind refuses. The refusal leaves the room as it was, with the named thought
 /// live and not rewritten, and the same capture without the fault then lands and
 /// drops it, which it could not if the first had archived it.
-pub async fn a_refused_capture_does_not_drop_the_thought_it_named<M: Memory>(store: &M) {
+pub async fn a_refused_capture_does_not_drop_the_thought_it_named(store: &LogMemory) {
     // The keys each shipped kind holds, so the later guard has them to judge by:
     // the seed run again changes nothing.
     let bot = EntityId("bot:contract-drop-rolls-back".into());
@@ -5798,7 +5792,7 @@ pub async fn a_refused_capture_does_not_drop_the_thought_it_named<M: Memory>(sto
 /// today, after the thing it points at was renamed. A caller reads the room in
 /// the refusal to choose its drop, so a thought served bare would hide what it
 /// holds.
-pub async fn a_full_rooms_refusal_serves_each_thought_whole<M: Memory>(store: &M) {
+pub async fn a_full_rooms_refusal_serves_each_thought_whole(store: &LogMemory) {
     let bot = EntityId("bot:contract-room-whole".into());
     let a = EntityId("thing:contract-room-whole-old".into());
     let renamed = EntityId("thing:contract-room-whole-new".into());
@@ -5871,7 +5865,7 @@ pub async fn a_full_rooms_refusal_serves_each_thought_whole<M: Memory>(store: &M
 /// account of the merge, so the ids the survivor holds are no longer a run from
 /// one. A capture then mints the next id past the highest, never the count of the
 /// records, which could name a claim the merge moved.
-pub async fn a_claim_made_after_a_merge_gets_an_id_nobody_holds<M: Memory>(store: &M) {
+pub async fn a_claim_made_after_a_merge_gets_an_id_nobody_holds(store: &LogMemory) {
     let keeps = EntityId("thing:contract-ids-keep".into());
     let folds = EntityId("thing:contract-ids-fold".into());
     ensure(store, &keeps).await;
@@ -5941,9 +5935,7 @@ pub async fn a_claim_made_after_a_merge_gets_an_id_nobody_holds<M: Memory>(store
 /// **A capture with two faults is told the same fault by every store.** The
 /// fields are judged before the receipt: a reserved key beside a receipt that
 /// names nothing is refused for the key.
-pub async fn a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key<M: Memory>(
-    store: &M,
-) {
+pub async fn a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key(store: &LogMemory) {
     let subject = EntityId("thing:contract-two-faults".into());
     ensure(store, &subject).await;
     let refused = store
@@ -5973,7 +5965,7 @@ pub async fn a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key<
 /// an edit naming it is refused for the bot that owns the handle and lands for
 /// another identity. Both halves, or a guard that refused every identity would
 /// pass.
-pub async fn a_bots_own_boot_seats_are_not_its_own_to_set<M: Memory>(store: &M) {
+pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
     let bot = EntityId("bot:contract-ceiling-fold".into());
     ensure(store, &bot).await;
     // The seat count and the role the bot's boot claims are the same kind of
@@ -6014,8 +6006,8 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set<M: Memory>(store: &M) 
 /// Each is refused for the caller who owns the handle, and lands for
 /// another identity making the same change — proving the guard reads who is
 /// calling, not merely what changed.
-pub async fn the_ceiling_guard_reads_the_fold_across_every_edit_and_retract_path<M: Memory>(
-    store: &M,
+pub async fn the_ceiling_guard_reads_the_fold_across_every_edit_and_retract_path(
+    store: &LogMemory,
 ) {
     let bot = EntityId("bot:contract-ceiling-fold".into());
     ensure(store, &bot).await;
@@ -6162,9 +6154,7 @@ pub async fn the_ceiling_guard_reads_the_fold_across_every_edit_and_retract_path
 /// check never sees, because nothing was ever added. A full room refuses
 /// that edit exactly as it refuses a new thought with no drop named; a room
 /// with space still takes it.
-pub async fn update_fact_drawing_a_connection_edge_into_a_full_room_is_refused<M: Memory>(
-    store: &M,
-) {
+pub async fn update_fact_drawing_a_connection_edge_into_a_full_room_is_refused(store: &LogMemory) {
     let bot = EntityId("bot:contract-ceiling-room-via-edit".into());
     let a = EntityId("thing:jukebox".into());
     let c = EntityId("thing:the-fern".into());
@@ -6274,8 +6264,8 @@ pub async fn update_fact_drawing_a_connection_edge_into_a_full_room_is_refused<M
 /// capacity or not. Either way the boundary is exact: at the cap lands, one
 /// character over is refused. An ordinary claim — no connection edge — is
 /// never capped, at any length.
-pub async fn a_thoughts_body_is_capped_at_its_containers_own_value_or_the_default<M: Memory>(
-    store: &M,
+pub async fn a_thoughts_body_is_capped_at_its_containers_own_value_or_the_default(
+    store: &LogMemory,
 ) {
     let bot = EntityId("bot:contract-thought-body-cap-default".into());
     let a = EntityId("thing:jukebox".into());
@@ -6406,7 +6396,7 @@ pub async fn a_thoughts_body_is_capped_at_its_containers_own_value_or_the_defaul
 /// on a claim with no connection edge land at any length, and an edit that
 /// touches neither content nor details still lands on a thought that was
 /// seeded over the cap. Each refusal rests on the landing beside it.
-pub async fn a_thoughts_details_count_against_its_body_cap<M: Memory>(store: &M) {
+pub async fn a_thoughts_details_count_against_its_body_cap(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-details-cap".into());
     let a = EntityId("thing:jukebox".into());
     let b = EntityId("thing:battery".into());
@@ -6572,7 +6562,7 @@ pub async fn a_thoughts_details_count_against_its_body_cap<M: Memory>(store: &M)
 /// ordinary claim a thought. Paired in one case: each refusal rests on the
 /// landing beside it, so a store that never capped anything fails the
 /// second half and a store that capped everything fails the first.
-pub async fn the_default_body_cap_binds_only_a_thing_that_carries_a_capacity<M: Memory>(store: &M) {
+pub async fn the_default_body_cap_binds_only_a_thing_that_carries_a_capacity(store: &LogMemory) {
     let free = EntityId("person:contract-no-capacity-long-thought".into());
     let bound = EntityId("thing:contract-capacity-long-thought".into());
     let a = EntityId("thing:jukebox".into());
@@ -6686,10 +6676,8 @@ pub async fn the_default_body_cap_binds_only_a_thing_that_carries_a_capacity<M: 
 /// over the cap is, and so is an edit that draws the connection edge onto an
 /// already-long claim, turning it into a thought that is over the cap the
 /// moment it becomes one.
-pub async fn update_fact_over_the_body_cap_is_refused_on_content_and_on_the_edge_that_makes_it_a_thought<
-    M: Memory,
->(
-    store: &M,
+pub async fn update_fact_over_the_body_cap_is_refused_on_content_and_on_the_edge_that_makes_it_a_thought(
+    store: &LogMemory,
 ) {
     let bot = EntityId("bot:contract-thought-body-cap-via-edit".into());
     let a = EntityId("thing:jukebox".into());
@@ -6786,7 +6774,7 @@ pub async fn update_fact_over_the_body_cap_is_refused_on_content_and_on_the_edge
 /// does not reach — it runs at the MCP boundary, not inside the domain
 /// trait's `capture`, exactly as it already did for `THOUGHT_CAPACITY`
 /// before this change.)
-pub async fn a_thing_cannot_set_its_own_thought_body_cap_either<M: Memory>(store: &M) {
+pub async fn a_thing_cannot_set_its_own_thought_body_cap_either(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-body-cap-self".into());
     ensure(store, &bot).await;
 
@@ -6829,8 +6817,8 @@ pub async fn a_thing_cannot_set_its_own_thought_body_cap_either<M: Memory>(store
 /// behind before this guard existed. An edit that does not touch the
 /// content must still land; a rewrite that names new content over the cap
 /// is refused exactly as a fresh capture would be.
-pub async fn an_edit_that_leaves_an_over_cap_thoughts_content_untouched_still_lands<M: Memory>(
-    store: &M,
+pub async fn an_edit_that_leaves_an_over_cap_thoughts_content_untouched_still_lands(
+    store: &LogMemory,
 ) {
     let bot = EntityId("bot:contract-thought-cap-grandfathered".into());
     let a = EntityId("thing:jukebox".into());
@@ -6910,9 +6898,7 @@ pub async fn an_edit_that_leaves_an_over_cap_thoughts_content_untouched_still_la
 /// a borrow, spent and not yet repaid — and that is an allowed state an
 /// unrelated edit must not re-judge. Drawing a NEW thought into that same
 /// room is a different question, and it is still refused.
-pub async fn an_edit_to_a_thought_already_in_an_over_capacity_room_still_lands<M: Memory>(
-    store: &M,
-) {
+pub async fn an_edit_to_a_thought_already_in_an_over_capacity_room_still_lands(store: &LogMemory) {
     let bot = EntityId("bot:contract-room-over-capacity-edit".into());
     let a = EntityId("thing:jukebox".into());
     let b = EntityId("thing:battery".into());
@@ -7023,7 +7009,7 @@ pub async fn an_edit_to_a_thought_already_in_an_over_capacity_room_still_lands<M
 /// than its own capacity. A second write that also tries to borrow, with
 /// the debt still outstanding, is refused exactly as an ordinary full room
 /// is: the reserve does not stack.
-pub async fn a_borrow_crosses_the_ceiling_exactly_once<M: Memory>(store: &M) {
+pub async fn a_borrow_crosses_the_ceiling_exactly_once(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-borrow".into());
     let a = EntityId("thing:jukebox".into());
     let b = EntityId("thing:battery".into());
@@ -7100,7 +7086,7 @@ pub async fn a_borrow_crosses_the_ceiling_exactly_once<M: Memory>(store: &M) {
 /// it correctly, not whether `Sessions` computes it. A thought written
 /// before the cutoff is excluded from the live count; one written after it
 /// is not, and neither is ever archived by ageing alone.
-pub async fn an_aged_thought_frees_the_room<M: Memory>(store: &M) {
+pub async fn an_aged_thought_frees_the_room(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-aging".into());
     let a = EntityId("thing:the-couch".into());
     let b = EntityId("thing:the-air-filter".into());
@@ -7188,7 +7174,7 @@ pub async fn an_aged_thought_frees_the_room<M: Memory>(store: &M) {
 /// refusal that follows says how many aged thoughts it left out of the
 /// count. Without the first half the second passes on a store that ignores
 /// capacity on an edit.
-pub async fn an_edit_into_a_room_counts_it_the_way_a_capture_does<M: Memory>(store: &M) {
+pub async fn an_edit_into_a_room_counts_it_the_way_a_capture_does(store: &LogMemory) {
     let bot = EntityId("bot:contract-edit-ages-room".into());
     let a = EntityId("thing:the-couch".into());
     let b = EntityId("thing:the-air-filter".into());
@@ -7293,7 +7279,7 @@ pub async fn an_edit_into_a_room_counts_it_the_way_a_capture_does<M: Memory>(sto
 /// and landed when a slot is free. A thought that is still live is never judged:
 /// keeping it in a full room is an ordinary edit. Without the last half, the
 /// first passes on a store that refuses every edit to a full room.
-pub async fn touching_an_aged_thought_into_a_full_room_is_refused<M: Memory>(store: &M) {
+pub async fn touching_an_aged_thought_into_a_full_room_is_refused(store: &LogMemory) {
     let bot = EntityId("bot:contract-keep-aged-room".into());
     let a = EntityId("thing:the-couch".into());
     let b = EntityId("thing:the-air-filter".into());
@@ -7402,7 +7388,7 @@ pub async fn touching_an_aged_thought_into_a_full_room_is_refused<M: Memory>(sto
 /// archived** — proven on its own, not assumed from the status filter a
 /// capacity check happens to also use. An ordinary `update_fact` archive,
 /// with no drop involved at all, is what frees the slot here.
-pub async fn an_archived_thought_frees_its_slot<M: Memory>(store: &M) {
+pub async fn an_archived_thought_frees_its_slot(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-archive".into());
     let a = EntityId("thing:jukebox".into());
     let b = EntityId("thing:battery".into());
@@ -7470,7 +7456,7 @@ pub async fn an_archived_thought_frees_its_slot<M: Memory>(store: &M) {
 /// naive fix that merely stores whatever the room happened to serve would
 /// still show the right name by coincidence, and once after, which only a
 /// genuinely permanent id survives.
-pub async fn a_dropped_thoughts_edge_survives_the_pointers_own_rename<M: Memory>(store: &M) {
+pub async fn a_dropped_thoughts_edge_survives_the_pointers_own_rename(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-rename".into());
     let pointer_v1 = EntityId("thing:contract-thought-pointer-v1".into());
     let pointer_v2 = EntityId("thing:contract-thought-pointer-v2".into());
@@ -7569,7 +7555,7 @@ pub async fn a_dropped_thoughts_edge_survives_the_pointers_own_rename<M: Memory>
 /// reads the same claim's history twice, around two ordinary reads of the
 /// bot, and asserts nothing about it moved — not the count of writes, not the
 /// moment of the newest one.
-pub async fn reading_a_bots_thoughts_never_touches_their_history<M: Memory>(store: &M) {
+pub async fn reading_a_bots_thoughts_never_touches_their_history(store: &LogMemory) {
     let bot = EntityId("bot:contract-thought-touch".into());
     let pointer = EntityId("thing:jukebox".into());
     let thought = capture(
@@ -7612,7 +7598,7 @@ pub async fn reading_a_bots_thoughts_never_touches_their_history<M: Memory>(stor
 }
 
 /// Every shape survives the trip, each with an object of the kind it requires.
-pub async fn every_edge_shape_reads_back<M: Memory>(store: &M) {
+pub async fn every_edge_shape_reads_back(store: &LogMemory) {
     let shapes = [
         (EdgeShape::Location, EntityKind::PLACE),
         (EdgeShape::Membership, EntityKind::ORG),
@@ -7647,7 +7633,7 @@ pub async fn every_edge_shape_reads_back<M: Memory>(store: &M) {
 /// entity never came to exist at all — both prove a refused write did not
 /// land. (Recalling a nonexistent entity is a miss by contract, so a spec
 /// probing a subject it never ensured accepts the miss as its proof.)
-async fn assert_nothing_recorded<M: Memory>(store: &M, subject: &EntityId) {
+async fn assert_nothing_recorded(store: &LogMemory, subject: &EntityId) {
     match store.recall(subject).await {
         Ok(facts) => assert!(facts.is_empty(), "nothing must be written: {facts:?}"),
         Err(MemoryError::UnknownEntity { .. }) => {}
@@ -7657,7 +7643,7 @@ async fn assert_nothing_recorded<M: Memory>(store: &M, subject: &EntityId) {
 
 /// An object of the wrong kind for its shape is refused outright, and the
 /// fact does not land either — the edge is part of the write, not a garnish.
-pub async fn a_wrong_kind_edge_object_is_refused<M: Memory>(store: &M) {
+pub async fn a_wrong_kind_edge_object_is_refused(store: &LogMemory) {
     let subject = EntityId::person("person:contract-miskinded");
     let err = store
         .capture(NewFact {
@@ -7678,7 +7664,7 @@ pub async fn a_wrong_kind_edge_object_is_refused<M: Memory>(store: &M) {
 /// typo'd object is where ask-across quietly rots: the edge points at a node
 /// nobody else references, so the walk comes back empty and nothing looks
 /// wrong. It comes back as candidates instead, and nothing is written.
-pub async fn an_edge_object_is_screened_by_the_guard<M: Memory>(store: &M) {
+pub async fn an_edge_object_is_screened_by_the_guard(store: &LogMemory) {
     let object = EntityId("place:contract-shelbyville".into());
     add(
         store,
@@ -7736,7 +7722,7 @@ pub async fn an_edge_object_is_screened_by_the_guard<M: Memory>(store: &M) {
 /// STORAGE: the patch is applied to a record in memory either way, and only
 /// a real store can say that a cleared key left the rows under the fact
 /// rather than lingering there to be read back on the next call.
-pub async fn update_fact_sets_and_clears_a_field<M: Memory>(store: &M) {
+pub async fn update_fact_sets_and_clears_a_field(store: &LogMemory) {
     let subject = EntityId::person("person:contract-field-edit");
     let captured = capture(
         store,
@@ -7793,7 +7779,7 @@ pub async fn update_fact_sets_and_clears_a_field<M: Memory>(store: &M) {
 /// own row each move the newest moment and move no key's. A thing nobody wrote
 /// a key on has no key ages, and a thing that does not exist is a miss and not
 /// an empty answer.
-pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was<M: Memory>(store: &M) {
+pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was(store: &LogMemory) {
     let subject = EntityId::person("person:contract-ages");
     let first = capture(
         store,
@@ -7929,7 +7915,7 @@ pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was<M: 
 /// with the thing, and the key the record sets reaches the thing while the caller's
 /// claim carries none. The refusals: a record about another thing makes nothing, and
 /// no write but a creation takes the list.
-pub async fn a_creation_writes_the_records_beside_its_first_claim_in_one_act<M: Memory>(store: &M) {
+pub async fn a_creation_writes_the_records_beside_its_first_claim_in_one_act(store: &LogMemory) {
     let subject = EntityId::person("person:contract-alongside");
     let record = NewFact {
         fields: [("kept".to_string(), "by the engine".to_string())]
@@ -8021,7 +8007,7 @@ pub async fn a_creation_writes_the_records_beside_its_first_claim_in_one_act<M: 
 /// queue, and its `as_of` would move, at each deploy. Writing the record, and
 /// rewriting it, leave the newest moment as it was. The pair: a claim of the
 /// thing's own, written after the record, moves it.
-pub async fn a_bookkeeping_write_is_no_change_of_the_thing<M: Memory>(store: &M) {
+pub async fn a_bookkeeping_write_is_no_change_of_the_thing(store: &LogMemory) {
     use crate::memory::RELEASE_NOTES_TOLD;
     use crate::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
     let subject = EntityId::person("person:contract-bookkept");
@@ -8105,7 +8091,7 @@ pub async fn a_bookkeeping_write_is_no_change_of_the_thing<M: Memory>(store: &M)
 /// of its own with an id of its own, so a history hanging off a record's id
 /// would return a hundred histories of length one — which is the same
 /// firehose the caller already had, and counts nothing.
-pub async fn a_key_written_many_times_holds_one_value_and_counts<M: Memory>(store: &M) {
+pub async fn a_key_written_many_times_holds_one_value_and_counts(store: &LogMemory) {
     let subject = EntityId::person("person:contract-counted");
     let key = "donuts_eaten";
     let written = 100;
@@ -8183,7 +8169,7 @@ pub async fn a_key_written_many_times_holds_one_value_and_counts<M: Memory>(stor
 /// It also reads the declaration back, because the fold travels through the
 /// store's own type rows: a store that dropped the column would keep every
 /// key on newest-wins and give no other sign of it.
-pub async fn a_counter_totals_its_writes_and_keeps_them<M: Memory>(store: &M) {
+pub async fn a_counter_totals_its_writes_and_keeps_them(store: &LogMemory) {
     let subject = EntityId::person("person:contract-totalled");
     store
         .declare_type(
@@ -8270,7 +8256,7 @@ pub async fn a_counter_totals_its_writes_and_keeps_them<M: Memory>(store: &M) {
 /// there is still a write that happened. Both halves in one case: the
 /// projection alone passes on a store that overwrites, and the history
 /// alone passes on one that never projects.
-pub async fn an_edit_appends_and_the_value_it_replaced_stays_in_the_history<M: Memory>(store: &M) {
+pub async fn an_edit_appends_and_the_value_it_replaced_stays_in_the_history(store: &LogMemory) {
     let subject = EntityId::person("person:contract-appended");
     let captured = capture(
         store,
@@ -8325,7 +8311,7 @@ pub async fn an_edit_appends_and_the_value_it_replaced_stays_in_the_history<M: M
 /// writes that put it there are still in its history, with the clear itself
 /// recorded as the write that took it off. Nothing is deleted from the
 /// substrate, which is the same one-way rule retraction runs on.
-pub async fn clearing_a_key_leaves_its_writes_behind<M: Memory>(store: &M) {
+pub async fn clearing_a_key_leaves_its_writes_behind(store: &LogMemory) {
     let subject = EntityId::person("person:contract-cleared");
     let captured = capture(
         store,
@@ -8381,7 +8367,7 @@ pub async fn clearing_a_key_leaves_its_writes_behind<M: Memory>(store: &M) {
 /// **The whole claim is versioned, not its words.** A correction that
 /// promotes a guess to the operator's own word is a write like any other,
 /// so the provenance of the earlier write is asserted here too.
-pub async fn a_correction_keeps_what_the_claim_used_to_say<M: Memory>(store: &M) {
+pub async fn a_correction_keeps_what_the_claim_used_to_say(store: &LogMemory) {
     let subject = EntityId::person("person:contract-corrected");
     let corrected = capture(
         store,
@@ -8478,7 +8464,7 @@ pub async fn a_correction_keeps_what_the_claim_used_to_say<M: Memory>(store: &M)
 /// moment is NOT disturbed by a later write. A caller asking when jojobot
 /// took a record in is asking a real question, and this must not answer it
 /// with the day somebody corrected the wording.
-pub async fn each_write_of_a_claim_records_its_own_moment<M: Memory>(store: &M) {
+pub async fn each_write_of_a_claim_records_its_own_moment(store: &LogMemory) {
     let subject = EntityId::person("person:contract-stamped");
     let claim = capture(
         store,
@@ -8542,8 +8528,8 @@ pub async fn each_write_of_a_claim_records_its_own_moment<M: Memory>(store: &M) 
 /// here as a record with an empty chain: an empty answer would be a store
 /// whose substrate was never filled, and reporting it as "this record says
 /// nothing" would hide that.
-pub async fn claim_history_of_no_record_is_a_miss_and_of_no_entity_is_an_entity_miss<M: Memory>(
-    store: &M,
+pub async fn claim_history_of_no_record_is_a_miss_and_of_no_entity_is_an_entity_miss(
+    store: &LogMemory,
 ) {
     let subject = EntityId::person("person:contract-chainless");
     let written = capture(
@@ -8587,7 +8573,7 @@ pub async fn claim_history_of_no_record_is_a_miss_and_of_no_entity_is_an_entity_
 /// on: an empty list means the thing is there and nothing was recorded
 /// under that key, which is a different instruction from "that handle is
 /// wrong".
-pub async fn history_of_an_unwritten_key_is_empty_and_of_no_entity_is_a_miss<M: Memory>(store: &M) {
+pub async fn history_of_an_unwritten_key_is_empty_and_of_no_entity_is_a_miss(store: &LogMemory) {
     let subject = EntityId::person("person:contract-unwritten");
     capture(
         store,
@@ -8628,7 +8614,7 @@ pub async fn history_of_an_unwritten_key_is_empty_and_of_no_entity_is_a_miss<M: 
 
 /// `update_fact` attaches an edge to a fact that didn't have one — the
 /// day-to-day path for an edge realized after the fact was captured.
-pub async fn update_fact_attaches_an_edge<M: Memory>(store: &M) {
+pub async fn update_fact_attaches_an_edge(store: &LogMemory) {
     let subject = EntityId::person("person:contract-edge-later");
     let captured = capture(
         store,
@@ -8675,7 +8661,7 @@ pub async fn update_fact_attaches_an_edge<M: Memory>(store: &M) {
 /// halves passes its own invariant. The
 /// comparison a dropped field cannot survive is against the CALLER's
 /// record, and this is the only place that comparison is made.
-pub async fn a_records_fields_survive_capture<M: Memory>(store: &M) {
+pub async fn a_records_fields_survive_capture(store: &LogMemory) {
     let subject = EntityId::person("person:contract-evented");
     let touched = EntityId("place:contract-kiln-yard".into());
     ensure(store, &touched).await;
@@ -8759,7 +8745,7 @@ pub async fn a_records_fields_survive_capture<M: Memory>(store: &M) {
 ///
 /// And it takes the whole write with it: a record is one write, so a ref
 /// that cannot be resolved leaves no half-recorded fact behind.
-pub async fn a_records_ref_is_screened_by_the_guard<M: Memory>(store: &M) {
+pub async fn a_records_ref_is_screened_by_the_guard(store: &LogMemory) {
     let subject = EntityId::person("person:contract-ref-guarded");
     ensure(store, &subject).await;
     let stranger = EntityId::person("person:contract-nobody-created-this");
@@ -8789,7 +8775,7 @@ pub async fn a_records_ref_is_screened_by_the_guard<M: Memory>(store: &M) {
 /// **The spec belongs in the shared contract because the refusal is the
 /// domain's**, so both stores answer for it: a rule one store enforces and
 /// the other does not is a rule that holds until somebody switches stores.
-pub async fn a_reserved_field_key_is_refused<M: Memory>(store: &M) {
+pub async fn a_reserved_field_key_is_refused(store: &LogMemory) {
     let subject = EntityId::person("person:contract-reserved-key");
     ensure(store, &subject).await;
 
@@ -8875,7 +8861,7 @@ pub async fn a_reserved_field_key_is_refused<M: Memory>(store: &M) {
 /// it.** Nothing is removed — that is the no-delete rule, and it is what
 /// makes this different from every store where taking something back means
 /// losing the evidence that it was ever said.
-pub async fn retracting_a_record_marks_it_and_records_why<M: Memory>(store: &M) {
+pub async fn retracting_a_record_marks_it_and_records_why(store: &LogMemory) {
     let subject = EntityId::person("person:contract-retracted");
     let event = capture(
         store,
@@ -8932,7 +8918,7 @@ pub async fn retracting_a_record_marks_it_and_records_why<M: Memory>(store: &M) 
 /// and not a caller's: it must state only what happened and that nobody
 /// said why, because a plausible-sounding reason here would be
 /// indistinguishable later from one somebody actually gave.
-pub async fn a_retraction_needs_no_reason<M: Memory>(store: &M) {
+pub async fn a_retraction_needs_no_reason(store: &LogMemory) {
     let subject = EntityId::person("person:contract-unreasoned");
     let event = capture(
         store,
@@ -8981,7 +8967,7 @@ pub async fn a_retraction_needs_no_reason<M: Memory>(store: &M) {
 /// refused.** Retracting twice, retracting the retraction, and editing the
 /// status back are the same wish wearing three faces — so no single one of
 /// them is the whole test.
-pub async fn a_retraction_is_one_way<M: Memory>(store: &M) {
+pub async fn a_retraction_is_one_way(store: &LogMemory) {
     let subject = EntityId::person("person:contract-oneway");
     let event = capture(
         store,
@@ -9066,7 +9052,7 @@ pub async fn a_retraction_is_one_way<M: Memory>(store: &M) {
 ///
 /// The record keeps it. That is where the marker means something, and
 /// [`Fact::is_retraction`] is read off it.
-pub async fn the_retraction_marker_is_not_one_of_the_things_fields<M: Memory>(store: &M) {
+pub async fn the_retraction_marker_is_not_one_of_the_things_fields(store: &LogMemory) {
     let subject = EntityId("thing:contract-marker-not-a-field".into());
     let claim = capture(
         store,
@@ -9130,7 +9116,7 @@ pub async fn the_retraction_marker_is_not_one_of_the_things_fields<M: Memory>(st
 ///
 /// **The refusal is one move, not a lockout.** The account is an ordinary
 /// record otherwise, and the repairs any record gets still reach it.
-pub async fn clearing_the_retraction_marker_is_refused<M: Memory>(store: &M) {
+pub async fn clearing_the_retraction_marker_is_refused(store: &LogMemory) {
     let subject = EntityId::person("person:contract-clear-marker");
     let event = capture(
         store,
@@ -9239,7 +9225,7 @@ pub async fn clearing_the_retraction_marker_is_refused<M: Memory>(store: &M) {
 
 /// An address naming nothing is the same miss an edit's is — never a new
 /// record, and never a silent success.
-pub async fn retracting_an_unknown_address_never_writes<M: Memory>(store: &M) {
+pub async fn retracting_an_unknown_address_never_writes(store: &LogMemory) {
     let subject = EntityId::person("person:contract-retract-miss");
     ensure(store, &subject).await;
     let missed = FactAddress::new(subject.clone(), FactId("f404".into()));
@@ -9287,9 +9273,9 @@ pub async fn retracting_an_unknown_address_never_writes<M: Memory>(store: &M) {
 /// [`support::Backing`], never twice by hand — two hand-written copies of
 /// this already existed and had already drifted: the stored one checked a
 /// candidate's reason and its source, the supplied one checked neither.
-pub async fn add_entity_guards_hold_for_stored_and_supplied<M: Memory, S: Memory>(
-    stored: &M,
-    supplied: &S,
+pub async fn add_entity_guards_hold_for_stored_and_supplied(
+    stored: &LogMemory,
+    supplied: &LogMemory,
 ) {
     add_entity_guards_hold_for(
         stored,
@@ -9303,7 +9289,10 @@ pub async fn add_entity_guards_hold_for_stored_and_supplied<M: Memory, S: Memory
     add_entity_guards_hold_for(supplied, &support::Supplied).await;
 }
 
-async fn add_entity_guards_hold_for<M: Memory, B: support::Backing<M>>(store: &M, backing: &B) {
+async fn add_entity_guards_hold_for<B: support::Backing<LogMemory>>(
+    store: &LogMemory,
+    backing: &B,
+) {
     let (existing, source) = backing.existing(store).await;
     let kind = existing.kind().expect("an existing handle names a kind");
 
@@ -9429,12 +9418,9 @@ async fn add_entity_guards_hold_for<M: Memory, B: support::Backing<M>>(store: &M
 /// so the caller passes a bare store for the stored half and one that
 /// resolves supplied records for the other — each asked the question it
 /// can actually answer.
-pub async fn an_existing_thing_appears_in_its_kinds_listing_stored_and_supplied<
-    M: Memory,
-    S: Memory,
->(
-    stored: &M,
-    supplied: &S,
+pub async fn an_existing_thing_appears_in_its_kinds_listing_stored_and_supplied(
+    stored: &LogMemory,
+    supplied: &LogMemory,
 ) {
     an_existing_thing_is_in_its_kinds_listing(
         stored,
@@ -9447,8 +9433,8 @@ pub async fn an_existing_thing_appears_in_its_kinds_listing_stored_and_supplied<
     .await;
     an_existing_thing_is_in_its_kinds_listing(supplied, &support::Supplied).await;
 }
-async fn an_existing_thing_is_in_its_kinds_listing<M: Memory, B: support::Backing<M>>(
-    store: &M,
+async fn an_existing_thing_is_in_its_kinds_listing<B: support::Backing<LogMemory>>(
+    store: &LogMemory,
     backing: &B,
 ) {
     let (existing, _source) = backing.existing(store).await;
@@ -9497,7 +9483,7 @@ async fn an_existing_thing_is_in_its_kinds_listing<M: Memory, B: support::Backin
 /// plausible-looking AI handle into a permanent record nobody chose.
 /// There is no override on this path either: a genuinely new
 /// entity is `add_entity`, then the capture — two deliberate steps.
-pub async fn capture_requires_an_existing_subject<M: Memory>(store: &M) {
+pub async fn capture_requires_an_existing_subject(store: &LogMemory) {
     let known = EntityId::person("person:contract-zenith");
     add(store, NewEntity::new(known.clone(), "Zenith", "user-named")).await;
 
@@ -9594,7 +9580,7 @@ pub async fn capture_requires_an_existing_subject<M: Memory>(store: &M) {
 /// refused rather than quietly becoming a new node. This is where ask-across
 /// rots silently — the edge points at something nobody else references, the
 /// walk comes back empty, and nothing looks wrong.
-pub async fn capture_requires_an_existing_edge_object<M: Memory>(store: &M) {
+pub async fn capture_requires_an_existing_edge_object(store: &LogMemory) {
     let subject = EntityId::person("person:contract-edge-stranger");
     add(
         store,
@@ -9653,7 +9639,7 @@ pub async fn capture_requires_an_existing_edge_object<M: Memory>(store: &M) {
 /// and no spec is one where deleting the check leaves the whole suite
 /// green, and the hole is exactly the interesting one: an edge realized
 /// after the fact is the day-to-day way edges get drawn.
-pub async fn update_fact_requires_an_existing_edge_object<M: Memory>(store: &M) {
+pub async fn update_fact_requires_an_existing_edge_object(store: &LogMemory) {
     let subject = EntityId::person("person:contract-late-edge");
     let captured = capture(
         store,
@@ -9727,7 +9713,7 @@ pub async fn update_fact_requires_an_existing_edge_object<M: Memory>(store: &M) 
 /// serving a claim about a different one, with no error and no warning.
 /// Storing the badge instead removes the handle from the row entirely:
 /// there is nothing left in it for a newcomer to inherit.
-pub async fn a_rename_and_a_recreated_handle_does_not_hijack_an_edge<M: Memory>(store: &M) {
+pub async fn a_rename_and_a_recreated_handle_does_not_hijack_an_edge(store: &LogMemory) {
     let subject = EntityId::person("person:contract-hijack-subject");
     let original = EntityId("thing:contract-hijack-target".into());
     ensure(store, &subject).await;
@@ -9791,7 +9777,7 @@ pub async fn a_rename_and_a_recreated_handle_does_not_hijack_an_edge<M: Memory>(
 /// `edge.object` and leaving `refs` to rest on "the same mechanism"
 /// would leave one of the three proven by argument while the other two
 /// are proven by a run.
-pub async fn a_rename_and_a_recreated_handle_does_not_hijack_a_ref<M: Memory>(store: &M) {
+pub async fn a_rename_and_a_recreated_handle_does_not_hijack_a_ref(store: &LogMemory) {
     let subject = EntityId::person("person:contract-ref-vacancy-onlooker");
     let original = EntityId("thing:contract-ref-vacancy".into());
     ensure(store, &subject).await;
@@ -9855,7 +9841,7 @@ pub async fn a_rename_and_a_recreated_handle_does_not_hijack_a_ref<M: Memory>(st
 /// vacated handle. `entity.parent` is stored as the badge the parent
 /// wears (rule 268), so the child keeps naming the renamed thing rather
 /// than silently adopting the newcomer.
-pub async fn a_rename_and_a_recreated_handle_does_not_hijack_a_parent<M: Memory>(store: &M) {
+pub async fn a_rename_and_a_recreated_handle_does_not_hijack_a_parent(store: &LogMemory) {
     let original = EntityId("thing:contract-parented-vacancy".into());
     add(
         store,
@@ -9913,7 +9899,7 @@ pub async fn a_rename_and_a_recreated_handle_does_not_hijack_a_parent<M: Memory>
 /// does — `to` naming the same handle as `from` is how a caller reparents
 /// without also picking a new slug, since a reslug and a reparent are
 /// independent axes of this one verb.
-pub async fn a_same_handle_rename_with_a_different_parent_reparents<M: Memory>(store: &M) {
+pub async fn a_same_handle_rename_with_a_different_parent_reparents(store: &LogMemory) {
     let old_home = EntityId("thing:contract-reparent-warehouse".into());
     let new_home = EntityId("thing:contract-reparent-workshop".into());
     let child = EntityId("thing:contract-reparent-crate".into());
@@ -9964,7 +9950,7 @@ pub async fn a_same_handle_rename_with_a_different_parent_reparents<M: Memory>(s
 /// the parent the thing already has, asks for nothing to happen — refused
 /// exactly as a same-handle call always was, before this verb learned to
 /// reparent.
-pub async fn a_same_handle_rename_naming_no_real_change_is_still_refused<M: Memory>(store: &M) {
+pub async fn a_same_handle_rename_naming_no_real_change_is_still_refused(store: &LogMemory) {
     let home = EntityId("thing:contract-reparent-cellar".into());
     let child = EntityId("thing:contract-reparent-satchel".into());
     add(store, NewEntity::new(home.clone(), "Cellar", "the roster")).await;
@@ -10012,7 +9998,7 @@ pub async fn a_same_handle_rename_naming_no_real_change_is_still_refused<M: Memo
 /// "unchanged."** A same-handle call naming a parent that does not exist is
 /// asking for something real, and the near-miss guard is what answers it —
 /// not the no-op refusal the two tests above rest on.
-pub async fn a_same_handle_rename_naming_an_unknown_parent_is_blocked<M: Memory>(store: &M) {
+pub async fn a_same_handle_rename_naming_an_unknown_parent_is_blocked(store: &LogMemory) {
     let child = EntityId("thing:contract-reparent-hamper".into());
     add(store, NewEntity::new(child.clone(), "Hamper", "the roster")).await;
 
@@ -10042,7 +10028,7 @@ pub async fn a_same_handle_rename_naming_an_unknown_parent_is_blocked<M: Memory>
 /// **An entity keeps the other names it answers to**, through the store and
 /// back. A nickname that survives only in the caller's request is a nickname
 /// the next session has never heard of.
-pub async fn add_entity_keeps_its_alternate_names<M: Memory>(store: &M) {
+pub async fn add_entity_keeps_its_alternate_names(store: &LogMemory) {
     let id = EntityId::person("person:contract-many-named");
     let added = add(
         store,
@@ -10116,7 +10102,7 @@ pub async fn add_entity_keeps_its_alternate_names<M: Memory>(store: &M) {
 /// nickname has to hit the same gate a write under the display name does, or
 /// a second record gets created under the name the user actually says and
 /// the facts split evenly between the two.
-pub async fn add_entity_screens_every_name_an_entity_answers_to<M: Memory>(store: &M) {
+pub async fn add_entity_screens_every_name_an_entity_answers_to(store: &LogMemory) {
     let known = EntityId::person("person:contract-many-labelled");
     add(
         store,
@@ -10171,7 +10157,7 @@ pub const SUPPLIED_VIEW_FOR_THE_GUARD_SPECS: &str = "view:loops";
 /// named, or a function that named every supplied record would pass. And after
 /// the check the stored row is what `add` wrote: finding the collision must not
 /// touch the row.
-pub async fn a_stored_row_at_a_supplied_handle_is_named_and_left_alone<M: Memory>(store: &M) {
+pub async fn a_stored_row_at_a_supplied_handle_is_named_and_left_alone(store: &LogMemory) {
     let real = EntityId("thing:contract-provision-collision".into());
     let alone = EntityId("thing:contract-provision-alone".into());
     add(
@@ -10244,7 +10230,7 @@ pub async fn a_stored_row_at_a_supplied_handle_is_named_and_left_alone<M: Memory
 ///
 /// **Every read that faulted, in one case**, because they fault for one
 /// reason and a case covering one of them says nothing about the rest.
-pub async fn a_claim_on_a_supplied_record_reads_back<M: Memory>(store: &M) {
+pub async fn a_claim_on_a_supplied_record_reads_back(store: &LogMemory) {
     let shipped = EntityId(SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
     let written = store
         .capture(state(NewFact {
@@ -10332,7 +10318,7 @@ pub async fn a_claim_on_a_supplied_record_reads_back<M: Memory>(store: &M) {
 ///
 /// ⚠️ **Takes the layer that resolves supplied records**, not the bare store:
 /// the bare store makes no document for a record it holds no row for.
-pub async fn a_claim_on_a_supplied_record_is_in_its_one_document<M: Memory>(served: &M) {
+pub async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogMemory) {
     let shipped = EntityId(SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
     let person = EntityId("person:kyle".into());
     add(
@@ -10429,7 +10415,7 @@ pub async fn a_claim_on_a_supplied_record_is_in_its_one_document<M: Memory>(serv
 /// ⛔️ **The miss half is what carries this case.** Asking only that the
 /// reads answer passes on a build where every read answers everything,
 /// which is exactly what a read with no gate of its own does.
-pub async fn every_entity_read_answers_for_a_supplied_record<M: Memory>(store: &M) {
+pub async fn every_entity_read_answers_for_a_supplied_record(store: &LogMemory) {
     let shipped = EntityId(SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
     let nobodys = EntityId("view:contract-no-such-view".into());
     let written = store
@@ -10592,12 +10578,9 @@ pub async fn every_entity_read_answers_for_a_supplied_record<M: Memory>(store: &
 /// stays the wider single-store proof; this is the doubled contract's own
 /// case, so the parity question cannot drift from the supplied one the same
 /// way the listing question already had.
-pub async fn a_captured_claim_reads_through_every_gated_read_stored_and_supplied<
-    M: Memory,
-    S: Memory,
->(
-    stored: &M,
-    supplied: &S,
+pub async fn a_captured_claim_reads_through_every_gated_read_stored_and_supplied(
+    stored: &LogMemory,
+    supplied: &LogMemory,
 ) {
     a_captured_claim_reads_through_every_gated_read(
         stored,
@@ -10617,8 +10600,8 @@ pub async fn a_captured_claim_reads_through_every_gated_read_stored_and_supplied
 /// this port has — `recall`, `fields`, `history`, `claim_history`,
 /// `claim_histories` and `backing` — asserting each answers with exactly
 /// what was just written.
-async fn a_captured_claim_reads_through_every_gated_read<M: Memory, B: support::Backing<M>>(
-    store: &M,
+async fn a_captured_claim_reads_through_every_gated_read<B: support::Backing<LogMemory>>(
+    store: &LogMemory,
     backing: &B,
 ) {
     let (existing, _source) = backing.existing(store).await;
@@ -10707,9 +10690,9 @@ async fn a_captured_claim_reads_through_every_gated_read<M: Memory, B: support::
 /// **Both halves, run once each**, the same way the reads above do: a store
 /// that refused every edit on a handle it did not itself create would pass
 /// the supplied half alone identically to one that resolves it correctly.
-pub async fn an_edit_on_a_captured_claim_lands_stored_and_supplied<M: Memory, S: Memory>(
-    stored: &M,
-    supplied: &S,
+pub async fn an_edit_on_a_captured_claim_lands_stored_and_supplied(
+    stored: &LogMemory,
+    supplied: &LogMemory,
 ) {
     an_edit_on_a_captured_claim_lands(
         stored,
@@ -10723,8 +10706,8 @@ pub async fn an_edit_on_a_captured_claim_lands_stored_and_supplied<M: Memory, S:
     an_edit_on_a_captured_claim_lands(supplied, &support::Supplied).await;
 }
 
-async fn an_edit_on_a_captured_claim_lands<M: Memory, B: support::Backing<M>>(
-    store: &M,
+async fn an_edit_on_a_captured_claim_lands<B: support::Backing<LogMemory>>(
+    store: &LogMemory,
     backing: &B,
 ) {
     let (existing, _source) = backing.existing(store).await;
@@ -10781,9 +10764,9 @@ async fn an_edit_on_a_captured_claim_lands<M: Memory, B: support::Backing<M>>(
 /// that refused every retraction on a handle it did not itself create would
 /// pass the supplied half alone identically to one that resolves it
 /// correctly.
-pub async fn a_retraction_on_a_captured_claim_lands_stored_and_supplied<M: Memory, S: Memory>(
-    stored: &M,
-    supplied: &S,
+pub async fn a_retraction_on_a_captured_claim_lands_stored_and_supplied(
+    stored: &LogMemory,
+    supplied: &LogMemory,
 ) {
     a_retraction_on_a_captured_claim_lands(
         stored,
@@ -10797,8 +10780,8 @@ pub async fn a_retraction_on_a_captured_claim_lands_stored_and_supplied<M: Memor
     a_retraction_on_a_captured_claim_lands(supplied, &support::Supplied).await;
 }
 
-async fn a_retraction_on_a_captured_claim_lands<M: Memory, B: support::Backing<M>>(
-    store: &M,
+async fn a_retraction_on_a_captured_claim_lands<B: support::Backing<LogMemory>>(
+    store: &LogMemory,
     backing: &B,
 ) {
     let (existing, _source) = backing.existing(store).await;
@@ -10850,7 +10833,7 @@ async fn a_retraction_on_a_captured_claim_lands<M: Memory, B: support::Backing<M
 /// **Paired with a stored rename that still works**, or a store that
 /// refuses every rename outright would pass this case identically to
 /// the one it exists to catch.
-pub async fn a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op<M: Memory>(store: &M) {
+pub async fn a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(store: &LogMemory) {
     let shipped = EntityId(SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
     let target = EntityId("view:contract-supplied-rename-target".into());
 
@@ -10921,8 +10904,8 @@ pub async fn a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op<M: Memo
 /// **The pair of every assertion is the one beside it**: a store that kept only
 /// the latest row would pass the last version and fail the first, and one that
 /// kept the order wrongly would fail the sequence of sessions.
-pub async fn an_entity_history_returns_each_earlier_value_in_order_naming_its_session<M: Memory>(
-    store: &M,
+pub async fn an_entity_history_returns_each_earlier_value_in_order_naming_its_session(
+    store: &LogMemory,
 ) {
     let marge = EntityId("person:teddy".into());
     store
@@ -11056,8 +11039,8 @@ pub async fn an_entity_history_returns_each_earlier_value_in_order_naming_its_se
 ///
 /// **Paired with the control beside it**: the lone thing is read after the
 /// merges, so a history that took every version in the store would fail it.
-pub async fn a_merge_is_in_the_history_of_the_survivor_and_of_the_children_it_moved<M: Memory>(
-    store: &M,
+pub async fn a_merge_is_in_the_history_of_the_survivor_and_of_the_children_it_moved(
+    store: &LogMemory,
 ) {
     let keep = EntityId("topic:contract-hollow".into());
     let dup = EntityId("topic:contract-brook".into());
@@ -11182,7 +11165,7 @@ pub async fn a_merge_is_in_the_history_of_the_survivor_and_of_the_children_it_mo
 ///
 /// **Paired with a live entity, untouched by the same write** — the negative
 /// alone would pass on a store that answered `archived` for everything.
-pub async fn archive_entity_persists_the_reason_and_the_moment<M: Memory>(store: &M) {
+pub async fn archive_entity_persists_the_reason_and_the_moment(store: &LogMemory) {
     let target = add(
         store,
         NewEntity::new(
@@ -11250,7 +11233,7 @@ pub async fn archive_entity_persists_the_reason_and_the_moment<M: Memory>(store:
 ///
 /// **Paired with a fresh archive, which still lands** — the negative alone
 /// would pass on a store that refused every archive outright.
-pub async fn a_second_archive_is_refused_not_overwritten<M: Memory>(store: &M) {
+pub async fn a_second_archive_is_refused_not_overwritten(store: &LogMemory) {
     let target = add(
         store,
         NewEntity::new(
@@ -11297,7 +11280,7 @@ pub async fn a_second_archive_is_refused_not_overwritten<M: Memory>(store: &M) {
 ///
 /// **Paired with a genuinely stored entity, which still archives** — a store
 /// that refused every archive outright would pass the negative alone.
-pub async fn an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op<M: Memory>(store: &M) {
+pub async fn an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(store: &LogMemory) {
     let shipped = EntityId(SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
     let err = store
         .archive_entity(&shipped, "a mistaken write", None)
@@ -11339,7 +11322,7 @@ pub async fn an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op<M: Me
 /// or a store that answered `SuppliedHandle` for every not-found handle
 /// would pass this case identically to the one it exists to catch (rule
 /// 234).
-pub async fn a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op<M: Memory>(store: &M) {
+pub async fn a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(store: &LogMemory) {
     let shipped = EntityId(SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into());
     let stored = EntityId("thing:contract-supplied-merge-stored".into());
     add(
@@ -11426,7 +11409,7 @@ pub async fn a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op<M: M
 /// `HandleMoved` for every not-found handle would still pass the
 /// second half alone, and one that answered `UnknownEntity` for every
 /// not-found handle would still pass the first half alone.
-pub async fn a_second_rename_of_a_stale_handle_reports_where_it_went<M: Memory>(store: &M) {
+pub async fn a_second_rename_of_a_stale_handle_reports_where_it_went(store: &LogMemory) {
     let was = EntityId("thing:contract-double-rename-was".into());
     add(
         store,
@@ -11487,7 +11470,7 @@ pub async fn a_second_rename_of_a_stale_handle_reports_where_it_went<M: Memory>(
 
 /// An entity write with a malformed field is refused outright — a name that
 /// could break out of its frontmatter line never reaches the store.
-pub async fn malformed_entity_fields_are_rejected<M: Memory>(store: &M) {
+pub async fn malformed_entity_fields_are_rejected(store: &LogMemory) {
     let id = EntityId::person("person:contract-injector");
     for (name, source, crm) in [
         ("", "user-named", None),
@@ -11522,7 +11505,7 @@ pub async fn malformed_entity_fields_are_rejected<M: Memory>(store: &M) {
 /// another. A validator that accepted only one of those refused the link
 /// outright to every other layer, which left the entity with no way to
 /// record it at all.
-pub async fn a_cross_link_takes_the_task_layers_own_grammar<M: Memory>(store: &M) {
+pub async fn a_cross_link_takes_the_task_layers_own_grammar(store: &LogMemory) {
     let id = EntityId::person("person:contract-crosslink");
     add(
         store,
@@ -11548,7 +11531,7 @@ pub async fn a_cross_link_takes_the_task_layers_own_grammar<M: Memory>(store: &M
 /// The two fields are written together and asserted apart, because they
 /// are two columns and a widening that reaches one leaves the other
 /// exactly as it was.
-pub async fn a_field_at_the_validators_limit_survives_storage<M: Memory>(store: &M) {
+pub async fn a_field_at_the_validators_limit_survives_storage(store: &LogMemory) {
     let id = EntityId::person("person:contract-brimful");
     let source = format!("{:-<200}", "contract-source-");
     let crm = format!("{:0<200}", "card:");
@@ -11582,7 +11565,7 @@ pub async fn a_field_at_the_validators_limit_survives_storage<M: Memory>(store: 
 // --- declared types ------------------------------------------------------
 
 /// Declare a type the store is expected to keep.
-async fn declare<M: Memory>(store: &M, declared: DeclaredType) -> DeclaredType {
+async fn declare(store: &LogMemory, declared: DeclaredType) -> DeclaredType {
     let name = declared.name.clone();
     store
         .declare_type(declared, None)
@@ -11591,7 +11574,7 @@ async fn declare<M: Memory>(store: &M, declared: DeclaredType) -> DeclaredType {
 }
 
 /// One type out of the store's own listing.
-async fn read_type<M: Memory>(store: &M, name: &str) -> DeclaredType {
+async fn read_type(store: &LogMemory, name: &str) -> DeclaredType {
     store
         .declared_types()
         .await
@@ -11609,7 +11592,7 @@ async fn read_type<M: Memory>(store: &M, name: &str) -> DeclaredType {
 /// them by name would replace an order somebody chose with one nobody did.
 /// It is asserted with keys whose declared order is NOT their alphabetical
 /// order, or a sorting store passes this unchanged.
-pub async fn a_declared_type_reads_back<M: Memory>(store: &M) {
+pub async fn a_declared_type_reads_back(store: &LogMemory) {
     let declared = DeclaredType::new(
         "contract-tenancy",
         vec![
@@ -11646,7 +11629,7 @@ pub async fn a_declared_type_reads_back<M: Memory>(store: &M) {
 /// no reader can reason from that — the operator's ruling. Declared out of
 /// alphabetical order on purpose, or a store that happens to keep
 /// declaration order passes this unchanged.
-pub async fn the_type_roster_is_ordered_by_name<M: Memory>(store: &M) {
+pub async fn the_type_roster_is_ordered_by_name(store: &LogMemory) {
     let one_key = |name: &str| DeclaredType::new(name, vec![Field::required("k", ValueType::Text)]);
     declare(store, one_key("contract-zebra-roster")).await;
     declare(store, one_key("contract-apple-roster")).await;
@@ -11677,7 +11660,7 @@ pub async fn the_type_roster_is_ordered_by_name<M: Memory>(store: &M) {
 /// A type is the set of keys it names now. One that accumulated every key
 /// it had ever named would describe no record at all, and every match
 /// against it would report keys the writer had already dropped as lacking.
-pub async fn declaring_a_type_again_replaces_its_keys<M: Memory>(store: &M) {
+pub async fn declaring_a_type_again_replaces_its_keys(store: &LogMemory) {
     declare(
         store,
         DeclaredType::new(
@@ -11724,7 +11707,7 @@ pub async fn declaring_a_type_again_replaces_its_keys<M: Memory>(store: &M) {
 ///
 /// Both halves: the refusal, and that the refusal wrote nothing. A store
 /// that errored after inserting the name would pass the first alone.
-pub async fn a_type_with_no_keys_is_refused_and_writes_nothing<M: Memory>(store: &M) {
+pub async fn a_type_with_no_keys_is_refused_and_writes_nothing(store: &LogMemory) {
     let refused = store
         .declare_type(DeclaredType::new("contract-empty", vec![]), None)
         .await;
@@ -11765,7 +11748,7 @@ pub async fn a_type_with_no_keys_is_refused_and_writes_nothing<M: Memory>(store:
 /// declaration over that name is refused and changes nothing. And the same
 /// caller's own type still replaces on redeclare, so what was refused is
 /// the origin and not the act of redeclaring.
-pub async fn a_shipped_type_refuses_a_callers_redeclaration<M: Memory>(store: &M) {
+pub async fn a_shipped_type_refuses_a_callers_redeclaration(store: &LogMemory) {
     let shipped = DeclaredType::shipped(
         "contract-rota",
         vec![
@@ -11842,7 +11825,7 @@ pub async fn a_shipped_type_refuses_a_callers_redeclaration<M: Memory>(store: &M
 /// this; the refusal that follows names them; and a second shipped write —
 /// the software's own row replaced a second time, the way a reboot repeats
 /// the seed — does not touch, or duplicate, what the first one remembered.
-pub async fn a_shipped_write_displacing_a_callers_type_is_remembered<M: Memory>(store: &M) {
+pub async fn a_shipped_write_displacing_a_callers_type_is_remembered(store: &LogMemory) {
     let theirs = DeclaredType::new(
         "contract-roster",
         vec![Field::required("shift_lead", ValueType::Reference)],
@@ -11918,7 +11901,7 @@ pub async fn a_shipped_write_displacing_a_callers_type_is_remembered<M: Memory>(
 /// a shipped redeclaration would pass that case for the wrong reason, and
 /// every ordinary boot — landing on a name that was never a caller's —
 /// would cry wolf.
-pub async fn a_shipped_type_declared_fresh_displaces_nothing<M: Memory>(store: &M) {
+pub async fn a_shipped_type_declared_fresh_displaces_nothing(store: &LogMemory) {
     let shipped = DeclaredType::shipped(
         "contract-fresh-rota",
         vec![Field::required("starts", ValueType::Date)],
@@ -11958,7 +11941,7 @@ pub async fn a_shipped_type_declared_fresh_displaces_nothing<M: Memory>(store: &
 /// there is no list of legal keys anywhere and nothing to keep in step. A
 /// store keying its rows on the key name alone would lose one of these, and
 /// nothing above it could tell.
-pub async fn two_stored_types_may_name_one_key<M: Memory>(store: &M) {
+pub async fn two_stored_types_may_name_one_key(store: &LogMemory) {
     declare(
         store,
         DeclaredType::new(
@@ -11996,7 +11979,7 @@ pub async fn two_stored_types_may_name_one_key<M: Memory>(store: &M) {
 /// built system rather than in one pure function — a store that mangled a
 /// key name or a value type would leave the domain's own cases green and
 /// every real query wrong.
-pub async fn a_stored_type_matches_a_record_that_never_declared_it<M: Memory>(store: &M) {
+pub async fn a_stored_type_matches_a_record_that_never_declared_it(store: &LogMemory) {
     declare(
         store,
         DeclaredType::new(
@@ -12045,7 +12028,7 @@ pub async fn a_stored_type_matches_a_record_that_never_declared_it<M: Memory>(st
 /// every case against one store, so other cases' entities are legitimately
 /// there. The negative it rests on is a different kind, which must NOT be
 /// in a kind-scoped answer however many objects share the store.
-pub async fn a_graph_query_selects_a_kind_and_returns_its_prose<M: Memory>(store: &M) {
+pub async fn a_graph_query_selects_a_kind_and_returns_its_prose(store: &LogMemory) {
     let one = EntityId("bot:contract-graph-one".into());
     let two = EntityId("bot:contract-graph-two".into());
     let outsider = EntityId::person("person:contract-graph-outsider");
@@ -12124,7 +12107,7 @@ pub async fn a_graph_query_selects_a_kind_and_returns_its_prose<M: Memory>(store
 /// The negative is the same key with the other value, which must select
 /// the other record — a build ignoring the value passes the positive and
 /// fails here.
-pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge<M: Memory>(store: &M) {
+pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge(store: &LogMemory) {
     let gathering = EntityId("event:contract-graph-gathering".into());
     let coming = EntityId::person("person:contract-graph-coming");
     let staying = EntityId::person("person:contract-graph-staying");
@@ -12244,7 +12227,7 @@ pub async fn a_graph_query_filters_on_a_stored_value_and_walks_an_edge<M: Memory
 /// two entities never share one; and the id is not the handle, which is the
 /// half that fails on a store where the seam is still collapsed and the
 /// other two pass.
-pub async fn a_documents_id_is_not_the_handle_and_survives_a_rewrite<M: Memory>(store: &M) {
+pub async fn a_documents_id_is_not_the_handle_and_survives_a_rewrite(store: &LogMemory) {
     let held = EntityId::person("person:contract-stamped");
     let other = EntityId::person("person:contract-inked");
     ensure(store, &held).await;
@@ -12309,7 +12292,7 @@ pub async fn a_documents_id_is_not_the_handle_and_survives_a_rewrite<M: Memory>(
 ///
 /// **And a string held nowhere comes back empty**, so neither half passes
 /// on a store where the selection reaches everything or nothing.
-pub async fn a_value_is_found_without_naming_the_key_it_is_under<M: Memory>(store: &M) {
+pub async fn a_value_is_found_without_naming_the_key_it_is_under(store: &LogMemory) {
     let filed = EntityId::person("person:contract-filed");
     let spoken = EntityId::person("person:contract-spoken");
     ensure(store, &filed).await;
@@ -12384,7 +12367,7 @@ pub async fn a_value_is_found_without_naming_the_key_it_is_under<M: Memory>(stor
 /// Both halves: the edit's own answer, and a read after it, name the same
 /// handles, so the answer is read against what the store serves rather than
 /// against itself.
-pub async fn an_edit_serves_refs_under_the_handles_they_answer_to<M: Memory>(store: &M) {
+pub async fn an_edit_serves_refs_under_the_handles_they_answer_to(store: &LogMemory) {
     let first = EntityId("thing:contract-edit-refs-first".into());
     let second = EntityId("thing:contract-edit-refs-second".into());
     let subject = EntityId::person("person:contract-edit-refs-subject");
@@ -12443,7 +12426,7 @@ pub async fn an_edit_serves_refs_under_the_handles_they_answer_to<M: Memory>(sto
 /// **And the walk, because that is the property a caller wants.** The
 /// record read says the cell is empty; only the walk says the graph has
 /// stopped answering through it.
-pub async fn a_rewrite_can_take_the_edge_off_and_leaves_it_alone_otherwise<M: Memory>(store: &M) {
+pub async fn a_rewrite_can_take_the_edge_off_and_leaves_it_alone_otherwise(store: &LogMemory) {
     let fair = EntityId("event:contract-unlinked-fair".into());
     let went = EntityId::person("person:contract-unlinked-attended");
     let never = EntityId::person("person:contract-unlinked-absent");
@@ -12556,7 +12539,7 @@ pub async fn a_rewrite_can_take_the_edge_off_and_leaves_it_alone_otherwise<M: Me
 /// unmarked says the marker is not on everything, the taken-back one marked
 /// is the capability, and somebody no claim ever linked is reached by
 /// neither.
-pub async fn a_walk_marks_a_link_whose_claim_the_store_took_back<M: Memory>(store: &M) {
+pub async fn a_walk_marks_a_link_whose_claim_the_store_took_back(store: &LogMemory) {
     let gathering = EntityId("event:contract-withdrawn-gathering".into());
     let stood = EntityId::person("person:contract-withdrawn-stood");
     let pulled = EntityId::person("person:contract-withdrawn-pulled");
@@ -12643,7 +12626,7 @@ pub async fn a_walk_marks_a_link_whose_claim_the_store_took_back<M: Memory>(stor
 ///   names a key the rule names, so a record written before the rule stays
 ///   repairable; an edit that fixes it lands.
 /// - **A rule that does not read is refused when it is declared.**
-pub async fn a_types_must_refuses_a_claim_that_does_not_meet_it<M: Memory>(store: &M) {
+pub async fn a_types_must_refuses_a_claim_that_does_not_meet_it(store: &LogMemory) {
     // A type's rule is switched off in this release (rules 634 and 636); the case
     // runs again when it is switched on.
     if crate::memory::must::SWITCHED_OFF {
@@ -12854,7 +12837,7 @@ pub async fn a_types_must_refuses_a_claim_that_does_not_meet_it<M: Memory>(store
 /// follows the first lifting carries the second rule's own token, and that token
 /// lands the claim. **Paired**: a token for a rule the claim meets, a token of
 /// another thing, and a reason of blanks each lift nothing.
-pub async fn a_must_token_lifts_only_the_rule_it_names<M: Memory>(store: &M) {
+pub async fn a_must_token_lifts_only_the_rule_it_names(store: &LogMemory) {
     // A type's rule is switched off in this release (rules 634 and 636); the case
     // runs again when it is switched on.
     if crate::memory::must::SWITCHED_OFF {
@@ -12934,7 +12917,7 @@ pub async fn a_must_token_lifts_only_the_rule_it_names<M: Memory>(store: &M) {
 /// **A relative day in a rule counts from the caller's day**, the one a write
 /// carries, and from the store's own only when it carries none. The claim is
 /// filed under a day that is not the caller's, so the filing day is no stand-in.
-pub async fn a_must_relative_day_counts_from_the_callers_day<M: Memory>(store: &M) {
+pub async fn a_must_relative_day_counts_from_the_callers_day(store: &LogMemory) {
     // A type's rule is switched off in this release (rules 634 and 636); the case
     // runs again when it is switched on.
     if crate::memory::must::SWITCHED_OFF {
@@ -13007,7 +12990,7 @@ pub async fn a_must_relative_day_counts_from_the_callers_day<M: Memory>(store: &
 /// store holds it, and a claim that fails the rule is written, by capture and by
 /// an edit. **Paired**: the case that declares the rule and expects the refusal
 /// runs when the switch is on, so one of the two holds in every build.
-pub async fn a_stored_must_refuses_no_write_while_it_is_switched_off<M: Memory>(store: &M) {
+pub async fn a_stored_must_refuses_no_write_while_it_is_switched_off(store: &LogMemory) {
     if !crate::memory::must::SWITCHED_OFF {
         return;
     }
@@ -13055,7 +13038,7 @@ pub async fn a_stored_must_refuses_no_write_while_it_is_switched_off<M: Memory>(
     .await;
 }
 
-pub async fn a_trip_records_who_came_and_answers_from_either_end<M: Memory>(store: &M) {
+pub async fn a_trip_records_who_came_and_answers_from_either_end(store: &LogMemory) {
     let away = EntityId("event:contract-long-weekend".into());
     let home = EntityId("place:contract-harbour-end".into());
     let there = EntityId("place:contract-fjord-town".into());
@@ -13166,8 +13149,8 @@ pub async fn a_trip_records_who_came_and_answers_from_either_end<M: Memory>(stor
 /// The entities one attendance hop reaches from this one, in the direction
 /// asked. The two directions are two questions, which is why the direction
 /// is the argument.
-async fn walked_from<M: Memory>(
-    store: &M,
+async fn walked_from(
+    store: &LogMemory,
     from: &EntityId,
     direction: graph::Direction,
 ) -> Vec<EntityId> {
@@ -13212,7 +13195,7 @@ async fn walked_from<M: Memory>(
 /// it holds, the walk in to the dropped one reaches nothing, and the walk in to
 /// the held one reaches the holder. A second holder keeps the same key as its
 /// own field on two records, and nothing folds that, so the walk reaches both.
-pub async fn a_relation_walk_reads_what_a_thing_holds_now<M: Memory>(store: &M) {
+pub async fn a_relation_walk_reads_what_a_thing_holds_now(store: &LogMemory) {
     let holder = EntityId("thing:contract-walk-oak".into());
     let dropped = EntityId("thing:contract-walk-elm".into());
     let held = EntityId("thing:contract-walk-fir".into());
@@ -13324,10 +13307,8 @@ pub async fn a_relation_walk_reads_what_a_thing_holds_now<M: Memory>(store: &M) 
 /// writes one of them alone. The pair of
 /// [`a_relation_walk_reads_what_a_thing_holds_now`]: run on a store built in the
 /// old mode, in the fake and in the real store.
-pub async fn a_relation_walk_reads_what_a_thing_holds_now_on_a_store_from_before_the_change<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_relation_walk_reads_what_a_thing_holds_now_on_a_store_from_before_the_change(
+    store: &LogMemory,
 ) {
     let holder = EntityId("thing:contract-walk-oak".into());
     let dropped = EntityId("thing:contract-walk-elm".into());
@@ -13410,7 +13391,7 @@ pub async fn a_relation_walk_reads_what_a_thing_holds_now_on_a_store_from_before
     );
 }
 
-pub async fn a_declared_reference_key_is_walkable_against_the_store<M: Memory>(store: &M) {
+pub async fn a_declared_reference_key_is_walkable_against_the_store(store: &LogMemory) {
     let owner = EntityId::person("person:contract-relation-owner");
     let held = EntityId("thing:contract-relation-held".into());
     ensure(store, &owner).await;
@@ -13538,7 +13519,7 @@ pub async fn a_declared_reference_key_is_walkable_against_the_store<M: Memory>(s
 /// number of characters, and a cell wide enough for most of them holds a
 /// declaration that reads back as any handle at all, or fails on the
 /// write. A case that picks a short kind answers for the short kinds only.
-pub async fn a_reference_keeps_the_kind_it_points_at<M: Memory>(store: &M) {
+pub async fn a_reference_keeps_the_kind_it_points_at(store: &LogMemory) {
     store
         .declare_type(
             DeclaredType::new(
@@ -13595,7 +13576,7 @@ pub async fn a_reference_keeps_the_kind_it_points_at<M: Memory>(store: &M) {
 ///
 /// The real target is written in the same shape, so this cannot pass on a
 /// build that refuses every reference.
-pub async fn a_reference_must_name_an_entity_that_exists<M: Memory>(store: &M) {
+pub async fn a_reference_must_name_an_entity_that_exists(store: &LogMemory) {
     store
         .declare_type(
             DeclaredType::new(
@@ -13712,7 +13693,7 @@ pub async fn a_reference_must_name_an_entity_that_exists<M: Memory>(store: &M) {
 /// naming a thing that exists lands, or the rule is a wall. A list of handles is
 /// held to every item. And prose that merely looks like a handle stays prose: a
 /// handle inside a longer sentence, and a list with an item that is no handle.
-pub async fn a_field_naming_nothing_is_refused_under_any_key<M: Memory>(store: &M) {
+pub async fn a_field_naming_nothing_is_refused_under_any_key(store: &LogMemory) {
     let ledger = EntityId("thing:contract-blocks-ledger".into());
     ensure(store, &ledger).await;
     let real = EntityId("work:contract-blocks-real".into());
@@ -13800,7 +13781,7 @@ pub async fn a_field_naming_nothing_is_refused_under_any_key<M: Memory>(store: &
 /// answer under the new handle, and they keep answering so when the old name is
 /// taken by another thing. A list is held the same way, item by item, and a
 /// value that only looks like a handle stays as it was written.
-pub async fn a_handle_under_an_undeclared_key_follows_a_rename<M: Memory>(store: &M) {
+pub async fn a_handle_under_an_undeclared_key_follows_a_rename(store: &LogMemory) {
     let was = EntityId("work:contract-follows-was".into());
     let now = EntityId("work:contract-follows-relocated".into());
     let other = EntityId("work:contract-follows-other".into());
@@ -13913,7 +13894,7 @@ pub async fn a_handle_under_an_undeclared_key_follows_a_rename<M: Memory>(store:
 /// passes on a store nobody wants: a restore that forgets the archive reason
 /// leaves the history unwritable, and one that touched the claims or children
 /// would be undoing more than was done.
-pub async fn an_archived_entity_is_restored_and_nothing_else_moves<M: Memory>(store: &M) {
+pub async fn an_archived_entity_is_restored_and_nothing_else_moves(store: &LogMemory) {
     let board = EntityId("project:contract-restore-board".into());
     let card = EntityId("work:contract-restore-card".into());
     add(
@@ -14024,8 +14005,8 @@ pub async fn an_archived_entity_is_restored_and_nothing_else_moves<M: Memory>(st
 /// fires on the archived attendee and stays off the live one is the only
 /// shape that proves the check is reading the status rather than firing on
 /// everything.
-pub async fn a_walk_flags_a_link_drawn_by_a_claim_archived_through_an_ordinary_edit<M: Memory>(
-    store: &M,
+pub async fn a_walk_flags_a_link_drawn_by_a_claim_archived_through_an_ordinary_edit(
+    store: &LogMemory,
 ) {
     let party = EntityId("event:contract-archived-link-party".into());
     let moved_on = EntityId::person("person:contract-archived-link-moved-on");
@@ -14116,7 +14097,7 @@ pub async fn a_walk_flags_a_link_drawn_by_a_claim_archived_through_an_ordinary_e
 /// A contract case rather than a domain one: what is under test is that a
 /// STORE takes the write and the key is gone afterwards, which only a store
 /// can answer for.
-pub async fn a_declared_type_with_no_must_governs_no_write<M: Memory>(store: &M) {
+pub async fn a_declared_type_with_no_must_governs_no_write(store: &LogMemory) {
     store
         .declare_type(
             DeclaredType::new(
@@ -14169,8 +14150,8 @@ pub async fn a_declared_type_with_no_must_governs_no_write<M: Memory>(store: &M)
 }
 
 /// The slugs of the things whose stored fields satisfy `keep`, in the order given.
-async fn kept_by<M: Memory>(
-    store: &M,
+async fn kept_by(
+    store: &LogMemory,
     things: &[(EntityId, Vec<(&str, &str)>)],
     keep: impl Fn(&std::collections::BTreeMap<String, String>) -> bool,
 ) -> Vec<String> {
@@ -14189,7 +14170,7 @@ async fn kept_by<M: Memory>(
 /// what the store says each holds, and on what its records say, and the walk
 /// that recall uses answers the same filters through the same tree. A fake and a
 /// real store that folded differently would give different answers here.
-pub async fn a_filter_tree_gives_the_same_answer_from_every_store<M: Memory>(store: &M) {
+pub async fn a_filter_tree_gives_the_same_answer_from_every_store(store: &LogMemory) {
     use crate::memory::filter::Filter;
     use crate::memory::types::Compare;
 
@@ -14338,7 +14319,7 @@ pub async fn a_filter_tree_gives_the_same_answer_from_every_store<M: Memory>(sto
 /// **And it folds over ALL the thing's records rather than the kept ones.**
 /// A filter chooses which objects come back; it does not change what each
 /// one is.
-pub async fn a_thing_reads_back_as_its_fields_folded<M: Memory>(store: &M) {
+pub async fn a_thing_reads_back_as_its_fields_folded(store: &LogMemory) {
     let subject = EntityId("thing:contract-folded-thing".into());
     let sittings = [
         [("weight", "11"), ("wheel", "700c")],
@@ -14456,7 +14437,7 @@ pub async fn a_thing_reads_back_as_its_fields_folded<M: Memory>(store: &M) {
 /// the edit replaced. The agent edits a claim, is told it worked, reads it
 /// back on the record and in the history, and every reader of "what the
 /// thing IS" keeps serving the stale value.
-pub async fn the_newest_write_wins_however_old_the_record_it_landed_in<M: Memory>(store: &M) {
+pub async fn the_newest_write_wins_however_old_the_record_it_landed_in(store: &LogMemory) {
     let subject = EntityId("thing:contract-edited-older-record".into());
     let older = capture(
         store,
@@ -14537,9 +14518,7 @@ pub async fn the_newest_write_wins_however_old_the_record_it_landed_in<M: Memory
 /// **It states only the outcome and not a mechanism**: a build that stops the key
 /// at the claim passes, and so would one that gave a person a way to say which
 /// keys are theirs.
-pub async fn a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed<M: Memory>(
-    store: &M,
-) {
+pub async fn a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed(store: &LogMemory) {
     let person = EntityId::person("person:contract-occasion-deadline");
     let day = date(2026, 6, 1);
     let after = date(2026, 6, 2);
@@ -14597,7 +14576,7 @@ pub async fn a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed<
 /// off the THING and not merely off the record that carried it. A fold
 /// ranking records would find the key gone from the newest record, fall
 /// back to an older one, and resurrect a value nobody wrote back.
-pub async fn a_cleared_key_is_not_resurrected_by_an_older_record<M: Memory>(store: &M) {
+pub async fn a_cleared_key_is_not_resurrected_by_an_older_record(store: &LogMemory) {
     let subject = EntityId("thing:contract-cleared-key".into());
     capture(
         store,
@@ -14648,7 +14627,7 @@ pub async fn a_cleared_key_is_not_resurrected_by_an_older_record<M: Memory>(stor
 /// never carried the key, and the record that did still reads it back on a
 /// plain recall. Only the fold would know, and nothing told the caller to
 /// look there.
-pub async fn clearing_a_key_the_record_never_carried_changes_nothing<M: Memory>(store: &M) {
+pub async fn clearing_a_key_the_record_never_carried_changes_nothing(store: &LogMemory) {
     let subject = EntityId("thing:contract-clear-off-address".into());
     capture(
         store,
@@ -14711,7 +14690,7 @@ pub async fn clearing_a_key_the_record_never_carried_changes_nothing<M: Memory>(
 /// Both ends of the rule in one case, because a cap that always fires is
 /// indistinguishable from one that never does: a history inside the window
 /// comes back whole, with nothing left out.
-pub async fn a_long_history_is_cut_to_its_newest_and_says_how_many<M: Memory>(store: &M) {
+pub async fn a_long_history_is_cut_to_its_newest_and_says_how_many(store: &LogMemory) {
     let subject = EntityId("thing:contract-long-history".into());
     let written = graph::WRITES_SHOWN + 5;
     for nth in 1..=written {
@@ -14839,7 +14818,7 @@ pub async fn a_long_history_is_cut_to_its_newest_and_says_how_many<M: Memory>(st
 ///
 /// Paired with a claim nobody corrected: the once-written claim's count is
 /// the case that fails on a build where every claim reads as "revised".
-pub async fn a_read_of_facts_says_how_many_times_each_was_written<M: Memory>(store: &M) {
+pub async fn a_read_of_facts_says_how_many_times_each_was_written(store: &LogMemory) {
     let subject = EntityId::person("person:contract-revision-count");
     let once = capture(
         store,
@@ -14903,7 +14882,7 @@ pub async fn a_read_of_facts_says_how_many_times_each_was_written<M: Memory>(sto
 /// its object either, so there is nothing to count — the signal follows
 /// `include.facts` rather than asking a caller to name it twice, which
 /// would be the extra argument rule 155 exists to refuse.
-pub async fn a_walk_with_no_facts_carries_no_revision_counts<M: Memory>(store: &M) {
+pub async fn a_walk_with_no_facts_carries_no_revision_counts(store: &LogMemory) {
     let subject = EntityId::person("person:contract-no-facts-no-counts");
     capture(
         store,
@@ -14949,7 +14928,7 @@ pub async fn a_walk_with_no_facts_carries_no_revision_counts<M: Memory>(store: &
 /// One entity holding a claim nobody corrected and one corrected once —
 /// the same pairing the per-fact case above uses, so a build that only
 /// gets the single-write case right cannot pass both.
-pub async fn claim_histories_agrees_with_claim_history_per_fact<M: Memory>(store: &M) {
+pub async fn claim_histories_agrees_with_claim_history_per_fact(store: &LogMemory) {
     let subject = EntityId::person("person:contract-claim-histories");
     let once = capture(
         store,
@@ -15014,7 +14993,7 @@ pub async fn claim_histories_agrees_with_claim_history_per_fact<M: Memory>(store
 /// about the store rather than about the enum, and only a store can answer
 /// it. The negative is the filter: a pet is not returned by a listing of
 /// things, so the kind is carried rather than defaulted to something.
-pub async fn a_pet_is_its_own_kind_in_the_store<M: Memory>(store: &M) {
+pub async fn a_pet_is_its_own_kind_in_the_store(store: &LogMemory) {
     let cat = EntityId("pet:contract-pet-cat".into());
     ensure(store, &cat).await;
 
@@ -15052,7 +15031,7 @@ pub async fn a_pet_is_its_own_kind_in_the_store<M: Memory>(store: &M) {
 /// Both halves, because either alone passes on the wrong build. Without the
 /// refusal, nothing enforces the rule; without the write that succeeds, the
 /// case passes identically on a build that refuses every rhythm there is.
-pub async fn a_rhythm_is_refused_without_a_parent<M: Memory>(store: &M) {
+pub async fn a_rhythm_is_refused_without_a_parent(store: &LogMemory) {
     let owner = EntityId("thing:contract-kettle".into());
     let orphan = EntityId("rhythm:contract-descale".into());
     add(
@@ -15109,7 +15088,7 @@ pub async fn a_rhythm_is_refused_without_a_parent<M: Memory>(store: &M) {
 /// carry. Each refusal leaves nothing behind, and the same cadence with a
 /// policy lands too, so the refusals cannot pass on a store that refuses every
 /// loop.
-pub async fn a_rhythm_holding_advances_from_and_no_cadence_is_refused<M: Memory>(store: &M) {
+pub async fn a_rhythm_holding_advances_from_and_no_cadence_is_refused(store: &LogMemory) {
     let polish = EntityId("rhythm:polish".into());
     ensure(store, &polish).await;
     let mirror = store
@@ -15270,7 +15249,7 @@ pub async fn a_rhythm_holding_advances_from_and_no_cadence_is_refused<M: Memory>
 /// written.** Every other 29 February recurs from an even year and never from an
 /// odd one, so the same rule is refused with the odd basis, naming it, and leaves
 /// nothing behind, and lands with the even one.
-pub async fn a_rule_that_cannot_recur_from_the_loops_own_day_is_refused<M: Memory>(store: &M) {
+pub async fn a_rule_that_cannot_recur_from_the_loops_own_day_is_refused(store: &LogMemory) {
     let rule = "FREQ=YEARLY;INTERVAL=2;BYMONTH=2;BYMONTHDAY=29";
     let odd = EntityId("rhythm:contract-leap-odd".into());
     let even = EntityId("rhythm:contract-leap-even".into());
@@ -15318,10 +15297,8 @@ pub async fn a_rule_that_cannot_recur_from_the_loops_own_day_is_refused<M: Memor
 /// the rule never recurs from is refused naming it and leaves the loop as it
 /// was; one it recurs from lands. `anchored_on` decides over `counts_from`
 /// once the loop has one, so then a basis moved alone asks nothing.
-pub async fn a_write_that_moves_only_the_day_a_rule_runs_from_is_judged_against_the_stored_rule<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_write_that_moves_only_the_day_a_rule_runs_from_is_judged_against_the_stored_rule(
+    store: &LogMemory,
 ) {
     let rule = "FREQ=YEARLY;INTERVAL=2;BYMONTH=2;BYMONTHDAY=29";
     let id = EntityId("rhythm:contract-leap-moved".into());
@@ -15426,10 +15403,8 @@ pub async fn a_write_that_moves_only_the_day_a_rule_runs_from_is_judged_against_
 ///
 /// **The held day rides in the same case**, so a store that ignored the key
 /// would pass the second half alone.
-pub async fn a_snooze_day_holds_the_loop_back_only_while_the_snooze_is_the_last_check_in<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_snooze_day_holds_the_loop_back_only_while_the_snooze_is_the_last_check_in(
+    store: &LogMemory,
 ) {
     use crate::attention::{Carrier, Due, Rhythms};
     let swim = EntityId("rhythm:swim".into());
@@ -15494,7 +15469,7 @@ pub async fn a_snooze_day_holds_the_loop_back_only_while_the_snooze_is_the_last_
 /// Both halves, paired with the write that lands: the same promise with a
 /// parent is written, and the same edit that is refused for the day lands for
 /// a key that is not required.
-pub async fn a_promise_is_refused_without_a_parent_and_keeps_its_day<M: Memory>(store: &M) {
+pub async fn a_promise_is_refused_without_a_parent_and_keeps_its_day(store: &LogMemory) {
     // The promise kind's required day is a key the store holds once the kinds
     // are seeded, which a store's boot does and this case may not assume.
     let owner = EntityId("thing:contract-kettle".into());
@@ -15580,7 +15555,7 @@ pub async fn a_promise_is_refused_without_a_parent_and_keeps_its_day<M: Memory>(
 /// ⛔️ **The store does not ask whether the two really were duplicates.**
 /// That is the operator's judgement. What the store owes is that the act is
 /// recorded and readable from the thing it happened to.
-pub async fn folding_a_duplicate_makes_the_split_answer_whole<M: Memory>(store: &M) {
+pub async fn folding_a_duplicate_makes_the_split_answer_whole(store: &LogMemory) {
     let kept = EntityId::person("person:contract-folded-kept");
     let spare = EntityId::person("person:contract-folded-spare");
     add(
@@ -15710,7 +15685,7 @@ pub async fn folding_a_duplicate_makes_the_split_answer_whole<M: Memory>(store: 
 /// for it names the survivor (`Entity::merged_into`) and holds nothing of its
 /// own, so a caller can tell a folded thing from a bare one and knows where to
 /// read.
-pub async fn a_walk_from_a_folded_handle_says_where_it_went<M: Memory>(store: &M) {
+pub async fn a_walk_from_a_folded_handle_says_where_it_went(store: &LogMemory) {
     let kept = EntityId::person("person:contract-walk-survivor");
     let spare = EntityId::person("person:contract-walk-folded");
     add(
@@ -15805,9 +15780,7 @@ pub async fn a_walk_from_a_folded_handle_says_where_it_went<M: Memory>(store: &M
 /// **Paired in one read**: the survivor still carries its own alias, apart from
 /// the folded ones, so a fold that REPLACED the survivor's names with the
 /// duplicate's cannot pass, and one that moved the aliases cannot either.
-pub async fn a_fold_names_the_duplicates_names_on_the_survivor_and_moves_none<M: Memory>(
-    store: &M,
-) {
+pub async fn a_fold_names_the_duplicates_names_on_the_survivor_and_moves_none(store: &LogMemory) {
     let kept = EntityId::person("person:contract-names-kept");
     let spare = EntityId::person("person:contract-names-spare");
     add(
@@ -15926,7 +15899,7 @@ pub async fn a_fold_names_the_duplicates_names_on_the_survivor_and_moves_none<M:
 /// **Paired with a genuinely unknown address**, so this case cannot be told
 /// apart from a miss that was never anything else — those must read
 /// differently, or the sentence is really the old one wearing new prose.
-pub async fn a_stale_address_after_a_fold_says_where_it_went<M: Memory>(store: &M) {
+pub async fn a_stale_address_after_a_fold_says_where_it_went(store: &LogMemory) {
     let kept = EntityId::person("person:contract-relic-survivor");
     let spare = EntityId::person("person:contract-relic-forwarded");
     add(
@@ -16051,7 +16024,7 @@ pub async fn a_stale_address_after_a_fold_says_where_it_went<M: Memory>(store: &
 /// **The pair is in the same read**: a pointer that was already right stays
 /// exactly where it was, and a claim that rests on nothing still rests on
 /// nothing. Without them, rewriting every pointer to the survivor would pass.
-pub async fn a_fold_carries_the_lineage_that_points_at_what_it_moved<M: Memory>(store: &M) {
+pub async fn a_fold_carries_the_lineage_that_points_at_what_it_moved(store: &LogMemory) {
     let folded = EntityId::person("person:contract-quagmire");
     let survivor = EntityId::person("person:contract-towelie");
     let onlooker = EntityId::person("person:contract-gene");
@@ -16215,8 +16188,8 @@ pub async fn a_fold_carries_the_lineage_that_points_at_what_it_moved<M: Memory>(
 ///
 /// The pair of the first half is a rename that nears a thing that really is
 /// another's, which is blocked still.
-pub async fn a_survivor_renamed_after_a_fold_is_not_a_near_miss_of_its_folded_side<M: Memory>(
-    store: &M,
+pub async fn a_survivor_renamed_after_a_fold_is_not_a_near_miss_of_its_folded_side(
+    store: &LogMemory,
 ) {
     let folded = EntityId::person("person:contract-survives-first");
     let survivor = EntityId::person("person:contract-survives-second");
@@ -16342,8 +16315,8 @@ pub async fn a_survivor_renamed_after_a_fold_is_not_a_near_miss_of_its_folded_si
 /// after the rename so they already wear the current handle. A fix that
 /// only chased former handles and stopped sweeping the direct case would
 /// pass the first half of this case and fail the second.
-pub async fn a_fold_repoints_a_pointer_wearing_a_former_handle_of_the_folded_side<M: Memory>(
-    store: &M,
+pub async fn a_fold_repoints_a_pointer_wearing_a_former_handle_of_the_folded_side(
+    store: &LogMemory,
 ) {
     let before = EntityId::person("person:contract-fold-rename-before");
     let after = EntityId::person("person:contract-fold-rename-after");
@@ -16502,8 +16475,8 @@ pub async fn a_fold_repoints_a_pointer_wearing_a_former_handle_of_the_folded_sid
 /// What a thing HOLDS under one key, read the way a caller reads it: the
 /// folded value off a walk's own object, and the entities that same key
 /// reaches when it is walked by its name from the thing.
-async fn held_and_walked<M: Memory>(
-    store: &M,
+async fn held_and_walked(
+    store: &LogMemory,
     holder: &EntityId,
     key: &str,
 ) -> (Option<String>, Vec<EntityId>) {
@@ -16551,7 +16524,7 @@ async fn held_and_walked<M: Memory>(
 ///
 /// **Paired**: a holder pointing at an unrelated thing keeps its value, and
 /// a merge where nothing points at the duplicate changes no holder.
-pub async fn a_fold_repoints_a_reference_field_naming_the_folded_side<M: Memory>(store: &M) {
+pub async fn a_fold_repoints_a_reference_field_naming_the_folded_side(store: &LogMemory) {
     store
         .declare_type(
             DeclaredType::new(
@@ -16666,9 +16639,7 @@ pub async fn a_fold_repoints_a_reference_field_naming_the_folded_side<M: Memory>
 /// same place. A list that held BOTH sides holds the survivor once, at the place
 /// the first of them had. **Paired** with a list that names neither, which comes
 /// through unchanged.
-pub async fn a_fold_repoints_a_list_of_references_and_names_the_survivor_once<M: Memory>(
-    store: &M,
-) {
+pub async fn a_fold_repoints_a_list_of_references_and_names_the_survivor_once(store: &LogMemory) {
     store
         .declare_type(
             DeclaredType::new(
@@ -16779,7 +16750,7 @@ pub async fn a_fold_repoints_a_list_of_references_and_names_the_survivor_once<M:
 /// entity `add_entity` creates is permanently inert the moment it lands: every
 /// gated verb refuses to touch it again, and it is indistinguishable in the
 /// store from a genuine session except by trying to write to it.
-pub async fn add_entity_refuses_a_session_kind_handle<M: Memory>(store: &M) {
+pub async fn add_entity_refuses_a_session_kind_handle(store: &LogMemory) {
     let attempted = EntityId("session:contract-add-entity-session-gap".into());
     let err = store
         .add_entity(NewEntity::new(
@@ -16801,7 +16772,7 @@ pub async fn add_entity_refuses_a_session_kind_handle<M: Memory>(store: &M) {
 /// A week of usage is computed from run history at the read and held in no
 /// store, so a stored row at its handle would shadow nothing and could never be
 /// changed. The refusal names the read.
-pub async fn add_entity_refuses_a_usage_kind_handle<M: Memory>(store: &M) {
+pub async fn add_entity_refuses_a_usage_kind_handle(store: &LogMemory) {
     let attempted = EntityId("usage:contract-add-entity-usage-gap".into());
     let err = store
         .add_entity(NewEntity::new(
@@ -16824,7 +16795,7 @@ pub async fn add_entity_refuses_a_usage_kind_handle<M: Memory>(store: &M) {
 /// passed through the gate the other six call sites share. The check runs
 /// before either side's existence is resolved — a fold naming a session is
 /// wrong by its kind alone, whether or not a row for that handle exists.
-pub async fn merge_refuses_a_session_kind_handle_on_either_side<M: Memory>(store: &M) {
+pub async fn merge_refuses_a_session_kind_handle_on_either_side(store: &LogMemory) {
     let ordinary = add(
         store,
         NewEntity::new(
@@ -16874,7 +16845,7 @@ pub async fn merge_refuses_a_session_kind_handle_on_either_side<M: Memory>(store
 /// capture.** A refusal moves nothing, the room rides on it, and a thought
 /// that arrives is judged against the survivor's own cap. The positive halves
 /// sit beside each: a room with space and a thought exactly at the cap land.
-pub async fn a_merge_that_would_overfill_a_room_or_a_body_cap_is_refused<M: Memory>(store: &M) {
+pub async fn a_merge_that_would_overfill_a_room_or_a_body_cap_is_refused(store: &LogMemory) {
     let bot = EntityId("bot:contract-merge-room".into());
     let gutter = EntityId("thing:the-gutter".into());
     let needle = EntityId("thing:the-air-filter".into());
@@ -17038,7 +17009,7 @@ pub async fn a_merge_that_would_overfill_a_room_or_a_body_cap_is_refused<M: Memo
 /// protected: an inference is rewritten by any session, and still has to say how
 /// the new words are known, while the session that wrote a claim keeps its
 /// provenance without saying it. Promotion to testimony stays gated.
-pub async fn a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it<M: Memory>(store: &M) {
+pub async fn a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it(store: &LogMemory) {
     let subject = EntityId::person("person:contract-session-rewrite");
     add(
         store,
@@ -17259,10 +17230,8 @@ pub async fn a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it<M: Memo
 /// rule that another session's resend of unchanged values is not a rewrite has to
 /// compare the two as the same value, or it holds for text and fails for every
 /// field that links to a thing.
-pub async fn a_resend_of_a_handle_valued_field_on_another_sessions_testimony_is_not_a_rewrite<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_resend_of_a_handle_valued_field_on_another_sessions_testimony_is_not_a_rewrite(
+    store: &LogMemory,
 ) {
     let subject = EntityId::person("person:contract-resent-link");
     let target = EntityId::person("person:contract-resent-target");
@@ -17309,8 +17278,8 @@ pub async fn a_resend_of_a_handle_valued_field_on_another_sessions_testimony_is_
 /// lands from any session, and so does archiving. Only testimony is protected: an
 /// inference's fields are edited by any session. Every refusal sits beside the
 /// same edit made where it is allowed.
-pub async fn a_testimony_claims_value_fields_belong_to_the_session_that_wrote_it<M: Memory>(
-    store: &M,
+pub async fn a_testimony_claims_value_fields_belong_to_the_session_that_wrote_it(
+    store: &LogMemory,
 ) {
     let subject = EntityId::person("person:contract-testified-values");
     add(
@@ -17536,9 +17505,7 @@ pub async fn a_testimony_claims_value_fields_belong_to_the_session_that_wrote_it
 /// own refusal for such a caller, so the key answers first. A caller who may
 /// write the key still meets the testimony refusal, and so does a caller who
 /// edits a value key: each refusal sits beside the one it is not.
-pub async fn a_ceiling_key_on_another_sessions_testimony_gets_the_key_refusal<M: Memory>(
-    store: &M,
-) {
+pub async fn a_ceiling_key_on_another_sessions_testimony_gets_the_key_refusal(store: &LogMemory) {
     let subject = EntityId("bot:contract-ceiling-order".into());
     add(
         store,
@@ -17603,9 +17570,7 @@ pub async fn a_ceiling_key_on_another_sessions_testimony_gets_the_key_refusal<M:
 /// no thing behind either. Without the last two this case passes on a store
 /// that creates first and captures after, and leaves an empty thing whenever
 /// the second step refuses.
-pub async fn an_entity_created_with_a_first_claim_is_made_whole_or_not_at_all<M: Memory>(
-    store: &M,
-) {
+pub async fn an_entity_created_with_a_first_claim_is_made_whole_or_not_at_all(store: &LogMemory) {
     // The kinds' keys, or a reference key holding no handle is a key nobody declared.
     let id = |handle: &str| EntityId(handle.to_string());
     let first_claim = |subject: &EntityId, fields: &[(&str, &str)]| {
@@ -17690,7 +17655,7 @@ pub async fn an_entity_created_with_a_first_claim_is_made_whole_or_not_at_all<M:
 /// and a key jojobot computed reach the thing.** Not part of the contract list,
 /// which runs on a store as it is: this is run on a store built so own fields
 /// stay, in the fake and in the real store, until the change is the default.
-pub async fn own_fields_stay_while_settings_and_computed_keys_reach<M: Memory>(store: &M) {
+pub async fn own_fields_stay_while_settings_and_computed_keys_reach(store: &LogMemory) {
     let thing = EntityId("thing:contract-stays".into());
     add(
         store,
@@ -17773,7 +17738,7 @@ pub async fn own_fields_stay_while_settings_and_computed_keys_reach<M: Memory>(s
 /// [`own_fields_stay_while_settings_and_computed_keys_reach`]: not part of the
 /// contract list, which runs on a store as it is, and run on a store built in the
 /// old mode in the fake and in the real store, so both answer for the mode.
-pub async fn own_fields_reach_their_thing_on_a_store_from_before_the_change<M: Memory>(store: &M) {
+pub async fn own_fields_reach_their_thing_on_a_store_from_before_the_change(store: &LogMemory) {
     let thing = EntityId("thing:contract-reaches".into());
     add(
         store,
@@ -17851,7 +17816,7 @@ pub async fn own_fields_reach_their_thing_on_a_store_from_before_the_change<M: M
 /// field named as a setting moves, in one call, and reaches the thing from that
 /// write on. A key named in both bags of one call is refused, and so is a key
 /// that only describes the claim in the setting bag.
-pub async fn a_setting_bag_reaches_the_thing_and_a_key_stays_in_its_bag<M: Memory>(store: &M) {
+pub async fn a_setting_bag_reaches_the_thing_and_a_key_stays_in_its_bag(store: &LogMemory) {
     let thing = EntityId("thing:contract-bags".into());
     add(
         store,
@@ -18075,7 +18040,7 @@ pub async fn a_setting_bag_reaches_the_thing_and_a_key_stays_in_its_bag<M: Memor
 /// kind of edit that changes a bag: a setting cleared, written again, an own field
 /// moved to the settings, and an own field cleared. Each answer is compared with a
 /// read of the same claim, and `sets` is never a key the claim does not hold.
-pub async fn a_write_answers_with_the_bags_a_read_of_the_claim_serves<M: Memory>(store: &M) {
+pub async fn a_write_answers_with_the_bags_a_read_of_the_claim_serves(store: &LogMemory) {
     let subject = EntityId::person("person:contract-answer-bags");
     let mut new = NewFact::about(subject.clone(), "two bags", date(2026, 9, 1));
     new.fields = [
@@ -18181,7 +18146,7 @@ pub async fn a_write_answers_with_the_bags_a_read_of_the_claim_serves<M: Memory>
 /// the entity screen blocks writes no claim. A claim that a guard blocks takes
 /// the edit back with it, so a name is never changed under a refused claim; that
 /// is the half a store that edits first and captures after fails.
-pub async fn an_entity_edited_with_a_claim_is_made_whole_or_not_at_all<M: Memory>(store: &M) {
+pub async fn an_entity_edited_with_a_claim_is_made_whole_or_not_at_all(store: &LogMemory) {
     let thing = EntityId("thing:contract-claimed-edit".into());
     let rival = EntityId("thing:contract-claimed-rival".into());
     add(
@@ -18289,8 +18254,8 @@ pub async fn an_entity_edited_with_a_claim_is_made_whole_or_not_at_all<M: Memory
 /// under the rule (the negatives): the words, and the order together with any
 /// other field. The exemption is the document's alone: an `order` on a claim of
 /// any other kind is the writer's value like any other.
-pub async fn a_move_of_a_document_section_is_layout_and_its_words_stay_protected<M: Memory>(
-    store: &M,
+pub async fn a_move_of_a_document_section_is_layout_and_its_words_stay_protected(
+    store: &LogMemory,
 ) {
     use crate::memory::document;
     let fields = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
@@ -18409,7 +18374,7 @@ pub async fn a_move_of_a_document_section_is_layout_and_its_words_stay_protected
 /// verbatim answers says nothing about the shapes below: a pipe and a backslash
 /// in a heading, a Windows line break, tabs, trailing spaces, lines of spaces,
 /// indented code, non-ASCII text, a frontmatter block, and no final newline.
-pub async fn a_document_split_into_sections_joins_back_to_the_bytes_put<M: Memory>(store: &M) {
+pub async fn a_document_split_into_sections_joins_back_to_the_bytes_put(store: &LogMemory) {
     use crate::memory::document;
     let subject = EntityId("document:contract-notes".into());
     let text = "---\ntitle: a | b\n---\n\n# Heading with | a pipe and \\ a backslash  \n\n\
@@ -18456,8 +18421,8 @@ pub async fn a_document_split_into_sections_joins_back_to_the_bytes_put<M: Memor
 /// and keeps its provenance; archiving a claim, which carries its reason in the
 /// details, is the route itself and open to any session; and an inference is
 /// rewritten as it always was.
-pub async fn a_rewrite_of_testimony_details_belongs_to_the_session_that_wrote_it<M: Memory>(
-    store: &M,
+pub async fn a_rewrite_of_testimony_details_belongs_to_the_session_that_wrote_it(
+    store: &LogMemory,
 ) {
     let subject = EntityId::person("person:contract-details-rewrite");
     add(
@@ -18926,7 +18891,7 @@ macro_rules! all_cases {
 /// taken back gains a write of its own, and the account the act leaves is a
 /// first write. An ordinary capture names its session as it always did, which is
 /// the positive the rest is read against.
-pub async fn a_retraction_and_a_merge_record_the_session_that_made_them<M: Memory>(store: &M) {
+pub async fn a_retraction_and_a_merge_record_the_session_that_made_them(store: &LogMemory) {
     let thing = EntityId("topic:contract-acting-thing".into());
     let keep = EntityId("topic:contract-acting-keep".into());
     let dup = EntityId("topic:contract-acting-dup".into());
@@ -19041,7 +19006,7 @@ pub async fn a_retraction_and_a_merge_record_the_session_that_made_them<M: Memor
 /// stays on the record, and an edit of the own field is a second write of it.
 /// **Held on every layer**, because a layer that leaves the trails to the
 /// trait's default answers from its own `history`, which leaves these out.
-pub async fn a_key_that_stays_on_its_record_is_in_the_trails_with_its_moment<M: Memory>(store: &M) {
+pub async fn a_key_that_stays_on_its_record_is_in_the_trails_with_its_moment(store: &LogMemory) {
     let thing = EntityId("thing:contract-record-writes".into());
     add(
         store,
@@ -19128,9 +19093,7 @@ pub async fn a_key_that_stays_on_its_record_is_in_the_trails_with_its_moment<M: 
 /// records the reason in the record's own `archive_reason`.** Paired: an archive
 /// that sends no details changes none, and details sent back as they stand are
 /// no reason.
-pub async fn an_archive_with_a_reason_keeps_the_details_and_records_the_reason<M: Memory>(
-    store: &M,
-) {
+pub async fn an_archive_with_a_reason_keeps_the_details_and_records_the_reason(store: &LogMemory) {
     use crate::memory::ARCHIVE_REASON;
     let subject = EntityId("thing:contract-archive-reason".into());
     add(
@@ -19224,10 +19187,8 @@ pub async fn an_archive_with_a_reason_keeps_the_details_and_records_the_reason<M
 /// is not a bot set binds a bot's claim there; a cap a bot set on itself binds its
 /// own claim and spares another bot's. Paired in one contract: each refusal sits
 /// beside the claim that lands.
-pub async fn a_claim_is_a_thought_of_its_home_by_one_test_on_a_bot_and_on_anything_else<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_claim_is_a_thought_of_its_home_by_one_test_on_a_bot_and_on_anything_else(
+    store: &LogMemory,
 ) {
     let person = EntityId("person:contract-authorship-home".into());
     let alpha = EntityId("bot:contract-authorship-alpha".into());
@@ -19282,8 +19243,8 @@ pub async fn a_claim_is_a_thought_of_its_home_by_one_test_on_a_bot_and_on_anythi
 /// below names a run no row answers to: it reads as another bot's all the same,
 /// and its first write names the bot. Paired with the home's own claim, which
 /// reads as its own.
-pub async fn a_claim_names_the_bot_that_wrote_it_whether_or_not_its_run_has_a_row<M: Memory>(
-    store: &M,
+pub async fn a_claim_names_the_bot_that_wrote_it_whether_or_not_its_run_has_a_row(
+    store: &LogMemory,
 ) {
     let alpha = EntityId("bot:contract-writer-alpha".into());
     let beta = EntityId("bot:contract-writer-beta".into());
