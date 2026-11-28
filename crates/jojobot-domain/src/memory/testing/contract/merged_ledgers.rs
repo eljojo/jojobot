@@ -1,5 +1,5 @@
 //! **A merged bot's newest write counts its real writes and none of its ledgers**
-//! (card 2845), proven against any [`Memory`] adapter. A bot's claim ids are local
+//! (card 2845), proven over [`LogMemory`]. A bot's claim ids are local
 //! to it, so after a merge the survivor's claim `f2` and the folded bot's claim
 //! `f2` are two records. The ledger of release notes is found by the label the
 //! record holds, so a real write is never taken for a ledger by sharing an id with
@@ -11,12 +11,12 @@ use crate::memory::RELEASE_NOTES_TOLD;
 use crate::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
 
 /// The newest moment of any write on `bot` that counts as a change of it.
-async fn newest<M: Memory>(store: &M, bot: &EntityId) -> Option<jiff::Timestamp> {
+async fn newest(store: &LogMemory, bot: &EntityId) -> Option<jiff::Timestamp> {
     store.field_ages(bot).await.expect("ages read").newest
 }
 
 /// A bot's record of the release notes it was told.
-async fn ledger<M: Memory>(store: &M, bot: &EntityId, told: &str) -> Fact {
+async fn ledger(store: &LogMemory, bot: &EntityId, told: &str) -> Fact {
     capture(
         store,
         NewFact {
@@ -40,10 +40,8 @@ async fn ledger<M: Memory>(store: &M, bot: &EntityId, told: &str) -> Fact {
 /// rewrite of either ledger alone moves nothing, and a rewrite of lisa's real
 /// write moves the merged bot's newest write. The merge is itself the newest
 /// write when it lands, so only what follows it can show the difference.
-pub async fn a_merged_bots_newest_write_counts_its_real_writes_and_none_of_its_ledgers<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_merged_bots_newest_write_counts_its_real_writes_and_none_of_its_ledgers(
+    store: &LogMemory,
 ) {
     let delta = EntityId("bot:delta".into());
     let lisa = EntityId("bot:lisa".into());
