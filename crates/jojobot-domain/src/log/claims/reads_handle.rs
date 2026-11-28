@@ -8,9 +8,7 @@
 //!
 //! **It reads the State and nothing else.** Where the State cannot answer (it is
 //! behind its log) the read is an error, not a read of the store: there is no store
-//! beneath. TEMPORARY(9.3.5): the State also declines a thing a merge touched and a
-//! supplied record, and those reads are an error here until each decline retires
-//! with its card.
+//! beneath.
 
 use std::sync::Arc;
 

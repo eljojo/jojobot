@@ -732,7 +732,7 @@ mod tests {
                 let (calls, fail_at) = (calls.clone(), fail_at.clone());
                 std::sync::Arc::new(move || {
                     match calls.fetch_add(1, Ordering::SeqCst) == fail_at.load(Ordering::SeqCst) {
-                        true => Err(MemoryError::StateDeclines("a merged thing".into())),
+                        true => Err(MemoryError::Store("the view cannot be read".into())),
                         false => Ok(()),
                     }
                 })
@@ -756,9 +756,9 @@ mod tests {
         assert!(
             matches!(
                 page.outcome,
-                jojobot_query_api::ViewOutcome::Unreadable(_, MemoryError::StateDeclines(_))
+                jojobot_query_api::ViewOutcome::Unreadable(_, MemoryError::Store(_))
             ),
-            "a read the State does not serve was told as a refusal of the view"
+            "a read that failed was told as unreadable, not as a refusal of the view"
         );
     }
 }

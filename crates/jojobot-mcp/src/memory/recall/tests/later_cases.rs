@@ -1003,11 +1003,11 @@ async fn a_recall_under_a_parent_does_not_name_a_damaged_child_of_another_kind()
     );
 }
 
-/// **A read of a view the State does not serve stops the lookup and is never "no such
-/// view"** (rule 130). The lookup reads the view first; that read answers that the State
-/// does not serve it, and the stop says so instead of offering the views that exist.
+/// **A read of a view that fails stops the lookup and is never "no such view"** (rule 130).
+/// The lookup reads the view first; that read fails, and the stop says so instead of
+/// offering the views that exist.
 #[tokio::test]
-async fn a_view_the_state_does_not_serve_stops_the_lookup_and_is_not_no_such_view() {
+async fn a_view_that_cannot_be_read_stops_the_lookup_and_is_not_no_such_view() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let (healthy, blind) = healthy_and_down(Down::Nothing);
     // The first read of the lookup is the view itself: the gate declines that one.
@@ -1018,7 +1018,7 @@ async fn a_view_the_state_does_not_serve_stops_the_lookup_and_is_not_no_such_vie
             .claims_lender()
             .expect("the fake lends a State"),
         Arc::new(move || match calls.fetch_add(1, Ordering::SeqCst) {
-            0 => Err(MemoryError::StateDeclines("a merged thing".into())),
+            0 => Err(MemoryError::Store("the view cannot be read".into())),
             _ => Ok(()),
         }),
     ));
@@ -1027,11 +1027,8 @@ async fn a_view_the_state_does_not_serve_stops_the_lookup_and_is_not_no_such_vie
         .asked_by_name("alpha", of_nothing(), jiff::civil::date(2026, 11, 22))
         .await;
     assert!(
-        matches!(
-            stopped,
-            Err(ViewStop::Outage(MemoryError::StateDeclines(_)))
-        ),
-        "a view the State does not serve was not stopped as a failed read"
+        matches!(stopped, Err(ViewStop::Outage(MemoryError::Store(_)))),
+        "a view that could not be read was not stopped as a failed read"
     );
 }
 

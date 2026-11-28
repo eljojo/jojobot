@@ -530,10 +530,7 @@ fn too_big_to_read(
 /// outage, stored damage, or a read the State does not serve. A caller that takes a
 /// miss for "no such thing" must not take any of these for one (rule 130).
 pub(crate) fn is_a_failed_read(e: &MemoryError) -> bool {
-    matches!(
-        e,
-        MemoryError::Store(_) | MemoryError::StoredDamage { .. } | MemoryError::StateDeclines(_)
-    )
+    matches!(e, MemoryError::Store(_) | MemoryError::StoredDamage { .. })
 }
 
 /// **The word every memory refusal wears, in one exhaustive match.** There is
@@ -632,8 +629,6 @@ pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
         // The words do not occur once in the text: the call has to name them differently.
         MemoryError::TextEditMatches { .. } => Some(FixBy::Change),
         MemoryError::Store(_) => Some(FixBy::Retry),
-        // The State does not serve this read yet; the same call meets the same answer.
-        MemoryError::StateDeclines(_) => Some(FixBy::Change),
         MemoryError::FoldBehind { .. } | MemoryError::Indeterminate => None,
     }
 }
@@ -2417,15 +2412,6 @@ fn memory_error_arms(e: MemoryError) -> McpError {
         MemoryError::Store(msg) => {
             McpError::internal_error(crate::boundary::store_failed("this call", &msg), None)
         }
-        // **Not an outage**: the State answered that it does not serve this read yet.
-        // Sending the same call again meets the same answer, so the call has to change.
-        MemoryError::StateDeclines(what) => McpError::internal_error(
-            format!(
-                "this call is not served yet: the claims State does not serve {what}. \
-                 Sending the same call again will meet the same answer, so change the call."
-            ),
-            None,
-        ),
         MemoryError::Indeterminate => McpError::internal_error(e.to_string(), None),
         // **Damage is not an outage.** The store answered and what it holds is
         // wrong; the sentence names the damage and says a person must repair it,
@@ -3128,25 +3114,8 @@ pub(crate) mod tests {
         assert_error_word("Store", &outage, Some("retry"));
     }
 
-    /// **A read the State does not serve is not an outage** (rule 130): the same call
-    /// meets the same answer, so it is told as a call to change, and never as one
-    /// to try once more. An outage keeps its word.
-    #[test]
-    fn a_read_the_state_does_not_serve_is_told_apart_from_an_outage() {
-        let declined = memory_error(MemoryError::StateDeclines("a merged thing".into()));
-        assert!(
-            !declined.message.contains("Try once more"),
-            "a permanent decline was told as an outage: {}",
-            declined.message
-        );
-        assert_error_word("StateDeclines", &declined, Some("change"));
-        let outage = memory_error(MemoryError::Store("the store is gone".into()));
-        assert_error_word("Store", &outage, Some("retry"));
-    }
-
-    /// **A view whose read failed is never "no such view"** (rule 130): an outage, stored
-    /// damage and a read the State does not serve each stop the view's lookup as a failed
-    /// read, while a thing that is not there stays a miss. The State serves a merged thing
+    /// **A view whose read failed is never "no such view"** (rule 130): an outage and stored
+    /// damage each stop the view's lookup as a failed read, while a thing that is not there stays a miss. The State serves a merged thing
     /// or a supplied record as a stub today, so the three are told apart here by error.
     #[test]
     fn a_failed_read_is_told_apart_from_a_miss() {
@@ -3155,9 +3124,6 @@ pub(crate) mod tests {
             what: "a loop".into(),
             things: Vec::new(),
         }));
-        assert!(is_a_failed_read(&MemoryError::StateDeclines(
-            "a merged thing".into()
-        )));
         assert!(!is_a_failed_read(&MemoryError::UnknownEntity {
             attempted: "view:alpha".into(),
             nearest: Vec::new(),
@@ -3755,13 +3721,6 @@ pub(crate) mod tests {
                     ),
                 },
                 Some("person"),
-            ),
-            // **A read the State does not serve yet, set beside the outage it is not**:
-            // the same call meets the same answer, so the call changes.
-            (
-                "StateDeclines",
-                MemoryError::StateDeclines(s("a numbered address through a merged collection")),
-                Some("change"),
             ),
         ];
         rows

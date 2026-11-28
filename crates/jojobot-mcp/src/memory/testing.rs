@@ -711,17 +711,6 @@ pub(crate) fn healthy_and_blind_at(reads: usize) -> (Jojobot, Jojobot) {
     (healthy, blind.with_reads(gated))
 }
 
-/// [`healthy_and_blind_at`] with the fault of the failed read chosen: an outage, or a
-/// read the State does not serve.
-pub(crate) fn healthy_and_failing_at(
-    reads: usize,
-    fault: fn() -> MemoryError,
-) -> (Jojobot, Jojobot) {
-    let (healthy, blind) = healthy_and_down(Down::Nothing);
-    let gated = reads_failing_read_with(&healthy, reads, fault);
-    (healthy, blind.with_reads(gated))
-}
-
 /// **Two handlers over one store, the second reading through a handle whose
 /// State cannot answer**: its rail is uncertain and unfilled, so every read fails
 /// as a whole. The fault a write verb's read can meet now that its reads go

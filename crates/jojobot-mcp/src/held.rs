@@ -1300,64 +1300,6 @@ mod tests {
         );
     }
 
-    /// **A failed listing of what stands under what is no version; a listing the State
-    /// does not serve counts nothing under anything.** A parent with one child reads
-    /// as (1, 1) children. Whichever read fails with an outage, the version is either
-    /// unread (`None`) or still (1, 1), never (0, 0); and at the read of the listing a
-    /// declined read gives (0, 0) where the outage gives `None` (rule 130).
-    #[tokio::test]
-    async fn a_failed_listing_of_children_is_no_version_and_a_declined_one_counts_none() {
-        fn outage() -> MemoryError {
-            MemoryError::Store("the rail turned uncertain".into())
-        }
-        fn declined() -> MemoryError {
-            MemoryError::StateDeclines("a merged thing".into())
-        }
-        async fn children_at(at: usize, fault: fn() -> MemoryError) -> Option<(usize, usize)> {
-            let (healthy, blind) = healthy_and_failing_at(at, fault);
-            ensure(&healthy, "work:alpha").await;
-            healthy
-                .writes
-                .add_entity(NewEntity {
-                    parent: Some(EntityId::person("work:alpha")),
-                    ..NewEntity::new(EntityId::person("work:omega"), "omega", "fixture")
-                })
-                .await
-                .expect("the entity is created")
-                .written()
-                .expect("nothing blocks it");
-            match blind
-                .version_of(&Held::Entity("work:alpha".into()), &HeldMessages::default())
-                .await
-            {
-                Some(Version::Entity { children, .. }) => Some(children),
-                Some(other) => panic!("an entity has an entity version: {other:?}"),
-                None => None,
-            }
-        }
-        assert_eq!(
-            children_at(usize::MAX, outage).await,
-            Some((1, 1)),
-            "the positive these depart from"
-        );
-        let mut differ = false;
-        for at in 0..12 {
-            let failed = children_at(at, outage).await;
-            assert_ne!(
-                failed,
-                Some((0, 0)),
-                "a failed listing read as nothing under anything at read {at}"
-            );
-            if failed.is_none() && children_at(at, declined).await == Some((0, 0)) {
-                differ = true;
-            }
-        }
-        assert!(
-            differ,
-            "no read of the listing differs between an outage and a declined read"
-        );
-    }
-
     /// How a held thing stands now, as the held pass reads it.
     async fn version(jojobot: &Jojobot, handle: &str) -> Version {
         jojobot

@@ -6877,16 +6877,6 @@ pub enum MemoryError {
         /// from the sentence. Empty when it names them only in `what`.
         things: Vec<EntityId>,
     },
-    /// **The claims State does not serve this read yet**: a merged thing, a supplied
-    /// record or a numbered address it declines until each decline retires. The
-    /// State answered, and the same call sent again meets the same answer, so
-    /// this is not [`MemoryError::Store`], which says that trying again is
-    /// reasonable.
-    #[error(
-        "the claims State does not serve this read yet ({0}); sending the same call again \
-         meets the same answer"
-    )]
-    StateDeclines(String),
     /// **The store was reached and refused the write**: a rule it enforces
     /// itself (a key that would be held twice, a reference to nothing, a
     /// required value left out) stopped it. The word is the rule's kind and
