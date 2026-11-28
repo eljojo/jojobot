@@ -825,7 +825,7 @@ impl Jojobot {
     /// its lists' progress rows; a list carries its own progress and what each
     /// linked entry's work stands at. A thing with neither is whole by its version.
     /// Each is made by the call the read itself makes.
-    // TEMPORARY(9.3.6): the re-read goes when the answer path reads a thing and its
+    // TEMPORARY(9.3.6) `q-936-answer-path`: the re-read goes when the answer path reads a thing and its
     // held version at one State position; the plan block and the ticks it does not
     // compare go with it.
     async fn rendered_blocks_still_hold(

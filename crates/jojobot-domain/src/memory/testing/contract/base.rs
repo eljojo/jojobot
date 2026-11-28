@@ -1452,7 +1452,7 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
     );
 }
 
-/// TEMPORARY(9.3.5) kept witness: W: fold override of backing.
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: fold override of backing.
 pub async fn a_folded_value_says_who_backs_it(store: &LogMemory) {
     let subject = EntityId("person:contract-backing".into());
     add(
@@ -1655,7 +1655,7 @@ pub async fn a_summed_key_has_no_backing_to_report(store: &LogMemory) {
     );
 }
 
-/// TEMPORARY(9.3.5) kept witness: W: fold override of built_on.
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: fold override of built_on.
 pub async fn a_claims_lineage_is_walkable_from_its_source(store: &LogMemory) {
     let subject = EntityId("person:contract-lineage".into());
     add(
@@ -1818,7 +1818,7 @@ pub async fn a_claims_lineage_is_walkable_from_its_source(store: &LogMemory) {
     .await;
 }
 
-/// TEMPORARY(9.3.5) kept witness: W: fold override of referring_to.
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: fold override of referring_to.
 pub async fn referring_to_answers_from_the_far_end(store: &LogMemory) {
     let gate = EntityId("event:contract-krusty-fest".into());
     let other = EntityId("event:contract-leaving-party".into());
@@ -2669,7 +2669,7 @@ pub async fn the_chart_is_judged_against_the_chain_read_inside_the_write(store: 
     refused_for("stranger", &err);
 }
 
-/// TEMPORARY(9.3.5) kept witness: W per backend: refuses_unlicensed_write (merge).
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W per backend: refuses_unlicensed_write (merge).
 /// **A merge into the caller's own bot cannot carry a ceiling onto it, and the
 /// store decides that itself.** A caller-side check made before the merge
 /// leaves a gap a second session of the same bot can write a ceiling into, so
@@ -8000,7 +8000,7 @@ pub async fn a_creation_writes_the_records_beside_its_first_claim_in_one_act(sto
     );
 }
 
-/// TEMPORARY(9.3.5) kept witness: W per assembly of `newest` (fake, Dolt ages, Dolt boot reads).
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W per assembly of `newest` (fake, Dolt ages, Dolt boot reads).
 /// **A write of jojobot's own bookkeeping is no change of the thing.** The record
 /// of the release notes a bot was told is written at start and rewritten at every
 /// start that sends a note; if it counted, every bot would come back to defrag's
@@ -9256,7 +9256,7 @@ pub async fn retracting_an_unknown_address_never_writes(store: &LogMemory) {
 
 // --- the write guard, on the write path ----------------------------------
 
-/// TEMPORARY(9.3.5) kept witness: W: Stored/Supplied existence matrix.
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: Stored/Supplied existence matrix.
 /// 🚨 **An exact handle collision is refused and stays refused — no token
 /// clears it — and a near-miss is caught and its own override lifts it —
 /// asked of a stored row and a record the build supplies, in one call**
@@ -11732,7 +11732,7 @@ pub async fn a_type_with_no_keys_is_refused_and_writes_nothing(store: &LogMemory
     assert_eq!(read_type(store, "contract-not-empty").await.fields.len(), 1);
 }
 
-/// TEMPORARY(9.3.5) kept witness: W: old declaration gates.
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: old declaration gates.
 /// **A type that ships with the software is closed to callers, and the
 /// store is what closes it.**
 ///
@@ -15533,7 +15533,7 @@ pub async fn a_promise_is_refused_without_a_parent_and_keeps_its_day(store: &Log
         .expect("a key the kind does not require goes freely");
 }
 
-/// TEMPORARY(9.3.5) kept witness: W per backend: NothingToMerge.
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W per backend: NothingToMerge.
 /// 🚨 **A duplicate that got past the guard is repairable, and the repair
 /// is legible afterwards.**
 ///
@@ -16782,7 +16782,7 @@ pub async fn add_entity_refuses_a_usage_kind_handle(store: &LogMemory) {
     );
 }
 
-/// TEMPORARY(9.3.5) kept witness: W per side: session-kind gate on merge.
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W per side: session-kind gate on merge.
 /// **A session-kind handle is refused on either side of a merge.**
 ///
 /// `merge` moves rows directly rather than through `capture`, so it never

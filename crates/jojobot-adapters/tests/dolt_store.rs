@@ -3402,7 +3402,7 @@ async fn the_dolt_store_draws_the_edge_of_a_list_entry_that_names_one_thing() {
     memory::a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words(&memory).await;
 }
 
-/// TEMPORARY(9.3.5) kept witness: W: Stored/Supplied guard mount (Dolt).
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: Stored/Supplied guard mount (Dolt).
 /// **…and the supplied-record guard specs**, over a real store wired with
 /// the same shipped view [`memory::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS`]
 /// names — a near-miss is caught and its own override lifts it, an exact
@@ -4426,7 +4426,7 @@ async fn a_memory_with_gamma() -> (TestStore, jojobot_domain::log::claims::Reads
     (memory, dolt, gamma)
 }
 
-/// TEMPORARY(9.3.5) kept witness: W: SQL fast path hit.
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: SQL fast path hit.
 /// **A `fields` hit never pays for a listing of every entity.** `resolve`
 /// answers a live handle from one targeted row; the full listing exists only
 /// to say what a name that answered to nothing resembles, and a hit never
@@ -4456,7 +4456,7 @@ async fn a_fields_hit_answers_with_no_full_listing() {
     );
 }
 
-/// TEMPORARY(9.3.5) kept witness: W: SQL fast path miss.
+/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: SQL fast path miss.
 /// **A `fields` miss still comes back with its near candidates.** The fix
 /// above defers the full listing to the miss branch rather than removing it
 /// — the refusal's whole value is naming a way forward, and that still needs
