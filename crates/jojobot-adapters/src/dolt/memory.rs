@@ -2111,7 +2111,7 @@ fn gather_types(rows: &[sqlx::mysql::MySqlRow]) -> Result<Vec<DeclaredType>, Mem
 /// **A badge no entity wears**, drawn inside the caller's transaction — so the
 /// answer to "is it free" covers the row this call is about to write.
 ///
-/// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; goes with @work:q-936-mail-as-events and @work:q-936-sessions-as-events.
+/// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; owned by q-936-mail-as-events and q-936-sessions-as-events.
 async fn mint_badge(tx: &mut Transaction<'_, MySql>, draw: &Draw) -> Result<String, MemoryError> {
     ids::draw_free(tx, draw, "SELECT 1 FROM entity WHERE badge = ?", None)
         .await
@@ -2210,7 +2210,7 @@ async fn bots_of_the_runs_in(
     Ok(bots)
 }
 
-/// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; goes with @work:q-936-mail-as-events and @work:q-936-sessions-as-events.
+/// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; owned by q-936-mail-as-events and q-936-sessions-as-events.
 #[cfg(test)]
 async fn append_entity_write(
     tx: &mut Transaction<'_, MySql>,
@@ -2228,7 +2228,7 @@ async fn append_entity_write(
 /// merge appends for that child names the survivor, which is what a read of the
 /// child says from then on.
 ///
-/// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; goes with @work:q-936-mail-as-events and @work:q-936-sessions-as-events.
+/// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; owned by q-936-mail-as-events and q-936-sessions-as-events.
 async fn append_entity_version(
     tx: &mut Transaction<'_, MySql>,
     entity: &EntityId,
