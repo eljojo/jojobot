@@ -187,8 +187,10 @@ async fn scan_entity_part(part: usize) {
             "part {part} should have left at least {floor} documents behind, not {}",
             whole.len()
         );
+        let mut compared = 0;
         for doc in &whole {
             let Some(entity) = &doc.entity else { continue };
+            compared += 1;
             let by_id = memory
                 .scan_entity(&entity.id)
                 .await
@@ -201,6 +203,12 @@ async fn scan_entity_part(part: usize) {
             );
         }
 
+        // The control for the miss below: the loop compared documents, so a scan that answers
+        // a hit for every entity it holds is what the miss is told apart from.
+        assert!(
+            compared >= 1,
+            "part {part} compared no document, so the miss below proves nothing"
+        );
         let missing = EntityId("person:contract-nobody".into());
         assert_eq!(
             memory
