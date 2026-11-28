@@ -537,8 +537,9 @@ async fn a_scan_over_a_state_that_lists_a_thing_it_cannot_place_says_the_state_c
         .await
         .expect_err("a thing the State cannot place is not served");
     assert!(
-        matches!(&refused, crate::memory::MemoryError::Store(words)
-            if words.contains("person:alpha") && words.contains("contradicts itself")),
+        matches!(&refused, crate::memory::MemoryError::StoredDamage { what, things }
+            if what.contains("contradicts itself")
+                && things.iter().map(|thing| thing.0.as_str()).collect::<Vec<_>>() == ["person:alpha"]),
         "{refused:?}"
     );
 }
