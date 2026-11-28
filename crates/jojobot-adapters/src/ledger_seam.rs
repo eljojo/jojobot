@@ -93,6 +93,8 @@ mod supplied_edit_tests;
 mod write_result_links_tests;
 
 #[cfg(test)]
+mod claim_state_tests;
+#[cfg(test)]
 mod refused_composite_tests;
 #[cfg(test)]
 mod rows_submit_tests;
