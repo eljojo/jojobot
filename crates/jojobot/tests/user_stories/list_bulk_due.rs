@@ -19,30 +19,42 @@ async fn read_states(s: &Session, list: &str) -> Vec<String> {
         .call("recall", json!({"subject": list, "facts": true}))
         .await
         .json();
+    let objects = read["objects"].as_array().expect("recall returns objects");
+    assert_eq!(
+        objects.len(),
+        1,
+        "the requested list must be served: {read}"
+    );
+    assert_eq!(objects[0]["id"], list, "{read}");
+    assert!(objects[0]["fields"].is_object(), "{read}");
     read["objects"][0]["facts"]
         .as_array()
-        .map(|facts| {
-            facts
-                .iter()
-                .filter(|fact| CHORES.contains(&fact["content"].as_str().unwrap_or("")))
-                .map(|fact| {
-                    format!(
-                        "{}:{}",
-                        fact["content"].as_str().unwrap_or("?"),
-                        fact["status"].as_str().unwrap_or("?")
-                    )
-                })
-                .collect()
+        .expect("the list recall includes facts")
+        .iter()
+        .filter(|fact| CHORES.contains(&fact["content"].as_str().unwrap_or("")))
+        .map(|fact| {
+            format!(
+                "{}:{}",
+                fact["content"].as_str().expect("a claim has content"),
+                fact["status"].as_str().expect("a claim has status")
+            )
         })
-        .unwrap_or_default()
+        .collect()
 }
-
 /// The stored due moment of a list, when it holds one.
 async fn due_on(s: &Session, list: &str) -> Option<String> {
     let read = s
         .call("recall", json!({"subject": list, "keys": ["due_on"]}))
         .await
         .json();
+    let objects = read["objects"].as_array().expect("recall returns objects");
+    assert_eq!(
+        objects.len(),
+        1,
+        "the requested list must be served: {read}"
+    );
+    assert_eq!(objects[0]["id"], list, "{read}");
+    assert!(objects[0]["fields"].is_object(), "{read}");
     read["objects"][0]["fields"]["due_on"]
         .as_str()
         .map(str::to_string)
