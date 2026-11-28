@@ -1136,3 +1136,34 @@ async fn a_taken_back_number_is_not_issued_again_over_the_log() {
         "the numbered spelling is a former handle: {formers:?}"
     );
 }
+
+/// **The account a merge hands back names the survivor where its reason named the folded
+/// thing.** The reason mentions the thing being folded. The receipt's account and a later
+/// recall of the survivor serve the same words: the survivor's handle stands where the
+/// folded thing's did.
+#[tokio::test]
+async fn the_account_of_a_merge_names_the_survivor_in_the_receipt_and_in_a_later_recall() {
+    let (_world, port) = world().await;
+    let (homer, marge) = (person("homer"), person("marge"));
+    add(&port, &homer, "Homer").await;
+    add(&port, &marge, "Marge").await;
+    let merged = port
+        .writes
+        .merge(
+            &homer,
+            &marge,
+            Some("same as @person:homer"),
+            date(2026, 9, 3),
+            &person("sigma"),
+            None,
+        )
+        .await
+        .expect("merge ok");
+    assert_eq!(merged.record.content, "same as @person:marge");
+    let recalled = port.reads.recall(&marge).await.expect("recall ok");
+    let account = recalled
+        .iter()
+        .find(|fact| fact.address() == merged.record.address())
+        .expect("the survivor serves the account");
+    assert_eq!(account.content, "same as @person:marge");
+}

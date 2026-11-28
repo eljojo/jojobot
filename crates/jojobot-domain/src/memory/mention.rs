@@ -1203,6 +1203,23 @@ pub async fn rendered_fact_in<S: roster::NameSource + ?Sized>(
     Ok(())
 }
 
+/// **One claim a write hands back, rendered with the names the source holds now.** A write
+/// that renames what its words mention (a merge folds the thing its reason names) cannot
+/// render with the roster it made before it landed: that roster still wears the old
+/// handle. The roster is read again here, after the write.
+pub async fn rendered_fact_after<S: roster::NameSource + ?Sized>(
+    source: &S,
+    fact: &mut super::Fact,
+) -> Result<(), super::MemoryError> {
+    let declared = source.declared_types().await?;
+    let known = {
+        let texts = fact_texts(fact, &declared);
+        roster::roster_from(source, &texts, super::Wanted::default()).await?
+    };
+    render_fact_for_reader(&known.kinds, fact, &known.known, &declared);
+    Ok(())
+}
+
 /// **An edit of a claim's words prepared for writing, once, over any source of names.**
 /// The words that replace a find, and the words sent whole, resolve as a capture's do; a
 /// find and replace is made over the words a reader is served and written back with the

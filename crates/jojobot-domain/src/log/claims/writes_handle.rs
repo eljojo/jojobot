@@ -1415,7 +1415,7 @@ impl Writes {
         let call = log.entered("merge").await?;
         // The reason is text a reader meets: a mention in it is stored as a mark and one that
         // names nothing is refused before anything is written, as a claim's words are.
-        let (reason, known) = Box::pin(mention::prepared_reason(log, reason, true)).await?;
+        let (reason, _) = Box::pin(mention::prepared_reason(log, reason, true)).await?;
         // The runs behind the duplicate's claims, so a thought another bot's run wrote
         // takes no seat in the survivor's room.
         let asked = log.read(|state| state.first_runs_on(folded.as_str()))?;
@@ -1512,7 +1512,7 @@ impl Writes {
                 MemoryError::Store("the merge committed and its survivor is not held".to_string())
             })?;
         let mut record = record;
-        Box::pin(mention::rendered_fact_in(log, &mut record, &known)).await?;
+        Box::pin(mention::rendered_fact_after(log, &mut record)).await?;
         Ok(Merge {
             survivor: survived,
             folded: folded.clone(),
