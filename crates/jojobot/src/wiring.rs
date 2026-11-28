@@ -909,13 +909,10 @@ pub async fn boot_store_observed(
     // the rules' findings and the heartbeat home are the store's, given to the handle
     // because the domain reaches no store.
     //
-    // **The layers that follow a write follow it here**: the follower publishes what
-    // changed, so the search index reads it again, and the observer counts the call.
+    // **The layer that follows a write follows it here**: the follower publishes what
+    // changed, so the search index reads it again. The verbs of the log path are timed by
+    // the mcp layer, under the verb a caller named.
     let writes = jojobot_adapters::follower::served_writes(&served.writer(), clock, &bare_memory);
-    let writes = match observation.after_append() {
-        Some(observed) => writes.with_after_append(observed),
-        None => writes,
-    };
 
     let registry = timed(
         "startup-passes",

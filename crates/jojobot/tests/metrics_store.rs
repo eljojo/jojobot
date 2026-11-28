@@ -222,7 +222,7 @@ fn sample(text: &str, name: &str, labels: &[(&str, &str)]) -> Option<f64> {
 }
 
 #[tokio::test]
-async fn metrics_store_observer_counts_store_errors_on_all_five_rails_only() {
+async fn metrics_store_observer_counts_store_errors_on_all_four_rails_only() {
     let text = observed_calls().await;
     for (rail, operation) in STORE_CALLS {
         assert_eq!(
@@ -257,7 +257,7 @@ async fn metrics_store_observer_counts_store_errors_on_all_five_rails_only() {
 }
 
 #[tokio::test]
-async fn metrics_store_observer_times_the_operation_on_all_five_rails() {
+async fn metrics_store_observer_times_the_operation_on_all_four_rails() {
     let text = observed_calls().await;
     for (rail, operation) in STORE_CALLS {
         for outcome in ["ok", "store_error"] {
@@ -288,10 +288,10 @@ async fn metrics_store_observer_times_the_operation_on_all_five_rails() {
     }
 }
 
-/// **The per-verb timing is the one that outlives the per-port operation on the
-/// memory rail.** The mcp layer times every verb it answers, whatever store reads sit
-/// beneath it, so a verb that reads from the State leaves this series and no
-/// `memory` operation. One call of `recall` is counted and timed under its verb.
+/// **The per-verb timing is the one that times a memory verb.** The mcp layer times every
+/// verb it answers, whatever sits beneath it, so a verb that reads from the State leaves
+/// this series and no store operation. One call of `recall` is counted and timed under its
+/// verb.
 #[tokio::test]
 async fn metrics_store_times_each_verb_the_mcp_layer_answers() {
     use jojobot_mcp::observe::{CallEnd, CallObserver};
@@ -346,9 +346,7 @@ async fn metrics_store_observer_labels_are_closed_and_carry_no_record_data() {
             let rail = labels.get("rail").expect("a rail label");
             let operation = labels.get("operation").expect("an operation label");
             assert!(
-                STORE_CALLS.contains(&(rail.as_str(), operation.as_str()))
-                    || (rail == "memory"
-                        && matches!(operation.as_str(), "recall" | "echoed_defaults")),
+                STORE_CALLS.contains(&(rail.as_str(), operation.as_str())),
                 "{family}: {labels:?}"
             );
             for (key, value) in labels {

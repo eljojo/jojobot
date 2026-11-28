@@ -285,15 +285,13 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                 "outcome" => ends.contains(value.as_str()),
                 "rail" => matches!(
                     value.as_str(),
-                    "memory" | "mailboxes" | "sessions" | "teachings" | "requests"
+                    "mailboxes" | "sessions" | "teachings" | "requests"
                 ),
                 "operation" => {
                     use jojobot_adapters::observe::{
-                        MailboxOperation, MemoryOperation, RequestOperation, SessionOperation,
-                        TeachingOperation,
+                        MailboxOperation, RequestOperation, SessionOperation, TeachingOperation,
                     };
-                    MemoryOperation::ALL.iter().any(|op| op.as_str() == value)
-                        || MailboxOperation::ALL.iter().any(|op| op.as_str() == value)
+                    MailboxOperation::ALL.iter().any(|op| op.as_str() == value)
                         || SessionOperation::ALL.iter().any(|op| op.as_str() == value)
                         || TeachingOperation::ALL.iter().any(|op| op.as_str() == value)
                         || RequestOperation::ALL.iter().any(|op| op.as_str() == value)
@@ -335,7 +333,7 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
         has(
             &all,
             "jojobot_store_operation_duration_seconds",
-            &[("rail", "memory")]
+            &[("rail", "mailboxes")]
         ),
         "the production assembly installed the observer: {text}"
     );
