@@ -249,7 +249,9 @@ impl Reads {
             let found = state
                 .resolved_entity(entity)
                 .ok_or_else(|| state.unknown_entity(entity))?;
-            let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
+            let object = state
+                .resolve(&found.id.0)
+                .ok_or_else(|| contradicted(entity))?;
             served_object(state, object, entity)?;
             read(state, object, &state.declared_types_shared())
         })?
@@ -415,7 +417,7 @@ impl Reads {
             for entity in state.listing() {
                 let object = state
                     .resolve(&entity.id.0)
-                    .ok_or_else(|| declined(&entity.id))?;
+                    .ok_or_else(|| contradicted(&entity.id))?;
                 served_object(state, object, &entity.id)?;
                 // **Each listed thing's own document**, as `scan_entity` serves it: a folded
                 // row stays in the listing and resolves to its survivor, so the survivor's
@@ -424,7 +426,7 @@ impl Reads {
                 docs.push(
                     state
                         .document_scan_named(&entity.id, &declared)
-                        .ok_or_else(|| declined(&entity.id))?,
+                        .ok_or_else(|| contradicted(&entity.id))?,
                 );
             }
             let texts: Vec<&str> = docs
@@ -533,7 +535,7 @@ impl Reads {
         let answered = self.served(subject, |state, object, declared| {
             let facts = state
                 .document_scan(object, declared)
-                .ok_or_else(|| declined(subject))?
+                .ok_or_else(|| contradicted(subject))?
                 .facts;
             rendered_facts(state, facts)
         });
@@ -551,7 +553,9 @@ impl Reads {
             let Some(found) = state.resolved_entity(entity) else {
                 return Ok(None);
             };
-            let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
+            let object = state
+                .resolve(&found.id.0)
+                .ok_or_else(|| contradicted(entity))?;
             served_object(state, object, entity)?;
             let declared = state.declared_types_shared();
             // A spelling with no document of its own has none; a thing folded away
@@ -621,7 +625,9 @@ impl Reads {
             if found.id != *entity {
                 return Ok(false);
             }
-            let object = state.resolve(&found.id.0).ok_or_else(|| declined(entity))?;
+            let object = state
+                .resolve(&found.id.0)
+                .ok_or_else(|| contradicted(entity))?;
             served_object(state, object, entity)?;
             Ok(state.has_prose(object))
         })?
@@ -641,7 +647,7 @@ impl Reads {
             {
                 let scan = state
                     .document_scan(object, declared)
-                    .ok_or_else(|| declined(&address.home))?;
+                    .ok_or_else(|| contradicted(&address.home))?;
                 return Err(MemoryError::UnknownFact {
                     attempted: address.to_string(),
                     nearest: scan
@@ -698,7 +704,7 @@ impl Reads {
         &self,
         wanted: &crate::memory::Wanted,
     ) -> Result<Option<Names>, MemoryError> {
-        self.at(|state| state.names_read(wanted))
+        self.at(|state| Some(state.names_read(wanted)))
     }
 
     /// **The handles things wore once, and the handles their numbers make.** A number
@@ -919,7 +925,7 @@ pub(super) fn stored_chain_in(
         .ok_or_else(|| state.unknown_entity(&address.home))?;
     let object = state
         .resolve(&found.id.0)
-        .ok_or_else(|| declined(&address.home))?;
+        .ok_or_else(|| contradicted(&address.home))?;
     served_object(state, object, &address.home)?;
     let declared = state.declared_types_shared();
     let moved = moved_address_in(state, address)?;
@@ -950,7 +956,7 @@ pub(super) fn stored_chain_in(
             }
             let scan = state
                 .document_scan(object, &declared)
-                .ok_or_else(|| declined(&address.home))?;
+                .ok_or_else(|| contradicted(&address.home))?;
             Err(MemoryError::UnknownFact {
                 attempted: address.to_string(),
                 nearest: scan.facts.iter().map(|f| f.address().to_string()).collect(),
@@ -1031,7 +1037,7 @@ fn numbered_scope_under_in(
         .ok_or_else(|| state.unknown_entity(collection))?;
     let object = state
         .resolve(&found.id.0)
-        .ok_or_else(|| declined(collection))?;
+        .ok_or_else(|| contradicted(collection))?;
     served_object(state, object, collection)?;
     let held = fields_in(state, object, declared)?;
     let Some(key) = held
@@ -1045,7 +1051,7 @@ fn numbered_scope_under_in(
     for member in numbered::descendants(collection, all) {
         let object = state
             .resolve(&member.id.0)
-            .ok_or_else(|| declined(&member.id))?;
+            .ok_or_else(|| contradicted(&member.id))?;
         served_object(state, object, &member.id)?;
         if let Some(value) = fields_in(state, object, declared)?.get(&key) {
             fields.insert(
@@ -1230,18 +1236,12 @@ fn known_among(state: &State, texts: &[&str]) -> Result<mention::Roster, MemoryE
             ..Default::default()
         });
     }
-    state
-        .names_read(&wanted)
-        .map(|names| mention::Roster {
-            known: names.known,
-            kinds,
-            ..Default::default()
-        })
-        .ok_or_else(|| {
-            MemoryError::StateDeclines(
-                "a numbered address through a merged or archived collection".into(),
-            )
-        })
+    let names = state.names_read(&wanted);
+    Ok(mention::Roster {
+        known: names.known,
+        kinds,
+        ..Default::default()
+    })
 }
 
 /// **A thing whose chain a merge loop damaged is not served**: the damage is a
@@ -1287,8 +1287,10 @@ fn damage_among(mut things: Vec<EntityId>) -> MemoryError {
     }
 }
 
-fn declined(entity: &EntityId) -> MemoryError {
-    MemoryError::StateDeclines(format!("{entity} is a merged thing or a supplied record"))
+fn contradicted(entity: &EntityId) -> MemoryError {
+    MemoryError::Store(format!(
+        "the claims State found {entity} and could not place it: the State contradicts itself"
+    ))
 }
 
 /// **A read of an existing thing decodes its handle**, so a thing stored under a kind

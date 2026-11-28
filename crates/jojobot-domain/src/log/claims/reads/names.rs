@@ -14,7 +14,7 @@ use crate::memory::{Entity, EntityId, Names, Wanted};
 impl State {
     /// **What a set of texts asks for, as the renderers take it**: see [`Names`].
     /// Never reads a store. A miss and its suggestions use this same State.
-    pub fn names_read(&self, wanted: &Wanted) -> Option<Names> {
+    pub fn names_read(&self, wanted: &Wanted) -> Names {
         let mut names = Names::default();
         let mut seen: BTreeSet<EntityId> = BTreeSet::new();
         let mut known = |entity: Entity, names: &mut Names| {
@@ -123,7 +123,7 @@ impl State {
                 names.offers.push((missed.clone(), nearest));
             }
         }
-        Some(names)
+        names
     }
 
     /// **The row of the thing a handle is worn by now**, or by one that gave it up, the

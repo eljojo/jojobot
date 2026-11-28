@@ -377,7 +377,7 @@ impl LogPath {
 #[async_trait::async_trait]
 impl NameSource for LogPath {
     async fn names(&self, wanted: &memory::Wanted) -> Result<Option<memory::Names>, MemoryError> {
-        self.read(|state| state.names_read(wanted))
+        self.read(|state| Some(state.names_read(wanted)))
     }
 
     async fn kind_set(&self) -> Result<memory::kinds::KindSet, MemoryError> {
