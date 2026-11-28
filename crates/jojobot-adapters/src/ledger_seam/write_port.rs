@@ -18,9 +18,6 @@ use super::Seam;
 use crate::ledger_log::LedgerError;
 
 /// A seam, as the port a write commits through.
-// TEMPORARY(9.3.5): the cases build it until the writer and the test harness hand one
-// to the handle.
-#[allow(dead_code)]
 pub(crate) struct SeamPort(pub(crate) Arc<Seam>);
 
 impl ClaimsLender for SeamPort {

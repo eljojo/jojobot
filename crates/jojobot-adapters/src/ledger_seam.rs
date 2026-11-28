@@ -378,8 +378,6 @@ impl Seam {
     /// decision and its append. The conflict check below sees a head that a catch-up
     /// moved; a batch this seam committed itself (`applied_commit`) does not count as
     /// one, because under that serialization it cannot happen between decide and append.
-    // TEMPORARY(9.3.5): the cases call this until the write bodies commit through it.
-    #[allow(dead_code)]
     pub(crate) async fn submit(
         self: &Arc<Self>,
         events: Vec<LedgerEvent>,
@@ -597,8 +595,7 @@ impl Seam {
     /// **The seam over a log that is only a [`LogStore`]**: no rows, no transaction. It
     /// boots from the snapshot and the tail as the rows' seam does, and a write commits
     /// through [`Seam::submit`].
-    // TEMPORARY(9.3.5): the cases open a seam over an in-memory log until the harness does.
-    #[allow(dead_code)]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) async fn over(
         store: Arc<dyn LogStore>,
         applied: &[String],
