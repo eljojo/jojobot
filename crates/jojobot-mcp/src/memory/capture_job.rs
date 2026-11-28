@@ -4,8 +4,9 @@
 //! read serves it, and the weight of a bot's boot. This file shrinks to those two
 //! for the verb, the app path and the engine.
 //!
-//! The boot render reads through the read handle and writes nothing: TEMPORARY(9.3.5), it
-//! retires when the boot renders from the State.
+//! The boot render reads through the read handle and writes nothing: TEMPORARY(9.3.6), it
+//! retires when the answer path measures the boot once, from the State at the position the
+//! decision reads, as a pure function of it.
 
 use std::sync::Arc;
 

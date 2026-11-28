@@ -980,8 +980,8 @@ impl jojobot_domain::log::LogStore for FaultsAppendsNaming {
 
 /// **A world over a log store the case wraps**, declaring the shipped kinds and no keys
 /// for them, as [`Served::bare`] does. The boot goes through the store too.
-// TEMPORARY(9.3.5) `q-935-s6-migrate-mcp`: the harness serves a world over a store of the
-// case's own when `Served::over` lands; this goes with it.
+// TEMPORARY(9.3.6) `q-935-s6-migrate-mcp`: this goes when the harness has a constructor that
+// serves a world over a log store of the case's own (`Served::over` wraps the write port).
 pub(crate) fn served_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -> Served {
     use jojobot_adapters::testing::log_harness::LogHarness;
     let harness = std::thread::scope(|scope| {

@@ -107,7 +107,8 @@ pub async fn request_of(
     // **The boot is rendered only for a write that could make it heavier.** The
     // one writer lets no write land between this render and the decision, so the
     // render sees what the State holds. A boot that cannot be read passes.
-    // TEMPORARY(9.3.5): the boot renders from the State then, and this goes.
+    // TEMPORARY(9.3.6): the answer path measures the boot from the State at the position the
+    // decision reads, as a pure function of it, and this await goes.
     if request.could_grow_the_boot_floor()
         && let Some(boot_floor) = &boot_floor
     {

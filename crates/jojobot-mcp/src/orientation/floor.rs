@@ -576,8 +576,9 @@ impl Jojobot {
     /// rule or names a seat count on a bot has one. A boot that cannot be read has
     /// none, and is named on the answer through `reads`.
     ///
-    /// Reads the box and writes nothing. TEMPORARY(9.3.5): it retires when the
-    /// boot renders from the State.
+    /// Reads the box and writes nothing. TEMPORARY(9.3.6): it retires when the answer
+    /// path measures the boot once, from the State at the position the decision reads, as
+    /// a pure function of it.
     pub(crate) async fn boot_floor_measure_for_capture(
         &self,
         new: &NewFact,

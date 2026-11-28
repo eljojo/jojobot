@@ -37,7 +37,9 @@ pub type Measure = dyn Fn(&State, &NewFact, &CaptureRequest) -> Measures + Send 
 /// stars a rule or sets a seat count ([`CaptureRequest::could_grow_the_boot_floor`]).
 /// It reaches no write. `None` is a boot that could not be read, and passes.
 ///
-/// TEMPORARY(9.3.5): it retires when the boot renders from the State.
+/// TEMPORARY(9.3.6): it retires when the answer path measures the boot once, from the
+/// State at the position the decision reads: the render is then a pure function of the
+/// State, and this closure, its future and its await go.
 pub type BootFloorMeasure = dyn Fn(
         &NewFact,
         &CaptureRequest,
@@ -74,7 +76,9 @@ pub type SizeMeasure = dyn Fn(&State, &NewFact) -> Option<ClaimSize> + Send + Sy
 /// that cannot be read or a write that cannot grow it. Reads the box through the
 /// read handle and writes nothing.
 ///
-/// TEMPORARY(9.3.5): it retires when the boot renders from the State.
+/// TEMPORARY(9.3.6): it retires when the answer path measures the boot once, from the
+/// State at the position the decision reads: the render is then a pure function of the
+/// State, and this closure, its future and its await go.
 pub type BootRender = dyn Fn(&NewFact) -> std::pin::Pin<Box<dyn Future<Output = Option<BootFloor>> + Send>>
     + Send
     + Sync;
