@@ -41,8 +41,9 @@ const TABLES: [(&str, &str, &str); 3] = [
 ];
 
 /// **Refuse the drop of a ledger table unless the log holds every row of every table
-/// that still stands.** A table holds enough when the log has at least as many imported
-/// events of its kind as the table has rows the 9.3.3 import could read. That import
+/// that still stands.** A table holds enough when the log has an imported event
+/// for each row the 9.3.3 import could read, matched by the row's primary key, so an event
+/// of another row does not stand in for a row. That import
 /// left out a row whose `written_at` does not parse, and no release can import it now,
 /// so such a row is not counted. Nothing is dropped when a table is short, and the
 /// refusal names each short table's counts and the way out.
@@ -64,20 +65,31 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
             why: "the log could not be read, so nothing was dropped".into(),
         }
     })?;
-    let imported = |kind: usize| {
-        events
-            .iter()
-            .filter(|event| match event {
-                LedgerEvent::Imported { row, .. } => matches!(
-                    (kind, row),
-                    (0, LegacyRow::RequestReceipt { .. })
-                        | (1, LegacyRow::RequestPart { .. })
-                        | (2, LegacyRow::AppWrite { .. })
-                ),
-                _ => false,
-            })
-            .count()
-    };
+    // **The identity of each imported row, by its table's primary key**, so a table is
+    // held by the rows it has and not by how many events share its kind.
+    let mut imported: [std::collections::HashSet<Vec<String>>; 3] = Default::default();
+    for event in &events {
+        if let LedgerEvent::Imported { row, .. } = event {
+            match row {
+                LegacyRow::RequestReceipt {
+                    bot_key,
+                    request_id,
+                    ..
+                } => imported[0].insert(vec![bot_key.0.clone(), request_id.0.clone()]),
+                LegacyRow::RequestPart {
+                    bot_key,
+                    request_id,
+                    part,
+                    ..
+                } => {
+                    imported[1].insert(vec![bot_key.0.clone(), request_id.0.clone(), part.clone()])
+                }
+                LegacyRow::AppWrite {
+                    app_id, event_key, ..
+                } => imported[2].insert(vec![app_id.clone(), event_key.clone()]),
+            };
+        }
+    }
     let mut short = Vec::new();
     let mut unreadable = Vec::new();
     for (kind, (table, key, row)) in TABLES.iter().enumerate() {
@@ -90,15 +102,18 @@ pub(super) async fn refuse_unless_the_log_holds_the_rows(
         .fetch_all(pool)
         .await
         .map_err(|e| failure(version, e))?;
-        let mut rows = 0;
+        let (mut rows, mut held) = (0, 0);
         for (key, row, written_at) in stamps {
             if written_at.parse::<jiff::Timestamp>().is_ok() {
                 rows += 1;
+                let identity: Option<Vec<String>> = serde_json::from_str(&key).ok();
+                if identity.is_some_and(|identity| imported[kind].contains(&identity)) {
+                    held += 1;
+                }
             } else if version == DROPS[kind] {
                 unreadable.push((*table, key, row));
             }
         }
-        let held = imported(kind);
         if held < rows {
             short.push(format!("{table}: {rows} rows, {held} events"));
         }

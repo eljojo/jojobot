@@ -196,6 +196,47 @@ async fn events_that_cover_the_rows_let_the_drops_run() {
     store.stop().await;
 }
 
+/// **As many events as rows is not enough: the log must hold THESE rows.** The table holds
+/// receipts r1 and r2, and the log holds an import of r1 and of r3, so the counts agree and
+/// r2 is held nowhere. The drops are refused and the table stands with r2 in it.
+#[tokio::test]
+async fn as_many_events_as_rows_but_a_different_row_refuses_the_drops() {
+    let (mut store, pool, _scratch) = a_store_holding_legacy_rows("drop-other-row").await;
+    for id in ["r1", "r3"] {
+        plant_ledger_event(
+            &pool,
+            &format!("imported-receipt-{id}"),
+            &imported(LegacyRow::RequestReceipt {
+                bot_key: ObjectId("bot-key-1".into()),
+                request_id: RequestId(id.into()),
+                verb: "capture".into(),
+                args_digest: "d".into(),
+                landed: "{}".into(),
+                receipt: None,
+                written_at: at(),
+            }),
+        )
+        .await;
+    }
+    plant_the_part_and_the_app_attempt(&pool).await;
+    let refused = run(&pool).await.expect_err("the drops are refused");
+    let MigrateError::Failed { version, why } = refused;
+    assert_eq!(version, FIRST_DROP);
+    assert!(why.contains("request_receipt: 2 rows, 1 events"), "{why}");
+    assert!(
+        !why.contains("request_part:"),
+        "a covered table is not named: {why}"
+    );
+    assert_eq!(standing(&pool).await, [true, true, true]);
+    let kept: Vec<String> =
+        sqlx::query_scalar("SELECT request_id FROM request_receipt ORDER BY request_id")
+            .fetch_all(&pool)
+            .await
+            .expect("the table reads");
+    assert_eq!(kept, ["r1", "r2"]);
+    store.stop().await;
+}
+
 /// An unreadable receipt with its own id and stamp: the log sink is shared by every case
 /// of the binary, and a case finds its line by the stamp it planted.
 async fn plant_an_unreadable_receipt_stamped(pool: &MySqlPool, id: &str, stamp: &str) {
