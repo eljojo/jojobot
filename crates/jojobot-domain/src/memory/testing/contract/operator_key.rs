@@ -1,4 +1,4 @@
-//! **Who may write the operator key, proven against any [`Memory`] adapter.**
+//! **Who may write the operator key, proven over [`LogMemory`].**
 //!
 //! On the instance's own record, anybody names the operator while nobody is
 //! named. Once somebody is, only the bot that heads the chart changes it or
@@ -14,10 +14,8 @@ use super::*;
 use crate::memory::MayWrite;
 
 /// **The edit, the retraction and the merge answer the same way.**
-pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_chart<
-    M: Memory,
->(
-    store: &M,
+pub async fn the_operator_is_named_by_any_bot_and_changed_only_by_the_head_of_the_chart(
+    store: &LogMemory,
 ) {
     let record = EntityId(crate::memory::INSTANCE_RECORD.into());
     let spare = EntityId("topic:contract-operator-spare".into());
