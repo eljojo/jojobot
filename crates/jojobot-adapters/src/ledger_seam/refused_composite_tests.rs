@@ -303,3 +303,443 @@ async fn two_merges_under_one_request_id_leave_one_event_over_the_log() {
         2
     );
 }
+
+/// A claim that carries a field, so a rollback has a retained field and a version to put back.
+async fn say_with_a_field(
+    world: &LogHarness,
+    about: &EntityId,
+    what: &str,
+) -> jojobot_domain::memory::FactAddress {
+    world
+        .writes
+        .capture(NewFact {
+            fields: [("colour".into(), "red".into())].into(),
+            sets: ["colour".into()].into(),
+            ..first_claim_about(about, what)
+        })
+        .await
+        .expect("capture")
+        .written()
+        .expect("not blocked")
+        .address()
+}
+
+/// **An edit with a claim whose request id was spent leaves no claim, and no drop of a
+/// thought.** The first edit lands under the id; the second, under the same id, is a conflict
+/// that leaves the roster, the claims, the fields and every history as they were; a fresh
+/// edit then lands. With `drop_thought` the claim replaces a thought of a bot whose room holds
+/// one, so the refused edit must leave the old thought standing.
+async fn refused_claimed_edit(drop_thought: bool) {
+    use jojobot_domain::memory::{Edge, EdgeShape, THOUGHT_CAPACITY};
+    let world = a_world().await;
+    let bot = thing(&world, "bot:sigma", "Sigma").await;
+    let (handle, name) = if drop_thought {
+        ("bot:gamma", "Gamma")
+    } else {
+        ("person:lisa", "Lisa")
+    };
+    let subject = thing(&world, handle, name).await;
+    let target = thing(&world, "person:ralph", "Ralph").await;
+    if drop_thought {
+        world
+            .writes
+            .capture(NewFact {
+                fields: [(THOUGHT_CAPACITY.into(), "1".into())].into(),
+                sets: [THOUGHT_CAPACITY.into()].into(),
+                ..first_claim_about(&subject, "one thought at a time")
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let claim = |colour: &str| NewFact {
+        fields: [("colour".into(), colour.into())].into(),
+        sets: ["colour".into()].into(),
+        edge: drop_thought.then(|| Edge::new(EdgeShape::Connection, target.clone())),
+        ..first_claim_about(&subject, "set with the edit")
+    };
+    let patch = |name: &str| EntityPatch {
+        name: Some(name.into()),
+        ..Default::default()
+    };
+    let under_the_id = |patch: EntityPatch, claim: NewFact| {
+        let (world, subject, bot) = (&world, &subject, &bot);
+        async move {
+            under(
+                bot,
+                "claimed-edit-1",
+                "update_entity",
+                world.writes.update_entity_with_claim(subject, patch, claim),
+            )
+            .await
+        }
+    };
+    let (edited, first) = under_the_id(patch("First edit"), claim("red"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(edited.name, "First edit");
+    assert_eq!(world.reads.fields(&subject).await.unwrap()["colour"], "red");
+    let entities = world.reads.list_entities(None).await.unwrap();
+    let facts = world.reads.recall(&subject).await.unwrap();
+    let fields = world.reads.fields(&subject).await.unwrap();
+    let history = world.reads.history(&subject, "colour").await.unwrap();
+    let entity_history = world.reads.entity_history(&subject).await.unwrap();
+    let claim_history = world.reads.claim_history(&first.address()).await.unwrap();
+    let mut second = claim("blue");
+    if drop_thought {
+        second.drop = Some(first.address());
+        second.drop_because = Some("replace the old thought".into());
+    }
+    let refused = under_the_id(patch("Refused edit"), second)
+        .await
+        .unwrap_err();
+    assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
+    assert_eq!(
+        world.reads.recall(&subject).await.unwrap(),
+        facts,
+        "no claim or drop survives"
+    );
+    assert_eq!(world.reads.fields(&subject).await.unwrap(), fields);
+    assert_eq!(
+        world.reads.history(&subject, "colour").await.unwrap(),
+        history
+    );
+    assert_eq!(world.reads.list_entities(None).await.unwrap(), entities);
+    assert_eq!(
+        world.reads.entity_history(&subject).await.unwrap(),
+        entity_history
+    );
+    assert_eq!(
+        world.reads.claim_history(&first.address()).await.unwrap(),
+        claim_history
+    );
+    let mut fresh = claim("green");
+    if drop_thought {
+        fresh.drop = Some(first.address());
+        fresh.drop_because = Some("replace the old thought".into());
+    }
+    let (edited, _) = world
+        .writes
+        .update_entity_with_claim(&subject, patch("Final edit"), fresh)
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(edited.name, "Final edit");
+    assert_eq!(
+        world.reads.fields(&subject).await.unwrap()["colour"],
+        "green"
+    );
+}
+
+#[tokio::test]
+async fn an_edit_refused_at_a_spent_request_leaves_no_claim_over_the_log() {
+    refused_claimed_edit(false).await;
+}
+
+#[tokio::test]
+async fn an_edit_refused_at_a_spent_request_restores_a_dropped_thought_over_the_log() {
+    refused_claimed_edit(true).await;
+}
+
+/// What a refused composite has to leave as it was: the log's batches, the entities listed and
+/// the claims State the writes were applied to.
+async fn leaves_to_keep(
+    world: &LogHarness,
+) -> (
+    (usize, Vec<jojobot_domain::memory::Entity>),
+    jojobot_domain::log::claims::State,
+) {
+    (shown(world).await, world.read_claims(|state| state.clone()))
+}
+
+/// **A composite refused at its companion claim leaves the claims State as it was**, in each
+/// act the log offers with a companion: a creation with its first claim, an entity edit and a
+/// retraction. The companion is refused for a line break. **Paired**: the same act with a clean
+/// companion lands and moves the State, so the equality is a refusal and not an act that never
+/// ran. The log has no edit of a claim with a companion claim, so that act of the fake has no
+/// form here.
+#[tokio::test]
+async fn every_refused_composite_leaves_the_whole_log_and_the_claims_state_as_it_was() {
+    let bot = EntityId("bot:sigma".to_string());
+    let bad = |subject: &EntityId| first_claim_about(subject, "noted\nover two lines");
+    let good = |subject: &EntityId| first_claim_about(subject, "noted in one line");
+
+    let world = a_world().await;
+    let milhouse = EntityId("person:milhouse".to_string());
+    let before = leaves_to_keep(&world).await;
+    world
+        .writes
+        .add_entity_with_first_claim(
+            NewEntity::new(milhouse.clone(), "Milhouse", "fixture"),
+            bad(&milhouse),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(leaves_to_keep(&world).await, before, "a refused creation");
+    world
+        .writes
+        .add_entity_with_first_claim(
+            NewEntity::new(milhouse.clone(), "Milhouse", "fixture"),
+            good(&milhouse),
+        )
+        .await
+        .unwrap();
+    assert_ne!(leaves_to_keep(&world).await.1, before.1, "the control");
+
+    let world = a_world().await;
+    let subject = thing(&world, "person:lisa", "Lisa").await;
+    let rename = || EntityPatch {
+        name: Some("Lisa Simpson".into()),
+        ..Default::default()
+    };
+    let before = leaves_to_keep(&world).await;
+    world
+        .writes
+        .update_entity_with_claim(&subject, rename(), bad(&subject))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        leaves_to_keep(&world).await,
+        before,
+        "a refused entity edit"
+    );
+    world
+        .writes
+        .update_entity_with_claim(&subject, rename(), good(&subject))
+        .await
+        .unwrap();
+    assert_ne!(leaves_to_keep(&world).await.1, before.1, "the control");
+
+    let world = a_world().await;
+    let subject = thing(&world, "person:nelson", "Nelson").await;
+    let held = say_with_a_field(&world, &subject, "laughs at it").await;
+    let before = leaves_to_keep(&world).await;
+    world
+        .writes
+        .retract_with_claim(&held, None, day(), &bot, None, bad(&subject))
+        .await
+        .unwrap_err();
+    assert_eq!(leaves_to_keep(&world).await, before, "a refused retraction");
+    world
+        .writes
+        .retract_with_claim(&held, None, day(), &bot, None, good(&subject))
+        .await
+        .unwrap();
+    assert_ne!(leaves_to_keep(&world).await.1, before.1, "the control");
+}
+
+/// A document of one section: the entity and a record that holds the section under an order,
+/// as a put writes it.
+async fn document_of_one_section(
+    world: &LogHarness,
+    handle: &str,
+    name: &str,
+    text: &str,
+) -> EntityId {
+    use jojobot_domain::memory::{document, order};
+    let id = thing(world, handle, name).await;
+    let sections = document::split(text).expect("the text splits");
+    let orders = order::spread(None, None, sections.len()).expect("room");
+    for (section, order) in sections.iter().zip(orders) {
+        world
+            .writes
+            .capture(NewFact {
+                details: (!section.body.is_empty()).then(|| section.body.clone()),
+                fields: document::record_fields(section, &order),
+                ..NewFact::about(id.clone(), section.first_line.clone(), day())
+            })
+            .await
+            .expect("capture")
+            .written()
+            .expect("not blocked");
+    }
+    id
+}
+
+/// The order the section with this first line holds, as the thing serves it.
+async fn order_of(world: &LogHarness, doc: &EntityId, first_line: &str) -> String {
+    world
+        .reads
+        .recall(doc)
+        .await
+        .expect("recall")
+        .into_iter()
+        .find(|fact| fact.content == first_line)
+        .and_then(|fact| {
+            fact.fields
+                .get(jojobot_domain::memory::document::ORDER)
+                .cloned()
+        })
+        .unwrap_or_else(|| panic!("{doc} serves no section {first_line}"))
+}
+
+/// **A document merge that finds its request id spent writes nothing**, not even the new order
+/// of the sections it was to move. **Paired**: the same merge with no id lands and does move the
+/// section behind the survivor's, so the order that stayed put under the spent id is the id's
+/// doing.
+#[tokio::test]
+async fn a_document_merge_under_a_spent_request_id_moves_no_section_over_the_log() {
+    let world = a_world().await;
+    let bot = thing(&world, "bot:sigma", "Sigma").await;
+    let survivor = document_of_one_section(
+        &world,
+        "document:alpha",
+        "Fryer Manual",
+        "# Alpha head\n\nbody\n",
+    )
+    .await;
+    let folded = document_of_one_section(
+        &world,
+        "document:beta",
+        "Oven Guide",
+        "# Beta head\n\nbody\n",
+    )
+    .await;
+    let other_survivor = document_of_one_section(
+        &world,
+        "document:homer",
+        "Cellar Log",
+        "# Homer head\n\nbody\n",
+    )
+    .await;
+    let other_folded = document_of_one_section(
+        &world,
+        "document:lisa",
+        "Attic Notes",
+        "# Lisa head\n\nbody\n",
+    )
+    .await;
+    let under_the_id = |folded: EntityId, survivor: EntityId| {
+        let (world, bot) = (&world, &bot);
+        async move {
+            under(
+                bot,
+                "merge-1",
+                "merge_entities",
+                world
+                    .writes
+                    .merge(&folded, &survivor, None, day(), bot, None),
+            )
+            .await
+        }
+    };
+
+    under_the_id(folded.clone(), survivor.clone())
+        .await
+        .expect("the first merge lands");
+    let before = order_of(&world, &other_folded, "# Lisa head").await;
+    let refused = under_the_id(other_folded.clone(), other_survivor.clone())
+        .await
+        .expect_err("the id is spent, so the second merge is refused");
+    assert!(matches!(refused, MemoryError::Conflict), "{refused:?}");
+    assert_eq!(
+        order_of(&world, &other_folded, "# Lisa head").await,
+        before,
+        "the refused merge moved a section"
+    );
+
+    world
+        .writes
+        .merge(&other_folded, &other_survivor, None, day(), &bot, None)
+        .await
+        .expect("a merge with no id lands");
+    assert_ne!(
+        order_of(&world, &other_survivor, "# Lisa head").await,
+        before,
+        "a landed merge places the folded section behind the survivor's"
+    );
+}
+
+/// **A page follows its thing through a rename, and a newcomer at the vacated handle starts
+/// with none.** The page written before the rename is served at the new handle; a different
+/// thing made at the vacated handle holds no page of the thing that left it, and keeps the page
+/// it writes itself.
+#[tokio::test]
+async fn a_page_follows_a_renamed_thing_and_the_vacated_handle_starts_empty_over_the_log() {
+    let world = a_world().await;
+    let doomed = thing(&world, "person:nelson", "Nelson").await;
+    world
+        .writes
+        .set_prose(&doomed, "the first page", None)
+        .await
+        .expect("prose lands");
+    let renamed = EntityId("person:delta".into());
+    world
+        .writes
+        .rename_entity(
+            &doomed,
+            &renamed,
+            None,
+            jiff::civil::date(2026, 6, 4),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("the rename is answered")
+        .written()
+        .expect("nothing collides with the new handle");
+    let page_of = |scans: &[jojobot_domain::memory::search::DocScan], handle: &EntityId| {
+        scans
+            .iter()
+            .find(|doc| {
+                doc.entity
+                    .as_ref()
+                    .is_some_and(|entity| &entity.id == handle)
+            })
+            .map(|doc| doc.prose.clone())
+    };
+    assert_eq!(
+        page_of(&world.reads.scan().await.expect("the scan reads"), &renamed).as_deref(),
+        Some("the first page"),
+        "the page follows the thing to its new handle"
+    );
+    // The vacated handle is screened against the former one, so the creation is refused once
+    // and made again with the override its refusal offers.
+    let mut second = NewEntity::new(EntityId("person:nelson".into()), "Gamma Prime", "fixture");
+    let later = match world.writes.add_entity(second.clone()).await.expect("add") {
+        jojobot_domain::memory::Guarded::Written(entity) => entity.id,
+        jojobot_domain::memory::Guarded::Blocked {
+            attempted,
+            candidates,
+        } => {
+            second.override_token = Some(jojobot_domain::memory::guard::override_token(
+                &attempted,
+                &candidates,
+            ));
+            second.override_reason = Some("a different person at the vacated handle".into());
+            world
+                .writes
+                .add_entity(second)
+                .await
+                .expect("add")
+                .written()
+                .expect("the override lifts the refusal")
+                .id
+        }
+    };
+    assert_eq!(
+        page_of(&world.reads.scan().await.expect("the scan reads"), &later).as_deref(),
+        Some(""),
+        "the vacated handle holds no page of the thing that left it"
+    );
+    world
+        .writes
+        .set_prose(&later, "the second page", None)
+        .await
+        .expect("prose lands");
+    let scans = world.reads.scan().await.expect("the scan reads");
+    assert_eq!(
+        page_of(&scans, &later).as_deref(),
+        Some("the second page"),
+        "the thing at the reused handle keeps its page"
+    );
+    assert_eq!(
+        page_of(&scans, &renamed).as_deref(),
+        Some("the first page"),
+        "and the renamed thing keeps its own"
+    );
+}
