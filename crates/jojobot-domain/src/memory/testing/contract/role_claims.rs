@@ -2014,6 +2014,13 @@ pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease(store: &
         t0 + jiff::SignedDuration::from_mins(1),
     )
     .await;
+    assert_eq!(
+        folded_fields_of(store, &alpha.role)
+            .await
+            .get(crate::session::ROLE_CLAIMED_AT),
+        Some(&(t0 + jiff::SignedDuration::from_mins(1)).to_string()),
+        "before the merge the survivor's renewal is the lease"
+    );
     claimed_at(store, &beta, t_beta).await;
     let age_of_the_claim = store
         .field_ages(&beta.role)
@@ -2073,6 +2080,44 @@ pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease(store: &
             .get(crate::session::ROLE_CLAIMED_AT),
         Some(&t_renewed.to_string()),
         "a folded claim older than the survivor's renewal leaves the renewal the lease"
+    );
+}
+
+/// **A read of the survivor between its renewal and a later claim does not change which write
+/// holds the moment after the merge.** The survivor is renewed and read, the other role is
+/// claimed after that read, and the other role is merged into the survivor: the later claim
+/// is the lease, as it is when nothing was read in between.
+pub async fn a_read_of_the_survivor_before_a_folded_claim_leaves_that_claim_the_lease(
+    store: &LogMemory,
+) {
+    let alpha = a_seat(store, "bot:contract-fold-read", "role:contract-read-alpha").await;
+    let beta = a_seat(store, "bot:contract-fold-read", "role:contract-read-beta").await;
+    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t_renewed = t0 + jiff::SignedDuration::from_mins(1);
+    let t_beta = t0 + jiff::SignedDuration::from_mins(5);
+    let claimed = claimed_at(store, &alpha, t0).await;
+    renewed_at(store, &alpha, &claimed, t_renewed).await;
+    assert_eq!(
+        folded_fields_of(store, &alpha.role)
+            .await
+            .get(crate::session::ROLE_CLAIMED_AT),
+        Some(&t_renewed.to_string()),
+        "before the merge the survivor's renewal is the lease"
+    );
+    claimed_at(store, &beta, t_beta).await;
+    store
+        .field_ages(&beta.role)
+        .await
+        .expect("the ages are readable");
+
+    merged(store, &alpha, &beta.role, &alpha.role).await;
+
+    assert_eq!(
+        folded_fields_of(store, &alpha.role)
+            .await
+            .get(crate::session::ROLE_CLAIMED_AT),
+        Some(&t_beta.to_string()),
+        "the folded role's later claim is the lease"
     );
 }
 
@@ -2275,6 +2320,7 @@ pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<H: L
 }
 
 pub async fn run_all_role_claims(store: &LogMemory) {
+    a_read_of_the_survivor_before_a_folded_claim_leaves_that_claim_the_lease(store).await;
     a_claim_folded_in_after_the_survivors_renewal_is_the_lease(store).await;
     a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renewal(store).await;
     p1_claim_replaces_or_clears_its_agent(store).await;
