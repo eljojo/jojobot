@@ -89,18 +89,10 @@ index a978a5ede..7c94294b5 100644
          "receipt": {"confirmed": {"at": "message m1", "on": "2026-11-05"}},
          "recorded_at": "2026-11-05", "refs": ["k3"], "stale_after": "2026-12-01",
 diff --git a/crates/jojobot-adapters/src/dolt/memory.rs b/crates/jojobot-adapters/src/dolt/memory.rs
-index cf64cb89a..12e60499f 100644
+index 1fece186b..62b887b45 100644
 --- a/crates/jojobot-adapters/src/dolt/memory.rs
 +++ b/crates/jojobot-adapters/src/dolt/memory.rs
-@@ -1387,6 +1387,7 @@ impl DoltMemory {
-             recorded_at: account.recorded_at,
-             happened_at: account.happened_at,
-             happened_through: account.happened_through,
-+            kiln_label: account.kiln_label,
-             edge: account.edge,
-             fields: account.fields,
-             refs: account.refs,
-@@ -2746,10 +2747,10 @@ impl DoltMemory {
+@@ -1577,10 +1577,10 @@ impl DoltMemory {
      ) -> Result<(), MemoryError> {
          sqlx::query(
              "REPLACE INTO fact (entity, id, content, details, provenance, standing, status,
@@ -115,7 +107,7 @@ index cf64cb89a..12e60499f 100644
          )
          .bind(fact.home.as_str())
          .bind(fact.id.as_str())
-@@ -2761,6 +2762,7 @@ impl DoltMemory {
+@@ -1592,6 +1592,7 @@ impl DoltMemory {
          .bind(fact.recorded_at.to_string())
          .bind(fact.happened_at.map(|d| d.to_string()))
          .bind(fact.happened_through.map(|d| d.to_string()))
@@ -123,7 +115,7 @@ index cf64cb89a..12e60499f 100644
          .bind(fact.edge.as_ref().map(|e| e.shape.as_token()))
          .bind(fact.edge.as_ref().map(|e| e.object.as_str()))
          .bind(fact.derived_from.as_ref().map(|d| d.home.as_str()))
-@@ -2878,12 +2880,12 @@ impl DoltMemory {
+@@ -1710,12 +1711,12 @@ impl DoltMemory {
          sqlx::query(
              "INSERT INTO fact_write (entity, fact_id, ordinal, content, details, provenance,
                                       standing, status, recorded_at, happened_at,
@@ -138,7 +130,7 @@ index cf64cb89a..12e60499f 100644
          )
          .bind(fact.home.as_str())
          .bind(fact.id.as_str())
-@@ -2896,6 +2898,7 @@ impl DoltMemory {
+@@ -1728,6 +1729,7 @@ impl DoltMemory {
          .bind(fact.recorded_at.to_string())
          .bind(fact.happened_at.map(|d| d.to_string()))
          .bind(fact.happened_through.map(|d| d.to_string()))
@@ -146,7 +138,7 @@ index cf64cb89a..12e60499f 100644
          .bind(fact.edge.as_ref().map(|e| e.shape.as_token()))
          .bind(fact.edge.as_ref().map(|e| e.object.as_str()))
          .bind(fact.derived_from.as_ref().map(|d| d.home.as_str()))
-@@ -3007,8 +3010,8 @@ fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
+@@ -1825,8 +1827,8 @@ fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
  /// The columns a fact reads back from, in one place so every read takes the
  /// same ones.
  const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing, status, \
@@ -156,8 +148,8 @@ index cf64cb89a..12e60499f 100644
 +                            edge_object, derived_from, derived_from_id, \
                              inserted_at, stale_after, receipt, app_stamp";
  
- /// The same columns off the write table, with its key aliased to what
-@@ -3016,7 +3019,7 @@ const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing,
+ #[cfg(any(test, feature = "testing"))]
+@@ -1835,7 +1837,7 @@ const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing,
  /// second assembler would be a second place for the row shape to drift.
  const FACT_WRITE_COLUMNS: &str = "w.entity, w.fact_id AS id, w.content, w.details, w.provenance, \
                                    w.standing, w.status, w.recorded_at, w.happened_at, \
@@ -166,7 +158,7 @@ index cf64cb89a..12e60499f 100644
                                    w.edge_shape, \
                                    w.edge_object, w.derived_from, w.derived_from_id, \
                                    w.inserted_at, w.stale_after, w.receipt, w.app_stamp";
-@@ -3279,6 +3282,9 @@ fn fact_from(
+@@ -2089,6 +2091,9 @@ fn fact_from(
              .try_get::<Option<String>, _>("happened_through")
              .map_err(store)?
              .and_then(|day| day.parse().ok()),
