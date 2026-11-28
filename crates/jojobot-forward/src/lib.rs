@@ -86,7 +86,7 @@ impl Parse for PortArgs {
 }
 
 /// **Put a port's method list where a double can reach it.** Written on the trait:
-/// `#[port(callback = forward_memory, scope = "memory", uses(::jiff::civil::Date))]`.
+/// `#[port(callback = forward_teachings, scope = "teaching", uses(crate::session::Sid, ::jiff::Timestamp))]`.
 /// The trait is emitted unchanged. Beside it comes an exported macro of the given
 /// name, which is what [`forward`] calls; `scope` is the module of the crate that
 /// declares the trait, whose public names the added signatures are read in, and
@@ -148,7 +148,7 @@ enum Mode {
 }
 
 /// **Hand a double's impl to a port's forwarding macro.** Written on the impl:
-/// `#[forward(jojobot_domain::forward_memory, via = inner)]`. The impl states the
+/// `#[forward(jojobot_domain::forward_teachings, via = inner)]`. The impl states the
 /// methods it changes; the field `inner` receives every other call.
 #[proc_macro_attribute]
 pub fn forward(args: TokenStream, item: TokenStream) -> TokenStream {
