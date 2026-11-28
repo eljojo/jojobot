@@ -1360,6 +1360,104 @@ mod tests {
         assert_eq!(keys, ["owner", "depends_on", "laps"]);
     }
 
+    /// **Keys a caller adds to a kind the build ships survive every start.** The start
+    /// reconciles the build's own keys and nothing else. One walk through what a start can
+    /// do to the kind: start as it was, start on a build that adds a shipped key and drops
+    /// one, and start beside an addition nobody touched. Each answer is read from the keys
+    /// the State holds for the kind, in order, and expected from the lists the case wrote.
+    #[test]
+    fn a_callers_keys_on_a_shipped_kind_survive_every_start() {
+        use jojobot_domain::log::ObjectId;
+        use jojobot_domain::log::claims::State;
+        use jojobot_domain::log::claims::import::reconcile_shipped_declarations;
+        use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
+        let keys = |keys: &[(&str, ValueType)]| {
+            DeclaredType::new(
+                "iota",
+                keys.iter()
+                    .map(|(key, holds)| Field::new(key, *holds))
+                    .collect(),
+            )
+        };
+        let held_keys = |state: &State| -> Vec<String> {
+            state
+                .declared(&ObjectId("iota".into()))
+                .map(|declared| declared.fields.iter().map(|f| f.key.clone()).collect())
+                .unwrap_or_default()
+        };
+        let words = |keys: &[&str]| keys.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let apply = |state: &mut State, declared: &[DeclaredType]| {
+            let events =
+                reconcile_shipped_declarations(state, declared, jiff::Timestamp::UNIX_EPOCH);
+            for event in &events {
+                state.apply(event);
+            }
+            events.len()
+        };
+
+        // The build's own keys, and a row an earlier release left with two keys a caller added.
+        let shipped = vec![keys(&[
+            ("gate_in", ValueType::Text),
+            ("gate_out", ValueType::Text),
+            ("from_day", ValueType::Date),
+            ("to_day", ValueType::Date),
+        ])];
+        let stored = keys(&[
+            ("gate_in", ValueType::Text),
+            ("gate_out", ValueType::Text),
+            ("from_day", ValueType::Date),
+            ("to_day", ValueType::Date),
+            ("companions_note", ValueType::Text),
+            ("budget", ValueType::Number),
+        ]);
+
+        // A cold start declares the build's keys, then the caller's.
+        let mut state = State::default();
+        let first = merged_with_the_callers_keys(&shipped, vec![stored.clone()]);
+        assert_eq!(apply(&mut state, &first), 1);
+        assert_eq!(
+            held_keys(&state),
+            words(&[
+                "gate_in",
+                "gate_out",
+                "from_day",
+                "to_day",
+                "companions_note",
+                "budget"
+            ]),
+            "a start took a caller's keys away, or moved the build's"
+        );
+        // Starting again as it was appends nothing.
+        let again = merged_with_the_callers_keys(&shipped, vec![stored.clone()]);
+        assert_eq!(apply(&mut state, &again), 0, "a second start appends");
+
+        // **A caller's key a build starts to ship is the build's**, in the build's place, and
+        // the build's new key lands among its own, ahead of what a caller added.
+        let upgraded = vec![keys(&[
+            ("gate_in", ValueType::Text),
+            ("gate_out", ValueType::Text),
+            ("from_day", ValueType::Date),
+            ("to_day", ValueType::Date),
+            ("packed_day", ValueType::Date),
+            ("budget", ValueType::Number),
+        ])];
+        let next = merged_with_the_callers_keys(&upgraded, vec![stored]);
+        apply(&mut state, &next);
+        assert_eq!(
+            held_keys(&state),
+            words(&[
+                "gate_in",
+                "gate_out",
+                "from_day",
+                "to_day",
+                "packed_day",
+                "budget",
+                "companions_note"
+            ]),
+            "the upgrade did not take the new shipped keys in the build's order and keep the caller's"
+        );
+    }
+
     /// **The server's door refuses a store with the journal off and admits one with
     /// it on**, and the flag a clone turns on is the one the door reads.
     #[tokio::test]
