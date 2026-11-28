@@ -2045,6 +2045,35 @@ pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease(store: &
         age_after, age_of_the_claim,
         "the moment is as old as the claim that holds it"
     );
+
+    // **The same merge with the folded claim written BEFORE the survivor's renewal leaves the
+    // renewal the lease.** Without this a store that never served a renewal after a merge
+    // passes the half above.
+    let earlier = a_seat(
+        store,
+        "bot:contract-fold-older",
+        "role:contract-fold-earlier",
+    )
+    .await;
+    let survivor = a_seat(
+        store,
+        "bot:contract-fold-older",
+        "role:contract-fold-survivor",
+    )
+    .await;
+    let t_earlier = t0 + jiff::SignedDuration::from_secs(30);
+    let t_renewed = t0 + jiff::SignedDuration::from_mins(1);
+    claimed_at(store, &earlier, t_earlier).await;
+    let claimed = claimed_at(store, &survivor, t0).await;
+    renewed_at(store, &survivor, &claimed, t_renewed).await;
+    merged(store, &survivor, &earlier.role, &survivor.role).await;
+    assert_eq!(
+        folded_fields_of(store, &survivor.role)
+            .await
+            .get(crate::session::ROLE_CLAIMED_AT),
+        Some(&t_renewed.to_string()),
+        "a folded claim older than the survivor's renewal leaves the renewal the lease"
+    );
 }
 
 /// **A claim the survivor inherited through an earlier merge is a write of the
