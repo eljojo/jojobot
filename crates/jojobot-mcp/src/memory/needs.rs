@@ -535,6 +535,69 @@ mod tests {
         }
     }
 
+    /// **A picture that fit before the node carried its status and its blockers is cut now.**
+    /// Ten pieces of work, each waiting on the next, are given exactly the room the nodes took
+    /// with only a handle, readiness, `frees` and `needs`: those nodes fit whole, and the same
+    /// picture rendered with each node's status and `blocked_by` does not, so the words the node
+    /// gained cost nodes the answer used to hold.
+    /// Sabotage: leave the blockers off the rendered node.
+    #[test]
+    fn the_words_a_node_carries_can_cut_a_picture_that_fit_without_them() {
+        use jojobot_domain::memory::dependencies::Node;
+        use jojobot_domain::memory::readiness::{Blocker, Why};
+        let handle = |at: usize| format!("work:{}", NAMES[at]);
+        let nodes: Vec<Node> = (0..NAMES.len())
+            .map(|at| {
+                let last = at + 1 == NAMES.len();
+                Node {
+                    handle: handle(at),
+                    ready: last,
+                    blockers: if last {
+                        Vec::new()
+                    } else {
+                        vec![Blocker::Dependency {
+                            handle: handle(at + 1),
+                            why: Why::Unfinished,
+                        }]
+                    },
+                    status: Some("next".into()),
+                    waiting_on: None,
+                    needs: if last {
+                        Vec::new()
+                    } else {
+                        vec![handle(at + 1)]
+                    },
+                    frees: 0,
+                }
+            })
+            .collect();
+        let picture = Picture {
+            root: handle(0),
+            nodes,
+            cycles: Vec::new(),
+            unread: Vec::new(),
+        };
+        let mut new = render(&picture);
+        let mut old = new.clone();
+        for node in old["nodes"].as_array_mut().expect("nodes") {
+            let node = node.as_object_mut().expect("a node");
+            node.remove("status");
+            node.remove("blocked_by");
+        }
+        let room = size(&old);
+        assert!(fit_into_room(&mut old, room));
+        assert!(
+            old.get("unread").is_none(),
+            "the old nodes fit whole: {old}"
+        );
+        assert_eq!(old["nodes"].as_array().expect("nodes").len(), NAMES.len());
+
+        assert!(fit_into_room(&mut new, room));
+        assert_eq!(new["unread"]["count"], 8, "{new}");
+        assert_eq!(new["nodes"].as_array().expect("nodes").len(), 2, "{new}");
+        assert_eq!(new["nodes"][0]["handle"], "work:alpha", "{new}");
+    }
+
     /// **A row that leaves no room at all leaves the picture out and says how many pieces of
     /// work it holds.**
     #[test]
