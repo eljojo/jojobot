@@ -90,6 +90,12 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "the-memory-rail-of-the-store-metrics-is-gone",
+        include_str!(
+            "../release-notes/deploy-9.3.5/the-memory-rail-of-the-store-metrics-is-gone.md"
+        ),
+    ),
+    (
         "a-role-claim-keeps-the-runs-boot-agent",
         include_str!("../release-notes/deploy-9.3.3.1/a-role-claim-keeps-the-runs-boot-agent.md"),
     ),
