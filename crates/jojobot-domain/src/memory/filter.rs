@@ -143,7 +143,7 @@ pub struct Term {
     /// key is carried.
     pub value: Option<String>,
     /// **A question the search index cannot hold and the store can**: the test a
-    /// leaf makes, asked of [`Memory::keys_holding`](super::Memory::keys_holding).
+    /// leaf makes, asked of [`Reads::keys_holding`](crate::log::claims::Reads::keys_holding).
     /// Set, the term names no `value` and is not sent to the search index.
     pub ask: Option<Test>,
 }
@@ -446,7 +446,7 @@ impl Filter {
     /// the key and, for an equality, its value, as the search index holds them.
     /// **A leaf the search index cannot hold is a term the store answers**
     /// ([`Term::ask`]): `!=`, `not in`, `contains` and the four orderings are
-    /// asked of [`Memory::keys_holding`](super::Memory::keys_holding), and it
+    /// asked of [`Reads::keys_holding`](crate::log::claims::Reads::keys_holding), and it
     /// answers each exactly. `&&` is served by whichever conjuncts are servable,
     /// so it is exact only when all are; `||` only when every branch is. A
     /// negation, a reference walk and a test of the value under any key are not

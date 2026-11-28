@@ -1730,9 +1730,9 @@ pub trait Sessions: Send + Sync {
     /// A cheap signal for whether any run has been written since a caller
     /// last looked, so a refresh can skip paying for
     /// [`all_sessions`](Sessions::all_sessions) when nothing changed —
-    /// [`jojobot_domain::memory::Memory::write_summary`]'s own shape, one
-    /// count and one moment, carried over to this port rather than answered
-    /// by a second mechanism.
+    /// the shape of the write summary the memory reads carry, one count and
+    /// one moment, carried over to this port rather than answered by a second
+    /// mechanism.
     ///
     /// **`None` means this store offers no such signal**, exactly as the
     /// memory port's own default: a caller that cannot tell "unchanged"

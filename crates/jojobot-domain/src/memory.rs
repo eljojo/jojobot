@@ -3483,7 +3483,7 @@ pub fn refuses_merge_carrying_by(
 ///
 /// An edit has no drop and no borrow: an edit that finds the room full is
 /// refused outright, and the way forward is archiving a live thought or
-/// writing the thought through [`capture`](crate::memory::Memory::capture),
+/// writing the thought through [`capture`](crate::log::claims::Writes::capture),
 /// which can name a drop.
 pub fn refuses_room_overflow(home: &EntityId, count: RoomCount) -> Option<MemoryError> {
     if count.full() {

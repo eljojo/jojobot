@@ -348,7 +348,7 @@ pub struct Selection {
     /// **The front of the selection's ordering, found without reading the
     /// things**: the things holding the ordered key whose value has a place, in
     /// order, with the values they hold (see
-    /// [`Memory::ordered_first_k`](super::Memory::ordered_first_k)). Set by a
+    /// [`Reads::ordered_first_k`](crate::log::claims::Reads::ordered_first_k)). Set by a
     /// caller that asked a store which keeps its values by key. Then a window
     /// reads the objects in answer order from the head and no others, and a
     /// window that would run past a head that was cut is not served from it: the
@@ -2384,7 +2384,7 @@ struct Ctx<'a> {
     field_links: BTreeMap<&'a EntityId, &'a BTreeMap<String, Vec<EntityId>>>,
     /// The facts belonging to each entity: those ABOUT it, and those homed in
     /// its document whatever their subject says. The same rule
-    /// [`recall`](super::Memory::recall) answers by, so one record does not
+    /// [`recall`](crate::log::claims::Reads::recall) answers by, so one record does not
     /// belong to an entity through one verb and not another.
     facts: BTreeMap<&'a EntityId, Vec<&'a Fact>>,
     /// The claims each thing cannot serve, as the store named them.
@@ -3327,9 +3327,9 @@ impl<'a> Ctx<'a> {
 /// to the index's fate: a store the index cannot scan is exactly when a caller
 /// needs the verb that reads past it, and one built on `scan` would fail in the
 /// same breath. So this assembles what the query needs out of
-/// [`list_entities`](super::Memory::list_entities),
-/// [`recall`](super::Memory::recall) and
-/// [`scan_entity`](super::Memory::scan_entity).
+/// [`list_entities`](crate::log::claims::Reads::list_entities),
+/// [`recall`](crate::log::claims::Reads::recall) and
+/// [`scan_entity`](crate::log::claims::Reads::scan_entity).
 ///
 /// **It reads only what the query asks for.** One handle costs the entity index
 /// and that handle's records. A walk costs every entity's records, because
@@ -3340,7 +3340,7 @@ impl<'a> Ctx<'a> {
 /// the store's own scan would find, so a caller that wants one reachable
 /// fetches it through the `Sessions` port and turns it into a [`DocScan`] with
 /// [`super::super::session::projected`] before calling this — the same shape
-/// [`list_entities`](super::Memory::list_entities) hands every ordinary
+/// [`list_entities`](crate::log::claims::Reads::list_entities) hands every ordinary
 /// entity, so the rest of this walk (subject resolution, kind filtering,
 /// owner scoping) does not have to know sessions exist at all. Empty for
 /// every caller that is not asking about sessions.

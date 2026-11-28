@@ -881,7 +881,7 @@ pub(crate) fn render_fact_for_reader(
 /// Every other value is returned as the store served it.
 ///
 /// Used over a fact's own fields and over the folded fields a scan carries.
-/// [`Memory::fields`](super::Memory::fields) unbinds the same keys at its own
+/// [`Reads::fields`](crate::log::claims::Reads::fields) unbinds the same keys at its own
 /// door, so a thing's fields read the same by either.
 pub(crate) fn render_fields_for_reader(
     kinds: &kinds::KindSet,

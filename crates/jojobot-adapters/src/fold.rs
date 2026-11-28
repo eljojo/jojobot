@@ -64,10 +64,7 @@ pub struct Folded {
     before_the_import: Arc<AtomicBool>,
     /// **How many times the image has changed**, bumped under the same lock
     /// that installs the change, so a reader that sees a number sees at least the
-    /// state it counts. It is the change signal search reads ([`write_summary`]),
-    /// answered from memory.
-    ///
-    /// [`write_summary`]: Memory::write_summary
+    /// state it counts. It is the change signal search reads, answered from memory.
     generation: Arc<AtomicU64>,
     /// **Set when a renewal the heartbeat home holds could not be read into the State**,
     /// so the next fill reads the home again. A fill reads nothing from the store, so

@@ -2,7 +2,7 @@
 //! verbs and its reads, as the shared memory contract and the seeded command sequences do.
 //!
 //! Every write goes through a [`Writes`] over the log and every read through a [`Reads`] over
-//! the State, so a case that takes a `&dyn Memory` runs against the path the served process
+//! the State, so a case that takes the memory port runs against the path the served process
 //! runs. Nothing here decides anything: a verb is the write handle's verb of the same name.
 
 use jojobot_domain::log::claims::{Reads, Writes};

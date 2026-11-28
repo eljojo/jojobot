@@ -395,7 +395,7 @@ pub struct AppReceipt {
     pub address: String,
 }
 
-/// What [`Memory::record_app_event`](crate::memory::Memory::record_app_event)
+/// What [`Writes::record_app_event`](crate::log::claims::Writes::record_app_event)
 /// answers.
 #[derive(Debug, Clone)]
 pub enum AppOutcome {

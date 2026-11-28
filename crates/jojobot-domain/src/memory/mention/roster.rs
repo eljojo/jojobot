@@ -94,7 +94,7 @@ pub(super) fn number_chain(text: &str, after: usize) -> (String, usize) {
 }
 
 /// **The member addresses a saved expression names as values**, each written as
-/// a mention, for [`roster_for`] to enter in the roster: the one function that
+/// a mention, for [`roster_for_reads`] to enter in the roster: the one function that
 /// builds it reads `@` mentions, and a `where` writes its handles bare. An
 /// expression that does not read names none; the parser says why where it is
 /// parsed.
@@ -207,7 +207,7 @@ pub async fn roster_from<S: NameSource + ?Sized>(
     roster_of(kinds, source.names(&wanted).await?)
 }
 
-/// **[`roster_for`] over the claims State**, for a verb that reads through the handle.
+/// **The roster of a text over the claims State**, for a verb that reads through the handle.
 pub async fn roster_for_reads(
     reads: &crate::log::claims::Reads,
     texts: &[&str],
@@ -296,7 +296,7 @@ pub async fn known_among_with<S: NameSource + ?Sized>(
     known_of(source.names(&wanted).await?)
 }
 
-/// [`roster_for`], and the entities these names resolve to.
+/// [`roster_for_reads`], and the entities these names resolve to.
 pub async fn roster_for_with<S: NameSource + ?Sized>(
     source: &S,
     texts: &[&str],
