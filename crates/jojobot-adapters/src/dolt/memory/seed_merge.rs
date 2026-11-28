@@ -1,4 +1,6 @@
 //! **Plant the rows of a merge on a bare store, as a deployed build wrote them.**
+//! TEMPORARY(9.3.6) q-936-seed-merge-callers-over-the-log
+//! Thirteen remaining callers hold live rules that still need log-path fixtures.
 //! For the cases whose subject is the rows themselves (the claims import, the row
 //! readers): they need a store that holds a merge and no log, and no store route
 //! writes those rows any more. It decides nothing and refuses nothing a merge

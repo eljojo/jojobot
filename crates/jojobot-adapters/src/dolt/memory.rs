@@ -1197,6 +1197,8 @@ impl DoltMemory {
     }
 
     #[cfg(any(test, feature = "testing"))]
+    /// TEMPORARY(9.3.6) q-936-seed-merge-callers-over-the-log
+    /// The retained merge fixtures must clear a folded role's old heartbeat.
     /// **Drop a folded thing's renewal.** A merge keeps the survivor's own renewal and
     /// nothing is compared between the two: the heartbeat home is keyed by the thing a
     /// lease belongs to, and a row left under the folded key would be read back at the
@@ -2401,6 +2403,8 @@ async fn append_entity_version_at(
 }
 
 #[cfg(any(test, feature = "testing"))]
+/// TEMPORARY(9.3.6) q-936-seed-merge-callers-over-the-log
+/// The retained merge fixtures must keep the claim map their live-rule cases read.
 /// **Append one merge event and the map of the claims it moved** (card 2248).
 /// The event is row zero and each claim follows from one, so a merge of an empty
 /// duplicate is still an event.
