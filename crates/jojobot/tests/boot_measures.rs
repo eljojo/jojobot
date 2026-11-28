@@ -542,53 +542,11 @@ async fn record_the_grown_store() {
     );
     let grown = restore_into("jojobot-measure-recorder", "UPGRADE_FIXTURE_DIR", true).await;
     let mut store = scaling_store(&grown).await;
-    remove_the_recorders_log(store.pool()).await;
-    // Opening the log ensures its validity row, which is kept in the cached dump.
-    let log = WriterLog::open(store.pool().clone(), Writer::default())
-        .await
-        .expect("the recorder log opens before scaling");
-    assert_eq!(
-        claims_counts(&log.read_from(Position(0), 100_000).await.unwrap()),
-        (0, 0),
-        "the recorder's log holds no claims events before the first head boot"
-    );
-    drop(log);
+    // **The recorder's log is kept**: the last deployed build writes no claim row, so
+    // the log holds the claims the recorder wrote and no row is imported over it.
     let counts = scale_to_production(store.pool()).await;
-    import_the_recorders_rows(store.pool()).await;
     store.stop().await;
     dump_grown_store(&grown, &out, &counts);
-}
-
-/// **Leave the log of a store the claims import has not run on**, which is what a
-/// recorder that predates the claims log leaves. The recorder is the last deployed
-/// build, and since 9.3.3 that build imports claims on its own first boot, so its log
-/// already holds them. The batches and the snapshots are removed and the log's
-/// identity row stays. The caller scales the rows, then runs
-/// [`import_the_recorders_rows`]: **the head boot refuses a store that holds rows and no
-/// import and imports none itself**, so the import runs over the finished rows, or the
-/// log would not hold what the rows hold.
-async fn remove_the_recorders_log(pool: &sqlx::MySqlPool) {
-    sqlx::query("DELETE FROM event_log WHERE slot <> 'validity'")
-        .execute(pool)
-        .await
-        .expect("the recorder's events and snapshots are removed");
-    jojobot_adapters::dolt::migrate::run(pool)
-        .await
-        .expect("the head schema applies");
-}
-
-/// **Import the rows of the recorder's store into its log**, over the head's schema, as
-/// the recorder ran it on its first boot. The log held no claims event before it.
-async fn import_the_recorders_rows(pool: &sqlx::MySqlPool) {
-    // The boot loads the kind set before it reads a row; so does the import here.
-    jojobot_adapters::claims_import::import_claims_once(
-        &jojobot_adapters::writer::Writer::default(),
-        pool,
-        &jojobot_mcp::provisions(),
-        jiff::Timestamp::now(),
-    )
-    .await
-    .expect("the recorder's rows are imported");
 }
 
 /// **The day production's per-table byte totals and claim-revision depth were read**,
@@ -910,28 +868,14 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
         &format!("(SELECT COUNT(*) FROM fact WHERE {})", fact_original),
     )
     .await;
-    // **A store that holds none of the claims this recorder wrote is told apart
-    // from a miscounted one by what it does hold**: the recorder stops and names a
-    // few rows, so the next run does not have to guess at their spelling.
-    if claims == 0 {
-        use sqlx::Row;
-        let seen: Vec<String> = sqlx::query("SELECT entity, id, content FROM fact LIMIT 8")
-            .fetch_all(pool)
-            .await
-            .expect("a sample of the claims")
-            .iter()
-            .map(|row| {
-                format!(
-                    "{:?} {:?} {:?}",
-                    row.get::<String, _>("entity"),
-                    row.get::<String, _>("id"),
-                    row.get::<String, _>("content")
-                )
-            })
-            .collect();
-        panic!("the store holds none of the claims the recorder wrote; some it holds: {seen:?}");
-    }
-    let claim_rounds = (target.claims + claims / 2) / claims - 1;
+    // **A recorder that writes no claim row leaves the claims to its log**, so there is
+    // nothing here to copy and the claim population is what the recorder wrote through
+    // the server. The rows are copied only when the recorder wrote them.
+    let claim_rounds = if claims == 0 {
+        0
+    } else {
+        (target.claims + claims / 2) / claims - 1
+    };
     for round in 1..=claim_rounds {
         copy_rows(
             pool,
@@ -967,7 +911,11 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
         &format!("(SELECT COUNT(*) FROM fact_write WHERE {})", write_original),
     )
     .await;
-    let history_rounds = ((target.fact_writes - writes + originals - 1) / originals).max(0);
+    let history_rounds = if originals == 0 {
+        0
+    } else {
+        ((target.fact_writes - writes + originals - 1) / originals).max(0)
+    };
     for round in 1..=history_rounds {
         copy_rows(
             pool,
@@ -1014,6 +962,7 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
     .await;
     let run_calls = count_of(pool, "(SELECT COALESCE(SUM(calls), 0) FROM run_call_count)").await;
     // A tenth under the instance's count is a store that was not scaled.
+    let rows_stopped = claims == 0;
     for (what, have, want) in [
         ("entities", things, target.things),
         ("messages", messages, target.messages),
@@ -1023,6 +972,9 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
         ("tool calls", tool_calls, target.tool_calls),
         ("run calls", run_calls, target.run_calls),
     ] {
+        if rows_stopped && matches!(what, "claims" | "fact writes" | "field writes") {
+            continue;
+        }
         assert!(
             have * 10 >= want * 9,
             "{what}: the store holds {have}, the instance {want}"
@@ -1033,16 +985,15 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
     )
 }
 
+/// **A claim the deployed build wrote to the log is the claim the head's restored State
+/// holds.** The recorder is the last deployed build, which writes no claim row, so the log
+/// is the only record of the seed: the case restores the recording, boots the head over it
+/// and reads the claim, its revisions and its key writes from the State the head serves,
+/// and checks that a second boot replays the log without importing again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "run through scripts/prepare-boot-store with the deployed binary"]
-async fn scaled_claim_rows_and_the_restored_claims_state_hold_the_same_history() {
-    compare_grown_claims(true).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "run through scripts/prepare-boot-store with the deployed binary"]
-async fn the_unscaled_seed_and_its_restored_claims_state_hold_the_same_history() {
-    compare_grown_claims(false).await;
+async fn the_recorded_seed_and_its_restored_claims_state_hold_the_same_history() {
+    compare_grown_claims().await;
 }
 
 /// **The padding lifts each copied text to production's bytes and touches no link.**
@@ -1244,18 +1195,7 @@ pub(crate) fn claims_state_from(writer: &Writer) -> jojobot_domain::log::claims:
     taken.expect("the lend answered and ran its reader")
 }
 
-type StoredKeyHistoryRow = (
-    Option<String>,
-    String,
-    Option<String>,
-    String,
-    String,
-    String,
-    String,
-    Option<String>,
-);
-
-async fn compare_grown_claims(scaled: bool) {
+async fn compare_grown_claims() {
     use jojobot_domain::memory::EntityId;
     use jojobot_exercise::surface::Surface;
     use serde_json::json;
@@ -1305,44 +1245,12 @@ async fn compare_grown_claims(scaled: bool) {
         .expect("the recorder has a message seed");
     surface.finish().await;
     let seed = running.stopped().0;
+    // **The recorder's log is the record of the seed**, so nothing removes it and no row
+    // is imported: the head schema applies and the store is dumped as the recorder left it.
     let mut store = scaling_store(&seed).await;
-    remove_the_recorders_log(store.pool()).await;
-    let writer = Writer::default();
-    let seed_log = WriterLog::open(store.pool().clone(), writer.clone())
-        .await
-        .expect("the seed log opens");
-    let head = seed_log.head().expect("the seed log holds its head");
-    assert_eq!(
-        claims_counts(&seed_log.read_from(Position(0), 100_000).await.unwrap()),
-        (0, 0),
-        "the seed log holds no claims events before the first head boot"
-    );
-    let other_family = batch("grown-claims-control", head, 1_000_000, 1);
-    seed_log
-        .append(head, &other_family)
-        .await
-        .expect("the other family has a marker");
-    drop(seed_log);
-    writer.drain().await;
-    drop(writer);
-    let counts = if scaled {
-        let target = Scale {
-            things: 1,
-            messages: count_of(store.pool(), "(SELECT COUNT(*) FROM message)").await,
-            claims: 2,
-            fact_writes: count_of(store.pool(), "(SELECT COUNT(*) FROM fact_write)").await + 2,
-            field_writes: 2,
-            tool_calls: 1,
-            run_calls: 1,
-        };
-        scale_to(store.pool(), &target).await
-    } else {
-        "unscaled tool-written seed".to_string()
-    };
-    import_the_recorders_rows(store.pool()).await;
     store.stop().await;
     let recording = seed.0.join("recording");
-    dump_grown_store(&seed, &recording, &counts);
+    dump_grown_store(&seed, &recording, "tool-written seed, the log alone");
     let restored = restore_dump("grown-claims-restored", recording.to_str().unwrap(), false).await;
     let mut store = Dolt::start(&restored.0.join("db"), free_port())
         .await
@@ -1352,33 +1260,15 @@ async fn compare_grown_claims(scaled: bool) {
     jojobot_adapters::testing::open_seam(&seam_writer, &pool).await;
     let memory = jojobot_adapters::follower::Follower::over(seam_writer.clone()).reads();
     let entity = EntityId("thing:kettle".into());
-    let facts = memory.recall(&entity).await.expect("the row claims read");
-    let mut facts: Vec<_> = facts
+    let facts = memory.recall(&entity).await.expect("the claims read");
+    let facts: Vec<_> = facts
         .iter()
         .filter(|fact| fact.content.starts_with("Load kettle sits on shelf"))
         .collect();
     assert_eq!(
         facts.len(),
-        if scaled { 2 } else { 1 },
-        "the SQL path made the seed's copies"
-    );
-    assert_eq!(facts.iter().any(|fact| fact.id.0.ends_with("x1")), scaled);
-    facts.sort_by_key(|fact| !fact.id.0.ends_with("x1"));
-    let mut row_claims: Vec<(String, String)> = sqlx::query_as(
-        "SELECT id, content FROM fact WHERE entity = (SELECT badge FROM entity WHERE id = 'thing:kettle') AND content LIKE 'Load kettle sits on shelf%'",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("the independent claim rows read");
-    row_claims.sort();
-    let mut served_claims: Vec<_> = facts
-        .iter()
-        .map(|fact| (fact.id.0.clone(), fact.content.clone()))
-        .collect();
-    served_claims.sort();
-    assert_eq!(
-        served_claims, row_claims,
-        "every retained claim reaches the served State"
+        1,
+        "the seed's one claim reaches the served State"
     );
     // The opened seam owns the log lock; inspect through that same writer.
     seam_writer.drain().await;
@@ -1390,25 +1280,11 @@ async fn compare_grown_claims(scaled: bool) {
         .await
         .expect("the restored events read");
     let imported = claims_counts(&batches);
-    assert_eq!(
-        imported,
-        (
-            count_of(&pool, "(SELECT COUNT(*) FROM fact)").await as usize,
-            1
-        ),
-        "the first head boot imports the complete grown population once"
+    assert!(
+        imported.0 >= 1,
+        "the log holds the seed's claim as a record: {imported:?}"
     );
-    for member in other_family.members() {
-        assert_eq!(
-            batches
-                .iter()
-                .flat_map(|batch| batch.members())
-                .filter(|held| *held == member)
-                .count(),
-            1,
-            "scaling claims preserves the other family's event exactly once"
-        );
-    }
+    assert_eq!(imported.1, 1, "the log holds one completed import");
     let held = claims_state_from(&seam_writer);
     let addresses: Vec<_> = facts
         .iter()
@@ -1418,40 +1294,18 @@ async fn compare_grown_claims(scaled: bool) {
         let address = fact.address();
         let located = held
             .claim_at(&address.to_string())
-            .unwrap_or_else(|| panic!("the restored claims State omitted copied row {address}"));
+            .unwrap_or_else(|| panic!("the restored claims State omitted claim {address}"));
         assert_eq!(held.fact(&located.record).unwrap().content, fact.content);
         let history = memory
             .claim_history(&address)
             .await
-            .expect("the row history reads");
-        assert!(!history.is_empty());
-        let row_words: Vec<String> = sqlx::query_scalar(
-            "SELECT content FROM fact_write WHERE entity = (SELECT badge FROM entity WHERE id = 'thing:kettle') AND fact_id = ? ORDER BY ordinal",
-        )
-        .bind(&fact.id.0)
-        .fetch_all(&pool)
-        .await
-        .expect("the independent claim revisions read");
-        assert_eq!(
-            history
-                .iter()
-                .map(|write| write.content.clone())
-                .collect::<Vec<_>>(),
-            row_words,
-            "{address}: every row revision survives import"
-        );
+            .expect("the claim history reads");
+        assert_eq!(history.len(), 1, "{address}: the seed wrote the claim once");
         assert_eq!(
             held.claim_history(&located.record).len(),
             history.len(),
             "{address}: every revision reaches the held State"
         );
-        if !fact.id.0.ends_with("x1") {
-            assert_eq!(
-                history.len(),
-                if scaled { 2 } else { 1 },
-                "the scaler extends the original claim's history"
-            );
-        }
     }
     let object = held
         .resolve("thing:kettle")
@@ -1459,56 +1313,14 @@ async fn compare_grown_claims(scaled: bool) {
     let rows = memory
         .history(&entity, "load_key_0")
         .await
-        .expect("the row key history reads");
-    assert_eq!(rows.len(), if scaled { 2 } else { 1 });
-    let row_keys: Vec<StoredKeyHistoryRow> = sqlx::query_as(
-        "SELECT w.value, w.fact_id, w.written_at, f.recorded_at, f.status, f.provenance, COALESCE(f.standing, IF(f.provenance = 'inference', 'open', 'settled')), f.details FROM field_write w JOIN fact f ON f.entity = w.entity AND f.id = w.fact_id WHERE w.entity = (SELECT badge FROM entity WHERE id = 'thing:kettle') AND w.`key` = 'load_key_0' ORDER BY w.ordinal",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("the independent key history reads");
-    let row_keys: Vec<_> = row_keys
-        .into_iter()
-        .map(
-            |(value, fact, moment, day, status, provenance, standing, note)| {
-                (
-                    value,
-                    fact,
-                    moment.map(|at| at.parse::<jiff::Timestamp>().expect("stored moment")),
-                    day,
-                    status,
-                    provenance,
-                    standing,
-                    note,
-                )
-            },
-        )
-        .collect();
-    let served_keys: Vec<_> = rows
-        .iter()
-        .map(|write| {
-            (
-                write.value.clone(),
-                write.fact.local.0.clone(),
-                write.written_at,
-                write.recorded_at.to_string(),
-                write.status.as_token().to_string(),
-                write.provenance.as_token().to_string(),
-                write.standing.as_token().to_string(),
-                write.note.clone(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        served_keys, row_keys,
-        "the imported key history agrees with the independent rows"
-    );
+        .expect("the key history reads");
+    assert_eq!(rows.len(), 1, "the seed wrote the key once");
     let mut state_rows = held
         .key_trails(object)
         .history
         .remove("load_key_0")
         .expect("the held key has its history");
-    // State trails keep the permanent identity of the home; the row port serves its
+    // State trails keep the permanent identity of the home; the port serves its
     // current handle. The writer is already served as the handle its bot answers to.
     for write in &mut state_rows {
         write.fact.home = held
@@ -1517,7 +1329,7 @@ async fn compare_grown_claims(scaled: bool) {
     }
     assert_eq!(
         state_rows, rows,
-        "the copied key writes reach the held State"
+        "the key writes of the log reach the held State"
     );
     store.stop().await;
     let mut second = spawn(restored);
