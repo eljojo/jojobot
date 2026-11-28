@@ -15,9 +15,7 @@ use super::*;
 /// key on the survivor is read back, and so is the one after it. A number taken
 /// by counting the survivor's own writes would collide with a folded write and
 /// leave an older value standing.
-pub async fn a_write_after_a_merge_is_the_newest_of_its_key(
-    store: &crate::memory::testing::LogMemory,
-) {
+pub async fn a_write_after_a_merge_is_the_newest_of_its_key(store: &LogMemory) {
     let survivor = EntityId("thing:contract-numbers-survivor".into());
     let folded = EntityId("thing:contract-numbers-folded".into());
     for handle in [&survivor, &folded] {
