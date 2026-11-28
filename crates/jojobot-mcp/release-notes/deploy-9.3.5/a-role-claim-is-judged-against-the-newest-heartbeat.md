@@ -1,4 +1,4 @@
-title: A role claim is judged against the newest heartbeat, a renewal the State has not read yet included
+title: A role claim is judged against the newest heartbeat, one the State has not read yet included
 for: roles that claim a role with capture, update_fact or update_entity while another session may hold it
 reach_for_it_when: a claim of a role is refused or lands just after the holder renewed its heartbeat
 narrows: true
