@@ -1357,3 +1357,67 @@ fn the_claims_snapshot_serializes_streams_history_and_indexes() {
     );
     assert_eq!(value["objects"]["alpha"]["name"], "Alpha");
 }
+
+/// **Two merge events for one claim: the newest decides**, in the claims a thing serves as
+/// well as in the address a caller is told. A State a person edited by hand holds a later event
+/// that moves the claim somewhere else; the rows served follow the later event and not the
+/// older one.
+#[test]
+fn the_claims_served_follow_the_newest_merge_event_for_a_claim() {
+    let mut state = shipped_state();
+    for (name, handle) in [
+        ("first", "person:lisa"),
+        ("folded", "person:nelson"),
+        ("second", "person:skinner"),
+    ] {
+        apply(
+            &mut state,
+            &ClaimEvent::ObjectCreated {
+                object: object(name),
+                body: body("person", handle),
+            },
+        );
+        apply(
+            &mut state,
+            &ClaimEvent::AddressBound {
+                object: object(name),
+                address: handle.to_string(),
+            },
+        );
+    }
+    apply(
+        &mut state,
+        &created("r1", claim("f1", "folded", "owes a dollar", 1)),
+    );
+    let merged_into = |survivor: &str, label: &str| ClaimEvent::ObjectsMerged {
+        folded: object("folded"),
+        survivor: object(survivor),
+        records: vec![MovedRecord {
+            record: record("r1"),
+            label: label.to_string(),
+        }],
+        writes: Vec::new(),
+    };
+    apply(&mut state, &merged_into("first", "f1"));
+    apply(&mut state, &merged_into("second", "f77"));
+
+    let declared = state.declared_types();
+    let served = |name: &str| {
+        state
+            .document_scan(&object(name), &declared)
+            .expect("the thing is served")
+            .facts
+    };
+    assert!(
+        served("second")
+            .iter()
+            .any(|fact| fact.id.as_str() == "f77" && fact.content == "owes a dollar"),
+        "the rows are served where the newest event puts them"
+    );
+    assert!(
+        served("first")
+            .iter()
+            .all(|fact| fact.content != "owes a dollar"),
+        "and not where the older event put them"
+    );
+}
