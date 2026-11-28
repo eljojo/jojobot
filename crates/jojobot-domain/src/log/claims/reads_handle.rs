@@ -1298,3 +1298,20 @@ fn read_subject(state: &State, subject: &EntityId) -> Result<(), MemoryError> {
     state.intern_every_kind();
     memory::validate_read_subject(subject)
 }
+
+/// **A State that finds a thing and cannot place it is stored damage, not a failure to try
+/// again.** The same call meets the same answer, and a person repairs it, so the answer is
+/// the damage kind that the surface words as one a person must repair, naming the thing.
+/// Sabotage: answer it as a store error again.
+#[cfg(test)]
+#[test]
+fn a_thing_found_and_not_placed_is_damage_naming_it() {
+    let thing = EntityId("work:gamma".into());
+    match contradicted(&thing) {
+        MemoryError::StoredDamage { what, things } => {
+            assert_eq!(things, [thing]);
+            assert!(what.contains("work:gamma"), "{what}");
+        }
+        other => panic!("answered as {other:?}, which a caller is told to retry"),
+    }
+}
