@@ -7,7 +7,8 @@
 
 use super::completion::{Completion, completion};
 use super::filter::Lookup;
-use super::readiness::{Blocker, DEPENDS_ON, Why, blocked_by, is_ready};
+use super::kinds::STATUS;
+use super::readiness::{Blocker, DEPENDS_ON, WAITING_ON, Why, blocked_by, is_ready};
 use super::types::list_items;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -19,6 +20,10 @@ pub struct Node {
     pub ready: bool,
     /// Everything that stops it, as [`super::readiness::blocked_by`] answers.
     pub blockers: Vec<Blocker>,
+    /// The status the work holds, as recorded.
+    pub status: Option<String>,
+    /// What the work is waiting on, as it is held.
+    pub waiting_on: Option<String>,
     /// The unfinished things it depends on, by handle, in the order it names them.
     pub needs: Vec<String>,
     /// How many other pieces of work in the picture would be ready if this one were finished now.
@@ -75,6 +80,8 @@ pub fn picture(root: &str, lookup: &dyn Lookup, bound: usize) -> Picture {
             handle,
             ready: is_ready(&subject, lookup),
             blockers: blocked_by(&subject, lookup),
+            status: subject.fields.get(STATUS).cloned(),
+            waiting_on: subject.fields.get(WAITING_ON).cloned(),
             needs,
             frees: 0,
         });

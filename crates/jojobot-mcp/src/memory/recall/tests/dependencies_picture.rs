@@ -508,3 +508,60 @@ async fn a_dependency_taken_off_is_not_in_the_picture() {
         "{after}"
     );
 }
+
+/// **Each node of the picture says what the work records and what stops it**: the status it
+/// holds, whether it is ready, the dependencies that stop it in the order it names them and what
+/// it waits on. Phi and omega are free to start and carry no `blocked_by`. Tau waits on a person
+/// beside its unfinished dependency, so both are named. The picture reads each node once: the
+/// extra words cost no read.
+/// Sabotage: leave the blockers off the rendered node.
+#[tokio::test]
+async fn a_node_of_the_picture_names_its_status_and_what_stops_it() {
+    let jojobot = crate::harness::handler_shipped();
+    the_release(&jojobot, "next").await;
+    ensure(&jojobot, "person:lisa").await;
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some(std::collections::BTreeMap::from([(
+                "waiting_on".to_string(),
+                "person:lisa".to_string(),
+            )])),
+            ..capture_args("work:tau", "waits on lisa")
+        },
+    )
+    .await;
+    let body = ready_view(&jojobot, Some("work:theta")).await;
+    let dependency = |handle: &str| serde_json::json!({"blocker": "dependency", "handle": handle, "why": "unfinished"});
+
+    let theta = node(&body, "work:theta");
+    assert_eq!(theta["status"], "next", "{body}");
+    assert_eq!(theta["ready"], false, "{body}");
+    assert_eq!(
+        theta["blocked_by"],
+        serde_json::json!([dependency("work:sigma"), dependency("work:tau")]),
+        "{body}"
+    );
+    assert_eq!(
+        node(&body, "work:sigma")["blocked_by"],
+        serde_json::json!([dependency("work:phi"), dependency("work:omega")]),
+        "{body}"
+    );
+    let tau = node(&body, "work:tau");
+    assert_eq!(tau["waiting_on"], "person:lisa", "{body}");
+    assert_eq!(
+        tau["blocked_by"],
+        serde_json::json!([
+            dependency("work:phi"),
+            {"blocker": "waiting_on", "handle": "person:lisa"}
+        ]),
+        "{body}"
+    );
+    for free in ["work:phi", "work:omega"] {
+        let node = node(&body, free);
+        assert_eq!(node["ready"], true, "{body}");
+        assert_eq!(node["status"], "next", "{body}");
+        assert!(node.get("blocked_by").is_none(), "{body}");
+        assert!(node.get("waiting_on").is_none(), "{body}");
+    }
+}

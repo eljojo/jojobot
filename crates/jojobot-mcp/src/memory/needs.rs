@@ -100,8 +100,9 @@ const PICTURE_HOW_TO_READ: &str = "recall the ready view with subject set to one
 /// How a caller reads on past the dependants of an `unblocks` block that were left out.
 const UNBLOCKS_HOW_TO_READ: &str = "recall the ready view with subject set to one of these handles";
 
-/// **The picture as an answer carries it**: each node's handle, whether it is ready, how many
-/// pieces of work finishing it frees and what it still needs; the leaves nothing else holds up;
+/// **The picture as an answer carries it**: each node's handle, its recorded status, whether it
+/// is ready and, when it is not, what stops it, what it waits on, how many pieces of work finishing
+/// it frees and what it still needs; the leaves nothing else holds up;
 /// the loops; and, when the bound cut the walk, the handles it did not enter with the way to read
 /// on.
 pub fn render(picture: &Picture) -> serde_json::Value {
@@ -109,12 +110,25 @@ pub fn render(picture: &Picture) -> serde_json::Value {
         .nodes
         .iter()
         .map(|node| {
-            serde_json::json!({
+            let mut rendered = serde_json::json!({
                 "handle": node.handle,
-                "ready": node.ready,
                 "frees": node.frees,
                 "needs": node.needs,
-            })
+            });
+            if let Some(status) = &node.status {
+                rendered["status"] = status.clone().into();
+            }
+            if let Some(waiting_on) = &node.waiting_on {
+                rendered["waiting_on"] = waiting_on.clone().into();
+            }
+            super::ready::render(
+                &mut rendered,
+                &super::ready::Verdict {
+                    ready: node.ready,
+                    blockers: node.blockers.clone(),
+                },
+            );
+            rendered
         })
         .collect();
     let leaves: Vec<&str> = picture
