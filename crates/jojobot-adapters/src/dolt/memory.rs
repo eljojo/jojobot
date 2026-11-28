@@ -2023,6 +2023,68 @@ pub async fn type_field_rows(pool: &MySqlPool) -> Result<Vec<DeclaredType>, Memo
     gather_types(&rows)
 }
 
+/// **A declaration as the type table holds it, with the origin each key's row says.** The
+/// boot keeps a key of a shipped name only when a caller added it, and a row says so key by
+/// key: a caller's key reads `Declared`, a key a build shipped reads `Shipped`. `owner` is
+/// `kind` for the keys of a kind and `type` for a declared schema, so the two halves of one
+/// name are never folded into one declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredDeclaration {
+    /// The keys of the rows, in their order, as one declaration.
+    pub declaration: DeclaredType,
+    /// Which half owns the rows: `kind` or `type`.
+    pub owner: String,
+    /// The origin each key's own row says.
+    pub key_origins: std::collections::BTreeMap<String, Origin>,
+}
+
+/// **The type table, read by owner and gathered with each key's origin.** The boot's one
+/// reader of the declarations a store holds until they are events.
+pub async fn type_field_rows_by_key(
+    pool: &MySqlPool,
+) -> Result<Vec<StoredDeclaration>, MemoryError> {
+    let rows = sqlx::query(
+        "SELECT type_name, key_name, holds, folds, origin, owner, required, one_of, must FROM type_field
+         ORDER BY type_name, owner, ordinal",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(store)?;
+    let mut held: Vec<StoredDeclaration> = Vec::new();
+    let mut start = 0;
+    while start < rows.len() {
+        let name: String = rows[start].get("type_name");
+        let owner: String = rows[start].get("owner");
+        let end = rows[start..]
+            .iter()
+            .position(|row| {
+                row.get::<String, _>("type_name") != name || row.get::<String, _>("owner") != owner
+            })
+            .map_or(rows.len(), |at| start + at);
+        let group = &rows[start..end];
+        let declaration = gather_types(group)?
+            .into_iter()
+            .next()
+            .expect("a group of rows holds a declaration");
+        let key_origins = group
+            .iter()
+            .map(|row| {
+                (
+                    row.get::<String, _>("key_name"),
+                    read_origin(&row.get::<String, _>("origin")),
+                )
+            })
+            .collect();
+        held.push(StoredDeclaration {
+            declaration,
+            owner,
+            key_origins,
+        });
+        start = end;
+    }
+    Ok(held)
+}
+
 /// **The kind table, read.** The one reader of it: the boot reads it once, as the source
 /// of the kinds a caller declared that the claims State does not hold yet.
 pub async fn kind_table_rows(pool: &MySqlPool) -> Result<Vec<(String, Origin)>, MemoryError> {
