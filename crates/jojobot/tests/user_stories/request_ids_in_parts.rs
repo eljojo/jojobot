@@ -481,6 +481,21 @@ async fn a_first_post_to_the_operator_whose_box_failed_to_open_is_sent_again_and
 #[tokio::test]
 async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    async fn due(s: &super::dsl::Session) -> serde_json::Value {
+        let read = s
+            .call(
+                "recall",
+                json!({"subject":"thing:standing-desk", "keys":["due_on"]}),
+            )
+            .await
+            .json();
+        let objects = read["objects"].as_array().expect("recall returns objects");
+        assert_eq!(objects.len(), 1, "{read}");
+        assert_eq!(objects[0]["id"], "thing:standing-desk", "{read}");
+        assert!(objects[0]["fields"].is_object(), "{read}");
+        objects[0]["fields"]["due_on"].clone()
+    }
     s.add("thing:standing-desk", "Standing desk").await;
     s.call(
         "capture",
@@ -496,6 +511,7 @@ async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
         )
     };
     owed().await.says("thing:standing-desk");
+    assert_eq!(due(&s).await, "2026-03-08");
     let args = json!({
         "subject": "thing:standing-desk", "content": "The operator keeps the desk.",
         "provenance": "testimony", "recorded_at": "2026-03-15",
@@ -509,6 +525,7 @@ async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
     s.recall("thing:standing-desk")
         .await
         .says("The operator keeps the desk.");
+    assert_eq!(due(&s).await, "2026-03-08");
 
     // ── the same call again takes it off, and writes the claim once ─────────
     let finished = s.call("capture", args.clone()).await.json();
@@ -519,6 +536,7 @@ async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
         "{finished}"
     );
     owed().await.never_says("thing:standing-desk");
+    assert_eq!(due(&s).await, serde_json::Value::Null);
     let held = s
         .shape(
             "what the desk holds",
