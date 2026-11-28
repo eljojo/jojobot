@@ -439,6 +439,11 @@ async fn an_unreadable_ancestry_refuses_the_org_chart_in_plain_words() {
     let cookie = log_in(&client, addr, "/").await;
     let chart = read(&client, addr, "/ui/org/", &cookie).await;
     assert_eq!(chart.status().as_u16(), 200);
+    let chart = chart.text().await.unwrap();
+    assert!(
+        chart.contains("bot:rho") && chart.contains("bot:psi"),
+        "the healthy chart lists both bots before the ancestry fault: {chart}"
+    );
     board.fail_read("recall", "topic:widgets", true);
     let refused = read(&client, addr, "/ui/org/", &cookie).await;
     assert_eq!(refused.status().as_u16(), 502);
@@ -447,8 +452,9 @@ async fn an_unreadable_ancestry_refuses_the_org_chart_in_plain_words() {
         !body.contains("&lt;"),
         "escaped markup shows as text: {body}"
     );
-    assert!(
-        body.contains("jojobot could not read where its bots live, so this page would be empty rather than accurate."),
+    assert_eq!(
+        body.matches("jojobot could not read where its bots live, so this page would be empty rather than accurate.").count(),
+        1,
         "the page explains why the ancestry is refused: {body}"
     );
     ct.cancel();
