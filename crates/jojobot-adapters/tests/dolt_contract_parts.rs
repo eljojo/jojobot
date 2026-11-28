@@ -104,13 +104,10 @@ async fn alone_contract_part(part: usize) {
     let mut failing = Vec::new();
     let names = memory::case_names();
     for (case, name) in names.iter().enumerate().take(to).skip(from) {
-        // **Two cases are not run.** An archive beside a companion claim calls a verb that the
-        // write handle no longer has, and a store below the mention layer refusing an unapplied
-        // text edit has no premise on the log path. The parts that held them stop there, so
-        // each case of those parts runs here alone.
-        if name.starts_with("an_archive_and_its_generation_claim_land_as_one_act")
-            || name.starts_with("a_store_refuses_a_text_edit_nothing_applied")
-        {
+        // **One case is not run.** A store below the mention layer refusing an unapplied text
+        // edit has no premise on the log path, and the part that held it stops there, so each
+        // case of that part runs here alone.
+        if name.starts_with("a_store_refuses_a_text_edit_nothing_applied") {
             continue;
         }
         let pool = migrated_database(&store, &format!("alone{case}"))

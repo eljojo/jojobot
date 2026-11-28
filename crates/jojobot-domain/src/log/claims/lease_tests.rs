@@ -274,24 +274,9 @@ fn a_row_filed_under_the_handle_of_a_merged_away_role_is_skipped() {
     );
 }
 
-/// **A renewal older than a claim the survivor inherited is not served.** Role `alpha`
-/// was renewed, role `beta` was claimed after that, and `beta` was merged into
-/// `alpha`: the newest write of the moment is the claim `alpha` inherited, as it was
-/// before renewals left the log, and the older renewal must not hide it.
-#[test]
-fn a_renewal_older_than_an_inherited_claim_is_not_served() {
-    const LATER: &str = "2026-05-28T20:57:40Z";
-    let mut state = a_claimed_role();
-    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
-    let declared = state.declared_types_shared();
-    assert_eq!(
-        state
-            .fields(&object("k1"), &declared)
-            .get(ROLE_CLAIMED_AT)
-            .map(String::as_str),
-        Some(RENEWED),
-        "the renewal is served until a newer write is held"
-    );
+/// **Role `beta` is claimed at `claimed_at` and merged into role `alpha`**, so `alpha`
+/// inherits that claim and the write of the moment it carries.
+fn beta_claimed_at_and_merged_into_alpha(state: &mut State, claimed_at: &str) {
     let stamped = |when: &str, event: ClaimEvent| {
         let mut event = under(None, None, event);
         event.written_at = Some(at(when));
@@ -323,14 +308,14 @@ fn a_renewal_older_than_an_inherited_claim_is_not_served() {
             },
         ),
         stamped(
-            LATER,
+            claimed_at,
             ClaimEvent::FieldWritten {
                 record: record("k2/f1"),
                 subject: object("k2"),
                 key: key(ROLE_CLAIMED_AT),
                 ordinal: 1,
                 class: WriteClass::Sets,
-                write: FieldValue::Set(LATER.to_string()),
+                write: FieldValue::Set(claimed_at.to_string()),
                 targets: Vec::new(),
             },
         ),
@@ -355,6 +340,27 @@ fn a_renewal_older_than_an_inherited_claim_is_not_served() {
     ] {
         state.apply(&event);
     }
+}
+
+/// **A renewal older than a claim the survivor inherited is not served.** Role `alpha`
+/// was renewed, role `beta` was claimed after that, and `beta` was merged into
+/// `alpha`: the newest write of the moment is the claim `alpha` inherited, as it was
+/// before renewals left the log, and the older renewal must not hide it.
+#[test]
+fn a_renewal_older_than_an_inherited_claim_is_not_served() {
+    const LATER: &str = "2026-05-28T20:57:40Z";
+    let mut state = a_claimed_role();
+    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
+    let declared = state.declared_types_shared();
+    assert_eq!(
+        state
+            .fields(&object("k1"), &declared)
+            .get(ROLE_CLAIMED_AT)
+            .map(String::as_str),
+        Some(RENEWED),
+        "the renewal is served until a newer write is held"
+    );
+    beta_claimed_at_and_merged_into_alpha(&mut state, LATER);
 
     let declared = state.declared_types_shared();
     assert_eq!(
@@ -364,5 +370,35 @@ fn a_renewal_older_than_an_inherited_claim_is_not_served() {
             .map(String::as_str),
         Some(LATER),
         "the inherited claim is the newest write of the moment"
+    );
+}
+
+/// **A renewal newer than a claim the survivor inherited is served.** Role `alpha` was
+/// claimed, role `beta` was claimed and merged into `alpha`, and `alpha`'s renewal was
+/// made after that claim: the renewal is the newest write of the moment and the
+/// inherited claim must not hide it. The pair of
+/// [`a_renewal_older_than_an_inherited_claim_is_not_served`].
+#[test]
+fn a_renewal_newer_than_an_inherited_claim_is_served() {
+    const EARLIER: &str = "2026-05-28T20:29:40Z";
+    let mut state = a_claimed_role();
+    beta_claimed_at_and_merged_into_alpha(&mut state, EARLIER);
+    let declared = state.declared_types_shared();
+    assert_eq!(
+        state
+            .fields(&object("k1"), &declared)
+            .get(ROLE_CLAIMED_AT)
+            .map(String::as_str),
+        Some(EARLIER),
+        "the inherited claim is the newest write of the moment until a renewal is held"
+    );
+    assert!(state.note_lease("role:alpha", RENEWED, at(RENEWED), None));
+    assert_eq!(
+        state
+            .fields(&object("k1"), &declared)
+            .get(ROLE_CLAIMED_AT)
+            .map(String::as_str),
+        Some(RENEWED),
+        "the renewal made after the inherited claim is the newest write of the moment"
     );
 }

@@ -44,12 +44,9 @@ jojobot_domain::contract_parts!(tokio::test, log_searchable_contract_part:
     the_contract_holds_over_the_log_index_part_15 = 15,
 );
 
-/// Part 4 stops at the same case over the log as the memory contract does: an archive with a
-/// companion claim the caller sends. The log writes the generation itself, so the write handle
-/// has no such verb; `an_archive_numbers_the_spec_it_leaves_in_the_act_over_the_log` holds the
-/// act on `update_fact`.
+/// Part 4 held an archive with a companion claim the caller sends, which the write handle has
+/// no verb for; that case is gone, and the rest of the part runs over the log index.
 #[tokio::test]
-#[ignore = "the case sends a companion claim beside an archive; the write handle has no verb for it, the log numbers the spec itself"]
 async fn the_contract_holds_over_the_log_index_part_04() {
     log_searchable_contract_part(4).await;
 }
@@ -65,26 +62,23 @@ async fn the_contract_holds_over_the_log_index_part_11() {
 /// **Every case of the searchable contract, alone on a log world and its index.** A part stops
 /// at its first failing memory case, so the retrieval cases of parts 04 and 11 never ran over
 /// the log index. Each position runs by itself on a world of its own, but the two memory cases
-/// that cannot hold over the log (positions 78 and 191 of the memory list, named in the log
-/// partitions above), and every other case holds.
+/// that cannot hold over the log (a text edit nothing applied, named in the log partitions
+/// above), and every other case holds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn every_searchable_case_holds_alone_over_the_log_but_two() {
+async fn every_searchable_case_holds_alone_over_the_log_but_one() {
     use crate::testing::{log_harness::LogHarness, log_memory::LogMemory};
     let total = contract::case_count();
     let names = contract::case_names();
     let skipped: Vec<usize> = names
         .iter()
         .enumerate()
-        .filter(|(_, name)| {
-            name.starts_with("an_archive_and_its_generation_claim_land_as_one_act")
-                || name.starts_with("a_store_refuses_a_text_edit_nothing_applied")
-        })
+        .filter(|(_, name)| name.starts_with("a_store_refuses_a_text_edit_nothing_applied"))
         .map(|(i, _)| i)
         .collect();
     assert_eq!(
         skipped.len(),
-        2,
-        "the two cases that cannot hold over the log"
+        1,
+        "the one case that cannot hold over the log"
     );
     let mut ran = 0usize;
     for i in (0..total).filter(|i| !skipped.contains(i)) {
@@ -105,8 +99,8 @@ async fn every_searchable_case_holds_alone_over_the_log_but_two() {
     }
     assert_eq!(
         ran,
-        contract::searchable_case_count() - 2,
-        "every searchable case but the two ran, once"
+        contract::searchable_case_count() - 1,
+        "every searchable case but the one ran, once"
     );
 }
 

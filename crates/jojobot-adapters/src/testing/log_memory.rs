@@ -397,12 +397,9 @@ mod tests {
         );
     }
 
-    /// Part 4 stops at the case of an archive with a companion claim: `update_fact_with_claim`
-    /// of the write handle still answers through a memory port and the log-only handle holds
-    /// none ("this write has not moved behind the log port"). No verb of the served surface
-    /// calls it. The cases after it in the part have not run over the log.
+    /// Part 4 held a case of an archive with a companion claim that the write handle has no
+    /// verb for, and that case is gone; the rest of the part runs over the log.
     #[tokio::test]
-    #[ignore = "Writes::update_fact_with_claim still delegates to a memory port (writes_handle.rs); no served verb calls it"]
     async fn the_contract_holds_over_the_log_part_04() {
         log_contract_part(4).await;
     }
@@ -497,7 +494,7 @@ mod tests {
     /// over the log are the only ones that fail. A third failure, or one of the two holding,
     /// fails this case.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn every_case_of_the_contract_holds_alone_over_the_log_but_two() {
+    async fn every_case_of_the_contract_holds_alone_over_the_log_but_one() {
         use jojobot_domain::memory::testing::contract;
         let total = contract::case_count();
         let names = contract::case_names();
@@ -517,11 +514,8 @@ mod tests {
         }
         assert_eq!(
             failed,
-            [
-                "an_archive_and_its_generation_claim_land_as_one_act",
-                "a_store_refuses_a_text_edit_nothing_applied",
-            ],
-            "the cases that fail alone over the log"
+            ["a_store_refuses_a_text_edit_nothing_applied"],
+            "the case that fails alone over the log"
         );
     }
 

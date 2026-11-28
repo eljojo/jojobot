@@ -395,21 +395,6 @@ impl LogMemory {
         self.reads.declared_kinds().await
     }
 
-    /// **An edit of a claim with another claim written beside it is refused**: the log path
-    /// writes a companion claim inside the verb that needs one, never as a second act.
-    pub async fn update_fact_with_claim(
-        &self,
-        address: &m::FactAddress,
-        patch: m::FactPatch,
-        caller: &EntityId,
-        claim: m::NewFact,
-    ) -> Result<m::Guarded<(m::Fact, m::Fact)>, MemoryError> {
-        let _ = (address, patch, caller, claim);
-        Err(MemoryError::InvalidFact(
-            "this store cannot edit a claim and write another in one act".into(),
-        ))
-    }
-
     /// The renewals of a heartbeat home: the log world keeps none.
     pub async fn lease_renewals(
         &self,
