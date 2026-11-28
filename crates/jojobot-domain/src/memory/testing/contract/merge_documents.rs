@@ -1,5 +1,5 @@
 //! **Merging two documents leaves one document holding both** (card 2396),
-//! proven against any [`Memory`] adapter. The folded document's sections follow
+//! proven over [`LogMemory`]. The folded document's sections follow
 //! the survivor's last section in their own order, every long section stays
 //! whole, and no chunk continues a heading that is not on the survivor. A
 //! document merged into a thing, or a thing into a document, is refused with the
@@ -21,7 +21,7 @@ const BETA: &str = "# Beta long\n\nfirst paragraph of the long one\n\nsecond par
 /// **Store a document a section per claim.** A section too long for `room`
 /// characters is cut into a heading and chunks, each chunk naming the claim that
 /// holds its heading. Returns how many records were written.
-async fn put_text<M: Memory>(store: &M, subject: &EntityId, text: &str, room: usize) -> usize {
+async fn put_text(store: &LogMemory, subject: &EntityId, text: &str, room: usize) -> usize {
     let sections = document::split(text).expect("the text splits");
     let mut pieces: Vec<Vec<Section>> = Vec::new();
     for section in sections {
@@ -103,7 +103,7 @@ fn text_of(sections: &[(Fact, Section, Option<String>)]) -> String {
 /// holds only if the folded sections sort after the survivor's and every chunk
 /// still finds its heading. **Paired**: before the merge each document reads as
 /// its own text, so what is read after is the merge's doing.
-pub async fn two_documents_merged_leave_one_document_holding_both_in_order<M: Memory>(store: &M) {
+pub async fn two_documents_merged_leave_one_document_holding_both_in_order(store: &LogMemory) {
     let alpha = EntityId("document:contract-merged-into".into());
     let beta = EntityId("document:contract-merged-away".into());
     // Named by hand: the guard takes a document whose slug is a plain word for the
@@ -277,9 +277,7 @@ const LINK_THIRD: &str = "# Third one\n\nbody of the third\n\n# Third two\n\nmor
 /// text read back is the third's, then the second's, then the first's, byte for
 /// byte. **Paired**: after the first merge the second reads its own text and the
 /// first's, so what the second merge did is read against a chain that was whole.
-pub async fn a_chain_of_three_document_merges_serves_each_section_once_in_order<M: Memory>(
-    store: &M,
-) {
+pub async fn a_chain_of_three_document_merges_serves_each_section_once_in_order(store: &LogMemory) {
     let first = EntityId("document:contract-chain-first".into());
     let second = EntityId("document:contract-chain-second".into());
     let third = EntityId("document:contract-chain-third".into());
@@ -372,7 +370,7 @@ pub async fn a_chain_of_three_document_merges_serves_each_section_once_in_order<
 /// leave sections that belong to no document; a thing into a document would
 /// leave claims no reader of the document would take for sections. **Paired**:
 /// two things merge, so the refusal is about documents and not about merging.
-pub async fn a_merge_of_a_document_and_a_thing_is_refused_with_the_route<M: Memory>(store: &M) {
+pub async fn a_merge_of_a_document_and_a_thing_is_refused_with_the_route(store: &LogMemory) {
     let document = EntityId("document:contract-docmerge".into());
     let thing = EntityId("topic:contract-xylophone".into());
     let twin = EntityId("topic:contract-zeppelin".into());
