@@ -1194,3 +1194,38 @@ async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
         "the child of a standing project outside the candidates is not a root: {answer}"
     );
 }
+
+/// **A key filter over a kind that holds a thing on a merge loop is answered as damage naming
+/// that thing** (rule 130), not as a read the State declines for a cause that is not true. The
+/// readable things of the kind are asked beside it and answer.
+/// Sabotage: answer the filter with a store error that names no thing.
+#[tokio::test]
+async fn a_key_filter_over_a_kind_with_a_damaged_thing_answers_the_damage_naming_it() {
+    let (healthy, served) = crate::harness::handler_staged();
+    for slug in ["alpha", "gamma"] {
+        crate::memory::testing::ensure(&healthy, &format!("work:{slug}")).await;
+    }
+    let ask = || {
+        served.reads.keys_holding(
+            "status",
+            &jojobot_domain::memory::filter::Test::Exists,
+            Some(jojobot_domain::memory::EntityKind::WORK),
+        )
+    };
+    assert!(ask().await.is_ok(), "the control: nothing is damaged yet");
+
+    served.damage_the_merge_chain_of("work:gamma");
+    let refused = ask()
+        .await
+        .expect_err("a damaged thing in the kind is named");
+    match refused {
+        jojobot_domain::memory::MemoryError::StoredDamage { things, what } => {
+            assert_eq!(
+                things,
+                [jojobot_domain::memory::EntityId("work:gamma".into())],
+                "{what}"
+            );
+        }
+        other => panic!("the damage is answered as damage: {other:?}"),
+    }
+}
