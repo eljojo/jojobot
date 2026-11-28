@@ -364,13 +364,16 @@ LANE ?= make rooms
 mutants: ## The mutation sample against a lane: make mutants LANE="make rooms" [FROM=n COUNT=m]
 	scripts/mutant-sample $(if $(FROM),--from $(FROM),) $(if $(COUNT),--count $(COUNT),) $(if $(BASELINE_RUN),--baseline-run $(BASELINE_RUN),) -- $(LANE)
 
+# `--fallback` (both nix targets): a substituter that answers an error, as the shared
+# binary cache did with HTTP 500 for hours on 2026-11-28, builds from source instead of
+# failing the run with no verdict of its own.
 nix-build: ## The package build, as release QA runs it
-	nix build
+	nix build --fallback
 
 # `-L` prints each build's log as it runs, and a build that prints nothing for
 # half an hour fails instead of holding a runner in silence.
 flake-check: ## The flake's checks, as release QA runs them
-	nix flake check -L --max-silent-time 1800
+	nix flake check -L --fallback --max-silent-time 1800
 
 # **The report `cargo test` swallows.** A passing test's stdout is captured
 # and thrown away, so served_arguments_with_no_story_site_are_reported
