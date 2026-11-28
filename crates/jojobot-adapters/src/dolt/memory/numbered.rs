@@ -9,45 +9,12 @@
 
 use std::collections::BTreeSet;
 
-use jojobot_domain::memory::guard::EntityMatch;
 use jojobot_domain::memory::numbered::{
-    Change, Member, NUMBERED_DAY, NUMBERS_BY, Numbered, ParentVersion, Reach, Retired, TakenBack,
-    founded_at, issued_here, numbered_handle, parent_run_start, retired_numbers,
+    Member, NUMBERS_BY, Numbered, ParentVersion, Retired, TakenBack, founded_at, issued_here,
+    numbered_handle, parent_run_start, retired_numbers,
 };
 
 use super::*;
-
-/// **One write of a key as the history of the key serves it**, off the record
-/// that carried it.
-pub(super) fn field_write_of(
-    fact: &Fact,
-    value: Option<String>,
-    written_at: Option<jiff::Timestamp>,
-    origin: Option<jojobot_domain::memory::write_origin::WriteOrigin>,
-    handles: &std::collections::HashMap<EntityId, EntityId>,
-) -> FieldWrite {
-    let by = jojobot_domain::memory::write_origin::written_by(origin, fact.app_stamp.as_ref());
-    FieldWrite {
-        written_at,
-        recorded_by: by.recorded_by,
-        // **Served under the handle the bot answers to now**, as a claim's
-        // history serves its writer.
-        writer: by.writer.map(|writer| match writer {
-            jojobot_domain::actor::Actor::Bot(bot) => {
-                jojobot_domain::actor::Actor::Bot(handles.get(&bot).cloned().unwrap_or(bot))
-            }
-            other => other,
-        }),
-        run: by.run,
-        value,
-        fact: fact.address(),
-        recorded_at: fact.recorded_at,
-        status: fact.status,
-        provenance: fact.provenance,
-        standing: fact.standing,
-        note: fact.details.clone(),
-    }
-}
 
 /// How many keys one `IN (...)` list carries, so a collection of any size is read
 /// in a few statements and none is long enough for the server to refuse.
@@ -446,86 +413,6 @@ impl DoltMemory {
         self.resolve_by_id(tx, &EntityId(stored.to_string())).await
     }
 
-    /// **The numbered collections whose numbers a declaration of these keys can
-    /// change**, as they stand now: those that number by one of the keys. A key's
-    /// fold is part of what its writes come to, so declaring it a counter changes
-    /// what every member holds under it without a write to any member.
-    pub(super) fn collections_numbering_by(
-        &self,
-        keys: &BTreeSet<&str>,
-    ) -> Result<Vec<Numbered>, MemoryError> {
-        // A bare store runs no writer job and holds no State: no collection is
-        // known to number by anything, and a row it writes emits no event.
-        let Ok(seam) = self.claims_seam() else {
-            return Ok(Vec::new());
-        };
-        seam.read_claims(|state| {
-            let all = state.listing();
-            let mut found = Vec::new();
-            for collection in state.collections_numbering_by(keys) {
-                if let Some(scope) =
-                    state.numbered_scope_under(&collection, &all, &state.declared_types())?
-                {
-                    found.push(scope);
-                }
-            }
-            Ok::<_, MemoryError>(found)
-        })
-    }
-
-    /// **Refuse a declaration that leaves a member with a number it did not hold
-    /// before**, given the collections as they stood before it
-    /// ([`Self::collections_numbering_by`]). Each member's fold is read from the
-    /// claims State under the declaration being made, which the State does not hold
-    /// until the write commits. One collection at a time: a member of two
-    /// collections that number by different keys is judged in each by its own key.
-    pub(super) fn guard_declared_numbering(
-        &self,
-        declaring: &DeclaredType,
-        before: Vec<Numbered>,
-    ) -> Result<(), MemoryError> {
-        if before.is_empty() {
-            return Ok(());
-        }
-        let seam = self.claims_seam()?;
-        for scope in before {
-            // The collection as it reads under the declaration being made: the type
-            // replaces the one of its name, and a key it leaves out is no longer declared.
-            let after = seam.read_claims(|state| {
-                let mut under = state.declared_types();
-                under.retain(|held| held.name != declaring.name);
-                under.push(declaring.clone());
-                state.numbered_scope_under(&scope.collection, &state.listing(), &under)
-            })?;
-            let Some(after) = after else {
-                continue;
-            };
-            let change = Change {
-                holds: after
-                    .members
-                    .iter()
-                    .map(|member| {
-                        let held = member
-                            .value
-                            .iter()
-                            .map(|value| (scope.key.clone(), value.clone()))
-                            .collect();
-                        (member.handle.clone(), held)
-                    })
-                    .collect(),
-                ..Default::default()
-            };
-            let reach = Reach {
-                scopes: vec![scope],
-                ..Default::default()
-            };
-            if let Some(refusal) = reach.refuses(&change) {
-                return Err(refusal);
-            }
-        }
-        Ok(())
-    }
-
     /// **`<collection>/<N>`, resolved**: the member of the collection holding N,
     /// as `(key, handle)`. The tier after a former handle, tried only for a
     /// handle that ends in a number.
@@ -547,86 +434,6 @@ impl DoltMemory {
             Some(holder) => self.resolve_by_id(tx, &holder.handle).await,
             None => Ok(None),
         }
-    }
-
-    /// **The handles the held numbers make, served as former handles** — see
-    /// [`numbered::derived_formers`]. Read for the list of former handles a
-    /// caller asks for; the rename history the store itself consults is left as
-    /// it was.
-    pub(super) async fn derived_formers_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-    ) -> Result<Vec<FormerHandle>, MemoryError> {
-        let carriers: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT entity FROM field_write WHERE `key` = ? AND value IS NOT NULL",
-        )
-        .bind(NUMBERS_BY)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(store)?;
-        let mut derived = Vec::new();
-        for stored in carriers {
-            let Some((key, handle)) = self.resolve_stored_key(tx, &stored).await? else {
-                continue;
-            };
-            let Some(scope) = self.collection_at(tx, &handle, &key).await? else {
-                continue;
-            };
-            for former in scope.handles() {
-                let Some((_, number)) = numbered_handle(&former) else {
-                    continue;
-                };
-                let Some(holder) = scope.holder_of(number) else {
-                    continue;
-                };
-                let Some((badge, _)) = self.resolve_by_id(tx, &holder.handle).await? else {
-                    continue;
-                };
-                derived.push(FormerHandle {
-                    former,
-                    badge: badge.to_string(),
-                    changed_at: NUMBERED_DAY,
-                });
-            }
-        }
-        Ok(derived)
-    }
-
-    /// **What a miss offers**: for `<collection>/<N>` over a numbered
-    /// collection, the numbers it holds; otherwise the ordinary near-miss
-    /// screen.
-    pub(super) async fn nearest(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        asked: &EntityId,
-        index: &[Entity],
-    ) -> Result<Vec<EntityMatch>, MemoryError> {
-        if let Some((collection, _)) = numbered_handle(asked)
-            && let Some((key, handle)) = Box::pin(self.resolve(tx, &collection)).await?
-            && let Some(scope) = self.collection_at(tx, &handle, &key).await?
-        {
-            let held: Vec<EntityMatch> = scope
-                .handles()
-                .into_iter()
-                .filter_map(|former| {
-                    let (_, number) = numbered_handle(&former)?;
-                    let holder = scope.holder_of(number)?;
-                    let member = index.iter().find(|e| e.id == holder.handle)?;
-                    Some(EntityMatch {
-                        handle: former,
-                        kind: member.kind,
-                        name: member.name.clone(),
-                        source: member.source.clone(),
-                        reason: guard::MatchReason::HeldNumber,
-                        told_apart_by: None,
-                    })
-                })
-                .collect();
-            if !held.is_empty() {
-                return Ok(held);
-            }
-        }
-        Ok(guard::screen(asked, &[], index))
     }
 
     pub(super) async fn current_handle(

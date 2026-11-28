@@ -5,26 +5,6 @@
 //! transaction's batch and the report of what the rules found. Nothing is read from
 //! the store before or after.
 
-use std::sync::Arc;
-
-use jiff::Timestamp;
-use jiff::civil::Date;
-use jojobot_domain::log::RecordId;
-use jojobot_domain::log::claims::job::CaptureJob;
-use jojobot_domain::log::claims::patch_write;
-use jojobot_domain::log::claims::{Declined, PatchRequest};
-use jojobot_domain::memory::{MemoryError, NewFact};
-
-use crate::claims_capture::{Staged, places_of};
-use crate::ledger_seam::Seam;
-use crate::writer::sql;
-
-pub(crate) use jojobot_domain::log::claims::patch_write::request_of;
-
-fn store(why: impl std::fmt::Display) -> MemoryError {
-    MemoryError::Store(why.to_string())
-}
-
 /// **What the rules of the declared types found besides a refusal.** A rule that
 /// cannot be read does not refuse a write, and the type is named in the log so the
 /// damage is seen. A claim a written reason lifted is named too, so the override
@@ -44,86 +24,18 @@ pub fn report_must(verdict: jojobot_domain::memory::must::MustVerdict) {
     }
 }
 
-/// The events a decision admitted, staged in the open transaction's batch with the
-/// places the rows take.
-fn staged_in_the_batch(
-    seam: &Arc<Seam>,
-    staged: jojobot_domain::log::claims::capture_write::Staged,
-) -> Result<Staged, MemoryError> {
-    sql::emit(staged.events.clone()).map_err(store)?;
-    let places = places_of(seam, &staged.events);
-    Ok(Staged {
-        events: staged.events,
-        places,
-    })
-}
-
-/// **Decide the edit of the claim at `address`** and add what it admits to the open
-/// transaction's batch. A refusal adds nothing. Answers what was staged and the
-/// record the edit revised.
-pub(crate) async fn admit_patch(
-    seam: &Arc<Seam>,
-    request: PatchRequest,
-    at: Timestamp,
-) -> Result<Result<(Staged, RecordId), Declined>, MemoryError> {
-    seam.settle().await.map_err(store)?;
-    seam.settle_claims().await.map_err(store)?;
-    let patched = match patch_write::admit_patch(seam.as_ref(), request, at)? {
-        Ok(patched) => patched,
-        Err(declined) => return Ok(Err(declined)),
-    };
-    report_must(patched.verdict);
-    Ok(Ok((
-        staged_in_the_batch(seam, patched.staged)?,
-        patched.edited,
-    )))
-}
-
-/// **What an act admitted**: the records it wrote, beside the staged events.
-pub(crate) struct Landed {
-    pub staged: Staged,
-    /// The record the edit revised: the claim edited, or the claim taken back.
-    pub edited: RecordId,
-    /// The account a retraction wrote.
-    pub account: Option<RecordId>,
-    /// The companion claim.
-    pub claimed: Option<RecordId>,
-}
-
-/// **Decide the edit of the claim at `address` and what is written beside it as one
-/// act**: see [`patch_write::admit_act`].
-pub(crate) async fn admit_act(
-    seam: &Arc<Seam>,
-    request: PatchRequest,
-    retraction: Option<(Option<&str>, Date)>,
-    claim: Option<&NewFact>,
-    job: &CaptureJob,
-    at: Timestamp,
-) -> Result<Result<Landed, Declined>, MemoryError> {
-    let landed =
-        match patch_write::admit_act(seam.as_ref(), request, retraction, claim, job, at).await? {
-            Ok(landed) => landed,
-            Err(declined) => return Ok(Err(declined)),
-        };
-    report_must(landed.verdict);
-    Ok(Ok(Landed {
-        staged: staged_in_the_batch(seam, landed.staged)?,
-        edited: landed.edited,
-        account: landed.account,
-        claimed: landed.claimed,
-    }))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::collections::BTreeMap;
+
+    use jiff::Timestamp;
+    use jojobot_domain::log::claims::patch_write::request_of;
 
     use jojobot_domain::actor::Actor;
     use jojobot_domain::log::RunId;
     use jojobot_domain::log::claims::ClaimEvent;
     use jojobot_domain::log::claims::job::{self, within};
-    use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity};
+    use jojobot_domain::memory::{EntityId, FactAddress, FactId, NewEntity, NewFact};
     use jojobot_domain::session::role_write::RoleWrite;
 
     #[tokio::test]

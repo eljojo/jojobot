@@ -7,16 +7,20 @@
 //! are read once for the whole list, and a pointer, a handle or the declared
 //! types is asked of the store once for the whole read.
 
+#[cfg(any(test, feature = "testing"))]
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
 
+#[cfg(any(test, feature = "testing"))]
 /// How many claims one batched read names at most.
 const CLAIMS_PER_READ: usize = 200;
 
+#[cfg(any(test, feature = "testing"))]
 /// **A claim's key**: the name it is stored under and its id there.
 type ClaimKey = (EntityId, FactId);
 
+#[cfg(any(test, feature = "testing"))]
 /// What one assembling read has already asked the store, so a repeat is
 /// answered from here. It lives for one transaction and is never shared.
 #[derive(Default)]
@@ -26,8 +30,10 @@ pub(super) struct Asked {
     addresses: HashMap<FactAddress, FactAddress>,
 }
 
+#[cfg(any(test, feature = "testing"))]
 type Fields = jojobot_domain::memory::stored::RecordFields;
 
+#[cfg(any(test, feature = "testing"))]
 /// **The rows beside a list of claims**, each read once for the whole list.
 #[derive(Default)]
 pub(super) struct Beside {
@@ -39,30 +45,37 @@ pub(super) struct Beside {
     first_writers: HashMap<ClaimKey, (Option<String>, Option<String>)>,
 }
 
+#[cfg(any(test, feature = "testing"))]
 impl Beside {
+    #[cfg(any(test, feature = "testing"))]
     pub(super) fn fields(&mut self, key: &ClaimKey) -> Fields {
         self.fields.remove(key).unwrap_or_default()
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub(super) fn refs(&mut self, key: &ClaimKey) -> Vec<EntityId> {
         self.refs.remove(key).unwrap_or_default()
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub(super) fn stands_for(&mut self, key: &ClaimKey) -> Vec<FactAddress> {
         self.stands_for.remove(key).unwrap_or_default()
     }
 
+    #[cfg(any(test, feature = "testing"))]
     pub(super) fn first_writer(&self, key: &ClaimKey) -> Option<&(Option<String>, Option<String>)> {
         self.first_writers.get(key)
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// `?, ?, ?` for a list of this many values.
 fn placeholders(count: usize) -> String {
     vec!["?"; count].join(", ")
 }
 
 impl DoltMemory {
+    #[cfg(any(test, feature = "testing"))]
     /// **A claim's field rows read as writes and handed to the domain's fold**,
     /// which decides the fields, the keys set on the thing and the keys that
     /// reach it. This decodes the SQL rows and decides nothing. The rows are one
@@ -86,6 +99,7 @@ impl DoltMemory {
         Ok(jojobot_domain::memory::stored::fold_field_writes(writes))
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **Read what sits beside these claim rows**: fields, references, marks and,
     /// for a claim drawing a connection edge, the bot of its first write. One
     /// statement of each kind for every `CLAIMS_PER_READ` claims of a name.
@@ -213,6 +227,7 @@ impl DoltMemory {
         Ok(beside)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **Whether another bot wrote a claim**, from the first write read in
     /// [`read_beside`](Self::read_beside). The same answer as
     /// [`another_bots_claim`](Self::another_bots_claim) gives from the store.
@@ -241,6 +256,7 @@ impl DoltMemory {
         ))
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// [`current_handle`](Self::current_handle), asked once per name.
     pub(super) async fn current_handle_asked(
         &self,
@@ -256,6 +272,7 @@ impl DoltMemory {
         Ok(handle)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// [`pointer_handle`](Self::pointer_handle), asked once per name.
     pub(super) async fn pointer_handle_asked(
         &self,
@@ -272,6 +289,7 @@ impl DoltMemory {
         Ok(handle)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// [`pointer_address`](Self::pointer_address), asked once per address.
     pub(super) async fn pointer_address_asked(
         &self,
@@ -289,6 +307,7 @@ impl DoltMemory {
         Ok(served)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **Every reference-typed field value, composed from the permanent id it is
     /// stored as to the handle it answers to today** — the mirror of
     /// [`Self::lower_reference_fields`], run once, right before a fields map
@@ -303,6 +322,7 @@ impl DoltMemory {
         self.compose_marked_asked(tx, asked, fields).await
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **What each key's stored value links to, by its marks**, as the handles the
     /// marked things answer to now: the answer a reader asks of a record and does not
     /// work out again from the served words.
@@ -331,6 +351,7 @@ impl DoltMemory {
         Ok(links)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **Every handle a field value names, composed from the permanent id it is
     /// stored as to the handle it answers to today** — the mirror of
     /// [`Self::lower_reference_fields`], run once, right before a fields map
@@ -373,64 +394,6 @@ impl DoltMemory {
                 composed.push((id, text));
             }
             fields.insert(key, jojobot_domain::memory::list::serve_values(composed));
-        }
-        Ok(())
-    }
-
-    /// **Read what a write kept of the claim's references and mark, onto the
-    /// write**, served under the handles the keys answer to today and, for a
-    /// thing a merge folded away, under the survivor and the id the merge gave
-    /// the marked claim. The stored snapshot is not rewritten.
-    ///
-    /// A write kept before the columns existed holds NULL in both, and reads as
-    /// `None` rather than as a write that pointed at or stood for nothing. A
-    /// cell that is not the JSON this store wrote is damage and is named, not
-    /// read as empty.
-    pub(super) async fn read_kept_marks(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        row: &sqlx::mysql::MySqlRow,
-        write: &mut ClaimWrite,
-        asked: &mut Asked,
-    ) -> Result<(), MemoryError> {
-        let damaged = |what: &str| {
-            unreadable(&format!(
-                "its kept {what} cannot be read as the list this store wrote"
-            ))
-        };
-        if let Some(cell) = row
-            .try_get::<Option<String>, _>("kept_refs")
-            .map_err(store)?
-        {
-            let keys: Vec<String> = serde_json::from_str(&cell).map_err(|_| damaged("refs"))?;
-            let mut refs = Vec::with_capacity(keys.len());
-            for key in keys {
-                refs.push(self.pointer_handle_asked(tx, asked, &EntityId(key)).await?);
-            }
-            write.refs = Some(refs);
-        } else {
-            write.refs = None;
-        }
-        if let Some(cell) = row
-            .try_get::<Option<String>, _>("kept_stands_for")
-            .map_err(store)?
-        {
-            let pairs: Vec<[String; 2]> =
-                serde_json::from_str(&cell).map_err(|_| damaged("mark"))?;
-            let mut marked = Vec::with_capacity(pairs.len());
-            for [home, local] in pairs {
-                let at = self
-                    .pointer_address_asked(
-                        tx,
-                        asked,
-                        &FactAddress::new(EntityId(home), FactId(local)),
-                    )
-                    .await?;
-                marked.push(at);
-            }
-            write.stands_for = Some(marked);
-        } else {
-            write.stands_for = None;
         }
         Ok(())
     }

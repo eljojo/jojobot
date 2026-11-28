@@ -27,32 +27,33 @@
 //! transaction either commits or does not, and the store hands back the bytes
 //! it was given.
 
-use async_trait::async_trait;
 use jiff::civil::Date;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::claim_walk::{
-    ClaimMove, ClaimWalk, FoldedInto, MergeLoop, follow_claim, follow_thing,
-};
-use jojobot_domain::memory::merge::{MergeStep, ServedWrite, apply_merges};
+#[cfg(test)]
+use jojobot_domain::memory::ClaimWrite;
+use jojobot_domain::memory::claim_walk::FoldedInto;
+#[cfg(any(test, feature = "testing"))]
+use jojobot_domain::memory::claim_walk::{ClaimMove, MergeLoop, follow_claim, follow_thing};
+use jojobot_domain::memory::merge::{MergeStep, apply_merges};
 use jojobot_domain::memory::owned::Provisions;
-use jojobot_domain::memory::unmapped::UnmappedClaim;
+#[cfg(any(test, feature = "testing"))]
 use jojobot_domain::memory::{
-    Archived, ClaimWrite, Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact,
-    FactAddress, FactId, FactPatch, FactStatus, FieldAges, FieldWrite, FormerHandle, Guarded,
-    KeyWrite, Memory, MemoryError, Merge, NewEntity, NewFact, Provenance, Receipt, Retraction,
-    Standing, WriteSummary, folded_ages, folded_fields, guard,
+    Archived, Edge, EdgeShape, Entity, EntityKind, Fact, FactAddress, Guarded, Merge, NewFact,
+    Receipt,
     kinds::{self, KindSet, NotAKind},
-    merge_account, search, standing_of,
-    types::{
-        DeclaredType, Displaced, Field, Fold, Origin, ValueType, guard_replacement,
-        validate_type_in,
-    },
-    validate_entity, validate_new_fact_in, validate_read_subject, validate_write_subject_in,
+    merge_account, standing_of,
+};
+use jojobot_domain::memory::{
+    EntityId, FactId, FactStatus, FormerHandle, KeyWrite, MemoryError, Provenance, Standing,
+    folded_fields,
+    types::{DeclaredType, Field, Fold, Origin, ValueType},
 };
 use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
 
 use super::ids::{self, Draw};
-use super::{ordinal, requests::commit_native};
+#[cfg(any(test, feature = "testing"))]
+use super::ordinal;
+use super::requests::commit_native;
 
 /// **Which thing a folded row's forward means**, as
 /// [`DoltMemory::wearer_of_folded_handle`] decides it.
@@ -68,13 +69,6 @@ pub(super) enum Wearer {
     Undecidable(String),
 }
 
-/// **What a merge says when the store has no claims State to decide it over.** Every
-/// store production opens holds the writer's seam, so this is a refusal of a store
-/// no one serves from, never an unchecked merge.
-fn merge_needs_the_writer_seam() -> MemoryError {
-    MemoryError::Store("a merge needs the writer's claims State, and this store has none".into())
-}
-
 /// Memory kept in the SQL store jojobot runs.
 ///
 /// Cloning shares the one pool rather than opening a second: a pool is the
@@ -83,19 +77,13 @@ fn merge_needs_the_writer_seam() -> MemoryError {
 #[derive(Clone)]
 pub struct DoltMemory {
     pool: crate::writer::sql::Pool,
-    /// **The point a test holds merges at**, between the read of the claims State for
-    /// a merge's number and the write of the claim that carries it. Shared across a
-    /// clone, like the counts below.
-    #[cfg(test)]
-    merge_pause: std::sync::Arc<
-        std::sync::Mutex<Option<std::sync::Arc<jojobot_domain::memory::testing::MergePause>>>,
-    >,
     /// **How many times [`index`](Self::index) has built the full listing** —
     /// the one raw query every path to it, [`known`](Self::known) included,
     /// runs through. Test-only instrumentation for the one property nothing
     /// else here can observe: whether a read paid for every entity in the
     /// store or only the one (or few) it actually needed. Shared across a
     /// clone, exactly as the pool it counts calls against is.
+    #[cfg_attr(not(test), allow(dead_code))]
     index_listings: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// **How many times one of this store's own overrides of a defaulted
     /// read has run** — `backing`, `built_on`, `referring_to` and
@@ -104,16 +92,19 @@ pub struct DoltMemory {
     /// the store's targeted query or was answered, slowly, by the port's
     /// default body in a layer above it. Shared across a clone, like the
     /// listing count.
+    #[cfg_attr(not(test), allow(dead_code))]
     targeted_reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// **How many times the claims of one thing have been read and projected**
     /// (`facts_projected`, which `facts_of` and every claim read of a thing run
     /// through). Test-only instrumentation for the cost of a write: whether it
     /// reads every claim of its home only when a check on them applies. Shared
     /// across a clone, like the listing count.
+    #[cfg_attr(not(test), allow(dead_code))]
     claim_projections: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// Where a badge comes from. **A value rather than a call**, so the
     /// collision path can be watched through the verb that mints: entropy will
     /// not produce a collision on demand.
+    #[cfg_attr(not(test), allow(dead_code))]
     draw: Draw,
     /// **What the build supplies over this store**, for the one question the
     /// existence guard asks: does this handle name something that exists?
@@ -156,8 +147,6 @@ impl DoltMemory {
     pub fn open(pool: MySqlPool) -> Self {
         DoltMemory {
             pool: pool.into(),
-            #[cfg(test)]
-            merge_pause: Default::default(),
             index_listings: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             targeted_reads: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             claim_projections: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -169,6 +158,7 @@ impl DoltMemory {
         }
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **The kinds this store declares**, from memory once an admission has read
     /// them. Not for a caller that holds a transaction: a cold read here asks
     /// the pool for a second connection ([`own_kinds_in`](Self::own_kinds_in)).
@@ -233,35 +223,12 @@ impl DoltMemory {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    fn counted_targeted_read(&self) {
-        self.targeted_reads
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
-
     /// **This store, taking part in the event log.** By value, so the store the
     /// server serves is one made on purpose. See the field.
     #[must_use]
     pub fn journaled(self) -> Self {
         self.start_journaling();
         self
-    }
-
-    #[cfg(test)]
-    async fn hold_the_merge_here(&self) {
-        let pause = self
-            .merge_pause
-            .lock()
-            .expect("pause mutex poisoned")
-            .clone();
-        if let Some(pause) = pause
-            && pause
-                .entries
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                == 0
-        {
-            pause.entered.notify_one();
-            pause.release.notified().await;
-        }
     }
 
     /// **Turn the journal on for this store and every clone of it.** The boot
@@ -275,14 +242,6 @@ impl DoltMemory {
     /// Whether this store, or any clone of it, takes part in the event log.
     pub fn is_journaled(&self) -> bool {
         self.journaled.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    fn journal(&self) -> entity_events::Journal {
-        if self.journaled.load(std::sync::atomic::Ordering::SeqCst) {
-            entity_events::Journal::Journaled
-        } else {
-            entity_events::Journal::Bare
-        }
     }
 
     /// **The store, told what the build supplies over it.** Only the existence
@@ -311,8 +270,6 @@ impl DoltMemory {
     pub fn open_drawing(pool: MySqlPool, draw: Draw) -> Self {
         DoltMemory {
             pool: pool.into(),
-            #[cfg(test)]
-            merge_pause: Default::default(),
             index_listings: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             targeted_reads: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             claim_projections: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -391,30 +348,6 @@ impl DoltMemory {
         Ok((!moments.is_empty()).then_some(moments))
     }
 
-    /// Every entity, whole — what the write guard screens against.
-    ///
-    /// **The whole roster, because the guard's answer is a function of all of
-    /// it**: what is near a handle cannot be decided from a subset, and a
-    /// screen over half the index is a screen that reports a free name as free
-    /// when it is not.
-    /// **What EXISTS, as a guard has to see it**: the rows the store holds,
-    /// plus what the build supplies over it.
-    ///
-    /// A read resolves a supplied record in the layer above, and a guard that
-    /// consulted only the rows refused a claim pointing at one — the two halves
-    /// disagreeing about what exists, with the guard as the half that fails
-    /// silently. **A stored row wins**, so nothing the operator wrote is
-    /// shadowed by what the build ships.
-    ///
-    /// ⭐ **The READS ask it too, not only the guards.** A claim may be written
-    /// on a supplied record, because the write path's gate already reads this
-    /// set — so a read gated on the rows alone answered as if that claim did
-    /// not exist, over a store holding its rows.
-    async fn known(&self, tx: &mut Transaction<'_, MySql>) -> Result<Vec<Entity>, MemoryError> {
-        let rows = self.index(tx).await?;
-        self.extend_with_supplied(tx, rows).await
-    }
-
     /// Every rename event, inside the transaction a caller is already in.
     ///
     /// **Newest event first, within a former handle.** A former handle may
@@ -451,36 +384,6 @@ impl DoltMemory {
             });
         }
         Ok(out)
-    }
-
-    /// **The other direction**: a stored key read back as whatever handle it
-    /// answers to today, or kept as written when it wears nobody's badge.
-    ///
-    /// **One row, not the whole table.** [`entity_wearing`](jojobot_domain::memory::entity_wearing)
-    /// finds the first entity in a list whose badge matches; the list this
-    /// used to search was [`known`](Self::known) — every row in the store,
-    /// resolved fresh on every single call. This is the same lookup a rename
-    /// makes findable, `WHERE badge = ?`, checked against what the build
-    /// supplies first because [`known`](Self::known) does too: a stored row
-    /// wins a collision, but nothing stored collides with what nobody wrote.
-    /// **Where an address went when its thing was merged away**, followed through
-    /// a survivor that was merged later. `None` when no merge that kept an event
-    /// moved it, which is every address on a thing nobody merged and every
-    /// address on a thing merged before events were kept.
-    async fn moved_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        address: &FactAddress,
-    ) -> Result<Option<FactAddress>, MemoryError> {
-        let Some((key, _)) = self.resolve(tx, &address.home).await? else {
-            return Ok(None);
-        };
-        let Some(end) = Self::walk_claim(tx, &FactAddress::new(key, address.local.clone())).await?
-        else {
-            return Ok(None);
-        };
-        let handle = self.current_handle(tx, &end.home).await?;
-        Ok(Some(FactAddress::new(handle, end.local)))
     }
 
     /// **Whether a merge folded this key into another thing.** The events say
@@ -570,6 +473,7 @@ impl DoltMemory {
         Ok(out)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **The stored address a pointer to a claim is served as**: the claim
     /// itself, or where the merge events say it went, through a survivor that
     /// was merged later.
@@ -582,113 +486,7 @@ impl DoltMemory {
             .unwrap_or_else(|| address.clone()))
     }
 
-    /// **The handle a pointer's target answers to now**, following a merge that
-    /// left the pointer naming the folded thing.
-    async fn pointer_handle(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        stored: &EntityId,
-    ) -> Result<EntityId, MemoryError> {
-        let key = self.forward_key(tx, stored).await?;
-        self.current_handle(tx, &key).await
-    }
-
-    /// **The address a pointer to a claim is served at**, home as a handle.
-    async fn pointer_address(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        stored: &FactAddress,
-    ) -> Result<FactAddress, MemoryError> {
-        let at = Self::forward_address(tx, stored).await?;
-        let home = self.pointer_handle(tx, &at.home).await?;
-        Ok(FactAddress::new(home, at.local))
-    }
-
-    /// **A stored field value served as a merge leaves it served**: every link in
-    /// it that names a folded thing names what that thing became, with the rule
-    /// the merge repoints a value by. A value a merge already rewrote names the
-    /// survivor and is returned as it is.
-    async fn forward_stored_values(
-        tx: &mut Transaction<'_, MySql>,
-        writes: &mut [(String, Option<String>)],
-    ) -> Result<(), MemoryError> {
-        let merges: Vec<(String, String)> = sqlx::query(
-            "SELECT folded, survivor FROM merge_event WHERE ordinal = 0 ORDER BY merge_no",
-        )
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(store)?
-        .iter()
-        .map(|row| {
-            Ok((
-                row.try_get::<String, _>("folded").map_err(store)?,
-                row.try_get::<String, _>("survivor").map_err(store)?,
-            ))
-        })
-        .collect::<Result<_, MemoryError>>()?;
-        if merges.is_empty() {
-            return Ok(());
-        }
-        // The newest merge that folded a thing is where it went, as in every
-        // other read of the events.
-        let survivors: std::collections::HashMap<&str, &str> = merges
-            .iter()
-            .map(|(folded, survivor)| (folded.as_str(), survivor.as_str()))
-            .collect();
-        for (_, value) in writes.iter_mut() {
-            let Some(held) = value else { continue };
-            let forwarded = jojobot_domain::memory::forward_field_value(held, |thing| {
-                Ok::<_, MergeLoop>(
-                    survivors
-                        .get(thing.as_str())
-                        .map(|survivor| EntityId((*survivor).to_string())),
-                )
-            });
-            match forwarded {
-                Ok(Some(now)) => *held = now,
-                Ok(None) => {}
-                Err(looped) => return Err(Self::damage_of(tx, looped).await),
-            }
-        }
-        Ok(())
-    }
-
-    /// [`Self::forward_stored_values`] over the writes a history is read from.
-    async fn forward_raw_values(
-        tx: &mut Transaction<'_, MySql>,
-        rows: &mut [RawWrite],
-    ) -> Result<(), MemoryError> {
-        let mut values: Vec<(String, Option<String>)> = rows
-            .iter()
-            .map(|row| (row.key.clone(), row.value.clone()))
-            .collect();
-        Self::forward_stored_values(tx, &mut values).await?;
-        for (row, (_, value)) in rows.iter_mut().zip(values) {
-            row.value = value;
-        }
-        Ok(())
-    }
-
-    /// **The storage keys whose rows make up one thing**: its own and those of
-    /// everything folded into it. A key that was folded away holds none.
-    async fn keys_holding(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        key: &EntityId,
-    ) -> Result<Vec<String>, MemoryError> {
-        if self.is_folded_key(tx, key).await? {
-            return Ok(Vec::new());
-        }
-        Ok(std::iter::once(key.as_str().to_string())
-            .chain(
-                Self::merges_into(tx, key)
-                    .await?
-                    .into_iter()
-                    .map(|step| step.folded),
-            )
-            .collect())
-    }
-
+    #[cfg(any(test, feature = "testing"))]
     /// **The keys folded into a survivor, and the id each of their stored claims
     /// is served under on it.** A claim a merge moved is stored under the
     /// survivor already and is in no list here; one it left under the folded key
@@ -757,58 +555,10 @@ impl DoltMemory {
             }
             out.push(FoldedKey {
                 key: EntityId(step.folded.clone()),
-                merge_no: step.merge_no,
                 served,
             });
         }
         Ok(out)
-    }
-
-    /// **The claims stored under keys folded into a thing that no merge event
-    /// lists**, so the thing cannot serve them. Each is logged as an integrity
-    /// warning and handed back to be named in the answer, under the handle its
-    /// folded thing answers to now.
-    async fn unmapped_under(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        key: &EntityId,
-    ) -> Result<Vec<UnmappedClaim>, MemoryError> {
-        if self.is_folded_key(tx, key).await? {
-            return Ok(Vec::new());
-        }
-        let mut found = Vec::new();
-        for folded in Self::keys_folded_into(tx, key).await? {
-            let stored: Vec<String> = sqlx::query_scalar(
-                "SELECT DISTINCT fact_id FROM fact_write WHERE entity = ? ORDER BY fact_id",
-            )
-            .bind(folded.key.as_str())
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(store)?;
-            let unmapped: Vec<String> = stored
-                .into_iter()
-                .filter(|id| !folded.served.contains_key(id))
-                .collect();
-            if unmapped.is_empty() {
-                continue;
-            }
-            let handle = self.current_handle(tx, &folded.key).await?;
-            for id in unmapped {
-                let claim = UnmappedClaim {
-                    address: FactAddress::new(handle.clone(), FactId(id)),
-                    merge_no: folded.merge_no as u64,
-                };
-                self.warn_once(&claim.address.to_string(), || {
-                    tracing::warn!(
-                        address = %claim.address,
-                        merge_no = claim.merge_no,
-                        "integrity: a claim is stored under a merged-away thing and its merge event does not list it; it is left out of the survivor's claims"
-                    )
-                });
-                found.push(claim);
-            }
-        }
-        Ok(found)
     }
 
     /// **Every reference-typed field value, lowered from whatever handle a
@@ -823,19 +573,6 @@ impl DoltMemory {
         fields: &mut std::collections::BTreeMap<String, String>,
     ) -> Result<(), MemoryError> {
         self.lower_marked_fields(tx, fields).await
-    }
-
-    /// **The other direction**: every reference-typed field value, composed
-    /// from the permanent id it is stored as to the handle it answers to
-    /// today — the mirror of [`Self::lower_reference_fields`], run once,
-    /// right before a fields map reaches whoever asked for it.
-    async fn compose_reference_fields(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        fields: &mut std::collections::BTreeMap<String, String>,
-    ) -> Result<(), MemoryError> {
-        self.compose_reference_fields_asked(tx, &mut assembly::Asked::default(), fields)
-            .await
     }
 
     /// **The writes [`Self::append_writes`] is about to persist, with every
@@ -864,30 +601,7 @@ impl DoltMemory {
         Ok(out)
     }
 
-    /// **Rows plus what the build supplies, over rows already read.** Split out
-    /// of [`Self::known`] so a caller that needs the rows on their own — to
-    /// find the one row a write targets, never a supplied record that is not
-    /// one — can still build the wider set to screen against, without a second
-    /// query for the same rows.
-    ///
-    /// **The operator's name and aliases are laid over each supplied record**
-    /// (rule 508), by the function every reader composes them with, so the
-    /// near-miss screen sees the names a read shows. A stored row wins and is
-    /// left as it is.
-    async fn extend_with_supplied(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        mut rows: Vec<Entity>,
-    ) -> Result<Vec<Entity>, MemoryError> {
-        for (entity, _) in self.supplied.records() {
-            if !rows.iter().any(|held| held.id == entity.id) {
-                let held = self.held_by(tx, &entity.id).await?;
-                rows.push(jojobot_domain::memory::owned::overlaid(entity, &held));
-            }
-        }
-        Ok(rows)
-    }
-
+    #[cfg(any(test, feature = "testing"))]
     async fn index(&self, tx: &mut Transaction<'_, MySql>) -> Result<Vec<Entity>, MemoryError> {
         self.index_listings
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1030,22 +744,7 @@ impl DoltMemory {
         Ok(entities)
     }
 
-    /// Every fact naming this entity — which is the whole of what `recall`
-    /// answers for, and the whole of what a scan of it holds.
-    ///
-    /// **One question, where the document store asked two.** There a row was
-    /// reachable through the page it sat on AND through the subject cell it
-    /// carried, because those could disagree; here they are one column, so
-    /// "filed here" and "about this" are the same query rather than two that
-    /// have to be kept in step.
-    async fn facts_of(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        entity: &EntityId,
-    ) -> Result<Vec<Fact>, MemoryError> {
-        self.facts_projected(tx, entity).await
-    }
-
+    #[cfg(any(test, feature = "testing"))]
     /// **The same claims, projected from the substrate rather than read off
     /// the row** — the newest write of each claim on this thing.
     ///
@@ -1111,6 +810,7 @@ impl DoltMemory {
         Ok(facts)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// The claims stored under one key, as they are stored: the newest write of
     /// each. [`Self::facts_projected`] is the read that answers for a thing.
     async fn claims_stored_at(
@@ -1161,6 +861,7 @@ impl DoltMemory {
         Ok(Some(fact))
     }
 
+    #[cfg(test)]
     /// **Where the writes of the claim at an address are stored.** This is the
     /// walk the other way, from a served address back to the key and id the claim
     /// was made under, which [`claim_walk`](jojobot_domain::memory::claim_walk)
@@ -1233,441 +934,7 @@ impl DoltMemory {
         Ok(self.assemble(tx, &rows).await?.pop())
     }
 
-    /// **A merge's admission, decided over the claims State** before the merge's
-    /// transaction takes a connection: the kinds and the sides, a document against a
-    /// thing, the account and the guards over what the duplicate carries. See
-    /// [`merge_needs_the_writer_seam`] for a store with no State.
-    async fn admit_merge(
-        &self,
-        folded: &EntityId,
-        survivor: &EntityId,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-    ) -> Result<
-        (
-            jojobot_domain::log::claims::MergePlan,
-            Vec<jojobot_domain::log::claims::ClaimEvent>,
-        ),
-        MemoryError,
-    > {
-        // The ledgers open on the first transaction a writer job begins, so the seam
-        // is asked for by opening it; a store with no writer has none to open.
-        drop(self.pool.begin().await.map_err(store)?);
-        let seam = self
-            .claims_seam()
-            .map_err(|_| merge_needs_the_writer_seam())?;
-        seam.settle()
-            .await
-            .map_err(|e| MemoryError::Store(e.to_string()))?;
-        seam.settle_claims()
-            .await
-            .map_err(|e| MemoryError::Store(e.to_string()))?;
-        // The runs behind the duplicate's claims, so a thought another bot's run wrote
-        // takes no seat in the survivor's room.
-        let runs = self
-            .bots_of_the_runs(seam.read_claims(|state| state.first_runs_on(folded.as_str())))
-            .await?;
-        let request = jojobot_domain::log::claims::MergeRequest {
-            folded: folded.clone(),
-            survivor: survivor.clone(),
-            reason: reason.map(str::to_string),
-            day: date,
-            caller: caller.clone(),
-            runs,
-        };
-        let moment = self.clock.now();
-        let admit = |state: &jojobot_domain::log::claims::State| {
-            let plan = jojobot_domain::log::claims::prepare_merge(
-                state,
-                &state.declared_types(),
-                &request,
-            )
-            .map_err(|declined| match declined {
-                jojobot_domain::log::claims::Declined::Refused(refused) => refused,
-                blocked => MemoryError::Store(format!(
-                    "a merge was blocked, which no merge is: {blocked:?}"
-                )),
-            })?;
-            let staged =
-                jojobot_domain::log::claims::merge_staged_events(state, &plan, &request, moment)?;
-            Ok((plan, staged))
-        };
-        seam.read_claims(admit)
-    }
-
-    /// **A merge in a transaction its caller owns.** The caller commits it only
-    /// when this answers `Ok`. [`merge`](Memory::merge) is that, and so is the
-    /// merge that writes a claim in the same act.
-    #[allow(clippy::too_many_arguments)]
-    async fn merge_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        folded: &EntityId,
-        survivor: &EntityId,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-        plan: &jojobot_domain::log::claims::MergePlan,
-        staged: Vec<jojobot_domain::log::claims::ClaimEvent>,
-    ) -> Result<Merge, MemoryError> {
-        let account = merge_account(folded, survivor, reason, date)?;
-        let standing = standing_of(&account);
-
-        // **Both sides resolved to their storage keys once, up front.** Every
-        // statement below that touches `entity` or `fact_home` names the KEY,
-        // never the raw handle — a claim's home is the badge now, not the
-        // handle, and a statement by the handle would silently match nothing.
-        let (folded_key, _) = self.resolve(tx, folded).await?.expect("checked above");
-        let (survivor_key, survivor_handle) =
-            self.resolve(tx, survivor).await?.expect("checked above");
-
-        // **The folded thing's renewal is dropped, and the survivor keeps its own.**
-        Self::drop_the_renewal(tx, &folded_key).await?;
-        // **A merge appends its event and moves no row.** The claims, their
-        // writes, the field writes, the pointers other records hold at the
-        // folded thing and its children all stay under the key they were stored
-        // under; every read serves them as the survivor's through the event. A
-        // fact id is local to the doc that holds it, so both sides own an `f1`:
-        // the event gives each claim the folded thing serves an id that is free
-        // on the survivor, and the survivor serves the claim under it. The ids are
-        // the decision's: the id each claim of the duplicate takes on the
-        // survivor, and the id of the account, which follows the last claim's.
-        let account_id = plan.account.clone();
-        let rehomed = plan.moves.len();
-
-        let record = Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            // Unclassed keys of an engine-written record are own fields that reach.
-            reaching: account.fields.keys().cloned().collect(),
-            field_links: Default::default(),
-            id: account_id,
-            home: survivor_key.clone(),
-            subject: survivor_key.clone(),
-            content: account.content,
-            details: account.details,
-            provenance: account.provenance,
-            standing,
-            status: account.status,
-            recorded_at: account.recorded_at,
-            happened_at: account.happened_at,
-            happened_through: account.happened_through,
-            edge: account.edge,
-            fields: account.fields,
-            refs: account.refs,
-            derived_from: account.derived_from,
-            stands_for: Vec::new(),
-            inserted_at: Some(self.clock.now()),
-            stale_after: None,
-            receipt: None,
-        };
-        // **The merge as an appended event**, in the transaction that makes it:
-        // who was folded into whom, when, in which run, and where each claim
-        // went. Nothing reads it to decide anything about the fold itself.
-        let merged_at = self.clock.now().to_string();
-        let number = self
-            .emit_merge(
-                tx,
-                claim_events::MergeMade {
-                    folded: &folded_key,
-                    survivor: &survivor_key,
-                    at: &merged_at,
-                    caller,
-                    session,
-                },
-                plan,
-                staged,
-                date,
-            )
-            .await?;
-        #[cfg(test)]
-        self.hold_the_merge_here().await;
-        let address_map: Vec<(String, String)> = plan
-            .moves
-            .iter()
-            .map(|(was, now)| (was.as_str().to_string(), now.as_str().to_string()))
-            .collect();
-        append_merge_event(
-            tx,
-            &folded_key,
-            &survivor_key,
-            merged_at.clone(),
-            session,
-            &address_map,
-        )
-        .await?;
-
-        // **Each child the fold serves under the survivor gets a version that
-        // says so**, naming the run, because the child's own row is not
-        // rewritten and its history would otherwise show no move.
-        let bare = Self::folds_without_an_event(tx).await?;
-        for child in self.children_served_under(tx, &folded_key, &bare).await? {
-            append_entity_version_at(tx, &child, Some(&survivor_key), merged_at.clone(), session)
-                .await?;
-        }
-
-        // **The folded row stays and starts forwarding.** Written last, so a
-        // failure anywhere above rolls back a row that still says it is a thing
-        // rather than one pointing at a fold that did not happen.
-        sqlx::query("UPDATE entity SET merged_into = ? WHERE id = ?")
-            .bind(survivor.as_str())
-            .bind(folded.as_str())
-            .execute(&mut **tx)
-            .await
-            .map_err(store)?;
-        // **One row, not one per entity the sweep above touched.** The log
-        // exists to answer "has anything changed", never "which entity" —
-        // see the migration's own doc — so a single write here is enough to
-        // make a merge visible to it, whatever the sweep's fan-out was.
-        append_entity_version_at(tx, folded, None, merged_at, session).await?;
-
-        // **A merge that changes a request's spec carries its number**, written in
-        // the same transaction as a live claim on the survivor, after the guards.
-        if let Some(number) = number {
-            let companion = jojobot_domain::memory::bot_request::generation_companion(
-                survivor, number, date, session,
-            );
-            let seam = self.entity_seam().await?;
-            if let Guarded::Blocked { .. } = self.capture_in_state(tx, &seam, companion).await? {
-                return Err(MemoryError::InvalidFact(
-                    "the claim that carries the generation was blocked".into(),
-                ));
-            }
-        }
-
-        // **Read back rather than reconstructed.** The fold may have moved the
-        // survivor's own row — a folded parent is re-pointed above — so the
-        // answer is what the store now holds and not what this call assembled.
-        let survived = self
-            .index(tx)
-            .await?
-            .into_iter()
-            .find(|e| &e.id == survivor)
-            .ok_or_else(|| MemoryError::UnknownEntity {
-                attempted: survivor.to_string(),
-                nearest: Vec::new(),
-            })?;
-        // **Served under the handle, stored under the key.**
-        let served_record = Fact {
-            home: survivor_handle.clone(),
-            subject: survivor_handle,
-            ..record
-        };
-        Ok(Merge {
-            survivor: survived,
-            folded: folded.clone(),
-            record: served_record,
-            rehomed,
-        })
-    }
-
-    /// **An edit, with what is written beside it, decided over the claims State the
-    /// writer holds.** A retraction is an archive of the claim with its account
-    /// beside it, and a companion claim may follow either. `admit_act` decides them
-    /// in that order over the State each leaves, and the rows they stand for are
-    /// written with them in one transaction. Answers the claim edited or taken
-    /// back, the account of a retraction and the companion claim, as the State
-    /// holds them after the commit.
-    async fn act_on_the_log(
-        &self,
-        address: &FactAddress,
-        patch: FactPatch,
-        caller: &EntityId,
-        retraction: Option<(Option<&str>, Date)>,
-        claim: Option<NewFact>,
-    ) -> Result<Guarded<(Fact, Option<Fact>, Option<Fact>)>, MemoryError> {
-        use jojobot_domain::log::claims::Declined;
-        // The one place the fields of an edit and of its companion claim enter an
-        // act on the log, for an edit and for a retraction alike.
-        jojobot_domain::memory::owned::refuse_overlay_keys_in_patch(&patch)?;
-        if let Some(claim) = &claim {
-            jojobot_domain::memory::owned::refuse_overlay_keys(claim.fields.keys())?;
-            validate_new_fact_in(&self.own_kinds().await?, claim)?;
-        }
-        // A call that carries no job names no writer for the companion claim, measures
-        // no claim and weighs no boot, as the store's writes without a job always did.
-        let job = jojobot_domain::log::claims::job::current().unwrap_or_else(|| {
-            Self::jobless_job(&jojobot_domain::actor::Actor::System(
-                if retraction.is_some() {
-                    "retract"
-                } else {
-                    "update_fact"
-                }
-                .into(),
-            ))
-        });
-        let seam = self.open_claims_seam().await?;
-        let runs = self.bots_of_the_runs_behind(&seam, address, &patch).await?;
-        let lease = self.lease_behind(address).await?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let renewal = Self::renewal_moment(&patch);
-        let landed = match crate::claims_patch::admit_act(
-            &seam,
-            crate::claims_patch::request_of(
-                address,
-                patch,
-                caller,
-                runs,
-                lease,
-                self.clock.today_in(&jiff::tz::TimeZone::UTC),
-            ),
-            retraction,
-            claim.as_ref(),
-            &job,
-            self.clock.now(),
-        )
-        .await?
-        {
-            Ok(landed) => landed,
-            Err(Declined::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                return Ok(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                });
-            }
-            Err(Declined::Refused(error)) => return Err(error),
-        };
-        Box::pin(self.note_role_claims(&mut tx, &seam, &landed.staged.events)).await?;
-        self.keep_the_renewal(&mut tx, &seam, &landed.edited, renewal.as_deref())
-            .await?;
-        let receipt = match retraction {
-            Some(_) => serde_json::json!({ "address": address.to_string() }).to_string(),
-            None => Self::landed(&seam, address, &landed.edited),
-        };
-        super::requests::commit(tx, &self.clock, || receipt)
-            .await
-            .map_err(store)?;
-        let held = |record: &jojobot_domain::log::RecordId| {
-            seam.read_claims(|state| state.fact(record)).ok_or_else(|| {
-                MemoryError::Store("the act committed and its claim is not held".to_string())
-            })
-        };
-        Ok(Guarded::Written((
-            held(&landed.edited)?,
-            landed.account.as_ref().map(held).transpose()?,
-            landed.claimed.as_ref().map(held).transpose()?,
-        )))
-    }
-
-    /// **A retraction**, with a companion claim when one is given: the claim archived
-    /// and its account written beside it.
-    async fn retract_on_the_log(
-        &self,
-        address: &FactAddress,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-        claim: Option<NewFact>,
-    ) -> Result<Guarded<(Retraction, Option<Fact>)>, MemoryError> {
-        let archive = FactPatch {
-            status: Some(FactStatus::Archived),
-            session: session.map(str::to_string),
-            ..FactPatch::default()
-        };
-        Ok(
-            match self
-                .act_on_the_log(address, archive, caller, Some((reason, date)), claim)
-                .await?
-            {
-                Guarded::Written((retracted, Some(record), claimed)) => {
-                    Guarded::Written((Retraction { retracted, record }, claimed))
-                }
-                Guarded::Written(_) => {
-                    return Err(MemoryError::Store(
-                        "the retraction committed and its account is not held".to_string(),
-                    ));
-                }
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Guarded::Blocked {
-                    attempted,
-                    candidates,
-                },
-            },
-        )
-    }
-
-    /// **The moment a renewal of a role's lease carries**, for an edit that is one.
-    fn renewal_moment(patch: &FactPatch) -> Option<String> {
-        patch
-            .role_move
-            .as_ref()
-            .filter(|moved| moved.kind == jojobot_domain::session::RoleMoveKind::Renew)
-            .and(patch.fields.get(jojobot_domain::session::ROLE_CLAIMED_AT))
-            .cloned()
-    }
-
-    /// **A renewal that carries more than the lease keeps its moment in the heartbeat
-    /// home**; the row writer cleared it, as it does for a claim.
-    async fn keep_the_renewal(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        seam: &std::sync::Arc<crate::ledger_seam::Seam>,
-        record: &jojobot_domain::log::RecordId,
-        moment: Option<&str>,
-    ) -> Result<(), MemoryError> {
-        let Some(moment) = moment else {
-            return Ok(());
-        };
-        let role = seam.read_claims(|state| {
-            state
-                .record(record)
-                .map(|held| lease_note::storage_key_in(state, &held.claim.home))
-        });
-        match role {
-            Some(role) => Self::set_lease_heartbeat(tx, &role, moment, &self.clock)
-                .await
-                .map(|_| ()),
-            None => Ok(()),
-        }
-    }
-
-    /// **The lease of the role an edit is made on**, read where renewals are kept, or
-    /// `None` for an edit of anything else. A renewal keeps its moment in the heartbeat
-    /// home and appends nothing to the log, so the claim's own write of `claimed_at`
-    /// can be older than the lease; the State holds the renewal as an overlay, and
-    /// this read is the store's own copy of the same answer.
-    /// TEMPORARY(9.3.4) `q-934-role-lease-read-from-heartbeat-home`: the write paths
-    /// that decide an edit on the log (`act_on_the_log` and `update_fact_on_the_log`)
-    /// call this and hand the lease to the patch's `lease`, which carries the same
-    /// marker. It goes when prepare reads a role's lease from the State's overlay
-    /// instead; both callers lose their read then, and not before.
-    async fn lease_behind(
-        &self,
-        address: &FactAddress,
-    ) -> Result<Option<jojobot_domain::session::RoleState>, MemoryError> {
-        if jojobot_domain::memory::role_named_by(&address.home).is_none() {
-            return Ok(None);
-        }
-        Ok(self
-            .role_state_of(&address.home)
-            .await?
-            .map(|(_, lease)| lease))
-    }
-
-    /// **Which bot each run behind an edit belongs to**, from the session rows: the
-    /// runs that first wrote the claims on the thing, and the run the edit is made
-    /// in. A run no row answers to names nobody.
-    /// TEMPORARY(9.3.7): sessions reach the log then, and the State answers this.
-    async fn bots_of_the_runs_behind(
-        &self,
-        seam: &std::sync::Arc<crate::ledger_seam::Seam>,
-        address: &FactAddress,
-        patch: &FactPatch,
-    ) -> Result<std::collections::BTreeMap<jojobot_domain::log::RunId, EntityId>, MemoryError> {
-        let mut asked = seam.read_claims(|state| state.first_runs_on(address.home.as_str()));
-        asked.extend(patch.session.clone().map(jojobot_domain::log::RunId));
-        self.bots_of_the_runs(asked).await
-    }
-
+    #[cfg(test)]
     /// **The bot each of these runs belongs to**, read off the session rows. A run
     /// no row answers to is absent. TEMPORARY(9.3.7), as the read above.
     async fn bots_of_the_runs(
@@ -1691,217 +958,7 @@ impl DoltMemory {
         })
     }
 
-    /// **The claims State the writer's job holds**, which every write decided over it
-    /// reads.
-    fn claims_seam(&self) -> Result<std::sync::Arc<crate::ledger_seam::Seam>, MemoryError> {
-        crate::writer::Writer::current()
-            .and_then(|writer| writer.seam())
-            .ok_or_else(|| MemoryError::Store("the event log is not open on this writer".into()))
-    }
-
-    /// **The claims State the writer's job holds, opened.** The ledgers open on the
-    /// first transaction a writer job begins, so a job that reads before it begins one
-    /// begins and ends one first.
-    async fn open_claims_seam(
-        &self,
-    ) -> Result<std::sync::Arc<crate::ledger_seam::Seam>, MemoryError> {
-        drop(self.pool.begin().await.map_err(store)?);
-        self.claims_seam()
-    }
-
-    /// **The receipt an edit leaves**: the address and the key the claim is filed
-    /// under, which the request ledger keeps so a resend answers with the first.
-    fn landed(
-        seam: &std::sync::Arc<crate::ledger_seam::Seam>,
-        address: &FactAddress,
-        record: &jojobot_domain::log::RecordId,
-    ) -> String {
-        seam.read_claims(|state| {
-            jojobot_domain::log::claims::patch_write::landed_of(state, address, record)
-        })
-    }
-
-    /// **An edit decided over the claims State the writer holds.** `prepare_patch`
-    /// decides it, what it admits joins the transaction's batch and the rows it
-    /// stands for are written with it. The fact returned is the State's own read of
-    /// the claim, after the commit applied it.
-    async fn update_fact_on_the_log(
-        &self,
-        address: &FactAddress,
-        patch: FactPatch,
-        caller: &EntityId,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        use jojobot_domain::log::claims::Declined;
-        let seam = self.open_claims_seam().await?;
-        let runs = self.bots_of_the_runs_behind(&seam, address, &patch).await?;
-        let lease = self.lease_behind(address).await?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let renewal = Self::renewal_moment(&patch);
-        let (staged, record) = match crate::claims_patch::admit_patch(
-            &seam,
-            crate::claims_patch::request_of(
-                address,
-                patch,
-                caller,
-                runs,
-                lease,
-                self.clock.today_in(&jiff::tz::TimeZone::UTC),
-            ),
-            self.clock.now(),
-        )
-        .await?
-        {
-            Ok(admitted) => admitted,
-            Err(Declined::Blocked {
-                attempted,
-                candidates,
-            }) => {
-                return Ok(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                });
-            }
-            Err(Declined::Refused(error)) => return Err(error),
-        };
-        Box::pin(self.note_role_claims(&mut tx, &seam, &staged.events)).await?;
-        self.keep_the_renewal(&mut tx, &seam, &record, renewal.as_deref())
-            .await?;
-        let landed = Self::landed(&seam, address, &record);
-        super::requests::commit(tx, &self.clock, || landed)
-            .await
-            .map_err(store)?;
-        seam.read_claims(|state| state.fact(&record))
-            .map(Guarded::Written)
-            .ok_or_else(|| {
-                MemoryError::Store("the edit committed and its claim is not held".to_string())
-            })
-    }
-
-    /// **A plain renewal of a role's lease, which overwrites the moment and appends
-    /// nothing.** See [`Self::keep_renewal_in_home`] for the one exception this is.
-    /// `None` for every other edit, and for a renewal that has something to refuse or
-    /// no live moment to overwrite: the edit is then decided on the log.
-    async fn renew_lease_in_place(
-        &self,
-        address: &FactAddress,
-        patch: &FactPatch,
-    ) -> Result<Option<Fact>, MemoryError> {
-        let Some(moment) = patch.fields.get(jojobot_domain::session::ROLE_CLAIMED_AT) else {
-            return Ok(None);
-        };
-        if !jojobot_domain::memory::is_a_plain_renewal(patch) || patch.expected_revision.is_some() {
-            return Ok(None);
-        }
-        // **The claim and the lease are read from the State**, which holds the claim
-        // wherever a merge moved it and carries the last renewal as its overlay.
-        let seam = self.open_claims_seam().await?;
-        let Some((fact, key)) = seam.read_claims(|state| {
-            let located = state.claim_at(&address.to_string())?;
-            let fact = state.fact(&located.record)?;
-            Some((fact, lease_note::storage_key_in(state, &located.home)))
-        }) else {
-            return Ok(None);
-        };
-        let handle = fact.home.clone();
-        let Some((role, lease)) = self.role_state_of(&handle).await? else {
-            return Ok(None);
-        };
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // A claim that also carries an edge, a source, a ref or a mark is served the
-        // ordinary way, as is a renewal the role refuses.
-        if fact.status == FactStatus::Archived
-            || fact.edge.is_some()
-            || fact.derived_from.is_some()
-            || !fact.refs.is_empty()
-            || !fact.stands_for.is_empty()
-            || jojobot_domain::memory::refuses_role_write(
-                &role,
-                patch.role_move.as_ref(),
-                &patch.fields,
-                &lease,
-            )
-            .is_some()
-            // The role holds no live moment yet: its first renewal is an append.
-            || lease.claimed_at.is_none()
-        {
-            return Ok(None);
-        }
-        Self::set_lease_heartbeat(&mut tx, &key, moment, &self.clock).await?;
-        // **Not an id's write**: a renewal overwrites a moment and is its own repeat, so it
-        // spends no request id. It appends no version row: the fold counts its own changes.
-        super::requests::commit_emitted(tx, &self.clock)
-            .await
-            .map_err(store)?;
-        let mut fields = fact.fields.clone();
-        fields.insert(
-            jojobot_domain::session::ROLE_CLAIMED_AT.to_string(),
-            moment.clone(),
-        );
-        Ok(Some(Fact {
-            fields,
-            home: handle.clone(),
-            subject: handle,
-            ..fact
-        }))
-    }
-
-    /// **A capture, in a transaction its caller owns.** The caller begins the
-    /// transaction and commits it only when this answers `Written`, so a refusal
-    /// or a block leaves nothing behind. [`capture`](Memory::capture) is that, and so
-    /// is the creation that writes its own first claim.
-    /// **Capture decided over the claims State the writer holds.** The job of the
-    /// call fills the door and renders the sizes inside the writer's job, `prepare`
-    /// decides, and what it admits joins the transaction's batch (see
-    /// [`crate::claims_capture`]). The fact returned is the State's own read of the
-    /// record, after the commit applied it.
-    async fn capture_on_the_log(
-        &self,
-        fact: NewFact,
-        job: jojobot_domain::log::claims::job::CaptureJob,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        use jojobot_domain::log::claims::{ClaimEvent, Declined};
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let seam = crate::writer::Writer::current()
-            .and_then(|writer| writer.seam())
-            .ok_or_else(|| {
-                MemoryError::Store("the event log is not open on this writer".to_string())
-            })?;
-        let admitted =
-            match crate::claims_capture::admit_fact(&seam, &fact, &job, self.clock.now()).await? {
-                Ok(admitted) => admitted,
-                Err(Declined::Blocked {
-                    attempted,
-                    candidates,
-                }) => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-                Err(Declined::Refused(error)) => return Err(error),
-            };
-        Box::pin(self.note_role_claims(&mut tx, &seam, &admitted.events)).await?;
-        let address = admitted
-            .events
-            .iter()
-            .find_map(|event| match &event.payload {
-                ClaimEvent::RecordCreated { claim, .. } => seam
-                    .read_claims(|state| state.handle(&claim.home))
-                    .map(|home| format!("{home}#{}", claim.label)),
-                _ => None,
-            });
-        super::requests::commit(tx, &self.clock, || {
-            serde_json::json!({ "address": address }).to_string()
-        })
-        .await
-        .map_err(store)?;
-        seam.read_claims(|state| state.fact(&admitted.record))
-            .map(Guarded::Written)
-            .ok_or_else(|| {
-                MemoryError::Store("the capture committed and its record is not held".to_string())
-            })
-    }
-
+    #[cfg(any(test, feature = "testing"))]
     /// **Whether the run that first wrote a claim belongs to a bot other than
     /// `against`.** The claim is addressed by the key it is stored under; `against`
     /// is the key of the thing the read serves it on, which is the same key except
@@ -1947,6 +1004,7 @@ impl DoltMemory {
         self.bot_is_another(tx, &bot, against).await
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// Whether a bot, as a session row stores it, is another bot's than the
     /// thing `against`. **The rule is the domain's** ([`another_bots_claim`]):
     /// this keeps only the key-or-handle comparison the session table needs.
@@ -1966,6 +1024,7 @@ impl DoltMemory {
         ))
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// Rows into facts, each with its fields and references read back beside
     /// it.
     ///
@@ -2053,47 +1112,6 @@ impl DoltMemory {
         Ok(facts)
     }
 
-    /// **The bag each key of a record is held under now**: the class of the key's
-    /// newest write on the record, for a key whose newest write did not take it off.
-    async fn held_classes(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        entity: &EntityId,
-        fact: &FactId,
-    ) -> Result<std::collections::BTreeMap<String, jojobot_domain::memory::WriteClass>, MemoryError>
-    {
-        // The claim's writes are stored where the claim is stored, which is not
-        // the address it is served at when a merge left it under the key it was
-        // made under.
-        let Some(stored) = self
-            .stored_address_of(tx, &FactAddress::new(entity.clone(), fact.clone()))
-            .await?
-        else {
-            return Ok(Default::default());
-        };
-        let rows = sqlx::query(
-            "SELECT `key`, value, write_class FROM field_write
-             WHERE entity = ? AND fact_id = ? ORDER BY `key`, ordinal",
-        )
-        .bind(stored.home.as_str())
-        .bind(stored.local.as_str())
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(store)?;
-        let mut held = std::collections::BTreeMap::new();
-        for row in &rows {
-            let key: String = row.try_get("key").map_err(store)?;
-            match row.try_get::<Option<String>, _>("value").map_err(store)? {
-                Some(_) => {
-                    let token: String = row.try_get("write_class").map_err(store)?;
-                    held.insert(key, jojobot_domain::memory::WriteClass::from_token(&token))
-                }
-                None => held.remove(&key),
-            };
-        }
-        Ok(held)
-    }
-
     /// **Every write on this thing, each with the standing of the record that
     /// carried it.**
     ///
@@ -2124,56 +1142,6 @@ impl DoltMemory {
                 step.folded.clone(),
                 Self::writes_stored_at(tx, &EntityId(step.folded.clone())).await?,
             );
-        }
-        apply_merges(&mut held, &steps);
-        Ok(held.remove(entity.as_str()).unwrap_or_default())
-    }
-
-    /// **Every field write on this thing as the table keeps it**, any class, in
-    /// the order a merge that moved the folded thing's writes would have put
-    /// them. The substrate under [`Self::history`] and [`Self::key_trails`].
-    async fn raw_writes_on(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        entity: &EntityId,
-    ) -> Result<Vec<RawWrite>, MemoryError> {
-        if self.is_folded_key(tx, entity).await? {
-            return Ok(Vec::new());
-        }
-        let steps = Self::merges_into(tx, entity).await?;
-        let mut held = std::collections::HashMap::new();
-        for key in std::iter::once(entity.as_str().to_string())
-            .chain(steps.iter().map(|step| step.folded.clone()))
-        {
-            let rows = sqlx::query(AssertSqlSafe(format!(
-                "SELECT w.`key`, w.ordinal, w.value, w.fact_id, w.write_class, w.live_clear, w.written_at,
-                            {} FROM field_write w {} WHERE w.entity = ? ORDER BY w.ordinal",
-                write_origin::ORIGIN_COLUMNS,
-                write_origin::origin_joins(),
-            )))
-            .bind(&key)
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(store)?;
-            let mut writes = Vec::with_capacity(rows.len());
-            for row in &rows {
-                writes.push(RawWrite {
-                    key: row.try_get("key").map_err(store)?,
-                    ordinal: row.try_get("ordinal").map_err(store)?,
-                    value: row.try_get("value").map_err(store)?,
-                    fact: row.try_get("fact_id").map_err(store)?,
-                    class: jojobot_domain::memory::WriteClass::from_token(
-                        &row.try_get::<String, _>("write_class").map_err(store)?,
-                    ),
-                    written_at: parse_stamp(
-                        row.try_get::<Option<String>, _>("written_at")
-                            .map_err(store)?,
-                        &key,
-                    ),
-                    origin: write_origin::origin_of(row)?,
-                });
-            }
-            held.insert(key, writes);
         }
         apply_merges(&mut held, &steps);
         Ok(held.remove(entity.as_str()).unwrap_or_default())
@@ -2306,107 +1274,6 @@ impl DoltMemory {
         Self::with_heartbeat(tx, entity, &ages, folded_fields(&writes, &declared)).await
     }
 
-    /// **The bots that have written a thought into `thread`**, read inside the
-    /// write's own transaction: the things holding a claim that draws a
-    /// `connection` edge at it, of any status, that are bots as they answer now
-    /// and are not archived.
-    async fn thought_writers_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        thread: &EntityId,
-    ) -> Result<Vec<EntityId>, MemoryError> {
-        let Some((thread_key, _)) = self.resolve(tx, thread).await? else {
-            return Ok(Vec::new());
-        };
-        if self.is_folded_key(tx, &thread_key).await? {
-            return Ok(Vec::new());
-        }
-        // **An edge left naming a thing that was merged into the thread is an
-        // edge at the thread**, as one the merge rewrote is.
-        let mut names = vec![thread_key.as_str().to_string()];
-        names.extend(
-            Self::keys_folded_into(tx, &thread_key)
-                .await?
-                .into_iter()
-                .map(|folded| folded.key.as_str().to_string()),
-        );
-        // **A holder counts only for a claim it wrote itself**: a connection claim
-        // another bot wrote on it is an ordinary claim and makes it no writer of the
-        // thread. The test is the domain's, asked of each claim.
-        let mut holders: Vec<String> = Vec::new();
-        for name in &names {
-            let found: Vec<(String, String)> = sqlx::query_as(
-                "SELECT DISTINCT entity, id FROM fact WHERE edge_shape = ? AND edge_object = ?",
-            )
-            .bind(jojobot_domain::memory::EdgeShape::Connection.as_token())
-            .bind(name)
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(store)?;
-            for (stored, id) in found {
-                let holder = self.forward_key(tx, &EntityId(stored.clone())).await?;
-                if holders.contains(&holder.as_str().to_string()) {
-                    continue;
-                }
-                if !self
-                    .another_bots_claim(tx, &EntityId(stored), &FactId(id), &holder)
-                    .await?
-                {
-                    holders.push(holder.as_str().to_string());
-                }
-            }
-        }
-        let mut writers = Vec::new();
-        for holder in holders {
-            let handle = self.current_handle(tx, &EntityId(holder)).await?;
-            if handle.kind() == Some(jojobot_domain::memory::EntityKind::BOT)
-                && !writers.contains(&handle)
-                && !self.is_archived_in(tx, &handle).await?
-            {
-                writers.push(handle);
-            }
-        }
-        Ok(writers)
-    }
-
-    /// **Whether the entity answering to `handle` is archived**, read inside the
-    /// write's own transaction. Both halves of the archive must be there and the
-    /// stamp must read, exactly as [`entity_from`] reads them: a row carrying
-    /// one half is damage and reads as not archived.
-    async fn is_archived_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        handle: &EntityId,
-    ) -> Result<bool, MemoryError> {
-        let row: Option<(Option<String>, Option<String>)> =
-            sqlx::query_as("SELECT archived_reason, archived_at FROM entity WHERE id = ?")
-                .bind(handle.as_str())
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(store)?;
-        Ok(row.is_some_and(|(reason, at)| {
-            reason.is_some() && at.is_some_and(|stamp| stamp.parse::<jiff::Timestamp>().is_ok())
-        }))
-    }
-
-    /// **A role object's lease state, read from the claims State**, or `None` when the
-    /// subject is no role or the State holds no such thing. The role's own folded
-    /// fields answer, with the last renewal laid over `claimed_at`.
-    async fn role_state_of(
-        &self,
-        handle: &EntityId,
-    ) -> Result<Option<(String, jojobot_domain::session::RoleState)>, MemoryError> {
-        let Some(role) = jojobot_domain::memory::role_named_by(handle) else {
-            return Ok(None);
-        };
-        let seam = self.open_claims_seam().await?;
-        let child = seam.read_claims(|state| {
-            let object = state.resolve(handle.as_str())?;
-            Some(state.fields(object, &state.declared_types()))
-        });
-        Ok(child.map(|fields| (role, jojobot_domain::session::role_state(Some(&fields)))))
-    }
-
     /// **A thing's fields with its heartbeat laid over `claimed_at`**, when the
     /// heartbeat is the newer write of the moment than the write that holds it
     /// (see [`jojobot_domain::session::with_the_renewal_laid_over`]). `ages` is
@@ -2441,6 +1308,7 @@ impl DoltMemory {
         ))
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **Drop a folded thing's renewal.** A merge keeps the survivor's own renewal and
     /// nothing is compared between the two: the heartbeat home is keyed by the thing a
     /// lease belongs to, and a row left under the folded key would be read back at the
@@ -2612,6 +1480,7 @@ impl DoltMemory {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **One key write and the link rows under it, at the place it is given.**
     /// Allocates nothing and emits nothing: [`Self::append_writes`] counts the
     /// place, a row writer is handed it.
@@ -2697,6 +1566,7 @@ impl DoltMemory {
         Self::append_fact_write(tx, fact, clock, session, bot).await
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **The rows of a claim as it now stands**: the claim, the refs under it and
     /// the claims it stands for, replacing whatever was there under the same
     /// address. It allocates nothing, refuses nothing and emits nothing: the half
@@ -2825,6 +1695,7 @@ impl DoltMemory {
         Ok(ordinal)
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **One kept write of a claim, at the place it is given and the moment it is
     /// given.** Allocates nothing: [`Self::append_fact_write`] counts the place, a
     /// row writer is handed it.
@@ -2937,21 +1808,6 @@ impl DoltMemory {
         .map_err(store)?;
         gather_types(&rows)
     }
-
-    /// The addresses a page already holds, which is what a fact miss carries so
-    /// a caller can see what it might have meant.
-    async fn addresses_in(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        home: &EntityId,
-    ) -> Result<Vec<String>, MemoryError> {
-        Ok(self
-            .facts_of(tx, home)
-            .await?
-            .iter()
-            .map(|f| f.address().to_string())
-            .collect())
-    }
 }
 
 /// **The writes a new record makes: every key it carries.** A capture and a
@@ -2965,6 +1821,7 @@ fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// The columns a fact reads back from, in one place so every read takes the
 /// same ones.
 const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing, status, \
@@ -2972,6 +1829,7 @@ const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing, 
                             derived_from, derived_from_id, \
                             inserted_at, stale_after, receipt, app_stamp";
 
+#[cfg(any(test, feature = "testing"))]
 /// The same columns off the write table, with its key aliased to what
 /// [`DoltMemory::assemble`] reads. **The alias is the whole difference**: a
 /// second assembler would be a second place for the row shape to drift.
@@ -2982,40 +1840,13 @@ const FACT_WRITE_COLUMNS: &str = "w.entity, w.fact_id AS id, w.content, w.detail
                                   w.edge_object, w.derived_from, w.derived_from_id, \
                                   w.inserted_at, w.stale_after, w.receipt, w.app_stamp";
 
+#[cfg(any(test, feature = "testing"))]
 /// **A key a merge folded into a survivor**, and the id each of its stored
 /// claims is served under on the survivor.
 struct FoldedKey {
     key: EntityId,
-    /// The merge that folded it.
-    merge_no: i64,
     /// The id a claim is stored under here, to the id the survivor serves it as.
     served: std::collections::HashMap<String, String>,
-}
-
-/// **A field write as the table keeps it**, for the reads that want every
-/// class of write and not only the ones that reach the thing.
-#[derive(Clone)]
-struct RawWrite {
-    key: String,
-    ordinal: i64,
-    value: Option<String>,
-    fact: String,
-    class: jojobot_domain::memory::WriteClass,
-    written_at: Option<jiff::Timestamp>,
-    /// The claim write that carried this key write, `None` when it has no pointer.
-    origin: Option<jojobot_domain::memory::write_origin::WriteOrigin>,
-}
-
-impl ServedWrite for RawWrite {
-    fn at(&self) -> (&str, i64, Option<jiff::Timestamp>, &str) {
-        (&self.key, self.ordinal, self.written_at, &self.fact)
-    }
-    fn place(&mut self, ordinal: i64, fact: Option<&str>) {
-        self.ordinal = ordinal;
-        if let Some(fact) = fact {
-            self.fact = fact.to_string();
-        }
-    }
 }
 
 /// A store failure, in the domain's own words. **The server's account never
@@ -3055,6 +1886,7 @@ fn unreadable(what: &str) -> MemoryError {
     MemoryError::Store(format!("a stored record could not be read: {what}"))
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// The kind a stored handle names, read off the handle itself.
 ///
 /// **The two ways a stored handle fails to name a kind are not one failure**
@@ -3082,6 +1914,7 @@ fn kind_of_handle(kinds: &KindSet, id: &EntityId) -> Result<EntityKind, MemoryEr
     })
 }
 
+#[cfg(any(test, feature = "testing"))]
 fn entity_from(
     kinds: &KindSet,
     row: &sqlx::mysql::MySqlRow,
@@ -3129,6 +1962,7 @@ fn entity_from(
     })
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// **The references of a claim, as one write keeps them**: a JSON array of the
 /// keys the entities are stored under, in the order they were named.
 fn kept_refs(refs: &[EntityId]) -> String {
@@ -3136,6 +1970,7 @@ fn kept_refs(refs: &[EntityId]) -> String {
         .expect("a list of strings is JSON")
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// **The mark of a claim, as one write keeps it**: a JSON array of
 /// `[home key, claim id]` pairs, in the order they were named.
 fn kept_stands_for(marked: &[FactAddress]) -> String {
@@ -3148,18 +1983,21 @@ fn kept_stands_for(marked: &[FactAddress]) -> String {
     .expect("a list of string pairs is JSON")
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// **The receipt of a claim, as one write keeps it**: the JSON the domain type
 /// serializes to, one key naming the shape.
 fn kept_receipt(receipt: &Receipt) -> String {
     serde_json::to_string(receipt).expect("a receipt is strings and a day")
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// **The mark of the app that wrote a claim, as one write keeps it**: the JSON
 /// the domain type serializes to.
 fn kept_app_stamp(stamp: &jojobot_domain::app::AppStamp) -> String {
     serde_json::to_string(stamp).expect("an app mark is strings")
 }
 
+#[cfg(any(test, feature = "testing"))]
 fn fact_from(
     row: &sqlx::mysql::MySqlRow,
     entity: EntityId,
@@ -3283,1539 +2121,6 @@ fn fact_from(
     })
 }
 
-/// **The checks a new entity faces before any store is asked.**
-fn validate_new_entity(kinds: &KindSet, new: &NewEntity) -> Result<(), MemoryError> {
-    validate_entity(
-        kinds,
-        &new.id,
-        &new.name,
-        &new.aliases,
-        &new.source,
-        new.crm.as_deref(),
-        new.parent.as_ref(),
-    )
-}
-
-#[async_trait]
-impl Memory for DoltMemory {
-    async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let seam = self.entity_seam().await?;
-        let created = self.create_decided_in(&mut tx, &seam, new).await?;
-        if let Guarded::Written(entity) = &created {
-            super::requests::commit(tx, &self.clock, || {
-                serde_json::json!({ "handle": entity.id.to_string() }).to_string()
-            })
-            .await
-            .map_err(store)?;
-        }
-        Ok(created)
-    }
-
-    async fn add_entity_with_first_claim(
-        &self,
-        new: NewEntity,
-        mut first: NewFact,
-    ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        jojobot_domain::memory::owned::refuse_overlay_keys(first.fields.keys())?;
-        if first.subject != new.id {
-            return Err(MemoryError::InvalidFact(format!(
-                "the first claim is about {}, and the thing being made is {}",
-                first.subject, new.id
-            )));
-        }
-        // **The engine's own records are written in this act**, after the first claim.
-        let also = std::mem::take(&mut first.also_written);
-        for record in &also {
-            if record.subject != new.id {
-                return Err(MemoryError::InvalidFact(format!(
-                    "a record written with the first claim is about {}, and the thing being made is {}",
-                    record.subject, new.id
-                )));
-            }
-            validate_new_fact_in(&self.own_kinds().await?, record)?;
-        }
-        validate_new_fact_in(&self.own_kinds().await?, &first)?;
-        // **One transaction for both writes.** A refusal or a block of the claim
-        // returns before the commit, so the entity is never stored without it.
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let seam = self.entity_seam().await?;
-        // A call that carries no job is decided under the job its claim names.
-        let job =
-            jojobot_domain::log::claims::job::current().unwrap_or_else(|| self.jobless_for(&first));
-        match self
-            .create_with_first_claim_in(&mut tx, &seam, new, &first, &also, &job)
-            .await?
-        {
-            Ok((entity, fact)) => {
-                super::requests::commit(tx, &self.clock, || {
-                    serde_json::json!({
-                        "handle": entity.id.to_string(),
-                        "address": fact.address().to_string(),
-                    })
-                    .to_string()
-                })
-                .await
-                .map_err(store)?;
-                Ok(Guarded::Written((entity, fact)))
-            }
-            Err((attempted, candidates)) => Ok(Guarded::Blocked {
-                attempted,
-                candidates,
-            }),
-        }
-    }
-
-    async fn record_app_event(
-        &self,
-        event: jojobot_domain::app::AppEvent,
-    ) -> Result<jojobot_domain::app::AppOutcome, MemoryError> {
-        jojobot_domain::memory::owned::refuse_overlay_keys(event.first.fields.keys())?;
-        if event.first.subject != event.entity.id {
-            return Err(MemoryError::InvalidFact(format!(
-                "the first claim is about {}, and the thing being made is {}",
-                event.first.subject, event.entity.id
-            )));
-        }
-        let kinds = self.own_kinds().await?;
-        validate_new_entity(&kinds, &event.entity)?;
-        validate_new_fact_in(&kinds, &event.first)?;
-        // **A race for one attempt is settled by the key and answered by a
-        // second look.** The loser's insert fails as a key held twice, or its
-        // commit fails as a conflict; either rolls its whole write back, and the
-        // next pass finds the winner's row and answers from it.
-        for _ in 0..3 {
-            match Box::pin(self.record_app_event_once(&event)).await {
-                Err(MemoryError::Conflict) => continue,
-                landed => return landed,
-            }
-        }
-        Err(MemoryError::Conflict)
-    }
-
-    async fn list_entities(&self, kind: Option<EntityKind>) -> Result<Vec<Entity>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let all = self.index(&mut tx).await?;
-        commit_native(tx).await.map_err(store)?;
-        Ok(all
-            .into_iter()
-            .filter(|e| kind.is_none_or(|k| e.kind == k))
-            .collect())
-    }
-
-    async fn former_handles(&self) -> Result<Vec<FormerHandle>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let mut out = Self::former_handles_in(&mut tx).await?;
-        out.extend(self.derived_formers_in(&mut tx).await?);
-        commit_native(tx).await.map_err(store)?;
-        Ok(out)
-    }
-
-    async fn update_entity(
-        &self,
-        handle: &EntityId,
-        patch: EntityPatch,
-    ) -> Result<Guarded<Entity>, MemoryError> {
-        validate_write_subject_in(&self.own_kinds().await?, handle)?;
-        if let Some(done) = self.update_supplied(handle, &patch, None).await? {
-            return Ok(match done {
-                Guarded::Written((entity, _)) => Guarded::Written(entity),
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Guarded::Blocked {
-                    attempted,
-                    candidates,
-                },
-            });
-        }
-        self.update_on_the_log(handle, patch).await
-    }
-
-    async fn update_entity_with_claim(
-        &self,
-        handle: &EntityId,
-        patch: EntityPatch,
-        claim: NewFact,
-    ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
-        jojobot_domain::memory::owned::refuse_overlay_keys(claim.fields.keys())?;
-        validate_write_subject_in(&self.own_kinds().await?, handle)?;
-        if claim.subject != *handle {
-            return Err(MemoryError::InvalidFact(format!(
-                "the claim is about {}, and the thing being edited is {handle}",
-                claim.subject
-            )));
-        }
-        validate_new_fact_in(&self.own_kinds().await?, &claim)?;
-        if let Some(done) = self
-            .update_supplied(handle, &patch, Some(claim.clone()))
-            .await?
-        {
-            return Ok(match done {
-                Guarded::Written((entity, Some(fact))) => Guarded::Written((entity, fact)),
-                Guarded::Written((_, None)) => {
-                    return Err(MemoryError::Store(
-                        "the claim of a supplied edit was not written".to_string(),
-                    ));
-                }
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Guarded::Blocked {
-                    attempted,
-                    candidates,
-                },
-            });
-        }
-        // **One transaction for both writes.** A refusal or a block of the claim
-        // returns before the commit, so the edit is never stored without it.
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let seam = self.entity_seam().await?;
-        // The claim is decided over the State the edit has already staged.
-        crate::writer::sql::preparing(seam.read_claims(Clone::clone), async {
-            let entity = if patch == EntityPatch::default() {
-                // A call that names no change to the entity writes no row of its own:
-                // the claim is the whole of it.
-                Self::entity_unchanged(&seam, handle)?
-            } else {
-                match self.edit_in(&mut tx, &seam, handle, &patch).await? {
-                    Guarded::Written(entity) => entity,
-                    Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    } => {
-                        return Ok(Guarded::Blocked {
-                            attempted,
-                            candidates,
-                        });
-                    }
-                }
-            };
-            match self.capture_in_state(&mut tx, &seam, claim).await? {
-                Guarded::Written(fact) => {
-                    super::requests::commit(tx, &self.clock, || {
-                        jojobot_domain::request::entity_claim_landed(&entity, &fact)
-                    })
-                    .await
-                    .map_err(store)?;
-                    Ok(Guarded::Written((entity, fact)))
-                }
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Ok(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                }),
-            }
-        })
-        .await
-    }
-
-    // TEMPORARY(9.3.4): goes with `capture_in`, when the edit and its claim become
-    // one domain command.
-    async fn capture_companion(&self, claim: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        let kinds = self.own_kinds().await?;
-        validate_write_subject_in(&kinds, &claim.subject)?;
-        validate_new_fact_in(&kinds, &claim)?;
-        let job = self.jobless_for(&claim);
-        self.capture_on_the_log(claim, job).await
-    }
-
-    async fn archive_entity(
-        &self,
-        id: &EntityId,
-        reason: &str,
-        session: Option<&str>,
-    ) -> Result<Entity, MemoryError> {
-        self.archive_on_the_log(id, reason, session).await
-    }
-
-    async fn restore_entity(
-        &self,
-        id: &EntityId,
-        history: Option<&jojobot_domain::memory::restore_history::RestoreHistory>,
-        session: Option<&str>,
-    ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
-        let seam = self.open_claims_seam().await?;
-        // The claim that records a restore is decided over the State the restore staged.
-        crate::writer::sql::preparing(
-            seam.read_claims(Clone::clone),
-            Box::pin(self.restore_on_the_log(id, history, session)),
-        )
-        .await
-    }
-
-    async fn rename_entity(
-        &self,
-        from: &EntityId,
-        to: &EntityId,
-        parent: Option<EntityId>,
-        date: Date,
-        resemblance: jojobot_domain::memory::Override<'_>,
-        session: Option<&str>,
-    ) -> Result<Guarded<Entity>, MemoryError> {
-        let seam = self.open_claims_seam().await?;
-        // The reason claim of a rename is decided over the State the rename staged.
-        crate::writer::sql::preparing(
-            seam.read_claims(Clone::clone),
-            self.rename_on_the_log(&seam, from, to, parent, date, resemblance, session),
-        )
-        .await
-    }
-
-    async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
-        jojobot_domain::memory::owned::refuse_overlay_keys(fact.fields.keys())?;
-        validate_new_fact_in(&self.own_kinds().await?, &fact)?;
-        // A call that carries no job is decided under the job its claim names.
-        let job =
-            jojobot_domain::log::claims::job::current().unwrap_or_else(|| self.jobless_for(&fact));
-        self.capture_on_the_log(fact, job).await
-    }
-
-    async fn capture_many(
-        &self,
-        facts: Vec<NewFact>,
-        continuation_of: std::collections::BTreeMap<usize, usize>,
-    ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
-        for fact in &facts {
-            jojobot_domain::memory::owned::refuse_overlay_keys(fact.fields.keys())?;
-        }
-        let job = jojobot_domain::log::claims::job::current()
-            .ok_or_else(|| MemoryError::Store("a capture group has no admission job".into()))?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let seam = self.entity_seam().await?;
-        let state = seam.read_claims(Clone::clone);
-        crate::writer::sql::preparing(state, async {
-            let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
-            for (at, mut fact) in facts.into_iter().enumerate() {
-                if let Some(heading) = continuation_of.get(&at) {
-                    let heading = written.get(*heading).ok_or_else(|| {
-                        MemoryError::InvalidFact("a continuation must follow its heading".into())
-                    })?;
-                    fact.fields.insert(
-                        jojobot_domain::memory::document::CONTINUES.to_string(),
-                        heading.id.0.clone(),
-                    );
-                }
-                validate_new_fact_in(&self.own_kinds().await?, &fact)?;
-                let admitted = match crate::claims_capture::admit_fact(
-                    &seam, &fact, &job, self.clock.now(),
-                ).await? {
-                    Ok(admitted) => admitted,
-                    Err(jojobot_domain::log::claims::Declined::Blocked { attempted, candidates }) => {
-                        return Ok(Guarded::Blocked { attempted, candidates });
-                    }
-                    Err(jojobot_domain::log::claims::Declined::Refused(error)) => return Err(error),
-                };
-                Box::pin(self.note_role_claims(&mut tx, &seam, &admitted.events)).await?;
-                let stored = seam.read_claims(|state| state.fact(&admitted.record))
-                    .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
-                written.push(stored);
-            }
-            if !written.is_empty() {
-                super::requests::commit(tx, &self.clock, || {
-                    serde_json::json!({
-                        "addresses": written.iter().map(|fact| fact.address().to_string()).collect::<Vec<_>>()
-                    }).to_string()
-                }).await.map_err(store)?;
-            }
-            Ok(Guarded::Written(written))
-        }).await
-    }
-
-    async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // An unknown entity is a miss with its near candidates — never an
-        // empty page. Empty-but-real and nonexistent are different answers.
-        // A stale-but-renamed handle is not this miss: it resolves through
-        // its own history to the one storage key its claims were ever filed
-        // under, so this is one lookup rather than a walk of every handle it
-        // has worn.
-        //
-        // **The full listing is built only here, on the miss** — see
-        // `fields`'s own comment for why.
-        let Some((key, _)) = self.resolve(&mut tx, subject).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: subject.to_string(),
-                nearest: self.nearest(&mut tx, subject, &index).await?,
-            });
-        };
-        let facts = self.facts_of(&mut tx, &key).await?;
-        commit_native(tx).await.map_err(store)?;
-        Ok(facts)
-    }
-
-    async fn fields(
-        &self,
-        entity: &EntityId,
-    ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // An unknown entity is a miss with its near candidates, exactly as a
-        // recall of one is: a thing nobody has written a key on and a handle
-        // nobody created are different answers with different repairs. A
-        // stale-but-renamed handle resolves through its own history, same as
-        // every other lookup here.
-        //
-        // **The full listing is built only here, on the miss.** `resolve`
-        // above answers a hit from one targeted row; a caller here pays for
-        // the whole store only when it has to say what a name that answered
-        // to nothing resembles.
-        let Some((key, _)) = self.resolve(&mut tx, entity).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: entity.to_string(),
-                nearest: self.nearest(&mut tx, entity, &index).await?,
-            });
-        };
-        let mut held = self.held_by(&mut tx, &key).await?;
-        self.compose_reference_fields(&mut tx, &mut held).await?;
-        commit_native(tx).await.map_err(store)?;
-        Ok(held)
-    }
-
-    async fn lease_renewals(
-        &self,
-        only: Option<&EntityId>,
-    ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
-        self.lease_renewal_rows(only).await
-    }
-
-    async fn field_ages(&self, entity: &EntityId) -> Result<FieldAges, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let Some((key, handle)) = self.resolve(&mut tx, entity).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: entity.to_string(),
-                nearest: self.nearest(&mut tx, entity, &index).await?,
-            });
-        };
-        // The keys come off the same fold the values do, in the same
-        // transaction, so a value and its age describe one instant.
-        let writes = self.writes_on(&mut tx, &key).await?;
-        let declared = Self::types_in(&mut tx).await?;
-        let mut keys = folded_ages(&writes, &declared);
-        // **The age of the lease moment is the renewal's** when the home's row is the
-        // write holding the value a read serves: a renewal older than the write that
-        // holds the moment is not served, so it does not give the moment its age.
-        if let Some((kept_at,)) = sqlx::query_as::<_, (String,)>(
-            "SELECT written_at FROM role_lease_heartbeat WHERE role = ?",
-        )
-        .bind(key.as_str())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(store)?
-            && let Some(kept_at) = parse_stamp(Some(kept_at), key.as_str())
-            && keys
-                .get(jojobot_domain::session::ROLE_CLAIMED_AT)
-                .is_some_and(|written| kept_at > *written)
-        {
-            keys.insert(
-                jojobot_domain::session::ROLE_CLAIMED_AT.to_string(),
-                kept_at,
-            );
-        }
-        // **The newest write of any kind**: a thing's fields, its records of
-        // any status and its own row. Compared as moments rather than as text,
-        // because a stamp's fractional digits vary in length and text order is
-        // not time order.
-        let mut newest: Option<jiff::Timestamp> = None;
-        // **`entity_write` is kept under the handle the row was written under**,
-        // where the other two tables key on the badge, so each is asked by the
-        // name it holds.
-        // **A merge that left the folded thing's writes under its key still
-        // counts them as this thing's**, as one that moved them does.
-        let stored_at = self.keys_holding(&mut tx, &key).await?;
-        for row in entity_writes_of(&mut tx, &handle, &key, "written_at").await? {
-            let stamp: Option<String> = row.try_get(0).map_err(store)?;
-            newest = newest.max(parse_stamp(stamp, key.as_str()));
-        }
-        // **The record of the release notes a bot was told is no change of the
-        // thing**: its writes leave the newest moment as it was. Each stored name
-        // finds its own ledger records by their label, so a merged bot's two id
-        // spaces are never compared.
-        newest = newest.max(Self::newest_change(&mut tx, &stored_at, &key).await?);
-        commit_native(tx).await.map_err(store)?;
-        Ok(FieldAges { newest, keys })
-    }
-
-    async fn keys_kept_off_the_thing(
-        &self,
-        address: &FactAddress,
-    ) -> Result<std::collections::BTreeSet<String>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let Some((key, _handle)) = self.resolve(&mut tx, &address.home).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: address.home.to_string(),
-                nearest: self.nearest(&mut tx, &address.home, &index).await?,
-            });
-        };
-        Ok(self
-            .held_classes(&mut tx, &key, &address.local)
-            .await?
-            .into_iter()
-            .filter(|(_, class)| !jojobot_domain::memory::reaches_the_thing(*class))
-            .map(|(key, _)| key)
-            .collect())
-    }
-
-    async fn merge_events(
-        &self,
-        entity: Option<&EntityId>,
-    ) -> Result<Vec<jojobot_domain::memory::MergeEvent>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let rows = match entity {
-            None => {
-                sqlx::query(
-                    "SELECT merge_no, ordinal, folded, survivor, merged_at, session, folded_id,
-                            survivor_id
-                     FROM merge_event ORDER BY merge_no, ordinal",
-                )
-                .fetch_all(&mut *tx)
-                .await
-            }
-            Some(entity) => {
-                let Some((key, _)) = self.resolve(&mut tx, entity).await? else {
-                    return Ok(Vec::new());
-                };
-                sqlx::query(
-                    "SELECT merge_no, ordinal, folded, survivor, merged_at, session, folded_id,
-                            survivor_id
-                     FROM merge_event
-                     WHERE merge_no IN (SELECT merge_no FROM merge_event
-                                        WHERE ordinal = 0 AND (folded = ? OR survivor = ?))
-                     ORDER BY merge_no, ordinal",
-                )
-                .bind(key.as_str())
-                .bind(key.as_str())
-                .fetch_all(&mut *tx)
-                .await
-            }
-        }
-        .map_err(store)?;
-        let mut events: Vec<jojobot_domain::memory::MergeEvent> = Vec::new();
-        for row in &rows {
-            let ordinal: i64 = row.try_get("ordinal").map_err(store)?;
-            if ordinal == 0 {
-                let merged_at: String = row.try_get("merged_at").map_err(store)?;
-                events.push(jojobot_domain::memory::MergeEvent {
-                    folded: self
-                        .current_handle(
-                            &mut tx,
-                            &EntityId(row.try_get::<String, _>("folded").map_err(store)?),
-                        )
-                        .await?,
-                    survivor: self
-                        .current_handle(
-                            &mut tx,
-                            &EntityId(row.try_get::<String, _>("survivor").map_err(store)?),
-                        )
-                        .await?,
-                    merged_at: merged_at
-                        .parse()
-                        .map_err(|e| MemoryError::Store(format!("a merge event's moment: {e}")))?,
-                    session: row.try_get("session").map_err(store)?,
-                    claims: Vec::new(),
-                });
-            } else if let Some(event) = events.last_mut() {
-                event.claims.push((
-                    FactId(row.try_get::<String, _>("folded_id").map_err(store)?),
-                    FactId(row.try_get::<String, _>("survivor_id").map_err(store)?),
-                ));
-            }
-        }
-        commit_native(tx).await.map_err(store)?;
-        Ok(events)
-    }
-
-    async fn moved_address(
-        &self,
-        address: &FactAddress,
-    ) -> Result<Option<FactAddress>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let moved = self.moved_in(&mut tx, address).await?;
-        commit_native(tx).await.map_err(store)?;
-        Ok(moved)
-    }
-
-    async fn unmapped_claims(&self, entity: &EntityId) -> Result<Vec<UnmappedClaim>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let Some((key, _)) = self.resolve(&mut tx, entity).await? else {
-            commit_native(tx).await.map_err(store)?;
-            return Ok(Vec::new());
-        };
-        let found = self.unmapped_under(&mut tx, &key).await?;
-        commit_native(tx).await.map_err(store)?;
-        Ok(found)
-    }
-
-    async fn entity_history(
-        &self,
-        entity: &EntityId,
-    ) -> Result<Vec<jojobot_domain::memory::EntityVersion>, MemoryError> {
-        use jojobot_domain::memory::{EntitySnapshot, EntityVersion};
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let Some((key, _)) = self.resolve(&mut tx, entity).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: entity.to_string(),
-                nearest: self.nearest(&mut tx, entity, &index).await?,
-            });
-        };
-        // **Every thing folded into this one wrote versions of its own**, and
-        // they are part of this one's history as a folded claim's writes are
-        // part of its survivor's. Each is read as that thing's own history is
-        // and marked with the handle that thing answers to.
-        let mut things = vec![key.clone()];
-        things.extend(
-            Self::merges_into(&mut tx, &key)
-                .await?
-                .into_iter()
-                .map(|step| EntityId(step.folded)),
-        );
-        // **`entity_write` is filed under the handle the row was written under**,
-        // so a thing renamed since holds versions under every handle it wore. A
-        // version that names a badge belongs to that badge only: a handle freed
-        // by a rename and taken by a new thing does not lend its versions to
-        // either. **A version from before the snapshot names none, so the handle
-        // it was filed under decides.** It belongs to a thing that wore that
-        // handle and has since left it, which the former-handle table records
-        // by badge; and it does not belong to a thing that wears the handle now
-        // when another thing left it. Only a handle nobody left is read as
-        // belonging to its wearer.
-        let mut kept: Vec<(Option<jiff::Timestamp>, EntityVersion)> = Vec::new();
-        for thing_key in &things {
-            let thing_handle = self.current_handle(&mut tx, thing_key).await?;
-            let rows = entity_writes_of(
-                &mut tx,
-                &thing_handle,
-                thing_key,
-                "written_at, kind, name, source, crm, parent, boot, archived_reason, \
-                 archived_at, merged_into, aliases, prose, session, badge",
-            )
-            .await?;
-            for row in &rows {
-                let stamp: String = row.try_get("written_at").map_err(store)?;
-                let written_at = parse_stamp(Some(stamp), thing_key.as_str());
-                let name: Option<String> = row.try_get("name").map_err(store)?;
-                let snapshot = match name {
-                    // **A row an older build appended holds no name**, and no other
-                    // column either: it says that a write happened and when.
-                    None => None,
-                    Some(name) => {
-                        let text = |column: &str| -> Result<Option<String>, MemoryError> {
-                            row.try_get(column).map_err(store)
-                        };
-                        let aliases: Vec<String> = match text("aliases")? {
-                            None => Vec::new(),
-                            Some(raw) => serde_json::from_str(&raw).map_err(|e| {
-                                MemoryError::Store(format!(
-                                    "a stored alias set is not readable: {e}"
-                                ))
-                            })?,
-                        };
-                        let mut pointed = Vec::new();
-                        for column in ["parent", "merged_into"] {
-                            pointed.push(match text(column)? {
-                                None => None,
-                                // **A fold's survivor is found by the merge event, not
-                                // by the handle the version stored.** The version kept
-                                // the handle as it stood at the fold; a rename since
-                                // moved it, and a new thing may wear it. The event
-                                // holds the survivor's key, which a rename leaves.
-                                Some(stored) if column == "merged_into" => {
-                                    let survivor = self
-                                        .survivor_of(&mut tx, thing_key)
-                                        .await?
-                                        .unwrap_or(EntityId(stored));
-                                    Some(self.current_handle(&mut tx, &survivor).await?)
-                                }
-                                Some(stored) => {
-                                    Some(self.current_handle(&mut tx, &EntityId(stored)).await?)
-                                }
-                            });
-                        }
-                        let merged_into = pointed.pop().flatten();
-                        let parent = pointed.pop().flatten();
-                        Some(EntitySnapshot {
-                            kind: text("kind")?.unwrap_or_default(),
-                            name,
-                            source: text("source")?.unwrap_or_default(),
-                            crm: text("crm")?,
-                            parent,
-                            boot: text("boot")?.unwrap_or_default(),
-                            archived_reason: text("archived_reason")?,
-                            archived_at: text("archived_at")?,
-                            merged_into,
-                            aliases,
-                            prose: text("prose")?.unwrap_or_default(),
-                        })
-                    }
-                };
-                kept.push((
-                    written_at,
-                    EntityVersion {
-                        ordinal: 0,
-                        thing: thing_handle.clone(),
-                        written_at,
-                        session: row.try_get("session").map_err(store)?,
-                        snapshot,
-                    },
-                ));
-            }
-        }
-        commit_native(tx).await.map_err(store)?;
-        // **In the order they happened**, compared as moments because a stamp's
-        // fractional digits vary in length and text order is not time order. A
-        // version nobody stamped sorts first, where an older build left it. The
-        // ordinal is this list's own count, since each handle counted from one.
-        kept.sort_by_key(|(at, _)| *at);
-        Ok(kept
-            .into_iter()
-            .enumerate()
-            .map(|(at, (_, mut version))| {
-                version.ordinal = at + 1;
-                version
-            })
-            .collect())
-    }
-
-    async fn claim_history(&self, address: &FactAddress) -> Result<Vec<ClaimWrite>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let moved = self.moved_in(&mut tx, address).await?;
-        let address = moved.as_ref().unwrap_or(address);
-        // A miss on the HANDLE is an entity miss, exactly as every other
-        // addressed read answers one. A stale-but-renamed handle resolves
-        // through its own history, same as every other lookup here.
-        //
-        // **The full listing is built only on a miss** — two miss branches
-        // below can reach one, each building its own: a handle that resolves
-        // to nothing, or a resolved handle with no writes under this fact id.
-        let Some((key, handle)) = self.resolve(&mut tx, &address.home).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: address.home.to_string(),
-                nearest: self.nearest(&mut tx, &address.home, &index).await?,
-            });
-        };
-        // **The whole chain, through the same assembler every other claim read
-        // uses.** One row shape and one reader: a second would be a second
-        // place for the columns to drift.
-        // **Where the claim's writes are stored**, which is not the address it
-        // is served at when a merge left it under the key it was made under.
-        let stored = self
-            .stored_address_of(
-                &mut tx,
-                &FactAddress::new(key.clone(), address.local.clone()),
-            )
-            .await?;
-        let rows = match &stored {
-            Some(stored) => sqlx::query(AssertSqlSafe(format!(
-                "SELECT w.ordinal, w.written_at, w.session, w.bot, w.refs AS kept_refs,
-                    w.stands_for AS kept_stands_for, {FACT_WRITE_COLUMNS} FROM fact_write w
-                     WHERE w.entity = ? AND w.fact_id = ? ORDER BY w.ordinal"
-            )))
-            .bind(stored.home.as_str())
-            .bind(stored.local.as_str())
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(store)?,
-            None => Vec::new(),
-        };
-        if rows.is_empty() {
-            // **No writes is no record.** A claim that stands has at least one
-            // write, and a read of one answers from the substrate — so a claim
-            // with nothing behind it is a miss here for the same reason it is a
-            // miss everywhere else, rather than an empty chain that would read
-            // as a record saying nothing.
-            let index = self.known(&mut tx).await?;
-            if let Some(resolved) = index.iter().find(|e| e.id == handle)
-                && let Some(err) = jojobot_domain::memory::already_merged(&address.home, resolved)
-            {
-                return Err(err);
-            }
-            let nearest = self.addresses_in(&mut tx, &key).await?;
-            return Err(MemoryError::UnknownFact {
-                attempted: address.to_string(),
-                nearest,
-            });
-        }
-
-        let mut history = Vec::with_capacity(rows.len());
-        for row in &rows {
-            let ordinal: i64 = row.try_get("ordinal").map_err(store)?;
-            // **A row an older build appended carries none**, and it reads as
-            // absent rather than being filled from the claim.
-            let written_at = row
-                .try_get::<Option<String>, _>("written_at")
-                .map_err(store)?
-                .and_then(|at| at.parse::<jiff::Timestamp>().ok());
-            // **Fields are left empty rather than read.** They are versioned by
-            // their own substrate and by nothing here, so reading today's keys
-            // onto a write from a year ago would report them as what that write
-            // said. The references and the mark come off the write's own row,
-            // below.
-            let mut fact = fact_from(
-                row,
-                key.clone(),
-                address.local.clone(),
-                Default::default(),
-                Vec::new(),
-                Vec::new(),
-            )?;
-            // **A lineage pointer in the chain is a `FactAddress` like any
-            // other** — stored under its source's key, served under the
-            // handle that key answers to today.
-            if let Some(source) = &fact.derived_from {
-                fact.derived_from = Some(self.pointer_address(&mut tx, source).await?);
-            }
-            if let Some(edge) = &fact.edge {
-                let resolved = self.pointer_handle(&mut tx, &edge.object).await?;
-                fact.edge = Some(Edge {
-                    shape: edge.shape,
-                    object: resolved,
-                });
-            }
-            // **The run that made the write, as the row kept it.** `None` for a
-            // write kept before the column existed and for one no run made.
-            let mut write = ClaimWrite::of(&fact, ordinal.max(0) as usize, written_at);
-            write.session = row.try_get::<Option<String>, _>("session").map_err(store)?;
-            write.bot = match row.try_get::<Option<String>, _>("bot").map_err(store)? {
-                Some(recorded) => Some(self.writer_handle(&mut tx, &EntityId(recorded)).await?),
-                None => None,
-            };
-            self.read_kept_marks(&mut tx, row, &mut write, &mut assembly::Asked::default())
-                .await?;
-            history.push(write);
-        }
-        commit_native(tx).await.map_err(store)?;
-        Ok(history)
-    }
-
-    async fn claim_histories(
-        &self,
-        entity: &EntityId,
-    ) -> Result<std::collections::HashMap<FactId, Vec<ClaimWrite>>, MemoryError> {
-        self.counted_targeted_read();
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // The full listing is built only on the miss — see `fields`'s own
-        // comment for why.
-        let Some((key, _)) = self.resolve(&mut tx, entity).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: entity.to_string(),
-                nearest: self.nearest(&mut tx, entity, &index).await?,
-            });
-        };
-        // **One query for the whole entity**, the batched sibling of
-        // claim_history's per-record read: every write of every claim this
-        // entity holds, ordered so each claim's own writes stay oldest-first
-        // once grouped by id below.
-        // **The claims a merge left under the key they were made under are this
-        // thing's too**, each served under the id the merge gave it. A key that
-        // was merged away holds none.
-        let mut stored_at: Vec<(EntityId, Option<std::collections::HashMap<String, String>>)> =
-            Vec::new();
-        if !self.is_folded_key(&mut tx, &key).await? {
-            stored_at.push((key.clone(), None));
-            for folded in Self::keys_folded_into(&mut tx, &key).await? {
-                stored_at.push((folded.key, Some(folded.served)));
-            }
-        }
-        let mut rows = Vec::new();
-        for (at, served) in &stored_at {
-            for row in sqlx::query(AssertSqlSafe(format!(
-                "SELECT w.ordinal, w.written_at, w.session, w.bot, w.refs AS kept_refs,
-                    w.stands_for AS kept_stands_for, {FACT_WRITE_COLUMNS} FROM fact_write w
-                 WHERE w.entity = ? ORDER BY w.fact_id, w.ordinal"
-            )))
-            .bind(at.as_str())
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(store)?
-            {
-                let id: String = row.try_get("id").map_err(store)?;
-                match served {
-                    None => rows.push((id, row)),
-                    Some(served) => {
-                        if let Some(now) = served.get(&id) {
-                            rows.push((now.clone(), row));
-                        }
-                    }
-                }
-            }
-        }
-
-        let mut histories: std::collections::HashMap<FactId, Vec<ClaimWrite>> =
-            std::collections::HashMap::new();
-        let mut asked = assembly::Asked::default();
-        for (served_id, row) in &rows {
-            let id = FactId(served_id.clone());
-            let ordinal: i64 = row.try_get("ordinal").map_err(store)?;
-            let written_at = row
-                .try_get::<Option<String>, _>("written_at")
-                .map_err(store)?
-                .and_then(|at| at.parse::<jiff::Timestamp>().ok());
-            let mut fact = fact_from(
-                row,
-                key.clone(),
-                id.clone(),
-                Default::default(),
-                Vec::new(),
-                Vec::new(),
-            )?;
-            if let Some(source) = &fact.derived_from {
-                fact.derived_from = Some(
-                    self.pointer_address_asked(&mut tx, &mut asked, source)
-                        .await?,
-                );
-            }
-            if let Some(edge) = &fact.edge {
-                let resolved = self
-                    .pointer_handle_asked(&mut tx, &mut asked, &edge.object)
-                    .await?;
-                fact.edge = Some(Edge {
-                    shape: edge.shape,
-                    object: resolved,
-                });
-            }
-            let mut write = ClaimWrite::of(&fact, ordinal.max(0) as usize, written_at);
-            write.session = row.try_get::<Option<String>, _>("session").map_err(store)?;
-            write.bot = match row.try_get::<Option<String>, _>("bot").map_err(store)? {
-                Some(recorded) => Some(self.writer_handle(&mut tx, &EntityId(recorded)).await?),
-                None => None,
-            };
-            self.read_kept_marks(&mut tx, row, &mut write, &mut asked)
-                .await?;
-            histories.entry(id).or_default().push(write);
-        }
-        commit_native(tx).await.map_err(store)?;
-        Ok(histories)
-    }
-
-    /// **Every write of the thing in one query**, folded by the same two rules
-    /// [`history`](Self::history) and
-    /// [`keys_kept_off_the_thing`](Self::keys_kept_off_the_thing) apply to the
-    /// rows they ask for: a key's trail is its writes that reach the thing, and a
-    /// record's key is kept off the thing when its newest write of that key,
-    /// unless a later one took the key off, was made under a class that does not
-    /// reach it. Rows are read in write order, so each key's trail is oldest
-    /// first without a sort.
-    async fn key_trails(
-        &self,
-        entity: &EntityId,
-    ) -> Result<jojobot_domain::memory::KeyTrails, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let Some((storage_key, _)) = self.resolve(&mut tx, entity).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: entity.to_string(),
-                nearest: self.nearest(&mut tx, entity, &index).await?,
-            });
-        };
-        let mut rows = self.raw_writes_on(&mut tx, &storage_key).await?;
-        rows.sort_by_key(|write| write.ordinal);
-        Self::forward_raw_values(&mut tx, &mut rows).await?;
-        let facts = self.facts_of(&mut tx, &storage_key).await?;
-        let handles = self
-            .writer_handles(&mut tx, rows.iter().filter_map(|row| row.origin.as_ref()))
-            .await?;
-        commit_native(tx).await.map_err(store)?;
-
-        Ok(trails_from(&rows, &facts, &handles))
-    }
-
-    async fn history(&self, entity: &EntityId, key: &str) -> Result<Vec<FieldWrite>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // An unknown entity is a miss with its near candidates, exactly as a
-        // recall of one is: a key nobody wrote and a handle nobody created are
-        // different answers with different repairs. A stale-but-renamed
-        // handle resolves through its own history, same as every other
-        // lookup here.
-        //
-        // The full listing is built only here, on the miss.
-        let Some((storage_key, _)) = self.resolve(&mut tx, entity).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: entity.to_string(),
-                nearest: self.nearest(&mut tx, entity, &index).await?,
-            });
-        };
-        let mut rows = self.raw_writes_on(&mut tx, &storage_key).await?;
-        rows.retain(|write| write.key == key);
-        rows.sort_by_key(|write| write.ordinal);
-        Self::forward_raw_values(&mut tx, &mut rows).await?;
-        // The record a write arrived in says when it happened and what became
-        // of it, so the claims are read alongside.
-        let facts = self.facts_of(&mut tx, &storage_key).await?;
-        let handles = self
-            .writer_handles(&mut tx, rows.iter().filter_map(|row| row.origin.as_ref()))
-            .await?;
-        commit_native(tx).await.map_err(store)?;
-
-        let mut history = Vec::with_capacity(rows.len());
-        for row in &rows {
-            // The history of a key ON A THING is the writes that reach it, read
-            // through the same function the fold reads through.
-            if !jojobot_domain::memory::reaches_the_thing(row.class) {
-                continue;
-            }
-            let carried = FactId(row.fact.clone());
-            let Some(fact) = facts.iter().find(|f| f.id == carried) else {
-                continue;
-            };
-            history.push(field_write_of(
-                fact,
-                row.value.clone(),
-                row.written_at,
-                row.origin.clone(),
-                &handles,
-            ));
-        }
-        Ok(history)
-    }
-
-    async fn update_fact(
-        &self,
-        address: &FactAddress,
-        patch: FactPatch,
-        caller: &EntityId,
-    ) -> Result<Guarded<Fact>, MemoryError> {
-        jojobot_domain::memory::owned::refuse_overlay_keys_in_patch(&patch)?;
-        if let Some(renewed) = self.renew_lease_in_place(address, &patch).await? {
-            return Ok(Guarded::Written(renewed));
-        }
-        self.update_fact_on_the_log(address, patch, caller).await
-    }
-
-    /// **The edit and its companion claim in one transaction.** A refusal or a
-    /// block of the claim returns before the commit, so the edit is never stored
-    /// without it. Decided over the claims State with the job its call carries: the
-    /// claim's door and sizes come from it.
-    async fn update_fact_with_claim(
-        &self,
-        address: &FactAddress,
-        patch: FactPatch,
-        caller: &EntityId,
-        claim: NewFact,
-    ) -> Result<Guarded<(Fact, Fact)>, MemoryError> {
-        Ok(
-            match self
-                .act_on_the_log(address, patch, caller, None, Some(claim))
-                .await?
-            {
-                Guarded::Written((edited, _, Some(claimed))) => Guarded::Written((edited, claimed)),
-                Guarded::Written(_) => {
-                    return Err(MemoryError::Store(
-                        "the act committed and its claim is not held".to_string(),
-                    ));
-                }
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Guarded::Blocked {
-                    attempted,
-                    candidates,
-                },
-            },
-        )
-    }
-
-    async fn merge(
-        &self,
-        folded: &EntityId,
-        survivor: &EntityId,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-    ) -> Result<Merge, MemoryError> {
-        let (plan, staged) = self
-            .admit_merge(folded, survivor, reason, date, caller)
-            .await?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let seam = self.entity_seam().await?;
-        // The claim a merge carries is decided over the State the merge staged.
-        let merged = crate::writer::sql::preparing(
-            seam.read_claims(Clone::clone),
-            Box::pin(self.merge_in(
-                &mut tx, folded, survivor, reason, date, caller, session, &plan, staged,
-            )),
-        )
-        .await?;
-        super::requests::commit(tx, &self.clock, || {
-            serde_json::json!({
-                "folded": folded.to_string(),
-                "survivor": survivor.to_string(),
-            })
-            .to_string()
-        })
-        .await
-        .map_err(store)?;
-        Ok(merged)
-    }
-
-    /// **A retraction**: the claim archived and a dated account written beside it,
-    /// in one transaction, decided over the claims State the writer holds.
-    async fn retract(
-        &self,
-        address: &FactAddress,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-    ) -> Result<Retraction, MemoryError> {
-        match self
-            .retract_on_the_log(address, reason, date, caller, session, None)
-            .await?
-        {
-            Guarded::Written((taken_back, _)) => Ok(taken_back),
-            Guarded::Blocked { .. } => Err(MemoryError::Store(
-                "a retraction with no companion claim was blocked".to_string(),
-            )),
-        }
-    }
-
-    /// **The retraction and its companion claim in one transaction.** A refusal or
-    /// a block of the claim returns before the commit, so the retraction is never
-    /// stored without it.
-    async fn retract_with_claim(
-        &self,
-        address: &FactAddress,
-        reason: Option<&str>,
-        date: Date,
-        caller: &EntityId,
-        session: Option<&str>,
-        claim: NewFact,
-    ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
-        Ok(
-            match self
-                .retract_on_the_log(address, reason, date, caller, session, Some(claim))
-                .await?
-            {
-                Guarded::Written((taken_back, Some(claimed))) => {
-                    Guarded::Written((taken_back, claimed))
-                }
-                Guarded::Written(_) => {
-                    return Err(MemoryError::Store(
-                        "the act committed and its claim is not held".to_string(),
-                    ));
-                }
-                Guarded::Blocked {
-                    attempted,
-                    candidates,
-                } => Guarded::Blocked {
-                    attempted,
-                    candidates,
-                },
-            },
-        )
-    }
-
-    /// **One read of the writes, folded by the domain's own rule.** The default
-    /// asks for each key's history in turn; this store keeps every write on a
-    /// thing in one table and reads them together, then hands them to the same
-    /// function that decides what the thing holds — so the value and its
-    /// backing cannot disagree about which write won.
-    async fn backing(
-        &self,
-        entity: &EntityId,
-    ) -> Result<std::collections::BTreeMap<String, jojobot_domain::memory::FieldBacking>, MemoryError>
-    {
-        self.counted_targeted_read();
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // **The same gate every read beside it keeps** (rule 234): the rows
-        // plus what the build supplies. The port derives this read from
-        // `fields` and `history`, and both of those miss a handle nobody has,
-        // so a store that overrides it owes that answer too. An empty map says
-        // nobody has written a key here, which is a different answer from
-        // there is no such thing and has a different repair.
-        //
-        // The full listing is built only on the miss.
-        let Some((key, _)) = self.resolve(&mut tx, entity).await? else {
-            let index = self.known(&mut tx).await?;
-            return Err(MemoryError::UnknownEntity {
-                attempted: entity.to_string(),
-                nearest: self.nearest(&mut tx, entity, &index).await?,
-            });
-        };
-        let writes = self.writes_on(&mut tx, &key).await?;
-        let declared = Self::types_in(&mut tx).await?;
-        commit_native(tx).await.map_err(store)?;
-        Ok(jojobot_domain::memory::folded_backing(&writes, &declared))
-    }
-
-    /// **Selected on the pointer, because the store has an index for it.** The
-    /// default reads every entity's records to answer this; the pair of columns
-    /// the pointer lives in carries an index, so the claims standing on one
-    /// claim are a query.
-    async fn built_on(&self, source: &FactAddress) -> Result<Vec<Fact>, MemoryError> {
-        validate_read_subject(&source.home)?;
-        self.counted_targeted_read();
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let moved = self.moved_in(&mut tx, source).await?;
-        let source = moved.as_ref().unwrap_or(source);
-        // **The column holds the badge, and a caller's address names a
-        // handle.** Resolved here for the same reason every other addressed
-        // lookup resolves one first — a stale-but-renamed handle still finds
-        // what was built on it.
-        let key = match self.resolve(&mut tx, &source.home).await? {
-            Some((key, _)) => key,
-            None => source.home.clone(),
-        };
-        // **A claim is named by every address it has had.** A merge that left
-        // its pointers alone leaves a derived claim naming the address the
-        // source had before, so each is asked for.
-        let mut named_by = vec![FactAddress::new(key.clone(), source.local.clone())];
-        let mut walk = ClaimWalk::new(named_by[0].home.clone(), named_by[0].local.clone());
-        while Self::step_back(&mut tx, &mut walk).await? {
-            let (home, local) = walk.at();
-            named_by.push(FactAddress::new(home.clone(), local.clone()));
-        }
-        walk.finish()?;
-        let mut standing_on: Vec<(FactAddress, Fact)> = Vec::new();
-        for named in &named_by {
-            let rows = sqlx::query(AssertSqlSafe(format!(
-                "SELECT {FACT_COLUMNS} FROM fact WHERE derived_from = ? AND derived_from_id = ? \
-                 ORDER BY entity, id"
-            )))
-            .bind(named.home.as_str())
-            .bind(named.local.as_str())
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(store)?;
-            // **Assembled by the one reader every other read here uses**, so a
-            // claim reached through its lineage is the same record a recall
-            // gives.
-            let found = self.assemble(&mut tx, &rows).await?;
-            for (row, mut fact) in rows.iter().zip(found) {
-                let held = FactAddress::new(
-                    EntityId(row.try_get::<String, _>("entity").map_err(store)?),
-                    FactId(row.try_get::<String, _>("id").map_err(store)?),
-                );
-                // **A holder a merge left under the folded key is served at the
-                // address the merge event gave it**, and one with no address
-                // there is left out, as the claims read are.
-                let served = Self::forward_address(&mut tx, &held).await?;
-                if served != held {
-                    let handle = self.current_handle(&mut tx, &served.home).await?;
-                    fact.id = served.local.clone();
-                    fact.home = handle.clone();
-                    fact.subject = handle;
-                } else if self.is_folded_key(&mut tx, &held.home).await? {
-                    continue;
-                }
-                if !standing_on.iter().any(|(at, _)| at == &served) {
-                    standing_on.push((served, fact));
-                }
-            }
-        }
-        standing_on.sort_by(|a, b| {
-            a.0.home.as_str().cmp(b.0.home.as_str()).then_with(|| {
-                jojobot_domain::memory::claim_label_order(a.0.local.as_str(), b.0.local.as_str())
-            })
-        });
-        commit_native(tx).await.map_err(store)?;
-        Ok(standing_on.into_iter().map(|(_, fact)| fact).collect())
-    }
-
-    /// **An index seek, because the link table holds who points at what.** Each
-    /// field write leaves a row per thing its value names, so the holders are the
-    /// entities with a row whose target is this thing's id. Only those are read
-    /// back, rather than the whole index, and no value is scanned.
-    ///
-    /// The rows say which entities to read and nothing more. Which of their
-    /// records still carry the handle is decided from the records themselves,
-    /// so a key that was written and later overwritten does not come back as a
-    /// pointer that is no longer there.
-    async fn referring_to(&self, target: &EntityId) -> Result<Vec<Fact>, MemoryError> {
-        validate_read_subject(target)?;
-        self.counted_targeted_read();
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // **The rows hold the permanent id**, and a caller's handle may be a
-        // former one, so it is resolved first.
-        let key = match self.resolve(&mut tx, target).await? {
-            Some((key, _)) => key,
-            None => target.clone(),
-        };
-        // **A link left naming a thing that was merged into this one is a link
-        // to this one**, as one the merge rewrote is.
-        let mut names = vec![key.as_str().to_string()];
-        names.extend(
-            Self::keys_folded_into(&mut tx, &key)
-                .await?
-                .into_iter()
-                .map(|folded| folded.key.as_str().to_string()),
-        );
-        let mut holders: Vec<EntityId> = Vec::new();
-        for name in &names {
-            let rows = sqlx::query("SELECT DISTINCT entity FROM field_link WHERE target = ?")
-                .bind(name)
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(store)?;
-            for row in rows {
-                // A holder that was merged away is read as the thing it became.
-                let holder = self
-                    .forward_key(
-                        &mut tx,
-                        &EntityId(row.try_get::<String, _>("entity").map_err(store)?),
-                    )
-                    .await?;
-                holders.push(holder);
-            }
-        }
-        // The domain names the holders' order; this read returns them in it.
-        let holders = jojobot_domain::memory::referring_holders(holders);
-        let mut pointing = Vec::new();
-        for holder in holders {
-            for fact in self.facts_of(&mut tx, &holder).await? {
-                if jojobot_domain::memory::fact_names_target(&fact, target) {
-                    pointing.push(fact);
-                }
-            }
-        }
-        commit_native(tx).await.map_err(store)?;
-        Ok(pointing)
-    }
-
-    /// **One read of the claims that draw a connection edge at the thread**, in
-    /// the transaction the lineage of a ceiling write reads the same set in, so
-    /// the write path and the licence agree on who the writers are. The default
-    /// lists every bot and recalls each one.
-    async fn thought_writers(&self, thread: &EntityId) -> Result<Vec<EntityId>, MemoryError> {
-        validate_read_subject(thread)?;
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let writers = self.thought_writers_in(&mut tx, thread).await?;
-        commit_native(tx).await.map_err(store)?;
-        Ok(writers)
-    }
-
-    async fn set_prose(
-        &self,
-        entity: &EntityId,
-        prose: &str,
-        session: Option<&str>,
-    ) -> Result<String, MemoryError> {
-        self.set_prose_on_the_log(entity, prose, session).await
-    }
-
-    /// **An entity is its own document here**, so its handle is the honest
-    /// answer to "which document is this": there is no page to open and no
-    /// second identifier to invent.
-    async fn scan(&self) -> Result<Vec<search::DocScan>, MemoryError> {
-        self.scan_docs().await
-    }
-
-    /// **Two aggregates, not a read of either table's rows — plus two
-    /// hashes, which are not either.** [`Self::scan`] pays for every entity
-    /// and fact body it returns; the aggregates pay for neither —
-    /// `entity_write` and `fact_write` are written on every mutation to
-    /// each (see their own migrations' docs), so their count and newest
-    /// moment answer "has anything changed through this application"
-    /// without touching a body.
-    ///
-    /// **The hashes answer the question the aggregates cannot: has anything
-    /// changed at all.** `DOLT_HASHOF_TABLE` is the table's own
-    /// content-addressed root — maintained on every write to the table
-    /// itself, application or not, and read as a lookup of an already-
-    /// current value rather than recomputed by scanning. It is what makes a
-    /// row removed or edited directly against `entity` or `fact` — rule 60's
-    /// own supported path for a record to leave — visible to a signal built
-    /// from an audit log that write never touches.
-    async fn write_summary(&self) -> Result<Option<WriteSummary>, MemoryError> {
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let (entity_count, entity_latest): (i64, Option<String>) =
-            sqlx::query_as("SELECT COUNT(*), MAX(written_at) FROM entity_write")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(store)?;
-        let (fact_count, fact_latest): (i64, Option<String>) =
-            sqlx::query_as("SELECT COUNT(*), MAX(written_at) FROM fact_write")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(store)?;
-        let entity_hash: String = sqlx::query_scalar("SELECT DOLT_HASHOF_TABLE('entity')")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(store)?;
-        // `fact_write` rather than `fact`: `facts_projected`'s own doc says
-        // a claim read answers from the newest write, never from the
-        // claim's own row — so `fact_write` is the table a direct delete
-        // has to be noticed against, and hashing `fact` would watch a table
-        // nothing reads.
-        let fact_hash: String = sqlx::query_scalar("SELECT DOLT_HASHOF_TABLE('fact_write')")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(store)?;
-        commit_native(tx).await.map_err(store)?;
-        Ok(Some(WriteSummary {
-            entities: (
-                entity_count,
-                entity_latest.and_then(|at| at.parse::<jiff::Timestamp>().ok()),
-            ),
-            facts: (
-                fact_count,
-                fact_latest.and_then(|at| at.parse::<jiff::Timestamp>().ok()),
-            ),
-            entity_hash: Some(entity_hash),
-            fact_hash: Some(fact_hash),
-        }))
-    }
-
-    /// **One entity's document, by id — never the whole table.**
-    ///
-    /// [`scan`](Self::scan) is defaulted here on top of by [`Memory::scan_entity`]'s
-    /// own default, which reads every document in the store and keeps one.
-    /// That is right for `scan`'s own job — a boot has nothing to look up by —
-    /// and wrong for a write's reindex, which already knows the one document it
-    /// wants: it paid a full-store read on every single mutating call, and the
-    /// cost grew with the store because the store is what a write's reindex
-    /// walked to find nothing new about anyone else.
-    ///
-    /// **Every field is built the same way [`scan`](Self::scan) builds it**,
-    /// scoped to one row instead of all of them: the same badge-or-id alias
-    /// key, the same single-column parent lookup [`index`](Self::index) does
-    /// with [`jojobot_domain::memory::entity_wearing`] against a full snapshot
-    /// — a single `WHERE badge = ?` finds the same row without reading the
-    /// rest — and the same `facts_of`/`held_by` this document's badge already
-    /// keys into for [`scan`](Self::scan).
-    async fn scan_entity(&self, entity: &EntityId) -> Result<Option<search::DocScan>, MemoryError> {
-        self.scan_one_doc(entity).await
-    }
-
-    /// **A type is the set of rows sharing its name**, so declaring one is
-    /// deleting those rows and writing the new set. One transaction, because a
-    /// type that was half replaced would describe a record nobody declared.
-    ///
-    /// The origin of what is already there is read inside that transaction and
-    /// decides whether the replacement may happen at all: a caller cannot write
-    /// over a type the software ships.
-    async fn declare_type(
-        &self,
-        declared: DeclaredType,
-        by_session: Option<&str>,
-    ) -> Result<DeclaredType, MemoryError> {
-        validate_type_in(&self.own_kinds().await?, &declared)?;
-        let declared = declared.normalized();
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        let held: Option<String> =
-            sqlx::query_scalar("SELECT origin FROM type_field WHERE type_name = ? LIMIT 1")
-                .bind(&declared.name)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(store)?;
-        let held_origin = held.as_deref().map(read_origin);
-        if let Err(MemoryError::ShippedType { name, .. }) =
-            guard_replacement(&declared, held_origin)
-        {
-            let displaced = fetch_displaced(&mut tx, &name).await?;
-            return Err(MemoryError::ShippedType { name, displaced });
-        }
-        owned_by_the_other_half(&mut tx, &declared.name, KEYS_OF_A_KIND).await?;
-        // **A shipped write landing on a caller's own declaration is not a
-        // refusal** — the guard above only stops the other direction. This
-        // is the one place that remembers what it took, read here before the
-        // delete below removes it. Reached at most once per name: once this
-        // write lands, the name is shipped, and a caller's write over it is
-        // refused before it ever reaches here again.
-        if declared.origin == Origin::Shipped && held_origin == Some(Origin::Declared) {
-            displace(&mut tx, &declared.name, &self.clock).await?;
-        }
-        // **The collections that number by a key this type names or named, as they
-        // stand before it.** A fold is declared here, and a counter changes what a
-        // member holds without a write to the member. A key the declaration leaves
-        // out stops being declared, so it folds as the newest write again.
-        let named_before: Vec<String> =
-            sqlx::query_scalar("SELECT key_name FROM type_field WHERE type_name = ? AND owner = ?")
-                .bind(&declared.name)
-                .bind(KEYS_OF_A_TYPE)
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(store)?;
-        let declared_keys: std::collections::BTreeSet<&str> = declared
-            .fields
-            .iter()
-            .map(|f| f.key.as_str())
-            .chain(named_before.iter().map(String::as_str))
-            .collect();
-        let numbered_before = self.collections_numbering_by(&declared_keys)?;
-        sqlx::query("DELETE FROM type_field WHERE type_name = ? AND owner = ?")
-            .bind(&declared.name)
-            .bind(KEYS_OF_A_TYPE)
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?;
-        for (ordinal, field) in declared.fields.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of, must)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            )
-            .bind(&declared.name)
-            .bind(&field.key)
-            .bind(ordinal as i64 + 1)
-            .bind(field.holds_token())
-            .bind(field.folds.as_token())
-            .bind(declared.origin.as_token())
-            .bind(KEYS_OF_A_TYPE)
-            .bind(field.required)
-            .bind(field.one_of_cell())
-            .bind(declared.must.as_deref())
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?;
-        }
-        self.guard_declared_numbering(&declared, numbered_before)?;
-        if declared.origin == Origin::Declared {
-            append_type_write(
-                &mut tx,
-                &declared.name,
-                &declared.fields,
-                by_session,
-                &self.clock,
-            )
-            .await?;
-        }
-        entity_events::emit_type_declared(&declared, &self.clock, self.journal(), by_session)?;
-        super::requests::commit(tx, &self.clock, || {
-            serde_json::json!({ "name": declared.name.clone() }).to_string()
-        })
-        .await
-        .map_err(store)?;
-        Ok(declared)
-    }
-
-    /// The rows, gathered back into the types they are.
-    ///
-    /// **A row whose `holds` names no value type reads as text** rather than
-    /// dropping the key. Text holds anything, so the key still describes what a
-    /// writer should fill and still matches a record — where dropping it would
-    /// quietly shrink a type and report the key as one no record carries.
-    async fn declared_types(&self) -> Result<Vec<DeclaredType>, MemoryError> {
-        type_field_rows(&self.pool).await
-    }
-
-    async fn displaced_type(&self, name: &str) -> Result<Option<Displaced>, MemoryError> {
-        let rows = sqlx::query(
-            "SELECT key_name, holds, folds, required, one_of, replaced_on FROM displaced_type_field \
-             WHERE type_name = ? ORDER BY ordinal",
-        )
-        .bind(name)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(store)?;
-        displaced_from_rows(name, &rows)
-    }
-
-    /// The kinds this store declares: the State's when the writer holds one, the shipped
-    /// ones otherwise. The kind table is no longer read through the port.
-    async fn declared_kinds(&self) -> Result<Vec<(String, Origin)>, MemoryError> {
-        Ok(self.own_kinds().await?.declared())
-    }
-}
-
 /// **The type table, read and gathered back into the types it holds.** The boot's reconcile
 /// reads it over the pool, as the store is the authority of the declarations until they are
 /// events.
@@ -4846,84 +2151,6 @@ pub async fn kind_table_rows(pool: &MySqlPool) -> Result<Vec<(String, Origin)>, 
 /// software does not vouch for the kind rather than that it does.
 fn kind_row((token, origin): (String, String)) -> (String, Origin) {
     (token, Origin::of_token(&origin).unwrap_or(Origin::Declared))
-}
-
-/// **Keep one declaration a caller made, in the transaction that replaced the
-/// keys of the name.** The keys and the account of how they got there land
-/// together or not at all. The declaration takes the next ordinal the name
-/// holds, and its keys are written as `type_field` spells them.
-async fn append_type_write(
-    tx: &mut Transaction<'_, MySql>,
-    name: &str,
-    fields: &[Field],
-    by_session: Option<&str>,
-    clock: &Clock,
-) -> Result<(), MemoryError> {
-    let ordinal = ordinal::next(tx, "type_write", &[("name", name)])
-        .await
-        .map_err(store)?;
-    let keys: Vec<serde_json::Value> = fields
-        .iter()
-        .map(|field| {
-            serde_json::json!({
-                "key": field.key,
-                "holds": field.holds_token(),
-                "folds": field.folds.as_token(),
-                "required": field.required,
-                "one_of": field.one_of_cell(),
-            })
-        })
-        .collect();
-    sqlx::query(
-        "INSERT INTO type_write (name, ordinal, written_at, by_session, fields)
-         VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(name)
-    .bind(ordinal)
-    .bind(clock.now().to_string())
-    .bind(by_session)
-    .bind(serde_json::Value::Array(keys).to_string())
-    .execute(&mut **tx)
-    .await
-    .map_err(store)?;
-    Ok(())
-}
-
-/// **Which half of the sentence a key row belongs to.** A kind is a schema
-/// that is also identity, so both keep their keys here — and the name alone
-/// cannot say which one wrote a row.
-const KEYS_OF_A_TYPE: &str = "type";
-const KEYS_OF_A_KIND: &str = "kind";
-
-/// **Refuse to write over the other half's keys.**
-///
-/// Sharing the table is the model working: a kind's keys ARE keys. Taking the
-/// other side's rows is not, and the name is the whole key, so without this
-/// each side silently replaced whatever the other had put there.
-async fn owned_by_the_other_half(
-    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
-    name: &str,
-    theirs: &str,
-) -> Result<(), MemoryError> {
-    let held: Option<String> = sqlx::query_scalar(
-        "SELECT owner FROM type_field WHERE type_name = ? AND owner = ? LIMIT 1",
-    )
-    .bind(name)
-    .bind(theirs)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(store)?;
-    if held.is_some() {
-        let holder = if theirs == KEYS_OF_A_KIND {
-            "a kind"
-        } else {
-            "a declared type"
-        };
-        return Err(MemoryError::InvalidEntity(format!(
-            "'{name}' already names {holder}, and its keys are not this declaration's to replace"
-        )));
-    }
-    Ok(())
 }
 
 /// **One stored key, read back as the field it declares.**
@@ -4990,109 +2217,7 @@ fn gather_types(rows: &[sqlx::mysql::MySqlRow]) -> Result<Vec<DeclaredType>, Mem
     Ok(types)
 }
 
-/// **What a caller's own declaration held under `name`, read here before a
-/// shipped write's own DELETE removes it — the one place that remembers.**
-///
-/// A no-op when `name` names nothing yet (a shipped type declared for the
-/// first time) or already names a shipped row (a normal reboot, landing on a
-/// previous build's own declaration): both read as `held_origin !=
-/// Some(Declared)` at the call site, which is the whole of the guard.
-async fn displace(
-    tx: &mut Transaction<'_, MySql>,
-    name: &str,
-    clock: &Clock,
-) -> Result<(), MemoryError> {
-    let prior_rows = sqlx::query(
-        "SELECT key_name, holds, folds, required, one_of FROM type_field \
-         WHERE type_name = ? ORDER BY ordinal",
-    )
-    .bind(name)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(store)?;
-    let today = clock.today_in(&jiff::tz::TimeZone::UTC);
-    // **Every cell is carried as stored, never parsed.** Displacing runs
-    // inside the seed, while the kind set is still empty, and a parse of a
-    // `reference:<kind>` cell needs that set. The displaced rows are read back
-    // by `displaced_from_rows`, after the set is loaded.
-    for (ordinal, row) in prior_rows.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO displaced_type_field \
-             (type_name, key_name, ordinal, holds, folds, required, one_of, replaced_on) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(name)
-        .bind(row.get::<String, _>("key_name"))
-        .bind(ordinal as i64 + 1)
-        .bind(row.get::<String, _>("holds"))
-        .bind(row.get::<String, _>("folds"))
-        .bind(row.get::<bool, _>("required"))
-        .bind(row.get::<Option<String>, _>("one_of"))
-        .bind(today.to_string())
-        .execute(&mut **tx)
-        .await
-        .map_err(store)?;
-    }
-    Ok(())
-}
-
-/// **A caller's own declaration, read back beside the refusal a
-/// redeclaration of a shipped name meets.** `None` when nothing was ever
-/// displaced under `name`.
-async fn fetch_displaced(
-    tx: &mut Transaction<'_, MySql>,
-    name: &str,
-) -> Result<Option<Displaced>, MemoryError> {
-    let rows = sqlx::query(
-        "SELECT key_name, holds, folds, required, one_of, replaced_on FROM displaced_type_field \
-         WHERE type_name = ? ORDER BY ordinal",
-    )
-    .bind(name)
-    .fetch_all(&mut **tx)
-    .await
-    .map_err(store)?;
-    displaced_from_rows(name, &rows)
-}
-
-/// Rows into the [`Displaced`] they are — **one reader**, shared by the read
-/// taken inside a `declare_type` transaction and the standalone read a
-/// caller's own query makes, so the two cannot come to parse a row two
-/// different ways.
-fn displaced_from_rows(
-    name: &str,
-    rows: &[sqlx::mysql::MySqlRow],
-) -> Result<Option<Displaced>, MemoryError> {
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    let mut fields = Vec::with_capacity(rows.len());
-    let mut replaced_on: Option<Date> = None;
-    for row in rows {
-        let key: String = row.get("key_name");
-        let holds_token: String = row.get("holds");
-        let held = Field::of_token(&key, &holds_token);
-        fields.push(Field {
-            folds: Fold::of_token(&row.get::<String, _>("folds")).unwrap_or_default(),
-            required: row.get::<bool, _>("required"),
-            one_of: Field::one_of_from_cell(row.get::<Option<String>, _>("one_of").as_deref()),
-            ..held.unwrap_or_else(|| Field::new(&key, ValueType::Text))
-        });
-        if replaced_on.is_none() {
-            replaced_on = Some(
-                row.try_get::<String, _>("replaced_on")
-                    .map_err(store)?
-                    .parse::<Date>()
-                    .map_err(|_| unreadable("its replaced-on day cannot be read as a date"))?,
-            );
-        }
-    }
-    Ok(Some(Displaced {
-        name: name.to_string(),
-        fields,
-        replaced_on: replaced_on.expect("at least one row was read, so a date was too"),
-    }))
-}
-
+#[cfg(test)]
 /// Write one whole entity — the row and the aliases under it — replacing
 /// whatever was there. One writer for the creation and the edit alike.
 /// **A badge no entity wears**, drawn inside the caller's transaction — so the
@@ -5104,92 +2229,6 @@ async fn mint_badge(tx: &mut Transaction<'_, MySql>, draw: &Draw) -> Result<Stri
         .ok_or_else(|| MemoryError::Store("no free entity badge could be drawn".into()))
 }
 
-/// **The row of an entity and the version kept for it, with no event**: the
-/// projection of an object the claims State decided. A boot pass that gives a row
-/// to a handle calls it too, and emits nothing, so it cannot emit whatever job it
-/// runs in: a pass that emitted would make the claims import skip. A row that is
-/// not there yet takes the badge its entity carries, else a drawn one. Hands back
-/// the badge and whether the row was there before.
-async fn project_entity_row(
-    tx: &mut Transaction<'_, MySql>,
-    draw: &Draw,
-    entity: &Entity,
-    clock: &Clock,
-    session: Option<&str>,
-) -> Result<(String, bool), MemoryError> {
-    // **The prose is carried across rather than blanked.** A rewrite of an
-    // entity's metadata is not a rewrite of what somebody wrote on its page,
-    // and `REPLACE` deletes the row before inserting the new one.
-    let prose: Option<String> = sqlx::query_scalar("SELECT prose FROM entity WHERE id = ?")
-        .bind(entity.id.as_str())
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(store)?;
-    // A row that was not there is a creation; one that was is a revision.
-    let existed = prose.is_some();
-    // **The badge is carried across for the same reason and it matters more.**
-    // Prose that came back blank would be visible to whoever wrote it; a badge
-    // that came back different is a row that quietly stopped being the thing
-    // anything else was pointing at. **Every rewrite of an entity goes through
-    // here**, so carrying it once covers both of them.
-    //
-    // A row that has none is given one now: drawn, probed inside this
-    // transaction, never accepted from a caller.
-    let held: Option<Option<String>> = sqlx::query_scalar("SELECT badge FROM entity WHERE id = ?")
-        .bind(entity.id.as_str())
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(store)?;
-    let badge = match held.flatten() {
-        Some(already) => already,
-        None => match &entity.badge {
-            Some(decided) => decided.clone(),
-            None => mint_badge(tx, draw).await?,
-        },
-    };
-    sqlx::query(
-        "REPLACE INTO entity (id, kind, name, source, crm, parent, boot, prose, badge, \
-         merged_into, archived_reason, archived_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(entity.id.as_str())
-    .bind(entity.kind.as_token())
-    .bind(&entity.name)
-    .bind(&entity.source)
-    .bind(entity.crm.as_deref())
-    .bind(entity.parent.as_ref().map(EntityId::as_str))
-    .bind(entity.boot.as_token())
-    .bind(prose.unwrap_or_default())
-    .bind(&badge)
-    .bind(entity.merged_into.as_ref().map(EntityId::as_str))
-    .bind(entity.archived.as_ref().map(|a| a.reason.as_str()))
-    .bind(entity.archived.as_ref().map(|a| a.at.to_string()))
-    .execute(&mut **tx)
-    .await
-    .map_err(store)?;
-    // **Keyed on the badge, not the handle.** An alias row is the same shape
-    // `fact.entity` was before `ccc926f`: its own foreign key back to the
-    // thing it belongs to, so a rename that left it on the handle would sever
-    // it the moment the row it names moves — silently, since nothing else
-    // here would refuse the write.
-    sqlx::query("DELETE FROM entity_alias WHERE entity = ?")
-        .bind(&badge)
-        .execute(&mut **tx)
-        .await
-        .map_err(store)?;
-    for (ordinal, alias) in entity.aliases.iter().enumerate() {
-        sqlx::query("INSERT INTO entity_alias (entity, ordinal, alias) VALUES (?, ?, ?)")
-            .bind(&badge)
-            .bind(ordinal as i64 + 1)
-            .bind(alias)
-            .execute(&mut **tx)
-            .await
-            .map_err(store)?;
-    }
-    // **After the aliases, so the version kept holds the set just written.**
-    append_entity_write(tx, &entity.id, clock, session).await?;
-    Ok((badge, existed))
-}
 /// **A stored stamp as a moment**, or nothing when there is none or it does not
 /// parse. A write nobody stamped and a stamp nobody can read are the same answer
 /// to the question "when was this taken in".
@@ -5281,6 +2320,7 @@ async fn bots_of_the_runs_in(
     Ok(bots)
 }
 
+#[cfg(test)]
 async fn append_entity_write(
     tx: &mut Transaction<'_, MySql>,
     entity: &EntityId,
@@ -5290,6 +2330,7 @@ async fn append_entity_write(
     append_entity_version(tx, entity, None, clock.now(), session).await
 }
 
+#[cfg(test)]
 /// **The same version, naming `parent` when the row still holds the key of a
 /// thing a merge folded.** A merge moves no row, so the row of a child keeps the
 /// folded parent's key and the survivor is served in its place. The version a
@@ -5305,6 +2346,7 @@ async fn append_entity_version(
     append_entity_version_at(tx, entity, parent_served, at.to_string(), session).await
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// Versions made by one merge share the merge envelope's moment.
 async fn append_entity_version_at(
     tx: &mut Transaction<'_, MySql>,
@@ -5403,6 +2445,7 @@ async fn append_entity_version_at(
     Ok(())
 }
 
+#[cfg(any(test, feature = "testing"))]
 /// **Append one merge event and the map of the claims it moved** (card 2248).
 /// The event is row zero and each claim follows from one, so a merge of an empty
 /// duplicate is still an event.
@@ -5453,34 +2496,31 @@ mod ages;
 mod assembly;
 mod claim_events;
 mod entity_admit;
-mod entity_events;
 #[cfg(test)]
 mod entity_events_tests;
 mod fold_reads;
 #[cfg(any(test, feature = "testing"))]
 pub mod import_rows;
 mod key_trails;
+pub mod lease_note;
+mod link_rule;
+mod numbered;
+mod rename_rows;
 #[cfg(test)]
 mod rename_rows_tests;
 #[cfg(test)]
 mod row_writer_tests;
 #[cfg(test)]
 mod run_bots_tests;
-#[cfg(test)]
-mod serial_tests;
-#[cfg(test)]
-mod serial_verbs_tests;
-use key_trails::trails_from;
-pub mod lease_note;
-mod link_rule;
-mod numbered;
-mod rename_rows;
 mod scans;
 #[cfg(any(test, feature = "testing"))]
 mod seed_merge;
 #[cfg(any(test, feature = "testing"))]
 mod seed_rows;
-use numbered::field_write_of;
+#[cfg(test)]
+mod serial_tests;
+#[cfg(test)]
+mod serial_verbs_tests;
 pub(super) use walks::Moment;
 
 mod origin;
@@ -5493,104 +2533,4 @@ mod walks;
 mod write_origin;
 mod writer;
 
-impl DoltMemory {
-    /// **One pass of [`Memory::record_app_event`]**: the attempt's row decides
-    /// before anything is written, and is written in the transaction of the
-    /// event it records.
-    async fn record_app_event_once(
-        &self,
-        event: &jojobot_domain::app::AppEvent,
-    ) -> Result<jojobot_domain::app::AppOutcome, MemoryError> {
-        use jojobot_domain::app::{AppOutcome, AppReceipt};
-        let mut tx = self.pool.begin().await.map_err(store)?;
-        // **The attempt is decided from the ledger the writer opened**, which
-        // `begin` made sure of; a write outside the writer has no ledger and
-        // fails rather than reading the old table.
-        let seam = crate::writer::Writer::current()
-            .and_then(|writer| writer.seam())
-            .ok_or_else(|| {
-                MemoryError::Store(
-                    "the app ledger is not open on this writer; an app write cannot commit".into(),
-                )
-            })?;
-        seam.settle()
-            .await
-            .map_err(|e| MemoryError::Store(e.to_string()))?;
-        let key = jojobot_domain::request::events::AppKey {
-            app_id: event.app.clone(),
-            event_key: event.attempt.clone(),
-        };
-        if let Some(spent) = seam.read(|state| state.app(&key).cloned()) {
-            if spent.digest != event.digest {
-                return Ok(AppOutcome::Conflict);
-            }
-            let receipt: AppReceipt = serde_json::from_str(&spent.landed)
-                .map_err(|_| unreadable("an app write's receipt cannot be read"))?;
-            return Ok(AppOutcome::Repeat(receipt));
-        }
-        // **Both decisions are the State's.** The first claim is decided after the
-        // creation it follows, over a State that already holds the new thing, and the
-        // rows the events stand for are written with them in this transaction.
-        let job = match jojobot_domain::log::claims::job::current() {
-            Some(job) => job,
-            None => {
-                let app = jojobot_domain::app::AppId::parse(&event.app)
-                    .map_err(|why| MemoryError::InvalidFact(why.to_string()))?;
-                Self::jobless_job(&jojobot_domain::actor::Actor::App(app))
-            }
-        };
-        let decided = self
-            .create_with_first_claim_in(
-                &mut tx,
-                &seam,
-                event.entity.clone(),
-                &event.first,
-                &[],
-                &job,
-            )
-            .await?;
-        let (entity, fact) = match decided {
-            Ok(pair) => pair,
-            Err((attempted, candidates)) => {
-                return Ok(AppOutcome::Landed(Box::new(Guarded::Blocked {
-                    attempted,
-                    candidates,
-                })));
-            }
-        };
-        let receipt = AppReceipt {
-            handle: entity.id.to_string(),
-            address: fact.address().to_string(),
-        };
-        let landed = serde_json::to_string(&receipt).expect("a receipt is two strings");
-        let now = self.clock.now();
-        let pending = seam
-            .stage_with(
-                &mut tx,
-                vec![
-                    jojobot_domain::request::events::LedgerEvent::AppAttemptCommitted(
-                        jojobot_domain::request::events::AppAttempt {
-                            key,
-                            digest: event.digest.clone(),
-                            landed,
-                            written_at: now,
-                        },
-                    ),
-                ],
-                crate::writer::sql::take_emitted(),
-                now,
-            )
-            .await
-            .map_err(|e| MemoryError::Store(e.to_string()))?;
-        match commit_native(tx).await {
-            Ok(()) => pending.committed(),
-            Err(e) => {
-                pending.unknown();
-                return Err(store(e));
-            }
-        }
-        Ok(AppOutcome::Landed(Box::new(Guarded::Written((
-            entity, fact,
-        )))))
-    }
-}
+impl DoltMemory {}

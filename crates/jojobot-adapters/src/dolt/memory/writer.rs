@@ -9,12 +9,15 @@
 //! build before this one holds) is read through the handles the store still
 //! resolves, so such a row reads as it was meant.
 
+#[cfg(any(test, feature = "testing"))]
 use jojobot_domain::memory::{EntityId, MemoryError, authorship};
+#[cfg(any(test, feature = "testing"))]
 use sqlx::{MySql, Transaction};
 
 use super::DoltMemory;
 
 impl DoltMemory {
+    #[cfg(any(test, feature = "testing"))]
     /// **The writer to record for `bot`**, a handle as the verb names it.
     pub(super) async fn stored_writer(
         &self,
@@ -25,6 +28,7 @@ impl DoltMemory {
         Ok(authorship::stored_writer(bot, |_| key))
     }
 
+    #[cfg(any(test, feature = "testing"))]
     /// **Whether a recorded writer is the thing filed under `against`.** The id it
     /// is, or a handle the thing wore or wears.
     pub(super) async fn writer_names(
@@ -40,44 +44,5 @@ impl DoltMemory {
             .resolve(tx, writer)
             .await?
             .is_some_and(|(key, _)| key == *against))
-    }
-
-    /// **The handle each bot named by these writes answers to now**, read once
-    /// for a whole history so that serving a write costs no query.
-    pub(super) async fn writer_handles<'a>(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        origins: impl Iterator<Item = &'a jojobot_domain::memory::write_origin::WriteOrigin>,
-    ) -> Result<std::collections::HashMap<EntityId, EntityId>, MemoryError> {
-        let mut named = std::collections::HashMap::new();
-        for origin in origins {
-            for recorded in [origin.bot.as_ref(), origin.run_bot.as_ref()]
-                .into_iter()
-                .flatten()
-            {
-                if !named.contains_key(recorded) {
-                    let handle = self.writer_handle(tx, recorded).await?;
-                    named.insert(recorded.clone(), handle);
-                }
-            }
-        }
-        Ok(named)
-    }
-
-    /// **The handle a recorded writer answers to now**, whether the row holds the id
-    /// or a handle. A bot folded into another answers as the survivor, the way
-    /// every other pointer does: a fold moves no row, so the write still holds
-    /// the folded bot's id.
-    pub(super) async fn writer_handle(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        recorded: &EntityId,
-    ) -> Result<EntityId, MemoryError> {
-        let followed = self.forward_key(tx, recorded).await?;
-        let named = self.current_handle(tx, &followed).await?;
-        Ok(self
-            .resolve(tx, &named)
-            .await?
-            .map_or(named, |(_, handle)| handle))
     }
 }

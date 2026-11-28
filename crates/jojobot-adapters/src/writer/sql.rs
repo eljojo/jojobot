@@ -45,16 +45,6 @@ tokio::task_local! {
     static PREPARED: std::sync::Arc<std::sync::Mutex<jojobot_domain::log::claims::State>>;
 }
 
-/// Later admissions see earlier events of this call without publishing them.
-pub(crate) async fn preparing<F: Future>(
-    state: jojobot_domain::log::claims::State,
-    work: F,
-) -> F::Output {
-    PREPARED
-        .scope(std::sync::Arc::new(std::sync::Mutex::new(state)), work)
-        .await
-}
-
 pub(crate) fn prepared()
 -> Option<std::sync::Arc<std::sync::Mutex<jojobot_domain::log::claims::State>>> {
     PREPARED.try_with(Clone::clone).ok()
@@ -136,16 +126,6 @@ pub(crate) fn emit(events: Vec<Event<ClaimEvent>>) -> Result<(), sqlx::Error> {
         .map_err(|_| {
             sqlx::Error::Protocol("claims events were emitted outside a writer job".into())
         })
-}
-
-/// **Read the claims State the running job's writer holds.** `None` outside a
-/// writer job and before the seam is open. A writer decides what to emit from
-/// the State, not from the store it is writing.
-pub(crate) fn read_claims<T>(
-    read: impl FnOnce(&jojobot_domain::log::claims::State) -> T,
-) -> Option<T> {
-    let seam = JOB_WRITER.try_with(|writer| writer.seam()).ok()??;
-    Some(seam.read_claims(read))
 }
 
 /// The events emitted since the transaction began, handed over once.

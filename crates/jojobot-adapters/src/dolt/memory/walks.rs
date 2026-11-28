@@ -4,9 +4,15 @@
 //! from the `merge_event` table and nothing that decides where a walk goes or
 //! when it ends.
 
-use jojobot_domain::memory::claim_walk::{ClaimMove, ClaimWalk, FoldedInto, MergeLoop, ThingWalk};
-use jojobot_domain::memory::{EntityId, FactAddress, FactId, MemoryError};
-use sqlx::{MySql, Row, Transaction};
+#[cfg(any(test, feature = "testing"))]
+use jojobot_domain::memory::claim_walk::{ClaimMove, ClaimWalk};
+use jojobot_domain::memory::claim_walk::{FoldedInto, MergeLoop, ThingWalk};
+use jojobot_domain::memory::{EntityId, MemoryError};
+#[cfg(any(test, feature = "testing"))]
+use jojobot_domain::memory::{FactAddress, FactId};
+#[cfg(any(test, feature = "testing"))]
+use sqlx::Row;
+use sqlx::{MySql, Transaction};
 
 use super::{DoltMemory, Wearer, store};
 
@@ -17,6 +23,7 @@ pub(in crate::dolt) enum Moment<'a> {
 }
 
 impl DoltMemory {
+    #[cfg(any(test, feature = "testing"))]
     /// **Where the merge events say a claim went**, by the walk the domain owns:
     /// this supplies the events that moved the address the walk stands at.
     /// `None` when no event moved it. `address.home` must be a storage key.
@@ -53,6 +60,7 @@ impl DoltMemory {
         }
     }
 
+    #[cfg(test)]
     /// **One step back along the events from the address a walk stands at**: the
     /// key and id a merge took the claim from, when a merge gave the claim this
     /// address. The walk of an address back to the claim it names, and the walk of
@@ -83,6 +91,7 @@ impl DoltMemory {
         Ok(walk.step(origins))
     }
 
+    #[cfg(test)]
     /// **Where the writes of the claim a stored address names are held**: the
     /// address itself when a claim was written there, else the address a merge
     /// gave the claim, walked back along the merge events until one holds writes.
@@ -333,39 +342,7 @@ impl DoltMemory {
     }
 }
 
-impl DoltMemory {
-    /// **A merged thing, or one another was folded into, is named as the whole
-    /// index names it**: the survivor answers to the folded things' names, set
-    /// apart from its own aliases, and a folded thing's pointer is the survivor
-    /// under the handle it wears now. A fold made before events were kept is
-    /// placed by the index too, so a scan of a merged thing reads the pointer the
-    /// index reads and the two never disagree (rule 598).
-    pub(super) async fn name_a_merged_thing(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        resolved: &mut jojobot_domain::memory::Entity,
-    ) -> Result<(), MemoryError> {
-        let Some(badge) = resolved.badge.clone() else {
-            return Ok(());
-        };
-        let key = EntityId(badge);
-        let merged = resolved.merged_into.is_some()
-            || self.is_folded_key(tx, &key).await?
-            || !Self::merges_into(tx, &key).await?.is_empty();
-        if merged
-            && let Some(named) = self
-                .index(tx)
-                .await?
-                .into_iter()
-                .find(|known| known.id == resolved.id)
-        {
-            resolved.aliases = named.aliases;
-            resolved.folded_names = named.folded_names;
-            resolved.merged_into = named.merged_into;
-        }
-        Ok(())
-    }
-}
+impl DoltMemory {}
 
 impl DoltMemory {
     /// **Which thing wore `forwarded` at the fold's own moment**: the newest
