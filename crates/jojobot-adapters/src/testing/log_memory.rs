@@ -722,6 +722,34 @@ mod supplied_contract_tests {
         let world = a_world_supplying_nothing().await;
         contract::a_stale_address_after_a_fold_says_where_it_went(&LogMemory::of(&world)).await;
     }
+
+    #[tokio::test]
+    async fn a_list_entry_naming_one_thing_draws_a_connection_edge_over_the_log() {
+        let world = a_world_supplying_nothing().await;
+        contract::a_list_entry_naming_one_thing_draws_a_connection_edge(&LogMemory::of(&world))
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_list_entry_naming_two_things_draws_no_edge_over_the_log() {
+        let world = a_world_supplying_nothing().await;
+        contract::a_list_entry_naming_two_things_draws_no_edge(&LogMemory::of(&world)).await;
+    }
+
+    #[tokio::test]
+    async fn a_list_entry_with_an_object_keeps_it_over_the_log() {
+        let world = a_world_supplying_nothing().await;
+        contract::a_list_entry_with_an_object_keeps_it(&LogMemory::of(&world)).await;
+    }
+
+    #[tokio::test]
+    async fn a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words_over_the_log() {
+        let world = a_world_supplying_nothing().await;
+        contract::a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words(&LogMemory::of(
+            &world,
+        ))
+        .await;
+    }
 }
 
 #[cfg(test)]

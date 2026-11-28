@@ -9,7 +9,7 @@ use crate::memory::{document, entries};
 
 /// A list and two things to name, written the way `capture` writes an entry:
 /// the claim carries an order key the server minted.
-async fn a_list_and_two_things<M: Memory + ?Sized>(store: &M) -> (EntityId, EntityId, EntityId) {
+async fn a_list_and_two_things(store: &LogMemory) -> (EntityId, EntityId, EntityId) {
     let list = EntityId("list:contract-edge-steps".to_string());
     let first = EntityId("thing:contract-edge-alpha".to_string());
     let second = EntityId("thing:contract-edge-beta".to_string());
@@ -19,12 +19,7 @@ async fn a_list_and_two_things<M: Memory + ?Sized>(store: &M) -> (EntityId, Enti
     (list, first, second)
 }
 
-async fn an_entry<M: Memory + ?Sized>(
-    store: &M,
-    list: &EntityId,
-    words: &str,
-    edge: Option<Edge>,
-) -> Fact {
+async fn an_entry(store: &LogMemory, list: &EntityId, words: &str, edge: Option<Edge>) -> Fact {
     capture(
         store,
         NewFact {
@@ -40,7 +35,7 @@ async fn an_entry<M: Memory + ?Sized>(
 }
 
 /// The edge a list serves for the entry written with `written`'s id.
-async fn edge_of<M: Memory + ?Sized>(store: &M, list: &EntityId, written: &Fact) -> Option<Edge> {
+async fn edge_of(store: &LogMemory, list: &EntityId, written: &Fact) -> Option<Edge> {
     let facts = store.recall(list).await.expect("the list reads");
     entries::open_entries(&facts)
         .into_iter()
@@ -51,7 +46,7 @@ async fn edge_of<M: Memory + ?Sized>(store: &M, list: &EntityId, written: &Fact)
 }
 
 /// **One mention and no object: the edge is drawn to the mentioned thing.**
-pub async fn a_list_entry_naming_one_thing_draws_a_connection_edge<M: Memory + ?Sized>(store: &M) {
+pub async fn a_list_entry_naming_one_thing_draws_a_connection_edge(store: &LogMemory) {
     let (list, first, _) = a_list_and_two_things(store).await;
     let written = an_entry(store, &list, &format!("carry @{}", first.as_str()), None).await;
     let edge = edge_of(store, &list, &written)
@@ -62,7 +57,7 @@ pub async fn a_list_entry_naming_one_thing_draws_a_connection_edge<M: Memory + ?
 }
 
 /// **Two mentions and no object: no edge, because either could be the one.**
-pub async fn a_list_entry_naming_two_things_draws_no_edge<M: Memory + ?Sized>(store: &M) {
+pub async fn a_list_entry_naming_two_things_draws_no_edge(store: &LogMemory) {
     let (list, first, second) = a_list_and_two_things(store).await;
     let words = format!("carry @{} then @{}", first.as_str(), second.as_str());
     let written = an_entry(store, &list, &words, None).await;
@@ -70,7 +65,7 @@ pub async fn a_list_entry_naming_two_things_draws_no_edge<M: Memory + ?Sized>(st
 }
 
 /// **An object the caller sent wins over the mention.**
-pub async fn a_list_entry_with_an_object_keeps_it<M: Memory + ?Sized>(store: &M) {
+pub async fn a_list_entry_with_an_object_keeps_it(store: &LogMemory) {
     let (list, first, second) = a_list_and_two_things(store).await;
     let sent = Edge::new(EdgeShape::About, second.clone());
     let written = an_entry(
@@ -84,9 +79,7 @@ pub async fn a_list_entry_with_an_object_keeps_it<M: Memory + ?Sized>(store: &M)
 }
 
 /// **A claim about a thing that is not a list entry draws no edge from its words.**
-pub async fn a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words<M: Memory + ?Sized>(
-    store: &M,
-) {
+pub async fn a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words(store: &LogMemory) {
     let (_, first, second) = a_list_and_two_things(store).await;
     let written = capture(
         store,
