@@ -69,4 +69,18 @@ async fn the_reads_of_a_stored_thing_decode_its_archived_kind() {
     not_a_kind_refusal("built_on", reads.built_on(&address).await);
     not_a_kind_refusal("referring_to", reads.referring_to(&thing).await);
     not_a_kind_refusal("children", reads.children(&thing).await);
+
+    // The control for the needles above: a WRITE under the same archived kind, against the same
+    // State, is refused with the very words the reads are checked not to say.
+    let kinds = reads
+        .kind_set()
+        .await
+        .expect("the State declares its kinds");
+    let refused =
+        crate::memory::validate_write_subject_in(&kinds, &EntityId(format!("{RETIRED}:another")))
+            .expect_err("a write under an archived kind is refused");
+    assert!(
+        refused.to_string().contains("no kind is named"),
+        "the refusal the reads are held clear of reads as written: {refused}"
+    );
 }
