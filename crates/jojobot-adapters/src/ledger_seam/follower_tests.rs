@@ -70,6 +70,38 @@ async fn a_write_of_the_log_path_is_found_by_search_through_the_follower() {
     assert_eq!(follower.generation(), 1, "one write landed");
 }
 
+/// **The freshness signal the index reads moves once for each write that lands, whichever verb
+/// wrote it, and not for a read.** One add of a thing is one step and one capture about it is
+/// one more, so a store that moved the signal twice for the first or not at all for the second
+/// leaves the index stale or re-reading for nothing.
+#[tokio::test]
+async fn the_freshness_signal_moves_once_for_each_write_and_not_for_a_read() {
+    let (writes, indexed, follower) = stack(true).await;
+    let milhouse = EntityId("person:milhouse".into());
+    assert_eq!(follower.generation(), 0, "nothing was written yet");
+
+    writes
+        .add_entity(NewEntity::new(milhouse.clone(), "Milhouse", "fixture"))
+        .await
+        .expect("the thing commits");
+    assert_eq!(follower.generation(), 1, "one add is one step");
+
+    writes
+        .capture(jojobot_domain::memory::NewFact::about(
+            milhouse.clone(),
+            "wears glasses",
+            jiff::civil::date(2026, 11, 1),
+        ))
+        .await
+        .expect("the claim commits")
+        .written()
+        .expect("nothing blocks it");
+    assert_eq!(follower.generation(), 2, "one capture is one more step");
+
+    found(&indexed, "glasses").await;
+    assert_eq!(follower.generation(), 2, "a read moves nothing");
+}
+
 /// **Without the follower the index is not told**, which is what the hook is for: the same
 /// write is not found.
 #[tokio::test]
