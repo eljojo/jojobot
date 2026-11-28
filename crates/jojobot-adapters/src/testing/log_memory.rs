@@ -520,6 +520,18 @@ mod tests {
         );
     }
 
+    /// A real renewal moves the lease moment's age and leaves the holder's age unchanged.
+    /// Sabotage: keep the renewal's value without its new write age.
+    #[tokio::test]
+    async fn a_renewals_moment_ages_as_the_renewal_over_the_log() {
+        let shipped = jojobot_domain::memory::kinds::shipped_declarations();
+        let world = LogHarness::boot(&Provisions::default(), &shipped).await;
+        jojobot_domain::memory::testing::contract::role_claims::a_renewals_moment_ages_as_the_renewal(
+            &LogMemory::of(&world),
+        )
+        .await;
+    }
+
     /// The role-claim family writes a role's `holder` and `claimed_at` straight through the
     /// port's `update_fact`, as the claim path does over a store. On the log path the same call
     /// is the caller-facing write, which guards those two keys, so the first claim is refused

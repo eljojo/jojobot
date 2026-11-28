@@ -816,7 +816,7 @@ pub async fn a_renewal_leaves_the_claims_own_write_as_it_was(store: &LogMemory) 
 /// renewal and keeps the age it had.
 pub async fn a_renewals_moment_ages_as_the_renewal(store: &LogMemory) {
     let seat = a_seat(store, "bot:contract-role-restamp", "role:contract-restamp").await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = "2026-07-01T00:00:00Z".parse::<jiff::Timestamp>().unwrap();
     let claimed = capture(
         store,
         computed(NewFact {
@@ -864,6 +864,12 @@ pub async fn a_renewals_moment_ages_as_the_renewal(store: &LogMemory) {
         .field_ages(&seat.role)
         .await
         .expect("the role object has ages");
+    let fields = folded_fields_of(store, &seat.role).await;
+    assert_eq!(
+        fields[crate::session::ROLE_CLAIMED_AT],
+        "2026-07-01T00:05:00Z"
+    );
+    assert_eq!(fields[crate::session::ROLE_HOLDER], "delta");
     assert!(
         after.keys[crate::session::ROLE_CLAIMED_AT] > moment_then,
         "the lease moment kept the age of the claim and not the renewal: {before:?} then {after:?}"
