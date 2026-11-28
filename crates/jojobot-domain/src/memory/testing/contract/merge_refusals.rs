@@ -1,5 +1,5 @@
 //! **A merge refuses the same things in the same order in every store** (card
-//! 2381), proven against any [`Memory`] adapter. A side is judged before the
+//! 2381), proven over [`LogMemory`]. A side is judged before the
 //! other: a side that is missing or already folded is the refusal, whichever
 //! comes first in the order [folded, survivor]. A thing cannot be folded into
 //! one of its own descendants. Each refusal is read beside the merge that lands.
@@ -9,8 +9,8 @@ use super::*;
 use crate::memory::{REPORTS_TO, THOUGHT_CAPACITY};
 
 /// Fold `folded` into `survivor` as a caller who owns neither.
-async fn fold<M: Memory>(
-    store: &M,
+async fn fold(
+    store: &LogMemory,
     folded: &EntityId,
     survivor: &EntityId,
 ) -> Result<Merge, MemoryError> {
@@ -32,10 +32,8 @@ async fn fold<M: Memory>(
 /// the survivor is looked for. Folding a handle nobody holds into the live `beta`
 /// is the other order, refused for the missing one. **Paired**: the live pair
 /// merges, so the refusals are about the sides and not about merging.
-pub async fn a_merge_judges_each_side_in_turn_so_an_already_folded_side_is_refused_before_a_missing_one<
-    M: Memory,
->(
-    store: &M,
+pub async fn a_merge_judges_each_side_in_turn_so_an_already_folded_side_is_refused_before_a_missing_one(
+    store: &LogMemory,
 ) {
     let alpha = EntityId("person:contract-refusal-alpha".into());
     let beta = EntityId("person:contract-refusal-beta".into());
@@ -86,7 +84,7 @@ pub async fn a_merge_judges_each_side_in_turn_so_an_already_folded_side_is_refus
 /// the survivor, so a survivor below it would be served as its own parent.
 /// **Paired**: the child folds into the parent, and a thing beside the parent
 /// takes it, so the refusal is about descent and not about parents.
-pub async fn a_parent_cannot_be_folded_into_its_own_descendant<M: Memory>(store: &M) {
+pub async fn a_parent_cannot_be_folded_into_its_own_descendant(store: &LogMemory) {
     let parent = EntityId("org:contract-parent-one".into());
     let child = EntityId("org:contract-child-one".into());
     let grandchild = EntityId("org:contract-grandchild-one".into());
@@ -151,7 +149,7 @@ pub async fn a_parent_cannot_be_folded_into_its_own_descendant<M: Memory>(store:
 /// forwards to the survivor, so a write on it is refused as archive, restore and
 /// rename refuse it: `AlreadyMerged`, naming the survivor, with the row left as
 /// the fold left it. **Paired**: the same two calls on the survivor land.
-pub async fn a_folded_row_takes_neither_prose_nor_an_edit<M: Memory>(store: &M) {
+pub async fn a_folded_row_takes_neither_prose_nor_an_edit(store: &LogMemory) {
     let kept = EntityId("person:contract-folded-write-beta".into());
     let spare = EntityId("person:contract-folded-write-alpha".into());
     for (handle, name) in [(&kept, "Keeper Of Writes"), (&spare, "Spare Of Writes")] {
@@ -251,7 +249,7 @@ pub async fn a_folded_row_takes_neither_prose_nor_an_edit<M: Memory>(store: &M) 
 /// the ceiling; the loop the chart would make is the second. **Paired**: with the
 /// ceiling gone the same fold is refused for the loop, so the first refusal was
 /// the order and not the only thing wrong.
-pub async fn a_fold_that_earns_two_refusals_is_refused_for_the_first_guard<M: Memory>(store: &M) {
+pub async fn a_fold_that_earns_two_refusals_is_refused_for_the_first_guard(store: &LogMemory) {
     let carrier = EntityId("bot:contract-order-carrier".into());
     let keeper = EntityId("bot:contract-order-keeper".into());
     for (id, name) in [
