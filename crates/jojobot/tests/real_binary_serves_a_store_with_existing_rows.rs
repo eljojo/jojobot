@@ -109,12 +109,21 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
     let read = surface
         .call("recall", serde_json::json!({"subject": "topic:instance"}))
         .await;
+    // **The row the earlier process wrote is served too**: the boot kept what the store held
+    // as well as adding its own record.
+    let kept = surface
+        .call("recall", serde_json::json!({"subject": "bot:milhouse"}))
+        .await;
     surface.finish().await;
     let _ = child.start_kill();
     let _ = child.wait().await;
     assert!(
         read.contains("\"id\":\"topic:instance\"") && read.contains("\"source\":\"jojobot\""),
         "a store that held no instance record has one after the binary boots: {read}"
+    );
+    assert!(
+        kept.contains("\"id\":\"bot:milhouse\"") && kept.contains("\"name\":\"Milhouse\""),
+        "the bot a previous process wrote is served after the binary boots: {kept}"
     );
 
     drop(scratch);
