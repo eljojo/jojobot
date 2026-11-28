@@ -1260,3 +1260,38 @@ async fn a_merge_that_landed_answers_when_the_state_cannot_be_read_after_the_com
         "the merge is on the log: the moved claim and the account"
     );
 }
+
+/// **A claim stored under a folded thing's key that no merge event lists is served to nobody.**
+/// The log holds a claim homed on the folded object after the merge, planted as a raw event.
+/// The survivor does not serve it and the folded handle lists none of it, while the claim the
+/// merge did move is served by the survivor.
+#[tokio::test]
+async fn a_claim_under_a_folded_key_that_no_event_lists_is_served_to_nobody_over_the_log() {
+    let (world, port) = world().await;
+    let (homer, marge) = (person("homer"), person("marge"));
+    add(&port, &homer, "Homer").await;
+    add(&port, &marge, "Marge").await;
+    say(&port, &homer, "owes a dollar", 1, ("note", "n1")).await;
+    port.writes
+        .merge(
+            &homer,
+            &marge,
+            Some("one boy, filed twice"),
+            date(2026, 6, 3),
+            &person("sigma"),
+            None,
+        )
+        .await
+        .expect("the fold lands");
+    world
+        .plant_a_claim_under_a_folded_thing(&homer, "a stray claim")
+        .await;
+    contract::a_claim_under_a_folded_key_that_no_event_lists_is_served_to_nobody(
+        &port.memory,
+        &marge,
+        &homer,
+        "a stray claim",
+        "owes a dollar",
+    )
+    .await;
+}

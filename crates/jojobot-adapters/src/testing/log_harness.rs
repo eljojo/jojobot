@@ -297,6 +297,52 @@ impl LogHarness {
         self.submit_events(events).await;
     }
 
+    /// **Plant a claim under the key of a thing that was folded into another**, as a raw event
+    /// after the merge: the record is homed on the folded object and no merge event lists it.
+    /// A write through the verbs cannot make this state, because a write to the folded handle
+    /// lands on its survivor; only damage in the log can hold one.
+    pub async fn plant_a_claim_under_a_folded_thing(
+        &self,
+        folded: &jojobot_domain::memory::EntityId,
+        content: &str,
+    ) {
+        use jojobot_domain::log::RecordId;
+        use jojobot_domain::log::claims::ClaimBody;
+        use jojobot_domain::memory::{FactStatus, Provenance, Standing};
+
+        let home = self
+            .read_claims(|state| state.wearer_of(folded.as_str()).cloned())
+            .unwrap_or_else(|| panic!("{folded} was worn by an object the State holds"));
+        let at = self.clock.now();
+        let claim = ClaimBody {
+            label: "f100".to_string(),
+            home: home.clone(),
+            content: content.to_string(),
+            details: None,
+            provenance: Provenance::Testimony,
+            standing: Standing::Settled,
+            status: FactStatus::Active,
+            recorded_at: self.clock.today_in(&jiff::tz::TimeZone::UTC),
+            happened_at: None,
+            happened_through: None,
+            stale_after: None,
+            edge: None,
+            derived_from: None,
+            refs: Vec::new(),
+            stands_for: Vec::new(),
+            receipt: None,
+            app: None,
+            inserted_at: None,
+        };
+        let record = RecordId(format!("{}/f100", home.0));
+        self.submit_events(vec![jojobot_domain::log::claims::import::live(
+            ClaimEvent::RecordCreated { record, claim },
+            at,
+            None,
+        )])
+        .await;
+    }
+
     /// **Plant a claim that sets one key to a value its kind refuses**, as raw events past the
     /// type check: the claim is created at the thing and one write of `key` follows it,
     /// pointing at `points_at` when the value names a thing. Nothing is decided over the
