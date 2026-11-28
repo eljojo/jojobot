@@ -93,6 +93,26 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
                 .written()
                 .expect("not blocked");
         }
+        let off_chain = id("person:sigma");
+        harness
+            .writes
+            .add_entity(NewEntity::new(off_chain.clone(), "Sigma", "fixture"))
+            .await
+            .expect("add")
+            .written()
+            .expect("not blocked");
+        let off_chain_claim = harness
+            .writes
+            .capture(NewFact::about(
+                off_chain.clone(),
+                "a claim off the loop",
+                date(2026, 9, 1),
+            ))
+            .await
+            .expect("capture")
+            .written()
+            .expect("not blocked")
+            .address();
         let held = harness
             .writes
             .capture(NewFact::about(alpha.clone(), "one claim", date(2026, 9, 1)))
@@ -191,6 +211,13 @@ async fn a_loop_among_the_merges_refuses_the_write_and_commits_nothing() {
         })
         .await
         .expect("the walk of the loop ends");
+        assert!(
+            matches!(
+                harness.reads.moved_address(&off_chain_claim).await,
+                Ok(None)
+            ),
+            "variant {variant}: a claim on a thing off the loop still answers"
+        );
         let expected: std::collections::BTreeSet<_> = if variant % 2 == 0 {
             vec![alpha.clone()]
         } else {
