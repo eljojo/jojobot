@@ -1719,6 +1719,19 @@ mod tests {
         let bart = a_person_and_a_writer(&harness, "person:bart", "Bart").await;
         let indexed = harness.indexed().await;
         let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
+        let entity_ids = |hits: &[Hit]| {
+            hits.iter()
+                .filter_map(|hit| match hit {
+                    Hit::Entity { entity, .. } => Some(entity.id.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = retrieval
+            .search(&SearchQuery::text("Bart"))
+            .await
+            .expect("search before the merge");
+        assert_eq!(entity_ids(&before), vec![bart.clone()]);
         harness
             .writes
             .merge(
@@ -1758,6 +1771,11 @@ mod tests {
         assert!(
             survivor_hit(&hits),
             "the same search finds the survivor after the merge: {hits:?}"
+        );
+        assert_eq!(
+            entity_ids(&hits),
+            vec![lisa],
+            "the same answer contains exactly the survivor's entity document"
         );
     }
 }
