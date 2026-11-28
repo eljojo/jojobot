@@ -646,4 +646,15 @@ fn a_bound_object_tells_whose_it_is_before_what_state_it_is_in() {
         prepare_restore(&bound_world(false), "person:marge", &bot()).map(|(events, _)| events),
         Err(owned_by_alpha())
     );
+    // The control: the same object, asked by the app that owns it, is refused for its state,
+    // so the state refusal exists to be sat behind the ownership one.
+    assert_eq!(
+        prepare_restore(
+            &bound_world(false),
+            "person:marge",
+            &Actor::App(app("alpha"))
+        )
+        .map(|(events, _)| events),
+        Err(EntityRefusal::NotArchived("person:marge".into()))
+    );
 }
