@@ -28,6 +28,7 @@ mkdir -p "$2"
 echo "select 'homer';" > "$2/doltdump.sql"
 git rev-parse "$1^{commit}" > "$2/ref.txt"
 echo holder > "$2/role_holder.txt"
+echo '{"version":1,"boxes":[{"name":"alpha"}]}' > "$2/mail_behavior.json"
 "#,
     );
     git(&dir, &["add", "scripts/refresh-upgrade-fixture"]);
@@ -55,6 +56,11 @@ echo holder > "$2/role_holder.txt"
         assert!(
             log.contains(expected) && log.contains("deploy-9.2.3"),
             "{log}"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("output/mail_behavior.json")).unwrap(),
+            "{\"version\":1,\"boxes\":[{\"name\":\"alpha\"}]}\n",
+            "the prepared fixture must carry the deployed mail behavior oracle"
         );
         assert_eq!(
             fs::read_to_string(dir.join("output/ref.txt"))
@@ -206,6 +212,7 @@ mkdir -p "$2"
 echo "select 'marge';" > "$2/doltdump.sql"
 git rev-parse "$1^{commit}" > "$2/ref.txt"
 echo holder > "$2/role_holder.txt"
+echo '{"version":1,"boxes":[{"name":"alpha"}]}' > "$2/mail_behavior.json"
 "#,
     );
     for input in &RECORDER_INPUTS[1..] {
