@@ -1,6 +1,5 @@
-//! **A store that has not read its kinds yet admits without a second connection.** A caller
-//! declares no kind of its own in production, so the per-store kind set this file used to
-//! compare across two stores is gone with the kind table.
+//! Each store admits against its own logged kind objects, even though handle
+//! parsing uses the process-wide interner.
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
@@ -26,14 +25,14 @@ async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
     let second_pool = migrated_database(&server, "kindssecond")
         .await
         .expect("a second database of its own");
-    legacy::seed_kind_row(&first_pool, "sloth", Origin::Declared, &[])
-        .await
-        .expect("the first historical kind");
-    legacy::seed_kind_row(&second_pool, "walrus", Origin::Declared, &[])
-        .await
-        .expect("the second historical kind");
     legacy::import_claims_now(&first_pool).await;
     legacy::import_claims_now(&second_pool).await;
+    legacy::seed_kind_in_log(&first_pool, "sloth", Origin::Declared)
+        .await
+        .expect("the first kind event");
+    legacy::seed_kind_in_log(&second_pool, "walrus", Origin::Declared)
+        .await
+        .expect("the second kind event");
     let first = TestStore::over_begun_log(
         &first_pool,
         std::sync::Arc::new(DoltMemory::open(first_pool.clone()).journaled()),

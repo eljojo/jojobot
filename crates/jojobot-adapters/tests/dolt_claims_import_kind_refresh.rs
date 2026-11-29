@@ -58,7 +58,7 @@ fn at() -> Timestamp {
 #[tokio::test]
 async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
     use jojobot_adapters::dolt::memory::type_field_rows;
-    use jojobot_adapters::testing::legacy::seed_kind_row;
+    use jojobot_adapters::testing::legacy::seed_declaration_rows;
     use jojobot_domain::log::ObjectId;
     use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
 
@@ -94,7 +94,7 @@ async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
 
     let pool = store("claims-kind-mixed-origin-refresh").await;
     let witness = Field::new("witness", ValueType::Text);
-    seed_kind_row(
+    seed_declaration_rows(
         &pool,
         "pledge",
         Origin::Shipped,
@@ -111,7 +111,7 @@ async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
 
     // The older caller appended its key after the shipped key. The row helper
     // starts ordinals at one, so retain the actual second-key position too.
-    seed_kind_row(
+    seed_declaration_rows(
         &pool,
         "pledge",
         Origin::Declared,
@@ -145,7 +145,7 @@ async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
         "the State and the rows disagree on the declaration"
     );
 
-    seed_kind_row(&pool, "pledge", Origin::Shipped, &[])
+    seed_declaration_rows(&pool, "pledge", Origin::Shipped, &[])
         .await
         .expect("the later shipped refresh naming no keys lands");
     let (refreshed, rows) = refresh(&pool).await;

@@ -31,8 +31,7 @@ async fn a_real_store(name: &str) -> (Scratch, Dolt) {
 #[tokio::test]
 async fn a_second_provision_in_the_same_process_is_allowed() {
     let (scratch_a, mut server_a) = a_real_store("a").await;
-    let held_a = jojobot_adapters::dolt::memory::kind_table_rows(server_a.pool()).await;
-    jojobot::wiring::open_provisioned(server_a.pool(), Provisions::new(vec![]), &held_a)
+    jojobot::wiring::open_provisioned(server_a.pool(), Provisions::new(vec![]))
         .await
         .expect("the first provision in a process succeeds");
     let state_a =
@@ -45,8 +44,7 @@ async fn a_second_provision_in_the_same_process_is_allowed() {
         .expect("the first store answers reads");
 
     let (scratch_b, mut server_b) = a_real_store("b").await;
-    let held_b = jojobot_adapters::dolt::memory::kind_table_rows(server_b.pool()).await;
-    jojobot::wiring::open_provisioned(server_b.pool(), Provisions::new(vec![]), &held_b)
+    jojobot::wiring::open_provisioned(server_b.pool(), Provisions::new(vec![]))
         .await
         .expect("a second store provisioned in the same process succeeds");
     let state_b =

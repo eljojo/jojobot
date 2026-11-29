@@ -1,7 +1,6 @@
-//! **A boot over a store whose log was begun before the State held kind objects declares
-//! the kinds before anything parses old text against them.** A log with no kind object gave
-//! the boot an empty set. The kinds a caller declared in the kind table reach the State in the
-//! same step.
+//! A boot declares this build's shipped kinds before anything parses old text against them.
+//! The preceding log holds the caller's kind and lacks the shipped kind objects;
+//! the startup must fill those objects before it reads old text against the State.
 //!
 //! **A test binary of its own.** `boot_store` loads the process-wide kind set,
 //! and a case running beside this one would see it already loaded.
@@ -24,14 +23,18 @@ async fn a_boot_declares_the_kinds_before_the_permanent_id_pass_reads_them() {
     // The log is begun, so the import is done, and it holds no kind object: the shape of a
     // log written before the State held kinds.
     jojobot_adapters::testing::begin_fresh_log(seeding.pool()).await;
-    jojobot_adapters::testing::legacy::seed_kind_row(
+    jojobot_adapters::testing::legacy::seed_declaration_rows(
         seeding.pool(),
         "walrus",
         Origin::Declared,
         &[Field::new("tusks", ValueType::Number)],
     )
     .await
-    .expect("the caller's kind lands in the table, as an older release left it");
+    .expect("the preceding declaration keys land");
+    jojobot_adapters::testing::legacy::import_claims_now(seeding.pool()).await;
+    jojobot_adapters::testing::legacy::seed_kind_in_log(seeding.pool(), "walrus", Origin::Declared)
+        .await
+        .expect("the preceding release kind event");
     seeding.stop().await;
 
     let booted = jojobot::wiring::boot_store(&path, port, Clock::Real)

@@ -1,9 +1,8 @@
 //! **A boot over a store that holds a kind a caller declared, and a thing of that
 //! kind, reads the thing and parses its handle.** The process parses a handle
 //! against its kind set, and the build's list names only the shipped kinds. The
-//! kinds a caller declared are in the kind table until the claims State holds
-//! them, so the boot loads them before its first read of a stored row, and again
-//! from the State once the reconcile has filled it.
+//! preceding release placed caller kinds in the log. The boot loads them before
+//! its first read of a stored row, then serves them from the claims State.
 //!
 //! **A test binary of its own.** `boot_store` loads the process-wide kind set,
 //! and a case running beside this one would see it already loaded.
@@ -46,14 +45,14 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
 
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
-    jojobot_adapters::testing::legacy::seed_kind_row(
+    jojobot_adapters::testing::legacy::seed_declaration_rows(
         seeding.pool(),
         "walrus",
         Origin::Declared,
         &[Field::new("tusks", ValueType::Number)],
     )
     .await
-    .expect("the caller's kind lands in the table, as an older release left it");
+    .expect("the preceding declaration keys land");
     // The seeder parses the handle it writes, so this process has to have seen the kind
     // declared. The interner only grows, so this case cannot show the boot interning it:
     // it shows the boot declares the caller's kind in the State and reads the row.
@@ -76,6 +75,9 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
     )
     .await
     .expect("the rows are imported");
+    jojobot_adapters::testing::legacy::seed_kind_in_log(seeding.pool(), "walrus", Origin::Declared)
+        .await
+        .expect("the preceding release kind event");
     seeding.stop().await;
     // A new process starts with no kinds loaded.
 

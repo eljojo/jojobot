@@ -31,12 +31,10 @@ async fn an_admission_asks_the_kinds_the_state_holds_and_not_the_table() {
         .await
         .expect("the custom kind is in the log");
     assert!(KindSet::shipped().standing("alpha").is_err());
-    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM kind WHERE token = ?")
-        .bind("alpha")
-        .fetch_one(&pool)
-        .await
-        .expect("the old table reads");
-    assert_eq!(rows, 0, "only the State holds the custom kind");
+    let tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'kind'",
+    ).fetch_one(&pool).await.expect("the schema reads");
+    assert_eq!(tables, 0, "admission needs no kind table");
     let held = memory
         .writer()
         .run(async move { store.own_kinds().await })

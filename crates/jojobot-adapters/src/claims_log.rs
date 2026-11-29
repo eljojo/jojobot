@@ -72,3 +72,24 @@ pub(crate) fn report_replay(state: &State) {
         "claims replay complete"
     );
 }
+
+/// Replay the durable claims before the boot parses legacy handles.
+pub async fn stored_state(pool: &sqlx::MySqlPool) -> Result<State, String> {
+    let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut state = State::default();
+    for payload in payloads {
+        let batch = crate::dolt_log::DoltLog::decode_stored(&payload).map_err(|e| e.to_string())?;
+        for (index, member) in batch.members().iter().enumerate() {
+            if let Some(event) = codec::decode_own(member).map_err(|e| e.to_string())? {
+                state.apply_at(&event, Position(batch.range().first.0 + index as u64));
+                state.intern_every_kind();
+            }
+        }
+    }
+    Ok(state)
+}

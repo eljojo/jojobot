@@ -55,8 +55,8 @@ use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
 
 use super::ids::{self, Draw};
 pub use super::lease_note;
+pub use super::memory_boot::type_field_rows_by_key;
 use super::memory_boot::{field_of_cells, gather_types};
-pub use super::memory_boot::{kind_table_rows, type_field_rows_by_key};
 #[cfg(any(test, feature = "testing"))]
 use super::ordinal;
 use crate::writer::requests::commit_native;

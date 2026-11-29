@@ -431,7 +431,7 @@ async fn stale_link_rows(
         .await
         .expect("the historical survivor");
     }
-    jojobot_adapters::testing::legacy::seed_kind_row(
+    jojobot_adapters::testing::legacy::seed_declaration_rows(
         &pool,
         "contract-forwarded",
         jojobot_domain::memory::types::Origin::Declared,
@@ -533,6 +533,13 @@ async fn stale_link_rows(
             .execute(&pool).await.expect("the deployed build's mark");
     }
     jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    jojobot_adapters::testing::legacy::seed_kind_in_log(
+        &pool,
+        "contract-forwarded",
+        jojobot_domain::memory::types::Origin::Declared,
+    )
+    .await
+    .expect("the preceding kind event");
     let memory = TestStore::over_begun_log(&pool, Arc::new(bare.journaled())).await;
     (
         pool,

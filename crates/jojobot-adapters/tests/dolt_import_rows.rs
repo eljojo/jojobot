@@ -332,7 +332,7 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     rename_rows(&pool, nelson.as_str(), renamed.as_str()).await;
     sqlx::query("UPDATE entity SET archived_reason = 'off the air', archived_at = '2026-09-04T00:00:00Z' WHERE id = ?")
         .bind(krusty.as_str()).execute(&pool).await.expect("the archive lands");
-    jojobot_adapters::testing::legacy::seed_kind_row(
+    jojobot_adapters::testing::legacy::seed_declaration_rows(
         &pool,
         "sketch",
         jojobot_domain::memory::types::Origin::Declared,

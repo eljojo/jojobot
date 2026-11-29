@@ -38,7 +38,7 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
     let token = "role";
-    jojobot_adapters::testing::legacy::seed_kind_row(
+    jojobot_adapters::testing::legacy::seed_declaration_rows(
         seeding.pool(),
         token,
         Origin::Declared,
@@ -46,6 +46,10 @@ async fn a_boot_keeps_a_key_a_caller_added_to_a_shipped_kind() {
     )
     .await
     .expect("the caller's key lands, as an older release left it");
+    jojobot_adapters::testing::legacy::import_claims_now(seeding.pool()).await;
+    jojobot_adapters::testing::legacy::seed_kind_in_log(seeding.pool(), token, Origin::Shipped)
+        .await
+        .expect("the preceding release kind event");
     seeding.stop().await;
 
     let booted = jojobot::wiring::boot_store(&path, port, Clock::Real)

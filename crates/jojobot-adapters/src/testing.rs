@@ -549,13 +549,10 @@ async fn settle_supply(
         .filter(|declaration| !declaration.fields.is_empty())
         .collect();
     let now = jiff::Timestamp::now();
-    let stored_kinds = crate::dolt::memory::kind_table_rows(pool)
-        .await
-        .expect("the kinds read");
     // The seam is what the reconcile plans over and commits through.
     let writer = crate::writer::Writer::default();
     open_seam(&writer, pool).await;
-    crate::claims_import::declare_the_kinds_once(&writer, pool, Some(stored_kinds.as_slice()), now)
+    crate::claims_import::declare_the_kinds_once(&writer, pool, now)
         .await
         .expect("the shipped kinds reach the State");
     crate::claims_import::reconcile_supply_list_once(
@@ -1080,20 +1077,14 @@ pub fn split_sql_statements(dump: &str) -> Vec<String> {
 /// A case that is not about the rows opens a [`TestStore`], which begins a fresh log.
 /// These go with the importer.
 pub mod legacy {
-    /// **A kind row as a release that wrote the kind table left it**, with the keys the
-    /// kind holds as `type_field` rows. Nothing writes these rows any more; the boot
-    /// reads them once, as the source of the kinds a caller declared.
-    pub async fn seed_kind_row(
+    /// The declaration keys an older release left in `type_field`, before import.
+    /// Kind objects are seeded separately in the log after that import.
+    pub async fn seed_declaration_rows(
         pool: &sqlx::MySqlPool,
         token: &str,
         origin: jojobot_domain::memory::types::Origin,
         keys: &[jojobot_domain::memory::types::Field],
     ) -> Result<(), sqlx::Error> {
-        sqlx::query("REPLACE INTO kind (token, origin) VALUES (?, ?)")
-            .bind(token)
-            .bind(origin.as_token())
-            .execute(pool)
-            .await?;
         for (ordinal, field) in keys.iter().enumerate() {
             sqlx::query(
                 "INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of)
@@ -1110,6 +1101,44 @@ pub mod legacy {
             .execute(pool)
             .await?;
         }
+        Ok(())
+    }
+
+    /// Put the kind object a preceding release already wrote into the log.
+    pub async fn seed_kind_in_log(
+        pool: &sqlx::MySqlPool,
+        token: &str,
+        origin: jojobot_domain::memory::types::Origin,
+    ) -> Result<(), String> {
+        let writer = crate::writer::Writer::default();
+        super::open_seam(&writer, pool).await;
+        let seam = writer.seam().ok_or("the seam is missing")?;
+        let events = seam.read_claims(|state| {
+            if state.kind_objects().next().is_none() {
+                match origin {
+                    jojobot_domain::memory::types::Origin::Shipped => {
+                        jojobot_domain::log::claims::import::reconcile_kinds(state, &[token], &[])
+                    }
+                    jojobot_domain::memory::types::Origin::Declared => {
+                        jojobot_domain::log::claims::import::reconcile_kinds(
+                            state,
+                            &[],
+                            &[(token.to_string(), origin)],
+                        )
+                    }
+                }
+            } else {
+                jojobot_domain::log::claims::import::kind_object_events(state, token, Some(origin))
+            }
+        });
+        writer
+            .run(async move {
+                seam.submit(Vec::new(), events, jiff::Timestamp::now())
+                    .await
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        writer.drain().await;
         Ok(())
     }
 

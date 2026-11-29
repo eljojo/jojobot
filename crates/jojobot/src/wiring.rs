@@ -26,7 +26,6 @@ use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedRuns, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::teaching::Teachings;
@@ -62,11 +61,7 @@ async fn timed<T>(step: &'static str, work: impl std::future::Future<Output = T>
 ///
 /// The stored handles are read before the supplied identities enter the State.
 ///
-pub async fn open_provisioned(
-    pool: &sqlx::MySqlPool,
-    supplied: Provisions,
-    held_kinds: &Result<Vec<(String, jojobot_domain::memory::types::Origin)>, MemoryError>,
-) -> anyhow::Result<()> {
+pub async fn open_provisioned(pool: &sqlx::MySqlPool, supplied: Provisions) -> anyhow::Result<()> {
     // **The kinds this build ships are the kinds the process knows**, from the build's
     // own list: no store is asked, so a store that cannot be reached cannot leave the
     // process with no kinds. The claims State holds a kind object for each, made by the
@@ -75,23 +70,9 @@ pub async fn open_provisioned(
         kinds = jojobot_domain::memory::kinds::SHIPPED.len(),
         "loaded the kinds this build ships"
     );
-    // **The kinds a caller declared are loaded before the first stored row is read.** The
-    // check below parses the handle of every stored row, and a row of a caller's kind
-    // fails to parse while the set holds the shipped kinds alone. The kind table is
-    // where those kinds are until the claims State holds them, so it is read here; the
-    // State's own kinds load after the reconcile. A table that cannot be read leaves the
-    // shipped kinds, which the check then reports as not run.
-    match held_kinds {
-        Ok(held) => jojobot_domain::memory::kinds::intern_declared(
-            held.iter().map(|(token, _)| token.clone()),
-        ),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "CALLER KINDS NOT LOADED BEFORE THE FIRST READ — the kind table could not be read. \
-             A stored row of a kind a caller declared cannot be parsed until the State's kinds \
-             load after the reconcile."
-        ),
-    }
+    jojobot_adapters::claims_log::stored_state(pool)
+        .await
+        .map_err(anyhow::Error::msg)?;
     // **A stored row at a handle the build now supplies does not stop the boot**
     // (rule 508). The stored row answers there, as `Provisioned` already
     // answers it in every read, and what the build ships stays under the keys
@@ -517,11 +498,7 @@ pub async fn boot_store_observed(
     // when its guard decides whether a handle names anything, or a claim
     // pointing at a supplied record is refused as naming nothing.
     let supplied = jojobot_mcp::provisions();
-    // **The kind table is read once at boot**, here, as the source of the kinds a caller
-    // declared: the first read of a stored row and the reconcile below are both given this
-    // answer, and nothing writes the table.
-    let held_kinds = jojobot_adapters::dolt::memory_boot::kind_table_rows(store.pool()).await;
-    open_provisioned(store.pool(), supplied.clone(), &held_kinds).await?;
+    open_provisioned(store.pool(), supplied.clone()).await?;
     let writer = jojobot_adapters::writer::Writer::default();
     writer.set_boot_migrations(&applied);
     // **A fresh store's claims log begins here**, before the ledgers open and before the
@@ -612,7 +589,7 @@ pub async fn boot_store_observed(
     // **The kinds are declared in the log before any pass reads the State for them**: the
     // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
     // a log written before the State held kind objects holds none until this runs.
-    declare_the_kinds(&served, &store, &held_kinds, &clock).await?;
+    declare_the_kinds(&served, &store, &clock).await?;
     fill_served(&served).await;
     // Activate mail and sessions before serving their shared State. The SQL-backed sessions
     // port still answers callers until each moves onto the log.
@@ -889,19 +866,15 @@ pub async fn run_startup_passes(
 
 /// **The kinds are declared in the log once per boot, before any pass that reads them.** The
 /// passes create things over the State, and a thing is admitted against the kinds that State
-/// declares. The kind table, read once at boot, is the source of the kinds a caller declared
-/// that the log does not hold yet. A table that could not be read stops the boot while the
-/// log holds no kind (see `declare_the_kinds_once`).
+/// declares. Caller kinds must already be in the log before this release starts.
 async fn declare_the_kinds(
     served: &ServedState,
     store: &Dolt,
-    held_kinds: &Result<Vec<(String, jojobot_domain::memory::types::Origin)>, MemoryError>,
     clock: &Clock,
 ) -> anyhow::Result<()> {
     jojobot_adapters::claims_import::declare_the_kinds_once(
         &served.writer(),
         store.pool(),
-        held_kinds.as_ref().ok().map(Vec::as_slice),
         clock.now(),
     )
     .await
@@ -1287,11 +1260,6 @@ mod tests {
         later: (&str, jojobot_domain::memory::types::Origin),
     ) {
         use jojobot_domain::memory::types::Origin;
-        sqlx::query("REPLACE INTO kind (token, origin) VALUES (?, 'shipped')")
-            .bind(token)
-            .execute(pool)
-            .await
-            .expect("the kind row");
         let own = jojobot_domain::memory::kinds::shipped_declarations()
             .into_iter()
             .find(|declaration| declaration.name == token)

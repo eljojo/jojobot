@@ -68,24 +68,6 @@ pub async fn type_field_rows_by_key(
     Ok(held)
 }
 
-/// **The kind table, read.** The one reader of it: the boot reads it once, as the source
-/// of the kinds a caller declared that the claims State does not hold yet.
-pub async fn kind_table_rows(pool: &MySqlPool) -> Result<Vec<(String, Origin)>, MemoryError> {
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT token, origin FROM kind ORDER BY token")
-            .fetch_all(pool)
-            .await
-            .map_err(store)?;
-    Ok(rows.into_iter().map(kind_row).collect())
-}
-
-/// **A kind row as the port reports it.** A row whose origin names nothing this
-/// build knows reads as a caller's, which is the weaker claim: it says the
-/// software does not vouch for the kind rather than that it does.
-pub(crate) fn kind_row((token, origin): (String, String)) -> (String, Origin) {
-    (token, Origin::of_token(&origin).unwrap_or(Origin::Declared))
-}
-
 /// **One stored key, read back as the field it declares.**
 pub(crate) fn field_of_row(row: &sqlx::mysql::MySqlRow) -> Result<Field, MemoryError> {
     field_of_cells(

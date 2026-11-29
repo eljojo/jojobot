@@ -172,6 +172,7 @@ const ALL_VERSIONS: &[&str] = &[
     "0129_request_part_leaves",
     "0130_app_write_leaves",
     "0131_event_log_batch_checksum",
+    "0132_kind_leaves",
 ];
 
 /// **The versions a start on a fresh store records and does not issue.** An
@@ -3004,40 +3005,39 @@ async fn a_store_with_the_key_hash_column_and_no_index_gets_the_index_on_boot() 
 
 #[tokio::test]
 async fn kind_drop_refuses_a_caller_kind_missing_from_the_log() {
-    let pool = crate::testing::shared_database("kind-drop-guard")
+    let scratch = Scratch::new("kind-drop-guard");
+    let mut server = crate::dolt::Dolt::start(&scratch.0, free_port())
         .await
-        .expect("a database");
-    run(&pool).await.expect("the schema");
+        .expect("the store");
+    let pool = server.database("alpha").await.expect("a database");
+    let at = MIGRATIONS
+        .iter()
+        .position(|m| m.version == "0132_kind_leaves")
+        .expect("the drop");
+    apply(&pool, &MIGRATIONS[..at])
+        .await
+        .expect("the preceding schema");
     sqlx::query("INSERT INTO kind (token, origin) VALUES ('walrus', 'declared')")
         .execute(&pool)
         .await
         .expect("the row an older release wrote");
-    let drop = [Migration {
-        version: "test_kind_drop",
-        sql: "DROP TABLE kind",
-        leaves: Leaves::NoTable("kind"),
-    }];
-    let refused = apply(&pool, &drop)
+    let drop = &MIGRATIONS[at..];
+    let refused = apply(&pool, drop)
         .await
         .expect_err("the kind must not be lost");
     assert!(refused.to_string().contains("walrus"), "{refused}");
     assert!(object_exists(&pool, "kind").await.expect("the table reads"));
     crate::testing::begin_fresh_log(&pool).await;
-    let writer = crate::writer::Writer::default();
-    crate::testing::open_seam(&writer, &pool).await;
-    crate::claims_import::declare_the_kinds_once(
-        &writer,
+    crate::testing::legacy::seed_kind_in_log(
         &pool,
-        Some(&[(
-            "walrus".into(),
-            jojobot_domain::memory::types::Origin::Declared,
-        )]),
-        jiff::Timestamp::now(),
+        "walrus",
+        jojobot_domain::memory::types::Origin::Declared,
     )
     .await
     .expect("the preceding release imports the kind");
-    apply(&pool, &drop)
+    apply(&pool, drop)
         .await
         .expect("the log now protects the kind");
     assert!(!object_exists(&pool, "kind").await.expect("the table reads"));
+    server.stop().await;
 }

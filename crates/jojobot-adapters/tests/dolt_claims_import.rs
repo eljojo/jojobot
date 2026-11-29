@@ -1051,14 +1051,9 @@ async fn claims_reconcile_declares_a_shipped_kind_the_build_changed() {
         }
     };
     assert_eq!(
-        jojobot_adapters::claims_import::declare_the_kinds_once(
-            &seamed(&pool).await,
-            &pool,
-            Some(&[]),
-            at()
-        )
-        .await
-        .expect("the kinds are declared"),
+        jojobot_adapters::claims_import::declare_the_kinds_once(&seamed(&pool).await, &pool, at())
+            .await
+            .expect("the kinds are declared"),
         build.len(),
         "the kind step makes the kind object of every shipped kind"
     );

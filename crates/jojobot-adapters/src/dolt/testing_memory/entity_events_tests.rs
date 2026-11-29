@@ -753,14 +753,6 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
     use jojobot_domain::memory::kinds;
     let world = world_over(name, false).await;
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
-    crate::testing::legacy::seed_kind_row(
-        &world.store,
-        ARCHIVED_KIND,
-        jojobot_domain::memory::types::Origin::Shipped,
-        &[],
-    )
-    .await
-    .expect("the earlier shipped kind");
     kinds::intern_declared([ARCHIVED_KIND]);
     crate::testing::legacy::seed_entity_rows(
         &world.store,
@@ -769,10 +761,17 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
     .await
     .expect("legacy entity rows");
     crate::testing::legacy::import_claims_now(&world.store).await;
+    crate::testing::legacy::seed_kind_in_log(
+        &world.store,
+        ARCHIVED_KIND,
+        jojobot_domain::memory::types::Origin::Shipped,
+    )
+    .await
+    .expect("the earlier kind object");
     crate::testing::open_seam(&world.writer, &world.store).await;
     let seam = world.writer.seam().expect("the imported seam");
     // The build stops shipping it: the kind step archives the object.
-    crate::claims_import::declare_the_kinds_once(&world.writer, &world.store, Some(&[]), at)
+    crate::claims_import::declare_the_kinds_once(&world.writer, &world.store, at)
         .await
         .expect("the kind step runs");
     assert!(
@@ -811,7 +810,6 @@ async fn retire_the_fixture_kind(world: &World) {
     crate::claims_import::declare_the_kinds_once(
         &world.writer,
         &world.store,
-        Some(&[]),
         jiff::Timestamp::now(),
     )
     .await
@@ -954,7 +952,6 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     crate::claims_import::declare_the_kinds_once(
         &world.writer,
         &world.store,
-        Some(&[]),
         jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
     )
     .await

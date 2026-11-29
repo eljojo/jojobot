@@ -1365,10 +1365,12 @@ async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<jojobot_adapters::teach
     use jojobot_domain::teaching::events::TeachingEvent;
     // The served child loaded its own catalog. This process decodes the whole
     // log too, including claims declarations whose reference fields name kinds.
-    let declared = jojobot_adapters::dolt::memory::kind_table_rows(pool)
+    let declared = jojobot_adapters::claims_log::stored_state(pool)
         .await
         .expect("the log reader reads the restored store's kinds");
-    jojobot_domain::memory::kinds::intern_declared(declared.into_iter().map(|(token, _)| token));
+    jojobot_domain::memory::kinds::intern_declared(
+        declared.kind_objects().map(|(token, _)| token.to_string()),
+    );
     let log = WriterLog::open(pool.clone(), Writer::default())
         .await
         .expect("the event log opens");

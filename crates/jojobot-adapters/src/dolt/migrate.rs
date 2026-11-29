@@ -943,6 +943,11 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0131_event_log_batch_checksum.sql"),
         leaves: Leaves::Column("event_log", "checksum"),
     },
+    Migration {
+        version: "0132_kind_leaves",
+        sql: include_str!("../../migrations/0132_kind_leaves.sql"),
+        leaves: Leaves::NoTable("kind"),
+    },
 ];
 
 /// **The tables derived from the log**, which no commit holds. The runner names each in
@@ -1465,25 +1470,9 @@ async fn refuse_unlogged_kinds(pool: &MySqlPool, version: &str) -> Result<(), Mi
         version: version.to_string(),
         why,
     };
-    let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
-        "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| failure(version, e))?;
-    let mut state = jojobot_domain::log::claims::State::default();
-    for payload in payloads {
-        let batch =
-            crate::dolt_log::DoltLog::decode_stored(&payload).map_err(|e| unread(e.to_string()))?;
-        for member in batch.members() {
-            if let Some(event) =
-                crate::claims_log::codec::decode_own(member).map_err(|e| unread(e.to_string()))?
-            {
-                state.apply(&event);
-                state.intern_every_kind();
-            }
-        }
-    }
+    let state = crate::claims_log::stored_state(pool)
+        .await
+        .map_err(unread)?;
     let held: std::collections::HashSet<_> = state.kind_objects().map(|(token, _)| token).collect();
     let missing: Vec<_> = rows
         .iter()

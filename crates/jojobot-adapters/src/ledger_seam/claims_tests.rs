@@ -665,7 +665,7 @@ async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
         "the planted kind is live"
     );
 
-    let appended = crate::claims_import::declare_the_kinds_once(&writer, &store, Some(&[]), at)
+    let appended = crate::claims_import::declare_the_kinds_once(&writer, &store, at)
         .await
         .expect("the kind step runs");
     assert_eq!(appended, 1, "one revision: the dropped kind's object");
@@ -676,65 +676,11 @@ async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
         "the dropped kind keeps its object, archived, in the State the seam holds"
     );
     assert_eq!(
-        crate::claims_import::declare_the_kinds_once(&writer, &store, Some(&[]), at)
+        crate::claims_import::declare_the_kinds_once(&writer, &store, at)
             .await
             .expect("the kind step runs again"),
         0,
         "a second run appends nothing"
-    );
-    writer.drain().await;
-    server.stop().await;
-}
-
-/// **A kind table nobody could read is not an empty one.** A log that holds no kind
-/// object takes the kinds a caller declared from the table, once: a later boot finds kind
-/// objects and reads the table no more. Seeding the shipped kinds over an unread table
-/// would leave a caller's kind out for good, so the step refuses and declares nothing. A
-/// table that was read declares the caller's kind with the shipped ones, and a State that
-/// holds its kinds needs no table.
-/// Sabotage: read an unreadable table as an empty one.
-#[tokio::test]
-async fn the_kind_step_refuses_to_seed_over_a_kind_table_it_could_not_read() {
-    use jojobot_domain::memory::types::Origin;
-    let scratch = Scratch::new("kind-step-unread-table");
-    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = crate::testing::migrated_database(&server, "alpha")
-        .await
-        .unwrap();
-    crate::testing::begin_fresh_log(&store).await;
-    let writer = Writer::default();
-    crate::testing::open_seam(&writer, &store).await;
-    let seam = writer.seam().expect("the seam is open");
-    let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
-    assert!(
-        seam.read_claims(|state| state.kind_objects().next().is_none()),
-        "the begun log holds no kind object"
-    );
-
-    let refused = crate::claims_import::declare_the_kinds_once(&writer, &store, None, at).await;
-    assert!(refused.is_err(), "an unread table is refused: {refused:?}");
-    assert!(
-        seam.read_claims(|state| state.kind_objects().next().is_none()),
-        "nothing was declared over the unread table"
-    );
-
-    let custom = [("pledge-kind".to_string(), Origin::Declared)];
-    let appended = crate::claims_import::declare_the_kinds_once(&writer, &store, Some(&custom), at)
-        .await
-        .expect("the read table is declared");
-    assert!(appended > 0);
-    assert!(
-        seam.read_claims(|state| state
-            .declared_kinds()
-            .contains(&("pledge-kind".to_string(), Origin::Declared))),
-        "the caller's kind reaches the State beside the shipped ones"
-    );
-
-    assert_eq!(
-        crate::claims_import::declare_the_kinds_once(&writer, &store, None, at)
-            .await
-            .expect("a State that holds its kinds needs no table"),
-        0
     );
     writer.drain().await;
     server.stop().await;

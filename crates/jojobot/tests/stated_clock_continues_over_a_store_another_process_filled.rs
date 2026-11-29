@@ -66,7 +66,6 @@ async fn stamp_of_a_beat_over(
         jojobot_adapters::claims_import::declare_the_kinds_once(
             &writer,
             seeding.pool(),
-            Some(&[]),
             Timestamp::UNIX_EPOCH,
         )
         .await
@@ -154,7 +153,6 @@ async fn stamp_of_a_beat_over(
         jojobot_adapters::claims_import::declare_the_kinds_once(
             &writer,
             seeding.pool(),
-            Some(&[]),
             Timestamp::UNIX_EPOCH,
         )
         .await
