@@ -825,11 +825,15 @@ async fn an_archive_refused_at_its_companion_leaves_the_claim_active() {
         sets: ["depends_on".into()].into(),
         ..first_claim_about(&subject, "waits on its need")
     };
+    let before = shown(&world).await;
     let refused = world
         .writes
         .retract_with_claim(&held, None, day(), &bot, None, companion("work:phi"))
-        .await;
-    assert!(refused.is_err(), "{refused:?}");
+        .await
+        .expect_err("the companion closes a loop");
+    assert!(refused.to_string().contains("depends_on"), "{refused:?}");
+    assert!(refused.to_string().contains("work:phi"), "{refused:?}");
+    assert_eq!(shown(&world).await, before, "the refusal appends nothing");
     let claims = world.reads.recall(&subject).await.unwrap();
     assert_eq!(claims.len(), 1, "{claims:?}");
     assert_eq!(claims[0].content, "a piece of work");
@@ -843,12 +847,23 @@ async fn an_archive_refused_at_its_companion_leaves_the_claim_active() {
         .written()
         .unwrap();
     let claims = world.reads.recall(&subject).await.unwrap();
-    assert!(
-        !claims
+    assert_eq!(claims.len(), 3, "{claims:?}");
+    assert_eq!(
+        claims
             .iter()
-            .any(|claim| claim.content == "a piece of work"),
+            .map(|claim| (claim.id.as_str(), claim.status))
+            .collect::<Vec<_>>(),
+        [
+            ("f1", jojobot_domain::memory::FactStatus::Archived),
+            ("f2", jojobot_domain::memory::FactStatus::Active),
+            ("f3", jojobot_domain::memory::FactStatus::Active),
+        ],
         "{claims:?}"
     );
+    assert_eq!(claims[0].address(), held);
+    assert_eq!(claims[0].content, "a piece of work");
+    assert_eq!(claims[2].content, "waits on its need");
+    assert_eq!(claims[1].fields["retracts"], "work:phi#f1");
     assert_eq!(
         world.reads.fields(&subject).await.unwrap()["depends_on"],
         "work:sigma"
