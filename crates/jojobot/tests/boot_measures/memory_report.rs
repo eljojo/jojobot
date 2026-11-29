@@ -2104,10 +2104,6 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             else {
                 panic!("claim admitted")
             };
-            let held = super::super::claims_state_from(&writer);
-            let object = held.resolve(home.as_str()).unwrap();
-            let first_record = &held.claim_at(&first.address().to_string()).unwrap().record;
-            expected_link_bytes = (object.0.len() + first_record.0.len() + 8) as i64;
             let mut second =
                 NewFact::about(home.clone(), "wears a hat", jiff::civil::date(2026, 9, 1));
             second.provenance = Provenance::Testimony;
@@ -2118,16 +2114,24 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                 received_at: "2026-09-01T00:00:00Z".into(),
             });
             second.refs = vec![home.clone()];
-            second.stands_for = vec![first.address()];
-            assert!(matches!(
-                writes.capture(second).await.unwrap(),
-                Guarded::Written(_)
-            ));
+            let Guarded::Written(second) = writes.capture(second).await.unwrap() else {
+                panic!("metadata claim admitted")
+            };
+            let held = super::super::claims_state_from(&writer);
+            let object = held.resolve(home.as_str()).unwrap();
+            let record_bytes = held
+                .claim_at(&second.address().to_string())
+                .unwrap()
+                .record
+                .0
+                .len();
+            expected_link_bytes = (object.0.len() + record_bytes + 8) as i64;
             writes
                 .update_fact(
                     &first.address(),
                     FactPatch {
                         content: Some("eats donuts daily".into()),
+                        stands_for: Some(vec![second.address()]),
                         ..Default::default()
                     },
                     &home,
