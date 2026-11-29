@@ -107,6 +107,67 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let gamma = created("bot:gamma", "Gamma").await;
     let piano = created("thing:piano", "Piano").await;
 
+    let box_name = jojobot_domain::mailbox::MailboxName("gamma".into());
+    booted
+        .mailboxes
+        .create_mailbox(&box_name, &gamma, None)
+        .await
+        .expect("the live mail handle opens the box")
+        .written()
+        .expect("the name is available");
+    let posted = booted
+        .mailboxes
+        .post_message(jojobot_domain::mailbox::NewMessage {
+            mailbox: box_name.clone(),
+            body: "switchneedle".into(),
+            subject: None,
+            sender: "jojobot".into(),
+            sent_at: booted.clock.now(),
+            in_reply_to: None,
+            supersedes: None,
+            sender_mail_waiting_at_send: None,
+            posted_by_session: None,
+        })
+        .await
+        .expect("the production mail write lands")
+        .written()
+        .expect("the post is admitted");
+    let families = booted.writer.family_port();
+    assert!(families.lend(&mut |view| {
+        assert!(
+            view.mail.import_completed(),
+            "boot activates the mail family"
+        );
+        assert!(
+            view.mail.posted(&posted.id).is_some(),
+            "the live write reaches State"
+        );
+    }));
+    booted
+        .mailboxes
+        .read_message(
+            &posted.id,
+            jojobot_domain::mailbox::Acting::unnamed(booted.clock.now()),
+        )
+        .await
+        .expect("the live delivery lands");
+    booted
+        .mailboxes
+        .mark_processed(
+            &posted.id,
+            &box_name,
+            Some("done"),
+            jojobot_domain::mailbox::Acting::unnamed(booted.clock.now()),
+        )
+        .await
+        .expect("the live closure lands");
+    assert!(families.lend(&mut |view| {
+        let history = view.mail.history(&posted.id);
+        assert_eq!(history.len(), 2);
+        assert!(history[0].position < history[1].position);
+        assert_eq!(history[1].notes.as_deref(), Some("done"));
+    }));
+
     // ── the session summaries: a renamed bot's runs, served by the store's cheap reads ──
     let began = |sid: &str, focus: String, at: &str| NewSession {
         bot: gamma.clone(),
