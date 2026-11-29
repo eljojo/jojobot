@@ -51,7 +51,7 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
     jojobot_adapters::dolt::migrate::run(pool)
         .await
         .expect("current schema");
-    jojobot_domain::memory::kinds::load_shipped();
+    jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED);
     let writer = Writer::default();
     jojobot_adapters::testing::open_seam(&writer, pool).await;
     let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
