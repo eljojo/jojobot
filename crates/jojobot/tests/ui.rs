@@ -6108,7 +6108,11 @@ async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
         let key = ObjectId(format!("load-{n}"));
         let row = import::EntityRow {
             key: key.clone(),
-            handle: format!("{kind}:alpha-{n}"),
+            handle: match n {
+                0 => "work:alpha".into(),
+                99 => "work:omega".into(),
+                _ => format!("{kind}:alpha-{n}"),
+            },
             kind: kind.into(),
             name: format!("Alpha {n}"),
             source: "contract-fixture".into(),
@@ -6161,17 +6165,27 @@ async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
     let started = std::time::Instant::now();
     let body = read_text(&client, addr, "/", &cookie).await;
     let elapsed = started.elapsed();
-    let total = format!("INDEXPHASE render: {elapsed:?}");
-    eprintln!("{total}");
-    assert!(body.contains("id=\"roots\""), "index rendered");
     ct.cancel();
-    let table = body
-        .lines()
-        .filter(|line| line.starts_with("INDEXPHASE "))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let work = element(&body, "kind-work", "section");
+    assert!(work.contains("<span class=\"n\">2360</span>"), "{work}");
+    let projects = element(&body, "kind-project", "section");
+    assert!(
+        projects.contains("<span class=\"n\">56</span>"),
+        "{projects}"
+    );
+    let topics = element(&body, "kind-topic", "section");
+    assert!(topics.contains("<span class=\"n\">62</span>"), "{topics}");
+    let roots = element(&body, "roots", "table");
+    for handle in ["work:alpha", "work:omega"] {
+        let row = roots
+            .split("<tr>")
+            .find(|row| row.contains(&format!("href=\"/{handle}/\"")))
+            .unwrap_or_else(|| panic!("seeded root {handle} is absent: {roots}"));
+        assert!(row.contains("<td class=\"k\">work</td>"), "{row}");
+        assert!(row.contains("<td class=\"n\">36</td>"), "{row}");
+    }
     assert!(
         elapsed < std::time::Duration::from_millis(500),
-        "INDEXPHASE budget 500ms\n{table}\n{total}"
+        "index render exceeded 500ms: {elapsed:?}"
     );
 }
