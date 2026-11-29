@@ -281,3 +281,47 @@ fn a_trunk_that_names_nothing_is_exit_4() {
         .unwrap();
     assert_eq!(out.status.code(), Some(4), "{out:?}");
 }
+
+#[test]
+fn landing_invokes_the_inventory_and_does_not_treat_owed_work_as_a_red_gate() {
+    let script = tool().with_file_name("check-landing");
+    let code = r#"
+import importlib.machinery, importlib.util, sys, tempfile, json
+loader=importlib.machinery.SourceFileLoader('landing', sys.argv[1])
+spec=importlib.util.spec_from_loader('landing', loader)
+m=importlib.util.module_from_spec(spec);loader.exec_module(m)
+calls=[]
+class Result:
+    returncode=1
+def run(args):
+    calls.append(args)
+    return Result()
+m.subprocess.run=run
+with tempfile.NamedTemporaryFile(mode='w', suffix='.json') as release:
+    json.dump({}, release);release.flush()
+    m.wr.API='fixture'
+    m.head_omissions=lambda trunk: set()
+    m.newest_verdict=lambda trunk: None
+    sys.argv=['check-landing','carry','--release',release.name]
+    assert m.main()==0
+    assert calls[0][2:]==['carry','--release',release.name]
+assert calls[0][1].endswith('/check-owed-commits')
+Result.returncode=4
+try:
+    m.owed_inventory('carry','release.json')
+except ValueError:
+    pass
+else:
+    raise AssertionError('an unreadable inventory must refuse')
+"#;
+    let ran = Command::new("python3")
+        .args(["-c", code])
+        .arg(script)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}

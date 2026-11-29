@@ -3,6 +3,10 @@
 
     scripts/check-landing TRUNK --release FILE
 
+Fetch the internal remote before calling this check. It reports owed card patches
+before judging the landing gate. At freeze, run check-owed-commits directly and
+require exit 0 with no output.
+
 FILE holds the release item's recalled fields, including known_reds (a comma
 list of exact test names). Missing known_reds means none are known. Read the
 file afresh from jojobot before landing; this script writes nothing and pushes
@@ -203,6 +207,14 @@ def head_omissions(trunk):
     return missing
 
 
+def owed_inventory(trunk, release_file):
+    """Report release work at every landing; an owed patch is not a failed gate."""
+    check = os.path.join(os.path.dirname(os.path.realpath(__file__)), "check-owed-commits")
+    result = subprocess.run([sys.executable, check, trunk, "--release", release_file])
+    if result.returncode not in (0, 1):
+        raise ValueError("owed-commits inventory could not read its inputs")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trunk")
@@ -218,6 +230,7 @@ def main():
         if not isinstance(value, str):
             raise ValueError("known_reds must be a comma list of exact test names")
         known = {name.strip() for name in value.split(",") if name.strip()}
+        owed_inventory(args.trunk, args.release)
         missing = head_omissions(args.trunk)
         if missing:
             print(f"REFUSE: HEAD proof left touched crates' jobs to the boundary: {', '.join(sorted(missing))}; ticket the EM for a covering run on HEAD")

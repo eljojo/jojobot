@@ -20,7 +20,7 @@ pub const COMMIT_HANDLE_CHECK_BOUNDARY: &str = "99681a26";
 
 /// A commit after this one must end with a `Card: work:q-<slug>` trailer. The
 /// commits up to it were made before the trailer was required.
-pub const CARD_TRAILER_BOUNDARY: &str = "e31313fa6e63c3c96a43ee02b57fb13199ad0e13";
+pub const CARD_TRAILER_BOUNDARY: &str = "f209ecb7c6f2c24d48c2b489e9632737a8fa5174";
 
 /// A domain test holds this copy equal to EntityKind::ALL.
 pub const KINDS: &[&str] = &[
