@@ -24,6 +24,8 @@ use crate::writer::Writer;
 use crate::writer_log::WriterLog;
 
 pub mod codec;
+mod handle;
+pub use handle::Handle;
 
 /// **The teaching ledger a boot serves.** It is served from the event log. The
 /// writer's connection holds the one-writer lock, so a second process cannot
