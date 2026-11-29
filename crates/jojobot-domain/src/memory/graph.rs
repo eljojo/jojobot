@@ -3697,6 +3697,13 @@ pub async fn walk_in_window(
     let mut query = query.clone();
     query.select.subject = resolved_subject.clone();
     query.select.parent = resolved_parent;
+    // A parent's unreadable children must be named even when the index omits
+    // them from a field filter's candidates (rule 130).
+    if query.select.parent.is_some() && query.select.filters_facts() {
+        query.select.candidates = None;
+        query.select.candidates_exact = false;
+    }
+
     // **A trace is asked of a thing, and a thing is the same thing under every
     // handle it has worn.** The walk below matches a trace to an object by
     // handle, so a trace still naming a former one would find the object and
