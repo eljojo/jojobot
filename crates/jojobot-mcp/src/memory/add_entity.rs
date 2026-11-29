@@ -2260,3 +2260,6 @@ mod tests {
         assert!(!made, "nothing was written");
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

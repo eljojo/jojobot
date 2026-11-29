@@ -239,7 +239,7 @@ pub(super) fn expired_wrap_code(bot: &EntityId, code: &str, closed: &str) -> Cal
         &format!(
             "The window for that run closed at {closed}: a wrap code reopens a run for {} \
                  hours after the wrap.",
-            jojobot_domain::session::WRAP_WINDOW_HOURS
+            crate::windows::fill(crate::windows::WRAP)
         ),
     )
 }
@@ -367,7 +367,7 @@ pub(super) fn wrapped_run(name: &sid::Sid) -> CallToolResult {
                      so this end is the last word, except through the wrap_code its wrap handed \
                      back: pass that code as resume within {hours} hours of the wrap, and the run is a normal session again. Its chronology is the account of \
                      what happened. {again}",
-            hours = jojobot_domain::session::WRAP_WINDOW_HOURS
+            hours = crate::windows::fill(crate::windows::WRAP)
         ),
     )
 }
@@ -380,7 +380,7 @@ pub(super) fn closed_run(name: &sid::Sid, state: SessionState) -> CallToolResult
             "No session was started. Run {name} is {state} — its story has been told, \
                      so this end is the last word, except through the wrap_code its wrap handed \
                      back: pass that code as resume within {hours} hours of the wrap, and the run is a normal session again. {again}",
-            hours = jojobot_domain::session::WRAP_WINDOW_HOURS
+            hours = crate::windows::fill(crate::windows::WRAP)
         ),
     )
 }

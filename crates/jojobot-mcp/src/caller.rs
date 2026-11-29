@@ -1873,3 +1873,6 @@ mod begin_retry {
         );
     }
 }
+
+#[cfg(test)]
+mod identity_tests;

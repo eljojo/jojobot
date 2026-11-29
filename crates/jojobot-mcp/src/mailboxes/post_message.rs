@@ -2670,3 +2670,6 @@ mod tests {
         assert!(description.contains("supersedes"), "{description}");
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

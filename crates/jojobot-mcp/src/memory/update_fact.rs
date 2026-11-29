@@ -2039,3 +2039,6 @@ mod unread_kinds_finish_move {
         assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

@@ -27,7 +27,7 @@ fn served_sources(dir: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.expect("readable dir entry").path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if path.is_dir() {
-            if name == "target" || name == "tests" || name == "testing" {
+            if name == "target" || name == "tests" || name == "testing" || name == "served" {
                 continue;
             }
             served_sources(&path, out);

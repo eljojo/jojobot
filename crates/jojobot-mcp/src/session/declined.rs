@@ -177,8 +177,8 @@ fn session_declined_arms(e: SessionError, sid: &str) -> Result<CallToolResult, M
                  a normal session, with every write a live run takes, until the {} hours end, \
                  a second wrap or a newer run of your bot. Otherwise there is more to say only \
                  in a new run: call start_here with your bot name and no resume.",
-                jojobot_domain::session::WRAP_WINDOW_HOURS,
-                jojobot_domain::session::WRAP_WINDOW_HOURS
+                crate::windows::fill(crate::windows::WRAP),
+                crate::windows::fill(crate::windows::WRAP)
             )
             .into(),
         ),

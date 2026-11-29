@@ -1,11 +1,12 @@
 //! **The clock's end of a wrap window.** A wrap hands back a code, and for
-//! [`WRAP_WINDOW_HOURS`] after the wrap the run it closed is a normal session:
+//! [`jojobot_domain::session::WRAP_WINDOW_HOURS`] after the wrap the run it closed
+//! is a normal session:
 //! the code reopens it and it takes every write a live run takes, a second wrap
 //! not needed. The stores judge a window by what they hold and keep no clock, so
 //! this layer ends a window the clock has run out, in the one place each verb
 //! that writes to a run reaches, and says so in plain words.
 
-use jojobot_domain::session::{Session, SessionError, SessionId, WRAP_WINDOW_HOURS};
+use jojobot_domain::session::{Session, SessionError, SessionId};
 
 use crate::*;
 
@@ -180,62 +181,12 @@ impl Jojobot {
         let until = self
             .window_end_in_words(session.timezone.as_deref(), ends)
             .await;
+        let hours = crate::windows::fill(crate::windows::WRAP);
         format!(
-            "Until {until}, {WRAP_WINDOW_HOURS} hours after the wrap, this run is a normal \
+            "Until {until}, {hours} hours after the wrap, this run is a normal \
              session: it takes every write a live run takes, the closing story included, and \
              it need not wrap again. Wrapping again, or a newer run of this bot, closes the \
              window early."
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use jojobot_domain::session::WRAP_WINDOW_HOURS;
-
-    /// **Every served mention of the window's length is the constant.** The
-    /// tool descriptions are attributes and doc comments, which cannot read
-    /// [`WRAP_WINDOW_HOURS`], so the served texts are read here: every count
-    /// of hours written beside a wrap is the constant, and there are some.
-    #[test]
-    fn every_served_mention_of_the_wrap_window_is_the_constant() {
-        let served = [
-            include_str!("../../served-texts/tools.md"),
-            include_str!("../../served-texts/refusals.md"),
-        ];
-        let mut mentions = 0;
-        for text in served {
-            let words: Vec<&str> = text.split_whitespace().collect();
-            for (at, word) in words.iter().enumerate() {
-                // **Both spellings of a count**: "2 hours" is a number then the
-                // word, and "2-hour" is one word.
-                let count = if let Some((number, unit)) = word.split_once('-')
-                    && unit.starts_with("hour")
-                {
-                    number.parse::<i64>()
-                } else if word.starts_with("hours") && at > 0 {
-                    words[at - 1].parse::<i64>()
-                } else {
-                    continue;
-                };
-                let Ok(count) = count else {
-                    continue;
-                };
-                let near = words[at.saturating_sub(40)..(at + 40).min(words.len())].join(" ");
-                if !near.contains("wrap") {
-                    continue;
-                }
-                mentions += 1;
-                assert_eq!(count, WRAP_WINDOW_HOURS, "a served window length: {near}");
-            }
-        }
-        assert!(
-            mentions >= 5,
-            "the served texts name the window's length: {mentions}"
-        );
-        // **The one place the number is written down as a literal**: the
-        // tool descriptions are attributes that cannot read the constant, so
-        // they spell it, and the scan above holds each spelling to the value.
-        assert_eq!(WRAP_WINDOW_HOURS, 2);
     }
 }

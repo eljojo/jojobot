@@ -1758,3 +1758,6 @@ mod tests {
         assert_eq!(counts["counts"]["new"], 0, "{counts}");
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

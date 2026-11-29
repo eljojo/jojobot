@@ -42,7 +42,7 @@ pub struct OrientArgs {
     /// name is not a key: never send a `sid` here. Leave it off on a first boot —
     /// there is nothing to answer yet.
     ///
-    /// **Or the `wrap_code` a wrap handed back**, with `bot`: for 2 hours after
+    /// **Or the `wrap_code` a wrap handed back**, with `bot`: for {{wrap}} hours after
     /// the wrap it hands the wrapped run a new sid, and the run takes every
     /// write a live run takes, with no second wrap needed. No role is taken,
     /// nothing is swept and no lease renews.
@@ -56,7 +56,7 @@ pub struct OrientArgs {
     /// `resume`.
     /// Without the code, or with a code that is another bot's or already used,
     /// the answer is the full boot less the charter. A wrap code sent after the
-    /// 2 hours is refused and the answer says when the window closed.
+    /// {{wrap}} hours is refused and the answer says when the window closed.
     #[serde(default)]
     pub(crate) resume: Option<String>,
     /// **A skill to read, by the name the index gave it.** A boot lists the
@@ -2529,3 +2529,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

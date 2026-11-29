@@ -1662,3 +1662,6 @@ mod tests {
         assert!(inside.get("past_the_end").is_none(), "{inside}");
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

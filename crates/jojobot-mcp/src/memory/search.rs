@@ -3677,3 +3677,6 @@ mod tests {
         assert!(past.get("searched").is_none(), "{past}");
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

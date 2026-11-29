@@ -370,3 +370,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

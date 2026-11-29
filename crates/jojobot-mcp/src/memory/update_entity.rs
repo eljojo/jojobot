@@ -2030,3 +2030,6 @@ mod unread_kinds_finish_the_entity_edit {
         assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

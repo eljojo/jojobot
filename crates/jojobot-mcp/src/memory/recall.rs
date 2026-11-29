@@ -5350,3 +5350,6 @@ fn no_sid_note(thing: &str) -> String {
 }
 
 mod question;
+
+#[cfg(test)]
+mod surface_tests;

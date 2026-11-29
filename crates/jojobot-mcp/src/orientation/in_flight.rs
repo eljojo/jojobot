@@ -231,7 +231,7 @@ impl Jojobot {
                 "If you hold the wrap_code its wrap handed back, call start_here \
                 with this bot and resume set to that code: for {} hours after the wrap the run is \
                 a normal session and stays wrapped, and a newer run of the bot ends that window early.",
-                jojobot_domain::session::WRAP_WINDOW_HOURS
+                crate::windows::fill(crate::windows::WRAP)
             )
             .into();
         }

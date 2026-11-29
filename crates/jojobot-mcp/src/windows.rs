@@ -1,16 +1,18 @@
-//! **The three windows prose states, written from their constants.**
+//! **The four windows prose states, written from their constants.**
 //!
 //! A model reads that a role is held for some minutes, that a stopped run is
-//! offered back for some days and that a code is good for some minutes. Each is
-//! a constant in the build, and a sentence that states the number by hand says
+//! offered back for some days, that a code is good for some minutes and that a
+//! wrap window lasts some hours. Each is a constant in the build, and a sentence that states the number by hand says
 //! the old number the day the constant moves.
 //!
 //! So prose carries a token where the number goes, and [`fill`] puts the number
-//! in: `{{lease}}`, `{{offer}}` and `{{code}}`. A description is filled when the
-//! router is built, the essay when it is read, and a refusal where it is made.
+//! in: `{{lease}}`, `{{offer}}`, `{{code}}` and `{{wrap}}`. A description is filled
+//! when the router is built, the essay when it is read, and a refusal where it is made.
 //! The words around a token are the author's; the number is the constant's.
 
-use jojobot_domain::session::{LEASE_FRESHNESS, LEASE_RENEWS_AFTER, OFFER_ABANDONED_WITHIN};
+use jojobot_domain::session::{
+    LEASE_FRESHNESS, LEASE_RENEWS_AFTER, OFFER_ABANDONED_WITHIN, WRAP_WINDOW_HOURS,
+};
 
 /// The token for how long a held role stays held without a write.
 pub(crate) const LEASE: &str = "{{lease}}";
@@ -20,6 +22,8 @@ pub(crate) const RENEWAL: &str = "{{renewal}}";
 pub(crate) const OFFER: &str = "{{offer}}";
 /// The token for how long a code the operator was sent stays good.
 pub(crate) const CODE: &str = "{{code}}";
+/// The wrap window in hours; prose supplies the unit, including adjectival forms.
+pub(crate) const WRAP: &str = "{{wrap}}";
 
 /// `45 minutes`: the lease, whole minutes.
 pub(crate) fn lease() -> String {
@@ -69,6 +73,7 @@ pub(crate) fn fill(text: &str) -> String {
         .replace(RENEWAL, &renewal())
         .replace(OFFER, &offer())
         .replace(CODE, &code())
+        .replace(WRAP, &WRAP_WINDOW_HOURS.to_string())
 }
 
 /// Whether any token is still in `text`: a token that reached a reader is a
@@ -79,6 +84,7 @@ pub(crate) fn unfilled(text: &str) -> bool {
         || text.contains("{{renewal}}")
         || text.contains("{{offer}}")
         || text.contains("{{code}}")
+        || text.contains("{{wrap}}")
 }
 
 #[cfg(test)]
@@ -94,6 +100,7 @@ mod tests {
         assert_eq!(renewal(), "4 minutes 30 seconds");
         assert_eq!(offer(), "7 days");
         assert_eq!(code(), "10 minutes");
+        assert_eq!(fill("{{wrap}} hours"), "2 hours");
     }
 
     #[test]
@@ -107,6 +114,10 @@ mod tests {
         assert!(!unfilled(&fill(text)));
         assert!(unfilled(text));
         assert_eq!(fill("no token here"), "no token here");
+        let wrap = "{{wrap}} hours; {{wrap}}-hour";
+        assert!(unfilled(wrap));
+        assert_eq!(fill(wrap), "2 hours; 2-hour");
+        assert!(!unfilled(&fill(wrap)));
     }
 
     #[test]

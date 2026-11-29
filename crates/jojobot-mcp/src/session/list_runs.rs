@@ -934,3 +934,6 @@ mod tests {
         assert!(how.contains("start_here"), "{how}");
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

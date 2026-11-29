@@ -939,3 +939,6 @@ mod tests {
         assert!(body.get("searched").is_none(), "{body}");
     }
 }
+
+#[cfg(test)]
+mod surface_tests;

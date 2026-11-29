@@ -49,7 +49,7 @@ impl Jojobot {
                        ask_for_code. A resume note in `journal` is for a run \
                        that goes quiet; it is picked up by name once the lease has \
                        passed, and a key never travels. THE FIRST WRAP ALSO HANDS BACK \
-                       A `wrap_code`: start_here with it as resume reopens the run for 2 \
+                       A `wrap_code`: start_here with it as resume reopens the run for {{wrap}} \
                        hours as a normal session, any write and the closing story \
                        included, with no second wrap needed; a second wrap or a newer run \
                        ends it early. A second wrap's answer carries no `wrap_code`. THE ANSWER IS A RECEIPT: it omits the story; \
@@ -2755,3 +2755,6 @@ mod tests {
 
     mod role_release;
 }
+
+#[cfg(test)]
+mod surface_tests;
