@@ -404,17 +404,6 @@ mod tests {
         log_contract_part(4).await;
     }
 
-    /// Part 11 stops at `a_store_refuses_a_text_edit_nothing_applied`: it holds that a store
-    /// reached without the mention layer refuses a find and replace nothing applied. The write
-    /// handle applies the edit itself, so a patch that carries one is written: the premise (a
-    /// store below the layer) does not exist on the log path. The cases after it in the part
-    /// have not run over the log.
-    #[tokio::test]
-    #[ignore = "the case holds a store below the mention layer refuses an unapplied text edit; the write handle applies it"]
-    async fn the_contract_holds_over_the_log_part_11() {
-        log_contract_part(11).await;
-    }
-
     /// **The families of the contract that are not dealt into its parts**, each over a world of
     /// its own: numbering, typed kinds and addresses, links at write, receipts, record capacity,
     /// what a claim stands for, apps and role claims. They ran against the real store alone.

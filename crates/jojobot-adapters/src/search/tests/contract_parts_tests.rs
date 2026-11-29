@@ -51,14 +51,6 @@ async fn the_contract_holds_over_the_log_index_part_04() {
     log_searchable_contract_part(4).await;
 }
 
-/// Part 11 stops at the same case as the memory contract: a store reached without the mention
-/// layer refuses a text edit nothing applied, and the write handle applies the edit itself.
-#[tokio::test]
-#[ignore = "the case holds a store below the mention layer refuses an unapplied text edit; the write handle applies it"]
-async fn the_contract_holds_over_the_log_index_part_11() {
-    log_searchable_contract_part(11).await;
-}
-
 /// **Every case of the searchable contract, alone on a log world and its index.** A part stops
 /// at its first failing memory case, so the retrieval cases of parts 04 and 11 never ran over
 /// the log index. Each position runs by itself on a world of its own, but the two memory cases
