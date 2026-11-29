@@ -80,7 +80,6 @@ impl Jojobot {
                        direction, a second call: recall that bot with follow, relation \
                        reports_to, direction in."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, set_charter.
     pub(crate) async fn set_charter(
         &self,
         Parameters(args): Parameters<SetCharterArgs>,
@@ -142,7 +141,7 @@ impl Jojobot {
         };
         crate::changed::note_changed(&mut body, changed);
         reads.note(&mut body);
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body))
     }
 }
 

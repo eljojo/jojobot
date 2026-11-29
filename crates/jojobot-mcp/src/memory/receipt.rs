@@ -62,6 +62,18 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
     }
 }
 
+/// **A write's receipt body, composed as an indivisible core.** The core
+/// ships whole; a core above the ceiling is served over budget and says so.
+pub(crate) fn composed_receipt(body: serde_json::Value) -> serde_json::Value {
+    use crate::answer::compose::{Answer, Budget, compose};
+    compose(
+        &Answer::new(body, Vec::new()),
+        Budget::of_setting(crate::write_receipts::saving()),
+        &std::collections::BTreeSet::new(),
+    )
+    .served
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
