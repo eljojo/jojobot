@@ -520,12 +520,13 @@ impl Jojobot {
             obj.insert(
                 "first_claim".into(),
                 fact_receipt_json(
-                    &self.reads.kind_set().await.unwrap_or_default(),
+                    &fill_reads.kinds(&self.reads).await,
                     fact,
                     self.dated(None, args.sid.as_deref()).await?,
                 ),
             );
         }
+        fill_reads.note(&mut body);
         // **The line a write ends with, when it gave the thing a day to
         // fall due on.** A creation holds nothing before it, so no stored
         // day is ever taken off here.

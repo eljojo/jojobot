@@ -107,8 +107,10 @@ impl Jojobot {
         error: MemoryError,
     ) -> Result<CallToolResult, McpError> {
         let word = super::declined::memory_fix_by(&error);
-        let kinds = self.reads.kind_set().await.unwrap_or_default();
+        let reads = super::reads_left::ReadsLeft::default();
+        let kinds = reads.kinds(&self.reads).await;
         let mut body = fact_receipt_json(&kinds, source, day);
+        reads.note(&mut body);
         body["schedule_not_written"] = format!(
             "Your claim landed at {}, but the computed schedule was not written: {error}",
             source.address()
@@ -132,5 +134,39 @@ impl Jojobot {
         };
         way.write_into(&mut body);
         json_result(&body)
+    }
+}
+
+#[cfg(test)]
+mod unread_kinds_schedule {
+    use super::*;
+    use crate::harness::*;
+    use crate::memory::unread_kinds_tests::*;
+
+    #[tokio::test]
+    async fn unread_kinds_schedule_failure_receipt() {
+        let healthy = handler();
+        let (fact, _) = recorded(&healthy).await;
+        let error = || MemoryError::Store("the schedule write failed".into());
+        let well = json_of(
+            &healthy
+                .check_in_schedule_not_written(&fact, fact.recorded_at, error())
+                .await
+                .unwrap(),
+        );
+        let (blind, faults) = blind_when(
+            &healthy,
+            |state| has_claim(state, "thing:alpha", "the stored claim"),
+            1,
+        );
+        let told = json_of(
+            &blind
+                .check_in_schedule_not_written(&fact, fact.recorded_at, error())
+                .await
+                .unwrap(),
+        );
+        named(&told, &faults);
+        same_fields(&told, well);
+        assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
     }
 }

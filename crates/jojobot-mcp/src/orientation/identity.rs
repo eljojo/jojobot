@@ -28,6 +28,7 @@ pub(crate) fn booting_unknown(
     attempted: &EntityId,
     candidates: &[EntityMatch],
     index: &[Entity],
+    reads: &crate::memory::reads_left::ReadsLeft,
 ) -> CallToolResult {
     // **By the `kind` column, not the handle's prefix.** They agree today only
     // because a handle's kind is parsed off its own prefix — the coincidence a
@@ -85,6 +86,7 @@ pub(crate) fn booting_unknown(
         body["bots_left_out"] = left_out;
     }
     how_to_proceed.write_into(&mut body);
+    reads.note(&mut body);
     CallToolResult::success(vec![ContentBlock::text(body.to_string())])
 }
 
@@ -1736,6 +1738,7 @@ mod tests {
             &EntityId("bot:nobody".into()),
             &[],
             &index,
+            &crate::memory::reads_left::ReadsLeft::default(),
         );
         let body = crate::harness::json_of(&refused);
         let roster = body["bots"]

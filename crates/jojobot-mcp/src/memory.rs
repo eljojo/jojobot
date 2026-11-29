@@ -94,6 +94,8 @@ pub mod status_words;
 #[cfg(test)]
 pub mod testing;
 pub mod unlocks;
+#[cfg(test)]
+mod unread_kinds_tests;
 pub mod update_entity;
 pub mod update_fact;
 pub mod view_run;

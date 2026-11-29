@@ -943,7 +943,7 @@ impl Jojobot {
         // write answers as of today, so a receipt answering as of the
         // claim's day contradicts it inside one session.
         let mut body = fact_receipt_json(
-            &self.reads.kind_set().await.unwrap_or_default(),
+            &reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
         );
@@ -1036,7 +1036,7 @@ impl Jojobot {
             && jojobot_domain::memory::entries::is_entry(&fact)
             && let jojobot_domain::memory::entries::Named::Several(things) =
                 jojobot_domain::memory::entries::named_in(
-                    &self.reads.kind_set().await.unwrap_or_default(),
+                    &reads.kinds(&self.reads).await,
                     &fact.content,
                     &fact.subject,
                 )
@@ -2012,11 +2012,13 @@ impl Jojobot {
         }
         self.beat("capture", fact.subject.as_str(), args.sid.as_deref())
             .await;
+        let reads = super::reads_left::ReadsLeft::default();
         let mut body = fact_receipt_json(
-            &self.reads.kind_set().await.unwrap_or_default(),
+            &reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
         );
+        reads.note(&mut body);
         if let Some(behind) = schedule_behind {
             crate::answer::note_fold_behind(&mut body, behind);
         }
@@ -2307,3 +2309,41 @@ mod former_handle_size_tests;
 mod retyped_subject_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod unread_kinds_capture_finished {
+    use super::*;
+    use crate::harness::*;
+    use crate::memory::testing::*;
+    use crate::memory::unread_kinds_tests::*;
+
+    #[tokio::test]
+    async fn unread_kinds_capture_finished_receipt() {
+        let healthy = handler();
+        let (fact, recorded) = recorded(&healthy).await;
+
+        let args = capture_args("thing:alpha", "the stored claim");
+        let caller = caller();
+        let well = json_of(
+            &healthy
+                .capture_finished(&args, &caller, recorded.clone())
+                .await
+                .unwrap(),
+        );
+        assert!(well.get("reads_left").is_none(), "{well}");
+        let (blind, faults) = blind_when(
+            &healthy,
+            |state| has_claim(state, "thing:alpha", "the stored claim"),
+            1,
+        );
+        let told = json_of(
+            &blind
+                .capture_finished(&args, &caller, recorded)
+                .await
+                .unwrap(),
+        );
+        named(&told, &faults);
+        same_fields(&told, well);
+        assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
+    }
+}

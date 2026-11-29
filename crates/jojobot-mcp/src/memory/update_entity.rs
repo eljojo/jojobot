@@ -535,7 +535,7 @@ impl Jojobot {
                     obj.insert(
                         "claim".into(),
                         fact_receipt_json(
-                            &self.reads.kind_set().await.unwrap_or_default(),
+                            &floor_reads.kinds(&self.reads).await,
                             fact,
                             self.dated(None, args.sid.as_deref()).await?,
                         ),
@@ -637,17 +637,19 @@ impl Jojobot {
         }
         self.beat("update_entity", entity.id.as_str(), args.sid.as_deref())
             .await;
+        let receipt_reads = super::reads_left::ReadsLeft::default();
         let mut body = entity_json(&entity);
         if let Some(obj) = body.as_object_mut() {
             obj.insert(
                 "claim".into(),
                 fact_receipt_json(
-                    &self.reads.kind_set().await.unwrap_or_default(),
+                    &receipt_reads.kinds(&self.reads).await,
                     &claim,
                     self.dated(None, args.sid.as_deref()).await?,
                 ),
             );
         }
+        receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);
         crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());
         json_result(&body)
@@ -1990,5 +1992,46 @@ mod tests {
             );
         }
         assert!(refused_somewhere, "no failed read refused the mark");
+    }
+}
+
+#[cfg(test)]
+mod unread_kinds_finish_the_entity_edit {
+    use super::*;
+    use crate::harness::*;
+    use crate::memory::testing::*;
+    use crate::memory::unread_kinds_tests::*;
+
+    #[tokio::test]
+    async fn unread_kinds_finish_the_entity_edit_receipt() {
+        let healthy = handler();
+        let (fact, recorded) = recorded(&healthy).await;
+
+        let args = serde_json::from_value(
+            serde_json::json!({"handle":"thing:alpha", "sets":{"colour":"red"}, "sid":TEST_SID}),
+        )
+        .unwrap();
+        let caller = caller();
+        let well = json_of(
+            &healthy
+                .finish_the_entity_edit(&args, &caller, recorded.clone())
+                .await
+                .unwrap(),
+        );
+        assert!(well.get("reads_left").is_none(), "{well}");
+        let (blind, faults) = blind_when(
+            &healthy,
+            |state| has_claim(state, "thing:alpha", "the stored claim"),
+            1,
+        );
+        let told = json_of(
+            &blind
+                .finish_the_entity_edit(&args, &caller, recorded)
+                .await
+                .unwrap(),
+        );
+        named(&told, &faults);
+        same_fields(&told, well);
+        assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
     }
 }

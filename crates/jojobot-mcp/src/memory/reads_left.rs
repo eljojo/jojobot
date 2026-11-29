@@ -13,6 +13,20 @@ use std::sync::Mutex;
 pub(crate) struct ReadsLeft(Mutex<Vec<(&'static str, String)>>);
 
 impl ReadsLeft {
+    /// A landed write keeps its receipt when the kinds cannot be read, and names the default.
+    pub(crate) async fn kinds(
+        &self,
+        reads: &jojobot_domain::log::claims::Reads,
+    ) -> jojobot_domain::memory::kinds::KindSet {
+        match reads.kind_set().await {
+            Ok(kinds) => kinds,
+            Err(error) => {
+                self.left(RECEIPT_KINDS, "kind_set", &error);
+                Default::default()
+            }
+        }
+    }
+
     /// **Record that the answer could not work `what` out**, because `read`
     /// failed, after logging the failure.
     pub(crate) fn left(
@@ -80,6 +94,9 @@ impl ReadsLeft {
         }
     }
 }
+
+/// The kinds used to render the receipt could not be read.
+pub(crate) const RECEIPT_KINDS: &str = "receipt_kinds";
 
 /// The key the block rides under.
 pub(crate) const KEY: &str = "reads_left";

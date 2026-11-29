@@ -1165,7 +1165,7 @@ impl Jojobot {
                 )
                 .await;
                 let mut body = fact_receipt_json(
-                    &self.reads.kind_set().await.unwrap_or_default(),
+                    &reads.kinds(&self.reads).await,
                     &fact,
                     self.dated(None, args.sid.as_deref()).await?,
                 );
@@ -1843,14 +1843,16 @@ impl Jojobot {
         }
         self.beat("update_fact", &address.to_string(), args.sid.as_deref())
             .await;
+        let receipt_reads = super::reads_left::ReadsLeft::default();
         let mut body = fact_receipt_json(
-            &self.reads.kind_set().await.unwrap_or_default(),
+            &receipt_reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
         );
         if let Some(marked) = &marked {
             super::archive_mark::note_the_mark(&mut body, marked);
         }
+        receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);
         crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());
         json_result(&body)
@@ -1932,8 +1934,9 @@ impl Jojobot {
         }
         self.beat("update_fact", &address.to_string(), args.sid.as_deref())
             .await;
+        let receipt_reads = super::reads_left::ReadsLeft::default();
         let mut body = fact_receipt_json(
-            &self.reads.kind_set().await.unwrap_or_default(),
+            &receipt_reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
         );
@@ -1941,6 +1944,7 @@ impl Jojobot {
         if let Some(marked) = &marked {
             super::archive_mark::note_the_mark(&mut body, marked);
         }
+        receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);
         crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());
         json_result(&body)
@@ -1953,3 +1957,81 @@ mod tests;
 #[cfg(test)]
 #[path = "update_fact/legacy_resume_tests.rs"]
 mod legacy_resume_tests;
+
+#[cfg(test)]
+mod unread_kinds_finish_the_edit {
+    use super::*;
+    use crate::harness::*;
+    use crate::memory::testing::*;
+    use crate::memory::unread_kinds_tests::*;
+
+    #[tokio::test]
+    async fn unread_kinds_finish_the_edit_receipt() {
+        let healthy = handler();
+        let (fact, recorded) = recorded(&healthy).await;
+
+        let args = update_args(&fact.address().to_string());
+        let caller = caller();
+        let well = json_of(
+            &healthy
+                .finish_the_edit(&args, &caller, recorded.clone())
+                .await
+                .unwrap(),
+        );
+        assert!(well.get("reads_left").is_none(), "{well}");
+        let (blind, faults) = blind_when(
+            &healthy,
+            |state| has_claim(state, "thing:alpha", "the stored claim"),
+            1,
+        );
+        let told = json_of(
+            &blind
+                .finish_the_edit(&args, &caller, recorded)
+                .await
+                .unwrap(),
+        );
+        named(&told, &faults);
+        same_fields(&told, well);
+        assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod unread_kinds_finish_move {
+    use super::*;
+    use crate::harness::*;
+    use crate::memory::testing::*;
+    use crate::memory::unread_kinds_tests::*;
+
+    #[tokio::test]
+    async fn unread_kinds_finish_move_receipt() {
+        let healthy = handler();
+        let (fact, mut recorded) = recorded(&healthy).await;
+        recorded.note = Some(
+            super::super::documents::MovePlan {
+                head_order: "0".into(),
+                head_edges: None,
+                rest: Vec::new(),
+            }
+            .frozen_for(false),
+        );
+        let args = update_args(&fact.address().to_string());
+        let caller = caller();
+        let well = json_of(
+            &healthy
+                .finish_move(&args, &caller, recorded.clone())
+                .await
+                .unwrap(),
+        );
+        assert!(well.get("reads_left").is_none(), "{well}");
+        let (blind, faults) = blind_when(
+            &healthy,
+            |state| has_claim(state, "thing:alpha", "the stored claim"),
+            1,
+        );
+        let told = json_of(&blind.finish_move(&args, &caller, recorded).await.unwrap());
+        named(&told, &faults);
+        same_fields(&told, well);
+        assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
+    }
+}
