@@ -426,10 +426,9 @@ jobs:
   # the check lane allows one test binary, so only this job runs it, with a
   # deadline of its own (scripts/memory-day). It is a report: no number gates, it
   # is none of the checks main requires, and it runs the check's plan, so a
-  # docs-only change skips it. **The run step carries continue-on-error and is not
-  # wrapped in stop-with-siblings**, because this forge fails the run when a job
-  # fails and the siblings stop on a red job: a replay that ran out of time must
-  # not stop the check. The step's own lines say ok, FAILED or TIMED OUT.
+  # docs-only change skips it. The run step fails the job when setup or the day
+  # fails, so a green memory job proves that the measurement ran. The step's own
+  # lines say ok, FAILED or TIMED OUT.
   # The 80-minute timeout is the script's 3,600 s deadline and 20 minutes for the runner
   # cleanup, the downloads and the verdict. The server runs on jemalloc: the case took
   # 1,450 to 1,527 s there on free runners, against 2,666 s on glibc.
@@ -465,7 +464,6 @@ jobs:
           name: boot-store
           path: target/boot-store
       - if: ${{ steps.plan.outputs.fast != 'true' }}
-        continue-on-error: true
         run: nix develop -c make memory CI_ROOT=${{ env.CI_ROOT }}
         env:
           BAR_BUNDLE: target/bundle/manifest.json
@@ -479,8 +477,7 @@ jobs:
             target/bar/*.log
           retention-days: 7
           if-no-files-found: ignore
-      # **The job's last line says how the day went**: the run step cannot fail the
-      # job, so a failed or timed-out day would otherwise read green.
+      # Keep the day's verdict visible after a failed run step.
       - name: Memory day verdict
         if: ${{ steps.plan.outputs.fast != 'true' && !cancelled() }}
         run: |
