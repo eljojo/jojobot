@@ -6083,9 +6083,52 @@ async fn a_page_that_maps_status_words_says_when_the_instance_record_cannot_be_r
 /// The index must stay usable at the instance's entity and claim counts.
 #[tokio::test]
 async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
+    use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
     use jojobot_domain::log::claims::{emit, import};
     use jojobot_domain::log::{ObjectId, RecordId};
+    use jojobot_domain::memory::{Entity, MemoryError};
+    use jojobot_query_api::{
+        Answered, Answerer, Failed, QueryHandle, Question, SearchQuestion, Searched,
+    };
+    use tower::ServiceExt;
+
+    struct TimedQueries {
+        inner: QueryHandle,
+        phases: Arc<std::sync::Mutex<Vec<(&'static str, std::time::Duration)>>>,
+    }
+    #[async_trait::async_trait]
+    impl Answerer for TimedQueries {
+        async fn ask(&self, asker: &Actor, question: Question) -> Result<Answered, Failed> {
+            let phase = if question.view.is_some() {
+                "due"
+            } else if question.query.include.counted {
+                "counted"
+            } else {
+                "other_query"
+            };
+            let started = std::time::Instant::now();
+            let answer = self.inner.ask(asker, question).await;
+            self.phases.lock().unwrap().push((phase, started.elapsed()));
+            answer
+        }
+        async fn search(
+            &self,
+            asker: &Actor,
+            question: SearchQuestion,
+        ) -> Result<Searched, MemoryError> {
+            self.inner.search(asker, question).await
+        }
+        async fn entity_index(&self, asker: &Actor) -> Result<Vec<Entity>, MemoryError> {
+            let started = std::time::Instant::now();
+            let answer = self.inner.entity_index(asker).await;
+            self.phases
+                .lock()
+                .unwrap()
+                .push(("entity_index", started.elapsed()));
+            answer
+        }
+    }
     let board = memory_for_the_homepage().await;
     let sample = board
         .reads()
@@ -6161,11 +6204,59 @@ async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
         }
     }
     board.stack.harness.submit_events(events).await;
-    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+    let phases = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let queries = QueryHandle::from(Arc::new(TimedQueries {
+        inner: jojobot_mcp::memory::view_run::handle(
+            board.reads(),
+            board.sessions.clone(),
+            board.stack.search.clone(),
+        ),
+        phases: phases.clone(),
+    }) as Arc<dyn Answerer>);
+    // The production page router and query implementation, with timing only in this test.
+    let router: axum::Router = jojobot_ui::pages_router(jojobot_ui::PageState {
+        queries,
+        mail: jojobot_mcp::mailboxes::operator_rail::rail(board.reads(), board.mailboxes.clone()),
+        commands: jojobot_mcp::mailboxes::operator_rail::commands(
+            board.reads(),
+            board.mailboxes.clone(),
+            Clock::Real,
+        ),
+        clock: Clock::Real,
+        admits_exactly_one_person: true,
+        origin: "http://localhost".into(),
+    });
     let started = std::time::Instant::now();
-    let body = read_text(&client, addr, "/", &cookie).await;
+    let response = router
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
     let elapsed = started.elapsed();
-    ct.cancel();
+    let body = String::from_utf8(bytes.to_vec()).unwrap();
+    let measured = phases.lock().unwrap();
+    let mut queries_elapsed = std::time::Duration::ZERO;
+    let mut table = String::new();
+    for (phase, duration) in measured.iter() {
+        queries_elapsed += *duration;
+        let line = format!("INDEXPHASE {phase} {duration:?}");
+        eprintln!("{line}");
+        table.push_str(&line);
+        table.push('\n');
+    }
+    let remaining = elapsed.saturating_sub(queries_elapsed);
+    let tail = format!("INDEXPHASE html_and_handler {remaining:?}\nINDEXPHASE total {elapsed:?}");
+    eprintln!("{tail}");
+    table.push_str(&tail);
+    assert_eq!(status, axum::http::StatusCode::OK, "{table}");
     let work = element(&body, "kind-work", "section");
     assert!(work.contains("<span class=\"n\">2360</span>"), "{work}");
     let projects = element(&body, "kind-project", "section");
@@ -6186,6 +6277,6 @@ async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
     }
     assert!(
         elapsed < std::time::Duration::from_millis(500),
-        "index render exceeded 500ms: {elapsed:?}"
+        "index render exceeded 500ms: {elapsed:?}\n{table}"
     );
 }
