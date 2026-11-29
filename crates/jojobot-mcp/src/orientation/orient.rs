@@ -540,7 +540,8 @@ impl Jojobot {
         if !by_wrap_code && let Some(bot) = bot {
             let role = claim.unwrap_or_else(|| bot.slug());
             let held = match self.reads.fields(bot).await {
-                Ok(fields) => fields,
+                Ok(fields) => Some(fields),
+                Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => None,
                 Err(error) => {
                     tracing::warn!(%error, %bot, "required-agent admission could not read the bot's fields");
                     return json_result(&serde_json::json!({"session": {
@@ -552,7 +553,7 @@ impl Jojobot {
             };
             // The same agent rule gates plain boots and role claims before either starts a run.
             if jojobot_domain::session::role_agent::claim_lacks_required_agent(
-                Some(&held),
+                held.as_ref(),
                 agent,
                 runs_agent.as_deref(),
                 redeem.is_some_and(|word| word.bot == *bot),
