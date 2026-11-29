@@ -666,6 +666,103 @@ mod tests {
     use super::*;
     use jojobot_domain::memory::NewEntity;
 
+    #[tokio::test]
+    async fn the_scan_names_only_the_stored_record_over_the_ceiling() {
+        use jojobot_domain::memory::{FactPatch, NewFact};
+
+        let memory = crate::harness::Served::bare();
+        let subject = EntityId("thing:alpha".into());
+        memory
+            .writes
+            .add_entity(NewEntity::new(subject.clone(), "Alpha", "fixture"))
+            .await
+            .expect("the thing lands")
+            .written()
+            .expect("not blocked");
+        let now = "2026-11-25T01:00:00Z".parse().expect("a moment");
+        let mut addresses = Vec::new();
+        for over in [true, false] {
+            let mut new =
+                NewFact::about(subject.clone(), "record", jiff::civil::date(2026, 11, 25));
+            new.details = Some("x".into());
+            let fact = memory
+                .writes
+                .capture(new)
+                .await
+                .expect("the record lands")
+                .written()
+                .expect("not blocked");
+            let scan = memory.reads.scan().await.expect("the stored records read");
+            let doc = scan
+                .iter()
+                .find(|doc| {
+                    doc.entity
+                        .as_ref()
+                        .is_some_and(|entity| entity.id == subject)
+                })
+                .expect("the thing is scanned");
+            let measured = measure_record(
+                &fact,
+                doc.entity.as_ref().expect("the thing"),
+                doc.fields.clone(),
+                now,
+                false,
+            );
+            let length = if over {
+                28_001
+            } else {
+                measured.room - measured.size
+            };
+            memory
+                .writes
+                .update_fact(
+                    &fact.address(),
+                    FactPatch {
+                        details: Some("x".repeat(length)),
+                        ..Default::default()
+                    },
+                    &EntityId("bot:sigma".into()),
+                )
+                .await
+                .expect("the edit lands")
+                .written()
+                .expect("not blocked");
+            addresses.push(fact.address().to_string());
+        }
+        let scan = memory.reads.scan().await.expect("the stored records read");
+        let doc = scan
+            .iter()
+            .find(|doc| {
+                doc.entity
+                    .as_ref()
+                    .is_some_and(|entity| entity.id == subject)
+            })
+            .expect("the thing is scanned");
+        let under = doc
+            .facts
+            .iter()
+            .find(|fact| fact.address().to_string() == addresses[1])
+            .expect("the stored record just under the ceiling");
+        let measured = measure_record(
+            under,
+            doc.entity.as_ref().expect("the thing"),
+            doc.fields.clone(),
+            now,
+            false,
+        );
+        assert_eq!(measured.room - measured.size, 1);
+        let found = stored_records_over_the_ceiling(&scan, now);
+        assert_eq!(
+            found
+                .over
+                .iter()
+                .map(|record| record.address.as_str())
+                .collect::<Vec<_>>(),
+            vec![addresses[0].as_str()]
+        );
+        assert!(found.things_over.is_empty());
+    }
+
     /// **The guard keeps back room for every note a read adds about what it left
     /// out, at the width the note can grow to.** A note a read of one thing can
     /// carry, built by the one function the verb builds it with, fits inside
