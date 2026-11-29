@@ -928,6 +928,32 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn an_operator_code_takes_a_requires_agent_role_without_an_agent() {
+        let jojobot = instance().await;
+        jojobot
+            .writes
+            .capture(NewFact {
+                fields: [("requires_agent".into(), "true".into())].into(),
+                sets: ["requires_agent".into()].into(),
+                ..NewFact::about(gamma(), "Boot with an agent", day())
+            })
+            .await
+            .expect("the manager marks the bot");
+        let (challenge, code) = asked(&jojobot).await;
+        let mut args = boot_with_code("gamma", challenge.as_str(), &code);
+        args.claim = Some("dev-dispatch".into());
+        args.resume = Some("new".into());
+        let answer = json_of(
+            &jojobot
+                .start_here(Parameters(args))
+                .await
+                .expect("boot answered"),
+        );
+        assert_eq!(answer["session"]["claim"]["status"], "taken", "{answer}");
+        assert!(answer["session"]["sid"].is_string(), "{answer}");
+    }
+
     /// Ask for a code for `gamma` as the engine does, and read it out of the
     /// operator's box. Returns the challenge's handle and the code.
     async fn asked(jojobot: &Jojobot) -> (EntityId, String) {

@@ -598,6 +598,68 @@ impl Jojobot {
             }
             _ => None,
         };
+        // A resumed or already-held run supplies its recorded agent before attach can mint a key.
+        let existing = running_as
+            .as_ref()
+            .and_then(|(sid, _)| self.registry.lookup_key(sid))
+            .or_else(|| resume.and_then(|name| self.registry.lookup_name(name)))
+            .or_else(|| reported_run.and_then(|name| self.registry.lookup_name(name)))
+            .or_else(|| {
+                arrived_with
+                    .filter(|_| resume.is_none())
+                    .and_then(|sid| self.registry.lookup_key(sid))
+            })
+            .filter(|held| Some(&held.bot) == bot);
+        let mut runs_agent = match existing.and_then(|held| held.card) {
+            Some(card) => self
+                .sessions
+                .read_session(&card)
+                .await
+                .ok()
+                .and_then(|run| run.agent),
+            None => None,
+        };
+        if by_wrap_code && let (Some(bot), Some(code)) = (bot, resume) {
+            runs_agent = self.sessions.sessions_of(bot).await.ok().and_then(|runs| {
+                runs.into_iter()
+                    .find(|run| {
+                        run.wrap_window
+                            .as_ref()
+                            .is_some_and(|window| window.answers_to(code))
+                    })
+                    .and_then(|run| run.agent)
+            });
+        }
+        if let Some(bot) = bot {
+            let role = claim.unwrap_or_else(|| bot.slug());
+            let held = match self.reads.fields(bot).await {
+                Ok(fields) => Some(fields),
+                Err(e) => {
+                    tracing::warn!(error = %e, %bot, role, "the claiming bot could not be read");
+                    return json_result(
+                        &serde_json::json!({"session": {"available": false, "claim": unavailable_claim(
+                            role, "the claim could not be decided, because the bot that claims could not be read. Nothing is held."
+                        )}}),
+                    );
+                }
+            };
+            // The same agent rule gates plain boots and role claims before either starts a run.
+            if jojobot_domain::session::role_agent::claim_lacks_required_agent(
+                held.as_ref(),
+                agent,
+                runs_agent.as_deref(),
+                redeem.is_some_and(|word| word.bot == *bot),
+            ) {
+                return json_result(
+                    &serde_json::json!({"session": {"available": false, "claim": {
+                        "role": role,
+                        "status": "refused",
+                        FixBy::KEY: FixBy::Change.as_token(),
+                        "how_to_proceed": crate::memory::role_needs_agent_way_forward(role),
+                    }}}),
+                );
+            }
+        }
         let mut session = match bot {
             None => serde_json::Value::Null,
             Some(_) if reported_run.is_some() => serde_json::json!({
@@ -699,19 +761,6 @@ impl Jojobot {
                         },
                     );
                 }
-                // **The agent this run recorded at its boot**, which a claim that
-                // names none keeps on the role. A run with no card, or none
-                // recorded, supplies nothing and the role is written blank.
-                let runs_agent = match self.registry.lookup_key(&sid).and_then(|h| h.card) {
-                    Some(card) => self
-                        .sessions
-                        .read_session(&card)
-                        .await
-                        .ok()
-                        .and_then(|run| run.agent)
-                        .filter(|recorded| !recorded.is_empty()),
-                    None => None,
-                };
                 let outcome = self
                     .decide_role_claim(
                         bot,
@@ -1253,34 +1302,6 @@ impl Jojobot {
                      read. Nothing is held.",
                 );
             }
-        }
-        // **A bot that says its role claims need an agent refuses a claim that names
-        // none**, unless the operator's word presented for this bot takes it. The
-        // bot is the one that carries the role: the ownership check above refused
-        // any other bot that does not own it.
-        let held = match self.reads.fields(bot).await {
-            Ok(fields) => Some(fields),
-            Err(e) => {
-                tracing::warn!(error = %e, %bot, role, "the claiming bot could not be read");
-                return unavailable_claim(
-                    role,
-                    "the claim could not be decided, because the bot that claims could not \
-                     be read. Nothing is held.",
-                );
-            }
-        };
-        if jojobot_domain::session::role_agent::claim_lacks_required_agent(
-            held.as_ref(),
-            agent,
-            runs_agent,
-            operator.is_some_and(|word| word.bot == *bot),
-        ) {
-            return serde_json::json!({
-                "role": role,
-                "status": "refused",
-                FixBy::KEY: FixBy::Change.as_token(),
-                "how_to_proceed": crate::memory::role_needs_agent_way_forward(role),
-            });
         }
         let mut written = self
             .write_role_keys(

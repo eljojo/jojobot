@@ -883,3 +883,61 @@ async fn another_bots_live_run_is_left_alone(jojobot: &Jojobot) {
         "a report with no key was let through for a bot with two live runs: {answer}"
     );
 }
+
+#[tokio::test]
+async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
+    let jojobot = handler();
+    make_bot(&jojobot, "gamma").await;
+    jojobot
+        .writes
+        .capture(NewFact {
+            fields: [("requires_agent".into(), "true".into())].into(),
+            sets: ["requires_agent".into()].into(),
+            ..NewFact::about(
+                EntityId("bot:gamma".into()),
+                "Boot with an agent",
+                jiff::civil::date(2026, 8, 1),
+            )
+        })
+        .await
+        .expect("the manager marks the bot");
+    let bot = EntityId("bot:gamma".into());
+    let before = jojobot.registry.held_runs_of(&bot).len();
+    let plain = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new"})).await;
+    assert_eq!(plain["session"]["claim"]["status"], "refused", "{plain}");
+    assert!(plain["session"]["sid"].is_null(), "{plain}");
+    assert_eq!(jojobot.registry.held_runs_of(&bot).len(), before);
+    let claim = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":"new", "claim":"gamma"}),
+    )
+    .await;
+    assert_eq!(
+        plain["session"]["claim"]["how_to_proceed"],
+        claim["session"]["claim"]["how_to_proceed"]
+    );
+    assert!(
+        plain["session"]["claim"]["how_to_proceed"]
+            .as_str()
+            .unwrap()
+            .contains("$PASEO_AGENT_ID")
+    );
+    let named = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent"}),
+    )
+    .await;
+    let sid = sid_of(&named);
+    let resumed = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "sid":sid, "claim":"gamma"}),
+    )
+    .await;
+    assert_eq!(resumed["session"]["claim"]["status"], "taken", "{resumed}");
+    let resumed = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "resume":named["session"]["run"], "claim":"gamma"}),
+    )
+    .await;
+    assert_eq!(resumed["session"]["claim"]["status"], "taken", "{resumed}");
+}
