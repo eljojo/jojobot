@@ -113,3 +113,47 @@ async fn the_day_a_loop_falls_due_can_be_asked_of_every_kind() {
         "{counted}"
     );
 }
+
+#[tokio::test]
+async fn a_stored_days_rhythm_keeps_its_due_day_and_advances_on_check_in() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session_on("2026-08-10", None).await;
+    s.add("thing:jukebox", "The Jukebox").await;
+    s.add_under("thing:jukebox", "rhythm:descale", "Descale")
+        .await;
+    s.event_with(
+        "rhythm:descale",
+        "the stored weekly schedule",
+        json!({"cadence_days": "7", "counts_from": "2026-08-01",
+               "last_check_in": "2026-08-01", "advances_from": "check_in_date"}),
+        &[],
+    )
+    .await;
+    let restarted = story.restarted().await;
+    let s = restarted.session_on("2026-08-10", None).await;
+    let before = s.recall("rhythm:descale").await.json();
+    assert_eq!(
+        before["objects"][0]["fields"]["due_on"], "2026-08-08",
+        "{before}"
+    );
+    let checked = s
+        .call(
+            "capture",
+            json!({
+                "subject": "rhythm:descale", "content": "the turn ran",
+                "check_in": "ran", "recorded_at": "2026-08-10"
+            }),
+        )
+        .await
+        .json();
+    assert_eq!(checked["success"], true, "{checked}");
+    let after = s.recall("rhythm:descale").await.json();
+    assert_eq!(
+        after["objects"][0]["fields"]["counts_from"], "2026-08-10",
+        "{after}"
+    );
+    assert_eq!(
+        after["objects"][0]["fields"]["due_on"], "2026-08-17",
+        "{after}"
+    );
+}
