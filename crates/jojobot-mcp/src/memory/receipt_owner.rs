@@ -17,7 +17,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 use crate::answer::compose::{
-    Answer, Budget, Composed, Form, Kind, LEFT_OUT_KEY, Layer, OVER_BUDGET_KEY, Tier, account_of,
+    Answer, Composed, Form, Kind, LEFT_OUT_KEY, Layer, OVER_BUDGET_KEY, Tier, account_of,
     compose_within,
 };
 use crate::{Jojobot, caller::Caller};
@@ -543,7 +543,7 @@ fn compose_receipt(body: Value, notes: &[TeachingNote]) -> Composed {
     } else {
         compose_within(
             &Answer::new(Value::Object(core), layers),
-            Budget::of_setting(crate::write_receipts::saving()).limit(),
+            crate::answer::budget().limit(),
             &BTreeSet::new(),
         )
     };
@@ -1179,9 +1179,9 @@ mod tests {
     #[tokio::test]
     async fn a_token_saving_receipt_is_composed_at_the_strict_limit() {
         let jojobot = handler();
-        let served = crate::write_receipts::TOKEN_SAVING
+        let served = crate::answer::BUDGET
             .scope(
-                Some(crate::settings::TokenSaving::on()),
+                Budget::of_setting(true),
                 jojobot.own_capture_receipt(
                     json!({
                         "address": "thing:delta#f1",

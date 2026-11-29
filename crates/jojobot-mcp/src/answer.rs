@@ -14,6 +14,16 @@ pub(crate) mod compose;
 #[cfg(test)]
 mod compose_tests;
 
+tokio::task_local! {
+    pub(crate) static BUDGET: compose::Budget;
+}
+
+pub(crate) fn budget() -> compose::Budget {
+    BUDGET
+        .try_with(|budget| *budget)
+        .unwrap_or_else(|_| compose::Budget::of_setting(false))
+}
+
 /// Codes owned by context constructors rather than an error enum.
 pub(crate) const CONTEXT_REFUSAL_CODES: &[&str] = &[
     "AddEntity",
