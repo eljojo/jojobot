@@ -51,7 +51,7 @@ impl Jojobot {
                     match self.what_changed(&what, was, &now, "").await {
                         Changed::Told(notice) => notices.push((what.clone(), notice)),
                         Changed::Own => {}
-                        Changed::Unread => {
+                        Changed::Unread | Changed::UnreadWithNotice(_) => {
                             return Err(format!("the changes to {what:?} could not be read"));
                         }
                     }

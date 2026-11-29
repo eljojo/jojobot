@@ -158,6 +158,8 @@ enum Changed {
     /// A history read failed, so nothing is known: the held version stays where
     /// it was, and the next answer reads again.
     Unread,
+    /// A failed read with a notice, without advancing the held version.
+    UnreadWithNotice(Value),
 }
 
 /// **The one rule for what is news** (rule 498): the writes after the version a
@@ -736,6 +738,7 @@ impl Jojobot {
                 Changed::Own => moved.push((what.clone(), Self::held_after_moving(was, now))),
                 // The version stays, so the next answer reads again.
                 Changed::Unread => {}
+                Changed::UnreadWithNotice(notice) => told.push((what.clone(), notice)),
             }
         }
         let mut served_now: Vec<(Held, Version)> = Vec::new();
@@ -1003,7 +1006,19 @@ impl Jojobot {
             }
         }
 
-        if let Ok(mut versions) = self.reads.entity_history(&id).await {
+        let versions = match self.reads.entity_history(&id).await {
+            Ok(versions) => versions,
+            Err(error) => {
+                unread(&Held::Entity(handle.to_string()), &error);
+                return Changed::UnreadWithNotice(serde_json::json!({
+                    "handle": handle,
+                    "read": false,
+                    "note": "The entity history could not be read. The next answer will try again.",
+                }));
+            }
+        };
+        {
+            let mut versions = versions;
             versions.sort_by_key(|version| version.ordinal);
             let mut before = None;
             for version in &versions {
@@ -2057,6 +2072,54 @@ mod tests {
             told[HELD_CHANGED][0]["claims_new"][0], new_claim,
             "the claim is told on the answer after the failed read: {told}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_unread_entity_history_reports_the_failure_and_retries_the_archive_notice() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let healthy = handler();
+        ensure(&healthy, "person:homer").await;
+        make_bot(&healthy, "otto").await;
+        make_bot(&healthy, "gamma").await;
+        capture_ok(&healthy, capture_args("person:homer", "likes donuts")).await;
+        let armed = Arc::new(AtomicBool::new(false));
+        let failures = Arc::new(AtomicUsize::new(0));
+        let flag = armed.clone();
+        let count = failures.clone();
+        let blind = healthy
+            .clone()
+            .with_reads(healthy.reads.clone().with_read_fault(move |read| {
+                if read == "entity_history" && flag.swap(false, Ordering::SeqCst) {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    return Err(jojobot_domain::memory::MemoryError::Store(
+                        "entity history unavailable".into(),
+                    ));
+                }
+                Ok(())
+            }));
+        let otto = as_bot(&blind, "otto");
+        let other = as_bot(&healthy, "gamma");
+        let mut served =
+            answered(serde_json::json!({"objects": [{"id": "person:homer", "name": "Homer"}]}));
+        blind.add_held_changed(&mut served, Some(&otto)).await;
+        healthy
+            .writes
+            .archive_entity(&EntityId("person:homer".into()), "duplicate", Some(&other))
+            .await
+            .unwrap();
+        armed.store(true, Ordering::SeqCst);
+        let mut failed = answered(serde_json::json!({"status": "ok"}));
+        blind.add_held_changed(&mut failed, Some(&otto)).await;
+        assert_eq!(failures.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            body_in(&failed)["held_changed"][0]["handle"],
+            "person:homer"
+        );
+        assert_eq!(body_in(&failed)["held_changed"][0]["read"], false);
+        let mut next = answered(serde_json::json!({"status": "ok"}));
+        blind.add_held_changed(&mut next, Some(&otto)).await;
+        assert_eq!(body_in(&next)["held_changed"][0]["handle"], "person:homer");
+        assert_eq!(body_in(&next)["held_changed"][0]["archived"], true);
     }
 
     /// **A list that a read rendered before another session's write is not held at
