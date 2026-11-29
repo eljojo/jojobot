@@ -39,7 +39,7 @@ pub enum ApplyError {
 }
 
 /// The state a message is stored in. A set-aside message is no state a read counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 enum Stored {
     New,
     Read,
@@ -59,7 +59,7 @@ impl Stored {
 }
 
 /// Why and by whom a message was set aside.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SetAside {
     pub by: String,
     pub reason: String,
@@ -67,7 +67,7 @@ pub struct SetAside {
 }
 
 /// One change in a message's own history.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Step {
     pub ordinal: u32,
     pub from: Option<MessageState>,
@@ -79,7 +79,7 @@ pub struct Step {
     pub at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 struct Row {
     posted: Posted,
     /// Where the message sits among the messages in the order they were filed.
@@ -92,7 +92,9 @@ struct Row {
 }
 
 /// How many messages a box holds in each state. A set-aside message is none of them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct Counts {
     pub new: usize,
     pub read: usize,
@@ -103,7 +105,7 @@ pub struct Counts {
     pub unreadable: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 struct BoxRow {
     name: MailboxName,
     owner: ObjectId,
@@ -111,7 +113,7 @@ struct BoxRow {
 }
 
 /// Where a push stands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PushRow {
     pub first_due: Timestamp,
     pub attempts: u32,
@@ -122,7 +124,7 @@ pub struct PushRow {
 
 /// **The mail State.** Boxes with their counts, messages by id, what each box still owes
 /// by order, who replaced whom, the outbox with its due index, and each message's history.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct State {
     boxes: BTreeMap<BoxId, BoxRow>,
     names: BTreeMap<MailboxName, BoxId>,

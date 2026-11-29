@@ -16,9 +16,45 @@ use jojobot_domain::request::events::LedgerEvent;
 
 use super::Seam;
 use crate::ledger_log::LedgerError;
+use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
+
+fn log_error(error: LedgerError) -> jojobot_domain::log::LogError {
+    match error {
+        LedgerError::Indeterminate => jojobot_domain::log::LogError::Indeterminate,
+        LedgerError::Conflict => jojobot_domain::log::LogError::Conflict,
+        other => jojobot_domain::log::LogError::Store(other.to_string()),
+    }
+}
 
 /// A seam, as the port a write commits through.
 pub(crate) struct SeamPort(pub(crate) Arc<Seam>);
+
+impl FamilyLender for SeamPort {
+    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
+        self.0
+            .lend_families(&mut |state, position| read(state.family_view(position)))
+    }
+}
+
+#[async_trait]
+impl FamilyPort for SeamPort {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
+        self.0.settle().await.map_err(log_error)?;
+        self.0.settle_claims().await.map_err(log_error)
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(Reservation, String)>,
+        members: Vec<Member>,
+        at: Timestamp,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.0
+            .submit_members(receipt, Vec::new(), Vec::new(), members, at)
+            .await
+            .map_err(log_error)
+    }
+}
 
 impl ClaimsLender for SeamPort {
     fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
@@ -78,6 +114,40 @@ impl WritePort for SeamPort {
 /// back to the old tables.
 pub(crate) struct WriterPort(pub(crate) crate::writer::Writer);
 
+impl FamilyLender for WriterPort {
+    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
+        self.0.seam().is_some_and(|seam| {
+            seam.lend_families(&mut |state, position| read(state.family_view(position)))
+        })
+    }
+}
+
+#[async_trait]
+impl FamilyPort for WriterPort {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
+        let port = self
+            .seam()
+            .map_err(|error| jojobot_domain::log::LogError::Store(error.to_string()))?;
+        FamilyPort::settle(&port).await
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        true
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(Reservation, String)>,
+        members: Vec<Member>,
+        at: Timestamp,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        let port = self
+            .seam()
+            .map_err(|error| jojobot_domain::log::LogError::Store(error.to_string()))?;
+        FamilyPort::submit(&port, receipt, members, at).await
+    }
+}
+
 impl WriterPort {
     fn seam(&self) -> Result<SeamPort, MemoryError> {
         self.0.seam().map(SeamPort).ok_or_else(|| {
@@ -95,7 +165,7 @@ impl ClaimsLender for WriterPort {
 #[async_trait]
 impl WritePort for WriterPort {
     async fn settle(&self) -> Result<(), MemoryError> {
-        self.seam()?.settle().await
+        WritePort::settle(&self.seam()?).await
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -109,7 +179,7 @@ impl WritePort for WriterPort {
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
     ) -> Result<(), MemoryError> {
-        self.seam()?.submit(receipt, ledger, claims, at).await
+        WritePort::submit(&self.seam()?, receipt, ledger, claims, at).await
     }
 
     fn app_attempt(

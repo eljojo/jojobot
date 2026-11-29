@@ -235,6 +235,11 @@ impl Writer {
         Arc::new(crate::ledger_seam::WriterPort(self.clone()))
     }
 
+    /// The same writer and projection for every family on the shared codec.
+    pub fn family_port(&self) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
+        Arc::new(crate::ledger_seam::WriterPort(self.clone()))
+    }
+
     /// **The claims State the ledgers hold, lent to a reader**, once they are open.
     /// A store that serves through this writer lends no State of its own.
     ///

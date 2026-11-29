@@ -818,7 +818,10 @@ impl crate::writer::publish::Subscriber for IndexedMailboxes {
                         self.absorb(&ids, *position).await;
                     }
                 }
-                Change::Posted(_) | Change::Began(_) | Change::Things { .. } => {}
+                Change::Appended(_)
+                | Change::Posted(_)
+                | Change::Began(_)
+                | Change::Things { .. } => {}
             }
         }
     }

@@ -82,5 +82,25 @@ pub fn decode_own<P: FamilyEvent>(bytes: &[u8]) -> Result<Option<Event<P>>, Code
     Ok(Some(event))
 }
 
+/// The projection member carried by a family on the shared codec.
+pub fn decode_member(
+    bytes: &[u8],
+) -> Result<Option<jojobot_domain::log::projection::Member>, CodecError> {
+    Ok(decode_own::<jojobot_domain::log::mail::MailEvent>(bytes)?
+        .map(jojobot_domain::log::projection::Member::Mail))
+}
+
+/// The member's own codec. The established families keep their existing wire forms.
+pub fn encode_member(
+    member: &jojobot_domain::log::projection::Member,
+) -> Result<Vec<u8>, CodecError> {
+    use jojobot_domain::log::projection::Member;
+    match member {
+        Member::Teaching(event) => Ok(crate::teaching_log::codec::encode(event)),
+        Member::Ledger(event) => Ok(crate::ledger_log::codec::encode(event)),
+        Member::Mail(event) => encode(event),
+    }
+}
+
 #[cfg(test)]
 mod tests;

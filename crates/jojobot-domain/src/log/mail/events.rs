@@ -11,11 +11,13 @@ use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 
 /// **A box's permanent identity.** A message holds it, so a rename or a new owner
 /// rewrites no message.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct BoxId(pub String);
 
 /// One fact about mail, complete when written.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum MailEvent {
     /// A box opened for its owner.
     MailboxCreated {
@@ -80,14 +82,16 @@ impl MailEvent {
 }
 
 /// The system can send mail without owning an object or a mailbox.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub enum Sender {
     Object(ObjectId),
     Jojobot,
 }
 
 /// What a post decided. The body is the stored text, mentions resolved.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Posted {
     pub message: MessageId,
     pub box_id: BoxId,
@@ -105,7 +109,7 @@ pub struct Posted {
 }
 
 /// Which act made a transition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum Cause {
     /// The caller named this message.
     Explicit,
@@ -116,7 +120,7 @@ pub enum Cause {
 }
 
 /// Where a message goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum To {
     Read,
     Processed,
@@ -124,7 +128,7 @@ pub enum To {
 }
 
 /// One change of a message's state, with every value it carries.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Transition {
     pub message: MessageId,
     /// The stored state it leaves: `new`, `read` or `processed`.
@@ -142,7 +146,7 @@ pub struct Transition {
 }
 
 /// What came of one push attempt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum PushOutcome {
     Sent,
     Refused,
@@ -150,7 +154,7 @@ pub enum PushOutcome {
 }
 
 /// How a push ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum PushEnd {
     Sent,
     Abandoned,
@@ -159,7 +163,7 @@ pub enum PushEnd {
 }
 
 /// The state a stored message was in when it was imported.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum ImportedState {
     New,
     Read,
@@ -173,7 +177,7 @@ pub enum ImportedState {
 }
 
 /// One step of a stored message's own history, as stored and in stored order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImportedStep {
     /// The step's place among the message's own.
     pub ordinal: u32,
@@ -189,7 +193,7 @@ pub struct ImportedStep {
 }
 
 /// A stored message, whole: its row and its history.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Imported {
     pub posted: Posted,
     pub state: ImportedState,
@@ -199,7 +203,7 @@ pub struct Imported {
 }
 
 /// One cell of a stored row, as stored: `None` is a null, which is not an empty text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RawCell {
     pub column: String,
     pub value: Option<String>,
@@ -208,7 +212,7 @@ pub struct RawCell {
 /// **A stored row the import could not read as a message.** It is never dropped: it keeps
 /// the row as it was stored and the reason it could not be read, and the box it sat in
 /// counts it, so "N unreadable" is said instead of nothing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Unreadable {
     /// The id of the card, as it was stored.
     pub card: MessageId,

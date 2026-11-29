@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use jiff::Timestamp;
 use jojobot_domain::log::claims::ClaimEvent;
+use jojobot_domain::log::projection::{Member, State as Projection};
 use jojobot_domain::log::{Append, BatchId, Event, LogStore, Position, SealedBatch};
 use jojobot_domain::request::Reservation;
 use jojobot_domain::request::events::{LedgerEvent, State};
@@ -62,6 +63,9 @@ mod kind_set_tests;
 
 #[cfg(test)]
 mod two_families_tests;
+
+#[cfg(test)]
+mod family_tests;
 
 #[cfg(test)]
 mod after_append_tests;
@@ -112,11 +116,10 @@ pub(crate) const CLAIMS_IMPORT_PREFIX: &str = "claims-import:";
 const CLAIMS_IMPORT_BATCH_SIZE: usize = 128;
 
 struct Held {
-    state: State,
     /// **The claims family's state, held beside the ledgers'.** One replay of the
     /// log fills both, because the log holds every family's members and a batch
     /// may carry both (one batch per ordinary write transaction).
-    claims: jojobot_domain::log::claims::State,
+    projection: Projection,
     /// The position of the last batch applied to `state`.
     applied: Position,
     /// **The position of the last batch whose claims members `claims` applied.**
@@ -159,7 +162,7 @@ impl Held {
         match claims {
             Ok(events) => {
                 for (position, event) in &events {
-                    crate::claims_log::apply(&mut self.claims, event, *position);
+                    crate::claims_log::apply(&mut self.projection.claims, event, *position);
                 }
                 self.claims_applied = last;
             }
@@ -293,6 +296,7 @@ pub(crate) struct Pending {
     events: Vec<LedgerEvent>,
     /// The claims events of the transaction, as the log stores them.
     claims: Vec<Event<ClaimEvent>>,
+    members: Vec<Member>,
     /// The log position of the first claims event: the others follow it in order.
     claims_from: u64,
     /// The transaction is the claims import: its commit sets `claims_import`.
@@ -306,6 +310,7 @@ impl Pending {
         self.seam.applied_commit(
             &self.events,
             &self.claims,
+            &self.members,
             self.claims_from,
             self.imported,
             self.last,
@@ -337,13 +342,14 @@ impl Seam {
         &self,
         events: &[LedgerEvent],
         claims: &[Event<ClaimEvent>],
+        members: &[Member],
         claims_from: u64,
         imported: bool,
         last: Position,
     ) {
         let mut held = self.lock();
         for event in events {
-            if let Err(error) = held.state.apply(event) {
+            if let Err(error) = held.projection.ledger.apply(event) {
                 // The events were built from this state, so this does not happen;
                 // the log holds them and a restart replays them the same way.
                 tracing::error!(%error, "a committed ledger event could not be applied");
@@ -359,11 +365,25 @@ impl Seam {
         if held.claims_unreadable.is_none() {
             for (index, claim) in claims.iter().enumerate() {
                 let position = Position(claims_from + index as u64);
-                crate::claims_log::apply(&mut held.claims, claim, position);
+                crate::claims_log::apply(&mut held.projection.claims, claim, position);
             }
             held.claims_applied = last;
         }
+        for member in members {
+            if let Err(error) = held.projection.apply(member) {
+                tracing::error!(%error, "a committed family member could not be applied");
+            }
+        }
         held.applied = last;
+        drop(held);
+        if let Some(writer) = Writer::current() {
+            writer.publish(crate::writer::publish::Change::Appended(
+                jojobot_domain::log::Range {
+                    first: Position(claims_from - events.len() as u64),
+                    last,
+                },
+            ));
+        }
     }
 
     /// **Commit a write as one append through the log port** (the way the teaching
@@ -401,8 +421,21 @@ impl Seam {
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
     ) -> Result<(), LedgerError> {
+        self.submit_members(receipt, events, claims, Vec::new(), at)
+            .await
+    }
+
+    /// Each log-owned family joins the call's ledger and claims in this one batch.
+    pub(crate) async fn submit_members(
+        self: &Arc<Self>,
+        receipt: Option<(Reservation, String)>,
+        events: Vec<LedgerEvent>,
+        claims: Vec<Event<ClaimEvent>>,
+        members: Vec<Member>,
+        at: Timestamp,
+    ) -> Result<(), LedgerError> {
         let outcome = self
-            .submit_attempts(receipt.as_ref(), events, claims, at)
+            .submit_attempts(receipt.as_ref(), events, claims, members, at)
             .await;
         match (outcome, receipt) {
             (Ok(Some(key)), Some((reservation, landed))) => {
@@ -471,7 +504,7 @@ impl Seam {
         let held = self.lock();
         match sql::prepared() {
             Some(prepared) => jojobot_domain::request::events::spend(
-                &held.state,
+                &held.projection.ledger,
                 &prepared.lock().expect("the prepared state is not poisoned"),
                 reservation.request(),
                 part,
@@ -479,8 +512,8 @@ impl Seam {
                 at,
             ),
             None => jojobot_domain::request::events::spend(
-                &held.state,
-                &held.claims,
+                &held.projection.ledger,
+                &held.projection.claims,
                 reservation.request(),
                 part,
                 landed,
@@ -494,23 +527,27 @@ impl Seam {
         receipt: Option<&(Reservation, String)>,
         events: Vec<LedgerEvent>,
         claims: Vec<Event<ClaimEvent>>,
+        members: Vec<Member>,
         at: Timestamp,
     ) -> Result<Option<jojobot_domain::request::events::RequestKey>, LedgerError> {
         self.admit(&events, &claims).await?;
         let claims = self.checked_claims(self.numbered(claims, at))?;
+        let members = self.checked_members(members)?;
         for attempt in 0..2 {
             let (all, key) = self.with_receipt(receipt, &events, at)?;
             self.lock()
-                .state
+                .projection
+                .ledger
                 .check(&all)
                 .map_err(|error| LedgerError::Refused(error.to_string()))?;
             let head = self.lock().applied;
-            let batch = Self::seal(head.0, &all, &claims, at, None)?;
+            let batch = Self::seal(head.0, &all, &claims, &members, at, None)?;
             match self.store.append(head, &batch).await {
                 Ok(Append::Committed(range)) => {
                     self.applied_commit(
                         &all,
                         &claims,
+                        &members,
                         batch.range().first.0 + all.len() as u64,
                         false,
                         range.last,
@@ -573,7 +610,7 @@ impl Seam {
         settled.map_err(refused)?;
         let seam = Box::pin(Self::booted(log, pool, writer.boot_migrations())).await?;
         seam.catch_up().await?;
-        crate::claims_log::report_replay(&seam.lock().claims);
+        crate::claims_log::report_replay(&seam.lock().projection.claims);
         Ok(seam)
     }
 
@@ -611,7 +648,7 @@ impl Seam {
         applied: &[String],
     ) -> Result<Arc<Self>, LedgerError> {
         let crate::log_snapshot::Boot {
-            state: booted,
+            state: mut booted,
             position,
             claims_applied,
             claims_unreadable,
@@ -621,21 +658,16 @@ impl Seam {
         } = Box::pin(crate::log_snapshot::boot_after_migrations(&*store, applied))
             .await
             .map_err(refused)?;
-        let jojobot_domain::log::projection::State {
-            teaching,
-            ledger,
-            claims,
-            ledger_seen: _,
-        } = booted;
+        // The pilot's ledger takes its boot image once and follows its own cursor.
+        let teaching = std::mem::take(&mut booted.teaching);
         // **The import is known from its event**: a State restored from a snapshot that covers
         // it holds the completed import, and a replay reads the event.
-        let claims_import = claims_import_batch || claims.import_completed();
+        let claims_import = claims_import_batch || booted.claims.import_completed();
         Ok(Arc::new(Self {
             store,
             rows,
             held: Mutex::new(Held {
-                state: ledger,
-                claims,
+                projection: booted,
                 applied: position,
                 claims_applied,
                 claims_unreadable,
@@ -700,9 +732,16 @@ impl Seam {
                 // cannot be read does NOT fail the seam: every write that spends a
                 // request id needs the ledgers, and the claims can catch up later.
                 let mut claims = Vec::new();
+                let mut families = Vec::new();
                 let mut unreadable_claim = None;
                 for (index, member) in batch.members().iter().enumerate() {
                     let Some(event) = codec::decode_own(member).map_err(unreadable)? else {
+                        if let Some(member) = crate::family_codec::decode_member(member)
+                            .map_err(|error| LedgerError::Store(error.to_string()))?
+                        {
+                            families.push(member);
+                            continue;
+                        }
                         match crate::claims_log::codec::decode_own(member) {
                             Ok(Some(claim)) => {
                                 claims.push((Position(batch.range().first.0 + index as u64), claim))
@@ -714,12 +753,21 @@ impl Seam {
                         }
                         continue;
                     };
-                    held.state
+                    held.projection
+                        .ledger
                         .apply(&event)
                         .map_err(|error| LedgerError::Store(error.to_string()))?;
                     held.caught_up_members += 1;
                 }
-                held.caught_up_members += claims.len() as u64;
+                held.projection
+                    .check_members(&families)
+                    .map_err(|error| LedgerError::Store(error.to_string()))?;
+                for member in &families {
+                    held.projection
+                        .apply(member)
+                        .map_err(|error| LedgerError::Store(error.to_string()))?;
+                }
+                held.caught_up_members += (claims.len() + families.len()) as u64;
                 // A claims member that could not be read moved the head with no
                 // change to the claims State, which is as much a move past what a
                 // write was decided over as one that applied.
@@ -734,6 +782,9 @@ impl Seam {
                     },
                 );
                 held.applied = batch.range().last;
+                if let Some(writer) = Writer::current() {
+                    writer.publish(crate::writer::publish::Change::Appended(batch.range()));
+                }
             }
         }
     }
@@ -764,7 +815,7 @@ impl Seam {
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
     ) -> Result<Pending, LedgerError> {
-        self.stage_batch(tx, events, claims, at).await
+        self.stage_batch(tx, events, claims, Vec::new(), at).await
     }
 
     /// **Stage the claims import as bounded batches in `tx`**. Every batch has
@@ -791,7 +842,7 @@ impl Seam {
         let claims_from = head.0 + 1;
         let mut staged = None;
         for (index, chunk) in claims.chunks(CLAIMS_IMPORT_BATCH_SIZE).enumerate() {
-            let batch = Self::seal(head.0, &[], chunk, at, Some(index))?;
+            let batch = Self::seal(head.0, &[], chunk, &[], at, Some(index))?;
             staged = Some(
                 match index {
                     0 => self.rows()?.stage(tx, head, &batch).await,
@@ -806,23 +857,26 @@ impl Seam {
             staged: staged.ok_or_else(|| refused(jojobot_domain::log::LogError::InvalidBatch))?,
             events: Vec::new(),
             claims,
+            members: Vec::new(),
             claims_from,
             imported: true,
             last: head,
         })
     }
 
-    async fn stage_batch(
+    pub(crate) async fn stage_batch(
         self: &Arc<Self>,
         tx: &mut Transaction<'_, MySql>,
         events: Vec<LedgerEvent>,
         claims: Vec<Event<ClaimEvent>>,
+        members: Vec<Member>,
         at: Timestamp,
     ) -> Result<Pending, LedgerError> {
         self.admit(&events, &claims).await?;
         let claims = self.checked_claims(self.numbered(claims, at))?;
+        let members = self.checked_members(members)?;
         let head = self.rows()?.head_in(tx).await.map_err(refused)?;
-        let batch = Self::seal(head, &events, &claims, at, None)?;
+        let batch = Self::seal(head, &events, &claims, &members, at, None)?;
         let staged = self
             .rows()?
             .stage(tx, Position(head), &batch)
@@ -834,6 +888,7 @@ impl Seam {
             claims_from: batch.range().first.0 + events.len() as u64,
             events,
             claims,
+            members,
             imported: false,
             last: batch.range().last,
         })
@@ -853,7 +908,8 @@ impl Seam {
         // **A batch the state cannot apply never reaches the log.** Boot replays
         // the log and nothing takes an event back out of it.
         self.lock()
-            .state
+            .projection
+            .ledger
             .check(events)
             .map_err(|error| LedgerError::Refused(error.to_string()))?;
         // **A write that carries claims is prepared against the claims state, so it
@@ -866,7 +922,7 @@ impl Seam {
             // that did not replay the batch still holds the event.
             let imported = {
                 let held = self.lock();
-                held.claims_import || held.claims.import_completed()
+                held.claims_import || held.projection.claims.import_completed()
             };
             if !imported {
                 return Err(LedgerError::Refused(
@@ -889,23 +945,39 @@ impl Seam {
             })
             .collect::<Result<_, _>>()?;
         self.lock()
+            .projection
             .claims
             .check(&claims)
             .map_err(|error| LedgerError::Refused(error.to_string()))?;
         Ok(claims)
     }
+    fn checked_members(&self, members: Vec<Member>) -> Result<Vec<Member>, LedgerError> {
+        self.lock()
+            .projection
+            .check_members(&members)
+            .map_err(|error| LedgerError::Refused(error.to_string()))?;
+        Ok(members)
+    }
+
     fn seal(
         head: u64,
         events: &[LedgerEvent],
         claims: &[Event<ClaimEvent>],
+        families: &[Member],
         at: Timestamp,
         import: Option<usize>,
     ) -> Result<SealedBatch, LedgerError> {
         let members: Vec<Vec<u8>> = events
             .iter()
-            .map(codec::encode)
-            .chain(claims.iter().map(crate::claims_log::codec::encode))
-            .collect();
+            .map(|event| Ok(codec::encode(event)))
+            .chain(
+                claims
+                    .iter()
+                    .map(|event| Ok(crate::claims_log::codec::encode(event))),
+            )
+            .chain(families.iter().map(crate::family_codec::encode_member))
+            .collect::<Result<_, _>>()
+            .map_err(|error| LedgerError::Refused(error.to_string()))?;
         let identity = jojobot_domain::request::digest_of(&format!(
             "{head}:{}",
             members
@@ -942,10 +1014,10 @@ impl Seam {
         };
         let held = self.lock();
         let payloads: Vec<ClaimEvent> = claims.iter().map(|event| event.payload.clone()).collect();
-        let declared = held.claims.declared_types();
+        let declared = held.projection.claims.declared_types();
         // **The day is the server's moment of the batch**, never the wall clock.
         let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
-        for payload in held.claims.generation_events(
+        for payload in held.projection.claims.generation_events(
             &payloads,
             &declared,
             day,
@@ -1049,7 +1121,7 @@ impl Seam {
                     }
                 }
                 for (position, claim) in &claims {
-                    crate::claims_log::apply(&mut held.claims, claim, *position);
+                    crate::claims_log::apply(&mut held.projection.claims, claim, *position);
                 }
                 held.claims_applied = batch.range().last;
             }
@@ -1058,7 +1130,16 @@ impl Seam {
 
     /// Read the held state.
     pub(crate) fn read<T>(&self, read: impl FnOnce(&State) -> T) -> T {
-        read(&self.lock().state)
+        read(&self.lock().projection.ledger)
+    }
+
+    pub(crate) fn lend_families(&self, read: &mut dyn FnMut(&Projection, Position)) -> bool {
+        let held = self.lock();
+        if held.claims_unreadable.is_some() || !held.claims_import {
+            return false;
+        }
+        read(&held.projection, held.applied);
+        true
     }
 
     /// **Lend the claims state to a served read, at its last applied batch**, while
@@ -1075,7 +1156,7 @@ impl Seam {
         if held.claims_unreadable.is_some() || !held.claims_import {
             return false;
         }
-        read(&held.claims);
+        read(&held.projection.claims);
         true
     }
 
@@ -1088,7 +1169,7 @@ impl Seam {
         if let Some(state) = sql::prepared() {
             return read(&state.lock().expect("the prepared state is not poisoned"));
         }
-        read(&self.lock().claims)
+        read(&self.lock().projection.claims)
     }
 }
 

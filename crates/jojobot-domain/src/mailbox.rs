@@ -45,7 +45,9 @@ pub mod testing;
 /// `Inbox` and `inbox`), it cannot forge markup in a card, and it is what makes
 /// near-miss screening meaningful — an edit distance between free-form titles
 /// with mixed case and punctuation measures typography, not intent.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct MailboxName(pub String);
 
 impl MailboxName {
@@ -79,7 +81,9 @@ impl std::fmt::Display for MailboxName {
 /// store adapter; validated as a narrow token here so an id arriving from a
 /// client can never carry a path segment, a quote, or a newline into a URL or a
 /// card.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct MessageId(pub String);
 
 impl MessageId {
@@ -98,7 +102,19 @@ impl std::fmt::Display for MessageId {
 /// Where a message sits in its box. **The column is the state** — there is no
 /// separate status field to disagree with it, exactly as a fact's home doc, not
 /// a subject cell, decides whose page it is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum MessageState {
     /// Left, never delivered.
@@ -637,7 +653,7 @@ pub struct Message {
 /// unrelated and the mail rode along. Nothing is lost either way, because a
 /// message nobody acted on comes back as a leftover; what would be lost is the
 /// sender's ability to tell "they have seen this" from "it reached them".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TakenBy {
     /// Somebody opened their box, or took this one message by id. They were

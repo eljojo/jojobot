@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::request::events::{LedgerEvent, MissingPart};
+use crate::request::events::LedgerEvent;
 use crate::teaching::events::TeachingEvent;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -15,26 +15,92 @@ pub struct State {
     /// the claims interpreter, which the adapter wraps to warn on a repaired duplicate handle,
     /// so it is not a member of [`State::apply`].
     pub claims: crate::log::claims::State,
+    pub mail: crate::log::mail::State,
     /// **The log holds a ledger event.** The ledger State evicts, so it cannot say. A State
     /// read back from a snapshot carries it. Nothing reads it now that no import follows a
     /// boot; it stays because the snapshot shape holds it.
     pub ledger_seen: bool,
 }
 
+#[derive(Clone, Debug)]
 pub enum Member {
     Teaching(TeachingEvent),
     Ledger(LedgerEvent),
+    Mail(crate::log::Event<crate::log::mail::MailEvent>),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApplyError {
+    #[error(transparent)]
+    Ledger(#[from] crate::request::events::MissingPart),
+    #[error(transparent)]
+    Mail(#[from] crate::log::mail::ApplyError),
+}
+
+/// The shared families and the claims they name, borrowed at one applied position.
+pub struct FamilyView<'a> {
+    pub claims: &'a crate::log::claims::State,
+    pub mail: &'a crate::log::mail::State,
+    pub position: super::Position,
+}
+
+/// The writer's projections, borrowed for one synchronous read or decision.
+pub trait FamilyLender: Send + Sync {
+    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool;
+}
+
+/// A log-owned family settles, decides over the borrowed State, and submits one batch.
+#[async_trait::async_trait]
+pub trait FamilyPort: FamilyLender {
+    async fn settle(&self) -> Result<(), super::LogError>;
+    async fn submit(
+        &self,
+        receipt: Option<(crate::request::Reservation, String)>,
+        members: Vec<Member>,
+        at: jiff::Timestamp,
+    ) -> Result<(), super::LogError>;
+    fn needs_the_writer(&self) -> bool {
+        false
+    }
 }
 
 impl State {
+    pub fn family_view(&self, position: super::Position) -> FamilyView<'_> {
+        FamilyView {
+            claims: &self.claims,
+            mail: &self.mail,
+            position,
+        }
+    }
+
+    /// Admission checks the family projections without copying the claims history.
+    pub fn check_members(&self, members: &[Member]) -> Result<(), ApplyError> {
+        if members.is_empty() {
+            return Ok(());
+        }
+        let mut proposed = Self {
+            teaching: self.teaching.clone(),
+            ledger: self.ledger.clone(),
+            mail: self.mail.clone(),
+            ..Self::default()
+        };
+        for member in members {
+            proposed.apply(member)?;
+        }
+        Ok(())
+    }
+
     /// Boot and live writes use the same family interpreters.
-    pub fn apply(&mut self, member: &Member) -> Result<(), MissingPart> {
+    pub fn apply(&mut self, member: &Member) -> Result<(), ApplyError> {
         match member {
             Member::Teaching(event) => self.teaching.apply(event),
             Member::Ledger(event) => {
                 self.ledger.apply(event)?;
                 self.ledger_seen = true;
             }
+            Member::Mail(event) => self
+                .mail
+                .apply_in_run(&event.payload, event.run.as_ref().map(|run| run.0.as_str()))?,
         }
         Ok(())
     }

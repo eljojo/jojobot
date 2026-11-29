@@ -13,6 +13,9 @@ use jojobot_domain::memory::{EntityId, WriteSummary};
 /// One change the State applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
+    /// The writer reached this range after applying its readable members. A family
+    /// stopped by an unreadable member stays behind and refuses its reads.
+    Appended(jojobot_domain::log::Range),
     /// A message was written into this box.
     Posted(MailboxName),
     /// These messages were written or changed. The position that follows in the

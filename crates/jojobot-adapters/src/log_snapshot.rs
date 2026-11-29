@@ -295,6 +295,10 @@ fn apply(boot: &mut Boot, batch: &SealedBatch) -> Result<(), LogError> {
             Member::Teaching(event)
         } else if let Some(event) = ledger::decode_own(bytes).map_err(unreadable)? {
             Member::Ledger(event)
+        } else if let Some(member) =
+            crate::family_codec::decode_member(bytes).map_err(unreadable)?
+        {
+            member
         } else {
             match crate::claims_log::codec::decode_own(bytes) {
                 // **A claims event sits at its batch's first position plus its place in the

@@ -41,6 +41,97 @@ async fn append(log: &dyn LogStore, id: &str, members: Vec<Vec<u8>>) {
     );
 }
 
+/// A mail member that this build cannot interpret must stop boot rather than disappear.
+#[tokio::test]
+async fn an_unknown_mail_meaning_refuses_boot() {
+    let log = InMemoryLog::default();
+    let event = jojobot_domain::log::Event {
+        event_kind: String::new(),
+        meaning_version: 0,
+        actor: None,
+        run: None,
+        session_card: None,
+        request: None,
+        part: None,
+        occurred_at: None,
+        written_at: Some(jiff::Timestamp::UNIX_EPOCH),
+        imported_source_time: None,
+        payload: jojobot_domain::log::mail::MailEvent::MailImportCompleted,
+    };
+    let bytes = crate::family_codec::encode(&event).unwrap();
+    let mut stored: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    stored["meaning_version"] = 2.into();
+    append(
+        &log,
+        "mail-alpha",
+        vec![serde_json::to_vec(&stored).unwrap()],
+    )
+    .await;
+
+    assert!(
+        boot(&log).await.is_err(),
+        "an unknown mail meaning was skipped"
+    );
+}
+
+/// The snapshot must keep mail's completion marker and the same box that replay builds.
+#[tokio::test]
+async fn mail_survives_full_replay_and_snapshot_boot() {
+    use jojobot_domain::log::mail::{BoxId, MailEvent};
+    let log = InMemoryLog::default();
+    let mut members = Vec::new();
+    for payload in [
+        MailEvent::MailboxCreated {
+            box_id: BoxId("alpha".into()),
+            name: jojobot_domain::mailbox::MailboxName("homer".into()),
+            owner: ObjectId("beta".into()),
+        },
+        MailEvent::MailImportCompleted,
+    ] {
+        members.push(
+            crate::family_codec::encode(&jojobot_domain::log::Event {
+                event_kind: String::new(),
+                meaning_version: 0,
+                actor: None,
+                run: None,
+                session_card: None,
+                request: None,
+                part: None,
+                occurred_at: None,
+                written_at: Some(jiff::Timestamp::UNIX_EPOCH),
+                imported_source_time: None,
+                payload,
+            })
+            .unwrap(),
+        );
+    }
+    append(&log, "mail-alpha", members).await;
+    let replayed = boot(&log).await.unwrap();
+    let serialized = serde_json::to_value(&replayed.state).unwrap();
+    let mail: jojobot_domain::log::mail::State = serde_json::from_value(
+        serialized
+            .get("mail")
+            .cloned()
+            .expect("the snapshot carries mail"),
+    )
+    .unwrap();
+    assert!(mail.import_completed());
+    assert_eq!(
+        mail.box_of(&BoxId("alpha".into())),
+        Some((
+            &jojobot_domain::mailbox::MailboxName("homer".into()),
+            &ObjectId("beta".into())
+        ))
+    );
+
+    take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
+        .await
+        .unwrap();
+    let restored = boot(&log).await.unwrap();
+    assert!(restored.report.from_snapshot);
+    assert_eq!(serde_json::to_value(&restored.state).unwrap(), serialized);
+}
+
 async fn prefix(log: &dyn LogStore, run: &str) {
     append(
         log,
