@@ -23,6 +23,7 @@ RECORDER_INPUTS = (
     "scripts/refresh-upgrade-fixture",
     "crates/jojobot/tests/record_upgrade_fixture.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/mail_behavior.rs",
     "crates/jojobot-exercise/src/surface.rs",
 )
 
@@ -85,6 +86,7 @@ def complete(directory, tag, revision):
             and (directory / "tag.txt").read_text().strip() == tag
             and (directory / "ref.txt").read_text().strip() == revision
             and bool((directory / "role_holder.txt").read_text().strip())
+            and bool((directory / "mail_behavior.json").read_text().strip())
             and (directory / "dump.sha256").read_text().strip() == hashlib.sha256(dump).hexdigest()
         )
     except OSError:
@@ -129,7 +131,7 @@ def main():
                     shutil.rmtree(cache)
                 recording.rename(cache)
         output.mkdir(parents=True, exist_ok=True)
-        for name in ("doltdump.sql", "ref.txt", "role_holder.txt", "tag.txt", "dump.sha256"):
+        for name in ("doltdump.sql", "ref.txt", "role_holder.txt", "tag.txt", "dump.sha256", "mail_behavior.json"):
             shutil.copyfile(cache / name, output / name)
     print(f"upgrade fixture: ready at {output}; tag {tag}; commit {revision}", flush=True)
 

@@ -1,0 +1,220 @@
+//! The mail behavior oracle comes from the deployed MCP, not today's mail adapter.
+use jojobot_exercise::surface::Surface;
+use serde_json::{Value, json};
+
+type Pairs = Vec<(String, String)>;
+
+async fn boot(surface: &Surface, bot: &str) -> String {
+    let answer = surface
+        .must("start_here", json!({"bot": bot, "brief": true}))
+        .await
+        .expect("the recorded bot boots");
+    answer["session"]["sid"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the bot boot supplies a session: {answer}"))
+        .into()
+}
+
+async fn post(surface: &Surface, sid: &str, to: &str, subject: &str, extra: Value) -> String {
+    let mut args = json!({"sid": sid, "to": to, "subject": subject, "body": subject});
+    args.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let answer = surface
+        .must("post_message", args)
+        .await
+        .expect("bot mail posts");
+    answer["id"]
+        .as_str()
+        .expect("the post names its message")
+        .into()
+}
+
+/// Each transition is made by the deployed verbs, including the two implicit closures.
+pub(super) async fn seed(surface: &Surface, assistant: &str) -> (Pairs, Pairs) {
+    for (handle, name) in [("alpha", "Alpha"), ("beta", "Beta")] {
+        super::add_screened(
+            surface,
+            json!({"kind": "bot", "handle": handle,
+            "name": name, "source": "test", "sid": assistant}),
+        )
+        .await
+        .expect("the bot-mail controls have owners");
+    }
+    let alpha = boot(surface, "alpha").await;
+    let beta = boot(surface, "beta").await;
+    let request = post(surface, &alpha, "beta", "alpha request", json!({})).await;
+    surface
+        .must("read_message", json!({"sid": beta, "message_id": request}))
+        .await
+        .expect("the request is taken by reading");
+    let reply = post(
+        surface,
+        &beta,
+        "alpha",
+        "beta reply",
+        json!({"in_reply_to": request}),
+    )
+    .await;
+    // This post takes alpha's waiting reply by posting, as a real exchange does.
+    let processed = post(surface, &alpha, "beta", "alpha processed", json!({})).await;
+    surface
+        .must(
+            "mark_processed",
+            json!({"sid": beta, "message_id": processed,
+        "notes": "acted on the recorded request"}),
+        )
+        .await
+        .expect("explicit processing succeeds");
+    let read = post(surface, &alpha, "beta", "alpha read", json!({})).await;
+    surface
+        .must("read_message", json!({"sid": beta, "message_id": read}))
+        .await
+        .expect("one control stays read");
+    let replaced = post(surface, &alpha, "beta", "alpha original", json!({})).await;
+    post(
+        surface,
+        &alpha,
+        "beta",
+        "alpha replacement",
+        json!({"supersedes": replaced}),
+    )
+    .await;
+    let controls = vec![
+        (request, "processed".into()),
+        (processed, "processed".into()),
+        (read, "read".into()),
+        (replaced, "superseded".into()),
+        (reply, "read".into()),
+    ];
+    (
+        controls,
+        vec![
+            ("bot:assistant".into(), assistant.into()),
+            ("bot:alpha".into(), alpha),
+            ("bot:beta".into(), beta),
+        ],
+    )
+}
+
+/// SQL supplies only message ids in the three seeded bot boxes. Every expected
+/// behavior below is the deployed answer; other fixture bots hold no mail.
+/// The operator is deliberately excluded: no bot reads that box.
+pub(super) async fn record(
+    surface: &Surface,
+    port: u16,
+    sessions: &[(String, String)],
+    controls: &[(String, String)],
+) -> Value {
+    let pool = sqlx::mysql::MySqlPoolOptions::new()
+        .max_connections(1)
+        .connect(&format!("mysql://root@127.0.0.1:{port}/jojobot"))
+        .await
+        .expect("the recording inventory can be read");
+    let mut boxes = Vec::new();
+    let mut observed = std::collections::BTreeMap::new();
+    for (owner, sid) in sessions {
+        let delivery = surface
+            .must("read_mailbox", json!({"sid": sid, "new_only": false}))
+            .await
+            .expect("the bot takes its own delivery");
+        assert!(
+            delivery.get("not_shown").is_none(),
+            "delivery must be whole: {delivery}"
+        );
+        let order: Vec<_> = delivery["messages"]
+            .as_array()
+            .expect("a delivery has messages")
+            .iter()
+            .map(|m| m["id"].as_str().expect("a delivered id").to_string())
+            .collect();
+        // Take the final counts and histories after delivery, so the oracle and dump
+        // describe the same state. A count alone would describe the pre-delivery box.
+        let counts = surface
+            .must("read_mailbox", json!({"sid": sid, "counts_only": true}))
+            .await
+            .expect("the bot counts its own box");
+        let name = counts["mailbox"]
+            .as_str()
+            .expect("the served box has a name");
+        let ids: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM message WHERE mailbox = ? ORDER BY ordinal, id")
+                .bind(name)
+                .fetch_all(&pool)
+                .await
+                .expect("message inventory reads");
+        let mut messages = Vec::new();
+        for id in ids {
+            // Set-aside cards have a refusal instead of a readable message. Keep that
+            // deployed answer too; the plain-SQL oracle holds their complete raw rows.
+            let message: Value = serde_json::from_str(
+                &surface
+                    .call("read_message", json!({"sid": sid, "message_id": id}))
+                    .await,
+            )
+            .expect("message answer is JSON");
+            let history: Value = serde_json::from_str(
+                &surface
+                    .call(
+                        "read_message",
+                        json!({"sid": sid, "message_id": id, "history": true}),
+                    )
+                    .await,
+            )
+            .expect("history answer is JSON");
+            assert!(
+                message["transport_error"].is_null() && history["transport_error"].is_null(),
+                "the oracle must not record a failed transport: {message} {history}"
+            );
+            let set_aside = counts["quarantined"]["ids"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|held| held.as_str() == Some(id.as_str())));
+            if !set_aside {
+                assert_ne!(message["status"], "blocked", "{message}");
+                assert_eq!(message["id"], id);
+                assert!(
+                    message["state"].is_string()
+                        && message.get("taken_by").is_some()
+                        && message.get("notes").is_some(),
+                    "the deployed message is complete: {message}"
+                );
+                assert!(
+                    history["history"]["events"].is_array(),
+                    "the deployed history reads: {history}"
+                );
+            }
+            observed.insert(id.clone(), message.clone());
+            messages.push(json!({"id": id, "message": message, "history": history}));
+        }
+        boxes.push(
+            json!({"name": name, "owner": owner, "counts": counts["counts"],
+            "quarantined": counts["quarantined"], "delivery_order": order, "messages": messages}),
+        );
+    }
+    for (id, state) in controls {
+        assert_eq!(
+            observed[id]["state"], *state,
+            "the recorded control must reach its state: {id}"
+        );
+    }
+    let by_subject = |subject: &str| {
+        observed
+            .values()
+            .find(|message| message["subject"] == subject)
+            .expect("the control is recorded")
+    };
+    assert_eq!(by_subject("alpha read")["taken_by"], "reading");
+    assert_eq!(by_subject("beta reply")["taken_by"], "posting");
+    assert_eq!(
+        by_subject("alpha processed")["notes"],
+        "acted on the recorded request"
+    );
+    assert!(
+        by_subject("alpha request")["notes"]
+            .as_str()
+            .is_some_and(|notes| !notes.is_empty()),
+        "reply closure must record its processing note"
+    );
+    pool.close().await;
+    json!({"version": 1, "boxes": boxes})
+}

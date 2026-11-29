@@ -187,10 +187,11 @@ fn upgrade_fixture_lock_wait_outlasts_the_build_it_waits_for() {
     );
 }
 
-const RECORDER_INPUTS: [&str; 4] = [
+const RECORDER_INPUTS: [&str; 5] = [
     "scripts/refresh-upgrade-fixture",
     "crates/jojobot/tests/record_upgrade_fixture.rs",
     "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/mail_behavior.rs",
     "crates/jojobot-exercise/src/surface.rs",
 ];
 
@@ -347,6 +348,7 @@ def build(root, dump=b'select 1;'):
     (root / 'tag.txt').write_text(tag + '\n')
     (root / 'ref.txt').write_text(rev + '\n')
     (root / 'role_holder.txt').write_text('holder\n')
+    (root / 'mail_behavior.json').write_text('{"version":1,"boxes":[{"name":"alpha"}]}\n')
     (root / 'dump.sha256').write_text(hashlib.sha256(dump).hexdigest() + '\n')
 def write(name, text):
     return lambda d: (d / name).write_text(text)
@@ -365,6 +367,8 @@ cases = {
     'wrong ref.txt': (write('ref.txt', 'b' * 40 + '\n'), False),
     'empty role_holder.txt': (write('role_holder.txt', '\n'), False),
     'missing role_holder.txt': (remove('role_holder.txt'), False),
+    'empty mail_behavior.json': (write('mail_behavior.json', '\n'), False),
+    'missing mail_behavior.json': (remove('mail_behavior.json'), False),
     'missing dump': (remove('doltdump.sql'), False),
     'empty dump': (empty_dump, False),
 }

@@ -20,6 +20,8 @@ use jojobot_adapters::testing::Scratch;
 
 #[path = "record_upgrade_fixture/mail.rs"]
 mod mail;
+#[path = "record_upgrade_fixture/mail_behavior.rs"]
+mod mail_behavior;
 
 #[tokio::test]
 #[ignore = "run through `make refresh-upgrade-fixture`, never by `make check`"]
@@ -79,8 +81,11 @@ async fn record_the_upgrade_fixture() {
         .await
         .expect("connecting to the old binary");
 
-    let role_holder = seed_representative_records(&surface).await;
+    let (role_holder, recorder_sid) = seed_representative_records(&surface).await;
+    let (mail_controls, mail_sessions) = mail_behavior::seed(&surface, &recorder_sid).await;
     mail::wait_for_terminal_pushes(store_port).await;
+    let mail_behavior =
+        mail_behavior::record(&surface, store_port, &mail_sessions, &mail_controls).await;
 
     surface.finish().await;
     let _ = child.start_kill();
@@ -135,6 +140,11 @@ async fn record_the_upgrade_fixture() {
     .expect("the dump is copied into the fixture directory");
     std::fs::write(fixture_dir.join("ref.txt"), format!("{git_ref}\n"))
         .expect("the ref is recorded beside the dump");
+    std::fs::write(
+        fixture_dir.join("mail_behavior.json"),
+        serde_json::to_vec_pretty(&mail_behavior).expect("the behavior oracle is JSON"),
+    )
+    .expect("the deployed mail behavior is recorded beside the dump");
     // **The holder the recording's own boot was handed**, so the gate asserts
     // the claim read back is that claim and not merely some claim.
     std::fs::write(
@@ -176,9 +186,9 @@ async fn add_screened(surface: &Surface, args: serde_json::Value) -> anyhow::Res
 /// back**, never exhaustive — the gate is a boot-and-read-back proof, not a
 /// second copy of every other suite's coverage.
 ///
-/// **Returns the session id of the run left holding a role**, which is what
-/// that role records as its holder.
-async fn seed_representative_records(surface: &Surface) -> String {
+/// **Returns the public name of the run left holding a role and its sid.**
+/// The mail recorder reuses that active session without closing other wrap windows.
+async fn seed_representative_records(surface: &Surface) -> (String, String) {
     // **The role is claimed at the boot door, the only door it opens
     // through.** The holder is the session that booted, so the claim is the
     // recording run's own.
@@ -1116,9 +1126,10 @@ async fn seed_representative_records(surface: &Surface) -> String {
     // **The holder is recorded by the run's public name where a build has one.**
     // A build that keeps the key only as a hash has no name to find the run by
     // but the one it hands back as `run`; an older build's sid was the name.
-    held["session"]["run"]
+    let holder = held["session"]["run"]
         .as_str()
-        .map_or(held_sid, str::to_string)
+        .map_or_else(|| held_sid.clone(), str::to_string);
+    (holder, held_sid)
 }
 
 /// **Two shapes the deployed build lets a caller write and a later build reads

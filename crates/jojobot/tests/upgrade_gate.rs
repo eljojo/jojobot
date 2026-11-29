@@ -2451,11 +2451,11 @@ async fn assert_every_recorded_record_reads_back(
         .as_str()
         .unwrap_or_else(|| fail("booting to verify", &booted.to_string()));
 
-    // Mail in each of its three states — read through search, since a
-    // message this binary did not send is invisible to list_sent, and
-    // read_mailbox drains only the caller's own live box.
+    // The recorder takes the bot's delivery to observe its order. The first
+    // two messages are therefore read in the dump; the operator controls remain
+    // new and are compared by the mail import's plain-row oracle.
     for (needle, state) in [
-        ("left new", "new"),
+        ("left new", "read"),
         ("will be read", "read"),
         ("will be processed", "processed"),
     ] {
