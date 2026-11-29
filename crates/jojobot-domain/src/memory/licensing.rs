@@ -906,7 +906,7 @@ pub fn refuses_unlicensed_change_by(
         .iter()
         // **The generation moves with every change of a request's spec**, written
         // by jojobot in the same edit, so the fold changing is not a caller's
-        // write of it. A caller's own copy is refused by the verb before the edit.
+        // write of it. The edit decision refuses a caller's own copy before applying it.
         .filter(|rule| rule.may != MayWrite::RequestGeneration)
         .filter(|rule| before.get(rule.key) != after.get(rule.key))
         .find_map(|rule| {

@@ -689,35 +689,6 @@ impl Jojobot {
             attention::DueMove::Cleared => clears_due_on = true,
             attention::DueMove::Unchanged => {}
         }
-        // **A caller's own copy of a bot request's generation is refused here**, on
-        // the key alone. The number is not worked out in this verb: the seam numbers
-        // every batch that writes a spec.
-        if jojobot_domain::memory::bot_request::is_request(&address.home) {
-            let generation = jojobot_domain::memory::bot_request::GENERATION;
-            // **A clear of the generation is a write of it**: the next spec write
-            // would start the count again.
-            let sent = fields.get(generation).cloned().or_else(|| {
-                cleared
-                    .iter()
-                    .any(|key| key == generation)
-                    .then(String::new)
-            });
-            if let Some(sent) = sent {
-                let own = [(generation.to_string(), sent)].into();
-                if let Some(refused) = self
-                    .refuses_an_unlicensed_key(
-                        "update_fact",
-                        &address.home,
-                        true,
-                        &caller.bot,
-                        &own,
-                    )
-                    .await?
-                {
-                    return Ok(refused);
-                }
-            }
-        }
         // **A write by defrag stamps the thing in the same act**, as a key on the
         // thing riding this record.
         if let Some((key, moment)) = self.review_stamp(&caller.bot) {

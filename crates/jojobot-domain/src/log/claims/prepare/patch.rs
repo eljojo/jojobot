@@ -234,6 +234,32 @@ pub(super) fn prepare_patch_by(
     let handle = state
         .handle_of(&home)
         .ok_or_else(|| Refusal::UnknownSourceHome(request.address.clone()))?;
+    if memory::bot_request::is_request(&handle)
+        && let Some(caller) = request.door.actor.bot()
+    {
+        let generation = memory::bot_request::GENERATION;
+        if !patch.derived.iter().any(|key| key.trim() == generation) {
+            let sent = patch
+                .fields
+                .iter()
+                .find(|(key, _)| key.trim() == generation)
+                .map(|(_, value)| value.clone())
+                .or_else(|| {
+                    patch
+                        .clear_fields
+                        .iter()
+                        .any(|key| key.trim() == generation)
+                        .then(String::new)
+                });
+            if let Some(sent) = sent {
+                let own = [(generation.to_string(), sent)].into();
+                if let Some(refused) = memory::refuses_unlicensed_write(&handle, caller, &own, None)
+                {
+                    return Err(Refusal::Invalid(refused));
+                }
+            }
+        }
+    }
     let mut fact = state
         .fact(&record_id)
         .ok_or_else(|| Refusal::UnknownSourceClaim(request.address.clone()))?;

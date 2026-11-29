@@ -808,3 +808,50 @@ fn an_edit_reads_the_seats_after_another_write() {
     );
     assert!(prepare_patch(&after, &[], &own).is_ok());
 }
+
+#[test]
+fn a_request_edit_refuses_a_callers_generation_set_or_clear() {
+    let mut state = replay(&[
+        ClaimEvent::ObjectCreated {
+            object: object("bot-request:alpha"),
+            body: body("bot-request", "Alpha"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("bot-request:alpha"),
+            address: "bot-request:alpha".into(),
+        },
+        created(
+            "r1",
+            ClaimBody {
+                provenance: Provenance::Inference,
+                ..claim("f1", "bot-request:alpha", "request", 1)
+            },
+        ),
+        write("r1", "bot-request:alpha", "generation", 1, "1"),
+    ]);
+    super::super::tests::declare_shipped_kinds(&mut state);
+    for patch in [
+        FactPatch {
+            fields: [("generation".into(), "1".into())].into(),
+            ..FactPatch::default()
+        },
+        FactPatch {
+            clear_fields: vec!["generation".into()],
+            ..FactPatch::default()
+        },
+    ] {
+        let mut asked = request("bot-request:alpha#f1", patch);
+        asked.door.actor = Actor::Bot(EntityId("bot:otto".into()));
+        assert!(
+            matches!(prepare_patch(&state, &[], &asked), Err(Refusal::Invalid(MemoryError::KeyNotYours { key, .. })) if key == "generation")
+        );
+    }
+    let ordinary = request(
+        "bot-request:alpha#f1",
+        FactPatch {
+            content: Some("revised".into()),
+            ..FactPatch::default()
+        },
+    );
+    assert!(prepare_patch(&state, &[], &ordinary).is_ok());
+}
