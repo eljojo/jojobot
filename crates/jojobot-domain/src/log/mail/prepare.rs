@@ -402,7 +402,9 @@ pub fn prepare_post(
     // Posting takes delivery of the poster's own waiting mail: what was never handed over,
     // less what this call closed, the message it replaces and the message itself.
     let mut delivered = Vec::new();
-    if let Some(mine) = post.caller_box {
+    if let Some(mine) = post.caller_box
+        && mine != &box_id
+    {
         for id in state.unprocessed(mine) {
             if state.served_state(id) != Some(MessageState::New)
                 || closed.contains(id)

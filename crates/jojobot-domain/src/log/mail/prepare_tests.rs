@@ -563,6 +563,25 @@ fn a_replacement_posted_into_the_posters_own_box_does_not_deliver_the_message_it
     );
 }
 
+#[test]
+fn a_post_into_the_posters_own_box_leaves_other_waiting_mail_new() {
+    let mut prefix = world();
+    prefix.push(held("m1", "beta", "bot:alpha", 10, |_| {}));
+    let state = state_after(&prefix);
+    let mine = box_id("beta");
+    let prepared = post_as(
+        &state,
+        new_message("beta", "bot:beta", 30),
+        "m2",
+        Some(&mine),
+    )
+    .expect("a self post");
+    assert!(written(&prepared).delivered.is_empty());
+    assert!(transitions(&prepared).is_empty());
+    assert_eq!(state.served_state(&message("m1")), Some(MessageState::New));
+    agrees(&prefix, &prepared);
+}
+
 // ── reading, closing, setting aside, pushes ───────────────────────────────────────
 
 use crate::mailbox::{Delivery, MessageId};
