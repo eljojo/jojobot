@@ -226,6 +226,13 @@ impl PageItem {
         self.degrade = Some(body);
         self
     }
+
+    fn smallest(&self) -> &Value {
+        self.degrade
+            .as_ref()
+            .filter(|body| super::served_len(body) < self.cost)
+            .unwrap_or(&self.body)
+    }
 }
 
 /// Candidates already start at `offset`, as the read's rendered window does.
@@ -241,6 +248,14 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    fn floor(&self, name: &str, served: &mut Map<String, Value>) {
+        let first = self.items.first();
+        self.frame(name, usize::from(first.is_some()), served);
+        if let Some(item) = first {
+            served.insert(name.into(), json!([item.smallest()]));
+        }
+    }
+
     fn frame(&self, name: &str, count: usize, served: &mut Map<String, Value>) {
         served.insert(name.into(), json!([]));
         let next = self.offset.saturating_add(count);
@@ -291,12 +306,7 @@ impl Page {
                     }
                 }
                 if kept.is_empty() {
-                    kept.push(
-                        item.degrade
-                            .as_ref()
-                            .filter(|body| super::served_len(body) < item.cost)
-                            .unwrap_or(&item.body),
-                    );
+                    kept.push(item.smallest());
                 }
                 break;
             }
@@ -515,6 +525,15 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         let account_cost = served
             .get(LEFT_OUT_KEY)
             .map_or(0, |body| super::served_len(&json!({ LEFT_OUT_KEY: body })));
+        // Each admitted page must advance before earlier pages spend room on richer forms.
+        for (layer, page) in &pages {
+            let before = super::served_len(&Value::Object(served.clone()));
+            page.floor(layer.name, &mut served);
+            if layer.kind != Kind::Core {
+                layers_cost +=
+                    super::served_len(&Value::Object(served.clone())).saturating_sub(before);
+            }
+        }
         for (layer, page) in pages {
             let before = super::served_len(&Value::Object(served.clone()));
             let ceiling = if layer.kind == Kind::Core {

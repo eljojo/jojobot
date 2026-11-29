@@ -1022,6 +1022,61 @@ fn a1_core_pages_use_the_ceiling_and_auxiliary_pages_use_the_layer_allowance() {
 }
 
 #[test]
+fn a1_mandatory_pages_reserve_each_others_first_item_floor() {
+    let alpha = json!({"id": "alpha", "body": "x".repeat(400)});
+    let alpha_small = json!({"id": "alpha"});
+    let beta = json!({"id": "beta", "body": "x".repeat(700)});
+    let beta_small = json!({"id": "beta", "body": "x".repeat(200)});
+    for (ceiling, first_whole, over) in
+        [(500, false, false), (700, true, false), (284, false, true)]
+    {
+        let first = page_layer(
+            vec![PageItem::new(alpha.clone()).degrade(alpha_small.clone())],
+            0,
+            1,
+            1,
+        );
+        let second = Layer::items(
+            "records",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            Page {
+                items: vec![PageItem::new(beta.clone()).degrade(beta_small.clone())],
+                what: "records",
+                offset: 0,
+                limit: 1,
+                total: 1,
+                not_shown: "records_not_shown",
+            },
+        );
+        let composed = compose(
+            &Answer::new(core(), vec![first, second]),
+            Budget { layers: 0, ceiling },
+            &BTreeSet::new(),
+        );
+        assert_eq!(
+            composed.served["entities"],
+            json!([if first_whole { &alpha } else { &alpha_small }]),
+            "ceiling {ceiling}: {}",
+            composed.served,
+        );
+        assert_eq!(
+            composed.served["records"],
+            json!([beta_small]),
+            "ceiling {ceiling}"
+        );
+        assert_eq!(composed.over_budget.is_some(), over, "ceiling {ceiling}");
+        if over {
+            assert_eq!(composed.over_budget, Some(285));
+            assert_eq!(composed.served["over_budget"], 285);
+        } else {
+            assert!(crate::answer::served_len(&composed.served) <= ceiling);
+        }
+    }
+}
+
+#[test]
 fn a1_page_metadata_cannot_overwrite_the_core_or_another_layer() {
     for key in ["not_shown", "past_the_end"] {
         let core = json!({key: "alpha"});
