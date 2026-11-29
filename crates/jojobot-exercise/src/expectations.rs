@@ -86,7 +86,7 @@ type Room = (&'static str, bool);
 ///
 /// **Exactly one entry carries `true`** — decision log 299 — and this table is
 /// the only place that name lives; nothing outside it repeats it.
-const ROOMS: [Room; 13] = [
+const ROOMS: [Room; 14] = [
     (BIKE_ROOM, false),
     (LOOP_ROOM, false),
     (YEAR_ROOM, false),
@@ -100,6 +100,7 @@ const ROOMS: [Room; 13] = [
     (AGENCY_ROOM, false),
     (ASKING_ROOM, false),
     (QUERYING_ROOM, false),
+    ("rooms/silt.md", false),
 ];
 
 /// **The room a run uses when none is named** — decision log 299.
@@ -201,6 +202,17 @@ pub fn seed_for(source: &str) -> anyhow::Result<Seed> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn silt_room_has_furniture_and_locks_for_both_recording_directions() {
+        let path = super::room_document("rooms/silt.md");
+        crate::playbook::Playbook::read(&path).expect("the room parses");
+        let text = std::fs::read_to_string(path).unwrap();
+        crate::world::read(&text).expect("the furniture parses");
+        let locks = crate::lock::read(&text).expect("the locks parse");
+        assert_eq!(locks.len(), 6);
+        assert!(super::shipped_rooms().any(|room| room == "rooms/silt.md"));
+    }
+
     #[test]
     fn room_paths_without_a_runtime_package_keep_the_compiled_directory() {
         const CHILD: &str = "JOJOBOT_COMPILED_ROOM_PATH_CASE";
