@@ -111,6 +111,43 @@ impl Drop for Forge {
 const CARD: &str = "work:alpha";
 const RELEASE: &str = r#"{"depends_on": "work:gamma, work:alpha"}"#;
 
+#[test]
+fn card_admission_matches_the_inventory_trailer_language() {
+    let card = ["work", ":q-alpha"].concat();
+    for (tag, tail, admitted) in [
+        ("valid", format!("Card: {card}"), true),
+        ("other-trailer", format!("Card: {card}\nNote: alpha"), true),
+        (
+            "continuation",
+            format!("Card: {card}\n continuation"),
+            false,
+        ),
+        (
+            "prose",
+            format!("Card: {card}\nFirst line.\nSecond line.\nThird line."),
+            false,
+        ),
+    ] {
+        let forge = Forge::new(tag);
+        forge.branch("lisa-one", "main");
+        let sha = forge.commit("one.txt", "Add a donut", &[&tail]);
+        let message = git(&forge.dir, &["show", "-s", "--format=%B", &sha]);
+        let missing = jojobot_roster::commits_without_card_trailer(&[(sha.clone(), message)]);
+        assert_eq!(missing.is_empty(), admitted, "{tag}: {missing:?}");
+        let release = format!(r#"{{"depends_on": "{card}"}}"#);
+        let (code, out, err) = forge.check(&release);
+        if admitted {
+            assert_eq!(code, 1, "{tag}: {out} {err}");
+            assert!(
+                out.contains(&card) && out.contains(&sha[..12]),
+                "{tag}: {out}"
+            );
+        } else {
+            assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""), "{tag}");
+        }
+    }
+}
+
 /// One card, two commits on two branches. The first lands by cherry-pick (a new
 /// sha, the same patch); the second does not land.
 fn two_commits() -> (Forge, String, String) {

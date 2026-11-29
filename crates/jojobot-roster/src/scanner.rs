@@ -319,9 +319,26 @@ fn trailer_paragraph(message: &str) -> Option<&str> {
     (!head.trim().is_empty()).then_some(last)
 }
 
+fn card_trailer_paragraph(message: &str) -> Option<&str> {
+    let last = trailer_paragraph(message)?;
+    // A continuation changes Git's Card value; free prose can hide the whole trailer block.
+    if !last.lines().all(|line| {
+        line.split_once(':').is_some_and(|(key, value)| {
+            key.as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+                && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                && !value.trim().is_empty()
+        })
+    }) {
+        return None;
+    }
+    last.lines().any(is_card_trailer).then_some(last)
+}
+
 /// The message with its card trailer lines taken out, for the handle scan.
 fn without_card_trailers(message: &str) -> String {
-    let Some(last) = trailer_paragraph(message) else {
+    let Some(last) = card_trailer_paragraph(message) else {
         return message.to_string();
     };
     let kept: Vec<&str> = last.lines().filter(|line| !is_card_trailer(line)).collect();
@@ -333,9 +350,7 @@ fn without_card_trailers(message: &str) -> String {
 pub fn commits_without_card_trailer(commits: &[(String, String)]) -> Vec<String> {
     let mut missing: Vec<String> = commits
         .iter()
-        .filter(|(_, message)| {
-            !trailer_paragraph(message).is_some_and(|last| last.lines().any(is_card_trailer))
-        })
+        .filter(|(_, message)| card_trailer_paragraph(message).is_none())
         .map(|(name, _)| name.clone())
         .collect();
     missing.sort();
