@@ -18,6 +18,9 @@ use serde_json::json;
 
 use jojobot_adapters::testing::Scratch;
 
+#[path = "record_upgrade_fixture/mail.rs"]
+mod mail;
+
 #[tokio::test]
 #[ignore = "run through `make refresh-upgrade-fixture`, never by `make check`"]
 async fn record_the_upgrade_fixture() {
@@ -33,12 +36,16 @@ async fn record_the_upgrade_fixture() {
     // release, and a release before the serving line named the bound address logs
     // the configured port, so a bind on port 0 would be reported as port 0.
     let http_port = free_port();
+    let sink = mail::Sink::start().await;
 
     let mut child = tokio::process::Command::new(&binary)
         .env("STATE_DIRECTORY", &state_dir)
         .env("JOJOBOT_STORE_PORT", store_port.to_string())
         .env("JOJOBOT_BIND", format!("127.0.0.1:{http_port}"))
         .env("JOJOBOT_ALLOW_NO_AUTH", "1")
+        .env("JOJOBOT_NTFY_URL", &sink.url)
+        .env("JOJOBOT_NTFY_TOPIC", "alpha")
+        .env_remove("JOJOBOT_NTFY_TOKEN")
         .env_remove("JOJOBOT_ISSUER")
         // The serving line is an info event, and the deployed binary treats an
         // inherited RUST_LOG="" as a filter that drops it.
@@ -73,6 +80,7 @@ async fn record_the_upgrade_fixture() {
         .expect("connecting to the old binary");
 
     let role_holder = seed_representative_records(&surface).await;
+    mail::wait_for_terminal_pushes(store_port).await;
 
     surface.finish().await;
     let _ = child.start_kill();
@@ -189,6 +197,7 @@ async fn seed_representative_records(surface: &Surface) -> String {
         .as_str()
         .expect("a fresh boot carries a session id")
         .to_string();
+    mail::post_terminal_controls(surface, &sid).await;
 
     // Entities of several kinds.
     for (kind, slug, name) in [

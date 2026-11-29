@@ -170,6 +170,10 @@ fn upgrade_fixture_lock_wait_outlasts_the_build_it_waits_for() {
         .map(|n| n.parse().unwrap())
         .collect();
     assert!(
+        numbers[1] >= 3600.0 + 1200.0,
+        "the build wait must cover the deployed push window and the recording build"
+    );
+    assert!(
         numbers[0] > numbers[1],
         "lock wait {} must exceed the build wait {}",
         numbers[0],
@@ -177,9 +181,10 @@ fn upgrade_fixture_lock_wait_outlasts_the_build_it_waits_for() {
     );
 }
 
-const RECORDER_INPUTS: [&str; 3] = [
+const RECORDER_INPUTS: [&str; 4] = [
     "scripts/refresh-upgrade-fixture",
     "crates/jojobot/tests/record_upgrade_fixture.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
     "crates/jojobot-exercise/src/surface.rs",
 ];
 

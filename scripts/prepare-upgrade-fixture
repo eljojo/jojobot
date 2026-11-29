@@ -11,7 +11,8 @@ import tempfile
 import time
 
 
-BUILD_TIMEOUT = 1200
+# The deployed push policy takes an hour to abandon the refused notification.
+BUILD_TIMEOUT = 5400
 # **A waiter holds out longer than the build it waits for.** The first job holds
 # the lock across its whole build, and a waiter that gave up sooner would turn red
 # on infrastructure while the recording is still running.
@@ -21,6 +22,7 @@ LOCK_TIMEOUT = BUILD_TIMEOUT + 300
 RECORDER_INPUTS = (
     "scripts/refresh-upgrade-fixture",
     "crates/jojobot/tests/record_upgrade_fixture.rs",
+    "crates/jojobot/tests/record_upgrade_fixture/mail.rs",
     "crates/jojobot-exercise/src/surface.rs",
 )
 
