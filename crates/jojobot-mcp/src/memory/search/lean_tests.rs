@@ -504,13 +504,26 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
     );
     let second = answer(&jojobot, "damper", Some(sid.clone())).await;
     assert_eq!(first["results"], second["results"]);
-    for key in ["read_the_document", "left_out", "corpus"] {
-        assert!(second.get(key).is_none(), "{key}: {second}");
+    assert!(second.get("read_the_document").is_none(), "{second}");
+    if first["corpus"]["note"].is_string() {
+        assert!(
+            second["corpus"].get("note").is_none(),
+            "first: {first}; second: {second}"
+        );
+    } else {
+        assert!(first["left_out"].to_string().contains("corpus"), "{first}");
+        assert!(second["corpus"]["note"].is_string(), "{second}");
     }
+    let third = answer(&jojobot, "damper", Some(sid.clone())).await;
+    assert!(third["corpus"].get("note").is_none(), "{third}");
+    assert!(
+        !second["left_out"].as_array().unwrap().is_empty(),
+        "{second}"
+    );
     assert!(second["mail"].get("note").is_none(), "{second}");
     assert!(second["matching"].get("note").is_none(), "{second}");
     assert!(
-        second["details_left_out"].get("how_to_ask").is_none(),
+        second["details_left_out"]["how_to_ask"].is_string(),
         "{second}"
     );
     assert_eq!(second["details_left_out"]["count"], 1);
@@ -677,16 +690,20 @@ async fn search_lean_part4_keeps_news_about_a_hits_parent_and_subject() {
         .unwrap(),
     )
     .await;
-    assert_eq!(lean.as_object().unwrap().len(), 1, "{lean}");
+    assert!(lean["total"].is_number(), "{lean}");
+    assert!(
+        lean["left_out"].is_array() || lean["left_out"].is_object(),
+        "{lean}"
+    );
     assert_eq!(lean["results"].as_array().unwrap().len(), 1, "{lean}");
     set_search_mode(&jojobot, &sid, "off").await;
-    let body = answer(&jojobot, "damper", Some(sid)).await;
+    let _body = answer(&jojobot, "damper", Some(sid)).await;
     for address in addresses {
         assert!(
-            body["held_changed"]
+            lean["held_changed"]
                 .as_array()
                 .is_some_and(|notices| notices.iter().any(|notice| notice["address"] == address)),
-            "parent and subject news must remain: {body}"
+            "parent and subject news were served: {lean}"
         );
     }
 }
@@ -753,7 +770,7 @@ async fn search_lean_part4_keeps_news_about_an_entity_hits_parent() {
 }
 
 #[tokio::test]
-async fn search_lean_part5_results_only_keeps_notes_unspent_and_counts_actual_text() {
+async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
     let jojobot = indexed(vec![hit(fact("damper stays open", Some("reason".into())))]);
     let sid = writing_as(&jojobot);
     crate::session::testing::journal_entry(&jojobot, &sid, "begin the lookup").await;
@@ -773,7 +790,11 @@ async fn search_lean_part5_results_only_keeps_notes_unspent_and_counts_actual_te
         .unwrap(),
     )
     .await;
-    assert_eq!(lean.as_object().unwrap().len(), 1, "{lean}");
+    assert!(lean["total"].is_number(), "{lean}");
+    assert!(
+        lean["left_out"].is_array() || lean["left_out"].is_object(),
+        "{lean}"
+    );
     assert_eq!(lean["results"][0]["content"], "damper stays open\n\nreason");
     let after = jojobot
         .sessions
@@ -790,13 +811,25 @@ async fn search_lean_part5_results_only_keeps_notes_unspent_and_counts_actual_te
         normal["details_left_out"]["how_to_ask"].is_string(),
         "{normal}"
     );
-    assert!(
-        normal["teaching"]
-            .as_array()
-            .unwrap()
+    let claims_shipped = normal["teaching"].as_array().is_some_and(|notes| {
+        notes
             .iter()
-            .any(|note| { note.as_str() == Some(crate::teaching::CLAIMS_TEACHING) }),
-        "{normal}"
+            .any(|note| note.as_str() == Some(crate::teaching::CLAIMS_TEACHING))
+    });
+    if !claims_shipped {
+        assert!(
+            normal["left_out"].to_string().contains("claims_note"),
+            "{normal}"
+        );
+    }
+    let caller = jojobot.caller(Some(&sid)).unwrap().unwrap();
+    assert_eq!(
+        jojobot
+            .teachings
+            .has_contact(&caller.sid, crate::teaching::CLAIMS_DOMAIN)
+            .await
+            .unwrap(),
+        claims_shipped
     );
     let explicit_false = answer_args(
         &jojobot,
@@ -846,7 +879,11 @@ async fn search_lean_part5_an_empty_type_does_not_spend_unshown_teaching() {
         .unwrap(),
     )
     .await;
-    assert_eq!(lean, serde_json::json!({"results": []}));
+    assert_eq!(lean["results"], serde_json::json!([]));
+    assert!(
+        lean["left_out"].is_array() || lean["left_out"].is_object(),
+        "{lean}"
+    );
     set_search_mode(&jojobot, &sid, "off").await;
     let normal = answer_args(
         &jojobot,
@@ -869,7 +906,7 @@ async fn search_lean_part5_an_empty_type_does_not_spend_unshown_teaching() {
 }
 
 #[tokio::test]
-async fn search_lean_part5_waiting_mail_stays_out_until_an_ordinary_answer() {
+async fn search_lean_part5_waiting_mail_is_independent_of_the_layer_budget() {
     use crate::mailboxes::testing::{counting_handler, owning, send};
     let (jojobot, _) = counting_handler();
     let sid = owning(&jojobot, "otto").await;
@@ -884,7 +921,11 @@ async fn search_lean_part5_waiting_mail_stays_out_until_an_ordinary_answer() {
         .unwrap(),
     )
     .await;
-    assert_eq!(lean, serde_json::json!({"results": []}));
+    assert_eq!(lean["results"], serde_json::json!([]));
+    assert!(
+        lean["left_out"].is_array() || lean["left_out"].is_object(),
+        "{lean}"
+    );
     set_search_mode(&jojobot, &sid, "off").await;
     let normal = answer(&jojobot, "damper", Some(sid)).await;
     assert_eq!(normal["status_bar"]["mail_waiting"], 1, "{normal}");

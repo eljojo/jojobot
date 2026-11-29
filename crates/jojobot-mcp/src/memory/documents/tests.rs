@@ -679,12 +679,12 @@ async fn a_first_section_above_the_ceiling_ships_whole_and_says_it_is_over() {
     let jojobot = handler();
     let text = "k".repeat(2_000);
     put_ok(&jojobot, "document:homer", &format!("# One\n\n{text}\n")).await;
-    let part = crate::answer::BUDGET
+    let part = crate::settings::CALL_BUDGET
         .scope(
-            Budget {
+            crate::settings::TokenSaving::with_budget(Budget {
                 layers: 2400,
                 ceiling: crate::answer::STATUS_BAR_ROOM + 700,
-            },
+            }),
             read_part(&jojobot, "document:homer", None),
         )
         .await;

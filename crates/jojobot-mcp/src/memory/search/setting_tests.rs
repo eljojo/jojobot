@@ -33,6 +33,37 @@ async fn search_lean_setting_unavailable_image_serves_normal_and_says_why() {
     );
 }
 
+#[tokio::test]
+async fn a4_strict_search_keeps_core_and_does_not_spend_an_omitted_note() {
+    let jojobot = indexed(vec![hit(fact("damper result", None))]);
+    let sid = as_bot(&jojobot, "otto");
+    set_mode(&jojobot, &sid, "bot:otto", "on").await;
+    let strict = answer(&jojobot, "damper", Some(sid.clone())).await;
+    assert_eq!(strict["results"].as_array().unwrap().len(), 1, "{strict}");
+    assert_eq!(strict["total"], 1, "{strict}");
+    assert!(
+        strict["left_out"].is_array() || strict["left_out"].is_object(),
+        "{strict}"
+    );
+    assert!(strict["mail"]["note"].is_null(), "{strict}");
+    let key = crate::teaching::ledger_key(
+        crate::teaching::SEARCH_CAVEATS_DOMAIN,
+        mail_coverage(&MailExcluded::NotAsked.query(), Coverage::Loaded)["note"]
+            .as_str()
+            .unwrap(),
+    );
+    assert!(
+        !jojobot
+            .teachings
+            .has_contact(&jojobot.caller(Some(&sid)).unwrap().unwrap().sid, &key)
+            .await
+            .unwrap()
+    );
+    set_mode(&jojobot, &sid, "bot:otto", "off").await;
+    let normal = answer(&jojobot, "damper", Some(sid)).await;
+    assert!(normal["mail"]["note"].is_string(), "{normal}");
+}
+
 pub(super) async fn set_mode(jojobot: &Jojobot, _sid: &str, bot: &str, value: &str) {
     ensure(jojobot, bot).await;
     // Seed the setting without teaching the searching session through a write receipt.
@@ -55,12 +86,16 @@ pub(super) async fn set_mode(jojobot: &Jojobot, _sid: &str, bot: &str, value: &s
 }
 
 #[tokio::test]
-async fn search_lean_setting_on_selects_results_only_and_off_keeps_unspent_notes() {
+async fn search_lean_setting_on_tightens_layers_and_off_keeps_unspent_notes() {
     let jojobot = indexed(vec![hit(fact("damper result", None))]);
     let sid = as_bot(&jojobot, "otto");
     set_mode(&jojobot, &sid, "bot:otto", "on").await;
     let lean = answer(&jojobot, "damper", Some(sid.clone())).await;
-    assert_eq!(lean.as_object().unwrap().len(), 1, "{lean}");
+    assert!(lean["total"].is_number(), "{lean}");
+    assert!(
+        lean["left_out"].is_array() || lean["left_out"].is_object(),
+        "{lean}"
+    );
     assert_eq!(lean["results"].as_array().unwrap().len(), 1, "{lean}");
     set_mode(&jojobot, &sid, "bot:otto", "off").await;
     let normal = answer(&jojobot, "damper", Some(sid)).await;
@@ -83,7 +118,11 @@ async fn search_lean_setting_belongs_to_the_calling_bot_and_defaults_off() {
     let anonymous = answer(&jojobot, "damper", None).await;
     assert!(anonymous["matching"].is_object(), "{anonymous}");
     let lean = answer(&jojobot, "damper", Some(gamma)).await;
-    assert_eq!(lean.as_object().unwrap().len(), 1, "{lean}");
+    assert!(lean["total"].is_number(), "{lean}");
+    assert!(
+        lean["left_out"].is_array() || lean["left_out"].is_object(),
+        "{lean}"
+    );
 }
 
 #[test]

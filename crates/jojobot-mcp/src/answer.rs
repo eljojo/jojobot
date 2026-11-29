@@ -70,15 +70,7 @@ pub(crate) fn mark_over_read(body: &mut serde_json::Value) {
     }
 }
 
-tokio::task_local! {
-    pub(crate) static BUDGET: compose::Budget;
-}
-
-pub(crate) fn budget() -> compose::Budget {
-    BUDGET
-        .try_with(|budget| *budget)
-        .unwrap_or_else(|_| compose::Budget::of_setting(false))
-}
+pub(crate) use crate::settings::budget;
 
 /// Codes owned by context constructors rather than an error enum.
 pub(crate) const CONTEXT_REFUSAL_CODES: &[&str] = &[
@@ -654,19 +646,15 @@ impl Jojobot {
     /// transport's field.** What a spent request id stores is this text: the
     /// answer as the caller was told it, taken before it is shaped for the wire.
     pub(crate) async fn finish_unshaped(&self, answered: &mut CallToolResponse, sid: Option<&str>) {
-        if !write_receipts::compact(answered) {
-            // First, while the refusal is as the verb wrote it: it carries the mark
-            // that asks for the list of runs, and the mark is removed here.
-            if !crate::held::results_only(answered) {
-                self.add_in_flight(answered, sid).await;
-                self.add_status_bar(answered, sid).await;
-            }
-            // **What the session holds that changed since it was served**, told on
-            // whatever answer comes next, and what this answer serves held in turn.
-            self.add_held_changed(answered, sid).await;
-            self.receipt_notes_once(answered, sid).await;
-        }
-        // A compacted write receipt skipped the held pass that takes these off.
+        // First, while the refusal is as the verb wrote it: it carries the mark
+        // that asks for the list of runs, and the mark is removed here.
+        self.add_in_flight(answered, sid).await;
+        self.add_status_bar(answered, sid).await;
+        // **What the session holds that changed since it was served**, told on
+        // whatever answer comes next, and what this answer serves held in turn.
+        self.add_held_changed(answered, sid).await;
+        self.receipt_notes_once(answered, sid).await;
+        // A refusal can leave the held pass before it takes dispatch marks off.
         crate::held::take_call_marks(answered);
         // Before the answer is counted and before it moves: what is charged to
         // the session and what ships are the same text.
@@ -687,14 +675,13 @@ impl Jojobot {
     /// **The answer to a repeated call** is the stored receipt: a retry may be
     /// recovering an answer the caller never received, including its teaching.
     /// The ledger and accounting were spent by the first call, so replay reads
-    /// neither. The bot's small receipt mode still omits replay markers.
+    /// neither.
     pub(crate) async fn finish_replay(
         &self,
         answered: &mut CallToolResponse,
         _sid: Option<&str>,
         structured: bool,
     ) {
-        crate::write_receipts::compact(answered);
         strip_nulls_from(answered);
         if structured {
             structure(answered);

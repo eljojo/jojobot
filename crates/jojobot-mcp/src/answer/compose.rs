@@ -63,6 +63,8 @@ pub(crate) struct Layer {
     /// layer that the limit does bound.
     pub(crate) outside_budget: bool,
     pub(crate) items: Option<Page>,
+    /// Add fields to a core object while budgeting its note independently.
+    pub(crate) merge: bool,
 }
 
 impl Layer {
@@ -85,6 +87,7 @@ impl Layer {
             slot: None,
             outside_budget: false,
             items: None,
+            merge: false,
         }
     }
 
@@ -123,6 +126,12 @@ impl Layer {
         self
     }
 
+    pub(crate) fn merged(mut self) -> Self {
+        assert!(self.body.is_object(), "a merged layer holds fields");
+        self.merge = true;
+        self
+    }
+
     pub(crate) fn taught_once(mut self, domain: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         self.domain = Some(domain.into());
         self
@@ -134,6 +143,7 @@ impl Layer {
 pub(crate) struct Answer {
     core: Map<String, Value>,
     layers: Vec<Layer>,
+    excluded: Vec<Value>,
 }
 
 impl Answer {
@@ -141,13 +151,22 @@ impl Answer {
     /// On a defect of the verb, never of a caller: a core that is not an
     /// object, or a layer whose name another layer or a core key already holds.
     pub(crate) fn new(core: Value, layers: Vec<Layer>) -> Self {
-        let Value::Object(core) = core else {
+        let Value::Object(mut core) = core else {
             panic!("an answer's core is an object");
         };
+        let excluded = core
+            .remove(LEFT_OUT_KEY)
+            .map(|value| {
+                value
+                    .as_array()
+                    .expect("population exclusions are an array")
+                    .clone()
+            })
+            .unwrap_or_default();
         let mut names = BTreeSet::new();
         for layer in &layers {
             assert!(
-                names.insert(layer.name) && !core.contains_key(layer.name),
+                names.insert(layer.name) && (layer.merge || !core.contains_key(layer.name)),
                 "layer name {} is held twice",
                 layer.name
             );
@@ -179,7 +198,11 @@ impl Answer {
                 .all(|key| !names.contains(key) && !core.contains_key(*key)),
             "{LEFT_OUT_KEY} and {OVER_BUDGET_KEY} are the composer's keys"
         );
-        Answer { core, layers }
+        Answer {
+            core,
+            layers,
+            excluded,
+        }
     }
 }
 
@@ -525,6 +548,14 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                         .as_array_mut()
                         .expect("a slot holds an array")
                         .push(layer.body.clone()),
+                    None if layer.merge => {
+                        served
+                            .entry(layer.name.to_string())
+                            .or_insert_with(|| json!({}))
+                            .as_object_mut()
+                            .expect("a merged core block holds fields")
+                            .extend(layer.body.as_object().expect("merged layer fields").clone());
+                    }
                     None => {
                         served.insert(layer.name.to_string(), layer.body.clone());
                     }
@@ -542,8 +573,20 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                 call: layer.returned_by,
             });
         }
-        if !left_out.is_empty() {
-            served.insert(LEFT_OUT_KEY.to_string(), account(&left_out, form));
+        if !left_out.is_empty() || !answer.excluded.is_empty() {
+            let account = if answer.excluded.is_empty() {
+                account(&left_out, form)
+            } else {
+                let mut excluded = answer.excluded.clone();
+                if !left_out.is_empty() {
+                    match account(&left_out, form) {
+                        Value::Array(entries) => excluded.extend(entries),
+                        entry => excluded.push(entry),
+                    }
+                }
+                Value::Array(excluded)
+            };
+            served.insert(LEFT_OUT_KEY.to_string(), account);
         }
         let account_cost = served
             .get(LEFT_OUT_KEY)

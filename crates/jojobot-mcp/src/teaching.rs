@@ -712,6 +712,25 @@ impl Jojobot {
         offers
     }
 
+    /// Read the session's taught domains before selecting answer layers.
+    pub(crate) async fn taught(
+        &self,
+        caller: &Caller,
+    ) -> Option<std::collections::BTreeSet<String>> {
+        match self.teachings.taught().await {
+            Ok(Some(rows)) => Some(
+                rows.into_iter()
+                    .filter_map(|(sid, domain)| (sid == caller.sid).then_some(domain))
+                    .collect(),
+            ),
+            Ok(None) => None,
+            Err(error) => {
+                tracing::warn!(%error, "the teaching ledger could not be read");
+                None
+            }
+        }
+    }
+
     /// Whether this call is the first time `domain` has reached this
     /// session's handle.
     ///
@@ -722,10 +741,6 @@ impl Jojobot {
     /// rides on, and answering `true` on a write that did not land would
     /// teach nothing while believing it had.
     pub(crate) async fn first_contact(&self, domain: &str, caller: Option<&Caller>) -> bool {
-        // The small form cannot deliver teaching, so it must not spend it.
-        if crate::write_receipts::saving() {
-            return false;
-        }
         let Some(caller) = caller else {
             return false;
         };
@@ -764,14 +779,11 @@ impl Jojobot {
     }
 
     /// **Whether [`Self::first_contact`] would answer `true` for this pair**,
-    /// without writing it: the small form teaches nothing, the ledger holds no row
-    /// for the pair, and a batch has not already found it. A caller that serves
+    /// without writing it: the ledger holds no row for the pair, and a batch
+    /// has not already found it. A caller that serves
     /// the teaching only if a later choice keeps it asks here, then spends with
     /// `first_contact` once the choice is made.
     pub(crate) async fn untaught(&self, domain: &str, caller: &Caller) -> bool {
-        if crate::write_receipts::saving() {
-            return false;
-        }
         if !matches!(
             self.teachings.has_contact(&caller.sid, domain).await,
             Ok(false)

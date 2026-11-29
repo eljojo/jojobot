@@ -40,7 +40,6 @@ pub(crate) const HELD_CHANGED: &str = "held_changed";
 
 /// An internal mark, consumed before the answer reaches the transport.
 const SEARCH_ANSWER: &str = "jojobot/search-answer";
-const RESULTS_ONLY: &str = "jojobot/search-results-only";
 /// The caller asked for what it holds served whole (`reship: true`).
 const RESHIP: &str = "jojobot/reship";
 
@@ -92,23 +91,6 @@ pub(crate) fn take_call_marks(answered: &mut CallToolResponse) {
     }
 }
 
-/// Only successful token-saving searches carry this mark; refusals keep guidance.
-pub(crate) fn token_saving_search(mut result: CallToolResult, enabled: bool) -> CallToolResult {
-    if enabled {
-        result
-            .meta
-            .get_or_insert_with(Default::default)
-            .0
-            .insert(RESULTS_ONLY.into(), true.into());
-    }
-    result
-}
-
-pub(crate) fn results_only(answered: &CallToolResponse) -> bool {
-    matches!(answered, CallToolResponse::Complete(result)
-        if result.meta.as_ref().is_some_and(|meta| meta.0.contains_key(RESULTS_ONLY)))
-}
-
 /// Refused searches defer unrelated news just as successful searches do.
 pub(crate) fn search_answer(mut result: CallToolResult) -> CallToolResult {
     result
@@ -119,16 +101,11 @@ pub(crate) fn search_answer(mut result: CallToolResult) -> CallToolResult {
     result
 }
 
-fn take_search(result: &mut CallToolResult) -> (bool, bool, bool, bool) {
+fn take_marks(result: &mut CallToolResult) -> (bool, bool, bool) {
     let search = result
         .meta
         .as_mut()
         .and_then(|meta| meta.0.remove(SEARCH_ANSWER))
-        .is_some();
-    let results_only = result
-        .meta
-        .as_mut()
-        .and_then(|meta| meta.0.remove(RESULTS_ONLY))
         .is_some();
     let reship = result
         .meta
@@ -143,7 +120,7 @@ fn take_search(result: &mut CallToolResult) -> (bool, bool, bool, bool) {
     if result.meta.as_ref().is_some_and(|meta| meta.0.is_empty()) {
         result.meta = None;
     }
-    (search, results_only, reship, collapsible)
+    (search, reship, collapsible)
 }
 
 /// The state a quarantined message is told as.
@@ -668,7 +645,7 @@ impl Jojobot {
             .and_then(|meta| meta.0.remove(VERB))
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_else(|| "unknown".into());
-        let (search, results_only, reship, collapsible) = take_search(result);
+        let (search, reship, collapsible) = take_marks(result);
         let Ok(Some(caller)) = self.caller(sid) else {
             return;
         };
@@ -701,7 +678,7 @@ impl Jojobot {
         let held_before = self.registry.held_by(&me);
         let held: Vec<_> = held_before
             .iter()
-            .filter(|(what, _)| !results_only && (!search || scope.contains(what)))
+            .filter(|(what, _)| !search || scope.contains(what))
             .cloned()
             .collect();
         let messages = self
@@ -776,7 +753,7 @@ impl Jojobot {
         let held_shapes = self.registry.shapes_by(&me);
         #[cfg(any(test, feature = "testing"))]
         let held_values = self.registry.values_by(&me);
-        let collapsed = if results_only || reship || !collapsible {
+        let collapsed = if reship || !collapsible {
             0
         } else {
             let unchanged = collapse::unchanged(&held_before, &served_now);
@@ -2385,18 +2362,15 @@ mod tests {
         assert_eq!(after["progress"]["done"], 1, "{after}");
     }
 
-    /// **The marks `mark_call` puts on an answer are off it when it leaves, on
-    /// the compact write-receipt path too.** Lean mode compacts a write receipt
-    /// and skips the held pass that used to take the marks off, so the verb mark
-    /// of a testing build stayed on the answer a client reads.
+    /// Dispatch marks do not reach a client under either layer budget.
     #[tokio::test]
-    async fn a_compacted_write_receipt_carries_no_collapse_mark() {
+    async fn a_strict_write_receipt_carries_no_collapse_mark() {
         let jojobot = handler();
         let mut receipt = answered(serde_json::json!({"id": "person:homer", "status": "ok"}));
         mark_call(&mut receipt, "capture", false);
-        crate::write_receipts::TOKEN_SAVING
+        crate::settings::CALL_BUDGET
             .scope(
-                Some(crate::settings::TokenSaving::on()),
+                crate::settings::TokenSaving::on(),
                 jojobot.finish_unshaped(&mut receipt, None),
             )
             .await;
@@ -2405,8 +2379,8 @@ mod tests {
         };
         assert_eq!(
             body_in(&receipt),
-            serde_json::json!({"id": "person:homer"}),
-            "the receipt was compacted"
+            serde_json::json!({"id": "person:homer", "status":"ok"}),
+            "the strict budget preserves the core"
         );
         assert!(
             result

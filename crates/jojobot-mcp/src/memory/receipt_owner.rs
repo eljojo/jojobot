@@ -543,7 +543,7 @@ fn compose_receipt(body: Value, notes: &[TeachingNote]) -> Composed {
     } else {
         compose_within(
             &Answer::new(Value::Object(core), layers),
-            crate::answer::budget().limit(),
+            crate::settings::budget().limit(),
             &BTreeSet::new(),
         )
     };
@@ -1179,9 +1179,9 @@ mod tests {
     #[tokio::test]
     async fn a_token_saving_receipt_is_composed_at_the_strict_limit() {
         let jojobot = handler();
-        let served = crate::answer::BUDGET
+        let served = crate::settings::CALL_BUDGET
             .scope(
-                Budget::of_setting(true),
+                crate::settings::TokenSaving::on(),
                 jojobot.own_capture_receipt(
                     json!({
                         "address": "thing:delta#f1",
@@ -1301,16 +1301,32 @@ mod tests {
         assert!(!jojobot.untaught("possible-subject:free", &caller).await);
     }
 
-    /// **The small form teaches nothing, so nothing that needs a spend ships.**
-    /// A ledger that cannot spend answers the same way. The core is whole and
-    /// no teaching, possible-subject note or carry hint is on it.
+    /// A ledger write failure leaves only the core: no undelivered teaching,
+    /// possible-subject note or carry hint spends a domain.
     #[tokio::test]
     async fn a_receipt_that_cannot_spend_serves_its_core_and_no_teaching() {
-        let jojobot = handler();
+        struct CannotSpend(jojobot_domain::teaching::testing::InMemoryTeachings);
+        #[jojobot_domain::forward(jojobot_domain::forward_teachings, via = 0)]
+        impl jojobot_domain::teaching::Teachings for CannotSpend {
+            async fn first_contact(
+                &self,
+                _sid: &jojobot_domain::session::Sid,
+                _domain: &str,
+                _at: jiff::Timestamp,
+            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+                Err(jojobot_domain::teaching::TeachingError::Store(
+                    "teaching write unavailable".into(),
+                ))
+            }
+        }
+        let mut jojobot = handler();
+        jojobot.teachings = std::sync::Arc::new(CannotSpend(
+            jojobot_domain::teaching::testing::InMemoryTeachings::new(),
+        ));
         let (possible, body) = naming(&[("thing:the-furnace", "possible-subject:one")]);
-        let served = crate::write_receipts::TOKEN_SAVING
+        let served = crate::settings::CALL_BUDGET
             .scope(
-                Some(crate::settings::TokenSaving::on()),
+                crate::settings::TokenSaving::on(),
                 jojobot.own_capture_receipt(
                     body,
                     &the_caller(),

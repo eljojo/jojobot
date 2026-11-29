@@ -653,13 +653,8 @@ impl ServerHandler for Jojobot {
             .and_then(|bot| crate::memory::parse::named_bot(Some(bot)).ok().flatten());
         let started = std::time::Instant::now();
         let setting = self.token_saving(caller.as_ref());
-        let budget = answer::compose::Budget::of_setting(setting.on);
-        let setting = write_receipts::Call::from_request(&request).map(|_| setting);
-        let (result, counted) = answer::BUDGET
-            .scope(
-                budget,
-                write_receipts::TOKEN_SAVING.scope(setting, self.serve_call(request, context)),
-            )
+        let (result, counted) = settings::CALL_BUDGET
+            .scope(setting, self.serve_call(request, context))
             .await;
         let result = crate::answer::normalize_refusal(result);
         if counted {

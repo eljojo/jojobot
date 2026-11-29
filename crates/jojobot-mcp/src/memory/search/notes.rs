@@ -6,26 +6,22 @@ use crate::caller::Caller;
 pub use jojobot_query_api::words::not_listed_note;
 
 impl Jojobot {
-    async fn first_search_note(&self, note: &str, caller: &Caller) -> bool {
-        let key = crate::teaching::ledger_key(crate::teaching::SEARCH_CAVEATS_DOMAIN, note);
-        self.first_contact(&key, Some(caller)).await
-    }
-
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, search.
     pub(super) async fn teach_search_notes(
         &self,
         body: &mut serde_json::Value,
         caller: Option<&Caller>,
-        token_saving: bool,
+        budget: crate::answer::compose::Budget,
+        notes: Vec<crate::memory::receipt_owner::TeachingNote>,
     ) {
-        if token_saving {
-            *body = serde_json::json!({"results": body["results"].take()});
-            return;
-        }
-        // No identity means no ledger to spend. Anonymous answers keep their notes.
-        let Some(caller) = caller else {
-            return;
+        use crate::answer::compose::{Answer, Kind, Layer, Tier, compose};
+        use std::collections::BTreeSet;
+
+        let taught = match caller {
+            Some(caller) => self.taught(caller).await,
+            None => Some(BTreeSet::new()),
         };
+        let mut core = body.as_object().expect("search answer").clone();
+        let mut layers = Vec::new();
         for key in [
             "matching",
             "corpus",
@@ -34,49 +30,105 @@ impl Jojobot {
             "sessions",
             "shares_a_word",
         ] {
-            if let Some(note) = body[key]["note"].as_str().map(str::to_string)
-                && !self.first_search_note(&note, caller).await
-                && let Some(fields) = body[key].as_object_mut()
+            let Some(mut block) = core.remove(key) else {
+                continue;
+            };
+            let Some(text) = block["note"].as_str().map(str::to_string) else {
+                core.insert(key.to_string(), block);
+                continue;
+            };
+            let domain = crate::teaching::ledger_key(crate::teaching::SEARCH_CAVEATS_DOMAIN, &text);
+            block
+                .as_object_mut()
+                .expect("search coverage")
+                .remove("note");
+            if !block.as_object().expect("search coverage").is_empty() {
+                core.insert(key.to_string(), block);
+            }
+            if taught
+                .as_ref()
+                .is_some_and(|taught| !taught.contains(&domain))
             {
-                fields.remove("note");
-                if fields.is_empty() {
-                    body.as_object_mut().expect("search answer").remove(key);
-                }
+                layers.push(
+                    Layer::new(
+                        key,
+                        Kind::Note,
+                        Tier::Medium,
+                        "search",
+                        serde_json::json!({"note":text}),
+                    )
+                    .taught_once(domain)
+                    .merged(),
+                );
             }
         }
-        for key in ["left_out", "type_displaced"] {
-            if let Some(notes) = body.get_mut(key).and_then(serde_json::Value::as_array_mut) {
-                for note in std::mem::take(notes) {
-                    if let Some(text) = note.as_str() {
-                        if self.first_search_note(text, caller).await {
-                            notes.push(note);
+        for key in ["read_the_document", "searched"] {
+            let Some(text) = core.remove(key) else {
+                continue;
+            };
+            let domain = crate::teaching::ledger_key(
+                crate::teaching::SEARCH_CAVEATS_DOMAIN,
+                text.as_str().expect("search note"),
+            );
+            if taught
+                .as_ref()
+                .is_some_and(|taught| !taught.contains(&domain))
+            {
+                layers.push(
+                    Layer::new(key, Kind::Note, Tier::Medium, "search", text).taught_once(domain),
+                );
+            }
+        }
+        for note in notes {
+            if taught
+                .as_ref()
+                .is_some_and(|taught| !taught.contains(note.domain.as_ref()))
+            {
+                layers.push(
+                    Layer::new(note.name, Kind::Note, note.tier, "search", note.text.into())
+                        .taught_once(note.domain)
+                        .in_slot("teaching"),
+                );
+            }
+        }
+        let mut spent = BTreeSet::new();
+        loop {
+            let composed = compose(
+                &Answer::new(core.clone().into(), layers.clone()),
+                budget,
+                &BTreeSet::new(),
+            );
+            let mut lost = BTreeSet::new();
+            if let Some(caller) = caller {
+                for layer in &layers {
+                    if composed
+                        .left_out
+                        .iter()
+                        .any(|omitted| omitted.layer == layer.name)
+                    {
+                        continue;
+                    }
+                    if let Some(domain) = layer.domain.as_deref()
+                        && !spent.contains(domain)
+                    {
+                        if self.first_contact(domain, Some(caller)).await {
+                            spent.insert(domain.to_string());
+                        } else {
+                            lost.insert(domain.to_string());
                         }
-                    } else {
-                        notes.push(note);
                     }
                 }
-                if notes.is_empty() {
-                    body.as_object_mut().expect("search answer").remove(key);
-                }
             }
-        }
-        for key in ["read_the_document", "searched", "past_the_end"] {
-            if let Some(note) = body[key].as_str().map(str::to_string)
-                && !self.first_search_note(&note, caller).await
-            {
-                body.as_object_mut().expect("search answer").remove(key);
+            if lost.is_empty() {
+                *body = composed.served;
+                return;
             }
-        }
-        for (key, instruction) in [
-            ("details_left_out", "how_to_ask"),
-            ("not_shown", "how_to_proceed"),
-        ] {
-            if let Some(note) = body[key][instruction].as_str().map(str::to_string)
-                && !self.first_search_note(&note, caller).await
-                && let Some(fields) = body[key].as_object_mut()
-            {
-                fields.remove(instruction);
-            }
+            layers.retain(|layer| {
+                layer
+                    .domain
+                    .as_deref()
+                    .is_none_or(|domain| !lost.contains(domain))
+            });
         }
     }
 }

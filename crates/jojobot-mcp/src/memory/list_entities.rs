@@ -282,12 +282,12 @@ mod tests {
         let jojobot = handler();
         ensure(&jojobot, "person:bart").await;
         ensure(&jojobot, "person:milhouse").await;
-        let body = crate::answer::BUDGET
+        let body = crate::settings::CALL_BUDGET
             .scope(
-                Budget {
+                crate::settings::TokenSaving::with_budget(Budget {
                     layers: 2400,
                     ceiling: crate::answer::STATUS_BAR_ROOM + 20,
-                },
+                }),
                 jojobot.list_entities(Parameters(ListEntitiesArgs {
                     kind: None,
                     parent: None,

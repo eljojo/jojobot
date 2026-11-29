@@ -353,7 +353,7 @@ impl Jojobot {
                        exclusions (left_out), what an empty search looked through (searched), \
                        and a page past the last hit (past_the_end). With sid, each note is taught \
                        once per session; anonymous searches keep their notes. \
-                       A bot with setting_token_saving=on gets only results; off is the default. \
+                       A bot with setting_token_saving=on has a smaller optional-layer budget; results stay whole. Off is the default. \
                        If the setting cannot be read, the normal mode is served with a note. \
                        See each argument for details."
     )]
@@ -376,8 +376,9 @@ impl Jojobot {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
-        let saving = self.token_saving(asking.as_ref());
-        let token_saving = saving.on;
+        let saving = self.call_budget(asking.as_ref());
+        let budget = saving.budget;
+        let mut teaching_notes = Vec::new();
         if let Err(refused) = self.attributable(args.sid.as_deref()) {
             return Ok(refused);
         }
@@ -628,7 +629,6 @@ impl Jojobot {
         // is in the answer. The first one under a type the software ships also
         // teaches, through the same ledger row `recall` spends.
         if hits.is_empty()
-            && !token_saving
             && offset == 0
             && let Some(declared) = asked_answers.as_ref()
         {
@@ -642,8 +642,14 @@ impl Jojobot {
                 && query.subject.is_none()
                 && query.edge.is_none()
                 && query.fits_type.is_none();
-            self.note_empty_answers_type(&mut body, declared, asking.as_ref(), only_narrowing)
-                .await;
+            if only_narrowing && declared.origin == jojobot_domain::memory::types::Origin::Shipped {
+                teaching_notes.push(crate::memory::receipt_owner::TeachingNote::new(
+                    "empty_type_note",
+                    crate::teaching::EMPTY_SHIPPED_TYPE_DOMAIN,
+                    crate::teaching::empty_shipped_type_teaching(&declared.name),
+                    crate::answer::compose::Tier::High,
+                ));
+            }
         }
         for (wanted, displaced) in &type_displaced {
             crate::answer::note_type_displaced(&mut body, wanted, displaced.as_ref());
@@ -748,13 +754,13 @@ impl Jojobot {
         // **The first answer to a session that shows it a claim carries the
         // claims teaching**, before the session decides how to write one. Asked
         // of the hits that shipped, so a claim left out spends nothing.
-        if kept.kept().iter().any(|(json, _)| is_an_active_claim(json))
-            && !token_saving
-            && self
-                .first_contact(crate::teaching::CLAIMS_DOMAIN, asking.as_ref())
-                .await
-        {
-            crate::answer::note_teaching(&mut body, crate::teaching::CLAIMS_TEACHING);
+        if kept.kept().iter().any(|(json, _)| is_an_active_claim(json)) {
+            teaching_notes.push(crate::memory::receipt_owner::TeachingNote::new(
+                "claims_note",
+                crate::teaching::CLAIMS_DOMAIN,
+                crate::teaching::CLAIMS_TEACHING,
+                crate::answer::compose::Tier::Medium,
+            ));
         }
         let remaining = ranked_len.saturating_sub(offset + kept.kept().len());
         if remaining > 0 {
@@ -769,12 +775,12 @@ impl Jojobot {
                 .count()
                 .into();
         }
-        self.teach_search_notes(&mut body, asking.as_ref(), token_saving)
+        self.teach_search_notes(&mut body, asking.as_ref(), budget, teaching_notes)
             .await;
         if let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
             self.registry.note_shown(caller.sid.as_str(), &body);
         }
-        json_result(&body).map(|result| crate::held::token_saving_search(result, token_saving))
+        json_result(&body)
     }
 }
 

@@ -897,12 +897,12 @@ mod tests {
     async fn the_receipt_of_each_write_verb_on_the_composer_says_when_it_is_over() {
         use crate::answer::compose::{Budget, OVER_BUDGET_KEY};
         let jojobot = handler();
-        let answers = crate::answer::BUDGET
+        let answers = crate::settings::CALL_BUDGET
             .scope(
-                Budget {
+                crate::settings::TokenSaving::with_budget(Budget {
                     layers: 2400,
                     ceiling: 10,
-                },
+                }),
                 every_write(&jojobot),
             )
             .await;

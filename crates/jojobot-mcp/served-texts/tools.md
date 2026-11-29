@@ -17,7 +17,7 @@ Bring a new entity into existence — the required first step before any other w
 The kinds are the `kind` argument's, which is the one place they are listed; creating a bot is creating an identity, and it opens the mailbox that bot owns in the same act.
 Send `sets` to set keys on the new thing in the same call: they are written as its first claim, under every guard a capture faces, and a key that is refused refuses the whole call and creates nothing.
 The claim is inference: a field that needs the operator's own word (testimony), or one you read in a system of record (observation), is written with capture.
-Receipt: `success`, `id`, any claim address, `derived` values, `changed` keys and warnings; the calling bot's setting_token_saving=on (off by default) selects only id and derived values, deferring teaching and session notices; set it with capture sets on that bot and read claims with recall facts:true.
+Receipt: `success`, `id`, any claim address, `derived` values, `changed` keys and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 If its handle or any of its names resembles something jojobot already knows, NOTHING is written: the result says status: blocked with candidates and how_to_proceed.
 Use the candidate you meant, or re-call with the override_token that refusal carries if this genuinely is a different thing sharing a name — a token lifts the one refusal that minted it and no other.
 A refusal on the name alone (the same name under another kind, a name that holds another, a known nickname of another, or two rare words shared with another of the same kind) also needs override_reason, shown beside the name.
@@ -1011,7 +1011,7 @@ short. An ordinary claim's details have no cap.
 **Your session id**, exactly as the boot door returned it. Pass it on
 every call — it is what tells jojobot which bot is asking. Reads are
 attributed, never journalled.
-Receipt: `success`, `id`, address, `derived` and warnings, read back from the store; the calling bot's setting_token_saving=on (off by default) selects only id and derived values, deferring teaching and session notices; set it with capture sets on that bot and read claims with recall facts:true.
+Receipt: `success`, `id`, address, `derived` and warnings, read back from the store; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
 #### `capture` — argument `/inputSchema.stale_after`
@@ -3825,7 +3825,8 @@ Read the `mail` and `memory` fields of the answer: searched: false means nothing
 AN ANSWER IS CUT AT THE CEILING, never mid-hit: not_shown says how many it left out and the offset that returns them.
 Notes name default exclusions (left_out), what an empty search looked through (searched), and a page past the last hit (past_the_end).
 With sid, each note is taught once per session; anonymous searches keep their notes.
-A bot with setting_token_saving=on gets only results; off is the default.
+A bot with setting_token_saving=on has a smaller optional-layer budget; results stay whole.
+Off is the default.
 If the setting cannot be read, the normal mode is served with a note.
 See each argument for details.
 ```
@@ -4653,7 +4654,7 @@ A write whose status words could not be read from `topic:instance` still lands. 
 **Your session id**, exactly as the boot door returned it. Pass it on
 every call — it is what tells jojobot which bot is asking. Reads are
 attributed, never journalled.
-Receipt: `success`, `id`, any claim address, `derived`, `changed` and warnings; the calling bot's setting_token_saving=on (off by default) selects only id and derived values, deferring teaching and session notices; set it with capture sets on that bot and read claims with recall facts:true.
+Receipt: `success`, `id`, any claim address, `derived`, `changed` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
 #### `update_entity` — argument `/inputSchema.source`
@@ -5184,7 +5185,7 @@ receipt serves the same shape word that a write takes.
 **Your session id**, exactly as the boot door returned it. Pass it on
 every call — it is what tells jojobot which bot is asking. Reads are
 attributed, never journalled.
-Receipt: `success`, `id`, `address`, `derived`, `changed` and warnings; the write is read back; the calling bot's setting_token_saving=on (off by default) selects only id and derived values, deferring teaching and session notices; set it with capture sets on that bot and read claims with recall facts:true.
+Receipt: `success`, `id`, `address`, `derived`, `changed` and warnings; the write is read back; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
 #### `update_fact` — argument `/inputSchema.stale_after`

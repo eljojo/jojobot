@@ -4,7 +4,6 @@ use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock};
 use serde_json::{Map, Value, json};
 
 tokio::task_local! {
-    pub(crate) static TOKEN_SAVING: Option<crate::settings::TokenSaving>;
     pub(crate) static SINGLE_WRITE: Option<Call>;
 }
 
@@ -19,65 +18,6 @@ pub(crate) fn derived_value(key: &str, value: &Value) -> bool {
                 .is_some_and(|call| call.sent(key) != Some(value))
         })
         .unwrap_or(false)
-}
-
-pub(crate) fn saving() -> bool {
-    TOKEN_SAVING
-        .try_with(|setting| setting.as_ref().is_some_and(|setting| setting.on))
-        .unwrap_or(false)
-}
-
-/// Apply receipt mode before accounting and notices; lean leaves notices pending.
-/// An unreadable setting keeps normal mode and says why.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, add_entity/capture/update_fact/update_entity.
-pub(crate) fn compact(answered: &mut CallToolResponse) -> bool {
-    if !TOKEN_SAVING.try_with(Option::is_some).unwrap_or(false) {
-        return false;
-    }
-    let CallToolResponse::Complete(result) = answered else {
-        return false;
-    };
-    if result.is_error == Some(true) {
-        return false;
-    }
-    let Some(block) = result.content.first_mut() else {
-        return false;
-    };
-    let Some(text) = block.as_text() else {
-        return false;
-    };
-    let Ok(mut body) = serde_json::from_str::<Value>(&text.text) else {
-        return false;
-    };
-    if body["status"] == "blocked" {
-        return false;
-    }
-    let Some(id) = body.get("id").cloned() else {
-        return false;
-    };
-    if !saving() {
-        TOKEN_SAVING.with(|setting| {
-            if let Some(setting) = setting {
-                setting.explain(&mut body);
-            }
-        });
-        *block = ContentBlock::text(body.to_string());
-        return false;
-    }
-    let mut derived = body
-        .get("derived")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    if let Some(revision) = body.get("revision") {
-        derived.insert("revision".into(), revision.clone());
-    }
-    let mut lean = json!({"id":id});
-    if !derived.is_empty() {
-        lean["derived"] = derived.into();
-    }
-    *block = ContentBlock::text(lean.to_string());
-    true
 }
 
 #[derive(Clone)]
@@ -139,6 +79,9 @@ impl Call {
             body["address"] = address;
         }
         self.keep_new_information(&mut body);
+        body.as_object_mut()
+            .expect("a write receipt")
+            .remove("parent_defaulted");
         for key in ["first_claim", "claim"] {
             if let Some(claim) = body.as_object_mut().and_then(|body| body.remove(key))
                 && body.get("how_to_read").is_none()
@@ -147,6 +90,7 @@ impl Call {
                 body["how_to_read"] = how.clone();
             }
         }
+        let _ = crate::settings::CALL_BUDGET.try_with(|setting| setting.explain(&mut body));
         *block = ContentBlock::text(body.to_string());
     }
 
@@ -189,7 +133,6 @@ impl Call {
             .pointer("/parent_defaulted/parent")
             .filter(|v| v.is_string())
             && !self.args.contains_key("parent")
-            && saving()
         {
             derived.insert("parent".into(), chosen.clone());
         }
@@ -263,11 +206,9 @@ impl Call {
         // A changed value the call did not supply is the result of
         // the write's arithmetic or normalisation, rather than an echo.
         derived.retain(|key, value| self.sent(key) != Some(value));
-        if saving() {
-            for key in ["dropped_keys", "dropped_keys_note"] {
-                if let Some(value) = body.get(key) {
-                    derived.insert(key.into(), value.clone());
-                }
+        for key in ["dropped_keys", "dropped_keys_note", "revision"] {
+            if let Some(value) = body.get(key) {
+                derived.insert(key.into(), value.clone());
             }
         }
         if derived.contains_key("due_on") {
@@ -400,6 +341,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a4_strict_write_keeps_success_address_and_derivation() {
+        let handler = crate::harness::handler();
+        ensure(&handler, "bot:otto").await;
+        ensure(&handler, "person:alpha").await;
+        served(
+            &handler,
+            "capture",
+            json!({
+                "subject":"bot:otto", "content":"Use a strict layer budget",
+                "sets":{"setting_token_saving":"on"}
+            }),
+        )
+        .await;
+        let receipt = served(
+            &handler,
+            "capture",
+            json!({
+                "subject":"person:alpha", "content":"Reads the map"
+            }),
+        )
+        .await;
+        assert_eq!(receipt["success"], true, "{receipt}");
+        assert_eq!(receipt["id"], "person:alpha", "{receipt}");
+        assert!(
+            receipt["address"]
+                .as_str()
+                .is_some_and(|address| address.starts_with("person:alpha#")),
+            "{receipt}"
+        );
+        assert!(receipt["derived"].is_object(), "{receipt}");
+        assert!(receipt["derived"]["recorded_at"].is_string(), "{receipt}");
+    }
+
+    #[tokio::test]
     async fn parentless_placement_is_said_once_in_each_receipt_mode() {
         for lean in [false, true] {
             let handler = crate::harness::handler();
@@ -418,13 +393,8 @@ mod tests {
             )
             .await;
             assert_eq!(made["id"], "thing:delta", "{made}");
-            if lean {
-                assert_eq!(made["derived"]["parent"], "bot:otto", "{made}");
-                assert!(made.get("parent_defaulted").is_none(), "{made}");
-            } else {
-                assert_eq!(made["parent_defaulted"]["parent"], "bot:otto", "{made}");
-                assert!(made["derived"].get("parent").is_none(), "{made}");
-            }
+            assert_eq!(made["derived"]["parent"], "bot:otto", "{made}");
+            assert!(made.get("parent_defaulted").is_none(), "{made}");
             let rooted = served(
                 &handler,
                 "add_entity",
@@ -433,10 +403,7 @@ mod tests {
             )
             .await;
             assert_eq!(rooted["id"], "thing:epsilon", "{rooted}");
-            // **A thing created at the root has no parent in either receipt mode.** The
-            // lean receipt names a chosen parent under `derived` and the full one under
-            // `parent_defaulted`, so each mode's own place is asked, as the first thing
-            // is: asking only `derived` passes in the full mode whatever was chosen.
+            // A root creation has no derived placement in either budget.
             assert!(
                 rooted["derived"].get("parent").is_none(),
                 "lean {lean}: {rooted}"
@@ -492,10 +459,8 @@ mod tests {
             !note.is_empty() && !note.contains(['\n', '\r']) && !note.contains("  "),
             "{note}"
         );
-        assert!(
-            copied.get("success").is_none(),
-            "the receipt is lean: {copied}"
-        );
+        assert_eq!(copied["success"], true, "{copied}");
+        assert!(copied["address"].is_string(), "{copied}");
         let read = served(
             &handler,
             "recall",
@@ -562,18 +527,8 @@ mod tests {
             "{recalled}"
         );
         assert_eq!(receipt["derived"]["donuts"], "12", "{receipt}");
-        if lean {
-            assert!(
-                receipt
-                    .as_object()
-                    .expect("a receipt")
-                    .keys()
-                    .all(|key| matches!(key.as_str(), "id" | "derived")),
-                "{receipt}"
-            );
-        } else {
-            assert_eq!(receipt["success"], true, "{receipt}");
-        }
+        assert_eq!(receipt["success"], true, "{receipt}");
+        assert_eq!(receipt["address"], second["address"], "{receipt}");
     }
 
     #[tokio::test]
@@ -636,14 +591,8 @@ mod tests {
                     .await
                     .expect("a receipt over a State that answers");
                 assert_eq!(readable["id"], "person:alpha", "{readable}");
-                assert!(
-                    readable
-                        .as_object()
-                        .expect("a receipt")
-                        .keys()
-                        .all(|key| matches!(key.as_str(), "id" | "derived")),
-                    "{readable}"
-                );
+                assert_eq!(readable["success"], true, "{readable}");
+                assert!(readable["address"].is_string(), "{readable}");
             }
             let Some(body) = served_capture_body(blind).await else {
                 continue;
@@ -703,15 +652,14 @@ mod tests {
             let replayed = served(handler, "capture", args).await;
             assert_eq!(replayed["id"], "person:alpha", "{replayed}");
             if readable {
-                assert_eq!(first, replayed, "a lean replay preserves its receipt");
-                assert!(
-                    replayed
-                        .as_object()
-                        .expect("a receipt")
-                        .keys()
-                        .all(|key| matches!(key.as_str(), "id" | "derived")),
-                    "{replayed}"
-                );
+                let mut kept = replayed.clone();
+                for key in ["repeat", "repeat_note"] {
+                    kept.as_object_mut().unwrap().remove(key);
+                }
+                assert_eq!(first, kept, "the stored receipt is preserved");
+                assert_eq!(replayed["repeat"], true, "{replayed}");
+                assert_eq!(replayed["success"], true, "{replayed}");
+                assert!(replayed["address"].is_string(), "{replayed}");
             } else {
                 for receipt in [&first, &replayed] {
                     assert_eq!(receipt["success"], true, "{receipt}");
