@@ -2064,7 +2064,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
 
     /// **The counts and byte totals are read out of the store's own tables.** A real store
     /// holds two claims, one of them written twice, two mails, one run with a journal entry
-    /// and one event batch, and the shape says exactly that.
+    /// and four writer batches after the shipped kinds, and the shape says exactly that.
     #[tokio::test]
     async fn memory_report_counts_what_a_real_store_holds() {
         let scratch = Scratch::new("memory-report-shape");
@@ -2076,6 +2076,11 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             .expect("a database of its own");
         jojobot_adapters::testing::begin_fresh_log(&pool).await;
         jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
+        let initial_batches: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT payload FROM event_log WHERE first_position IS NOT NULL")
+                .fetch_all(&pool)
+                .await
+                .expect("the initial batches are readable");
         let expected_link_bytes;
         {
             use jojobot_domain::memory::{
@@ -2172,6 +2177,14 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         .execute(&pool)
         .await
         .expect("a journal entry");
+        let batches: Vec<Vec<u8>> =
+            sqlx::query_scalar("SELECT payload FROM event_log WHERE first_position IS NOT NULL")
+                .fetch_all(&pool)
+                .await
+                .expect("the emitted batches are readable");
+        let expected_batches = initial_batches.len() as i64 + 4;
+        assert_eq!(batches.len() as i64, expected_batches);
+        let expected_event_bytes = batches.iter().map(|batch| batch.len() as i64).sum::<i64>();
         let shape = shape_in(&pool).await;
         store.stop().await;
         assert_eq!(shape.claims, 2, "{shape:?}");
@@ -2200,8 +2213,8 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         assert_eq!(shape.runs, 1, "{shape:?}");
         assert_eq!(shape.journal_entries, 1, "{shape:?}");
         assert_eq!(shape.journal_bytes, "a beat".len() as i64);
-        assert!(shape.event_batches >= 4, "{shape:?}");
-        assert!(shape.event_bytes > 0, "{shape:?}");
+        assert_eq!(shape.event_batches, expected_batches, "{shape:?}");
+        assert_eq!(shape.event_bytes, expected_event_bytes, "{shape:?}");
     }
 
     #[test]
