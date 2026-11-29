@@ -6170,5 +6170,8 @@ async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
         .filter(|line| line.starts_with("INDEXPHASE "))
         .collect::<Vec<_>>()
         .join("\n");
-    panic!("INDEXPHASE timing table\n{table}\n{total}");
+    assert!(
+        elapsed < std::time::Duration::from_millis(500),
+        "INDEXPHASE budget 500ms\n{table}\n{total}"
+    );
 }

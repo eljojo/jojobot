@@ -52,8 +52,8 @@ struct Counted {
     timings: Vec<String>,
 }
 
-/// **One counted question for each selection**, merged: a question with no
-/// selection is refused, so a page names the roots and the kinds it lists.
+/// **Counted selections, merged**: the homepage names its standing candidates
+/// once, and a kind page names the kind it lists.
 async fn counted(
     queries: &jojobot_query_api::QueryHandle,
     selections: Vec<jojobot_query_api::Selection>,
@@ -352,14 +352,10 @@ pub async fn body(
             .or_default()
             .push(entity);
     }
-    let mut asked = vec![jojobot_query_api::Selection {
-        roots: true,
+    let asked = vec![jojobot_query_api::Selection {
+        candidates: Some(standing.iter().map(|entity| entity.id.clone()).collect()),
         ..Default::default()
     }];
-    asked.extend(kinds.values().map(|members| jojobot_query_api::Selection {
-        kind: Some(members[0].kind),
-        ..Default::default()
-    }));
     let Counted {
         written,
         inside,

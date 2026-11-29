@@ -1247,8 +1247,11 @@ impl State {
 
     /// **Every kind object, archived or not**, with its token.
     pub fn kind_objects(&self) -> impl Iterator<Item = (&str, &ObjectBody)> {
+        // Kind identities occupy one ordered range; ordinary things are never kind rows.
         self.objects
-            .values()
+            .range(ObjectId(import::KIND_PREFIX.to_string())..)
+            .take_while(|(object, _)| object.0.starts_with(import::KIND_PREFIX))
+            .map(|(_, body)| body)
             .filter(|body| body.kind.0 == KIND_OBJECT)
             .map(|body| (body.name.as_str(), body))
     }
