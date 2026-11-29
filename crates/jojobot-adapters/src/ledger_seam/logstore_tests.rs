@@ -1515,6 +1515,7 @@ pub(super) struct HomeDouble {
     told: std::sync::Mutex<Vec<String>>,
     clear_fails: std::sync::atomic::AtomicBool,
     keep_fails: std::sync::atomic::AtomicBool,
+    keep_in_place_answer_fails: std::sync::atomic::AtomicBool,
     /// The row of each role: its moment and the instant it was kept, which a reboot loads.
     rows: std::sync::Mutex<std::collections::BTreeMap<String, (String, jiff::Timestamp)>>,
 }
@@ -1579,7 +1580,14 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HomeDouble {
             .lock()
             .expect("the list")
             .push(format!("keep_in_place:{role}:{moment}"));
-        Ok(self.keep_row(role, moment))
+        let kept_at = self.keep_row(role, moment);
+        if self
+            .keep_in_place_answer_fails
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(MemoryError::Store("the renewal answer was lost".into()));
+        }
+        Ok(kept_at)
     }
 
     async fn clear(&self, role: &EntityId) -> Result<(), MemoryError> {
@@ -3472,5 +3480,56 @@ async fn two_merges_into_one_survivor_made_at_once_are_decided_one_after_the_oth
     assert!(
         all >= 2,
         "each merge wrote its account on the survivor: {held:?}"
+    );
+}
+
+/// A renewal whose row landed still answers as written when its acknowledgement fails.
+#[tokio::test]
+async fn a_landed_renewal_with_a_failed_answer_is_written() {
+    use jojobot_domain::session::role_write::RoleWrite;
+
+    let (writes, reads, _seam, log, home) = writes_over_a_role().await;
+    let first = writes
+        .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+        .await
+        .expect("the claim answers")
+        .written()
+        .expect("the claim is written");
+    let before = log
+        .read_from(Position(0), 100)
+        .await
+        .expect("the log reads");
+    home.keep_in_place_answer_fails
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let renewed = writes
+        .update_fact(
+            &first.address(),
+            RoleWrite::Renew {
+                claimant: "alpha",
+                at: "2026-11-25T01:30:00Z".parse().expect("a moment"),
+            }
+            .patch("alpha"),
+            &EntityId("bot:homer".into()),
+        )
+        .await;
+    assert_eq!(home.rows()[0].1, "2026-11-25T01:30:00Z");
+    let renewed = renewed
+        .expect("the landed renewal answers")
+        .written()
+        .expect("the landed renewal is written");
+    assert_eq!(renewed.fields["claimed_at"], "2026-11-25T01:30:00Z");
+    assert_eq!(
+        reads
+            .fields(&EntityId("role:alpha".into()))
+            .await
+            .expect("the role reads")["claimed_at"],
+        "2026-11-25T01:30:00Z"
+    );
+    assert_eq!(
+        log.read_from(Position(0), 100)
+            .await
+            .expect("the log reads")
+            .len(),
+        before.len()
     );
 }

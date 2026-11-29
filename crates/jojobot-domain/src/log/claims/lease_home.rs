@@ -163,8 +163,9 @@ pub async fn after_append(
 /// refuse or no live moment to overwrite: the edit is then decided on the log.
 ///
 /// **Not an id's write**: a renewal overwrites a moment and is its own repeat, so it
-/// spends no request id. A failure to keep the moment fails the call, because the
-/// home write is the whole write.
+/// spends no request id. A failed answer is read back from the home: the renewal
+/// landed when its requested moment is there. Otherwise the call keeps its error,
+/// because the home write is the whole write.
 pub async fn renew_in_place(
     home: &dyn LeaseHome,
     view: &impl StateView,
@@ -203,9 +204,16 @@ pub async fn renew_in_place(
         return Ok(None);
     }
     let handle = fact.home.clone();
-    let kept_at = home
+    let kept_at = match home
         .keep_in_place(&key, &handle, moment, patch.session.as_deref())
-        .await?;
+        .await
+    {
+        Ok(kept_at) => kept_at,
+        Err(error) => match home.renewal(&key).await {
+            Ok(Some((kept_moment, kept_at))) if kept_moment == *moment => kept_at,
+            _ => return Err(error),
+        },
+    };
     view.view(|state| state.note_lease(handle.as_str(), moment, kept_at, Some(kept_at)))?;
     let mut fields = fact.fields.clone();
     fields.insert(ROLE_CLAIMED_AT.to_string(), moment.clone());
