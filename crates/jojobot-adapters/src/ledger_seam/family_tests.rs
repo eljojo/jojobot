@@ -157,8 +157,9 @@ fn message(to: &str, from: &str) -> jojobot_domain::mailbox::NewMessage {
 
 async fn mail_handle(log: &InMemoryLog) -> (Arc<Seam>, jojobot_domain::log::mail::Mail) {
     let seam = booted(log).await;
-    for (handle, id) in [("bot:alpha", "obj-alpha"), ("bot:beta", "obj-beta")] {
-        let events = super::logstore_tests::creating(&seam, handle, id);
+    for handle in ["bot:alpha", "bot:beta"] {
+        let id = jojobot_domain::handle::draw(16);
+        let events = super::logstore_tests::creating(&seam, handle, &id);
         seam.submit(Vec::new(), events, at(1)).await.unwrap();
     }
     let completion = mail().pop().unwrap();
@@ -226,7 +227,10 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
         panic!("a reply");
     };
     assert_eq!(posting.answered, Some(answered.id.clone()));
-    assert_eq!(posting.delivered, [waiting.id.clone()]);
+    assert_eq!(
+        posting.delivered.as_slice(),
+        std::slice::from_ref(&waiting.id)
+    );
     assert_eq!(posting.posted.sender_mail_waiting_at_send, Some(2));
     assert_eq!(posting.posted.body, "mail for @bot:alpha");
     let batches = log.read_from(Position(0), 64).await.unwrap();
@@ -256,15 +260,18 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
     let MailEvent::MessagePosted(stored) = &events[0].payload else {
         panic!("the post is first");
     };
-    assert!(
-        stored.body.contains("obj-alpha"),
-        "the writer resolves the stored mention"
-    );
+    let (alpha, beta) = seam.read_claims(|state| {
+        (
+            state.resolve("bot:alpha").unwrap().clone(),
+            state.resolve("bot:beta").unwrap().clone(),
+        )
+    });
+    assert_eq!(stored.body, format!("mail for @#{}", alpha.0));
     assert!(!stored.body.contains("@bot:alpha"));
     assert!(seam.read(|ledger| {
         ledger
             .lookup(
-                &jojobot_domain::log::ObjectId("obj-beta".into()),
+                &beta,
                 &jojobot_domain::log::RequestId("alpha-mail".into()),
                 at(4),
             )
