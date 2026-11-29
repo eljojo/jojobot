@@ -161,8 +161,15 @@ impl State {
     }
 
     fn record(&mut self, run: &RunId, kind: &str, value: Option<String>, at: Timestamp) {
+        let imported = self
+            .unreadable
+            .iter()
+            .filter(|row| &row.run == run)
+            .map(|row| row.ordinal)
+            .max()
+            .unwrap_or(0);
         if let Some(row) = self.runs.get_mut(run) {
-            let ordinal = row.history.last().map_or(1, |h| h.ordinal + 1);
+            let ordinal = row.history.last().map_or(0, |h| h.ordinal).max(imported) + 1;
             row.history.push(History {
                 ordinal,
                 kind: Some(kind.into()),

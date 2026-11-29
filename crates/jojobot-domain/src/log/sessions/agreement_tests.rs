@@ -257,3 +257,42 @@ fn sessions_family_charter_notices_and_lease_overlay_keep_their_sources() {
         "a replacement overlay forgets absent heartbeats"
     );
 }
+
+#[test]
+fn sessions_family_changes_reserve_imported_unreadable_ordinals() {
+    for ordinal in [2, 7] {
+        let run = RunId("abc123".into());
+        let mut events = vec![
+            SessionEvent::SessionKeyIssued {
+                run: run.clone(),
+                bot: ObjectId("alpha".into()),
+                verifier: hash('a'),
+                minted_at: at(0),
+            },
+            SessionEvent::SessionStarted(started()),
+            SessionEvent::UnreadableSessionImported(Unreadable {
+                run: run.clone(),
+                ordinal,
+                at: None,
+                why: "pre-0084 write has no values".into(),
+                raw: ["changed", "value", "written_at"]
+                    .into_iter()
+                    .map(|column| RawCell {
+                        column: column.into(),
+                        value: None,
+                    })
+                    .collect(),
+            }),
+            SessionEvent::SessionsImportCompleted,
+        ];
+        let mut state = State::replay(&events).unwrap();
+        let plan = prepare_focus(&state, &run, "next", at(1)).unwrap();
+        keep(&mut state, &mut events, plan);
+        let history = session_history(&state, &run).unwrap();
+        assert_eq!(
+            history.iter().map(|row| row.ordinal).collect::<Vec<_>>(),
+            vec![1, ordinal as usize, ordinal as usize + 1]
+        );
+        assert_eq!(history.last().unwrap().value.as_deref(), Some("next"));
+    }
+}
