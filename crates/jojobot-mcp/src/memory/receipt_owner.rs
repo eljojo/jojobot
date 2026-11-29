@@ -1603,7 +1603,7 @@ mod tests {
     #[tokio::test]
     async fn a_receipt_that_cannot_spend_serves_its_core_and_no_teaching() {
         struct CannotSpend(jojobot_domain::teaching::testing::InMemoryTeachings);
-        #[jojobot_domain::forward(jojobot_domain::forward_teachings, via = 0)]
+        #[async_trait::async_trait]
         impl jojobot_domain::teaching::Teachings for CannotSpend {
             async fn select_contacts(
                 &self,
@@ -1611,12 +1611,34 @@ mod tests {
                 _domains: &[String],
                 _select: jojobot_domain::teaching::ContactSelection,
                 _at: jiff::Timestamp,
-            ) -> Result<BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError>
+            {
                 Err(jojobot_domain::teaching::TeachingError::Store(
                     "teaching write unavailable".into(),
                 ))
             }
 
+            async fn forget(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+            ) -> Result<(), jojobot_domain::teaching::TeachingError> {
+                self.0.forget(sid).await
+            }
+            async fn has_contact(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domain: &str,
+            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+                self.0.has_contact(sid, domain).await
+            }
+            async fn taught(
+                &self,
+            ) -> Result<
+                Option<Vec<(jojobot_domain::session::Sid, String)>>,
+                jojobot_domain::teaching::TeachingError,
+            > {
+                self.0.taught().await
+            }
             async fn first_contact(
                 &self,
                 _sid: &jojobot_domain::session::Sid,

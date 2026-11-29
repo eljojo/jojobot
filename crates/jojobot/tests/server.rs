@@ -1664,8 +1664,29 @@ struct StallsWhenTold {
     stalled: std::sync::atomic::AtomicBool,
 }
 
-#[jojobot_domain::forward(jojobot_domain::forward_teachings, via = inner)]
+#[async_trait::async_trait]
 impl jojobot_domain::teaching::Teachings for StallsWhenTold {
+    async fn forget(
+        &self,
+        sid: &jojobot_domain::session::Sid,
+    ) -> Result<(), jojobot_domain::teaching::TeachingError> {
+        self.inner.forget(sid).await
+    }
+    async fn has_contact(
+        &self,
+        sid: &jojobot_domain::session::Sid,
+        domain: &str,
+    ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+        self.inner.has_contact(sid, domain).await
+    }
+    async fn taught(
+        &self,
+    ) -> Result<
+        Option<Vec<(jojobot_domain::session::Sid, String)>>,
+        jojobot_domain::teaching::TeachingError,
+    > {
+        self.inner.taught().await
+    }
     async fn first_contact(
         &self,
         sid: &jojobot_domain::session::Sid,

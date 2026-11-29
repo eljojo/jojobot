@@ -7,6 +7,7 @@ mod tests {
     use crate::session::faults::SessionFaults;
     use crate::session::testing::*;
     use jojobot_domain::session::Sid;
+    use jojobot_domain::teaching::{TeachingError, Teachings};
 
     /// **A resume that names a zone moves the run into it; one that names none
     /// leaves it where it was.**
@@ -2767,8 +2768,31 @@ mod tests {
     #[tokio::test]
     async fn a_resume_refused_before_the_key_moves_leaves_a_stopped_run_stopped() {
         struct CannotForget(jojobot_domain::teaching::testing::InMemoryTeachings);
-        #[jojobot_domain::forward(jojobot_domain::forward_teachings, via = 0)]
+        #[async_trait::async_trait]
         impl Teachings for CannotForget {
+            async fn first_contact(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domain: &str,
+                at: jiff::Timestamp,
+            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+                self.0.first_contact(sid, domain, at).await
+            }
+            async fn select_contacts(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domains: &[String],
+                select: jojobot_domain::teaching::ContactSelection,
+                at: jiff::Timestamp,
+            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+                self.0.select_contacts(sid, domains, select, at).await
+            }
+            async fn has_contact(&self, sid: &jojobot_domain::session::Sid, domain: &str) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+                self.0.has_contact(sid, domain).await
+            }
+            async fn taught(&self) -> Result<Option<Vec<(jojobot_domain::session::Sid, String)>>, jojobot_domain::teaching::TeachingError> {
+                self.0.taught().await
+            }
             async fn forget(&self, _sid: &Sid) -> Result<(), TeachingError> {
                 Err(TeachingError::Store("the store is down".into()))
             }
@@ -2905,8 +2929,31 @@ mod tests {
     #[tokio::test]
     async fn a_pick_up_that_cannot_forget_what_the_run_was_taught_is_refused() {
         struct CannotForget(jojobot_domain::teaching::testing::InMemoryTeachings);
-        #[jojobot_domain::forward(jojobot_domain::forward_teachings, via = 0)]
+        #[async_trait::async_trait]
         impl Teachings for CannotForget {
+            async fn first_contact(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domain: &str,
+                at: jiff::Timestamp,
+            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+                self.0.first_contact(sid, domain, at).await
+            }
+            async fn select_contacts(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domains: &[String],
+                select: jojobot_domain::teaching::ContactSelection,
+                at: jiff::Timestamp,
+            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+                self.0.select_contacts(sid, domains, select, at).await
+            }
+            async fn has_contact(&self, sid: &jojobot_domain::session::Sid, domain: &str) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+                self.0.has_contact(sid, domain).await
+            }
+            async fn taught(&self) -> Result<Option<Vec<(jojobot_domain::session::Sid, String)>>, jojobot_domain::teaching::TeachingError> {
+                self.0.taught().await
+            }
             async fn forget(&self, _sid: &Sid) -> Result<(), TeachingError> {
                 Err(TeachingError::Store("the store is down".into()))
             }
@@ -2963,8 +3010,31 @@ mod tests {
             jojobot_domain::teaching::testing::InMemoryTeachings,
             Arc<Hold>,
         );
-        #[jojobot_domain::forward(jojobot_domain::forward_teachings, via = 0)]
+        #[async_trait::async_trait]
         impl Teachings for HoldsForget {
+            async fn first_contact(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domain: &str,
+                at: jiff::Timestamp,
+            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+                self.0.first_contact(sid, domain, at).await
+            }
+            async fn select_contacts(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domains: &[String],
+                select: jojobot_domain::teaching::ContactSelection,
+                at: jiff::Timestamp,
+            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+                self.0.select_contacts(sid, domains, select, at).await
+            }
+            async fn has_contact(&self, sid: &jojobot_domain::session::Sid, domain: &str) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+                self.0.has_contact(sid, domain).await
+            }
+            async fn taught(&self) -> Result<Option<Vec<(jojobot_domain::session::Sid, String)>>, jojobot_domain::teaching::TeachingError> {
+                self.0.taught().await
+            }
             async fn forget(&self, sid: &Sid) -> Result<(), TeachingError> {
                 self.1.pass().await;
                 self.0.forget(sid).await

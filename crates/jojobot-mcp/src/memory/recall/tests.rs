@@ -11,6 +11,7 @@ use crate::memory::testing::*;
 use crate::session::testing::{seeded_amend, seeded_journal, seeded_journal_entry, seeded_wrap};
 
 use jojobot_domain::memory::Boot;
+use jojobot_domain::memory::search::RankedPage;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 
 /// A fresh, empty store, shared across a setup handler and a test handler
@@ -3408,8 +3409,18 @@ struct RecordingSearch {
     asked: std::sync::Mutex<Vec<SearchQuery>>,
 }
 
-#[jojobot_domain::forward(jojobot_domain::forward_search, via = inner, required_only)]
+#[async_trait::async_trait]
 impl jojobot_domain::memory::search::Search for RecordingSearch {
+    fn mail_coverage(&self) -> jojobot_domain::memory::search::Coverage {
+        self.inner.mail_coverage()
+    }
+    fn memory_coverage(&self) -> jojobot_domain::memory::search::Coverage {
+        self.inner.memory_coverage()
+    }
+    fn session_coverage(&self) -> jojobot_domain::memory::search::Coverage {
+        self.inner.session_coverage()
+    }
+
     async fn search_page(&self, query: &SearchQuery) -> Result<RankedPage, MemoryError> {
         self.asked.lock().expect("asked").push(query.clone());
         self.inner.search_page(query).await
