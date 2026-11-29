@@ -126,9 +126,16 @@ fn roster(summary: &mut Summary) {
             return;
         }
     };
-    // The compiled catalog belongs to this workspace, not a bar fixture's repository.
-    let owns_catalog = std::fs::read_to_string(jojobot_roster::ORDINARY_FILE)
-        .is_ok_and(|text| text == include_str!("../../jojobot-roster/src/ordinary.rs"));
+    // A copied catalog has none of its uses in a fixture repository. Audit only
+    // the source workspace this binary was compiled in, as prebuilt runs require.
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize();
+    let owns_catalog = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .is_ok_and(|here| source_root.is_ok_and(|root| root == here))
+        && std::fs::read_to_string(jojobot_roster::ORDINARY_FILE)
+            .is_ok_and(|text| text == include_str!("../../jojobot-roster/src/ordinary.rs"));
     let orphaned = if owns_catalog {
         match jojobot_roster::orphaned_ordinary_in(&all_files) {
             Ok(found) => found,
