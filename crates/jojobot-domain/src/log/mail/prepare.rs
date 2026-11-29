@@ -9,7 +9,6 @@ use jiff::Timestamp;
 
 use super::handles::{Handles, Party, label};
 use super::{BoxId, Cause, MailEvent, Posted, PushEnd, PushOutcome, Sender, State, To, Transition};
-use crate::log::ObjectId;
 use crate::mailbox::guard::{self, Decision};
 use crate::mailbox::{
     Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Message, MessageId,
@@ -70,7 +69,7 @@ pub fn prepare_create(
     box_id: BoxId,
 ) -> Result<Prepared<Guarded<Mailbox>>, MailboxError> {
     validate_mailbox_name(name)?;
-    crate::memory::validate_subject(&owner.handle)
+    crate::memory::validate_subject_in(&crate::memory::kinds::KindSet::shipped(), &owner.handle)
         .map_err(|e| MailboxError::InvalidName(e.to_string()))?;
     if let OwnerLookup::Unknown(candidates) = owner_lookup {
         return Ok(Prepared::nothing(Guarded::UnknownOwner {
