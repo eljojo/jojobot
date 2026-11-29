@@ -306,17 +306,22 @@ fn a_release_that_cannot_be_read_is_exit_4() {
 }
 
 #[test]
-fn a_trunk_that_names_nothing_is_exit_4() {
+fn landing_gate_inventory_requires_a_trunk_only_when_release_cards_are_named() {
     let forge = Forge::new("no-trunk");
     let file = forge.dir.join("release.json");
-    std::fs::write(&file, RELEASE).unwrap();
-    let out = Command::new(tool())
-        .args(["no-such-trunk", "--release"])
-        .arg(&file)
-        .current_dir(&forge.dir)
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    for (release, expected) in [(RELEASE, 4), ("{}", 0)] {
+        std::fs::write(&file, release).unwrap();
+        let out = Command::new(tool())
+            .args(["no-such-trunk", "--release"])
+            .arg(&file)
+            .current_dir(&forge.dir)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(expected), "{release}: {out:?}");
+        if expected == 0 {
+            assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+        }
+    }
 }
 
 #[test]

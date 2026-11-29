@@ -91,6 +91,9 @@ def main():
         dropped = listed(release.get("dropped"), "dropped")
         if any(len(prefix) < MIN_SHA for prefix in dropped):
             raise ValueError(f"dropped names shas of at least {MIN_SHA} characters")
+        # No release cards means no history to compare and no trunk ref to resolve.
+        if not cards:
+            return 0
         git("rev-parse", "--verify", "--quiet", f"{args.trunk}^{{commit}}")
         named = owed_commits(args.trunk, cards)
         if not any(named.values()):
