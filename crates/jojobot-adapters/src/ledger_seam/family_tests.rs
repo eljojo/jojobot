@@ -140,3 +140,239 @@ async fn a_mail_range_is_published_once_after_all_families_apply() {
     let batches = log.read_from(Position(0), 16).await.unwrap();
     assert_eq!(*subscriber.ranges.lock().unwrap(), vec![batches[1].range()]);
 }
+
+fn message(to: &str, from: &str) -> jojobot_domain::mailbox::NewMessage {
+    jojobot_domain::mailbox::NewMessage {
+        mailbox: MailboxName(to.into()),
+        body: "mail for @bot:alpha".into(),
+        subject: None,
+        sender: from.into(),
+        sent_at: at(3),
+        in_reply_to: None,
+        supersedes: None,
+        sender_mail_waiting_at_send: None,
+        posted_by_session: Some("run-alpha".into()),
+    }
+}
+
+async fn mail_handle(log: &InMemoryLog) -> (Arc<Seam>, jojobot_domain::log::mail::Mail) {
+    let seam = booted(log).await;
+    for (handle, id) in [("bot:alpha", "obj-alpha"), ("bot:beta", "obj-beta")] {
+        let events = super::logstore_tests::creating(&seam, handle, id);
+        seam.submit(Vec::new(), events, at(1)).await.unwrap();
+    }
+    let completion = mail().pop().unwrap();
+    seam.submit_members(None, Vec::new(), Vec::new(), vec![completion], at(1))
+        .await
+        .unwrap();
+    let writer = crate::writer::Writer::default();
+    let handle = jojobot_domain::log::mail::Mail::over_log(
+        Arc::new(super::SeamPort(seam.clone())),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
+    for name in ["alpha", "beta"] {
+        assert!(matches!(
+            handle
+                .create_mailbox(
+                    &MailboxName(name.into()),
+                    &jojobot_domain::memory::EntityId(format!("bot:{name}")),
+                    None
+                )
+                .await
+                .unwrap(),
+            jojobot_domain::mailbox::Guarded::Written(_)
+        ));
+    }
+    (seam, handle)
+}
+
+#[tokio::test]
+async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch() {
+    use jojobot_domain::mailbox::{Acting, Guarded, MessageId, MessageState};
+    use jojobot_domain::memory::EntityId;
+    use jojobot_domain::request::{self, Request, Scope};
+    let log = InMemoryLog::default();
+    let (seam, handle) = mail_handle(&log).await;
+    let Guarded::Written(answered) = handle
+        .post_message(message("beta", "bot:alpha"))
+        .await
+        .unwrap()
+    else {
+        panic!("a post");
+    };
+    let Guarded::Written(waiting) = handle
+        .post_message(message("beta", "bot:alpha"))
+        .await
+        .unwrap()
+    else {
+        panic!("a post");
+    };
+    let before = log.read_from(Position(0), 64).await.unwrap();
+    let mut reply = message("alpha", "bot:beta");
+    reply.in_reply_to = Some(answered.id.clone());
+    let scope = Scope::new(Request {
+        bot: EntityId("bot:beta".into()),
+        id: request::RequestId::parse("alpha-mail").unwrap(),
+        verb: "post_message".into(),
+        digest: "alpha".into(),
+    });
+    let Guarded::Written(posting) = request::within(
+        scope.clone(),
+        request::armed(handle.post(reply, Acting::by("run-alpha", at(4)))),
+    )
+    .await
+    .unwrap() else {
+        panic!("a reply");
+    };
+    assert_eq!(posting.answered, Some(answered.id.clone()));
+    assert_eq!(posting.delivered, [waiting.id.clone()]);
+    assert_eq!(posting.posted.sender_mail_waiting_at_send, Some(2));
+    assert_eq!(posting.posted.body, "mail for @bot:alpha");
+    let batches = log.read_from(Position(0), 64).await.unwrap();
+    assert_eq!(batches.len(), before.len() + 1);
+    let batch = batches.last().unwrap();
+    assert_eq!(
+        batch.members().len(),
+        4,
+        "post, closure, delivery and request"
+    );
+    let events: Vec<_> = batch
+        .members()
+        .iter()
+        .filter_map(|bytes| crate::family_codec::decode_own::<MailEvent>(bytes).unwrap())
+        .collect();
+    assert_eq!(events.len(), 3);
+    assert!(
+        events
+            .iter()
+            .all(|event| event.run.as_ref().map(|run| run.0.as_str()) == Some("run-alpha"))
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| event.request.as_ref().map(|id| id.0.as_str()) == Some("alpha-mail"))
+    );
+    let MailEvent::MessagePosted(stored) = &events[0].payload else {
+        panic!("the post is first");
+    };
+    assert!(
+        stored.body.contains("obj-alpha"),
+        "the writer resolves the stored mention"
+    );
+    assert!(!stored.body.contains("@bot:alpha"));
+    assert!(seam.read(|ledger| {
+        ledger
+            .lookup(
+                &jojobot_domain::log::ObjectId("obj-beta".into()),
+                &jojobot_domain::log::RequestId("alpha-mail".into()),
+                at(4),
+            )
+            .is_some()
+    }));
+    let replay = Seam::over(Arc::new(log.clone()), &[]).await.unwrap();
+    let replayed = jojobot_domain::log::mail::Mail::over_log(
+        Arc::new(super::SeamPort(replay)),
+        jojobot_domain::clock::Clock::Real,
+    );
+    assert_eq!(
+        handle.scan_messages().await.unwrap(),
+        replayed.scan_messages().await.unwrap()
+    );
+    let history = replayed.message_history(&answered.id).await.unwrap();
+    assert_eq!(
+        history.last().unwrap().by_session.as_deref(),
+        Some("run-alpha")
+    );
+    let checkpoint = batches.len();
+    assert!(
+        handle
+            .process(
+                &[waiting.id.clone(), MessageId("zz9".into())],
+                &MailboxName("beta".into()),
+                Some("done"),
+                Acting::unnamed(at(5))
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        handle
+            .message_by_id(&waiting.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        MessageState::Read
+    );
+    assert_eq!(
+        log.read_from(Position(0), 64).await.unwrap().len(),
+        checkpoint
+    );
+    handle
+        .read_mailbox(
+            &MailboxName("beta".into()),
+            jojobot_domain::mailbox::TakenBy::Reading,
+            Acting::unnamed(at(5)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        log.read_from(Position(0), 64).await.unwrap().len(),
+        checkpoint,
+        "reading only leftovers appends nothing"
+    );
+}
+
+#[tokio::test]
+async fn the_mail_handle_keeps_every_side_effect_atomic_across_commit_failures() {
+    use jojobot_domain::mailbox::{Acting, Guarded, MailboxError, MessageState};
+    let log = InMemoryLog::default();
+    let (_, handle) = mail_handle(&log).await;
+    let Guarded::Written(waiting) = handle
+        .post_message(message("beta", "bot:alpha"))
+        .await
+        .unwrap()
+    else {
+        panic!("a post");
+    };
+    let mut reply = message("alpha", "bot:beta");
+    reply.in_reply_to = Some(waiting.id.clone());
+    let count = log.read_from(Position(0), 64).await.unwrap().len();
+    log.inject(Fault::BetweenMembers).await;
+    assert!(
+        handle
+            .post(reply.clone(), Acting::by("run-alpha", at(4)))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        handle
+            .message_by_id(&waiting.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        MessageState::New
+    );
+    assert_eq!(log.read_from(Position(0), 64).await.unwrap().len(), count);
+    log.inject(Fault::LostAcknowledgement).await;
+    assert!(matches!(
+        handle.post(reply, Acting::by("run-alpha", at(4))).await,
+        Err(MailboxError::Indeterminate)
+    ));
+    assert_eq!(
+        handle
+            .message_by_id(&waiting.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        MessageState::Processed
+    );
+    assert_eq!(handle.scan_messages().await.unwrap().len(), 2);
+    assert_eq!(
+        log.read_from(Position(0), 64).await.unwrap().len(),
+        count + 1
+    );
+}
