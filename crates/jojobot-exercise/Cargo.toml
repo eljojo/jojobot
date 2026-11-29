@@ -225,3 +225,7 @@ required-features = ["rooms"]
 [[test]]
 name = "year_room"
 required-features = ["year"]
+
+[[test]]
+name = "silt_room"
+required-features = ["rooms"]
