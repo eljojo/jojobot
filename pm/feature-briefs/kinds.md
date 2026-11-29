@@ -26,7 +26,7 @@ A key declares one of: text, a number, a date, **a span between two dates, held 
 
 **Beside the value type, a key may be NARROWED.** Two narrowings exist and neither is a value type of its own: the kind a reference points at, and **one of a named set of values**, checked on the write. ⭐ **A set is checked against what somebody named. The open kind is checked against what the store already holds** — nobody maintains that list, and a caller picks a value in use or adds one.
 
-**A named set does not always refuse, and the status of work is the case that shows why.** A work item's or a project's `status` is a vocabulary, not a gate, with one exception: **the shipped `done` is refused while a list on the thing has an open entry**, and the refusal names each entry, because work called finished with its own checklist open is the one status that misleads every later read. The words it accepts are the shipped five, the words the instance lists under `columns` on its own record, and the words the governing project lists under its own; a project cannot shut out a word the instance lists. **A word outside them lands.** The answer names the words that govern, says the word counts as not finished, and names the one write that binds it: adding the word to `columns`, or mapping it with a `status_word/<word>` key on the instance, set to a shipped word. **A mapped word behaves as its shipped word everywhere finishing is read, and an unmapped word is not finished**; the open-list check reads the shipped `done` alone. The five cannot be remapped, and a project's list of columns, when it names any, has to hold all five, and an empty list names none, so the board keeps its default columns; the instance's list only adds words, because the five already govern every instance. **The sets on a loop's, a promise's and a view's keys still refuse**, because a loop that reads overdue for ever is worse than a refused write.
+**A named set does not always refuse, and the status of work is the case that shows why.** A work item's or a project's `status` is a vocabulary, not a gate, with one exception: **the shipped `done` is refused while a list on the thing has an open entry**, and the refusal names each entry, because work called finished with its own checklist open is the one status that misleads every later read. The words it accepts are the shipped five, the words the instance lists under `columns` on its own object, and the words the governing project lists under its own; a project cannot shut out a word the instance lists. **A word outside them lands.** The answer names the words that govern, says the word counts as not finished, and names the one write that binds it: adding the word to `columns`, or mapping it with a `status_word/<word>` key on the instance, set to a shipped word. **A mapped word behaves as its shipped word everywhere finishing is read, and an unmapped word is not finished**; the open-list check reads the shipped `done` alone. The five cannot be remapped, and a project's list of columns, when it names any, has to hold all five, and an empty list names none, so the board keeps its default columns; the instance's list only adds words, because the five already govern every instance. **The sets on a loop's, a promise's and a view's keys still refuse**, because a loop that reads overdue for ever is worse than a refused write.
 
 ⚠️ **A schema shaped by what the type system can carry, rather than by what a life keeps, is the failure these close.**
 
@@ -38,33 +38,33 @@ A key declares one of: text, a number, a date, **a span between two dates, held 
 
 **Numbers and dates order. Everything else compares as equal or not equal.** The declaration licenses the operator, and nothing else does. This keeps a question from becoming an expression. *Expired* is a date compared against today. You can ask it only because a kind said that key holds a date.
 
-**A reference key declares a relation, and both directions come free.** From the record, the key names the relation: a lens reaches the camera it fits. From the other end, the same key names the reverse: every record that points at that camera through it. **That reverse is the has-many. Nobody declares an inverse.** jojobot derives both names from the declaration.
+**A reference key declares a relation, and both directions come free.** From the thing, the key names the relation: a lens reaches the camera it fits. From the other end, the same key names the reverse: every thing that points at that camera through it. **That reverse is the has-many. Nobody declares an inverse.** jojobot derives both names from the declaration.
 
 **A key is defined once for the whole instance, and a kind lists the keys it uses.** The definition says what the key holds, how it folds and what it means. A kind may narrow it: `owner` on `pet` points at a person. Two real meanings get two names, because one name carrying two meanings is a question nobody can ask across kinds.
 
-## A kind also declares whether it folds
+## What reaches the thing is the write's choice
 
-**Some kinds feed the projection. Others are chronology.** A kind that folds contributes its writes to what a thing currently is. A kind that does not fold records that something happened and leaves the thing unchanged.
+**A kind does not decide whether a write changes the thing.** The write does: a key it sets on the thing folds into the thing's fields, and a key it holds as its own stays on the claim. A reading taken during a visit is a field of the bike; what the mechanic said about it is the claim's own.
 
-**The kind declares this once, with its keys.** No writer marks it per record. No reader chooses it per query.
+**What happened is a thing of its own**, of kind `event`, and the claims it left on other things point back to it. That keeps *what is it now* and *what happened to it* apart without a switch on any kind.
 
-⚠️ **Two declarations use the word fold and they are different.** A *kind* declares whether it folds at all. A *key* declares how its values fold together. Read the level before you read the rule.
+⚠️ **Only a key declares a fold, and it declares how its values combine**, never whether they count. Newest wins, or a counter sums.
 
-## Event kinds
+## Kinds for what happened
 
-**An event kind and an entity kind use the same machinery.** They declare keys the same way. Their keys hold the same range of values. Their references walk the same way.
+**The `event` kind and every other kind use the same machinery.** They declare keys the same way. Their keys hold the same range of values. Their references walk the same way.
 
-**The schemas differ in practice**, because an event describes what happened to a noun rather than a noun. A mechanic visit declares a bike, a mechanic, a shop and a part. A pet declares a name, an owner and a vet.
+**The schemas differ in practice**, because an `event` describes what happened to a noun rather than a noun. A mechanic visit declares a bike, a mechanic, a shop and a part. A pet declares a name, an owner and a vet.
 
-**An event carries a handle, exactly as a noun does.** A thing that happened is something you may need to name, point at and correct later, and a record with no address is a record nobody can reach twice. So an event is addressable, references walk to it, and renaming it breaks nothing that points at it.
+**An `event` carries a handle, exactly as a noun does.** A thing that happened is something you may need to name, point at and correct later, and a thing with no address is a thing nobody can reach twice. So an `event` is addressable, references walk to it, and renaming it breaks nothing that points at it.
 
 **Expect shared behaviour rather than a second mechanism.** The schemas differ because the subjects differ; nothing below them does.
 
-## A key or a child, and the test is events
+## A key or a child, and the test is a life of its own
 
 **A key holds a value. A child entity has a life.** A bike's servicing is not a date on the bike. It is a `rhythm` that hangs off the bike, with its own cadence, its own check-ins and its own history.
 
-**The test is whether the thing accumulates events of its own.** A key cannot. An entity can.
+**The test is whether the thing accumulates claims of its own.** A key cannot. An entity can.
 
 **The parent's schema still names it.** A bike declares a key that holds a reference to its servicing rhythm. The link then walks from either end. The relation is declared. The life is separate.
 
@@ -130,7 +130,7 @@ Choosing among things asks which are *described like* a pet. Narrowing a walk as
 
 **Not a registry of legal kinds.** A principle is not an enumeration, and a system that lists what may exist is one. The operator declares what their life has.
 
-**Not a toll on the way in.** jojobot refuses nothing to a thing that does not yet hold what its kind requires. A lossy record you can correct later beats storing nothing.
+**Not a toll on the way in.** jojobot refuses nothing to a thing that does not yet hold what its kind requires. A lossy write you can correct later beats storing nothing.
 
 **Not a ceiling.** A kind is a floor. Its keys must survive, and jojobot keeps a key it never mentions exactly as written. Enforcement protects what a thing has earned. It does not police what anybody may say about it.
 
