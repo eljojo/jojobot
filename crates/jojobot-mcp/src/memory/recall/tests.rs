@@ -38,17 +38,6 @@ async fn captured(memory: &crate::harness::Served, id: &str) -> Entity {
         .unwrap_or_else(|| panic!("{id} was not captured"))
 }
 
-/// The whole-page query, spelled once: one handle, its records and nothing
-/// else. **It asks for the records**, which are off by default — a case
-/// asserting on a claim's own wording has to ask for the claim.
-fn of(subject: &str) -> RecallArgs {
-    RecallArgs {
-        subject: Some(subject.into()),
-        facts: Some(true),
-        ..Default::default()
-    }
-}
-
 /// 🚨 **`near`'s `clock: "happened_at"` reaches the day a thing happened,
 /// through the served surface** — not just the domain arithmetic
 /// [`graph::tests`] already proves.
@@ -84,7 +73,7 @@ async fn nears_happened_at_clock_reaches_the_served_surface() {
                 within_days: Some(7),
                 clock: Some("happened_at".into()),
             }),
-            ..of("person:milhouse")
+            ..recall_args("person:milhouse")
         },
     )
     .await
@@ -103,7 +92,7 @@ async fn nears_happened_at_clock_reaches_the_served_surface() {
                 within_days: Some(7),
                 clock: Some("happened_at".into()),
             }),
-            ..of("person:milhouse")
+            ..recall_args("person:milhouse")
         },
     )
     .await
@@ -292,7 +281,7 @@ async fn a_read_can_ask_who_backs_the_value_it_is_about_to_act_on() {
             sid: Some(sid.clone()),
             backing: Some(true),
             facts: None,
-            ..of("person:alpha")
+            ..recall_args("person:alpha")
         }))
         .await
         .expect("the read answers");
@@ -321,7 +310,7 @@ async fn a_read_can_ask_who_backs_the_value_it_is_about_to_act_on() {
         .recall(Parameters(RecallArgs {
             sid: Some(sid),
             facts: None,
-            ..of("person:alpha")
+            ..recall_args("person:alpha")
         }))
         .await
         .expect("the read answers");
@@ -384,7 +373,7 @@ async fn a_value_whose_record_says_why_carries_that_note_and_one_with_none_carri
             sid: Some(sid),
             backing: Some(true),
             facts: None,
-            ..of("person:alpha")
+            ..recall_args("person:alpha")
         }))
         .await
         .expect("the read answers");
@@ -458,7 +447,7 @@ async fn two_runs_in_two_zones_disagree_about_a_stale_reading() {
         let read = jojobot
             .recall(Parameters(RecallArgs {
                 sid: Some(sid.to_string()),
-                ..of("person:alpha")
+                ..recall_args("person:alpha")
             }))
             .await
             .expect("the read answers");
@@ -519,7 +508,7 @@ async fn a_claim_past_the_day_it_stays_good_says_so_and_the_others_read_clean() 
     let read = jojobot
         .recall(Parameters(RecallArgs {
             sid: Some(sid.clone()),
-            ..of("person:alpha")
+            ..recall_args("person:alpha")
         }))
         .await
         .expect("the read answers");
@@ -606,7 +595,7 @@ async fn recall_says_which_values_a_key_already_holds_and_refuses_no_new_one() {
                 // caller picking a colour is asking.
                 subject: None,
                 facts: None,
-                ..of("thing:kettle")
+                ..recall_args("thing:kettle")
             }))
             .await
             .expect("a read of what is in use is an answer");
@@ -1468,7 +1457,7 @@ async fn recall_answers_with_the_writes_behind_a_key_when_asked() {
         &jojobot,
         RecallArgs {
             history: Some("donuts_eaten".into()),
-            ..of("alpha")
+            ..recall_args("alpha")
         },
     )
     .await;
@@ -1494,7 +1483,7 @@ async fn recall_answers_with_the_writes_behind_a_key_when_asked() {
     );
     assert_eq!(history["writes"][2]["record"], "person:alpha#f3");
 
-    let plain = recall_json(&jojobot, of("alpha")).await;
+    let plain = recall_json(&jojobot, recall_args("alpha")).await;
     assert!(
         plain["objects"][0].get("history").is_none(),
         "a call that asked for no key is not charged for one: {plain}"
@@ -1530,7 +1519,7 @@ async fn recall_answers_with_the_folded_row_and_names_what_it_left_out() {
         &jojobot,
         RecallArgs {
             facts: Some(false),
-            ..of("thing:gravel-bike")
+            ..recall_args("thing:gravel-bike")
         },
     )
     .await;
@@ -1559,7 +1548,7 @@ async fn recall_answers_with_the_folded_row_and_names_what_it_left_out() {
         &jojobot,
         RecallArgs {
             facts: Some(true),
-            ..of("thing:gravel-bike")
+            ..recall_args("thing:gravel-bike")
         },
     )
     .await;
@@ -1605,7 +1594,7 @@ async fn recall_folds_a_shapes_sources_out_of_the_facts_listing() {
         &jojobot,
         RecallArgs {
             facts: Some(true),
-            ..of("person:alpha")
+            ..recall_args("person:alpha")
         },
     )
     .await;
@@ -1632,7 +1621,7 @@ async fn recall_folds_a_shapes_sources_out_of_the_facts_listing() {
         RecallArgs {
             facts: Some(true),
             stood_for: Some(true),
-            ..of("person:alpha")
+            ..recall_args("person:alpha")
         },
     )
     .await;
@@ -1725,7 +1714,7 @@ async fn a_long_history_is_capped_on_the_wire_and_says_what_it_left_out() {
         RecallArgs {
             history: Some("donuts_eaten".into()),
             facts: Some(false),
-            ..of("alpha")
+            ..recall_args("alpha")
         },
     )
     .await;
@@ -1764,7 +1753,7 @@ async fn a_long_history_is_capped_on_the_wire_and_says_what_it_left_out() {
             history: Some("donuts_eaten".into()),
             history_most: Some(written as u32),
             facts: Some(false),
-            ..of("alpha")
+            ..recall_args("alpha")
         },
     )
     .await;
@@ -1809,7 +1798,7 @@ async fn recall_answers_with_the_writes_behind_a_record_when_asked() {
         RecallArgs {
             history_record: Some("person:alpha#f1".into()),
             facts: Some(false),
-            ..of("alpha")
+            ..recall_args("alpha")
         },
     )
     .await;
@@ -1861,7 +1850,7 @@ async fn recall_answers_with_the_writes_behind_a_record_when_asked() {
         RecallArgs {
             history_record: Some("person:alpha#f2".into()),
             facts: Some(false),
-            ..of("alpha")
+            ..recall_args("alpha")
         },
     )
     .await;
@@ -1872,7 +1861,7 @@ async fn recall_answers_with_the_writes_behind_a_record_when_asked() {
     );
     assert_eq!(alone["writes"][0]["content"], "rides to work");
 
-    let plain = recall_json(&jojobot, of("alpha")).await;
+    let plain = recall_json(&jojobot, recall_args("alpha")).await;
     assert!(
         plain["objects"][0].get("record_history").is_none(),
         "a call that asked for no record is not charged for one: {plain}"
@@ -1959,7 +1948,7 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
             history_record: Some("person:lisa".into()),
             facts: Some(false),
             subject: None,
-            ..of("person:lisa")
+            ..recall_args("person:lisa")
         },
     )
     .await;
@@ -2006,7 +1995,7 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
             history_most: Some(2),
             facts: Some(false),
             subject: None,
-            ..of("person:lisa")
+            ..recall_args("person:lisa")
         },
     )
     .await;
@@ -2020,7 +2009,7 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
         &jojobot,
         RecallArgs {
             history_record: Some("person:lisa".into()),
-            ..of("person:alpha")
+            ..recall_args("person:alpha")
         },
     )
     .await;
@@ -2031,7 +2020,7 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
         "two arguments pointing at two things is refused: {refused}"
     );
 
-    let plain = recall_json(&jojobot, of("person:lisa")).await;
+    let plain = recall_json(&jojobot, recall_args("person:lisa")).await;
     assert!(
         plain["objects"][0].get("entity_history").is_none(),
         "a call that asked for no history is not charged for one: {plain}"
@@ -2060,7 +2049,7 @@ async fn an_ordinary_read_says_a_claim_was_written_more_than_once() {
         .await
         .expect("update ok");
 
-    let read = recall_json(&jojobot, of("alpha")).await;
+    let read = recall_json(&jojobot, recall_args("alpha")).await;
     let facts = read["objects"][0]["facts"].as_array().expect("a list");
     let corrected = facts
         .iter()
@@ -2361,7 +2350,7 @@ async fn naming_a_key_and_a_record_to_trace_is_refused() {
             .recall(Parameters(RecallArgs {
                 history: Some("donuts_eaten".into()),
                 history_record: Some("person:alpha#f1".into()),
-                ..of("alpha")
+                ..recall_args("alpha")
             }))
             .await
             .expect("a malformed query is an answer, not a protocol failure"),
@@ -2381,7 +2370,7 @@ async fn recall_returns_addresses_that_update_fact_accepts() {
     let jojobot = handler();
     capture_ok(&jojobot, capture_args("alpha", "works at the old place")).await;
 
-    let body = recall_json(&jojobot, of("alpha")).await;
+    let body = recall_json(&jojobot, recall_args("alpha")).await;
     let address = body["objects"][0]["facts"][0]["address"]
         .as_str()
         .expect("every fact carries an address");
@@ -2431,7 +2420,7 @@ async fn recall_of_an_unknown_entity_is_a_miss_with_candidates() {
 
     let missed = blocked(
         &jojobot
-            .recall(Parameters(of("person:zenit")))
+            .recall(Parameters(recall_args("person:zenit")))
             .await
             .expect("a handle that names nothing is an answer, not a protocol failure"),
     );
@@ -2441,7 +2430,7 @@ async fn recall_of_an_unknown_entity_is_a_miss_with_candidates() {
         "the near candidate surfaces: {missed}"
     );
 
-    let body = recall_json(&jojobot, of("person:zenith")).await;
+    let body = recall_json(&jojobot, recall_args("person:zenith")).await;
     assert_eq!(
         body["objects"][0]["facts"]
             .as_array()
@@ -2472,7 +2461,7 @@ async fn recall_returns_the_edge_a_fact_draws() {
     )
     .await;
 
-    let body = recall_json(&jojobot, of("alpha")).await;
+    let body = recall_json(&jojobot, recall_args("alpha")).await;
     let edged = body["objects"][0]["facts"]
         .as_array()
         .expect("recall returns a list")
@@ -2506,7 +2495,7 @@ async fn a_walk_takes_either_word_for_a_shape_and_refuses_a_third() {
     )
     .await;
 
-    let read = recall_json(&jojobot, of("milhouse")).await;
+    let read = recall_json(&jojobot, recall_args("milhouse")).await;
     assert_eq!(
         read["objects"][0]["facts"][0]["edge"]["type"], "connection",
         "reads serve the writable shape: {read}"
@@ -2950,7 +2939,7 @@ async fn a_charter_reads_whole_without_booting_as_the_bot_it_belongs_to() {
         RecallArgs {
             charter: Some(true),
             facts: Some(false),
-            ..of("bot:assistant")
+            ..recall_args("bot:assistant")
         },
     )
     .await;
@@ -2983,7 +2972,7 @@ async fn a_charter_reads_whole_without_booting_as_the_bot_it_belongs_to() {
         RecallArgs {
             prose: Some(true),
             facts: Some(false),
-            ..of("bot:assistant")
+            ..recall_args("bot:assistant")
         },
     )
     .await;
@@ -3023,7 +3012,7 @@ async fn a_bot_recalled_without_charter_says_so_and_names_the_way_back() {
         &jojobot,
         RecallArgs {
             facts: Some(false),
-            ..of("bot:gamma")
+            ..recall_args("bot:gamma")
         },
     )
     .await;
@@ -3062,7 +3051,7 @@ async fn a_bot_with_no_charter_is_not_told_to_ask_again_for_one() {
         &jojobot,
         RecallArgs {
             facts: Some(false),
-            ..of("bot:gamma")
+            ..recall_args("bot:gamma")
         },
     )
     .await;
@@ -3103,7 +3092,7 @@ async fn asking_for_the_charter_lifts_the_elision() {
         RecallArgs {
             charter: Some(true),
             facts: Some(false),
-            ..of("bot:gamma")
+            ..recall_args("bot:gamma")
         },
     )
     .await;
@@ -3426,7 +3415,7 @@ async fn a_view_carrying_a_filter_reaches_what_the_five_flags_alone_cannot() {
         RecallArgs {
             subject: None,
             kind: Some("thing".into()),
-            ..of("unused")
+            ..recall_args("unused")
         },
     )
     .await;
@@ -3583,7 +3572,7 @@ async fn a_view_naming_a_type_reaches_what_a_bare_kind_cannot() {
         RecallArgs {
             subject: None,
             kind: Some("thing".into()),
-            ..of("unused")
+            ..recall_args("unused")
         },
     )
     .await;
@@ -3755,7 +3744,7 @@ fn by_view(name: &str) -> RecallArgs {
         view: Some(name.into()),
         subject: None,
         facts: None,
-        ..of("unused")
+        ..recall_args("unused")
     }
 }
 
@@ -5218,7 +5207,7 @@ async fn a_sessions_chronology_is_recalled_and_capture_onto_it_stays_refused() {
         &jojobot,
         RecallArgs {
             sid: Some(sid.clone()),
-            ..of(&handle)
+            ..recall_args(&handle)
         },
     )
     .await
@@ -5276,7 +5265,7 @@ async fn a_bots_session_is_not_readable_by_a_different_bot() {
         &jojobot
             .recall(Parameters(RecallArgs {
                 sid: Some(other_sid),
-                ..of(&handle)
+                ..recall_args(&handle)
             }))
             .await
             .expect("recall answers rather than failing the protocol"),
@@ -5343,7 +5332,7 @@ async fn browsing_runs_by_kind_finds_only_the_callers_own_and_counts_the_rest() 
             kind: Some("session".into()),
             prose: Some(true),
             sid: Some(sid),
-            ..of("unused")
+            ..recall_args("unused")
         },
     )
     .await;
@@ -5423,7 +5412,7 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
         RecallArgs {
             sid: Some(last_sid),
             prose: Some(true),
-            ..of(&wanted_handle)
+            ..recall_args(&wanted_handle)
         },
     )
     .await;
@@ -5553,7 +5542,7 @@ async fn naming_a_run_withholds_nothing_and_a_browse_of_runs_still_counts_the_re
 
     let named = |subject: &str| RecallArgs {
         sid: Some(gamma.clone()),
-        ..of(subject)
+        ..recall_args(subject)
     };
 
     // Its own run: shown, and nothing is withheld.
@@ -5592,7 +5581,7 @@ async fn naming_a_run_withholds_nothing_and_a_browse_of_runs_still_counts_the_re
             kind: Some("session".into()),
             subject: None,
             sid: Some(gamma.clone()),
-            ..of("unused")
+            ..recall_args("unused")
         },
     )
     .await;
@@ -5656,7 +5645,7 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
         kind: subject.is_none().then(|| "session".to_string()),
         parent: parent.map(str::to_string),
         sid: sid.map(str::to_string),
-        ..of("unused")
+        ..recall_args("unused")
     };
 
     // A browse: the caller's own, and the two of the other bot counted.
@@ -6284,7 +6273,7 @@ async fn an_empty_selection_names_the_population_it_looked_through() {
             scope: None,
         }]),
         facts: None,
-        ..of("thing:jukebox")
+        ..recall_args("thing:jukebox")
     };
     let asked_of_kind = || RecallArgs {
         subject: None,
@@ -6517,7 +6506,7 @@ async fn a_subject_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of
             );
             memory.writes.capture(fact).await.expect("a fact lands");
         }
-        let body = recall_json(&jojobot, of(subject.as_str())).await;
+        let body = recall_json(&jojobot, recall_args(subject.as_str())).await;
         let size = crate::answer::served_len(&body);
         assert!(
             size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
@@ -6632,13 +6621,13 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
             );
             memory.writes.capture(fact).await.expect("a fact lands");
         }
-        let mut page = recall_json(&jojobot, of(subject.as_str())).await;
+        let mut page = recall_json(&jojobot, recall_args(subject.as_str())).await;
         let shown = page["objects"][0]["facts"].as_array().expect("facts").len();
         let mut after = recall_json(
             &jojobot,
             RecallArgs {
                 offset: Some(shown as u32),
-                ..of(subject.as_str())
+                ..recall_args(subject.as_str())
             },
         )
         .await;
@@ -8164,7 +8153,7 @@ async fn a_kitchen_answer(
         &jojobot,
         RecallArgs {
             sid: Some(sid.clone()),
-            ..of("thread:simpson-kitchen")
+            ..recall_args("thread:simpson-kitchen")
         },
     )
     .await
@@ -8278,7 +8267,7 @@ async fn recall_of_a_survivor_names_the_claim_the_merge_did_not_list() {
     // Only Bart's row gets a claim the event does not map.
     let stray = memory.stray_claim_under(&EntityId("person:bart".into()), "a stray claim");
 
-    let answered = recall_json(&jojobot, of("person:milhouse")).await;
+    let answered = recall_json(&jojobot, recall_args("person:milhouse")).await;
     let object = &answered["objects"][0];
     let left_out = &object["claims_left_out"];
     assert_eq!(left_out["count"], 1, "{answered}");
@@ -8308,7 +8297,7 @@ async fn recall_of_a_survivor_names_the_claim_the_merge_did_not_list() {
             subject: None,
             facts: None,
             history_record: Some(stray.to_string()),
-            ..of("person:milhouse")
+            ..recall_args("person:milhouse")
         },
     )
     .await;
@@ -8318,7 +8307,7 @@ async fn recall_of_a_survivor_names_the_claim_the_merge_did_not_list() {
     );
 
     // Pairs: a survivor with no stray claim names none.
-    let clean = recall_json(&jojobot, of("person:nelson")).await;
+    let clean = recall_json(&jojobot, recall_args("person:nelson")).await;
     assert!(
         clean["objects"][0].get("claims_left_out").is_none(),
         "{clean}"
@@ -8365,7 +8354,7 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
                 RecallArgs {
                     sid: Some(sid),
                     history: Some(key.into()),
-                    ..of(&handle)
+                    ..recall_args(&handle)
                 },
             )
             .await
@@ -8376,7 +8365,7 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
         &jojobot,
         RecallArgs {
             sid: Some(sid.clone()),
-            ..of(&handle)
+            ..recall_args(&handle)
         },
     )
     .await;
@@ -8477,7 +8466,7 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
         RecallArgs {
             sid: Some(reader),
             history: Some("key".into()),
-            ..of(&handle)
+            ..recall_args(&handle)
         },
     )
     .await;
@@ -8530,7 +8519,7 @@ async fn a_large_journal_history_reads_back_in_parts_and_a_small_one_whole() {
                     history: Some("journal".into()),
                     history_most,
                     offset,
-                    ..of(&handle)
+                    ..recall_args(&handle)
                 },
             )
             .await
@@ -8610,7 +8599,7 @@ async fn a_large_journal_history_reads_back_in_parts_and_a_small_one_whole() {
         RecallArgs {
             sid: Some(other),
             history: Some("journal".into()),
-            ..of(&small_handle)
+            ..recall_args(&small_handle)
         },
     )
     .await;
@@ -9691,7 +9680,7 @@ fn of_records(addresses: &[&str]) -> RecallArgs {
                 .map(|address| address.to_string())
                 .collect(),
         ),
-        ..of("alpha")
+        ..recall_args("alpha")
     }
 }
 
@@ -10291,7 +10280,7 @@ async fn an_app_written_claim_says_so_on_a_records_read_and_on_its_history_and_a
             RecallArgs {
                 history_record: Some(address.into()),
                 facts: Some(false),
-                ..of(address.split('#').next().expect("a subject"))
+                ..recall_args(address.split('#').next().expect("a subject"))
             },
         )
         .await;
@@ -10339,7 +10328,7 @@ async fn recall_serves_recorded_by_on_an_app_claim_and_the_claim_is_not_rewritte
         .expect("the app's claim lands");
     let app_claim = landed.written().expect("not blocked").address();
 
-    let read = recall_json(&jojobot, of("thing:delta")).await;
+    let read = recall_json(&jojobot, recall_args("thing:delta")).await;
     let facts = read["objects"][0]["facts"].as_array().expect("facts");
     let app = facts
         .iter()

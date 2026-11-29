@@ -474,7 +474,7 @@ async fn a_backing_over_a_store_that_cannot_read_ages_declines_instead_of_droppi
         sid: Some(sid.clone()),
         backing: Some(true),
         facts: None,
-        ..of("person:alpha")
+        ..recall_args("person:alpha")
     };
 
     let read = healthy.recall(Parameters(ask())).await.expect("it answers");

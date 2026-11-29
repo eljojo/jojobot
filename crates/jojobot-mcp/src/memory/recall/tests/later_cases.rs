@@ -186,7 +186,7 @@ async fn read_location_history(jojobot: &Jojobot, address: &str) -> serde_json::
         &jojobot
             .recall(Parameters(RecallArgs {
                 history_record: Some(address.into()),
-                ..of("person:alpha")
+                ..recall_args("person:alpha")
             }))
             .await
             .expect("history answers"),
@@ -301,7 +301,7 @@ async fn a_limit_caps_a_page_of_a_runs_journal_history_the_way_offset_counts_it(
                         history: Some("journal".into()),
                         offset,
                         limit,
-                        ..of(&handle)
+                        ..recall_args(&handle)
                     }))
                     .await
                     .expect("recall answers"),
@@ -374,7 +374,7 @@ async fn a_limit_caps_a_page_of_a_runs_field_history_the_way_offset_counts_it() 
                         history: Some("focus".into()),
                         offset,
                         limit,
-                        ..of(&handle)
+                        ..recall_args(&handle)
                     }))
                     .await
                     .expect("recall answers"),
@@ -670,7 +670,7 @@ async fn the_history_of_a_key_names_the_writer_and_the_run() {
         &jojobot,
         RecallArgs {
             history: Some("donuts_eaten".into()),
-            ..of("alpha")
+            ..recall_args("alpha")
         },
     )
     .await;
