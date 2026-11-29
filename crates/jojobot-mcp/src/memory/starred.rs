@@ -1,9 +1,6 @@
-//! **A star into full seats is refused before it lands (rule 591)**, and the
-//! unstars a session makes are counted.
-//!
-//! `capture` asks here before a write that stars a rule on a bot: when the
-//! bot's seats are full, the write is refused, naming the rules that hold the seats, and the writer unstars one first. Unstarring and
-//! editing a starred rule always land.
+//! **The unstars a session makes are counted.** A star into full seats is
+//! refused by the domain's prepare (rule 591), for a capture, its check and an
+//! edit alike, so nothing here asks about seats.
 
 use super::*;
 
@@ -52,73 +49,5 @@ impl Jojobot {
             return;
         }
         crate::answer::note_teaching(body, UNSTARS_WITHOUT_A_SUMMARY);
-    }
-
-    /// **The refusal for a capture that would star a rule into full seats**,
-    /// or `None` (rule 591). Asked before the write, beside the boot-size
-    /// refusal, and with the same race window: two stars sent at the same
-    /// moment both read the seats before either lands, so both can land.
-    pub(crate) async fn refuses_a_star_for_capture(&self, new: &NewFact) -> Option<MemoryError> {
-        if new.subject.kind() != Some(EntityKind::BOT)
-            || new.fields.get("starred").is_none_or(|v| v != "true")
-            || jojobot_domain::memory::authorship::is_connection(new.edge.as_ref())
-        {
-            return None;
-        }
-        self.refuses_a_star(&new.subject, None).await
-    }
-
-    /// The seats of `bot` as they stand, asked of the one admission.
-    async fn refuses_a_star(
-        &self,
-        bot: &EntityId,
-        written: Option<&FactAddress>,
-    ) -> Option<MemoryError> {
-        let held = match read_for_a_star(bot, self.reads.recall(bot).await) {
-            Ok(held) => held,
-            Err(answer) => return answer,
-        };
-        self.refuses_a_star_over(bot, held, written).await
-    }
-
-    async fn refuses_a_star_over(
-        &self,
-        bot: &EntityId,
-        held: Vec<Fact>,
-        written: Option<&FactAddress>,
-    ) -> Option<MemoryError> {
-        let in_force = jojobot_domain::memory::rules_in_force(&held);
-        // A count that cannot be read is never measured at the default count, which would
-        // refuse a star the bot has seats for.
-        let seats = match read_for_a_star(bot, self.reads.fields(bot).await) {
-            Ok(fields) => jojobot_domain::memory::rule_seats_of(&fields),
-            Err(answer) => return answer,
-        };
-        jojobot_domain::memory::seats::refuses_a_star(bot, &in_force, written, seats)
-    }
-}
-
-/// **A read the star check made.** A read that failed (an outage, stored damage) refuses
-/// the star with its own error: a star let through unchecked can breach the seat cap
-/// (rule 130). A read the State does not serve, or of a thing nobody holds, is not a
-/// failed read: the port never refused those, so the star passes unchecked and the pass
-/// is logged. `Err(None)` is that pass.
-fn read_for_a_star<T>(
-    bot: &EntityId,
-    read: Result<T, MemoryError>,
-) -> Result<T, Option<MemoryError>> {
-    match read {
-        Ok(read) => Ok(read),
-        Err(failed) if super::claim_room::refuses_on(&failed) => Err(Some(failed)),
-        Err(unserved) => {
-            if !matches!(unserved, MemoryError::UnknownEntity { .. }) {
-                tracing::warn!(
-                    error = %unserved,
-                    %bot,
-                    "a star check could not read the seats and let the star pass"
-                );
-            }
-            Err(None)
-        }
     }
 }

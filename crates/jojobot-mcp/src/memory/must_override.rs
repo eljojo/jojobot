@@ -81,7 +81,32 @@ pub(crate) async fn capture_lifting(
     token: Option<&str>,
     reason: Option<&str>,
 ) -> Result<Guarded<Fact>, MemoryError> {
-    let first = writes.capture(new.clone()).await;
+    capture_deciding(reads, new, token, reason, |fact| writes.capture(fact)).await
+}
+
+/// Check the same override without committing the candidate claim.
+pub(crate) async fn check_capture_lifting(
+    writes: &Writes,
+    reads: &Reads,
+    new: NewFact,
+    token: Option<&str>,
+    reason: Option<&str>,
+) -> Result<Guarded<()>, MemoryError> {
+    capture_deciding(reads, new, token, reason, |fact| writes.check_capture(fact)).await
+}
+
+async fn capture_deciding<T, F, Fut>(
+    reads: &Reads,
+    new: NewFact,
+    token: Option<&str>,
+    reason: Option<&str>,
+    decide: F,
+) -> Result<Guarded<T>, MemoryError>
+where
+    F: Fn(NewFact) -> Fut,
+    Fut: std::future::Future<Output = Result<Guarded<T>, MemoryError>>,
+{
+    let first = decide(new.clone()).await;
     let Err(refused) = &first else {
         return first;
     };
@@ -91,7 +116,7 @@ pub(crate) async fn capture_lifting(
     let mut again = new;
     again.must_override = Some(insisting);
     again.fields.insert(MUST_OVERRIDDEN.to_string(), label);
-    writes.capture(again).await
+    decide(again).await
 }
 
 /// **`capture_many`, asking again with the token and the written reason** when the first

@@ -1691,6 +1691,80 @@ impl Writes {
         }))
     }
 
+    /// Check a capture through the same admission as a write, without appending it.
+    pub async fn check_capture(&self, fact: NewFact) -> Result<Guarded<()>, MemoryError> {
+        let Some(log) = &self.log else {
+            return Err(no_log());
+        };
+        Ok(
+            match self
+                .admit_capture(log, fact, false, log.clock().now())
+                .await?
+            {
+                Guarded::Written(_) => Guarded::Written(()),
+                Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } => Guarded::Blocked {
+                    attempted,
+                    candidates,
+                },
+            },
+        )
+    }
+
+    async fn admit_capture(
+        &self,
+        log: &LogPath,
+        fact: NewFact,
+        overlay_allowed: bool,
+        at: jiff::Timestamp,
+    ) -> Result<Guarded<super::capture_write::Admission>, MemoryError> {
+        if !overlay_allowed {
+            memory::owned::refuse_overlay_keys(fact.fields.keys())?;
+        }
+        log.refused_by_the_case(&fact)?;
+        memory::validate_new_fact_in(&log.kinds()?, &fact)?;
+        let (fact, _) = match Box::pin(mention::prepare_fact(log, fact)).await? {
+            Guarded::Written(prepared) => prepared,
+            Guarded::Blocked {
+                attempted,
+                candidates,
+            } => {
+                return Ok(Guarded::Blocked {
+                    attempted,
+                    candidates,
+                });
+            }
+        };
+        let job = job::current().unwrap_or_else(|| log.jobless_for(&fact));
+        let admitted = match admit_fact(&Lent(log.port.as_ref()), &fact, &job, at).await? {
+            Ok(admitted) => admitted,
+            Err(Declined::Blocked {
+                attempted,
+                candidates,
+            }) => {
+                return Ok(Guarded::Blocked {
+                    attempted,
+                    candidates,
+                });
+            }
+            Err(Declined::Refused(error)) => return Err(error),
+        };
+        // Ordered admission owns the source and reference refusals. A newer
+        // heartbeat can still refuse this candidate before anything commits.
+        if let Some(home) = &log.lease_home {
+            super::lease_home::check_claim(
+                home.as_ref(),
+                &Lent(log.port.as_ref()),
+                &fact.subject,
+                &fact.fields,
+            )
+            .await?;
+        }
+        Ok(Guarded::Written(admitted))
+    }
+
     async fn capture_in(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         self.capture_in_as(fact, false).await
     }
@@ -1707,14 +1781,10 @@ impl Writes {
         };
         // Boxed: the decision's future is large, and every caller of the verb holds it.
         Box::pin(async move {
-            if !overlay_allowed {
-                memory::owned::refuse_overlay_keys(fact.fields.keys())?;
-            }
             let call = log.entered("capture").await?;
-            log.refused_by_the_case(&fact)?;
-            memory::validate_new_fact_in(&log.kinds()?, &fact)?;
-            let (fact, _) = match Box::pin(mention::prepare_fact(log, fact)).await? {
-                Guarded::Written(prepared) => prepared,
+            let at = log.clock().now();
+            let admitted = match self.admit_capture(log, fact, overlay_allowed, at).await? {
+                Guarded::Written(admitted) => admitted,
                 Guarded::Blocked {
                     attempted,
                     candidates,
@@ -1725,32 +1795,6 @@ impl Writes {
                     });
                 }
             };
-            let job = job::current().unwrap_or_else(|| log.jobless_for(&fact));
-            let at = log.clock().now();
-            let admitted = match admit_fact(&Lent(log.port.as_ref()), &fact, &job, at).await? {
-                Ok(admitted) => admitted,
-                Err(Declined::Blocked {
-                    attempted,
-                    candidates,
-                }) => {
-                    return Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    });
-                }
-                Err(Declined::Refused(error)) => return Err(error),
-            };
-            // Ordered admission owns the source and reference refusals. A newer
-            // heartbeat can still refuse this candidate before anything commits.
-            if let Some(home) = &log.lease_home {
-                super::lease_home::check_claim(
-                    home.as_ref(),
-                    &Lent(log.port.as_ref()),
-                    &fact.subject,
-                    &fact.fields,
-                )
-                .await?;
-            }
             // The id of the call is spent in the batch of the write, once the write is
             // decided: a refusal or a block before this point leaves the id unspent.
             let address = log.read(|state| {

@@ -1596,26 +1596,6 @@ impl Jojobot {
         };
         let schedule = checked_in
             .then(|| super::capture_schedule::Schedule::take_from(&mut new, clears_due_on));
-        // **A star or a seat count that would take the bot's boot over its
-        // ceiling is refused here**, before anything lands — see
-        // `refuses_a_boot_floor_over`.
-        if let Some(author) = actor.bot()
-            && let Some(refused) = self
-                .refuses_a_boot_floor_for_capture(&new, author, &reads)
-                .await
-        {
-            return memory_declined("capture", refused).map(Err);
-        }
-        // **A star into full seats is refused here**, before anything lands —
-        // see `refuses_a_star_for_capture`.
-        if let Some(refused) = self.refuses_a_star_for_capture(&new).await {
-            return memory_declined("capture", refused).map(Err);
-        }
-        // **A claim no reader could be handed whole is refused here**, before
-        // anything lands — see `refuses_a_claim_too_big_to_read`.
-        if let Some(refused) = self.refuses_a_new_claim_too_big_to_read(&new, None).await {
-            return memory_declined("capture", refused).map(Err);
-        }
         // **Disagreement, not presence alone.** A check-in with no
         // `happened_at` has asked no question, and one where both fields
         // name the same day already got the schedule right, whichever the
@@ -1642,15 +1622,33 @@ impl Jojobot {
         // succeeded, and that failure must not read as this capture having
         // failed. `fold_behind` carries what to note on the receipt; the
         // written record itself is unpacked exactly as an ordinary success.
-        // **A check ends here**: every guard above has judged this claim, and
-        // nothing has been written.
+        // **A check uses the writer's admission without appending its events.**
         if mode.check_only {
-            let kinds = match self.reads.kind_set().await {
-                Ok(kinds) => kinds,
+            let job = self.capture_job(actor, std::sync::Arc::clone(&reads));
+            match jojobot_domain::log::claims::job::within(
+                job,
+                super::must_override::check_capture_lifting(
+                    &self.writes,
+                    &self.reads,
+                    new.clone(),
+                    override_token.as_deref(),
+                    override_reason.as_deref(),
+                ),
+            )
+            .await
+            {
+                Ok(Guarded::Written(())) => {}
+                Ok(Guarded::Blocked {
+                    attempted,
+                    candidates,
+                }) => {
+                    return Ok(Err(blocked_result(
+                        &attempted,
+                        &candidates,
+                        Blocked::MustExist("capture"),
+                    )));
+                }
                 Err(refused) => return memory_declined("capture", refused).map(Err),
-            };
-            if let Err(refused) = jojobot_domain::memory::validate_new_fact_in(&kinds, &new) {
-                return memory_declined("capture", refused).map(Err);
             }
             if mode.prepared.is_none() {
                 return json_result(&serde_json::json!({ "checked": true })).map(Err);

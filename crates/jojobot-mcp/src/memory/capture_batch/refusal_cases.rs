@@ -41,3 +41,63 @@ async fn an_item_refused_as_a_bad_claim_is_told_by_its_reason_without_the_prefix
         "the item's reason is told without the domain's prefix: {refused}"
     );
 }
+
+#[tokio::test]
+async fn capture_preflight_uses_domain_admission_without_writing() {
+    let jojobot = handler();
+    ensure(&jojobot, "list:homer-chores").await;
+    let check = jojobot
+        .capture_one(
+            capture_args("list:homer-chores", "rake"),
+            crate::memory::capture::Mode {
+                check_only: true,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("preflight answers");
+    assert_eq!(json_of(&check)["checked"], true);
+    assert!(
+        jojobot
+            .reads
+            .recall(&jojobot_domain::memory::EntityId::person(
+                "list:homer-chores"
+            ))
+            .await
+            .expect("read claims")
+            .is_empty()
+    );
+
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sets: Some([("record_capacity".into(), "1".into())].into()),
+            ..capture_args("list:homer-chores", "the list holds one")
+        },
+    )
+    .await;
+    let refused = jojobot
+        .capture_one(
+            capture_args("list:homer-chores", "rake"),
+            crate::memory::capture::Mode {
+                check_only: true,
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("preflight refuses");
+    assert_eq!(json_of(&refused)["status"], "blocked", "{refused:?}");
+    assert_eq!(
+        jojobot
+            .reads
+            .recall(&jojobot_domain::memory::EntityId::person(
+                "list:homer-chores"
+            ))
+            .await
+            .expect("read claims")
+            .len(),
+        1
+    );
+}
