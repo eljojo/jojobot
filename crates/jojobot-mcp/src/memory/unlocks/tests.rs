@@ -6,6 +6,11 @@ use crate::memory::testing::*;
 async fn a_write_receipt_offers_no_unlocks() {
     let jojobot = handler();
     ensure(&jojobot, "thing:kettle").await;
+    capture_ok(
+        &jojobot,
+        capture_args("thing:kettle", "keeps the water hot"),
+    )
+    .await;
     use crate::memory::add_entity::AddEntityArgs;
     use rmcp::handler::server::wrapper::Parameters;
     jojobot

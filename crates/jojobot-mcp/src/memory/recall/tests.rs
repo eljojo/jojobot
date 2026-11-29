@@ -4729,3 +4729,49 @@ mod ready;
 mod records;
 mod sessions;
 mod views;
+
+#[tokio::test]
+async fn a_named_rhythm_still_lacks_optional_type_keys() {
+    let jojobot = handler();
+    ensure(&jojobot, "thing:kettle").await;
+    jojobot
+        .add_entity(Parameters(crate::memory::add_entity::AddEntityArgs {
+            parent: Some("thing:kettle".into()),
+            ..add_args("rhythm", "rhythm:descale", "Descale")
+        }))
+        .await
+        .expect("add ok");
+    capture_ok(
+        &jojobot,
+        crate::memory::capture::CaptureArgs {
+            sets: Some(
+                [
+                    ("name".into(), "descale".into()),
+                    ("cadence_days".into(), "7".into()),
+                    ("advances_from".into(), "check_in_date".into()),
+                    ("counts_from".into(), "2026-08-01".into()),
+                    ("last_check_in".into(), "2026-08-01".into()),
+                ]
+                .into(),
+            ),
+            ..capture_args("rhythm:descale", "scheduled and checked in")
+        },
+    )
+    .await;
+    let asked = json_of(
+        &jojobot
+            .recall(Parameters(RecallArgs {
+                answers_type: Some("rhythm".into()),
+                ..recall_args("rhythm:descale")
+            }))
+            .await
+            .expect("recall ok"),
+    );
+    let answers = &asked["objects"][0]["answers"];
+    let lacking = answers["lacking"].as_array().expect("the type is answered");
+    assert!(!lacking.contains(&serde_json::json!("name")), "{asked}");
+    assert_eq!(
+        answers["complete"], false,
+        "optional keys still lack: {asked}"
+    );
+}
