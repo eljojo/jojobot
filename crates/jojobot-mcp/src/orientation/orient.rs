@@ -539,18 +539,7 @@ impl Jojobot {
         };
         if !by_wrap_code && let Some(bot) = bot {
             let role = claim.unwrap_or_else(|| bot.slug());
-            let held = match self.reads.fields(bot).await {
-                Ok(fields) => Some(fields),
-                Err(MemoryError::UnknownEntity { .. }) => None,
-                Err(e) => {
-                    tracing::warn!(error = %e, %bot, role, "the claiming bot could not be read");
-                    return json_result(
-                        &serde_json::json!({"session": {"available": false, "claim": unavailable_claim(
-                            role, "the claim could not be decided, because the bot that claims could not be read. Nothing is held."
-                        )}}),
-                    );
-                }
-            };
+            let held = self.reads.fields(bot).await.ok();
             // The same agent rule gates plain boots and role claims before either starts a run.
             if jojobot_domain::session::role_agent::claim_lacks_required_agent(
                 held.as_ref(),
