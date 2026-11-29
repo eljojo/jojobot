@@ -791,7 +791,8 @@ async fn a_half_cleared_schedule_names_the_follow_up_fields_read_it_could_not_ma
             .await
             .unwrap(),
     );
-    assert_eq!(well["success"], true, "{well}");
+    assert_eq!(well["address"], addresses[0], "{well}");
+    assert_eq!(well["subject"], "rhythm:polish", "{well}");
     assert!(well.get("reads_left").is_none(), "{well}");
     assert!(
         well["postcondition"]
@@ -840,7 +841,8 @@ async fn a_half_cleared_schedule_names_the_follow_up_fields_read_it_could_not_ma
             .await
             .unwrap(),
     );
-    assert_eq!(receipt["success"], true, "{receipt}");
+    assert_eq!(receipt["address"], addresses[1], "{receipt}");
+    assert_eq!(receipt["subject"], "rhythm:descale", "{receipt}");
     assert_eq!(failures.load(Ordering::SeqCst), 1);
     assert!(after_reads.load(Ordering::SeqCst) >= 2);
     let fields = healthy
