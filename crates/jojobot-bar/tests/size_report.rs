@@ -149,9 +149,10 @@ fn release_product_totals_reach_the_size_report() {
     .unwrap();
     let ran = bar(&dir, "size", Some(&base));
     assert_eq!(ran.code, Some(0), "{}", ran.stdout);
+    let short_base = &base[..10];
     assert!(
         ran.stdout.contains(&format!(
-            "release product code: 3 against 1 at {base}, net +2"
+            "release product code: 3 against 1 at {short_base}, net +2"
         )),
         "the report must serve current, baseline and net product lines: {}",
         ran.stdout
