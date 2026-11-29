@@ -181,3 +181,54 @@ async fn a_handle_listed_twice_in_a_field_is_one_link() {
     assert_eq!(read.field_links["mixed"], vec![marge, homer], "{read:?}");
     assert_eq!(answered.field_links, read.field_links, "{answered:?}");
 }
+
+/// Field writes retain exactly their handle links; loose text adds none.
+#[tokio::test]
+async fn field_writes_hold_exactly_the_named_links_and_no_loose_text_link() {
+    let (seam, writes, homer, _) = two_people().await;
+    for (content, fields, expected) in [
+        (
+            "named links",
+            stated(&[
+                ("mixed", "kitchen, person:marge".into()),
+                ("peers", "person:homer, person:marge".into()),
+                ("loose", "kitchen".into()),
+            ]),
+            std::collections::BTreeMap::from([
+                ("mixed".to_string(), vec![EntityId("person:marge".into())]),
+                (
+                    "peers".to_string(),
+                    vec![
+                        EntityId("person:homer".into()),
+                        EntityId("person:marge".into()),
+                    ],
+                ),
+            ]),
+        ),
+        (
+            "loose text only",
+            stated(&[("loose", "kitchen, garden".into())]),
+            std::collections::BTreeMap::new(),
+        ),
+    ] {
+        let captured = written(
+            writes
+                .capture(NewFact {
+                    sets: fields.keys().cloned().collect(),
+                    fields,
+                    ..NewFact::about(homer.clone(), content, jiff::civil::date(2026, 8, 1))
+                })
+                .await
+                .expect("the claim commits"),
+        );
+        let read = reads_of(&seam)
+            .recall(&homer)
+            .await
+            .expect("the State reads")
+            .into_iter()
+            .find(|fact| fact.id == captured.id)
+            .expect("the claim is held");
+        assert_eq!(read.content, content);
+        assert_eq!(read.field_links, expected, "{read:?}");
+    }
+}
