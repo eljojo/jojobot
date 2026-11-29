@@ -753,3 +753,58 @@ fn an_unapplied_edit_is_refused_before_a_patch_can_be_prepared() {
     let admitted = prepare_patch(&state, &[], &request("thing:alpha#f3", reworded("fixed")));
     assert!(admitted.is_ok(), "{admitted:?}");
 }
+
+#[test]
+fn an_edit_reads_the_seats_after_another_write() {
+    let mut events = vec![
+        ClaimEvent::ObjectCreated {
+            object: object("bot:alpha"),
+            body: body("bot", "alpha"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("bot:alpha"),
+            address: "bot:alpha".into(),
+        },
+        created(
+            "r1",
+            ClaimBody {
+                provenance: Provenance::Inference,
+                ..claim("f1", "bot:alpha", "first", 1)
+            },
+        ),
+        created(
+            "r2",
+            ClaimBody {
+                provenance: Provenance::Inference,
+                ..claim("f2", "bot:alpha", "second", 2)
+            },
+        ),
+        write("r1", "bot:alpha", "rule_seats", 1, "1"),
+    ];
+    let star = request(
+        "bot:alpha#f2",
+        FactPatch {
+            fields: [("starred".into(), "true".into())].into(),
+            ..FactPatch::default()
+        },
+    );
+    let mut before = replay(&events);
+    super::super::tests::declare_shipped_kinds(&mut before);
+    let admitted = prepare_patch(&before, &[], &star);
+    assert!(admitted.is_ok(), "{admitted:?}");
+    events.push(write("r1", "bot:alpha", "starred", 2, "true"));
+    let mut after = replay(&events);
+    super::super::tests::declare_shipped_kinds(&mut after);
+    assert!(matches!(
+        prepare_patch(&after, &[], &star),
+        Err(Refusal::SeatsFull { .. })
+    ));
+    let own = request(
+        "bot:alpha#f1",
+        FactPatch {
+            content: Some("revised".into()),
+            ..FactPatch::default()
+        },
+    );
+    assert!(prepare_patch(&after, &[], &own).is_ok());
+}

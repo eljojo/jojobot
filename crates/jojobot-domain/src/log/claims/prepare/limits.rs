@@ -78,6 +78,33 @@ pub(super) fn refuses_a_star(
     })
 }
 
+/// An edit of a seated rule keeps its seat; a newly starred rule needs a free one.
+pub(super) fn refuses_an_edited_star(
+    state: &State,
+    declared: &[DeclaredType],
+    home: &ObjectId,
+    record: &RecordId,
+    edited: &memory::Fact,
+) -> Option<Refusal> {
+    if !is_a_bot(state, home)
+        || !memory::seats::is_starred(edited)
+        || memory::authorship::is_connection(edited.edge.as_ref())
+    {
+        return None;
+    }
+    let held = state.starred_rules(home);
+    if held.iter().any(|rule| &rule.record == record) {
+        return None;
+    }
+    let seats = memory::rule_seats_of(&state.fields(home, declared));
+    seats::star_has_no_seat(seats, held.len()).then(|| Refusal::SeatsFull {
+        subject: edited.home.to_string(),
+        seats,
+        starred: held.len(),
+        seated: held,
+    })
+}
+
 /// **A write that grows a bot's boot past what a boot can carry.** Asked only of
 /// a write that could grow the floor: a star, or a seat count. A bot naming its
 /// own seat count never gets here: the licence of a guarded key refuses it first.

@@ -1,9 +1,8 @@
 //! **A star into full seats is refused before it lands (rule 591)**, and the
 //! unstars a session makes are counted.
 //!
-//! `capture` and `update_fact` both ask here before a write that stars a rule
-//! on a bot: when the bot's seats are full, the write is refused, naming the
-//! rules that hold the seats, and the writer unstars one first. Unstarring and
+//! `capture` asks here before a write that stars a rule on a bot: when the
+//! bot's seats are full, the write is refused, naming the rules that hold the seats, and the writer unstars one first. Unstarring and
 //! editing a starred rule always land.
 
 use super::*;
@@ -67,33 +66,6 @@ impl Jojobot {
             return None;
         }
         self.refuses_a_star(&new.subject, None).await
-    }
-
-    /// **The same refusal for an edit that leaves a rule starred.** A rule
-    /// already starred takes no new seat, so an edit of its words, or an edit
-    /// that takes the star off, always lands. The same race window as the
-    /// capture's.
-    pub(crate) async fn refuses_a_star_for_edit(
-        &self,
-        address: &FactAddress,
-        patch: &FactPatch,
-    ) -> Option<MemoryError> {
-        if address.home.kind() != Some(EntityKind::BOT) {
-            return None;
-        }
-        let held = match read_for_a_star(&address.home, self.reads.recall(&address.home).await) {
-            Ok(held) => held,
-            Err(answer) => return answer,
-        };
-        let mut edited = held.iter().find(|fact| fact.id == address.local)?.clone();
-        jojobot_domain::memory::apply_fact_patch(&mut edited, patch).ok()?;
-        if edited.fields.get("starred").is_none_or(|v| v != "true")
-            || jojobot_domain::memory::authorship::is_connection(edited.edge.as_ref())
-        {
-            return None;
-        }
-        self.refuses_a_star_over(&address.home, held, Some(address))
-            .await
     }
 
     /// The seats of `bot` as they stand, asked of the one admission.

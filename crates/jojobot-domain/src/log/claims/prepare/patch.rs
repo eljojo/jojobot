@@ -362,6 +362,10 @@ pub(super) fn prepare_patch_by(
     .map_err(Refusal::Invalid)?;
     let fields_before = fact.fields.clone();
     memory::apply_fact_patch(&mut fact, &patch).map_err(Refusal::Invalid)?;
+    if let Some(refused) = limits::refuses_an_edited_star(state, declared, &home, &record_id, &fact)
+    {
+        return Err(refused);
+    }
 
     // The thing's fields as they will stand, against the thing's fields as they
     // stand now: a write may not drop a thing below its kind.
