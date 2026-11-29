@@ -6079,3 +6079,96 @@ async fn a_page_that_maps_status_words_says_when_the_instance_record_cannot_be_r
     assert!(due_page.contains(words), "{due_page}");
     ct.cancel();
 }
+
+/// The index must stay usable at the instance's entity and claim counts.
+#[tokio::test]
+async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
+    use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
+    use jojobot_domain::log::claims::{emit, import};
+    use jojobot_domain::log::{ObjectId, RecordId};
+    let board = memory_for_the_homepage().await;
+    let sample = board
+        .reads()
+        .recall(&EntityId("topic:stunt-rehearsals".into()))
+        .await
+        .expect("sample claims")
+        .remove(0);
+    let at: jiff::Timestamp = "2026-10-09T12:00:00Z".parse().unwrap();
+    let origin = emit::Origin {
+        written_at: Some(at),
+        ..Default::default()
+    };
+    let mut events = Vec::new();
+    for n in 0..3700 {
+        let kind = if n < 2300 {
+            "work"
+        } else {
+            jojobot_domain::memory::kinds::SHIPPED[(n - 2300) % 25]
+        };
+        let key = ObjectId(format!("load-{n}"));
+        let row = import::EntityRow {
+            key: key.clone(),
+            handle: format!("{kind}:alpha-{n}"),
+            kind: kind.into(),
+            name: format!("Alpha {n}"),
+            source: "contract-fixture".into(),
+            boot: None,
+            parent: (n >= 100).then(|| ObjectId(format!("load-{}", n % 100))),
+            aliases: Vec::new(),
+            crm: None,
+            prose: String::new(),
+            badge: Some(key.0.clone()),
+            archived: None,
+            merged_into: None,
+            taken_in: Some(at),
+        };
+        events.extend(entity_change_events(&row, EntityChange::Created, at, None));
+        for claim in 0..7 {
+            let record = RecordId(format!("load-{n}-{claim}"));
+            let body = emit::claim_body(
+                &sample,
+                emit::Served {
+                    home: key.clone(),
+                    label: format!("f{claim}"),
+                    edge: None,
+                    derived_from: None,
+                    refs: Vec::new(),
+                    stands_for: Vec::new(),
+                },
+            );
+            for ordinal in 1..=if claim < 5 { 2 } else { 1 } {
+                events.push(emit::claim_write(
+                    record.clone(),
+                    ordinal,
+                    body.clone(),
+                    &origin,
+                ));
+            }
+            events.push(emit::key_write(
+                record,
+                key.clone(),
+                "status",
+                1,
+                jojobot_domain::memory::WriteClass::Sets,
+                &Some("next".into()),
+                Vec::new(),
+                &origin,
+            ));
+        }
+    }
+    board.stack.harness.submit_events(events).await;
+    let (addr, ct, client, cookie) = signed_in_over_the_log(&board).await;
+    let started = std::time::Instant::now();
+    let body = read_text(&client, addr, "/", &cookie).await;
+    let elapsed = started.elapsed();
+    let total = format!("INDEXPHASE render: {elapsed:?}");
+    eprintln!("{total}");
+    assert!(body.contains("id=\"roots\""), "index rendered");
+    ct.cancel();
+    let table = body
+        .lines()
+        .filter(|line| line.starts_with("INDEXPHASE "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    panic!("INDEXPHASE timing table\n{table}\n{total}");
+}

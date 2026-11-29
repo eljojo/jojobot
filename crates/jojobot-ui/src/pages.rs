@@ -29,6 +29,7 @@ pub(crate) async fn index(
     State(state): State<PageState>,
     axum::extract::Query(sort): axum::extract::Query<home::Sort>,
 ) -> Response {
+    let started = std::time::Instant::now();
     let queries = state.queries.clone();
     let entities = match queries
         .entity_index(&jojobot_domain::actor::Actor::Operator)
@@ -39,6 +40,8 @@ pub(crate) async fn index(
             return unreadable(err);
         }
     };
+    let index_timing = format!("INDEXPHASE entity_index: {:?}", started.elapsed());
+    eprintln!("{index_timing}");
     let by_id: HashMap<&EntityId, &Entity> = entities.iter().map(|e| (&e.id, e)).collect();
 
     let mut unreachable: Vec<&Entity> = Vec::new();
@@ -61,7 +64,13 @@ pub(crate) async fn index(
     };
     body.push_str(&damaged(&unreachable, &by_id));
 
-    html(&shell::page("Index of /", "/", &body))
+    let started = std::time::Instant::now();
+    let page = shell::page("Index of /", "/", &body);
+    let shell_timing = format!("INDEXPHASE html shell: {:?}", started.elapsed());
+    eprintln!("{shell_timing}");
+    html(&format!(
+        "{page}\n<!--\n{index_timing}\n{shell_timing}\n-->"
+    ))
 }
 
 /// The entities that name a parent nobody has.

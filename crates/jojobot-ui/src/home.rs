@@ -49,6 +49,7 @@ impl Sort {
 struct Counted {
     written: HashMap<EntityId, Timestamp>,
     inside: HashMap<EntityId, Inside>,
+    timings: Vec<String>,
 }
 
 /// **One counted question for each selection**, merged: a question with no
@@ -60,9 +61,15 @@ async fn counted(
     let mut counted = Counted {
         written: HashMap::new(),
         inside: HashMap::new(),
+        timings: Vec::new(),
     };
     for select in selections {
+        let label = format!("{select:?}");
+        let started = std::time::Instant::now();
         counted.merge(counted_by(queries, select).await?);
+        let timing = format!("INDEXPHASE counted {label}: {:?}", started.elapsed());
+        eprintln!("{timing}");
+        counted.timings.push(timing);
     }
     Ok(counted)
 }
@@ -71,6 +78,7 @@ impl Counted {
     fn merge(&mut self, other: Counted) {
         self.written.extend(other.written);
         self.inside.extend(other.inside);
+        self.timings.extend(other.timings);
     }
 }
 
@@ -101,6 +109,7 @@ async fn counted_by(
     let mut counted = Counted {
         written: HashMap::new(),
         inside: HashMap::new(),
+        timings: Vec::new(),
     };
     for object in answer.selected.objects {
         if let Some(newest) = object.ages.and_then(|ages| ages.newest) {
@@ -351,12 +360,24 @@ pub async fn body(
         kind: Some(members[0].kind),
         ..Default::default()
     }));
-    let Counted { written, inside } = counted(queries, asked).await?;
+    let Counted {
+        written,
+        inside,
+        mut timings,
+    } = counted(queries, asked).await?;
+    let started = std::time::Instant::now();
     let mut boxes: Vec<String> = kinds
         .iter()
         .map(|(kind, members)| kind_box(kind, members, &written, &by_id, &day_of))
         .collect();
+    timings.push(format!(
+        "INDEXPHASE html kind boxes: {:?}",
+        started.elapsed()
+    ));
+    let started = std::time::Instant::now();
     boxes.push(due_box(state, queries, &by_id).await);
+    timings.push(format!("INDEXPHASE due: {:?}", started.elapsed()));
+    let started = std::time::Instant::now();
 
     let roots: Vec<&Entity> = standing
         .iter()
@@ -371,7 +392,11 @@ pub async fn body(
         shell::grid(&boxes),
         shell::boxed_as("top", false, "/", &note, &table)
     );
-    Ok(content)
+    timings.push(format!("INDEXPHASE html roots: {:?}", started.elapsed()));
+    for timing in &timings {
+        eprintln!("{timing}");
+    }
+    Ok(format!("{content}\n<!--\n{}\n-->", timings.join("\n")))
 }
 
 /// `/ui/kind/<kind>/` — every thing of one kind that stands, in the shell. A kind
@@ -399,7 +424,9 @@ pub(crate) async fn kind_page(
     if members.is_empty() {
         return pages::not_found();
     }
-    let Counted { written, inside } = match counted(
+    let Counted {
+        written, inside, ..
+    } = match counted(
         &queries,
         vec![jojobot_query_api::Selection {
             kind: Some(members[0].kind),
