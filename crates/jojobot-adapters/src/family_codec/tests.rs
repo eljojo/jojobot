@@ -298,3 +298,65 @@ fn a_system_sender_reads_through_the_mail_codec_and_state() {
     assert_eq!(restored, state);
     assert_eq!(sent_by(&restored, &NoNames, &["jojobot"]), [read]);
 }
+
+#[test]
+fn app_mail_keeps_its_typed_sender_through_codec_reads_indexes_and_snapshot() {
+    use jojobot_domain::log::mail::{Handles, State, message_by_id, sent_by};
+    use jojobot_domain::memory::EntityId;
+
+    struct Names;
+    impl Handles for Names {
+        fn handle_of(&self, id: &ObjectId) -> Option<EntityId> {
+            (id.0 == "obj-beta").then(|| EntityId("bot:beta".into()))
+        }
+        fn id_of(&self, handle: &str) -> Option<ObjectId> {
+            (handle == "bot:beta").then(|| ObjectId("obj-beta".into()))
+        }
+    }
+
+    let (_, golden) = every_kind()
+        .into_iter()
+        .find(|(event, _)| matches!(event, MailEvent::MessagePosted(_)))
+        .unwrap();
+    let mut state = State::default();
+    state.apply(&every_kind().remove(0).0).unwrap();
+    for (id, sender) in [
+        ("m1", serde_json::json!({"App":"springfield-ci"})),
+        ("m2", serde_json::json!({"App":"springfield-watch"})),
+        ("m3", serde_json::json!({"Object":"obj-beta"})),
+        ("m4", serde_json::json!("Jojobot")),
+    ] {
+        let mut stored: serde_json::Value = serde_json::from_str(golden).unwrap();
+        let message = &mut stored["payload"]["MessagePosted"];
+        message["message"] = id.into();
+        message["thread_root"] = id.into();
+        message["sender"] = sender.clone();
+        let bytes = serde_json::to_vec(&stored).unwrap();
+        let event = decode_own::<MailEvent>(&bytes)
+            .expect("a typed sender decodes")
+            .unwrap();
+        state.apply(&event.payload).unwrap();
+        let encoded: serde_json::Value = serde_json::from_slice(&encode(&event).unwrap()).unwrap();
+        assert_eq!(encoded["payload"]["MessagePosted"]["sender"], sender);
+    }
+    let first = message_by_id(&state, &Names, &MessageId("m1".into())).unwrap();
+    assert_eq!(first.sender, "app/springfield-ci");
+    for (sender, id) in [
+        ("app/springfield-ci", "m1"),
+        ("app/springfield-watch", "m2"),
+        ("bot:beta", "m3"),
+        ("jojobot", "m4"),
+    ] {
+        let found = sent_by(&state, &Names, &[sender]);
+        assert_eq!(
+            found
+                .iter()
+                .map(|message| message.id.as_str())
+                .collect::<Vec<_>>(),
+            [id]
+        );
+    }
+    let restored: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    assert_eq!(restored, state);
+    assert_eq!(sent_by(&restored, &Names, &["app/springfield-ci"]), [first]);
+}

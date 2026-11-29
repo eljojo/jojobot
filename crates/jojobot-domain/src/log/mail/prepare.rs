@@ -451,6 +451,7 @@ pub fn message_view(state: &State, handles: &dyn Handles, id: &MessageId) -> Opt
         subject: posted.subject.clone(),
         sender: match &posted.sender {
             Sender::Object(id) => label(handles, id),
+            Sender::App(id) => format!("app/{id}"),
             Sender::Jojobot => "jojobot".into(),
         },
         sent_at: posted.sent_at,

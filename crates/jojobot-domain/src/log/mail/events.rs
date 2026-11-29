@@ -87,6 +87,7 @@ impl MailEvent {
 )]
 pub enum Sender {
     Object(ObjectId),
+    App(crate::app::AppId),
     Jojobot,
 }
 

@@ -137,6 +137,7 @@ pub struct State {
     /// Per box: the messages that were set aside.
     quarantined: BTreeMap<BoxId, BTreeSet<MessageId>>,
     by_sender: BTreeMap<ObjectId, BTreeSet<MessageId>>,
+    by_app: BTreeMap<crate::app::AppId, BTreeSet<MessageId>>,
     by_jojobot: BTreeSet<MessageId>,
     /// The messages that answer a message.
     children: BTreeMap<MessageId, BTreeSet<MessageId>>,
@@ -330,6 +331,7 @@ impl State {
         );
         match &posted.sender {
             Sender::Object(id) => self.by_sender.entry(id.clone()).or_default(),
+            Sender::App(id) => self.by_app.entry(id.clone()).or_default(),
             Sender::Jojobot => &mut self.by_jojobot,
         }
         .insert(posted.message.clone());
@@ -679,6 +681,7 @@ impl State {
     pub fn sent_by(&self, sender: &Sender) -> impl Iterator<Item = &MessageId> {
         match sender {
             Sender::Object(id) => self.by_sender.get(id),
+            Sender::App(id) => self.by_app.get(id),
             Sender::Jojobot => Some(&self.by_jojobot),
         }
         .into_iter()

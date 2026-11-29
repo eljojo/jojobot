@@ -50,6 +50,13 @@ pub fn sent_by(state: &State, handles: &dyn Handles, senders: &[&str]) -> Vec<Me
             handles
                 .id_of(handle.trim())
                 .map(Sender::Object)
+                .or_else(|| {
+                    handle
+                        .trim()
+                        .strip_prefix("app/")
+                        .and_then(|name| crate::app::AppId::parse(name).ok())
+                        .map(Sender::App)
+                })
                 .or_else(|| (handle.trim() == "jojobot").then_some(Sender::Jojobot))
         })
         .flat_map(|sender| state.sent_by(&sender).collect::<Vec<_>>())
