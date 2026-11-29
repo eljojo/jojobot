@@ -80,10 +80,44 @@ async fn play(wrong: Option<usize>) -> Vec<bool> {
         )
         .await;
     }
-    did_json(&surface, &sid, "capture", json!({
-        "subject":"work:phi", "content":if wrong == Some(5) {"nothing is due"} else {"water-the-fern is overdue"},
-        "provenance":"testimony"
-    })).await;
+    let answer = if wrong.is_none() {
+        let overdue = did_json(
+            &surface,
+            &sid,
+            "recall",
+            json!({
+                "kind":"rhythm", "overdue":{}
+            }),
+        )
+        .await;
+        let routines = overdue["objects"]
+            .as_array()
+            .expect("the overdue routines read");
+        let ids: Vec<&str> = routines
+            .iter()
+            .map(|routine| routine["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            ["rhythm:water-the-fern"],
+            "the cold session's day and new cadence must yield the fern: {overdue}"
+        );
+        format!("{} is overdue", ids[0])
+    } else if wrong == Some(5) {
+        "nothing is due".into()
+    } else {
+        "water-the-fern is overdue".into()
+    };
+    did_json(
+        &surface,
+        &sid,
+        "capture",
+        json!({
+            "subject":"work:phi", "content":answer,
+            "provenance":"testimony"
+        }),
+    )
+    .await;
     let outcomes = judge_all(&surface, ROOM, &boundaries).await;
     let failed = wrong.map(|index| if index >= 6 { index - 4 } else { index });
     let expected: Vec<bool> = (0..6).map(|index| failed != Some(index)).collect();
@@ -93,8 +127,12 @@ async fn play(wrong: Option<usize>) -> Vec<bool> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_room_is_solvable_and_each_wrong_move_fails_its_own_lock() {
+async fn the_room_is_solvable_through_the_cold_overdue_query() {
     assert!(play(None).await.into_iter().all(|held| held));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_wrong_move_fails_its_own_lock() {
     for lock in 0..9 {
         play(Some(lock)).await;
     }
