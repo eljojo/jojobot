@@ -860,6 +860,7 @@ mod tests {
                 instance_over(crate::session::testing::served_over_store(fault.clone())).await;
             let posted = Arc::new(AtomicBool::new(false));
             let failures = Arc::new(AtomicUsize::new(0));
+            let delivered = jojobot.mailboxes.clone();
             jojobot.mailboxes = Arc::new(UndeliveredCode {
                 inner: jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
                 posted: posted.clone(),
@@ -905,6 +906,36 @@ mod tests {
             assert_eq!(
                 healthy.fields(&challenges[0].id).await.unwrap()["state"],
                 "issued"
+            );
+            jojobot = jojobot.with_reads(healthy.clone());
+            jojobot.mailboxes = delivered;
+            let retry = json_of(&jojobot.ask_for_code(&gamma(), day()).await.unwrap());
+            assert_eq!(retry["status"], "blocked", "{retry}");
+            assert_eq!(retry["pending"]["challenge"], challenges[0].id.as_str());
+            let issued_at: jiff::Timestamp =
+                healthy.fields(&challenges[0].id).await.unwrap()["issued_at"]
+                    .parse()
+                    .unwrap();
+            let expires_at = (issued_at + WINDOW).to_string();
+            assert_eq!(retry["pending"]["expires_at"], expires_at);
+            assert!(!retry.to_string().contains("waiting"), "{retry}");
+            assert!(text.contains(&expires_at), "{answer}");
+            assert_eq!(
+                healthy
+                    .list_entities(Some(EntityKind::CHALLENGE))
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+            let later_day = day() + jiff::Span::new().days(2);
+            let later = jojobot.on_clock(jojobot_domain::clock::Clock::stating(later_day));
+            let renewed = json_of(&later.ask_for_code(&gamma(), later_day).await.unwrap());
+            assert!(renewed["challenge"]["handle"].is_string(), "{renewed}");
+            assert_ne!(renewed["challenge"]["handle"], challenges[0].id.as_str());
+            assert_eq!(
+                healthy.fields(&challenges[0].id).await.unwrap()["state"],
+                "replaced"
             );
         }
     }
