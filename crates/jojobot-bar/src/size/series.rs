@@ -483,6 +483,40 @@ fn held_at(root: &Path, base: &str) -> Result<Held, String> {
     Ok(held_from(&texts))
 }
 
+fn product_total(held: &Held) -> usize {
+    held.iter()
+        .filter(|(path, _)| {
+            matches!(
+                path.split('/').nth(1),
+                Some(
+                    "jojobot"
+                        | "jojobot-adapters"
+                        | "jojobot-domain"
+                        | "jojobot-mcp"
+                        | "jojobot-query-api"
+                        | "jojobot-ui"
+                )
+            )
+        })
+        .map(|(_, lines)| *lines)
+        .sum()
+}
+
+pub fn release_note(root: &Path, files: &[Measured], base: &str) -> Result<String, String> {
+    let then = product_total(&held_at(root, base)?);
+    let mut texts = Vec::new();
+    for file in files.iter().filter(|f| candidate(&f.path)) {
+        let text = std::fs::read_to_string(root.join(&file.path))
+            .map_err(|e| format!("{}: {e}", file.path))?;
+        texts.push((file.path.clone(), text));
+    }
+    let now = product_total(&held_from(&texts));
+    Ok(format!(
+        "release product code: {now} against {then} at {base}, net {:+}",
+        now as i64 - then as i64
+    ))
+}
+
 /// **The block for the ready line.** The base is read with `git` in `root`; the
 /// tree is read from `files`.
 pub fn report(root: &Path, files: &[Measured], series: &Series) -> Result<Vec<String>, String> {
@@ -908,6 +942,21 @@ mod optional;
         ] {
             assert!(block.contains(needle), "{needle} missing from\n{block}");
         }
+    }
+
+    #[test]
+    fn release_product_count_excludes_inline_tests_and_support() {
+        let texts = vec![
+            (
+                "crates/jojobot-domain/src/lib.rs".into(),
+                "fn alpha() {}\n#[cfg(test)]\nmod tests {\n    fn beta() {}\n}\n".into(),
+            ),
+            (
+                "crates/jojobot-bar/src/lib.rs".into(),
+                "fn gamma() {}\n".into(),
+            ),
+        ];
+        assert_eq!(product_total(&held_from(&texts)), 1);
     }
 
     /// The glue reads a real repository: a base tag, a changed file, an inline

@@ -868,6 +868,10 @@ pub fn phase(summary: &mut Summary) {
     for line in render_net(rev, &net_by_area(changes)) {
         summary.note(&format!("  {line}"));
     }
+    match series::release_note(Path::new("."), &files, rev) {
+        Ok(line) => summary.note(&format!("  {line}")),
+        Err(why) => summary.note(&format!("  release product code not read: {why}")),
+    }
     // The series block follows the net table wherever that prints. It refuses nothing.
     for line in series::notes(Path::new("."), RATCHET_FILE, &files) {
         summary.note(&format!("  {line}"));
