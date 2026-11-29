@@ -1272,6 +1272,98 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_handle_the_build_stops_supplying_keeps_edges_refs_and_operator_writes() {
+        let (_, supplied) = loops();
+        let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
+        let target = import::supply_identity("view:loops");
+        let source = ObjectId("alpha".into());
+        let mut body = state.object(&target).unwrap().clone();
+        body.kind = super::super::KindId("topic".into());
+        body.name = "Alpha".into();
+        body.source = "user-named".into();
+        body.metadata.clear();
+        apply_all(
+            &mut state,
+            vec![
+                event(ClaimEvent::ObjectCreated {
+                    object: source.clone(),
+                    body,
+                }),
+                event(ClaimEvent::AddressBound {
+                    object: source.clone(),
+                    address: "topic:alpha".into(),
+                }),
+            ],
+        );
+        let template = state
+            .record(&defaults_record(&target))
+            .unwrap()
+            .claim
+            .clone();
+        let operator_event = |payload| {
+            let mut next = event(payload);
+            next.actor = Some(crate::actor::Actor::Operator);
+            next
+        };
+        let own_record = RecordId("operator-note".into());
+        let mut own = template.clone();
+        own.label = "f1".into();
+        own.content = "Keep the operator note.".into();
+        state.apply(&operator_event(ClaimEvent::RecordCreated {
+            record: own_record.clone(),
+            claim: own,
+        }));
+        state.apply(&operator_event(ClaimEvent::FieldWritten {
+            record: own_record.clone(),
+            subject: target.clone(),
+            key: KeyId("purpose".into()),
+            ordinal: 1,
+            class: WriteClass::Sets,
+            write: FieldValue::Set("weekly review".into()),
+            targets: vec![],
+        }));
+        let incoming_record = RecordId("incoming-note".into());
+        let mut incoming = template;
+        incoming.home = source;
+        incoming.label = "f1".into();
+        incoming.content = "The loop is named here.".into();
+        incoming.edge = Some(("connection".into(), target.clone()));
+        incoming.refs = vec![target];
+        state.apply(&operator_event(ClaimEvent::RecordCreated {
+            record: incoming_record.clone(),
+            claim: incoming,
+        }));
+
+        for day in [jiff::civil::date(2026, 4, 2), jiff::civil::date(2026, 4, 3)] {
+            boot(&mut state, &Provisions::default(), day);
+            let own = state
+                .fact(&own_record)
+                .expect("the operator claim stays readable");
+            assert_eq!(own.subject.as_str(), "view:loops");
+            assert_eq!(own.content, "Keep the operator note.");
+            assert_eq!(
+                own.fields.get("purpose").map(String::as_str),
+                Some("weekly review")
+            );
+            let incoming = state
+                .fact(&incoming_record)
+                .expect("the incoming claim stays readable");
+            assert_eq!(incoming.content, "The loop is named here.");
+            let edge = incoming.edge.expect("the incoming edge stays");
+            assert_eq!(edge.shape.as_token(), "connection");
+            assert_eq!(edge.object.as_str(), "view:loops");
+            assert_eq!(
+                incoming
+                    .refs
+                    .iter()
+                    .map(EntityId::as_str)
+                    .collect::<Vec<_>>(),
+                vec!["view:loops"]
+            );
+        }
+    }
+
     /// **A dropped handle nobody wrote on is gone, and leaves no retired thing
     /// behind.** Only an address that holds an operator write becomes an ordinary
     /// thing. A build that supplies the handle again serves it as the build's.
