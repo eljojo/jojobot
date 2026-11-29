@@ -2701,7 +2701,6 @@ async fn dolt_serves_a_manager_folded_through_a_long_chain_as_the_bot_it_became(
         .await;
 }
 
-
 /// **The mark's own contract, through the fold.** The fold image answers a
 /// claim's writes from what the store gave it, so a field the store kept and the
 /// image dropped would pass the case above and fail here.
@@ -2717,7 +2716,6 @@ async fn dolt_satisfies_the_stands_for_contract_when_folded() {
     memory::run_all_stands_for(&log_contract(&folded)).await;
 }
 
-
 /// **The record ceiling's contract, through the fold.** A refusal reads the
 /// store inside the write, and the fold image has to agree with what it held.
 #[tokio::test]
@@ -2731,7 +2729,6 @@ async fn dolt_satisfies_the_record_capacity_contract_when_folded() {
 
     memory::run_all_record_capacity(&log_contract(&folded)).await;
 }
-
 
 /// **The receipt's own contract, through the fold.** The fold image answers a
 /// claim's writes from what the store gave it, so a receipt the store kept and
@@ -2911,7 +2908,6 @@ async fn a_receipt_cell_is_imported_in_one_spelling_and_a_damaged_cell_is_named(
         "NULL is no receipt: {older:?}"
     );
 }
-
 
 /// **A number under a collection is read through the fold**: `<collection>/<N>` names
 /// the member holding N, read from the claims State that holds the numbering. The case
@@ -3352,7 +3348,6 @@ async fn the_dolt_store_draws_the_edge_of_a_list_entry_that_names_one_thing() {
     memory::a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words(&memory).await;
 }
 
-
 /// **A claim written about a supplied record is in its one document**, over
 /// the real store, exactly as over the fake.
 #[tokio::test]
@@ -3477,8 +3472,6 @@ async fn dolt_answers_every_gated_read_alike_stored_and_supplied() {
     )
     .await;
 }
-
-
 
 /// **…and a fact address minted before a fold, over the real store's own
 /// renumbering** — a database of its own, not the shared `run_all` mount,
@@ -4255,7 +4248,6 @@ async fn a_memory_with_gamma() -> (TestStore, jojobot_domain::log::claims::Reads
         .expect("not blocked");
     (memory, dolt, gamma)
 }
-
 
 /// **A `fields` miss still comes back with its near candidates.** The fix
 /// above defers the full listing to the miss branch rather than removing it
