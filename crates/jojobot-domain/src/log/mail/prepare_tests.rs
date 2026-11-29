@@ -954,3 +954,29 @@ fn a_failed_send_is_tried_again_by_the_policy_and_never_past_the_window() {
     }
     assert!(prepare_push_result(&ended, &message("m1"), true, at(70), &policy).is_none());
 }
+
+#[test]
+fn a_thread_closure_keeps_the_destination_box_in_its_history() {
+    let mut prefix = world();
+    prefix.push(held("m1", "alpha", "bot:beta", 10, |_| {}));
+    prefix.push(moved("m1", MessageState::New, To::Read, 11));
+    prefix.push(held("m2", "beta", "bot:alpha", 12, |posted| {
+        posted.in_reply_to = Some(message("m1"));
+        posted.thread_root = message("m1");
+    }));
+    let mut newer = new_message("alpha", "bot:beta", 20);
+    newer.in_reply_to = Some(message("m2"));
+    let prepared = post_as(&state_after(&prefix), newer, "m3", Some(&box_id("beta"))).unwrap();
+    prefix.extend(prepared.events);
+    let replay = State::replay(&prefix).unwrap();
+    let history = super::message_history(&replay, &message("m1")).unwrap();
+    assert_eq!(
+        history.last().unwrap().by_box,
+        Some(MailboxName("alpha".into()))
+    );
+    let answered = super::message_history(&replay, &message("m2")).unwrap();
+    assert_eq!(
+        answered.last().unwrap().by_box,
+        Some(MailboxName("beta".into()))
+    );
+}

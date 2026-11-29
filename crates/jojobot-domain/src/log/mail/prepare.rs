@@ -324,23 +324,24 @@ pub fn prepare_post(
     let mut closed: Vec<MessageId> = Vec::new();
     let mut answered_closed = None;
     let mut older_closed = Vec::new();
-    let close = |events: &mut Vec<MailEvent>, id: &MessageId, note: String, cause: Cause| {
-        let from = match state.served_state(id) {
-            Some(MessageState::Read) => MessageState::Read,
-            _ => MessageState::New,
+    let close =
+        |events: &mut Vec<MailEvent>, id: &MessageId, by: &BoxId, note: String, cause: Cause| {
+            let from = match state.served_state(id) {
+                Some(MessageState::Read) => MessageState::Read,
+                _ => MessageState::New,
+            };
+            events.push(MailEvent::MessageTransitioned(Transition {
+                message: id.clone(),
+                from,
+                to: To::Processed,
+                by_box: Some(by.clone()),
+                taker: None,
+                notes: Some(note),
+                reason: None,
+                at: post.at,
+                cause,
+            }));
         };
-        events.push(MailEvent::MessageTransitioned(Transition {
-            message: id.clone(),
-            from,
-            to: To::Processed,
-            by_box: post.caller_box.cloned().or_else(|| Some(box_id.clone())),
-            taker: None,
-            notes: Some(note),
-            reason: None,
-            at: post.at,
-            cause,
-        }));
-    };
 
     // A reply closes what it answers, when that sits in the poster's own box.
     if let (Some(answered), Some(mine)) = (&message.in_reply_to, post.caller_box)
@@ -354,6 +355,7 @@ pub fn prepare_post(
         close(
             &mut events,
             answered,
+            mine,
             format!("answered by {}", post.id),
             Cause::ClosedByReply,
         );
@@ -382,6 +384,7 @@ pub fn prepare_post(
             close(
                 &mut events,
                 &id,
+                &box_id,
                 format!(
                     "closed by a newer message from the same sender on this thread: {}",
                     post.id
