@@ -380,6 +380,12 @@ pub fn map_rows(
             let sender = text(row, "sender")?;
             let sender = object_id(&sender, known, former)
                 .map(Sender::Object)
+                .or_else(|| {
+                    sender
+                        .strip_prefix("app/")
+                        .and_then(|name| jojobot_domain::app::AppId::parse(name).ok())
+                        .map(Sender::App)
+                })
                 .or_else(|| (sender == "jojobot").then_some(Sender::Jojobot))
                 .ok_or_else(|| ImportError::Row("unresolved sender".into()))?;
             let history = ordered(&rows.history, &id)?

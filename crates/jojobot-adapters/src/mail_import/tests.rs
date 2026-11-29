@@ -364,3 +364,27 @@ async fn mail_import_unresolved_sender_keeps_raw_children_and_unresolved_owner_r
     let error = map_rows(&rows, &known, &[]).unwrap_err().to_string();
     assert!(error.contains("alpha"), "{error}");
 }
+
+#[tokio::test]
+async fn mail_import_keeps_app_identity_and_retains_an_invalid_app_sender_raw() {
+    let known = known().await;
+    for (sender, valid) in [("app/springfield-ci", true), ("app/springfield_ci", false)] {
+        let mut rows = rows();
+        rows.messages[0].insert("sender".into(), Some(sender.into()));
+        let state = State::replay(&map_rows(&rows, &known, &[]).unwrap()).unwrap();
+        let id = MessageId("m2".into());
+        if valid {
+            let posted = state.posted(&id).expect("an app is a readable sender");
+            assert_eq!(
+                serde_json::to_value(&posted.sender).unwrap(),
+                serde_json::json!({"App":"springfield-ci"})
+            );
+            assert_eq!(state.counts(&BoxId("alpha".into())).unwrap().unreadable, 0);
+        } else {
+            assert!(state.posted(&id).is_none());
+            let card = state.unreadable().find(|card| card.card == id).unwrap();
+            assert_eq!(card.raw, raw_card(&rows, &rows.messages[0], "m2"));
+            assert_eq!(state.counts(&BoxId("alpha".into())).unwrap().unreadable, 1);
+        }
+    }
+}
