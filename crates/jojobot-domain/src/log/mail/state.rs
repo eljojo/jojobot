@@ -17,7 +17,7 @@ use super::events::{
     BoxId, Imported, ImportedState, MailEvent, Posted, PushEnd, PushOutcome, Sender, To,
     Transition, Unreadable,
 };
-use crate::log::ObjectId;
+use crate::log::{ObjectId, Position};
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 
 /// Why an event cannot apply: it names something the State does not hold. Prepare never
@@ -70,6 +70,8 @@ pub struct SetAside {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Step {
     pub ordinal: u32,
+    /// The member that carries this step. Imported steps share their import's position.
+    pub position: Position,
     pub from: Option<MessageState>,
     pub to: To,
     pub by_box: Option<String>,
@@ -164,14 +166,19 @@ enum Class {
 }
 
 impl State {
-    /// **The interpreter.** Structural only.
+    /// **The interpreter.** Structural only. Without a log, history uses position zero.
     pub fn apply(&mut self, event: &MailEvent) -> Result<(), ApplyError> {
-        self.apply_in_run(event, None)
+        self.apply_in_run(event, None, Position(0))
     }
 
     /// The interpreter, for an event whose envelope names the run that wrote it: the run
-    /// is kept on the message's history step, where a read of the history names it.
-    pub fn apply_in_run(&mut self, event: &MailEvent, run: Option<&str>) -> Result<(), ApplyError> {
+    /// and physical log position are kept on each history step it carries.
+    pub fn apply_in_run(
+        &mut self,
+        event: &MailEvent,
+        run: Option<&str>,
+        position: Position,
+    ) -> Result<(), ApplyError> {
         match event {
             MailEvent::MailboxCreated {
                 box_id,
@@ -213,7 +220,9 @@ impl State {
             MailEvent::MessagePosted(posted) => {
                 self.take_in(posted, Stored::New, None, None, None, Vec::new())?
             }
-            MailEvent::MessageTransitioned(transition) => self.transition(transition, run)?,
+            MailEvent::MessageTransitioned(transition) => {
+                self.transition(transition, run, position)?
+            }
             MailEvent::PushQueued { message, due_at } => {
                 self.held(message)?;
                 self.outbox.insert(
@@ -263,7 +272,7 @@ impl State {
                 }
                 row.ended = Some((*outcome, *at));
             }
-            MailEvent::MessageImported(imported) => self.import(imported)?,
+            MailEvent::MessageImported(imported) => self.import(imported, position)?,
             MailEvent::UnreadableImported(card) => {
                 if self.messages.contains_key(&card.card)
                     || self.unreadable.contains_key(&card.card)
@@ -356,7 +365,7 @@ impl State {
         Ok(())
     }
 
-    fn import(&mut self, imported: &Imported) -> Result<(), ApplyError> {
+    fn import(&mut self, imported: &Imported, position: Position) -> Result<(), ApplyError> {
         let (state, set_aside) = match &imported.state {
             ImportedState::New => (Stored::New, None),
             ImportedState::Read => (Stored::Read, None),
@@ -375,6 +384,7 @@ impl State {
             .iter()
             .map(|step| Step {
                 ordinal: step.ordinal,
+                position,
                 from: step.from,
                 to: step.to,
                 by_box: step.by_box.clone(),
@@ -394,7 +404,12 @@ impl State {
         )
     }
 
-    fn transition(&mut self, t: &Transition, run: Option<&str>) -> Result<(), ApplyError> {
+    fn transition(
+        &mut self,
+        t: &Transition,
+        run: Option<&str>,
+        position: Position,
+    ) -> Result<(), ApplyError> {
         let row = self.held(&t.message)?;
         let expected = Stored::of(t.from).ok_or_else(|| ApplyError::WrongState {
             message: t.message.clone(),
@@ -445,6 +460,7 @@ impl State {
             + 1;
         row.history.push(Step {
             ordinal,
+            position,
             from: Some(t.from),
             to: t.to,
             by_box: by_label,

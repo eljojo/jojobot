@@ -51,7 +51,7 @@ async fn logged(writer: &Writer, pool: &sql::Pool) -> Result<State, ImportError>
             return Ok(state);
         }
         for batch in batches {
-            for bytes in batch.members() {
+            for (index, bytes) in batch.members().iter().enumerate() {
                 let event = crate::family_codec::decode_own::<MailEvent>(bytes).map_err(
                     |error| match error {
                         crate::family_codec::CodecError::Unknown(_, _) => {
@@ -62,7 +62,11 @@ async fn logged(writer: &Writer, pool: &sql::Pool) -> Result<State, ImportError>
                 )?;
                 if let Some(event) = event {
                     state
-                        .apply_in_run(&event.payload, event.run.as_ref().map(|run| run.0.as_str()))
+                        .apply_in_run(
+                            &event.payload,
+                            event.run.as_ref().map(|run| run.0.as_str()),
+                            Position(batch.range().first.0 + index as u64),
+                        )
                         .map_err(failed)?;
                 }
             }

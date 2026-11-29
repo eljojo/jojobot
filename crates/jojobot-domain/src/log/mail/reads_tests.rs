@@ -204,10 +204,15 @@ fn a_history_names_each_change_with_its_prior_state_box_notes_reason_and_run() {
         .apply_in_run(
             &moved("m1", MessageState::New, To::Read, 20),
             Some("run-one"),
+            crate::log::Position(0),
         )
         .expect("applies");
     state
-        .apply_in_run(&moved("m1", MessageState::Read, To::Processed, 30), None)
+        .apply_in_run(
+            &moved("m1", MessageState::Read, To::Processed, 30),
+            None,
+            crate::log::Position(0),
+        )
         .expect("applies");
     let history = message_history(&state, &message("m1")).expect("a message");
     assert_eq!(history.len(), 2);

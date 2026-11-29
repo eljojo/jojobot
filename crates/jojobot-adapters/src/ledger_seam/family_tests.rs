@@ -383,3 +383,137 @@ async fn the_mail_handle_keeps_every_side_effect_atomic_across_commit_failures()
         count + 1
     );
 }
+
+#[tokio::test]
+async fn mail_history_positions_follow_members_through_live_replay_and_snapshot() {
+    use jojobot_domain::log::mail::{Imported, ImportedState, ImportedStep};
+    use jojobot_domain::mailbox::{Acting, Guarded, MailboxError, MessageId};
+
+    for lost_acknowledgement in [false, true] {
+        let log = InMemoryLog::default();
+        let (seam, handle) = mail_handle(&log).await;
+        let Guarded::Written(posted) = handle
+            .post_message(message("beta", "bot:alpha"))
+            .await
+            .unwrap()
+        else {
+            panic!("a post");
+        };
+        if lost_acknowledgement {
+            log.inject(Fault::LostAcknowledgement).await;
+        }
+        let read = handle
+            .read_message(&posted.id, Acting::by("run-alpha", at(4)))
+            .await;
+        if lost_acknowledgement {
+            assert!(matches!(read, Err(MailboxError::Indeterminate)));
+        } else {
+            read.unwrap();
+        }
+        handle
+            .process(
+                std::slice::from_ref(&posted.id),
+                &MailboxName("beta".into()),
+                Some("done"),
+                Acting::by("run-alpha", at(5)),
+            )
+            .await
+            .unwrap();
+
+        // An import carries the history the live writer emitted, in one log member.
+        let mut imported = None;
+        seam.lend_families(&mut |view, _| {
+            let history: Vec<ImportedStep> = serde_json::from_value(
+                serde_json::to_value(view.mail.history(&posted.id)).unwrap(),
+            )
+            .unwrap();
+            imported = Some(history);
+        });
+        let batches = log.read_from(Position(0), 64).await.unwrap();
+        let original = batches
+            .iter()
+            .flat_map(|batch| batch.members())
+            .find_map(
+                |bytes| match crate::family_codec::decode_member(bytes).unwrap() {
+                    Some(Member::Mail(event))
+                        if matches!(event.payload, MailEvent::MessagePosted(_)) =>
+                    {
+                        Some(event)
+                    }
+                    _ => None,
+                },
+            )
+            .unwrap();
+        let MailEvent::MessagePosted(mut copy) = original.payload else {
+            unreachable!();
+        };
+        let imported_id = MessageId("mail-alpha".into());
+        copy.message = imported_id.clone();
+        copy.thread_root = imported_id.clone();
+        seam.submit_members(
+            None,
+            Vec::new(),
+            Vec::new(),
+            vec![Member::Mail(Event {
+                payload: MailEvent::MessageImported(Box::new(Imported {
+                    posted: *copy,
+                    state: ImportedState::Processed,
+                    taken_by: Some(jojobot_domain::mailbox::TakenBy::Reading),
+                    notes: Some("done".into()),
+                    history: imported.unwrap(),
+                })),
+                ..original
+            })],
+            at(6),
+        )
+        .await
+        .unwrap();
+
+        let mut expected = Vec::new();
+        let mut import_position = None;
+        for batch in log.read_from(Position(0), 64).await.unwrap() {
+            for (index, bytes) in batch.members().iter().enumerate() {
+                let position = batch.range().first.0 + index as u64;
+                if let Some(Member::Mail(event)) =
+                    crate::family_codec::decode_member(bytes).unwrap()
+                {
+                    match event.payload {
+                        MailEvent::MessageTransitioned(step) if step.message == posted.id => {
+                            expected.push(position);
+                        }
+                        MailEvent::MessageImported(row) if row.posted.message == imported_id => {
+                            import_position = Some(position);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert_eq!(expected.len(), 2);
+        assert!(expected[0] > 2, "physical positions differ from ordinals");
+        let check = |image: &Seam| {
+            assert!(image.lend_families(&mut |view, _| {
+                for (id, positions) in [
+                    (&posted.id, expected.clone()),
+                    (&imported_id, vec![import_position.unwrap(); 2]),
+                ] {
+                    let history = serde_json::to_value(view.mail.history(id)).unwrap();
+                    let steps = history.as_array().unwrap();
+                    assert_eq!(steps.len(), positions.len());
+                    for (step, position) in steps.iter().zip(positions) {
+                        assert_eq!(step["position"], serde_json::json!(position));
+                    }
+                    assert_eq!(steps[1]["notes"], "done");
+                }
+            }));
+        };
+        check(&seam);
+        check(&Seam::over(Arc::new(log.clone()), &[]).await.unwrap());
+        crate::log_snapshot::take_snapshot(&log, at(7))
+            .await
+            .unwrap();
+        let restored = Seam::over(Arc::new(log), &[]).await.unwrap();
+        assert!(restored.boot_report().from_snapshot);
+        check(&restored);
+    }
+}

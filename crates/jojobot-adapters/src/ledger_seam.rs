@@ -369,8 +369,9 @@ impl Seam {
             }
             held.claims_applied = last;
         }
-        for member in members {
-            if let Err(error) = held.projection.apply(member) {
+        for (index, member) in members.iter().enumerate() {
+            let position = Position(claims_from + claims.len() as u64 + index as u64);
+            if let Err(error) = held.projection.apply(member, position) {
                 tracing::error!(%error, "a committed family member could not be applied");
             }
         }
@@ -733,6 +734,7 @@ impl Seam {
                 // request id needs the ledgers, and the claims can catch up later.
                 let mut claims = Vec::new();
                 let mut families = Vec::new();
+                let mut family_positions = Vec::new();
                 let mut unreadable_claim = None;
                 for (index, member) in batch.members().iter().enumerate() {
                     let Some(event) = codec::decode_own(member).map_err(unreadable)? else {
@@ -740,6 +742,7 @@ impl Seam {
                             .map_err(|error| LedgerError::Store(error.to_string()))?
                         {
                             families.push(member);
+                            family_positions.push(Position(batch.range().first.0 + index as u64));
                             continue;
                         }
                         match crate::claims_log::codec::decode_own(member) {
@@ -762,9 +765,9 @@ impl Seam {
                 held.projection
                     .check_members(&families)
                     .map_err(|error| LedgerError::Store(error.to_string()))?;
-                for member in &families {
+                for (member, position) in families.iter().zip(family_positions) {
                     held.projection
-                        .apply(member)
+                        .apply(member, position)
                         .map_err(|error| LedgerError::Store(error.to_string()))?;
                 }
                 held.caught_up_members += (claims.len() + families.len()) as u64;

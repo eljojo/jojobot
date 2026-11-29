@@ -313,7 +313,9 @@ fn apply(boot: &mut Boot, batch: &SealedBatch) -> Result<(), LogError> {
             }
             continue;
         };
-        boot.state.apply(&member).map_err(unreadable)?;
+        boot.state
+            .apply(&member, Position(batch.range().first.0 + index as u64))
+            .map_err(unreadable)?;
     }
     if boot.claims_unreadable.is_none() {
         match unreadable_claim {

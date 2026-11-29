@@ -85,22 +85,24 @@ impl State {
             ..Self::default()
         };
         for member in members {
-            proposed.apply(member)?;
+            proposed.apply(member, super::Position(0))?;
         }
         Ok(())
     }
 
     /// Boot and live writes use the same family interpreters.
-    pub fn apply(&mut self, member: &Member) -> Result<(), ApplyError> {
+    pub fn apply(&mut self, member: &Member, position: super::Position) -> Result<(), ApplyError> {
         match member {
             Member::Teaching(event) => self.teaching.apply(event),
             Member::Ledger(event) => {
                 self.ledger.apply(event)?;
                 self.ledger_seen = true;
             }
-            Member::Mail(event) => self
-                .mail
-                .apply_in_run(&event.payload, event.run.as_ref().map(|run| run.0.as_str()))?,
+            Member::Mail(event) => self.mail.apply_in_run(
+                &event.payload,
+                event.run.as_ref().map(|run| run.0.as_str()),
+                position,
+            )?,
         }
         Ok(())
     }
@@ -141,7 +143,7 @@ mod tests {
             expires_at: at + jiff::SignedDuration::from_secs(10),
         });
         state
-            .apply(&Member::Ledger(spent))
+            .apply(&Member::Ledger(spent), super::super::Position(0))
             .expect("a committed request applies");
         assert!(state.ledger_seen);
         let restored: State =

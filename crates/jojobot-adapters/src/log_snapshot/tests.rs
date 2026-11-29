@@ -403,13 +403,16 @@ async fn snapshot_bytes_are_deterministic_and_an_empty_log_round_trips() {
             let mut request = request();
             request.key.id = RequestId(format!("item-{key}"));
             state
-                .apply(&Member::Ledger(LedgerEvent::RequestCommitted(Commit {
-                    request,
-                    landed: "alpha".into(),
-                    receipt: None,
-                    written_at: jiff::Timestamp::UNIX_EPOCH,
-                    expires_at: jiff::Timestamp::from_second(10_000).unwrap(),
-                })))
+                .apply(
+                    &Member::Ledger(LedgerEvent::RequestCommitted(Commit {
+                        request,
+                        landed: "alpha".into(),
+                        receipt: None,
+                        written_at: jiff::Timestamp::UNIX_EPOCH,
+                        expires_at: jiff::Timestamp::from_second(10_000).unwrap(),
+                    })),
+                    Position(0),
+                )
                 .unwrap();
         }
         projections.push(projection(&state));

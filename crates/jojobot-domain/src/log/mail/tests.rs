@@ -340,6 +340,7 @@ fn an_imported_message_keeps_its_row_and_history_and_the_import_marks_itself_com
         state.history(&message("m1")),
         [Step {
             ordinal: 7,
+            position: crate::log::Position(0),
             from: Some(MessageState::New),
             to: To::Read,
             by_box: Some("alpha".to_string()),

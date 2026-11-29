@@ -224,6 +224,7 @@ fn a_decoded_mail_envelope_keeps_the_run_on_its_applied_history() {
         .apply_in_run(
             &decoded.payload,
             decoded.run.as_ref().map(|run| run.0.as_str()),
+            jojobot_domain::log::Position(0),
         )
         .expect("the decoded transition applies");
     let history = jojobot_domain::log::mail::message_history(&state, &MessageId("m1".into()))
