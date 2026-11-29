@@ -36,7 +36,7 @@ async fn a_death_inside_one_migration(version: &str, how: Interruption) {
     let fixture = fixture_dir();
     let label = format!("interrupted-{version}-{how:?}");
     // Keep the import so boot preparation leaves the interrupted schema to the binary.
-    let restored = restore_a_fixture_keeping_the_log(&fixture, &label).await;
+    let restored = restore_a_fixture(&fixture, &label).await;
     let mut store = open_the_store(&restored.state_dir, restored.store_port).await;
     leave_interrupted(store.pool(), version, how)
         .await
@@ -63,13 +63,7 @@ async fn a_death_inside_one_migration(version: &str, how: Interruption) {
 
 // Add a named pair here with each migration introduced beyond the cached
 // store's ledger.
-deaths_beyond_the_last_release!(
-    ledger_rows_unparsed => "0127_ledger_rows_unparsed",
-    request_receipt_leaves => "0128_request_receipt_leaves",
-    request_part_leaves => "0129_request_part_leaves",
-    app_write_leaves => "0130_app_write_leaves",
-    event_log_batch_checksum => "0131_event_log_batch_checksum",
-);
+deaths_beyond_the_last_release!();
 
 #[tokio::test]
 async fn every_migration_added_since_the_last_release_has_a_death_case() {
