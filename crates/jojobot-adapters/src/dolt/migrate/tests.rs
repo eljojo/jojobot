@@ -3001,3 +3001,43 @@ async fn a_store_with_the_key_hash_column_and_no_index_gets_the_index_on_boot() 
 
     store.stop().await;
 }
+
+#[tokio::test]
+async fn kind_drop_refuses_a_caller_kind_missing_from_the_log() {
+    let pool = crate::testing::shared_database("kind-drop-guard")
+        .await
+        .expect("a database");
+    run(&pool).await.expect("the schema");
+    sqlx::query("INSERT INTO kind (token, origin) VALUES ('walrus', 'declared')")
+        .execute(&pool)
+        .await
+        .expect("the row an older release wrote");
+    let drop = [Migration {
+        version: "test_kind_drop",
+        sql: "DROP TABLE kind",
+        leaves: Leaves::NoTable("kind"),
+    }];
+    let refused = apply(&pool, &drop)
+        .await
+        .expect_err("the kind must not be lost");
+    assert!(refused.to_string().contains("walrus"), "{refused}");
+    assert!(object_exists(&pool, "kind").await.expect("the table reads"));
+    crate::testing::begin_fresh_log(&pool).await;
+    let writer = crate::writer::Writer::default();
+    crate::testing::open_seam(&writer, &pool).await;
+    crate::claims_import::declare_the_kinds_once(
+        &writer,
+        &pool,
+        Some(&[(
+            "walrus".into(),
+            jojobot_domain::memory::types::Origin::Declared,
+        )]),
+        jiff::Timestamp::now(),
+    )
+    .await
+    .expect("the preceding release imports the kind");
+    apply(&pool, &drop)
+        .await
+        .expect("the log now protects the kind");
+    assert!(!object_exists(&pool, "kind").await.expect("the table reads"));
+}

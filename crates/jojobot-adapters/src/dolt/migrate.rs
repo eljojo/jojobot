@@ -1249,6 +1249,9 @@ async fn account_of_apply_with(
         // A drop of a ledger table is refused, before any marker, when the log does
         // not hold the rows it would erase.
         ledger_drop::refuse_unless_the_log_holds_the_rows(pool, version).await?;
+        if matches!(migration.leaves, Leaves::NoTable("kind")) {
+            refuse_unlogged_kinds(pool, version).await?;
+        }
 
         // Otherwise it is applied. A marker already there is the interrupted
         // case where the change did NOT land; re-marking it would collide with
@@ -1447,6 +1450,58 @@ fn fail_as<T>(outcome: Result<T, sqlx::Error>, version: &str) -> Result<T, Migra
 }
 
 /// The same, for a failure the caller has already taken apart.
+/// A caller's kind must survive in the log before its migration source is erased.
+async fn refuse_unlogged_kinds(pool: &MySqlPool, version: &str) -> Result<(), MigrateError> {
+    let rows: Vec<String> =
+        sqlx::query_scalar("SELECT token FROM kind WHERE origin <> 'shipped' ORDER BY token")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| failure(version, e))?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    jojobot_domain::memory::kinds::intern_declared(rows.iter().cloned());
+    let unread = |why: String| MigrateError::Failed {
+        version: version.to_string(),
+        why,
+    };
+    let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| failure(version, e))?;
+    let mut state = jojobot_domain::log::claims::State::default();
+    for payload in payloads {
+        let batch =
+            crate::dolt_log::DoltLog::decode_stored(&payload).map_err(|e| unread(e.to_string()))?;
+        for member in batch.members() {
+            if let Some(event) =
+                crate::claims_log::codec::decode_own(member).map_err(|e| unread(e.to_string()))?
+            {
+                state.apply(&event);
+                state.intern_every_kind();
+            }
+        }
+    }
+    let held: std::collections::HashSet<_> = state.kind_objects().map(|(token, _)| token).collect();
+    let missing: Vec<_> = rows
+        .iter()
+        .filter(|token| !held.contains(token.as_str()))
+        .collect();
+    if !missing.is_empty() {
+        return Err(unread(format!(
+            "caller kinds missing from the log: {}; boot release 9.3.5 before dropping the kind table",
+            missing
+                .into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        )));
+    }
+    Ok(())
+}
+
 fn failure(version: &str, e: sqlx::Error) -> MigrateError {
     tracing::error!(version, error = %e, "a migration failed");
     MigrateError::Failed {
