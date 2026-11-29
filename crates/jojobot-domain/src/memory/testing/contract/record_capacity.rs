@@ -644,8 +644,25 @@ pub async fn a_thread_above_the_default_reads_whole_and_accepts_edits(store: &Lo
         held.iter()
             .map(|fact| fact.content.as_str())
             .collect::<Vec<_>>(),
-        ["room for five records", "alpha rewritten", "gamma", "delta"]
+        [
+            "room for five records",
+            "alpha rewritten",
+            "beta",
+            "gamma",
+            "delta"
+        ]
     );
+    assert_eq!(
+        held.iter().map(|fact| fact.status).collect::<Vec<_>>(),
+        [
+            FactStatus::Active,
+            FactStatus::Active,
+            FactStatus::Archived,
+            FactStatus::Active,
+            FactStatus::Active
+        ]
+    );
+    assert_eq!(held[2].address(), second.address());
     let refused = refusal(store.capture(note(&thread, "epsilon")).await);
     assert!(
         matches!(
