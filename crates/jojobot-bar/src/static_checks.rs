@@ -112,11 +112,38 @@ fn roster(summary: &mut Summary) {
     };
     let bare = jojobot_roster::bare_slugs_in(&files);
     let declared = jojobot_roster::unlisted_slugs_under_a_declared_kind_in(&files);
-    let count = handles.len() + bare.len() + declared.len();
+    let all_files: Vec<PathBuf> = match changes::git_paths(&["ls-files", "-z", "--cached"]) {
+        Ok(paths) => paths
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|path| source_path(path) && path.is_file())
+            .collect(),
+        Err(error) => {
+            summary.phase_failed(
+                "roster",
+                &format!("source files could not be listed: {error}"),
+            );
+            return;
+        }
+    };
+    let orphaned = match jojobot_roster::orphaned_ordinary_in(&all_files) {
+        Ok(found) => found,
+        Err(error) => {
+            summary.phase_failed("roster", &format!("not measured — {error}"));
+            return;
+        }
+    };
+    let count = handles.len() + bare.len() + declared.len() + orphaned.len();
     if count == 0 {
         summary.phase_ok("roster", &format!("{} touched source files", files.len()));
     } else {
         summary.phase_failed("roster", &format!("{count} offence(s)"));
+        for handle in &orphaned {
+            summary.note(&format!(
+                "unused ordinary exception {handle}: delete it from {}",
+                jojobot_roster::ORDINARY_FILE
+            ));
+        }
         if !handles.is_empty() {
             summary.note(&jojobot_roster::refusal(&handles));
         }

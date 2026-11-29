@@ -54,8 +54,8 @@
 
 use jojobot_domain::memory::EntityKind;
 use jojobot_roster::{
-    ROSTER, bare_slugs_in, handles_in, is_listed, listed, off_roster_handles_in, ordinary,
-    two_part_handles_in, unlisted_slugs_under_a_declared_kind_in,
+    ROSTER, bare_slugs_in, is_listed, listed, off_roster_handles_in, ordinary, two_part_handles_in,
+    unlisted_slugs_under_a_declared_kind_in,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -718,34 +718,7 @@ fn no_handle_is_on_both_the_cast_and_the_ordinary_list() {
 #[test]
 fn ordinary_carries_no_name_the_workspace_has_stopped_using() {
     let files = scanned_files(&workspace_root());
-    let corpus: String = files
-        .iter()
-        .filter(|f| {
-            f.file_name().is_some_and(|n| n != "fixture_roster.rs")
-                && !f.ends_with(jojobot_roster::ROSTER_FILE)
-                && !f.ends_with(jojobot_roster::ORDINARY_FILE)
-        })
-        .map(|f| fs::read_to_string(f).expect("readable source file"))
-        .collect();
-
-    // **The same two ways of naming a handle the violation scan reads**, or the
-    // two questions stop being opposites: a name built out of two literals
-    // would be caught as off-roster by one test and reported as an unused
-    // entry by the other, and adding it to the roster could not satisfy both.
-    //
-    // **`handles_in`, never a raw substring check.** A roster entry that is
-    // the PREFIX of some other, longer handle (a `person` named "milhouse"
-    // sitting inside one named "milhouse-extra") is a real substring of the
-    // corpus even when nothing ever wrote the entry itself — a `contains`
-    // check reads that as "used" forever, exactly the false negative
-    // `violations_in`'s own near-miss handling exists to avoid on the other
-    // side of this gate.
-    let found = handles_in(&corpus);
-    let built = two_part_handles_in(&corpus);
-    let orphaned: Vec<&str> = ordinary()
-        .into_iter()
-        .filter(|handle| !found.iter().any(|f| f == handle) && !built.iter().any(|b| b == handle))
-        .collect();
+    let orphaned = jojobot_roster::orphaned_ordinary_in(&files).expect("readable source files");
     assert!(
         orphaned.is_empty(),
         "ordinary exceptions nothing in the workspace uses — delete them; only reviewed \

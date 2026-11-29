@@ -147,3 +147,45 @@ mod tests {
         );
     }
 }
+
+/// Ordinary exceptions absent from the source files that can use them.
+pub fn orphaned_ordinary_in(files: &[std::path::PathBuf]) -> std::io::Result<Vec<String>> {
+    let corpus: String = files
+        .iter()
+        .filter(|f| {
+            f.file_name().is_some_and(|n| n != "fixture_roster.rs")
+                && !f.ends_with(ROSTER_FILE)
+                && !f.ends_with(ORDINARY_FILE)
+        })
+        .map(std::fs::read_to_string)
+        .collect::<std::io::Result<Vec<_>>>()?
+        .concat();
+    let found = handles_in(&corpus);
+    let built = two_part_handles_in(&corpus);
+    Ok(ordinary()
+        .into_iter()
+        .filter(|handle| !found.iter().any(|f| f == handle) && !built.iter().any(|b| b == handle))
+        .map(str::to_string)
+        .collect())
+}
+
+#[cfg(test)]
+mod orphan_tests {
+    #[test]
+    fn ordinary_reports_unused_and_keeps_used_handles() {
+        let root = std::env::temp_dir().join(format!("roster-orphans-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let entries = crate::ordinary();
+        let used = entries[0];
+        let unused = entries[1];
+        let ordinary = root.join(crate::ORDINARY_FILE);
+        std::fs::create_dir_all(ordinary.parent().unwrap()).unwrap();
+        std::fs::write(&ordinary, format!("{used} {unused}")).unwrap();
+        let source = root.join("case.rs");
+        std::fs::write(&source, used).unwrap();
+        let found = super::orphaned_ordinary_in(&[ordinary, source]).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(found.iter().any(|handle| handle == unused), "{found:?}");
+        assert!(!found.iter().any(|handle| handle == used), "{found:?}");
+    }
+}
