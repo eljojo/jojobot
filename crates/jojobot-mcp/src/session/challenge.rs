@@ -220,9 +220,9 @@ impl Jojobot {
                         },
                     });
                     WayForward::retry(format!(
-                        "A code for {bot} is already waiting in the operator's box and is good \
-                         until {expires_at}. Use that code, or ask again after that moment. \
-                         Three wrong codes void it sooner."
+                        "A challenge for {bot} is already issued and is good until {expires_at}. \
+                         If the operator received its code, use that code. Otherwise, ask again \
+                         after that moment. Three wrong codes void it sooner."
                     ))
                     .write_into(&mut body);
                     return Ok(CallToolResult::success(vec![crate::ContentBlock::text(
@@ -285,32 +285,47 @@ impl Jojobot {
         if !matches!(sent, Ok(jojobot_domain::mailbox::Guarded::Written(_))) {
             // The code reached nobody, so the challenge is of no use to anybody:
             // it is voided rather than left standing for a code nobody holds.
-            let cleanup = match self.read_challenge(&handle).await {
+            let (cleanup, may_still_stand) = match self.read_challenge(&handle).await {
                 Ok(Some((address, _))) => {
                     let state = ChallengeState::Void.as_token().to_string();
                     match self
                         .write_challenge(&address, bot, [(challenge::STATE, state)])
                         .await
                     {
-                        Ok(()) => "Nothing was sent, so the challenge was voided.",
+                        Ok(()) => ("Nothing was sent, so the challenge was voided.", false),
                         Err(error) => {
                             tracing::warn!(error = %loggable(&error), %handle, "the undelivered challenge could not be voided");
-                            "Nothing was sent. The challenge could not be voided and may still be issued."
+                            (
+                                "Nothing was sent. The challenge could not be voided and may still be issued.",
+                                true,
+                            )
                         }
                     }
                 }
-                Ok(None) => {
-                    "Nothing was sent. The challenge was not found, so no challenge was voided."
-                }
+                Ok(None) => (
+                    "Nothing was sent. The challenge was not found, so no challenge was voided.",
+                    false,
+                ),
                 Err(error) => {
                     tracing::warn!(error = %loggable(&error), %handle, "the undelivered challenge could not be read");
-                    "Nothing was sent. The challenge could not be read, so its state is unknown."
+                    (
+                        "Nothing was sent. The challenge could not be read, so its state is unknown.",
+                        true,
+                    )
                 }
+            };
+            let retry = if may_still_stand {
+                format!(
+                    "Ask again after {}, when this challenge's window ends.",
+                    now + WINDOW
+                )
+            } else {
+                "Ask again in a moment.".to_string()
             };
             return Ok(handle_declined(
                 bot.as_str(),
                 WayForward::mailbox_store_failure(format!(
-                    "{cleanup} The code could not be put in the operator's box. Ask again in a moment."
+                    "{cleanup} The code could not be put in the operator's box. {retry}"
                 )),
             ));
         }
