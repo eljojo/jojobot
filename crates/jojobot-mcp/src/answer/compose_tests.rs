@@ -847,6 +847,36 @@ fn a1_pages_tile_with_a_limit_and_no_item_twice() {
     );
     assert!(complete.served.get("not_shown").is_none());
     assert!(complete.over_budget.is_none());
+
+    for (ceiling, beta_body) in [(100, 300), (63, 300), (100, 10)] {
+        let complete = paged(
+            page_layer(
+                [("alpha", 300), ("beta", beta_body)]
+                    .into_iter()
+                    .map(|(id, size)| {
+                        PageItem::new(json!({"id": id, "body": "x".repeat(size)}))
+                            .degrade(json!({"id": id}))
+                    })
+                    .collect(),
+                0,
+                2,
+                2,
+            ),
+            ceiling,
+        );
+        let items = complete.served["entities"].as_array().unwrap();
+        assert_eq!(items.len(), 2, "ceiling {ceiling}: {}", complete.served);
+        assert_eq!(items[0], json!({"id": "alpha"}));
+        let beta = if beta_body == 10 {
+            json!({"id": "beta", "body": "x".repeat(beta_body)})
+        } else {
+            json!({"id": "beta"})
+        };
+        assert_eq!(items[1], beta);
+        assert!(complete.served.get("not_shown").is_none());
+        assert!(complete.over_budget.is_none(), "{}", complete.served);
+        assert!(crate::answer::served_len(&complete.served) <= ceiling);
+    }
 }
 
 #[test]

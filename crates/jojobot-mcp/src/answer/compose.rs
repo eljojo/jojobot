@@ -306,7 +306,23 @@ impl Page {
                     }
                 }
                 if kept.is_empty() {
-                    kept.push(item.smallest());
+                    // A forced prefix can be larger than the complete degraded page.
+                    let mut complete: Vec<_> = candidates.iter().map(PageItem::smallest).collect();
+                    let mut complete_cost =
+                        complete.iter().map(|item| super::served_len(item)).sum();
+                    if fits(served, candidates.len(), complete_cost) {
+                        for (index, item) in candidates.iter().enumerate() {
+                            let richer_cost =
+                                complete_cost - super::served_len(complete[index]) + item.cost;
+                            if fits(served, candidates.len(), richer_cost) {
+                                complete[index] = &item.body;
+                                complete_cost = richer_cost;
+                            }
+                        }
+                        kept = complete;
+                    } else {
+                        kept.push(item.smallest());
+                    }
                 }
                 break;
             }
