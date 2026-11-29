@@ -1131,13 +1131,15 @@ pub mod legacy {
                 jojobot_domain::log::claims::import::kind_object_events(state, token, Some(origin))
             }
         });
-        writer
-            .run(async move {
-                seam.submit(Vec::new(), events, jiff::Timestamp::now())
-                    .await
-            })
-            .await
-            .map_err(|e| e.to_string())?;
+        if !events.is_empty() {
+            writer
+                .run(async move {
+                    seam.submit(Vec::new(), events, jiff::Timestamp::now())
+                        .await
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         writer.drain().await;
         Ok(())
     }
