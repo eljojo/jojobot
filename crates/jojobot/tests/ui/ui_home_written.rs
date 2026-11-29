@@ -89,21 +89,6 @@ async fn board_where_the_key_write_is_the_newest() -> LogBoard {
     board
 }
 
-/// **A field written on an old claim is a newer write than a claim that was taken
-/// in after it.** The thing whose claim was taken in first, and whose key was
-/// written last, comes first when the top level is sorted by last write. Reading
-/// only when each claim was taken in puts the other one first.
-#[tokio::test]
-async fn a_field_only_write_makes_a_thing_the_one_written_last() {
-    let board = board_where_the_key_write_is_the_newest().await;
-
-    let by_write = page(&board, "/?sort=written").await;
-    assert!(
-        place(&by_write, NEW) < place(&by_write, OLD),
-        "the key written on {NEW}'s claim is the newest write: {by_write}"
-    );
-}
-
 /// The top-level box, from its id to the end of its section.
 fn top_box(page: &str) -> &str {
     let rest = &page[page

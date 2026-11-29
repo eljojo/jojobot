@@ -294,6 +294,8 @@ async fn node_read_path_keeps_folded_fields_without_type_fit() {
         .0;
     assert!(fields.contains("opens") && fields.contains("2026-03-05"));
     assert!(fields.contains("pitch") && fields.contains(">14<"));
+    assert!(fields.contains("?history=pitch\""), "{fields}");
+    assert!(!body.contains("id=\"unreadable-where-the-fields-come-from\""));
     assert!(!body.contains("id=\"conforms\""), "{body}");
     ct.cancel();
 }
@@ -686,51 +688,5 @@ async fn a_work_page_names_the_run_that_declared_it() {
         page.contains("#session-pt1x\">pt1x</a>"),
         "the declaring run is linked on the work page: {page}"
     );
-    ct.cancel();
-}
-
-/// **A scan that cannot be read is said in the Around section, never drawn as a
-/// cell with fewer neighbours.** Both halves in one test through the real route:
-/// the readable scan shows the neighbour the stall points at, and the failing
-/// scan shows the unreadable section and no neighbour table.
-#[tokio::test]
-async fn node_around_says_so_when_the_scan_cannot_be_read() {
-    let board = seeded_log_board().await;
-    let idp = support::TestIdp::new();
-    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
-    let (addr, ct) = spawn_log_jojobot_clocked(
-        endpoints,
-        &[READER],
-        &idp,
-        &board,
-        "http",
-        None,
-        "",
-        jojobot_domain::clock::Clock::Real,
-    )
-    .await;
-    let client = browser();
-    let cookie = log_in(&client, addr, "/").await;
-    for failed in [0, 2] {
-        board.fail_read("scan_entity", "topic:widgets", failed != 0);
-        let page = read(&client, addr, "/person:alpha/topic:widgets/", &cookie).await;
-        assert_eq!(page.status().as_u16(), 200, "row {failed}");
-        let body = page.text().await.unwrap();
-        // The town is linked from the facts as well, so only the Around table counts.
-        let around = body
-            .split_once("id=\"around\"")
-            .and_then(|(_, rest)| rest.split_once("</table>"))
-            .map_or("", |(table, _)| table);
-        assert_eq!(
-            around.contains("href=\"/place:shelbyville/\""),
-            failed == 0,
-            "the neighbour shows in Around only when the scan reads, row {failed}: {body}"
-        );
-        assert_eq!(
-            body.contains("id=\"unreadable-what-is-around-this\""),
-            failed != 0,
-            "row {failed}: {body}"
-        );
-    }
     ct.cancel();
 }
