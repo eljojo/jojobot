@@ -584,6 +584,25 @@ impl Story {
         self.faults.refuse_every_commit_of(part, words);
     }
 
+    /// Seed posting permission for stories about other mail behavior.
+    pub async fn permit_operator_posts(&self, bots: &str) {
+        let mut setting = jojobot_domain::memory::NewFact::about(
+            jojobot_domain::memory::EntityId("topic:instance".into()),
+            "fixture posting permission",
+            jiff::civil::date(2026, 1, 1),
+        );
+        setting
+            .fields
+            .insert("operator_posters".into(), bots.into());
+        setting.sets.insert("operator_posters".into());
+        self.writes
+            .capture(setting)
+            .await
+            .expect("fixture permission is stored")
+            .written()
+            .expect("fixture permission is accepted");
+    }
+
     /// **The sessions store under this story's server**, for the one thing a
     /// story cannot do through the surface: begin a run that has been quiet for
     /// longer than the lease, without waiting for it.

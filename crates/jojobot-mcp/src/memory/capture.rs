@@ -2048,7 +2048,7 @@ impl Jojobot {
             false
         };
         let holds = jojobot_domain::memory::held_guarded_keys(&held);
-        let heads = if jojobot_domain::memory::heads_wanted(&holds) {
+        let heads = if jojobot_domain::memory::heads_wanted(subject, &holds) {
             self.chart_heads().await?
         } else {
             Vec::new()
@@ -2087,7 +2087,7 @@ impl Jojobot {
     /// manager a head, as the fake and the real store read it, so the guard here
     /// and the guard inside the write cannot disagree. The reading that skips
     /// archived entities is [`Jojobot::live_chart_heads`], a different question.
-    async fn chart_heads(&self) -> Result<Vec<EntityId>, MemoryError> {
+    pub(crate) async fn chart_heads(&self) -> Result<Vec<EntityId>, MemoryError> {
         let mut managers = std::collections::BTreeSet::new();
         for other in self.reads.list_entities(None).await? {
             let held = self.reads.fields(&other.id).await?;

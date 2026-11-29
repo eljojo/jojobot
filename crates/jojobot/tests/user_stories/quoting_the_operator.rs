@@ -21,6 +21,7 @@ const WORDS: &str = "wants the harbor mural painted in cobalt";
 async fn with_an_operator() -> (Story, Session, String) {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.names_lisa_the_operator().await;
+    story.permit_operator_posts("bot:otto").await;
     // On the instance's record and not on the operator's own page, which would
     // show the claim whether or not a message quoted it.
     let said = s.fact("topic:instance", WORDS).await;

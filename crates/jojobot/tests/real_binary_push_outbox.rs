@@ -64,8 +64,18 @@ async fn the_real_binary_pushes_operator_mail_and_marks_its_outbox_sent_after_a_
     surface
         .must(
             "capture",
+            json!({
+                "subject": "bot:defrag", "content": "who manages this bot",
+                "sets": {"reports_to": "bot:assistant"}, "sid": sid,
+            }),
+        )
+        .await
+        .expect("the assistant heads the fixture chart");
+    surface
+        .must(
+            "capture",
             json!({"subject": "topic:instance", "content": "who the operator is",
-                   "provenance": "testimony", "sets": {"operator": "person:ned-flanders"},
+                   "provenance": "testimony", "sets": {"operator": "person:ned-flanders", "operator_posters": "bot:assistant"},
                    "sid": sid}),
         )
         .await

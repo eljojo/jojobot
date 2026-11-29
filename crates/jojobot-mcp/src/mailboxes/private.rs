@@ -18,6 +18,68 @@
 use super::*;
 use crate::orientation::instance_zone::OperatorIs;
 
+use jojobot_domain::memory::OPERATOR_POSTERS;
+
+impl Jojobot {
+    /// Check before opening a box or making a run record. Apps use their own grant.
+    pub(crate) async fn operator_post_refusal(
+        &self,
+        actor: &jojobot_domain::actor::Actor,
+        recipient: &post_message::write::Recipient,
+    ) -> Result<Option<CallToolResult>, McpError> {
+        let Some(bot) = actor.bot().filter(|_| recipient.to_the_operator) else {
+            return Ok(None);
+        };
+        let fields = match self.instance_fields().await {
+            Ok(fields) => fields,
+            Err(error) => {
+                return crate::memory::declined::memory_declined("post_message", error).map(Some);
+            }
+        };
+        if fields
+            .get(jojobot_domain::memory::OPERATOR)
+            .map(|handle| handle.trim())
+            != Some(recipient.addressee.as_str())
+        {
+            return Ok(None);
+        }
+        let allowed = match fields.get(OPERATOR_POSTERS) {
+            Some(list) => jojobot_domain::memory::types::list_holds(list, bot.as_str()),
+            None => match self.chart_heads().await {
+                Ok(heads) => heads.contains(bot),
+                Err(error) => {
+                    return crate::memory::declined::memory_declined("post_message", error)
+                        .map(Some);
+                }
+            },
+        };
+        if allowed {
+            return Ok(None);
+        }
+        let fields = match self.reads.fields(bot).await {
+            Ok(fields) => fields,
+            Err(error) => {
+                return crate::memory::declined::memory_declined("post_message", error).map(Some);
+            }
+        };
+        let route = match fields.get(jojobot_domain::memory::REPORTS_TO) {
+            Some(manager) => {
+                format!("Post to {manager}, the sender's reports_to manager, instead.")
+            }
+            None => format!("No reports_to manager is recorded for {bot}."),
+        };
+        Ok(Some(blocked_body(
+            "OperatorPostNotAllowed",
+            bot,
+            &[],
+            format!(
+                "Nothing was written. {bot} is not named in {OPERATOR_POSTERS} on {}. {route}",
+                jojobot_domain::memory::INSTANCE_RECORD,
+            ),
+        )))
+    }
+}
+
 /// What the board says about one box name.
 pub(crate) enum BoxStanding {
     /// The board lists the box and a person owns it.

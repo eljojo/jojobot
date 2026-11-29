@@ -49,6 +49,7 @@ fn notifier_for(ntfy: &FakeNtfy) -> Arc<dyn jojobot_domain::push::Notifier> {
 /// A jojobot set up to push to `ntfy`, with `lisa` named as its operator.
 async fn pushing_to(ntfy: &FakeNtfy, policy: Policy) -> (Story, Session) {
     let story = Story::begin_pushing("bot:otto", notifier_for(ntfy), policy).await;
+    story.permit_operator_posts("bot:otto").await;
     let s = story.session().await;
     s.add("person:lisa", "Lisa").await;
     s.add("bot:sigma", "Sigma").await;
@@ -352,6 +353,7 @@ async fn an_instance_with_no_push_service_pushes_nothing_and_logs_nothing_about_
     let (logged, _guard) = capture_logs();
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.names_lisa_the_operator().await;
+    story.permit_operator_posts("bot:otto").await;
 
     s.call(
         "post_message",

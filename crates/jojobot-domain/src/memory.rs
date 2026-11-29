@@ -2542,6 +2542,11 @@ pub enum MayWrite {
     /// lineage's `writers` has the same rule applied to a thing of any kind, and
     /// a caller that did not has the different-identity rule off a thread.
     WritersSuperior,
+    /// On the named record, only a chart head may write, including the first value.
+    Head {
+        /// The record this rule guards.
+        on: &'static str,
+    },
     /// **On the record `on` names: anybody while the key is unheld; once it is
     /// held, only the bot that heads the chart.** A key every instance needs
     /// once, whose first writer cannot be told from any other bot, and whose
@@ -2592,6 +2597,9 @@ pub const RELEASE_NOTES_TOLD: &str = "release_notes_told";
 /// nothing outside this process declares it, so a case pins the literal.
 pub const OPERATOR: &str = "operator";
 
+/// The instance list of bots permitted to post to its operator.
+pub const OPERATOR_POSTERS: &str = "operator_posters";
+
 /// **The identity the build ships and every instance boots**, the operator's
 /// assistant. The handle is written whole because the bright-line gate reads
 /// handle-shaped text. The spelling is a handle nothing outside this process
@@ -2627,7 +2635,7 @@ pub const INSTANCE_RECORD: &str = "topic:instance";
 /// superior. And who the operator is:
 /// named by any bot while nobody is, changed afterwards only by the head of the
 /// chart.
-pub const GUARDED_KEYS: [GuardedKey; 19] = [
+pub const GUARDED_KEYS: [GuardedKey; 20] = [
     GuardedKey {
         key: THOUGHT_CAPACITY,
         may: MayWrite::WritersSuperior,
@@ -2661,6 +2669,12 @@ pub const GUARDED_KEYS: [GuardedKey; 19] = [
     GuardedKey {
         key: REPORTS_TO,
         may: MayWrite::Superior,
+    },
+    GuardedKey {
+        key: OPERATOR_POSTERS,
+        may: MayWrite::Head {
+            on: INSTANCE_RECORD,
+        },
     },
     GuardedKey {
         key: OPERATOR,
@@ -2858,6 +2872,7 @@ pub fn chart_wanted(
                 rule.may,
                 MayWrite::Ancestor
                     | MayWrite::Superior
+                    | MayWrite::Head { .. }
                     | MayWrite::HeadOnceHeld { .. }
                     | MayWrite::WritersSuperior
                     | MayWrite::RequestSpec
@@ -2890,10 +2905,13 @@ pub fn held_guarded_keys(fold: &BTreeMap<String, String>) -> std::collections::B
 
 /// **Whether the bots that head the chart must be read** for a subject that
 /// holds `holds`: some key it holds is one only the head may change.
-pub fn heads_wanted(holds: &std::collections::BTreeSet<String>) -> bool {
-    GUARDED_KEYS
-        .iter()
-        .any(|rule| matches!(rule.may, MayWrite::HeadOnceHeld { .. }) && holds.contains(rule.key))
+/// A head-only key needs that answer before its first value too.
+pub fn heads_wanted(subject: &EntityId, holds: &std::collections::BTreeSet<String>) -> bool {
+    GUARDED_KEYS.iter().any(|rule| match rule.may {
+        MayWrite::Head { on } => subject.as_str() == on,
+        MayWrite::HeadOnceHeld { .. } => holds.contains(rule.key),
+        _ => false,
+    })
 }
 
 /// **Whether a write naming `fields` needs the chart read first.**
@@ -3040,6 +3058,9 @@ fn licensed(
         // **Fails closed**: a write that forgot to read the lineage is one
         // nobody may make, as for the other chart relations. A record the key
         // is not guarded on is nobody's business, with or without a lineage.
+        MayWrite::Head { on } => {
+            subject.as_str() != on || lineage.is_some_and(|l| l.heads.contains(caller))
+        }
         MayWrite::HeadOnceHeld { on } => {
             subject.as_str() != on
                 || lineage.is_some_and(|l| !l.holds.contains(key) || l.heads.contains(caller))
@@ -3084,7 +3105,7 @@ fn who_may_write(may: MayWrite, key: &str, subject: &EntityId, lineage: Managers
     let names = |bots: &[EntityId]| bots.iter().map(ToString::to_string).collect::<Vec<_>>();
     match (may, lineage) {
         (MayWrite::Ancestor, Some(l)) => names(&l.above),
-        (MayWrite::HeadOnceHeld { .. }, Some(l)) => names(&l.heads),
+        (MayWrite::Head { .. } | MayWrite::HeadOnceHeld { .. }, Some(l)) => names(&l.heads),
         (MayWrite::WritersSuperior, Some(l)) => l
             .above_writers
             .iter()
@@ -3140,6 +3161,9 @@ fn who_may(may: MayWrite, subject: &str, allowed: &[String]) -> String {
         MayWrite::DifferentIdentity => {
             "only a different identity may raise or lower it".to_string()
         }
+        MayWrite::Head { .. } if allowed.is_empty() =>
+            "only a bot that heads the chart may write it, including its first value; no bot heads the chart yet".to_string(),
+        MayWrite::Head { .. } => format!("only the bot that heads the chart may write it: {}", bots()),
         MayWrite::HeadOnceHeld { .. } if allowed.is_empty() => format!(
             "it is already set on '{subject}', and only the bot that heads the chart may change \
              or remove it. No bot heads the chart yet: place a bot at the top of it, a bot with \

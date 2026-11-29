@@ -84,8 +84,12 @@ impl Jojobot {
 
     pub(crate) async fn message_destination(
         &self,
+        actor: &Actor,
         recipient: &Recipient,
     ) -> Result<Result<MailboxName, CallToolResult>, McpError> {
+        if let Some(refused) = self.operator_post_refusal(actor, recipient).await? {
+            return Ok(Err(refused));
+        }
         let addressee = &recipient.addressee;
         let destination = match addressee.kind() {
             Some(EntityKind::PERSON) => match self.operator_box_destination(addressee).await {

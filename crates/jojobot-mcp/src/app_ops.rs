@@ -503,7 +503,7 @@ async fn post_message(call: Call) -> Answer {
     if let Err(answer) = call.permit(&operation) {
         return answer;
     }
-    let destination = match handler.message_destination(&recipient).await {
+    let destination = match handler.message_destination(&call.actor(), &recipient).await {
         Ok(Ok(destination)) => destination,
         Ok(Err(refused)) => return refusal(&refused),
         Err(e) => return mistaken(e),

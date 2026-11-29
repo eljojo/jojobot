@@ -189,7 +189,7 @@ impl<'a> Chart<'a> {
             .unwrap_or_default();
         let has_reports = above.is_empty() && named.is_some() && self.has_reports(subject);
         let holds = memory::held_guarded_keys(&self.fold(subject));
-        let heads = if memory::heads_wanted(&holds) {
+        let heads = if memory::heads_wanted(subject, &holds) {
             self.heads()
         } else {
             Vec::new()

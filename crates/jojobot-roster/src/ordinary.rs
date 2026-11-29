@@ -169,6 +169,7 @@ pub const ORDINARY: &[&str] = &[
     "usage:contract-gamma-2026-w42",
     "usage:contract-add-entity-usage-gap",
     "bot:assistant",
+    "bot:em", // the fictional test chart's engineering-manager role
     "bot:defrag",
     "topic:defrag", // made up: a topic whose name resembles the shipped bot, so the seed is told apart
     "bot:contract-drop-rolls-back",

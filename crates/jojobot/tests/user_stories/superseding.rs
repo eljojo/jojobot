@@ -19,6 +19,7 @@ use super::dsl::Story;
 #[tokio::test]
 async fn a_sender_corrects_a_message_before_it_is_read_and_after() {
     let (story, setup) = Story::begin_with_session("bot:otto").await;
+    story.permit_operator_posts("bot:otto").await;
     setup.add("bot:gamma", "Gamma").await;
     setup.add("bot:delta", "Delta").await;
     setup.add("bot:epsilon", "Epsilon").await;

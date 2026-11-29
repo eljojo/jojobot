@@ -761,7 +761,18 @@ fn the_ceilings_a_bot_does_not_write_about_itself_are_declared_in_the_one_table(
     );
     assert_eq!(OPERATOR, "operator");
     assert_eq!(INSTANCE_RECORD, "topic:instance");
-    assert_eq!(GUARDED_KEYS.len(), 19);
+    let posters = GUARDED_KEYS
+        .iter()
+        .find(|rule| rule.key == "operator_posters")
+        .unwrap();
+    assert_eq!(
+        posters.may,
+        MayWrite::Head {
+            on: "topic:instance"
+        }
+    );
+    assert_eq!(OPERATOR_POSTERS, "operator_posters");
+    assert_eq!(GUARDED_KEYS.len(), 20);
 }
 
 /// **The assistant is exempt from the writers' rule on a record ceiling, and

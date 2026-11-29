@@ -347,7 +347,13 @@ impl Jojobot {
                 )
                 .await;
         }
-        let destination = match self.message_destination(&recipient).await? {
+        let destination = match self
+            .message_destination(
+                &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+                &recipient,
+            )
+            .await?
+        {
             Ok(destination) => destination,
             Err(refused) => return Ok(refused),
         };

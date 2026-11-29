@@ -185,8 +185,8 @@ pub(crate) async fn a_persons_box(jojobot: &Jojobot, person: &str) -> MailboxNam
     }
 }
 
-/// **Name a person as the instance's operator**, the way the operator does: the
-/// person exists, and `topic:instance` holds their handle under `operator`.
+/// **Name the operator and permit the fixture's bots to post.** A policy case
+/// writes its own list instead of using this general mail world.
 pub(crate) async fn name_the_operator(jojobot: &Jojobot, person: &str) {
     name_the_operator_as(jojobot, crate::harness::TEST_SID, person).await;
 }
@@ -197,6 +197,40 @@ pub(crate) async fn name_the_operator(jojobot: &Jojobot, person: &str) {
 pub(crate) async fn name_the_operator_as(jojobot: &Jojobot, sid: &str, person: &str) {
     let handle = format!("person:{person}");
     crate::memory::testing::ensure(jojobot, &handle).await;
+    crate::memory::testing::ensure(jojobot, "topic:instance").await;
+    if !jojobot
+        .instance_fields()
+        .await
+        .expect("instance fields read")
+        .contains_key("operator_posters")
+    {
+        let bots = jojobot
+            .reads
+            .list_entities(Some(EntityKind::BOT))
+            .await
+            .expect("bots read");
+        let mut setting = jojobot_domain::memory::NewFact::about(
+            EntityId("topic:instance".into()),
+            "fixture posting permission",
+            jiff::civil::date(2026, 1, 1),
+        );
+        setting.fields.insert(
+            "operator_posters".into(),
+            bots.iter()
+                .map(|bot| bot.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        setting.sets.insert("operator_posters".into());
+        // Other mail cases seed permission; policy cases exercise the guarded write.
+        jojobot
+            .writes
+            .capture(setting)
+            .await
+            .expect("fixture permission is stored")
+            .written()
+            .expect("fixture permission is accepted");
+    }
     crate::memory::testing::capture_ok(
         jojobot,
         CaptureArgs {

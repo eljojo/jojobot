@@ -14,6 +14,7 @@ async fn the_writer_of_a_message_to_the_operator_reads_its_receipt_and_another_b
     s.names_lisa_the_operator().await;
     s.add("bot:sigma", "Sigma").await;
     s.add("bot:marge", "Marge").await;
+    story.permit_operator_posts("bot:sigma").await;
     let sigma = story.as_bot("bot:sigma").await;
     let marge = story.as_bot("bot:marge").await;
 

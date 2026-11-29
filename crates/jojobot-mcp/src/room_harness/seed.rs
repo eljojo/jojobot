@@ -140,7 +140,7 @@ impl Harness {
                         accepted(self.handler.message_recipient(&args).await.map_err(err)?)?;
                     let destination = accepted(
                         self.handler
-                            .message_destination(&recipient)
+                            .message_destination(&actor, &recipient)
                             .await
                             .map_err(err)?,
                     )?;

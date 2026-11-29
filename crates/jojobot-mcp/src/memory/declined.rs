@@ -1986,7 +1986,8 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                     }
                     // **Set already, and no bot of this caller's standing changes
                     // it.** The way forward is the head of the chart, or making one.
-                    jojobot_domain::memory::MayWrite::HeadOnceHeld { .. } => {
+                    jojobot_domain::memory::MayWrite::Head { .. }
+                    | jojobot_domain::memory::MayWrite::HeadOnceHeld { .. } => {
                         match allowed.is_empty() {
                             true => format!(
                                 "Nothing was written: {e}. A bot has to be placed at the top of the chart \
@@ -2128,6 +2129,11 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                     ""
                 };
                 match may {
+                    jojobot_domain::memory::MayWrite::Head { .. } => format!(
+                        "Nothing was written. Merging '{duplicate}' into '{survivor}' would \
+                         write {keys}, which only the bot that heads the chart may do. Ask \
+                         that bot to make this merge.{clear}"
+                    ),
                     jojobot_domain::memory::MayWrite::HeadOnceHeld { .. } => format!(
                         "Nothing was written. '{duplicate}' carries {keys}, and '{survivor}' \
                          already holds it, so merging them would change it, which only the bot \

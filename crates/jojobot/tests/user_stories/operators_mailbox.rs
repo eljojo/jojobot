@@ -33,6 +33,72 @@ const FIGURE: &str = "the secret figure is wiggum";
 const PRIVATE: &str = "not one any bot reads";
 const NOT_YOURS: &str = "NotYourMessage";
 
+#[tokio::test]
+async fn operator_post_policy_sends_a_report_through_the_manager_and_only_the_listed_bot_pages() {
+    let (story, head) = Story::begin_with_session("bot:assistant").await;
+    head.add("bot:em", "Engineering manager").await;
+    head.add("bot:gamma", "Gamma").await;
+    head.add("person:milhouse", "Milhouse").await;
+    head.event_with(
+        "bot:em",
+        "who manages this bot",
+        json!({"reports_to": "bot:assistant"}),
+        &[],
+    )
+    .await;
+    head.event_with(
+        "bot:gamma",
+        "who manages this bot",
+        json!({"reports_to": "bot:em"}),
+        &[],
+    )
+    .await;
+    head.event_with(
+        "topic:instance",
+        "who may page the operator",
+        json!({"operator": "person:milhouse", "operator_posters": "bot:assistant"}),
+        &[],
+    )
+    .await;
+
+    let dev = story.as_bot("bot:gamma").await;
+    let refused = dev
+        .refused(
+            "post_message",
+            json!({"to": "person:milhouse", "body": "kilnreport"}),
+        )
+        .await
+        .json();
+    assert_eq!(refused["wrote"], false, "{refused}");
+    assert_eq!(
+        refused["refusal_code"], "OperatorPostNotAllowed",
+        "{refused}"
+    );
+    assert!(
+        refused["how_to_proceed"]
+            .as_str()
+            .unwrap()
+            .contains("bot:em"),
+        "{refused}"
+    );
+    assert_eq!(story.mail_held_by("person:milhouse").await, (0, 0, 0));
+
+    let report = dev.post("bot:em", "Kiln", "kilnreport").await;
+    let manager = story.as_bot("bot:em").await;
+    let inbox = manager.call("read_mailbox", json!({})).await.json();
+    assert!(
+        inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|message| message["id"] == report && message["body"] == "kilnreport"),
+        "{inbox}"
+    );
+    head.post("person:milhouse", "Kiln", "kilnreport").await;
+    assert_eq!(story.mail_held_by("person:milhouse").await, (1, 0, 0));
+    story.page("person:milhouse").await.says("kilnreport");
+}
+
 /// One reader's ordinary mail: two notes in its own box, one to retire and one
 /// to quarantine, and a word from them the front door finds.
 struct Own {
@@ -175,6 +241,7 @@ async fn tries_every_way_to_read_it(
 #[tokio::test]
 async fn a_bot_leaves_the_operator_a_message_and_no_bot_can_read_it_back() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
+    story.permit_operator_posts("bot:otto").await;
     s.add("person:lisa", "Lisa").await;
     s.add("bot:sigma", "Sigma").await;
 
