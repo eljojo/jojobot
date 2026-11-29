@@ -73,7 +73,8 @@ pub(crate) fn report_replay(state: &State) {
     );
 }
 
-/// Replay the durable claims before the boot parses legacy handles.
+/// Replay durable claims for the one-time migration guard and offline inspection.
+/// Runtime startup restores the seam from its snapshot and tail.
 pub async fn stored_state(pool: &sqlx::MySqlPool) -> Result<State, String> {
     let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
         "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",

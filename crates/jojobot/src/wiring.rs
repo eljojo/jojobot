@@ -46,33 +46,18 @@ async fn timed<T>(step: &'static str, work: impl std::future::Future<Output = T>
     out
 }
 
-/// **Stage zero: seed the kinds this build ships, then name the stored rows
-/// under a supplied handle.** Retained handles are checked before the log supplies
-/// the build's identities, so a stored row remains distinguishable from a supplied one.
-///
-/// **The order is enforced here rather than left to the caller.**
-/// `stored_rows_under_supplied_handles` reads every stored entity, and reading
-/// one means parsing its handle's kind — which a process that has not yet
-/// loaded the kind set cannot do (`kinds::resolve` answers `SetNeverLoaded`).
-/// So the kinds the build ships are loaded first, before anything reads a row. Getting this backwards once took the whole server down at boot: the
-/// check's `list_entities` hit the first stored row before any kind was
-/// loaded, and every read since the process began refused with "the kind set
-/// was never loaded".
-///
-/// The stored handles are read before the supplied identities enter the State.
-///
+/// Name stored rows under supplied handles before supplied identities enter the State.
+/// This query reads raw handle strings, so it needs no separate kind catalog.
+/// Caller kinds are interned from the normal snapshot-and-tail State at reconcile.
 pub async fn open_provisioned(pool: &sqlx::MySqlPool, supplied: Provisions) -> anyhow::Result<()> {
     // **The kinds this build ships are the kinds the process knows**, from the build's
     // own list: no store is asked, so a store that cannot be reached cannot leave the
     // process with no kinds. The claims State holds a kind object for each, made by the
-    // reconcile, and the kind table is written no more.
+    // reconcile over the restored State.
     tracing::info!(
         kinds = jojobot_domain::memory::kinds::SHIPPED.len(),
         "loaded the kinds this build ships"
     );
-    jojobot_adapters::claims_log::stored_state(pool)
-        .await
-        .map_err(anyhow::Error::msg)?;
     // **A stored row at a handle the build now supplies does not stop the boot**
     // (rule 508). The stored row answers there, as `Provisioned` already
     // answers it in every read, and what the build ships stays under the keys
@@ -962,8 +947,8 @@ pub async fn reconcile_claims_supply(
     .await?;
     // **The kinds the process parses a handle against are the build's and the State's.**
     // The build's list names only the shipped kinds; a kind a caller declared is held by
-    // the State, which the reconcile above has just filled from the kind table and the
-    // log. Without this a handle of such a kind fails with "not declared" after boot.
+    // the State restored from the snapshot and log tail. Without this a handle of such
+    // a kind fails with "not declared" after boot.
     let held = reads
         .declared_kinds()
         .await
