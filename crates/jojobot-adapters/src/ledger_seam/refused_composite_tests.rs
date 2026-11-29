@@ -811,3 +811,46 @@ async fn a_page_follows_a_renamed_thing_and_the_vacated_handle_starts_empty_over
         "and the renamed thing keeps its own"
     );
 }
+
+/// A refused companion leaves the claim active; an admitted companion archives it.
+#[tokio::test]
+async fn an_archive_refused_at_its_companion_leaves_the_claim_active() {
+    let world = a_world().await;
+    let subject = thing(&world, "work:phi", "Phi").await;
+    thing(&world, "work:sigma", "Sigma").await;
+    let bot = EntityId("bot:sigma".into());
+    let held = say_with_a_field(&world, &subject, "a piece of work").await;
+    let companion = |need: &str| NewFact {
+        fields: [("depends_on".into(), need.into())].into(),
+        sets: ["depends_on".into()].into(),
+        ..first_claim_about(&subject, "waits on its need")
+    };
+    let refused = world
+        .writes
+        .retract_with_claim(&held, None, day(), &bot, None, companion("work:phi"))
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    let claims = world.reads.recall(&subject).await.unwrap();
+    assert_eq!(claims.len(), 1, "{claims:?}");
+    assert_eq!(claims[0].content, "a piece of work");
+    assert_eq!(claims[0].status, jojobot_domain::memory::FactStatus::Active);
+    assert_eq!(world.reads.fields(&subject).await.unwrap()["colour"], "red");
+    world
+        .writes
+        .retract_with_claim(&held, None, day(), &bot, None, companion("work:sigma"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let claims = world.reads.recall(&subject).await.unwrap();
+    assert!(
+        !claims
+            .iter()
+            .any(|claim| claim.content == "a piece of work"),
+        "{claims:?}"
+    );
+    assert_eq!(
+        world.reads.fields(&subject).await.unwrap()["depends_on"],
+        "work:sigma"
+    );
+}
