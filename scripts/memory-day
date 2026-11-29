@@ -248,8 +248,7 @@ def main():
         else:
             verdict = f"memory-day: ok after {wall} s: {numbers}, all under {LIMIT_MIB:.0f} MiB (4 GiB)"
     print(verdict)
-    # The job prints this file as its last line: the run step carries
-    # continue-on-error, so the job's status cannot say how the day went.
+    # Keep the measured verdict visible at the end of the job, including on failure.
     (BAR / "memory-day.log").write_text(verdict + "\n")
     return code
 

@@ -967,7 +967,7 @@ fn the_memory_replay_has_a_job_that_reports_failure() {
         block.contains("name: bar-logs-memory"),
         "its logs are kept:\n{block}"
     );
-    // The step cannot fail the job, so the job's last line is what says how the day went.
+    // Keep the day's measured verdict visible after the run step fails.
     let last = block.rsplit("      - ").next().unwrap();
     assert!(
         last.contains("cat target/bar/memory-day.log"),
