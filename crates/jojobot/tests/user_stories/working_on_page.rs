@@ -186,3 +186,32 @@ async fn a_bot_that_only_wrote_to_the_work_is_absent() {
         .says("bot:otto")
         .never_says("bot:assistant");
 }
+
+/// Declarations elsewhere do not add workers to a work page; projects still roll them up.
+#[tokio::test]
+async fn unrelated_declarations_keep_the_same_workers_on_the_work_page() {
+    let (story, _) = otto_on_sigma(Writer::Live).await;
+    let other = story.as_bot("bot:assistant").await;
+    other
+        .call(
+            "journal",
+            json!({"entry": "picked up phi", "working_on": "work:phi"}),
+        )
+        .await;
+    story
+        .page("project:atlas/work:sigma")
+        .await
+        .section("working-on-now")
+        .says("bot:otto")
+        .says("work:sigma")
+        .never_says("bot:assistant")
+        .never_says("work:phi");
+    story
+        .page("project:atlas")
+        .await
+        .section("working-on-now")
+        .says("bot:otto")
+        .says("bot:assistant")
+        .says("work:sigma")
+        .says("work:phi");
+}

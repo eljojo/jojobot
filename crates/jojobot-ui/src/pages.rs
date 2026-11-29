@@ -582,23 +582,14 @@ async fn declarations_through(
     let mut read = Vec::new();
     let mut incomplete = false;
     for bot in bots {
-        // **The bot's runs ride the same question**, because the run of a write is
-        // named by one of them; a bot whose runs cannot be read still lists its
-        // declarations, with no run name.
-        let asked = jojobot_query_api::Question {
-            runs: Some(jojobot_query_api::RunsAsk {
-                bot: Some(bot.clone()),
-                ..Default::default()
+        let asked = jojobot_query_api::Question::about(
+            bot.clone(),
+            None,
+            Some(History {
+                of: Trace::Key(WORKING_ON.to_string()),
+                most: usize::MAX,
             }),
-            ..jojobot_query_api::Question::about(
-                bot.clone(),
-                None,
-                Some(History {
-                    of: Trace::Key(WORKING_ON.to_string()),
-                    most: usize::MAX,
-                }),
-            )
-        };
+        );
         let answered = match queries
             .ask(&jojobot_domain::actor::Actor::Operator, asked)
             .await
@@ -608,10 +599,6 @@ async fn declarations_through(
                 incomplete = true;
                 continue;
             }
-        };
-        let runs = match answered.runs {
-            Some(Ok(read)) => read.summaries,
-            _ => Vec::new(),
         };
         let Some(object) = answered
             .selected
@@ -625,6 +612,39 @@ async fn declarations_through(
             .history
             .map(|history| history.writes)
             .unwrap_or_default();
+        // Past declarations count too: the current focus alone cannot select these bots.
+        if declarations_from(
+            known,
+            &[BotWrites {
+                bot,
+                writes: &writes,
+                live_on: object.fields.get(WORKING_ON).map(String::as_str),
+                runs: &[],
+                record: &[],
+            }],
+            of,
+        )
+        .is_empty()
+        {
+            continue;
+        }
+        // Only a bot represented on this page needs its run names resolved.
+        let runs = match queries
+            .ask(
+                &jojobot_domain::actor::Actor::Operator,
+                jojobot_query_api::Question::of_runs(jojobot_query_api::RunsAsk {
+                    bot: Some(bot.clone()),
+                    ..Default::default()
+                }),
+            )
+            .await
+        {
+            Ok(answered) => match answered.runs {
+                Some(Ok(read)) => read.summaries,
+                _ => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
         // **A write the store kept with no origin reads its run off the
         // declaration's claim chain**, so the chain is asked for only then.
         let record = match writes.first() {
