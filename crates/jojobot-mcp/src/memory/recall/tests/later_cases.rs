@@ -1226,3 +1226,39 @@ async fn a_key_filter_over_a_kind_with_a_damaged_thing_answers_the_damage_naming
         other => panic!("the damage is answered as damage: {other:?}"),
     }
 }
+
+/// A parent's filtered listing names a child it cannot read (rule 130).
+#[tokio::test]
+async fn a_status_filtered_parent_listing_names_its_unreadable_child() {
+    let (healthy, staged) = crate::harness::handler_staged();
+    crate::memory::testing::ensure(&healthy, "project:atlas").await;
+    child_work(&healthy, "sigma", "project:atlas").await;
+    capture_ok(
+        &healthy,
+        CaptureArgs {
+            sets: Some([("status".into(), "next".into())].into()),
+            ..capture_args("work:sigma", "ready for the next step")
+        },
+    )
+    .await;
+    let args = || RecallArgs {
+        parent: Some("project:atlas".into()),
+        fields: Some(vec![KeyFilterArgs {
+            key: Some("status".into()),
+            value: Some("next".into()),
+            compare: None,
+            scope: Some("thing".into()),
+        }]),
+        sid: Some(writing_as(&healthy)),
+        ..of_nothing()
+    };
+    let before = recall_json(&healthy, args()).await;
+    assert_eq!(before["count"], 1, "{before}");
+    assert_eq!(before["objects"][0]["id"], "work:sigma", "{before}");
+    staged.damage_the_merge_chain_of("work:sigma");
+    let after = recall_json(&healthy, args()).await;
+    assert_eq!(after["count"], 0, "{after}");
+    let unreadable = after["unreadable"].as_array().expect("the child is named");
+    assert_eq!(unreadable.len(), 1, "{after}");
+    assert_eq!(unreadable[0]["handle"], "work:sigma", "{after}");
+}
