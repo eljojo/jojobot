@@ -1133,3 +1133,27 @@ fn a1_page_metadata_cannot_overwrite_the_core_or_another_layer() {
     );
     assert!(std::panic::catch_unwind(|| Answer::new(core(), vec![first, second])).is_err());
 }
+
+#[test]
+fn a7c_refusal_core_uses_the_composer_floor() {
+    let ceiling = jojobot_domain::text::ANSWER_CEILING;
+    for size in [16, ceiling + 1] {
+        let way = "x".repeat(size);
+        let result = crate::answer::misused(way.clone());
+        let text = &result.content[0].as_text().expect("a text answer").text;
+        let body: Value = serde_json::from_str(text).expect("a refusal body");
+        assert_eq!(body["status"], "blocked");
+        assert_eq!(body["wrote"], false);
+        assert_eq!(body["how_to_proceed"], way);
+        if size > ceiling {
+            assert!(
+                body["over_budget"]
+                    .as_u64()
+                    .is_some_and(|floor| floor > ceiling as u64),
+                "{body}"
+            );
+        } else {
+            assert!(body.get("over_budget").is_none(), "{body}");
+        }
+    }
+}

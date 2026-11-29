@@ -36,6 +36,7 @@ pub(crate) fn refuse(
         fields.entry("attempted").or_insert(attempted);
     }
     way.into().write_into(&mut extra);
+    let extra = compose_core(extra);
     CallToolResult::success(vec![ContentBlock::text(extra.to_string())])
 }
 
@@ -414,7 +415,6 @@ impl From<&str> for WayForward {
 /// is the other call to make. [`session_unbound`] is the precedent — the shape
 /// has always carried a candidate-free refusal, so this fits it rather than
 /// stretching it into something that reads like a near miss.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, all tools with incompatible arguments.
 pub(crate) fn misused(how_to_proceed: impl Into<WayForward>) -> CallToolResult {
     crate::answer::refuse(
         "InvalidArguments",
@@ -468,6 +468,16 @@ pub(crate) fn population_line(looked_through: &str, left_out: &[String], widen: 
         left_out.join("; ")
     };
     format!("Looked through {looked_through}. Left out: {left_out}. To widen: {widen}")
+}
+
+/// Compose an indivisible core before transport serialization.
+pub(crate) fn compose_core(core: serde_json::Value) -> serde_json::Value {
+    compose::compose(
+        &compose::Answer::new(core, Vec::new()),
+        compose::Budget::of_setting(crate::write_receipts::saving()),
+        &std::collections::BTreeSet::new(),
+    )
+    .served
 }
 
 /// Render a JSON body as a successful tool result.
