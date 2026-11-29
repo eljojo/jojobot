@@ -4848,3 +4848,44 @@ async fn a_failed_read_of_whether_a_rule_was_starred_is_said_on_the_receipt() {
     }
     assert!(said, "no failed read reached the was-starred read");
 }
+
+#[tokio::test]
+async fn an_edit_star_reads_seats_changed_ahead_in_the_queue() {
+    let world = Served::plain();
+    let jojobot = handler_on(&world);
+    let bot = "bot:alpha";
+    ensure(&jojobot, bot).await;
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            fields: Some([("starred".into(), "true".into())].into()),
+            ..capture_args(bot, "first rule")
+        },
+    )
+    .await;
+    let plain = capture_ok(&jojobot, capture_args(bot, "second rule")).await;
+    let address = address_of(&plain);
+    let racing = world.racing_a_write_ahead_in_the_queue(bot, &[("rule_seats", "1")]);
+    let raced = handler_on(&racing);
+    let answer = json_of(
+        &raced
+            .update_fact(Parameters(UpdateFactArgs {
+                fields: Some([("starred".into(), "true".into())].into()),
+                ..update_args(&address)
+            }))
+            .await
+            .expect("the edit answers"),
+    );
+    assert_eq!(answer["status"], "blocked", "{answer}");
+    assert_eq!(answer["wrote"], false, "{answer}");
+    assert_eq!(
+        world.reads.fields(&EntityId(bot.into())).await.unwrap()["rule_seats"],
+        "1"
+    );
+    let held = world.reads.recall(&EntityId(bot.into())).await.unwrap();
+    let untouched = held
+        .iter()
+        .find(|fact| fact.address().to_string() == address)
+        .unwrap();
+    assert!(!untouched.fields.contains_key("starred"));
+}
