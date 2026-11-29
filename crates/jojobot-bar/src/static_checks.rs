@@ -126,12 +126,19 @@ fn roster(summary: &mut Summary) {
             return;
         }
     };
-    let orphaned = match jojobot_roster::orphaned_ordinary_in(&all_files) {
-        Ok(found) => found,
-        Err(error) => {
-            summary.phase_failed("roster", &format!("not measured — {error}"));
-            return;
+    // The compiled catalog belongs to this workspace, not a bar fixture's repository.
+    let owns_catalog = std::fs::read_to_string(jojobot_roster::ORDINARY_FILE)
+        .is_ok_and(|text| text == include_str!("../../jojobot-roster/src/ordinary.rs"));
+    let orphaned = if owns_catalog {
+        match jojobot_roster::orphaned_ordinary_in(&all_files) {
+            Ok(found) => found,
+            Err(error) => {
+                summary.phase_failed("roster", &format!("not measured — {error}"));
+                return;
+            }
         }
+    } else {
+        Vec::new()
     };
     let count = handles.len() + bare.len() + declared.len() + orphaned.len();
     if count == 0 {
