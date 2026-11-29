@@ -923,6 +923,57 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
             .iter()
             .all(|mailbox| mailbox.owner != bot)
     );
+    let field_reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let failed_reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (asked, failed) = (field_reads.clone(), failed_reads.clone());
+    let blind = jojobot
+        .clone()
+        .with_reads(
+            jojobot
+                .reads
+                .clone()
+                .with_subject_fault(move |read, subject| {
+                    if read == "fields" && subject == "bot:gamma" {
+                        let at = asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        // The carried-role lookup answers; only the following admission read fails.
+                        if at == 1 {
+                            failed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                            eprintln!(
+                                "one-shot admission fault: {read} of {subject}, read {}",
+                                at + 1
+                            );
+                            return Err(jojobot_domain::memory::MemoryError::Store(
+                                "alpha outage".into(),
+                            ));
+                        }
+                    }
+                    Ok(())
+                }),
+        );
+    let unavailable = boot_args(&blind, serde_json::json!({"bot":"gamma", "resume":"new"})).await;
+    assert_eq!(failed_reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(field_reads.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+    assert_eq!(
+        unavailable["session"]["claim"]["status"], "unavailable",
+        "{unavailable}"
+    );
+    assert_eq!(unavailable["session"]["available"], false, "{unavailable}");
+    assert!(unavailable["session"]["sid"].is_null(), "{unavailable}");
+    assert_eq!(jojobot.registry.held_runs_of(&bot).len(), before);
+    assert_eq!(
+        log.read_from(Position(0), 100_000).await.unwrap().len(),
+        batches_before
+    );
+    assert!(jojobot.sessions.sessions_of(&bot).await.unwrap().is_empty());
+    assert!(
+        jojobot
+            .mailboxes
+            .list_mailboxes()
+            .await
+            .unwrap()
+            .iter()
+            .all(|mailbox| mailbox.owner != bot)
+    );
     let plain = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new"})).await;
     assert_eq!(plain["session"]["claim"]["status"], "refused", "{plain}");
     assert!(plain["session"]["sid"].is_null(), "{plain}");
