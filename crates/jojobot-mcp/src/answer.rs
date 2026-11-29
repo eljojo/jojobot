@@ -460,7 +460,6 @@ pub(crate) fn elide_prose(body: &mut serde_json::Value, key: &str, prose: &str, 
 /// line names the population searched, what the read left out and why, and the
 /// call that widens it. A verb adds it only when it returns nothing, so an
 /// answer that holds something carries no extra bytes.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall/search/list_entities/list_sent/read_mailbox.
 pub(crate) fn population_line(looked_through: &str, left_out: &[String], widen: &str) -> String {
     let left_out = if left_out.is_empty() {
         "nothing".to_string()
@@ -804,7 +803,6 @@ pub(crate) const STATUS_BAR_ROOM: usize = 200;
 /// (`search`, `list_sent`, `recall`) names what it left out in this one shape,
 /// so a caller who has seen one has seen them all: repeat the same call with
 /// the `offset` named. `what` is the plural noun for the items.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall/search/list_sent/list_runs.
 pub(crate) fn not_shown(count: usize, offset: usize, what: &str) -> serde_json::Value {
     serde_json::json!({
         "count": count,
@@ -1125,7 +1123,6 @@ pub(crate) fn note_keys_stayed_off_the_thing(
 /// that took the due moment off says nothing either**: that move also covers a
 /// schedule that cannot be read, and a thing whose schedule cannot be read is
 /// owed, so "nothing is owed" would be false there.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact/update_entity.
 pub(crate) fn falls_due_sentence(
     thing: &jojobot_domain::memory::EntityId,
     moved: jojobot_domain::attention::DueMove,

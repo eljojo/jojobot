@@ -293,7 +293,6 @@ pub(crate) const FIELD_SHADOWS_ARGUMENT_DOMAIN: &str = "field-shadows-argument";
 /// key and verb rather than a generic warning — a caller who sees their own
 /// word reflected back trusts the answer; one told about "a field" has to
 /// work out which one meant them.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact.
 pub(crate) fn field_shadows_argument_teaching(key: &str, verb: &str) -> String {
     format!(
         "The field \"{key}\" is stored as ordinary data — jojobot never reads a claim's fields \
@@ -430,7 +429,6 @@ pub(crate) fn where_example(objects: &[serde_json::Value]) -> Option<(String, St
 /// **The sentence for [`where_on_a_broad_read_domain`]**, naming the kind the session just
 /// read, how many it got back and an example from their own keys, so it is a line about
 /// this answer and not about a language.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall.
 pub(crate) fn where_on_a_broad_read_teaching(
     kind: &str,
     count: usize,
