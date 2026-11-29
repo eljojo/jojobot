@@ -724,3 +724,90 @@ pub async fn open_in_the_ui(
     }
     request.send().await.unwrap()
 }
+
+use crate::support::log_in;
+use crate::support::spawn_idp;
+
+// Integration tests for the browser listing: the gate, the login round trip
+// through an issuer, and the index of the roots.
+//
+// The issuer here is a real HTTP server that speaks the authorization-code
+// flow — it holds the PKCE challenge it was sent and refuses to exchange a
+// code against the wrong verifier. A login that never left this process would
+// prove the handlers and not the flow.
+
+/// **A server over a board over the log**, on the ordinary terms: the configured origin is
+/// plain http, `/mcp` is open and the pages are served at the root.
+pub(crate) async fn serve_over(
+    endpoints: IssuerEndpoints,
+    allowed: &[&str],
+    idp: &support::TestIdp,
+    board: &LogBoard,
+) -> (SocketAddr, CancellationToken) {
+    spawn_log_jojobot_clocked(
+        endpoints,
+        allowed,
+        idp,
+        board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await
+}
+
+// --- a page holds the newest of what it lists, and says what it left out ------
+
+/// A page of the browser as a logged-in reader sees it, over a board a case built, and nothing else.
+pub(crate) async fn page_over_the_log(board: &LogBoard, path: &str) -> String {
+    let (addr, ct, client, cookie) = signed_in_over_the_log(board).await;
+    let response = read(&client, addr, path, &cookie).await;
+    assert_eq!(response.status(), reqwest::StatusCode::OK, "{path}");
+    let body = response.text().await.unwrap();
+    ct.cancel();
+    body
+}
+
+/// **The body of a page**, read with the session cookie.
+pub(crate) async fn read_text(
+    client: &reqwest::Client,
+    addr: SocketAddr,
+    path: &str,
+    cookie: &str,
+) -> String {
+    read(client, addr, path, cookie).await.text().await.unwrap()
+}
+
+/// **A server over the ordinary board and a browser signed in to it**, for a case
+/// that reads pages and needs nothing from the login but its cookie.
+pub(crate) async fn signed_in() -> (SocketAddr, CancellationToken, reqwest::Client, String) {
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let (addr, ct) = spawn_jojobot(endpoints, &[READER], &idp).await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+    (addr, ct, client, cookie)
+}
+
+/// **A server over a board over the log and a browser signed in to it.**
+pub(crate) async fn signed_in_over_the_log(
+    board: &LogBoard,
+) -> (SocketAddr, CancellationToken, reqwest::Client, String) {
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::Real,
+    )
+    .await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+    (addr, ct, client, cookie)
+}

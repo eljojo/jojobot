@@ -1,16 +1,64 @@
-//! The box of a rhythm: how often it comes round, when it was last checked in,
-//! when it falls due next and how late it is.
-
-// Fixtures use the same log read and write handles as served pages.
-
+use crate::html_assertions::element;
+use crate::support;
+use crate::support::ui_board::*;
+use crate::support::{browser, log_in, spawn_idp};
+use crate::ui_views::memory_with_two_loops;
 use jojobot_adapters::testing::log_harness::LogHarness;
-use jojobot_domain::memory::NewEntity;
-use jojobot_domain::{
-    attention,
-    memory::{Entity, EntityId},
-};
+use jojobot_domain::attention;
+use jojobot_domain::memory::{Entity, EntityId, NewEntity};
 use jojobot_ui::typed::testing::rhythm_box;
 use std::collections::BTreeMap;
+
+#[tokio::test]
+async fn a_rhythms_page_says_its_cadence_last_check_in_next_due_and_how_late() {
+    let (board, fell_due, today) = memory_with_two_loops().await;
+    let idp = support::TestIdp::new();
+    let (_, endpoints) = spawn_idp(idp.token_for(READER, CLIENT_ID)).await;
+    let (addr, ct) = spawn_log_jojobot_clocked(
+        endpoints,
+        &[READER],
+        &idp,
+        &board,
+        "http",
+        None,
+        "",
+        jojobot_domain::clock::Clock::stating(today),
+    )
+    .await;
+    let client = browser();
+    let cookie = log_in(&client, addr, "/").await;
+    let page = |path: &'static str| {
+        let client = client.clone();
+        let cookie = cookie.clone();
+        async move { read_text(&client, addr, path, &cookie).await }
+    };
+
+    // The loop that fell due three days ago says so, with the day it fell due.
+    let late = page("/person:alpha/rhythm:polish/").await;
+    let rhythm = element(&late, "rhythm", "section");
+    assert!(rhythm.contains("every 7 days"), "{rhythm}");
+    assert!(
+        rhythm.contains(&fell_due.to_string()),
+        "the day it fell due: {rhythm}"
+    );
+    assert!(rhythm.contains("3 days overdue"), "{rhythm}");
+    assert!(rhythm.contains("last check-in"), "{rhythm}");
+
+    // The loop that falls due far ahead has a next due day and is not late.
+    let ahead = page("/person:alpha/rhythm:swim/").await;
+    let rhythm = element(&ahead, "rhythm", "section");
+    assert!(rhythm.contains("next due"), "{rhythm}");
+    assert!(rhythm.contains("2036-04-24"), "{rhythm}");
+    assert!(!rhythm.contains("overdue"), "{rhythm}");
+    // A page of another kind has no such box.
+    assert!(!page("/person:alpha/").await.contains("id=\"rhythm\""));
+    ct.cancel();
+}
+
+// The box of a rhythm: how often it comes round, when it was last checked in,
+// when it falls due next and how late it is.
+
+// Fixtures use the same log read and write handles as served pages.
 
 fn day(day: i8) -> jiff::civil::Date {
     jiff::civil::date(2026, 4, day)
