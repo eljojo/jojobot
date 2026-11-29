@@ -562,6 +562,7 @@ pub async fn an_engine_record_takes_no_slot_under_the_record_ceiling(store: &Log
 
 /// Every spec above, in one call — see [`base::run_all`].
 pub async fn run_all_record_capacity(store: &LogMemory) {
+    a_thread_above_the_default_reads_whole_and_accepts_edits(store).await;
     a_thread_holds_three_live_records_and_refuses_a_fourth(store).await;
     a_threads_own_record_number_replaces_the_default(store).await;
     a_merge_cannot_bring_a_thread_over_its_record_ceiling(store).await;
@@ -570,4 +571,93 @@ pub async fn run_all_record_capacity(store: &LogMemory) {
     a_retype_cannot_make_a_thread_past_its_record_ceiling(store).await;
     the_review_mark_takes_no_slot_under_the_record_ceiling(store).await;
     an_engine_record_takes_no_slot_under_the_record_ceiling(store).await;
+}
+
+/// Lowering a ceiling leaves existing records readable and editable.
+pub async fn a_thread_above_the_default_reads_whole_and_accepts_edits(store: &LogMemory) {
+    let thread = EntityId("thread:contract-records-whole".into());
+    ensure(store, &thread).await;
+    let setting = capture(
+        store,
+        NewFact {
+            fields: [("record_capacity".into(), "5".into())].into(),
+            sets: ["record_capacity".into()].into(),
+            ..note(&thread, "room for five records")
+        },
+    )
+    .await;
+    let first = capture(store, note(&thread, "alpha")).await;
+    let second = capture(store, note(&thread, "beta")).await;
+    capture(store, note(&thread, "gamma")).await;
+    capture(store, note(&thread, "delta")).await;
+    store
+        .update_fact(
+            &setting.address(),
+            FactPatch {
+                clear_fields: vec!["record_capacity".into()],
+                ..Default::default()
+            },
+            &other_caller(),
+        )
+        .await
+        .expect("restore the default ceiling");
+
+    let held = store.recall(&thread).await.expect("read over the ceiling");
+    assert_eq!(
+        held.iter()
+            .map(|fact| fact.content.as_str())
+            .collect::<Vec<_>>(),
+        ["room for five records", "alpha", "beta", "gamma", "delta"]
+    );
+    store
+        .update_fact(
+            &first.address(),
+            FactPatch {
+                content: Some("alpha rewritten".into()),
+                ..Default::default()
+            },
+            &other_caller(),
+        )
+        .await
+        .expect("rewrite over the ceiling");
+    let held = store.recall(&thread).await.unwrap();
+    assert_eq!(held.len(), 5);
+    let rewritten = held
+        .iter()
+        .find(|fact| fact.content == "alpha rewritten")
+        .expect("rewritten claim");
+    assert_eq!(rewritten.address(), first.address());
+
+    store
+        .update_fact(
+            &second.address(),
+            FactPatch {
+                status: Some(FactStatus::Archived),
+                ..Default::default()
+            },
+            &other_caller(),
+        )
+        .await
+        .expect("archive over the ceiling");
+    let held = store.recall(&thread).await.unwrap();
+    assert_eq!(
+        held.iter()
+            .map(|fact| fact.content.as_str())
+            .collect::<Vec<_>>(),
+        ["room for five records", "alpha rewritten", "gamma", "delta"]
+    );
+    let refused = refusal(store.capture(note(&thread, "epsilon")).await);
+    assert!(
+        matches!(
+            refused,
+            MemoryError::OverCapacity {
+                live: 4,
+                limit: 3,
+                adding: 1,
+                from_setting: false,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
 }
