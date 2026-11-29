@@ -1960,7 +1960,6 @@ mod legacy_resume_tests;
 
 #[cfg(test)]
 mod unread_kinds_finish_the_edit {
-    use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
     use crate::memory::unread_kinds_tests::*;
@@ -1998,7 +1997,6 @@ mod unread_kinds_finish_the_edit {
 
 #[cfg(test)]
 mod unread_kinds_finish_move {
-    use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
     use crate::memory::unread_kinds_tests::*;

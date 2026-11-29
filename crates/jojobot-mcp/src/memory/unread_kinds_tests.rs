@@ -90,6 +90,20 @@ pub(super) async fn recorded(healthy: &Jojobot) -> (Fact, jojobot_domain::reques
     (fact, recorded)
 }
 
+async fn stored_content(healthy: &Jojobot, receipt: &serde_json::Value, expected: &str) {
+    assert!(receipt["content"].is_null(), "{receipt}");
+    assert_eq!(receipt["content_elided"], true, "{receipt}");
+    assert_eq!(receipt["content_bytes"], expected.len(), "{receipt}");
+    let address = FactAddress::parse(receipt["address"].as_str().expect("the receipt address"))
+        .expect("an addressed claim");
+    let held = healthy.reads.recall(&address.home).await.unwrap();
+    let claim = held
+        .iter()
+        .find(|claim| claim.address() == address)
+        .unwrap();
+    assert_eq!(claim.content, expected);
+}
+
 #[tokio::test]
 async fn unread_kinds_add_entity_first_claim() {
     let healthy = handler();
@@ -125,7 +139,7 @@ async fn unread_kinds_capture_receipt() {
             .unwrap(),
     );
     named(&told, &faults);
-    assert_eq!(told["content"], "the stored claim");
+    stored_content(&healthy, &told, "the stored claim").await;
     assert_eq!(told["subject"], "thing:alpha");
     assert!(told["address"].is_string());
 }
@@ -150,7 +164,7 @@ async fn unread_kinds_capture_entry_hint() {
             .unwrap(),
     );
     named(&told, &faults);
-    assert_eq!(told["content"], content);
+    stored_content(&healthy, &told, content).await;
     assert_eq!(told["subject"], "list:alpha");
 }
 
@@ -201,7 +215,7 @@ async fn unread_kinds_update_fact_receipt() {
             .unwrap(),
     );
     named(&told, &faults);
-    assert_eq!(told["content"], "the edited claim");
+    stored_content(&healthy, &told, "the edited claim").await;
     assert_eq!(told["address"], fact.address().to_string());
 }
 

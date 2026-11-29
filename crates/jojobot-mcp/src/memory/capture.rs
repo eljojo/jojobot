@@ -2312,7 +2312,6 @@ mod tests;
 
 #[cfg(test)]
 mod unread_kinds_capture_finished {
-    use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
     use crate::memory::unread_kinds_tests::*;

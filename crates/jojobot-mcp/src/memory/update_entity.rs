@@ -1997,9 +1997,7 @@ mod tests {
 
 #[cfg(test)]
 mod unread_kinds_finish_the_entity_edit {
-    use super::*;
     use crate::harness::*;
-    use crate::memory::testing::*;
     use crate::memory::unread_kinds_tests::*;
 
     #[tokio::test]
