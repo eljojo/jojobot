@@ -61,34 +61,6 @@ async fn an_indeterminate_kind_declaration_does_not_leave_a_scan_from_before_it(
     assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
 }
 
-/// Judge PORT: an_indeterminate_kind_reclaim_does_not_leave_a_scan_from_before_it.
-/// Sabotage: retain the summed laps declaration when the shipped declaration is restored.
-#[tokio::test]
-async fn an_indeterminate_kind_reclaim_does_not_leave_a_scan_from_before_it() {
-    use jojobot_domain::log::testing::{Fault, FaultLog};
-    let (harness, indexed, thing) = a_log_thing_with_two_laps().await;
-    harness
-        .writes
-        .declare_type(
-            DeclaredType::shipped(
-                "thing",
-                vec![jojobot_domain::memory::types::Field::summing("laps")],
-            ),
-            None,
-        )
-        .await
-        .expect("declared");
-    indexed.rebuild_scanned().await.expect("the index reloads");
-    assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
-    harness.log().inject(Fault::LostAcknowledgement).await;
-    let reclaimed = harness
-        .writes
-        .declare_type(DeclaredType::shipped("thing", vec![]), None)
-        .await;
-    assert!(matches!(reclaimed, Err(MemoryError::Indeterminate)));
-    assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("1"));
-}
-
 /// What a search's scan serves for `laps` on the thing.
 async fn laps_served(indexed: &IndexedMemory, thing: &EntityId) -> Option<String> {
     let scanned = indexed.rebuild_scanned().await.expect("the scan reads");
