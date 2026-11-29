@@ -835,19 +835,12 @@ struct Shape {
 }
 
 async fn shape_in(pool: &sqlx::MySqlPool) -> Shape {
+    let claims = super::log_claim_shape(pool).await;
     Shape {
-        claims: count_of(pool, "(SELECT COUNT(*) FROM fact)").await,
-        claim_writes: count_of(pool, "(SELECT COUNT(*) FROM fact_write)").await,
-        claim_write_bytes: count_of(
-            pool,
-            "(SELECT COALESCE(SUM(LENGTH(content) + COALESCE(LENGTH(details), 0)), 0) FROM fact_write)",
-        )
-        .await,
-        deepest_claim: count_of(
-            pool,
-            "(SELECT COALESCE(MAX(n), 0) FROM (SELECT COUNT(*) AS n FROM fact_write GROUP BY entity, fact_id) AS depth)",
-        )
-        .await,
+        claims: claims[0],
+        claim_writes: claims[1],
+        claim_write_bytes: claims[2],
+        deepest_claim: claims[3],
         field_writes: count_of(pool, "(SELECT COUNT(*) FROM field_write)").await,
         field_write_bytes: count_of(
             pool,
@@ -877,21 +870,9 @@ async fn shape_in(pool: &sqlx::MySqlPool) -> Shape {
             "(SELECT COALESCE(SUM(LENGTH(text)), 0) FROM journal_entry)",
         )
         .await,
-        receipt_bytes: count_of(
-            pool,
-            "(SELECT COALESCE(SUM(LENGTH(receipt)), 0) FROM fact_write)",
-        )
-        .await,
-        stamp_bytes: count_of(
-            pool,
-            "(SELECT COALESCE(SUM(LENGTH(app_stamp)), 0) FROM fact_write)",
-        )
-        .await,
-        link_bytes: count_of(
-            pool,
-            "(SELECT COALESCE(SUM(COALESCE(LENGTH(refs), 0) + COALESCE(LENGTH(stands_for), 0)), 0) FROM fact_write)",
-        )
-        .await,
+        receipt_bytes: claims[4],
+        stamp_bytes: claims[5],
+        link_bytes: claims[6],
     }
 }
 
@@ -989,8 +970,12 @@ async fn calibrate_the_store(state: &Scratch) {
         super::PRODUCTION_PRE_IMPORT_BATCHES,
     )
     .await;
-    let deepened = super::grow_the_depth(store.pool()).await;
-    let padded = super::pad_the_text(store.pool()).await;
+    let deepened = super::grow_log_claims(store.pool()).await;
+    sqlx::query("UPDATE message SET body = CONCAT(body, SUBSTRING(?, 1, GREATEST(0, CAST(? - LENGTH(body) AS SIGNED))))")
+        .bind(super::filler(super::PRODUCTION_MAIL_BYTES))
+        .bind(super::PRODUCTION_MAIL_BYTES)
+        .execute(store.pool()).await.expect("mail padding lands");
+    let padded = format!("mail_bytes={}", super::PRODUCTION_MAIL_BYTES);
     store.stop().await;
     record(&calibration_line(&format!("{earlier} {deepened} {padded}")));
 }

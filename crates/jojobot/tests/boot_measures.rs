@@ -675,6 +675,143 @@ async fn grow_the_depth(pool: &sqlx::MySqlPool) -> String {
     format!("deepened {}", said.join(" "))
 }
 
+async fn log_claim_shape(pool: &sqlx::MySqlPool) -> [i64; 7] {
+    use jojobot_domain::log::claims::ClaimEvent;
+    let log = WriterLog::open(pool.clone(), Writer::default())
+        .await
+        .expect("the shape log opens");
+    let mut depths = std::collections::BTreeMap::new();
+    let mut shape = [0; 7];
+    for batch in log
+        .read_from(Position(0), 1_000_000)
+        .await
+        .expect("the shape log reads")
+    {
+        for member in batch.members() {
+            let Some(event) = jojobot_adapters::claims_log::codec::decode_own(member)
+                .expect("the shape claim decodes")
+            else {
+                continue;
+            };
+            if let ClaimEvent::RecordCreated { record, claim }
+            | ClaimEvent::RecordRevised { record, claim } = event.payload
+            {
+                *depths.entry(record).or_insert(0i64) += 1;
+                shape[1] += 1;
+                shape[2] +=
+                    (claim.content.len() + claim.details.as_ref().map_or(0, String::len)) as i64;
+                shape[4] += claim
+                    .receipt
+                    .map_or(0, |v| serde_json::to_vec(&v).unwrap().len() as i64);
+                shape[5] += claim
+                    .app
+                    .map_or(0, |v| serde_json::to_vec(&v).unwrap().len() as i64);
+                shape[6] += serde_json::to_vec(&(claim.refs, claim.stands_for))
+                    .unwrap()
+                    .len() as i64;
+            }
+        }
+    }
+    shape[0] = depths.len() as i64;
+    shape[3] = depths.values().copied().max().unwrap_or(0);
+    shape
+}
+
+async fn grow_log_claims(pool: &sqlx::MySqlPool) -> String {
+    use jojobot_domain::log::Append;
+    use jojobot_domain::log::claims::ClaimEvent;
+    let writer = Writer::default();
+    let log = WriterLog::open(pool.clone(), writer.clone())
+        .await
+        .expect("the calibration log opens");
+    let mut head = log.head().expect("the calibration head reads");
+    let mut records = std::collections::BTreeMap::new();
+    for batch in log
+        .read_from(Position(0), 1_000_000)
+        .await
+        .expect("the calibration log reads")
+    {
+        for member in batch.members() {
+            if let Some(event) =
+                jojobot_adapters::claims_log::codec::decode_own(member).expect("the claim decodes")
+            {
+                let record = match &event.payload {
+                    ClaimEvent::RecordCreated { record, .. }
+                    | ClaimEvent::RecordRevised { record, .. } => record.clone(),
+                    _ => continue,
+                };
+                if !record
+                    .0
+                    .starts_with(jojobot_domain::log::claims::import::SUPPLY_PREFIX)
+                {
+                    records.insert(record, event);
+                }
+            }
+        }
+    }
+    let state = claims_state_from(&writer);
+    let mut records: Vec<_> = records.into_iter().collect();
+    records.sort_by(|(a, _), (b, _)| {
+        state
+            .claim_history(b)
+            .len()
+            .cmp(&state.claim_history(a).len())
+            .then_with(|| a.cmp(b))
+    });
+    assert!(records.len() >= 2, "the log holds two claims to deepen");
+    let mut said = Vec::new();
+    for (index, (record, mut event)) in records.into_iter().enumerate() {
+        let writes = state.claim_history(&record).len();
+        let (target, bytes) = match index {
+            0 => (
+                PRODUCTION_DEEPEST_FACT_WRITES as usize,
+                PRODUCTION_FACT_WRITE_BYTES,
+            ),
+            1 => (
+                PRODUCTION_HEAVY_FACT_WRITES as usize,
+                PRODUCTION_HEAVY_FACT_WRITE_BYTES,
+            ),
+            _ => (writes + 1, PRODUCTION_FACT_WRITE_BYTES),
+        };
+        let mut claim = match event.payload {
+            ClaimEvent::RecordCreated { claim, .. } | ClaimEvent::RecordRevised { claim, .. } => {
+                claim
+            }
+            _ => unreachable!(),
+        };
+        let held = claim.content.len() + claim.details.as_ref().map_or(0, String::len);
+        if held < bytes as usize {
+            claim.content.push_str(&filler(bytes - held as i64));
+        }
+        event.payload = ClaimEvent::RecordRevised {
+            record: record.clone(),
+            claim,
+        };
+        let count = target.saturating_sub(writes).max(1);
+        let members = vec![jojobot_adapters::claims_log::codec::encode(&event); count];
+        let sealed = SealedBatch::seal(
+            BatchId(format!("memory-calibrate-{}", record.0)),
+            head,
+            jiff::Timestamp::now(),
+            1,
+            members,
+        )
+        .expect("the calibration batch seals");
+        match log
+            .append(head, &sealed)
+            .await
+            .expect("the calibration revisions append")
+        {
+            Append::Committed(range) => head = range.last,
+            other => panic!("calibration did not commit: {other:?}"),
+        }
+        if index < 2 {
+            said.push(format!("{}={}", record.0, writes + count));
+        }
+    }
+    format!("log claims padded; deepened {}", said.join(" "))
+}
+
 /// **Put production's pre-import log into the store**: `events` teaching events
 /// in `batches` batches, the earlier batches taking the remainder, appended through
 /// the log's own writer and codec as the server's writes are.
@@ -1029,7 +1166,26 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "run through scripts/prepare-boot-store with the deployed binary"]
 async fn the_recorded_seed_and_its_restored_claims_state_hold_the_same_history() {
-    compare_grown_claims().await;
+    let restored = compare_grown_claims().await;
+    let mut store = Dolt::start(&restored.0.join("db"), free_port())
+        .await
+        .unwrap();
+    assert_eq!(
+        count_of(store.pool(), "(SELECT COUNT(*) FROM fact_write)").await,
+        0
+    );
+    let before = log_claim_shape(store.pool()).await;
+    grow_log_claims(store.pool()).await;
+    let after = log_claim_shape(store.pool()).await;
+    assert_eq!(after[0], before[0], "calibration creates no claims");
+    assert_eq!(after[3], 1395, "the deepest log history reaches production");
+    assert!(after[1] >= before[1] + 1394 + 412);
+    assert!(after[2] >= before[2] + 1394 * 1242 + 412 * 29682);
+    assert_eq!(
+        count_of(store.pool(), "(SELECT COUNT(*) FROM fact_write)").await,
+        0
+    );
+    store.stop().await;
 }
 
 /// **The padding lifts each copied text to production's bytes and touches no link.**
@@ -1247,7 +1403,7 @@ pub(crate) fn claims_state_from(writer: &Writer) -> jojobot_domain::log::claims:
     taken.expect("the lend answered and ran its reader")
 }
 
-async fn compare_grown_claims() {
+async fn compare_grown_claims() -> Scratch {
     use jojobot_domain::memory::EntityId;
     use jojobot_exercise::surface::Surface;
     use serde_json::json;
@@ -1290,6 +1446,15 @@ async fn compare_grown_claims() {
         .expect("the seed claim is written");
     surface
         .must(
+            "capture",
+            json!({
+                "subject": "thing:kettle", "content": "Load kettle sits on shelf 2", "sid": sid,
+            }),
+        )
+        .await
+        .expect("the second log claim is written");
+    surface
+        .must(
             "post_message",
             json!({"to": "assistant", "body": "The kettle sits on shelf 1", "sid": sid}),
         )
@@ -1319,8 +1484,8 @@ async fn compare_grown_claims() {
         .collect();
     assert_eq!(
         facts.len(),
-        1,
-        "the seed's one claim reaches the served State"
+        2,
+        "the seed's two claims reach the served State"
     );
     // The opened seam owns the log lock; inspect through that same writer.
     seam_writer.drain().await;
@@ -1404,6 +1569,7 @@ async fn compare_grown_claims() {
         assert!(replayed.claim_at(&address).is_some(), "{address}");
     }
     store.stop().await;
+    restored
 }
 
 /// **One tool call to a running server**, answered as the client received it. An
