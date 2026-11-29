@@ -285,18 +285,33 @@ impl Jojobot {
         if !matches!(sent, Ok(jojobot_domain::mailbox::Guarded::Written(_))) {
             // The code reached nobody, so the challenge is of no use to anybody:
             // it is voided rather than left standing for a code nobody holds.
-            if let Ok(Some((address, _))) = self.read_challenge(&handle).await {
-                let state = ChallengeState::Void.as_token().to_string();
-                let _ = self
-                    .write_challenge(&address, bot, [(challenge::STATE, state)])
-                    .await;
-            }
+            let cleanup = match self.read_challenge(&handle).await {
+                Ok(Some((address, _))) => {
+                    let state = ChallengeState::Void.as_token().to_string();
+                    match self
+                        .write_challenge(&address, bot, [(challenge::STATE, state)])
+                        .await
+                    {
+                        Ok(()) => "Nothing was sent, so the challenge was voided.",
+                        Err(error) => {
+                            tracing::warn!(error = %loggable(&error), %handle, "the undelivered challenge could not be voided");
+                            "Nothing was sent. The challenge could not be voided and may still be issued."
+                        }
+                    }
+                }
+                Ok(None) => {
+                    "Nothing was sent. The challenge was not found, so no challenge was voided."
+                }
+                Err(error) => {
+                    tracing::warn!(error = %loggable(&error), %handle, "the undelivered challenge could not be read");
+                    "Nothing was sent. The challenge could not be read, so its state is unknown."
+                }
+            };
             return Ok(handle_declined(
                 bot.as_str(),
-                WayForward::mailbox_store_failure(
-                    "Nothing was sent, so the challenge was voided. The code could not be put \
-                     in the operator's box. Ask again in a moment.",
-                ),
+                WayForward::mailbox_store_failure(format!(
+                    "{cleanup} The code could not be put in the operator's box. Ask again in a moment."
+                )),
             ));
         }
         json_result(&serde_json::json!({
@@ -799,6 +814,99 @@ mod tests {
         crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         jojobot
+    }
+
+    struct UndeliveredCode {
+        inner: jojobot_domain::mailbox::testing::InMemoryMailboxes,
+        posted: Arc<std::sync::atomic::AtomicBool>,
+        fault: Arc<crate::session::testing::FaultsAppendsNaming>,
+        fail_write: bool,
+    }
+
+    #[jojobot_domain::forward(jojobot_domain::forward_mailboxes, via = inner)]
+    impl jojobot_domain::mailbox::Mailboxes for UndeliveredCode {
+        async fn post_message(
+            &self,
+            message: jojobot_domain::mailbox::NewMessage,
+        ) -> Result<
+            jojobot_domain::mailbox::Guarded<jojobot_domain::mailbox::Message>,
+            jojobot_domain::mailbox::MailboxError,
+        > {
+            self.posted.store(true, std::sync::atomic::Ordering::SeqCst);
+            if self.fail_write {
+                let handle = message
+                    .body
+                    .split("challenge ")
+                    .nth(1)
+                    .unwrap()
+                    .split('.')
+                    .next()
+                    .unwrap();
+                self.fault
+                    .arm(handle, crate::session::testing::Fault::Refuse);
+            }
+            Err(jojobot_domain::mailbox::MailboxError::Store(
+                "delivery failed".into(),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_code_delivery_reports_whether_cleanup_was_read_and_written() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        for fail_write in [false, true] {
+            let fault = crate::session::testing::FaultsAppendsNaming::new();
+            let mut jojobot =
+                instance_over(crate::session::testing::served_over_store(fault.clone())).await;
+            let posted = Arc::new(AtomicBool::new(false));
+            let failures = Arc::new(AtomicUsize::new(0));
+            jojobot.mailboxes = Arc::new(UndeliveredCode {
+                inner: jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
+                posted: posted.clone(),
+                fault: fault.clone(),
+                fail_write,
+            });
+            let healthy = jojobot.reads.clone();
+            let count = failures.clone();
+            jojobot = jojobot
+                .clone()
+                .with_reads(healthy.clone().with_subject_fault(move |read, subject| {
+                    if !fail_write
+                        && posted.load(Ordering::SeqCst)
+                        && read == "recall"
+                        && subject.starts_with("challenge:")
+                    {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        return Err(MemoryError::Store("challenge read failed".into()));
+                    }
+                    Ok(())
+                }));
+            let answer = json_of(&jojobot.ask_for_code(&gamma(), day()).await.unwrap());
+            let text = answer.to_string();
+            assert!(
+                text.contains(if fail_write {
+                    "challenge could not be voided"
+                } else {
+                    "challenge could not be read"
+                }),
+                "{answer}"
+            );
+            assert!(!text.contains("challenge was voided"), "{answer}");
+            assert_eq!(
+                failures.load(Ordering::SeqCst),
+                if fail_write { 0 } else { 1 }
+            );
+            fault.lift();
+            let challenges = healthy
+                .list_entities(Some(EntityKind::CHALLENGE))
+                .await
+                .unwrap();
+            assert_eq!(challenges.len(), 1);
+            assert_eq!(
+                healthy.fields(&challenges[0].id).await.unwrap()["state"],
+                "issued"
+            );
+        }
     }
 
     #[tokio::test]
