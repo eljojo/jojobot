@@ -640,6 +640,16 @@ pub async fn a_claim_under_a_folded_key_that_no_event_lists_is_served_to_nobody(
     stray: &str,
     mapped: &str,
 ) {
+    let stray_address = FactAddress::new(folded.clone(), FactId("f100".into()));
+    let history = store
+        .claim_history(&stray_address)
+        .await
+        .expect("the stray claim exists at its own address");
+    assert_eq!(
+        history.last().map(|write| write.content.as_str()),
+        Some(stray),
+        "the exclusion checks must start from the stored stray claim"
+    );
     let served_by = |facts: &[Fact], words: &str| facts.iter().any(|fact| fact.content == words);
     let survivor_serves = store.recall(survivor).await.expect("the survivor reads");
     assert!(

@@ -131,6 +131,35 @@ fn size_line(stdout: &str) -> &str {
 }
 
 #[test]
+fn release_product_totals_reach_the_size_report() {
+    let dir = repo("release-product-totals");
+    let path = "crates/jojobot-domain/src/alpha.rs";
+    let base = commit_files(
+        &dir,
+        &[
+            ("size-ratchet.toml", ratchet("")),
+            (path, "fn alpha() {}\n".into()),
+            ("crates/jojobot-bar/src/beta.rs", "fn beta() {}\n".into()),
+        ],
+    );
+    fs::write(
+        dir.join(path),
+        "fn alpha() {}\nfn gamma() {}\nfn delta() {}\n#[cfg(test)]\nmod tests {\n    fn epsilon() {}\n}\n",
+    )
+    .unwrap();
+    let ran = bar(&dir, "size", Some(&base));
+    assert_eq!(ran.code, Some(0), "{}", ran.stdout);
+    assert!(
+        ran.stdout.contains(&format!(
+            "release product code: 3 against 1 at {base}, net +2"
+        )),
+        "the report must serve current, baseline and net product lines: {}",
+        ran.stdout
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_new_test_file_over_100_kb_is_refused() {
     for path in ["tests/homer.sql", "crates/jojobot/tests/homer.sql"] {
         let dir = repo("test-bytes");
