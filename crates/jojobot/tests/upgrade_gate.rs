@@ -1041,7 +1041,7 @@ const NO_SNAPSHOT_WARNING: &str = "SNAPSHOT NOT USED";
 /// does, a log with none logs at info); a boot over a store that holds one may not,
 /// and the warning is then a degradation like any other.
 ///
-/// TEMPORARY(9.3.10): this allowance holds only while the gate's recording predates
+/// TEMPORARY(9.3.6) `q-936-tail-baseline-schema`: this allowance holds only while the gate's recording predates
 /// snapshots. Once the recording is 9.3.3's, whose first boot writes a snapshot,
 /// it never applies, and it goes with `check_the_no_snapshot_warning`'s `none_held` arm.
 fn warnings_a_boot_may_log<'a>(
