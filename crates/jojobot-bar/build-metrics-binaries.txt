@@ -195,6 +195,7 @@ test-served_text
 test-server
 test-server_day_stated
 test-serving_line_under_an_inherited_log_filter
+test-silt_room
 test-single_store_per_process
 test-size_report
 test-slot_bound
