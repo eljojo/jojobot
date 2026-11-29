@@ -257,7 +257,7 @@ impl Folded {
     }
 
     async fn load_leases_in_the_job(&self) -> Result<(), MemoryError> {
-        match crate::writer::sql::reading(Box::pin(self.inner.lease_renewals(None))).await {
+        match crate::writer::sql::reading(Box::pin(self.inner.lease_renewals())).await {
             Ok(renewals) => {
                 let _ = self.claims(|state| {
                     state.load_leases(

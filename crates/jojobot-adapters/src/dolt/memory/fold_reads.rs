@@ -4,11 +4,10 @@
 use super::*;
 
 impl DoltMemory {
-    /// The renewals the heartbeat home holds, of the role named or of every role.
+    /// The renewals the heartbeat home holds.
     pub(crate) async fn lease_renewals(
         &self,
-        only: Option<&EntityId>,
     ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
-        self.lease_renewal_rows(only).await
+        self.lease_renewal_rows().await
     }
 }
