@@ -886,8 +886,13 @@ async fn another_bots_live_run_is_left_alone(jojobot: &Jojobot) {
 
 #[tokio::test]
 async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
-    let jojobot = handler();
-    make_bot(&jojobot, "gamma").await;
+    use jojobot_domain::log::{LogStore, Position};
+    let harness =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let log = harness.log().clone();
+    let served = Served::of(harness);
+    let jojobot = handler_on(&served);
+    seed_bot_in(&served, "gamma").await;
     jojobot
         .writes
         .capture(NewFact {
@@ -903,10 +908,41 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
         .expect("the manager marks the bot");
     let bot = EntityId("bot:gamma".into());
     let before = jojobot.registry.held_runs_of(&bot).len();
+    let batches_before = log
+        .read_from(Position(0), 100_000)
+        .await
+        .expect("the log reads")
+        .len();
+    assert!(batches_before > 0);
+    assert!(
+        jojobot
+            .mailboxes
+            .list_mailboxes()
+            .await
+            .unwrap()
+            .iter()
+            .all(|mailbox| mailbox.owner != bot)
+    );
     let plain = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new"})).await;
     assert_eq!(plain["session"]["claim"]["status"], "refused", "{plain}");
     assert!(plain["session"]["sid"].is_null(), "{plain}");
     assert_eq!(jojobot.registry.held_runs_of(&bot).len(), before);
+    assert!(
+        jojobot
+            .mailboxes
+            .list_mailboxes()
+            .await
+            .unwrap()
+            .iter()
+            .all(|mailbox| mailbox.owner != bot),
+        "a refused boot must not repair the missing mailbox"
+    );
+    assert_eq!(
+        log.read_from(Position(0), 100_000).await.unwrap().len(),
+        batches_before,
+        "a refused boot appends no write"
+    );
+    assert!(jojobot.sessions.sessions_of(&bot).await.unwrap().is_empty());
     let claim = boot_args(
         &jojobot,
         serde_json::json!({"bot":"gamma", "resume":"new", "claim":"gamma"}),
@@ -927,6 +963,16 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
         serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent"}),
     )
     .await;
+    assert!(
+        jojobot
+            .mailboxes
+            .list_mailboxes()
+            .await
+            .unwrap()
+            .iter()
+            .any(|mailbox| mailbox.owner == bot),
+        "an accepted boot still repairs its mailbox"
+    );
     let sid = sid_of(&named);
     let resumed = boot_args(
         &jojobot,
@@ -940,4 +986,8 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
     )
     .await;
     assert_eq!(resumed["session"]["claim"]["status"], "taken", "{resumed}");
+    assert!(
+        log.read_from(Position(0), 100_000).await.unwrap().len() > batches_before,
+        "a taken role exercises the write counter"
+    );
 }

@@ -954,6 +954,61 @@ mod tests {
         assert!(answer["session"]["sid"].is_string(), "{answer}");
     }
 
+    #[tokio::test]
+    async fn a_requires_agent_bot_opened_by_operator_code_reopens_with_its_wrap_code() {
+        let jojobot = instance().await;
+        jojobot
+            .writes
+            .capture(NewFact {
+                fields: [("requires_agent".into(), "true".into())].into(),
+                sets: ["requires_agent".into()].into(),
+                ..NewFact::about(gamma(), "Boot with an agent", day())
+            })
+            .await
+            .expect("the manager marks the bot");
+        let (challenge, code) = asked(&jojobot).await;
+        let mut args = boot_with_code("gamma", challenge.as_str(), &code);
+        args.claim = Some("dev-dispatch".into());
+        args.resume = Some("new".into());
+        let opened = json_of(&jojobot.start_here(Parameters(args)).await.unwrap());
+        assert_eq!(opened["session"]["claim"]["status"], "taken", "{opened}");
+        let sid = opened["session"]["sid"].as_str().unwrap();
+        let run = jojobot.registry.lookup_key(sid).unwrap();
+        assert!(
+            jojobot
+                .sessions
+                .read_session(&run.card.unwrap())
+                .await
+                .unwrap()
+                .agent
+                .is_none()
+        );
+        let wrapped = wrap(&jojobot, sid).await;
+        let code = wrapped["wrap_code"]
+            .as_str()
+            .expect("the first wrap opens a window");
+        let mut args = boot_with_code("gamma", "", "");
+        args.challenge = None;
+        args.code = None;
+        args.resume = Some(code.into());
+        let resumed = json_of(&jojobot.start_here(Parameters(args)).await.unwrap());
+        assert_eq!(resumed["session"]["resumed"], true, "{resumed}");
+        assert_eq!(
+            resumed["session"]["run"], opened["session"]["run"],
+            "{resumed}"
+        );
+        assert!(
+            resumed["session"]["claim"].is_null(),
+            "a wrap code takes no role: {resumed}"
+        );
+        assert!(
+            jojobot
+                .caller(resumed["session"]["sid"].as_str())
+                .unwrap()
+                .is_some()
+        );
+    }
+
     /// Ask for a code for `gamma` as the engine does, and read it out of the
     /// operator's box. Returns the challenge's handle and the code.
     async fn asked(jojobot: &Jojobot) -> (EntityId, String) {

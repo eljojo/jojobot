@@ -491,6 +491,83 @@ impl Jojobot {
         let carried_role = self.carried_role(bot, claim, by_wrap_code, &reads).await;
         let claimed_by_the_bot = carried_role.is_some();
         let claim = claim.or(carried_role.as_deref());
+        // **A running session that names a role is answered as itself.** The
+        // boot that handed it its handle claimed nothing, and a later call that
+        // carries the handle and names the role asks for the lease for THAT
+        // session: attaching again would offer it a choice between itself and a
+        // new one, and no claim would be answered. Only a live handle of the
+        // named bot counts, and only when no answer to an offer comes with it.
+        //
+        // **A compaction report names its live run, so a `resume` beside it
+        // chooses no other.**
+        let running_as = match (
+            bot,
+            claim.or(compacted.then_some("")),
+            resume.filter(|_| !compacted),
+            arrived_with,
+        ) {
+            (Some(bot), Some(_), None, Some(raw)) if carried == "held" => {
+                match self.caller(Some(raw)) {
+                    Ok(Some(caller)) if &caller.bot == bot => {
+                        Some((raw.trim().to_string(), caller.sid.as_str().to_string()))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        // A resumed or already-held run supplies its recorded agent before attach can mint a key.
+        let existing = running_as
+            .as_ref()
+            .and_then(|(sid, _)| self.registry.lookup_key(sid))
+            .or_else(|| resume.and_then(|name| self.registry.lookup_name(name)))
+            .or_else(|| reported_run.and_then(|name| self.registry.lookup_name(name)))
+            .or_else(|| {
+                arrived_with
+                    .filter(|_| resume.is_none())
+                    .and_then(|sid| self.registry.lookup_key(sid))
+            })
+            .filter(|held| Some(&held.bot) == bot);
+        let runs_agent = match existing.and_then(|held| held.card) {
+            Some(card) => self
+                .sessions
+                .read_session(&card)
+                .await
+                .ok()
+                .and_then(|run| run.agent),
+            None => None,
+        };
+        if !by_wrap_code && let Some(bot) = bot {
+            let role = claim.unwrap_or_else(|| bot.slug());
+            let held = match self.reads.fields(bot).await {
+                Ok(fields) => Some(fields),
+                Err(MemoryError::UnknownEntity { .. }) => None,
+                Err(e) => {
+                    tracing::warn!(error = %e, %bot, role, "the claiming bot could not be read");
+                    return json_result(
+                        &serde_json::json!({"session": {"available": false, "claim": unavailable_claim(
+                            role, "the claim could not be decided, because the bot that claims could not be read. Nothing is held."
+                        )}}),
+                    );
+                }
+            };
+            // The same agent rule gates plain boots and role claims before either starts a run.
+            if jojobot_domain::session::role_agent::claim_lacks_required_agent(
+                held.as_ref(),
+                agent,
+                runs_agent.as_deref(),
+                redeem.is_some_and(|word| word.bot == *bot),
+            ) {
+                return json_result(
+                    &serde_json::json!({"session": {"available": false, "claim": {
+                        "role": role,
+                        "status": "refused",
+                        FixBy::KEY: FixBy::Change.as_token(),
+                        "how_to_proceed": crate::memory::role_needs_agent_way_forward(role),
+                    }}}),
+                );
+            }
+        }
         // The entity index is read ONCE for the whole answer. Three parts of
         // a boot need it — the counts by kind, which boxes the caller drains,
         // and the identity itself — and reading it three times would mean
@@ -573,93 +650,6 @@ impl Jojobot {
         // a connection to an identity jojobot just refused would be a session
         // belonging to nobody.
         //
-        // **A running session that names a role is answered as itself.** The
-        // boot that handed it its handle claimed nothing, and a later call that
-        // carries the handle and names the role asks for the lease for THAT
-        // session: attaching again would offer it a choice between itself and a
-        // new one, and no claim would be answered. Only a live handle of the
-        // named bot counts, and only when no answer to an offer comes with it.
-        //
-        // **A compaction report names its live run, so a `resume` beside it
-        // chooses no other.**
-        let running_as = match (
-            bot,
-            claim.or(compacted.then_some("")),
-            resume.filter(|_| !compacted),
-            arrived_with,
-        ) {
-            (Some(bot), Some(_), None, Some(raw)) if carried == "held" => {
-                match self.caller(Some(raw)) {
-                    Ok(Some(caller)) if &caller.bot == bot => {
-                        Some((raw.trim().to_string(), caller.sid.as_str().to_string()))
-                    }
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        // A resumed or already-held run supplies its recorded agent before attach can mint a key.
-        let existing = running_as
-            .as_ref()
-            .and_then(|(sid, _)| self.registry.lookup_key(sid))
-            .or_else(|| resume.and_then(|name| self.registry.lookup_name(name)))
-            .or_else(|| reported_run.and_then(|name| self.registry.lookup_name(name)))
-            .or_else(|| {
-                arrived_with
-                    .filter(|_| resume.is_none())
-                    .and_then(|sid| self.registry.lookup_key(sid))
-            })
-            .filter(|held| Some(&held.bot) == bot);
-        let mut runs_agent = match existing.and_then(|held| held.card) {
-            Some(card) => self
-                .sessions
-                .read_session(&card)
-                .await
-                .ok()
-                .and_then(|run| run.agent),
-            None => None,
-        };
-        if by_wrap_code && let (Some(bot), Some(code)) = (bot, resume) {
-            runs_agent = self.sessions.sessions_of(bot).await.ok().and_then(|runs| {
-                runs.into_iter()
-                    .find(|run| {
-                        run.wrap_window
-                            .as_ref()
-                            .is_some_and(|window| window.answers_to(code))
-                    })
-                    .and_then(|run| run.agent)
-            });
-        }
-        if let Some(bot) = bot {
-            let role = claim.unwrap_or_else(|| bot.slug());
-            let held = match self.reads.fields(bot).await {
-                Ok(fields) => Some(fields),
-                Err(e) => {
-                    tracing::warn!(error = %e, %bot, role, "the claiming bot could not be read");
-                    return json_result(
-                        &serde_json::json!({"session": {"available": false, "claim": unavailable_claim(
-                            role, "the claim could not be decided, because the bot that claims could not be read. Nothing is held."
-                        )}}),
-                    );
-                }
-            };
-            // The same agent rule gates plain boots and role claims before either starts a run.
-            if jojobot_domain::session::role_agent::claim_lacks_required_agent(
-                held.as_ref(),
-                agent,
-                runs_agent.as_deref(),
-                redeem.is_some_and(|word| word.bot == *bot),
-            ) {
-                return json_result(
-                    &serde_json::json!({"session": {"available": false, "claim": {
-                        "role": role,
-                        "status": "refused",
-                        FixBy::KEY: FixBy::Change.as_token(),
-                        "how_to_proceed": crate::memory::role_needs_agent_way_forward(role),
-                    }}}),
-                );
-            }
-        }
         let mut session = match bot {
             None => serde_json::Value::Null,
             Some(_) if reported_run.is_some() => serde_json::json!({
