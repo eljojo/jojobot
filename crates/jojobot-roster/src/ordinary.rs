@@ -72,6 +72,7 @@ pub const ORDINARY: &[&str] = &[
     "role:contract-keeps-alpha",
     "role:contract-keeps-beta",
     "thing:contract-order-no-source",
+    "thread:contract-records-whole",
     "thread:contract-order-ceiling",
     "thing:contract-order-ceiling-first",
     "thing:contract-order-ceiling-second",
