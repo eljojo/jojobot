@@ -96,7 +96,18 @@ pub async fn read_rows(tx: &mut Transaction<'_, MySql>) -> Result<Rows, ImportEr
 }
 
 fn repaired(value: &str, known: &[Entity]) -> Result<String, ImportError> {
-    mention::resolved(value, known)
+    let kinds = jojobot_domain::memory::kinds::KindSet::new(
+        known
+            .iter()
+            .map(|entity| {
+                (
+                    entity.id.kind_token().to_string(),
+                    jojobot_domain::memory::types::Origin::Declared,
+                )
+            })
+            .collect(),
+    );
+    mention::resolved(&kinds, value, known)
         .map_err(|_| ImportError::Row("mention kinds are not loaded".into()))
 }
 fn repaired_optional(
