@@ -473,7 +473,7 @@ pub(crate) fn population_line(looked_through: &str, left_out: &[String], widen: 
 pub(crate) fn compose_core(core: serde_json::Value) -> serde_json::Value {
     compose::compose(
         &compose::Answer::new(core, Vec::new()),
-        compose::Budget::of_setting(crate::write_receipts::saving()),
+        crate::settings::budget(),
         &std::collections::BTreeSet::new(),
     )
     .served
@@ -1218,15 +1218,38 @@ pub(crate) fn note_resumed_day(
 /// was taught, and it never was. A list makes that collision impossible on
 /// the wire rather than something a caller has to avoid by construction.
 pub(crate) fn note_teaching(body: &mut serde_json::Value, content: &str) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
-    fields
-        .entry("teaching")
-        .or_insert_with(|| serde_json::Value::Array(Vec::new()))
-        .as_array_mut()
-        .expect("teaching is always written as an array")
-        .push(content.into());
+    write_legacy_layers(
+        body,
+        [teaching_layer(
+            "teaching",
+            compose::Tier::Medium,
+            "recall",
+            content,
+        )],
+    );
+}
+
+/// Build a teaching without consuming its domain. The caller attaches the domain.
+pub(crate) fn teaching_layer(
+    name: &'static str,
+    tier: compose::Tier,
+    returned_by: &'static str,
+    content: &str,
+) -> compose::Layer {
+    compose::Layer::new(name, compose::Kind::Note, tier, returned_by, content.into())
+        .in_slot("teaching")
+}
+
+/// Preserve unmoved callers until their verb supplies its layers to the composer.
+pub(crate) fn write_legacy_layers(
+    body: &mut serde_json::Value,
+    layers: impl IntoIterator<Item = compose::Layer>,
+) {
+    if let Some(fields) = body.as_object_mut() {
+        for layer in layers {
+            layer.write_scalar_into(fields);
+        }
+    }
 }
 
 /// **Say when a type NAME this call resolved has a caller's own declaration
@@ -1253,11 +1276,27 @@ pub(crate) fn note_type_displaced(
     name: &str,
     displaced: Option<&Displaced>,
 ) {
+    write_legacy_layers(
+        body,
+        type_displaced_layers(
+            "type_displaced",
+            name,
+            displaced,
+            compose::Tier::Medium,
+            "recall",
+        ),
+    );
+}
+
+pub(crate) fn type_displaced_layers(
+    layer_name: &'static str,
+    name: &str,
+    displaced: Option<&Displaced>,
+    tier: compose::Tier,
+    returned_by: &'static str,
+) -> Vec<compose::Layer> {
     let Some(displaced) = displaced else {
-        return;
-    };
-    let Some(fields) = body.as_object_mut() else {
-        return;
+        return Vec::new();
     };
     let note = format!(
         "'{name}' held keys {}, declared by a caller, until {}, when the software's own \
@@ -1271,12 +1310,16 @@ pub(crate) fn note_type_displaced(
             .join(", "),
         displaced.replaced_on,
     );
-    fields
-        .entry("type_displaced")
-        .or_insert_with(|| serde_json::Value::Array(Vec::new()))
-        .as_array_mut()
-        .expect("type_displaced is always written as an array")
-        .push(note.into());
+    vec![
+        compose::Layer::new(
+            layer_name,
+            compose::Kind::Note,
+            tier,
+            returned_by,
+            note.into(),
+        )
+        .in_slot("type_displaced"),
+    ]
 }
 
 #[cfg(test)]

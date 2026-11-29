@@ -132,6 +132,29 @@ impl Layer {
         self
     }
 
+    /// Render a selected scalar layer. Compatibility callers use the same shape.
+    pub(crate) fn write_scalar_into(&self, served: &mut Map<String, Value>) {
+        match self.slot {
+            Some(slot) => served
+                .entry(slot.to_string())
+                .or_insert_with(|| Value::Array(Vec::new()))
+                .as_array_mut()
+                .expect("a slot holds an array")
+                .push(self.body.clone()),
+            None if self.merge => {
+                served
+                    .entry(self.name.to_string())
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .expect("a merged core block holds fields")
+                    .extend(self.body.as_object().expect("merged layer fields").clone());
+            }
+            None => {
+                served.insert(self.name.to_string(), self.body.clone());
+            }
+        }
+    }
+
     pub(crate) fn taught_once(mut self, domain: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         self.domain = Some(domain.into());
         self
@@ -541,25 +564,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     pages.push((*layer, page));
                     continue;
                 }
-                match layer.slot {
-                    Some(slot) => served
-                        .entry(slot.to_string())
-                        .or_insert_with(|| Value::Array(Vec::new()))
-                        .as_array_mut()
-                        .expect("a slot holds an array")
-                        .push(layer.body.clone()),
-                    None if layer.merge => {
-                        served
-                            .entry(layer.name.to_string())
-                            .or_insert_with(|| json!({}))
-                            .as_object_mut()
-                            .expect("a merged core block holds fields")
-                            .extend(layer.body.as_object().expect("merged layer fields").clone());
-                    }
-                    None => {
-                        served.insert(layer.name.to_string(), layer.body.clone());
-                    }
-                }
+                layer.write_scalar_into(&mut served);
             } else {
                 left_out.push(LeftOut {
                     layer: layer.name,

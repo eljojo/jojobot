@@ -1157,3 +1157,64 @@ fn a7c_refusal_core_uses_the_composer_floor() {
         }
     }
 }
+
+#[test]
+fn a7c_helper_layers_append_and_filter_taught_domains() {
+    let layers = vec![
+        super::teaching_layer("alpha_note", Tier::High, "recall", "alpha").taught_once("alpha"),
+        super::teaching_layer("beta_note", Tier::High, "recall", "beta").taught_once("beta"),
+    ];
+    let answer = Answer::new(core(), layers);
+    let ceiling = jojobot_domain::text::ANSWER_CEILING;
+    let both = within(&answer, ceiling, &BTreeSet::new());
+    assert_eq!(both.served["teaching"], json!(["beta", "alpha"]));
+    let taught = within(&answer, ceiling, &BTreeSet::from(["alpha"]));
+    assert_eq!(taught.served["teaching"], json!(["beta"]));
+    assert!(taught.left_out.is_empty());
+    let omitted = compose(&answer, Budget { layers: 0, ceiling }, &BTreeSet::new());
+    assert!(omitted.served.get("teaching").is_none());
+    assert_eq!(left(&omitted), vec!["beta_note", "alpha_note"]);
+}
+
+#[test]
+fn a7c_type_displaced_layers_preserve_both_arguments() {
+    use jiff::civil::date;
+    use jojobot_domain::memory::types::{Displaced, Field, ValueType};
+    let mut layers = Vec::new();
+    for (layer_name, name, key) in [
+        ("answers_type_displaced", "roster-a", "shift_lead"),
+        ("fits_type_displaced", "roster-b", "cover"),
+    ] {
+        layers.extend(super::type_displaced_layers(
+            layer_name,
+            name,
+            Some(&Displaced {
+                name: name.into(),
+                fields: vec![Field::new(key, ValueType::Reference)],
+                replaced_on: date(2026, 4, 18),
+            }),
+            Tier::High,
+            "recall",
+        ));
+    }
+    assert!(
+        super::type_displaced_layers("absent", "roster-a", None, Tier::High, "recall").is_empty()
+    );
+    let answer = Answer::new(core(), layers);
+    let result = within(
+        &answer,
+        jojobot_domain::text::ANSWER_CEILING,
+        &BTreeSet::new(),
+    );
+    let notes = result.served["type_displaced"].as_array().unwrap();
+    assert_eq!(notes.len(), 2);
+    for (name, key) in [("roster-a", "shift_lead"), ("roster-b", "cover")] {
+        let text = notes
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|text| text.contains(name))
+            .expect("each argument has its note");
+        assert!(text.contains(key), "{text}");
+        assert!(!text.contains('\n') && !text.contains("  "), "{text}");
+    }
+}
