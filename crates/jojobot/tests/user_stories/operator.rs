@@ -157,3 +157,34 @@ async fn a_fresh_instance_holds_its_own_record_and_takes_a_key_with_no_add_entit
         "the record exists from the first boot, so the line does not say to make it: {boot}",
     );
 }
+
+#[tokio::test]
+async fn a_hand_made_instance_record_keeps_its_operator_and_zone_across_a_boot() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:lisa", "Lisa").await;
+    s.event_with(
+        "topic:instance",
+        "the operator and zone",
+        json!({"operator": "person:lisa", "timezone": "Etc/GMT+12"}),
+        &[],
+    )
+    .await;
+
+    let restarted = story.restarted().await;
+    let restarted_again = restarted.restarted().await;
+    for world in [&restarted, &restarted_again] {
+        let (boot, reader) = world.boot_sending_no_zone(Some("new")).await;
+        assert_eq!(boot["operator"], "person:lisa", "{boot}");
+        assert_eq!(boot["timezone"]["zone"], "Etc/GMT+12", "{boot}");
+        assert_eq!(boot["timezone"]["from"], "instance", "{boot}");
+        let read = reader.recall("topic:instance").await.json();
+        assert_eq!(
+            read["objects"][0]["fields"]["operator"], "person:lisa",
+            "{read}"
+        );
+        assert_eq!(
+            read["objects"][0]["fields"]["timezone"], "Etc/GMT+12",
+            "{read}"
+        );
+    }
+}
