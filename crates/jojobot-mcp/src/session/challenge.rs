@@ -210,24 +210,21 @@ impl Jojobot {
                 // refusal comes before any write, so it leaves nothing behind.
                 let expires_at = held.issued_at + WINDOW;
                 if now <= expires_at {
-                    let mut body = serde_json::json!({
-                        "status": "blocked", "refusal_code": "AskForCode",
-                        "attempted": bot.as_str(),
-                        "wrote": false,
-                        "pending": {
-                            "challenge": entity.id.as_str(),
-                            "expires_at": expires_at.to_string(),
-                        },
-                    });
-                    WayForward::retry(format!(
-                        "A challenge for {bot} is already issued and is good until {expires_at}. \
-                         If the operator received its code, use that code. Otherwise, ask again \
-                         after that moment. Three wrong codes void it sooner."
-                    ))
-                    .write_into(&mut body);
-                    return Ok(CallToolResult::success(vec![crate::ContentBlock::text(
-                        body.to_string(),
-                    )]));
+                    return Ok(crate::answer::refuse(
+                        "AskForCode",
+                        WayForward::retry(format!(
+                            "A challenge for {bot} is already issued and is good until {expires_at}. \
+                             If the operator received its code, use that code. Otherwise, ask again \
+                             after that moment. Three wrong codes void it sooner."
+                        )),
+                        Some(serde_json::json!(bot.as_str())),
+                        serde_json::json!({
+                            "pending": {
+                                "challenge": entity.id.as_str(),
+                                "expires_at": expires_at.to_string(),
+                            },
+                        }),
+                    ));
                 }
                 expired.push(address);
             }
@@ -415,36 +412,35 @@ impl Jojobot {
                 // **The boot is refused, and a write was made**: the wrong code
                 // was counted, and the third voided the challenge. The answer
                 // says both rather than "nothing was written".
-                let mut body = serde_json::json!({
-                    "status": "blocked", "refusal_code": "VerifyCode",
-                    "attempted": handle.as_str(),
-                    "wrote": true,
-                    "recorded": {
-                        "wrong_tries": tries,
-                        "challenge_state": if void {
-                            ChallengeState::Void.as_token()
-                        } else {
-                            ChallengeState::Issued.as_token()
-                        },
-                    },
-                });
-                WayForward::from(if void {
-                    format!(
-                        "That code is not right, and {MAX_WRONG} wrong codes void the \
+
+                Err(crate::answer::refuse(
+                    "VerifyCode",
+                    WayForward::from(if void {
+                        format!(
+                            "That code is not right, and {MAX_WRONG} wrong codes void the \
                          challenge. {anew}"
-                    )
-                } else {
-                    format!(
-                        "That code is not right. Check it against the operator's message. {} \
+                        )
+                    } else {
+                        format!(
+                            "That code is not right. Check it against the operator's message. {} \
                          more wrong codes void the challenge, and then you must ask for a new \
                          code.",
-                        MAX_WRONG - tries
-                    )
-                })
-                .write_into(&mut body);
-                Err(CallToolResult::success(vec![crate::ContentBlock::text(
-                    body.to_string(),
-                )]))
+                            MAX_WRONG - tries
+                        )
+                    }),
+                    Some(serde_json::json!(handle.as_str())),
+                    serde_json::json!({
+                        "wrote": true,
+                        "recorded": {
+                            "wrong_tries": tries,
+                            "challenge_state": if void {
+                                ChallengeState::Void.as_token()
+                            } else {
+                                ChallengeState::Issued.as_token()
+                            },
+                        },
+                    }),
+                ))
             }
             Redemption::Spent => Err(handle_declined(
                 handle.as_str(),

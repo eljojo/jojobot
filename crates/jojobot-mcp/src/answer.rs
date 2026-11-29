@@ -1,10 +1,9 @@
 //! **How jojobot answers** — the success envelope, and the one refusal that
 //! belongs to no context.
 //!
-//! Two functions and one contract: every verb on this surface returns through
-//! `json_result`, and a call whose arguments are each fine and wrong together
-//! comes back through `misused`. The refusals that ARE a context's — a
-//! near-miss handle, an unknown box, a closed session — live with that context.
+//! Every verb returns through `json_result`. `refuse` builds the common blocked
+//! envelope, and `misused` handles arguments that are each fine and wrong
+//! together. The refusal's words and extra fields live with its context.
 
 use super::*;
 
@@ -13,6 +12,30 @@ use super::*;
 pub(crate) mod compose;
 #[cfg(test)]
 mod compose_tests;
+#[cfg(test)]
+#[path = "answer/refusal_tests.rs"]
+mod refusal_tests;
+
+/// Build the common refusal envelope without changing a lane's extra fields.
+pub(crate) fn refuse(
+    code: &'static str,
+    way: impl Into<WayForward>,
+    attempted: Option<serde_json::Value>,
+    mut extra: serde_json::Value,
+) -> CallToolResult {
+    assert!(listed_refusal_code(code), "unlisted refusal code");
+    let fields = extra
+        .as_object_mut()
+        .expect("refusal extra fields are an object");
+    fields.entry("status").or_insert("blocked".into());
+    fields.entry("refusal_code").or_insert(code.into());
+    fields.entry("wrote").or_insert(false.into());
+    if let Some(attempted) = attempted {
+        fields.entry("attempted").or_insert(attempted);
+    }
+    way.into().write_into(&mut extra);
+    CallToolResult::success(vec![ContentBlock::text(extra.to_string())])
+}
 
 tokio::task_local! {
     pub(crate) static BUDGET: compose::Budget;
@@ -203,6 +226,13 @@ impl WayForward {
         self
     }
 
+    /// Apply the error table before the refusal is serialized.
+    pub(crate) fn classified(mut self, word: Option<FixBy>) -> Self {
+        self.fix_by = word;
+        self.refusal_code = None;
+        self
+    }
+
     pub(crate) fn write_into(&self, body: &mut serde_json::Value) {
         if let Some(code) = self.refusal_code {
             body["refusal_code"] = code.into();
@@ -212,37 +242,6 @@ impl WayForward {
         }
         body["how_to_proceed"] = self.text.as_str().into();
     }
-}
-
-/// **Set the word on a refusal an error type produced.** An error type picks its
-/// word in one exhaustive match (`fix_by_of`), and its lane's one exit stamps
-/// the result here, so the word served is the word the match says and an arm
-/// cannot disagree with it. A body that is not a blocked answer is left alone;
-/// a `None` word takes any word off.
-pub(crate) fn stamp(
-    result: CallToolResult,
-    word: Option<FixBy>,
-    code: &'static str,
-) -> CallToolResult {
-    let Some(text) = result.content.first().and_then(|b| b.as_text()) else {
-        return result;
-    };
-    let Ok(mut body) = serde_json::from_str::<serde_json::Value>(&text.text) else {
-        return result;
-    };
-    if body["status"] != "blocked" {
-        return result;
-    }
-    body["refusal_code"] = code.into();
-    match word {
-        Some(word) => body[FixBy::KEY] = word.as_token().into(),
-        None => {
-            if let Some(fields) = body.as_object_mut() {
-                fields.remove(FixBy::KEY);
-            }
-        }
-    }
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
 }
 
 /// **The word a protocol error carries**, as [`stamp_error`] put it in its
@@ -295,6 +294,7 @@ pub(crate) fn normalize_refusal(
 }
 
 /// Router errors have no domain lane to name their reason.
+// TEMPORARY(9.3.6) `q-936-answer-path` A7: router errors remain outside refuse.
 pub(crate) fn stamp_missing_code(error: McpError) -> McpError {
     if error
         .data
@@ -313,6 +313,7 @@ pub(crate) fn stamp_error(error: McpError, word: Option<FixBy>) -> McpError {
 }
 
 /// Keep the lane's reason beside its word without changing the error's prose.
+// TEMPORARY(9.3.6) `q-936-answer-path` A7: protocol errors remain outside refuse.
 pub(crate) fn stamp_error_code(
     mut error: McpError,
     word: Option<FixBy>,
@@ -390,13 +391,12 @@ impl From<&str> for WayForward {
 /// stretching it into something that reads like a near miss.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, all tools with incompatible arguments.
 pub(crate) fn misused(how_to_proceed: impl Into<WayForward>) -> CallToolResult {
-    let how_to_proceed = how_to_proceed.into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "InvalidArguments",
-        "wrote": false,
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+    crate::answer::refuse(
+        "InvalidArguments",
+        how_to_proceed,
+        None,
+        serde_json::json!({}),
+    )
 }
 
 /// **Replace prose the caller just wrote with what the caller does not have.**
@@ -1351,37 +1351,9 @@ mod tests {
         assert_eq!(body["fix_by"], "retry", "{body}");
     }
 
-    /// **The switch and the stamp.** With no word a stamped refusal carries
-    /// none (the shape the store-failure switch produces when it is off); with
-    /// one it carries exactly that one, replacing any other; a body that is no
-    /// refusal is left alone; and a protocol error carries the word in `data`
-    /// beside its message.
+    /// Protocol failures keep their metadata until their answer path is ported.
     #[test]
-    fn the_stamp_sets_replaces_and_removes_the_word_and_leaves_other_answers_alone() {
-        let refusal = || {
-            CallToolResult::success(vec![ContentBlock::text(
-                serde_json::json!({"status": "blocked", "wrote": false, "fix_by": "change"})
-                    .to_string(),
-            )])
-        };
-        assert_eq!(
-            json_of(&stamp(refusal(), Some(FixBy::Person), "InvalidArguments"))["fix_by"],
-            "person"
-        );
-        assert!(
-            json_of(&stamp(refusal(), None, "InvalidArguments"))
-                .get("fix_by")
-                .is_none()
-        );
-        let receipt = CallToolResult::success(vec![ContentBlock::text(
-            serde_json::json!({"id": "x"}).to_string(),
-        )]);
-        assert!(
-            json_of(&stamp(receipt, Some(FixBy::Retry), "InvalidArguments"))
-                .get("fix_by")
-                .is_none()
-        );
-
+    fn protocol_errors_keep_the_word_in_data() {
         let error = stamp_error(
             McpError::internal_error("the store failed", None),
             Some(FixBy::Retry),

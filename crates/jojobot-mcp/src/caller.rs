@@ -75,12 +75,13 @@ pub(crate) fn session_unbound() -> CallToolResult {
          attributed until it is back. Tell the operator — nothing is lost and nothing ran."
     )
     .into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "SessionUnbound",
-        "wrote": false,
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        "SessionUnbound",
+        how_to_proceed,
+        None,
+        serde_json::json!({}),
+    )
 }
 
 /// **A session handle that addresses nothing.** The guards' own shape, so a
@@ -92,14 +93,12 @@ pub(crate) fn handle_declined(
     attempted: &str,
     how_to_proceed: impl Into<WayForward>,
 ) -> CallToolResult {
-    let how_to_proceed = how_to_proceed.into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "HandleDeclined",
-        "attempted": attempted,
-        "wrote": false,
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+    crate::answer::refuse(
+        "HandleDeclined",
+        how_to_proceed,
+        Some(serde_json::json!(attempted)),
+        serde_json::json!({}),
+    )
 }
 
 /// Every token with the shape of a run key or a wrap code in `text`: the prefix

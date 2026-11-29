@@ -197,26 +197,24 @@ impl Jojobot {
         {
             Ok(voided) => voided,
             Err(failure) => {
-                let mut body = serde_json::json!({
-                    "status": "blocked", "refusal_code": "WrapSession",
-                    "attempted": caller.sid.as_str(),
-                    "wrote": true,
-                    "recorded": {"story_entry": entry.id.as_str()},
-                    "revocation": {
-                        "failed": failure.step,
-                        "voided_before_failing": failure.voided,
-                    },
-                });
-                WayForward::retry(format!(
-                    "The wrap was stopped: the {} of this run's vouchers failed, so it could not \
+                return Ok(crate::answer::refuse(
+                    "WrapSession",
+                    WayForward::retry(format!(
+                        "The wrap was stopped: the {} of this run's vouchers failed, so it could not \
                      be shown that none is still held. The run is still active and your story is \
                      recorded. Call wrap_session again with the same story to finish.",
-                    failure.step
-                ))
-                .write_into(&mut body);
-                return Ok(CallToolResult::success(vec![ContentBlock::text(
-                    body.to_string(),
-                )]));
+                        failure.step
+                    )),
+                    Some(serde_json::json!(caller.sid.as_str())),
+                    serde_json::json!({
+                        "wrote": true,
+                        "recorded": {"story_entry": entry.id.as_str()},
+                        "revocation": {
+                            "failed": failure.step,
+                            "voided_before_failing": failure.voided,
+                        },
+                    }),
+                ));
             }
         };
         // **A run the first attempt already closed is not closed again.** The
@@ -249,22 +247,21 @@ impl Jojobot {
             .await
         {
             tracing::warn!(error = %e, %session, "a wrapped run's key could not be ended");
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "WrapSession",
-                "attempted": caller.sid.as_str(),
-                "wrote": true,
-                "recorded": {"story_entry": entry.id.as_str(), "run_state": "wrapped"},
-                "key_ended": false,
-            });
-            WayForward::retry(
-                "The story is recorded and the run is wrapped, but the store refused to end \
+
+            return Ok(crate::answer::refuse(
+                "WrapSession",
+                WayForward::retry(
+                    "The story is recorded and the run is wrapped, but the store refused to end \
                  the run's key, so the key still opens it. Call wrap_session again with the \
                  same story to end the key. The story is not told twice.",
-            )
-            .write_into(&mut body);
-            return Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]));
+                ),
+                Some(serde_json::json!(caller.sid.as_str())),
+                serde_json::json!({
+                    "wrote": true,
+                    "recorded": {"story_entry": entry.id.as_str(), "run_state": "wrapped"},
+                    "key_ended": false,
+                }),
+            ));
         }
         self.registry.set_key(
             &caller.sid,

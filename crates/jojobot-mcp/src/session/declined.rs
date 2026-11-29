@@ -28,12 +28,13 @@ pub(crate) fn session_nothing_to_amend() -> CallToolResult {
                            session's chronology, booting as this identity through start_here \
                            reports its state."
             .into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "SessionNothingToAmend",
-        "wrote": false,
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        "SessionNothingToAmend",
+        how_to_proceed,
+        None,
+        serde_json::json!({}),
+    )
 }
 
 /// The session context's half of "a miss is an answer, not a failure": an id
@@ -48,23 +49,16 @@ pub(crate) fn session_nothing_to_amend() -> CallToolResult {
 /// called `wrapped` is the same one this refusal is about.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, journal/amend_journal/wrap_session/recall.
 pub(crate) fn session_declined(e: SessionError, sid: &str) -> Result<CallToolResult, McpError> {
-    let code = session_refusal_code(&e);
-    let word = session_fix_by(&e);
     // **A closed run's refusal is marked**, so `finish` lists what is in flight
     // beside it: the key still opens its run, and the run's bot is known.
     let closed = match &e {
         SessionError::Closed { state, .. } => Some(state.as_token()),
         _ => None,
     };
-    session_declined_arms(e, sid)
-        .map(|answered| {
-            let answered = stamp(answered, word, code);
-            match closed {
-                Some(state) => crate::orientation::in_flight::mark_ended_key(answered, state),
-                None => answered,
-            }
-        })
-        .map_err(|error| crate::answer::stamp_error_code(error, word, code))
+    session_declined_arms(e, sid).map(|answered| match closed {
+        Some(state) => crate::orientation::in_flight::mark_ended_key(answered, state),
+        None => answered,
+    })
 }
 
 /// **The word every session refusal wears, in one exhaustive match.** No
@@ -112,16 +106,15 @@ pub(crate) fn session_declined_for(
 }
 
 fn session_declined_arms(e: SessionError, sid: &str) -> Result<CallToolResult, McpError> {
+    let code = session_refusal_code(&e);
+    let word = session_fix_by(&e);
     let blocked = |attempted: &str, how: WayForward| {
-        let mut body = serde_json::json!({
-            "status": "blocked", "refusal_code": "SessionRefusal",
-            "attempted": attempted,
-            "wrote": false,
-        });
-        how.write_into(&mut body);
-        Ok(CallToolResult::success(vec![ContentBlock::text(
-            body.to_string(),
-        )]))
+        Ok(crate::answer::refuse(
+            code,
+            how.classified(word),
+            Some(serde_json::json!(attempted)),
+            serde_json::json!({}),
+        ))
     };
     match e {
         SessionError::UnknownSession { attempted } => blocked(
@@ -253,6 +246,7 @@ fn session_declined_arms(e: SessionError, sid: &str) -> Result<CallToolResult, M
 pub(crate) fn session_error(e: SessionError) -> McpError {
     let code = session_refusal_code(&e);
     let word = session_fix_by(&e);
+    // TEMPORARY(9.3.6) `q-936-answer-path` A7: protocol errors remain outside refuse.
     crate::answer::stamp_error_code(session_error_arms(e), word, code)
 }
 

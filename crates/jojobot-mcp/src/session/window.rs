@@ -15,17 +15,16 @@ use crate::*;
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, session-write guards.
 pub(crate) fn run_unreadable(card: &SessionId, why: &str) -> CallToolResult {
     tracing::warn!(run = %card, why, "a run could not be read to judge a write");
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "Unreadable",
-        "attempted": card.as_str(),
-        "wrote": false,
-    });
-    crate::answer::WayForward::person(crate::boundary::damaged(
-        "write",
-        &format!("run {card}: {why}"),
-    ))
-    .write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        "Unreadable",
+        crate::answer::WayForward::person(crate::boundary::damaged(
+            "write",
+            &format!("run {card}: {why}"),
+        )),
+        Some(serde_json::json!(card.as_str())),
+        serde_json::json!({}),
+    )
 }
 
 /// **A bot's runs that could not be listed, as the door answers it.** Stored
@@ -40,19 +39,16 @@ pub(crate) fn board_unread(
 ) -> Result<serde_json::Value, CallToolResult> {
     if let SessionError::Unreadable { what } = e {
         tracing::warn!(%bot, what, "a run of the bot could not be read to list its runs");
-        let mut body = serde_json::json!({
-            "status": "blocked", "refusal_code": "BoardUnread",
-            "attempted": bot.as_str(),
-            "wrote": false,
-        });
-        crate::answer::WayForward::person(crate::boundary::damaged(
-            "start_here",
-            &format!("a run of {bot}: {what}"),
-        ))
-        .write_into(&mut body);
-        return Err(CallToolResult::success(vec![ContentBlock::text(
-            body.to_string(),
-        )]));
+
+        return Err(crate::answer::refuse(
+            "BoardUnread",
+            crate::answer::WayForward::person(crate::boundary::damaged(
+                "start_here",
+                &format!("a run of {bot}: {what}"),
+            )),
+            Some(serde_json::json!(bot.as_str())),
+            serde_json::json!({}),
+        ));
     }
     tracing::warn!(error = %e, %bot, "the session world is not reachable");
     Ok(serde_json::json!({ "available": false, "note": note }))
@@ -61,17 +57,15 @@ pub(crate) fn board_unread(
 /// The refusal of a write whose run's window could not be judged: `retry`.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, session-write guards.
 pub(crate) fn window_unjudged(card: &SessionId, what: &str) -> CallToolResult {
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "WindowUnjudged",
-        "attempted": card.as_str(),
-        "wrote": false,
-    });
-    crate::answer::WayForward::retry(format!(
-        "Nothing was written. jojobot could not {what}, so it cannot tell whether \
+    crate::answer::refuse(
+        "WindowUnjudged",
+        crate::answer::WayForward::retry(format!(
+            "Nothing was written. jojobot could not {what}, so it cannot tell whether \
          this run's wrap window is still open. Send the same call again."
-    ))
-    .write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+        )),
+        Some(serde_json::json!(card.as_str())),
+        serde_json::json!({}),
+    )
 }
 
 impl Jojobot {

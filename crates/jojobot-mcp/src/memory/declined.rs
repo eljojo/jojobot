@@ -301,6 +301,15 @@ pub(crate) fn blocked_result(
     candidates: &[EntityMatch],
     gate: Blocked,
 ) -> CallToolResult {
+    let (code, how_to_proceed) = blocked_advice(attempted, candidates, gate);
+    blocked_body(code, attempted, candidates, how_to_proceed)
+}
+
+fn blocked_advice(
+    attempted: &EntityId,
+    candidates: &[EntityMatch],
+    gate: Blocked,
+) -> (&'static str, WayForward) {
     let exact = candidates
         .iter()
         .any(|c| c.reason == guard::MatchReason::ExactHandle);
@@ -473,7 +482,7 @@ pub(crate) fn blocked_result(
             how_to_proceed.push_str(&format!(" {} holds number {number}.", card.handle));
         }
     }
-    blocked_body(code, attempted, candidates, how_to_proceed)
+    (code, how_to_proceed.into())
 }
 
 /// The blocked envelope itself, once — so every gate's advice arrives in one
@@ -485,19 +494,23 @@ pub(crate) fn blocked_body(
     candidates: &[EntityMatch],
     how_to_proceed: impl Into<WayForward>,
 ) -> CallToolResult {
-    assert!(
-        crate::answer::listed_refusal_code(code),
-        "unlisted refusal code"
-    );
-    let how_to_proceed = how_to_proceed.into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": code,
-        "attempted": attempted.as_str(),
-        "wrote": false,
-        "candidates": candidates.iter().map(candidate_json).collect::<Vec<_>>(),
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+    crate::answer::refuse(
+        code,
+        how_to_proceed,
+        Some(serde_json::json!(attempted.as_str())),
+        serde_json::json!({
+            "candidates": candidates.iter().map(candidate_json).collect::<Vec<_>>(),
+        }),
+    )
+}
+
+fn blocked_arm(
+    code: &'static str,
+    word: Option<FixBy>,
+    attempted: &EntityId,
+    text: impl Into<WayForward>,
+) -> CallToolResult {
+    blocked_body(code, attempted, &[], text.into().classified(word))
 }
 
 /// **The refusal for something no reader could be handed whole**, with the
@@ -505,26 +518,28 @@ pub(crate) fn blocked_body(
 /// answer can carry of it, and the overage, so a caller cuts by the amount that
 /// is needed instead of guessing.
 fn too_big_to_read(
+    code: &'static str,
+    word: Option<FixBy>,
     subject: &str,
     what_is_over: &str,
     size: usize,
     room: usize,
     how_to_proceed: impl Into<WayForward>,
 ) -> CallToolResult {
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "TooBigToRead",
-        "attempted": subject,
-        "wrote": false,
-        "candidates": [],
-        // **Which one is over**, as a word a caller branches on: the record being
-        // written, or the thing's own name, aliases and keys, which no claim written on it can fix.
-        "what_is_over": what_is_over,
-        "size": size,
-        "room": room,
-        "over": size - room,
-    });
-    how_to_proceed.into().write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+    crate::answer::refuse(
+        code,
+        how_to_proceed.into().classified(word),
+        Some(serde_json::json!(subject)),
+        serde_json::json!({
+            "candidates": [],
+            // **Which one is over**, as a word a caller branches on: the record being
+            // written, or the thing's own name, aliases and keys, which no claim written on it can fix.
+            "what_is_over": what_is_over,
+            "size": size,
+            "room": room,
+            "over": size - room,
+        }),
+    )
 }
 
 /// **Whether a read of a thing failed**, as opposed to finding nothing there: an
@@ -635,7 +650,7 @@ pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
 }
 
 /// The answer for a refusal: the arms below build the body and the word comes
-/// from [`memory_fix_by`], stamped here once for every one of them.
+/// from [`memory_fix_by`], applied before each body is serialized.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, memory tools.
 pub(crate) fn memory_declined(
     verb: &'static str,
@@ -644,11 +659,7 @@ pub(crate) fn memory_declined(
     if let MemoryError::MailboxRead(error) = e {
         return Err(crate::mailboxes::mailbox_error(*error));
     }
-    let code = memory_refusal_code(&e);
-    let word = memory_fix_by(&e);
     memory_declined_arms(verb, e)
-        .map(|answered| stamp(answered, word, code))
-        .map_err(|error| crate::answer::stamp_error_code(error, word, code))
 }
 
 /// **A miss and a block speak one shape.** An id, handle or address that names
@@ -666,6 +677,8 @@ pub(crate) fn memory_declined(
 /// unknown kind token) or genuinely a failure (the store is down) stays an
 /// error. `Ok` here is the refusal; `Err` is still an error.
 fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolResult, McpError> {
+    let lane_code = memory_refusal_code(&e);
+    let lane_word = memory_fix_by(&e);
     match e {
         MemoryError::MailboxRead(error) => Err(crate::mailboxes::mailbox_error(*error)),
         MemoryError::HandleDeclined {
@@ -678,7 +691,7 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             } else {
                 "rename or retype it"
             };
-            let way = if allowed.is_empty() {
+            let way: WayForward = if allowed.is_empty() {
                 WayForward::person(format!(
                     "This role object has no parent and the chart has no head, so no \
                      bot may {act}. A person has to decide. Nothing was written."
@@ -695,29 +708,34 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                 )
                 .into()
             };
-            Ok(crate::caller::handle_declined(role.as_str(), way))
+            Ok(crate::caller::handle_declined(
+                role.as_str(),
+                way.classified(lane_word).coded(lane_code),
+            ))
         }
         MemoryError::RenameWouldUnseatTheOperator { from, to } => Ok(blocked_body(
-            "RenameWouldUnseatTheOperator",
+            lane_code,
             &to,
             &[],
-            format!(
+            WayForward::from(format!(
                 "Nothing was renamed. '{from}' is the instance's operator, and the operator \
                  is a person, so moving it out of the person kind would leave the instance \
                  with no operator and a later post to it in an ordinary bot's box. Rename \
                  it within the person kind, or name another person as operator first."
-            ),
+            ))
+            .classified(lane_word),
         )),
         MemoryError::MailboxRenameWouldChangeWhoMayRead { from, to } => Ok(blocked_body(
-            "MailboxRenameWouldChangeWhoMayRead",
+            lane_code,
             &to,
             &[],
-            format!(
+            WayForward::from(format!(
                 "Nothing was renamed. '{from}' owns a mailbox, and a mailbox is private exactly \
                  when a person owns it, so moving it into or out of the person kind would change \
                  who may read that mail. Keep the kind: rename it within its kind, or leave it \
                  as it is."
-            ),
+            ))
+            .classified(lane_word),
         )),
         MemoryError::MailboxRenameWouldCollide {
             from,
@@ -725,20 +743,26 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             name,
             owner,
         } => Ok(blocked_body(
-            "MailboxRenameWouldCollide",
+            lane_code,
             &to,
             &[],
-            format!(
+            WayForward::from(format!(
                 "Nothing was renamed. The mailbox '{name}' already belongs to {owner}, so \
                  renaming '{from}' to '{to}' would collide with it before the entity itself \
                  moved. Choose a destination whose slug is not already a mailbox name."
-            ),
+            ))
+            .classified(lane_word),
         )),
-        MemoryError::UnknownEntity { attempted, nearest } => Ok(blocked_result(
-            &EntityId(attempted),
-            &nearest,
-            Blocked::MustExist(verb),
-        )),
+        MemoryError::UnknownEntity { attempted, nearest } => {
+            let attempted = EntityId(attempted);
+            let (_, way) = blocked_advice(&attempted, &nearest, Blocked::MustExist(verb));
+            Ok(blocked_body(
+                lane_code,
+                &attempted,
+                &nearest,
+                way.classified(lane_word),
+            ))
+        }
         // A fact miss has no entity candidates — its near misses are the live
         // addresses in the same doc, which is what makes it repairable.
         MemoryError::UnknownFact { attempted, nearest } => {
@@ -752,10 +776,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                     nearest.join(", ")
                 )
             };
-            Ok(blocked_body(
-                "MemoryDeclinedArms",
+            Ok(blocked_arm(
+                lane_code,
+                lane_word,
                 &EntityId(attempted.clone()),
-                &[],
                 format!(
                     "Nothing was written. '{attempted}' addresses no claim jojobot holds, and this \
                      verb creates none. {live} Recall the entity if none of them is what you \
@@ -775,10 +799,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // nothing, because there was nothing left to write. Saying "cannot
         // be retracted" here denies a state the store is holding, and a
         // caller who believes it treats an archived record as live.
-        MemoryError::AlreadyRetracted { attempted } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::AlreadyRetracted { attempted } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!(
                 "'{attempted}' is already archived — the claim jojobot holds is the one you \
                  asked for. This call wrote nothing because there was nothing left to write, and \
@@ -792,10 +816,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // holds is already archived, whichever call did it, so a second
         // archive writes nothing rather than overwriting the reason already
         // on record.
-        MemoryError::AlreadyArchived { attempted } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::AlreadyArchived { attempted } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!(
                 "'{attempted}' is already archived — the entity jojobot holds is the one you \
                  asked for. This call wrote nothing because there was nothing left to write, and \
@@ -805,10 +829,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         )),
         // **The mirror of the answer above:** the entity jojobot holds is
         // already the one the caller wanted back.
-        MemoryError::NotArchived { attempted } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::NotArchived { attempted } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!(
                 "'{attempted}' is not archived — it is already in every default read. This call \
                  wrote nothing because there was nothing to restore, and a further attempt \
@@ -818,10 +842,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // **Half an attribution is what is missing, and the caller has both
         // ways out** (rule 68): name where it was read, or file it as the
         // derivation it would otherwise be.
-        MemoryError::UnsourcedObservation => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::UnsourcedObservation => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             // **Worded by the verb**: put_document takes the system as `source`
             // and stores it as `read_from`, so naming `read_from` there tells
             // the caller to send an argument the verb does not have.
@@ -838,10 +862,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                 )
             },
         )),
-        MemoryError::NotRetractable { attempted, why } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::NotRetractable { attempted, why } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!("Nothing was written. '{attempted}' cannot be retracted: {why}."),
         )),
         // **A malformed argument is a caller mistake, so it is an answer**
@@ -858,10 +882,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // every other malformed call gets — send it again with that fixed —
         // is advice that cannot succeed here, and a model follows it round a
         // loop with no end. This says who repairs it instead.
-        MemoryError::KindsNeverLoaded { .. } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::KindsNeverLoaded { .. } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. The call is not what is wrong, and sending it again \
                  will not help: jojobot loaded no kinds when it started, and nothing a caller \
@@ -870,10 +894,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         )),
         // **The way forward is a different pair of calls, not this one again**: the
         // key stays in the bag it was first written under until it is cleared.
-        MemoryError::KeyInOtherBag { ref key, .. } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::KeyInOtherBag { ref key, .. } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(key.clone()),
-            &[],
             format!(
                 "Nothing was written: {e}. Nothing is missing from the store and nothing here \
                  needs the operator."
@@ -885,10 +909,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // a caller can tell the operator so.
         // **The caller named no revision, so the sentence does not talk about one.**
         // It says the text changed under the edit and names the read.
-        MemoryError::TextChangedWhileEditing { ref address, .. } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::TextChangedWhileEditing { ref address, .. } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(address.clone()),
-            &[],
             WayForward::retry(format!(
                 "Nothing was written: {e}. Read the claim again with recall (history_record: \
                  \"{address}\") to see what changed, then send the edit again."
@@ -915,17 +939,16 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                      place you mean, so it names one place."
                 )
             };
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": address,
-                "wrote": false,
-                "candidates": [],
-                "matches": found,
-            });
-            WayForward::from(way).write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+
+            Ok(crate::answer::refuse(
+                lane_code,
+                WayForward::from(way).classified(lane_word),
+                Some(serde_json::json!(address)),
+                serde_json::json!({
+                    "candidates": [],
+                    "matches": found,
+                }),
+            ))
         }
         // **The way forward is the read, then the same edit against the revision the
         // read shows.** The sentence names the revision the claim is at now and the
@@ -934,10 +957,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             ref address,
             current,
             ..
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(address.clone()),
-            &[],
             WayForward::retry(format!(
                 "Nothing was written: {e}. Read the claim again with recall (history_record: \
                  \"{address}\") to see what changed, then send the edit again with \
@@ -945,10 +968,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             )),
         )),
         MemoryError::TestimonyRewritten { ref address }
-        | MemoryError::AppClaimRewritten { ref address } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        | MemoryError::AppClaimRewritten { ref address } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(address.clone()),
-            &[],
             format!(
                 "Nothing was written: {e}. Nothing is missing from the store and nothing here \
                  needs the operator."
@@ -961,10 +984,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         | MemoryError::InvalidEdge(_)
         | MemoryError::InvalidQuery(_)
         | MemoryError::InvalidType(_)
-        | MemoryError::UnstatedProvenance => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        | MemoryError::UnstatedProvenance => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "{}: {e}. Nothing is missing from the store and nothing here \
                  needs the operator — the call itself is what jojobot cannot carry out. Send the \
@@ -975,10 +998,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // **A write onto a week of usage is answered with the read and nothing
         // else.** The message names the route; the tail every other malformed
         // call gets would tell the caller to send this one again.
-        MemoryError::WeekOfUsageWritten(ref subject) => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::WeekOfUsageWritten(ref subject) => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             subject,
-            &[],
             format!("{}: {e}.", nothing_for(verb)),
         )),
         // **A well-formed call against a name that is not the caller's.** Not
@@ -1002,10 +1025,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // answer as absent.** A caller told a handle names nothing cannot tell
         // a typo from a thing it may not read, and would retry the first
         // forever. This says which it is and that retrying will not help.
-        MemoryError::NotYours { ref attempted, .. } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::NotYours { ref attempted, .. } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!(
                 "Nothing was read: {e}. It is there, and it is not yours — sending this \
                  again will not change the answer. {}",
@@ -1018,10 +1041,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                 }
             ),
         )),
-        MemoryError::RepeatsShipped => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::RepeatsShipped => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. Sending this again will not change the answer. Send \
                  only the part you are adding — what you write is kept beside what is already \
@@ -1031,10 +1054,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         MemoryError::ShippedType {
             ref name,
             ref displaced,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(name.clone()),
-            &[],
             format!(
                 "Nothing was written: {e}. A shipped type cannot be extended, shrunk or replaced \
                  from here, so sending this call again will not change the answer — changing one \
@@ -1063,10 +1086,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // it cannot change that, so the way forward is the choice the caller
         // actually has: leave the key, or say the same thing somewhere the
         // type can still see it.
-        MemoryError::BreaksFit { ref name, ref keys } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::BreaksFit { ref name, ref keys } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. This thing answers '{name}' now, and {verb} would take \
                  {} off it, so sending this call again will not change the answer. Leave the key \
@@ -1077,10 +1100,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         )),
         // **The write would finish a thing while what it needs is unmet.** The thing
         // stays as it is. A verb that takes no override names the verbs that do.
-        MemoryError::UnmetNeeds { .. } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::UnmetNeeds { .. } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. Finish each need, then set the thing done again. To \
                  finish it anyway, write it with `capture`, or edit it with `update_fact`: the \
@@ -1102,10 +1125,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             // named; a key it holds under the wrong value is named with what the rule
             // asks of it, since a value is what changes there.
             let send = must_send(rule, missing, unmet);
-            Ok(blocked_body(
-                "MemoryDeclinedArms",
+            Ok(blocked_arm(
+                lane_code,
+                lane_word,
                 &EntityId(String::new()),
-                &[],
                 format!(
                     "Nothing was written: {e}. The type '{name}' declares this rule for its \
                      claims, so sending this call again will not change the answer. Send {verb} \
@@ -1129,7 +1152,7 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                 .first()
                 .map(|(part, n)| format!("{part} ({n} characters)"))
                 .unwrap_or_default();
-            let how_to_proceed = WayForward::from(match verb {
+            let mut how_to_proceed = match verb {
                 "set_charter" => format!(
                     "Nothing was written: {e}. Send a shorter charter. The largest part of \
                          the floor is {largest}; floor_parts lists every part. A rule that \
@@ -1163,11 +1186,8 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                          floor_parts lists every part. {}",
                     crate::orientation::floor::ways_down(subject),
                 ),
-            });
+            };
             let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": subject,
-                "wrote": false,
                 "candidates": [],
                 "floor": floor,
                 "budget": budget,
@@ -1179,7 +1199,6 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                     .map(|(part, n)| serde_json::json!({"part": part, "characters": n}))
                     .collect::<Vec<_>>(),
             });
-            how_to_proceed.write_into(&mut body);
             // **Said only when the write was measured with a stamp.** The check
             // holds back room for the timestamp the store gives a new record, so
             // a writer about this many characters short of the ceiling is refused
@@ -1189,16 +1208,11 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                 && let Some(object) = body.as_object_mut()
             {
                 object.insert("stamp_margin".into(), stamp_margin.into());
-                if let Some(how) = object.get_mut("how_to_proceed")
-                    && let Some(said) = how.as_str()
-                {
-                    *how = format!(
-                        "{said} The check holds back {stamp_margin} characters for the \
+                how_to_proceed = format!(
+                    "{how_to_proceed} The check holds back {stamp_margin} characters for the \
                          timestamp the store gives a new starred rule, so a rule that short \
                          of the ceiling is refused."
-                    )
-                    .into();
-                }
+                );
             }
             // **Said only when the purpose is the part to cut.** A filing is let
             // through over the ceiling with a short purpose and refused with a long
@@ -1207,29 +1221,27 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                 && let Some(object) = body.as_object_mut()
             {
                 object.insert("purpose_cap".into(), cap.into());
-                if let Some(how) = object.get_mut("how_to_proceed")
-                    && let Some(said) = how.as_str()
-                {
-                    *how = format!(
-                        "The purpose you sent is over {cap} characters, the most a rule may be \
+                how_to_proceed = format!(
+                    "The purpose you sent is over {cap} characters, the most a rule may be \
                          filed under while the boot is over its ceiling: send one of {cap} or \
-                         fewer, a few words that name the area. {said}"
-                    )
-                    .into();
-                }
+                         fewer, a few words that name the area. {how_to_proceed}"
+                );
             }
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+            Ok(crate::answer::refuse(
+                lane_code,
+                WayForward::from(how_to_proceed).classified(lane_word),
+                Some(serde_json::json!(subject)),
+                body,
+            ))
         }
         // **The way forward is a cadence in the SAME call, or both keys gone.**
         // What is missing is the cadence, and there are two: a number of days or a
         // calendar rule. A caller who sends one now makes the loop whole in one
         // write instead of two. A loop with no schedule at all is allowed.
-        MemoryError::BreaksSchedule { ref missing, .. } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::BreaksSchedule { ref missing, .. } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. Send '{missing}' in `sets` in the same call, as a \
                  number of days, or '{}' in `sets`, as a calendar rule such as \
@@ -1246,10 +1258,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // built from the one list a recall's own refusal reads
         // (`graph::Narrowing`). A key written `$name` narrows only when its input
         // is sent, which is how a view that does narrow comes to be refused.
-        MemoryError::ViewNarrowsNothing { ref view } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::ViewNarrowsNothing { ref view } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(view.clone()),
-            &[],
             super::view_run::narrows_nothing_words(view),
         )),
         // **The number is held and stays held**, archived or not, so the way
@@ -1262,10 +1274,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             number,
             next,
             ..
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. A number is never reused, even when its holder is \
                  archived, and no token overrides this. The next free number is {next}: send \
@@ -1279,10 +1291,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             ref collection,
             next,
             ..
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             number_retired_advice(&e.to_string(), collection, next),
         )),
         // **The number stays with its holder**, so the way forward is a write that
@@ -1294,16 +1306,16 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             number,
             taken_back,
             ..
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             number_freed_advice(verb, &e.to_string(), collection, holder, number, taken_back),
         )),
-        MemoryError::NotANumber { ref collection, .. } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::NotANumber { ref collection, .. } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. Members of {collection} hold a positive whole \
                  number written in digits, with no sign, no point and no leading zero, such as \
@@ -1318,10 +1330,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             ref collection,
             ref key,
             ..
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. {collection} would promise that every member holds \
                  a positive whole number under {key} and that no two hold the same one, and \
@@ -1341,10 +1353,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             ref wanted,
             ref instead,
             ..
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. This thing is a '{name}' now, so '{key}' has to go on \
                  holding {wanted} — sending the same value again will not change the answer. \
@@ -1368,10 +1380,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // **A shipped word means itself, so the way forward is a word of the
         // caller's own** (rule 261). The five are named so the mapping can be
         // written whole in the next call.
-        MemoryError::RemapsShippedWord { ref word, .. } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::RemapsShippedWord { ref word, .. } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. '{word}' is one of the five words the software ships \
                  and it means itself on every instance, so sending this again will not change \
@@ -1383,10 +1395,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         )),
         // **A receipt without the move it records is a call that must change**: the
         // standing is what the receipt is for.
-        MemoryError::ReceiptWithoutSettling => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::ReceiptWithoutSettling => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. The claim is unchanged. Send {verb} again with \
                  `standing` set to `settled` beside the receipt, or without the receipt."
@@ -1395,10 +1407,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // **Settling is a call that must change, not a decision for a person**:
         // a check that ran is the caller's to record, and the operator's word is
         // recorded the same way, as the `confirmed` shape.
-        MemoryError::UnreceiptedSettling => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::UnreceiptedSettling => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. The claim is unchanged. Send {verb} again with \
                  `receipt` set to `{{check: ...}}` or `{{confirmed: {{on: YYYY-MM-DD, at: ...}}}}`."
@@ -1409,10 +1421,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // to bless a claim the operator has not blessed. Telling a caller to fix
         // the call would invite them to set the confirmation flag themselves,
         // which is the one thing the gate exists to stop.
-        MemoryError::UnconfirmedPromotion => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::UnconfirmedPromotion => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(String::new()),
-            &[],
             format!(
                 "Nothing was written: {e}. This is not a malformed call and re-sending it will \
                  not change the answer — what is missing is the operator's word. Ask, and re-call \
@@ -1429,10 +1441,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         //
         // **Two sides of one handle** is not a resemblance: the destination
         // is fine, it names exactly what the source already answers to.
-        MemoryError::NothingToRename { ref attempted } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::NothingToRename { ref attempted } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!(
                 "Nothing was renamed: {e}. Sending this again with the same handle, the same \
                  parent and nothing else different will not change the answer — name a \
@@ -1447,10 +1459,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         MemoryError::HandleMoved {
             ref attempted,
             ref now,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!(
                 "Nothing was renamed: {e}. Re-call {verb} with handle: \"{now}\" — that is what \
                  '{attempted}' answers to now."
@@ -1460,10 +1472,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         // (it already exists) nor an ordinary miss (it is not gone): a
         // build-supplied record has nothing for `rename_entity` or `merge`
         // to move, on either side of a fold.
-        MemoryError::SuppliedHandle { ref attempted } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::SuppliedHandle { ref attempted } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!(
                 "Nothing changed: {e}. Sending this again will not change the answer — \
                  '{attempted}' is part of the software rather than something stored that \
@@ -1481,10 +1493,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         //
         // **Two sides of one handle** is not a resemblance: the survivor is
         // fine, it names exactly what the duplicate already answers to.
-        MemoryError::NothingToMerge { ref attempted } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        MemoryError::NothingToMerge { ref attempted } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!(
                 "Nothing was merged: {e}. Sending this again with the same handle on both \
                  sides will not change the answer — name a survivor that differs from \
@@ -1497,10 +1509,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         MemoryError::DocumentMergedWithAThing {
             ref document,
             ref other,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(document.clone()),
-            &[],
             format!(
                 "Nothing was merged: {e}. Merge two documents to get one that holds both. To \
                  bring '{other}' and '{document}' together anyway, carry over by hand what you \
@@ -1516,10 +1528,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         MemoryError::MergeIntoDescendant {
             ref folded,
             ref survivor,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(folded.clone()),
-            &[],
             format!(
                 "Nothing was merged: {e}. To fold them anyway, either call {verb} the other \
                  way, folding '{survivor}' into '{folded}', or move '{survivor}' out from \
@@ -1533,10 +1545,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         MemoryError::AlreadyMerged {
             ref attempted,
             ref into,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(attempted.clone()),
-            &[],
             format!(
                 "Nothing was merged: {e}. Re-call {verb} naming '{into}' instead of \
                  '{attempted}' — that is where it resolves now."
@@ -1628,49 +1640,48 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                          deliberate: choosing what to give up is the work."
                     )
                 }));
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": subject,
-                "wrote": false,
-                "room": room
-                    .iter()
-                    .map(|f| serde_json::json!({
-                        "address": f.address().to_string(),
-                        "content": f.content,
-                    }))
-                    .collect::<Vec<_>>(),
-                // **Said, not silently withheld** — a thought aged out of
-                // this count is still there and still active, just not
-                // counted against the room. A caller weighing whether to
-                // wait instead of dropping needs to know that count is
-                // already excluding some.
-                "aged_out": aged_out,
-                // **Where that count's threshold comes from.** The number of
-                // runs a thought may go untouched is the bot's own setting,
-                // which a different identity writes, and the default when it
-                // carries none.
-                "ageing": {
-                    "setting": jojobot_domain::memory::THOUGHT_AGES_AFTER_RUNS,
-                    "default": jojobot_domain::memory::AGES_AFTER_RUNS,
-                },
-                // **How many thoughts an edit has to archive before it can
-                // land**, as a number a caller does not have to read out of
-                // a sentence. `null` for a verb that has other ways forward.
-                "archive_needed": ((verb == "update_fact" || live > capacity)
-                    && !empty_room_without_capacity)
-                    .then(|| thoughts_to_archive_count(live, capacity)),
-                // **The offer names the state it is actually in.** A room
-                // already OVER its capacity is a borrow already outstanding
-                // — offering another would stack debt the ceiling exists to
-                // bound, so the way forward is repaying it, never spending
-                // the reserve again. Exactly at capacity is the one moment
-                // `borrow` is genuinely on the table, so it is the one
-                // moment the refusal names it.
-            });
-            how_to_proceed.write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+
+            Ok(crate::answer::refuse(
+                lane_code,
+                how_to_proceed.classified(lane_word),
+                Some(serde_json::json!(subject)),
+                serde_json::json!({
+                    "room": room
+                        .iter()
+                        .map(|f| serde_json::json!({
+                            "address": f.address().to_string(),
+                            "content": f.content,
+                        }))
+                        .collect::<Vec<_>>(),
+                    // **Said, not silently withheld** — a thought aged out of
+                    // this count is still there and still active, just not
+                    // counted against the room. A caller weighing whether to
+                    // wait instead of dropping needs to know that count is
+                    // already excluding some.
+                    "aged_out": aged_out,
+                    // **Where that count's threshold comes from.** The number of
+                    // runs a thought may go untouched is the bot's own setting,
+                    // which a different identity writes, and the default when it
+                    // carries none.
+                    "ageing": {
+                        "setting": jojobot_domain::memory::THOUGHT_AGES_AFTER_RUNS,
+                        "default": jojobot_domain::memory::AGES_AFTER_RUNS,
+                    },
+                    // **How many thoughts an edit has to archive before it can
+                    // land**, as a number a caller does not have to read out of
+                    // a sentence. `null` for a verb that has other ways forward.
+                    "archive_needed": ((verb == "update_fact" || live > capacity)
+                        && !empty_room_without_capacity)
+                        .then(|| thoughts_to_archive_count(live, capacity)),
+                    // **The offer names the state it is actually in.** A room
+                    // already OVER its capacity is a borrow already outstanding
+                    // — offering another would stack debt the ceiling exists to
+                    // bound, so the way forward is repaying it, never spending
+                    // the reserve again. Exactly at capacity is the one moment
+                    // `borrow` is genuinely on the table, so it is the one
+                    // moment the refusal names it.
+                }),
+            ))
         }
         // **A star into full seats (rule 591).** The seated rules ride on the
         // refusal, as a room's thoughts do, so choosing which to unstar costs no
@@ -1680,11 +1691,16 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             seats,
             starred,
             ref seated,
-        } => {
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": subject,
-                "wrote": false,
+        } => Ok(crate::answer::refuse(
+            lane_code,
+            WayForward::from(naming_organizing(
+                jojobot_domain::memory::seats::seats_full_how_to_proceed(
+                    subject, seats, starred, verb,
+                ),
+            ))
+            .classified(lane_word),
+            Some(serde_json::json!(subject)),
+            serde_json::json!({
                 "seats": seats,
                 "starred": starred,
                 "seated": seated
@@ -1694,17 +1710,8 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                         "content": f.content,
                     }))
                     .collect::<Vec<_>>(),
-            });
-            WayForward::from(naming_organizing(
-                jojobot_domain::memory::seats::seats_full_how_to_proceed(
-                    subject, seats, starred, verb,
-                ),
-            ))
-            .write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
-        }
+            }),
+        )),
         // **A thing holds as many live records as its ceiling allows**, and the
         // write would add past it. The live records ride on the refusal, so the
         // choice costs no second read, and the four routes are named as
@@ -1762,28 +1769,27 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                     ""
                 },
             )));
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": subject,
-                "wrote": false,
-                "live": live,
-                "ceiling": limit,
-                "ceiling_from": if from_setting { "setting" } else { "default" },
-                "adding": adding,
-                "archive_needed": excess,
-                "records": records
-                    .iter()
-                    .map(|f| serde_json::json!({
-                        "address": f.address().to_string(),
-                        "content": f.content,
-                    }))
-                    .collect::<Vec<_>>(),
-                "routes": ["rewrite", "archive", "split", "document"],
-            });
-            how_to_proceed.write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+
+            Ok(crate::answer::refuse(
+                lane_code,
+                how_to_proceed.classified(lane_word),
+                Some(serde_json::json!(subject)),
+                serde_json::json!({
+                    "live": live,
+                    "ceiling": limit,
+                    "ceiling_from": if from_setting { "setting" } else { "default" },
+                    "adding": adding,
+                    "archive_needed": excess,
+                    "records": records
+                        .iter()
+                        .map(|f| serde_json::json!({
+                            "address": f.address().to_string(),
+                            "content": f.content,
+                        }))
+                        .collect::<Vec<_>>(),
+                    "routes": ["rewrite", "archive", "split", "document"],
+                }),
+            ))
         }
         // **A merge that would overfill the survivor's room.** The room rides
         // on the refusal exactly as `RoomFull`'s does. A merge has no drop and
@@ -1816,24 +1822,23 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                          saying why it no longer earns its slot), then re-call {verb}."
                 )
             });
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": subject,
-                "wrote": false,
-                "room": room
-                    .iter()
-                    .map(|f| serde_json::json!({
-                        "address": f.address().to_string(),
-                        "content": f.content,
-                    }))
-                    .collect::<Vec<_>>(),
-                "incoming": incoming,
-                "archive_needed": (!empty_room_without_capacity).then_some(archive_needed),
-            });
-            how_to_proceed.write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+
+            Ok(crate::answer::refuse(
+                lane_code,
+                how_to_proceed.classified(lane_word),
+                Some(serde_json::json!(subject)),
+                serde_json::json!({
+                    "room": room
+                        .iter()
+                        .map(|f| serde_json::json!({
+                            "address": f.address().to_string(),
+                            "content": f.content,
+                        }))
+                        .collect::<Vec<_>>(),
+                    "incoming": incoming,
+                    "archive_needed": (!empty_room_without_capacity).then_some(archive_needed),
+                }),
+            ))
         }
         // **A record no reader could be handed whole.** The three ways to say it
         // are all the caller's to choose between, so the refusal names them and
@@ -1844,6 +1849,8 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             size,
             room,
         } => Ok(too_big_to_read(
+            lane_code,
+            lane_word,
             subject,
             "the claim",
             size,
@@ -1863,6 +1870,8 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             size,
             room,
         } => Ok(too_big_to_read(
+            lane_code,
+            lane_word,
             subject,
             "the thing's name, aliases and keys",
             size,
@@ -1896,10 +1905,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             ref thought,
             len,
             cap,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(subject.clone()),
-            &[],
             format!(
                 "Nothing was merged: {e}. Move the substance of {thought} onto the thing it \
                  points at with capture, archive {thought} with update_fact (status: archived, \
@@ -1917,10 +1926,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             ref subject,
             len,
             cap,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(subject.clone()),
-            &[],
             format!(
                 "Nothing was written: {e}. Re-call {verb} with the substance captured onto the \
                  thing this thought points at, and the thought as a pointer, content and details \
@@ -1941,10 +1950,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             ref key,
             may,
             ref allowed,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(subject.clone()),
-            &[],
             // **The bots that may make the write are named** (rule 261), and
             // the operator never is: the operator acts through the assistant,
             // which is above every bot that has a chain. The four ceilings keep
@@ -2052,10 +2061,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
         MemoryError::ChartCycle {
             ref subject,
             ref manager,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(subject.clone()),
-            &[],
             format!(
                 "Nothing was written: {e}. '{manager}' is at or below '{subject}' in the chart. \
                  Name a manager that is not, or move '{manager}' out from under '{subject}' \
@@ -2075,10 +2084,10 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
             ref allowed,
             clear_opens,
             judged_on_duplicate,
-        } => Ok(blocked_body(
-            "MemoryDeclinedArms",
+        } => Ok(blocked_arm(
+            lane_code,
+            lane_word,
             &EntityId(duplicate.clone()),
-            &[],
             {
                 // **The route of taking the keys off the duplicate is named only
                 // when the caller may take them off**: the domain asked the
@@ -2214,15 +2223,13 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                 "Nothing was written: {e}. Claim the '{role}' role through start_here's own \
                      claim argument; only a claim, a renewal or a wrap writes either field."
             ));
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": key,
-                "wrote": false,
-            });
-            how_to_proceed.write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+
+            Ok(crate::answer::refuse(
+                lane_code,
+                how_to_proceed.classified(lane_word),
+                Some(serde_json::json!(key)),
+                serde_json::json!({}),
+            ))
         }
         // **A voucher is issued, never written.** The subject is a voucher's
         // handle, which may not exist as an entity, so this is its own small
@@ -2235,15 +2242,13 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                  one asks for a code with start_here's ask_for_code and boots with the code the \
                  operator types in."
             ));
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": subject,
-                "wrote": false,
-            });
-            how_to_proceed.write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+
+            Ok(crate::answer::refuse(
+                lane_code,
+                how_to_proceed.classified(lane_word),
+                Some(serde_json::json!(subject)),
+                serde_json::json!({}),
+            ))
         }
         // **A challenge is issued, never written**, for the reason a voucher is.
         MemoryError::ChallengeIssued { ref subject } => {
@@ -2252,15 +2257,13 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                  the operator, and only the engine writes it. '{subject}' stays as it is; ask \
                  for a new code with start_here's ask_for_code."
             ));
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": subject,
-                "wrote": false,
-            });
-            how_to_proceed.write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+
+            Ok(crate::answer::refuse(
+                lane_code,
+                how_to_proceed.classified(lane_word),
+                Some(serde_json::json!(subject)),
+                serde_json::json!({}),
+            ))
         }
         // **A right no code knows.** Names the words that are known, so the way
         // forward is in the refusal.
@@ -2273,15 +2276,13 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                  The rights known here are: {}.",
                 known.join(", ")
             ));
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": right,
-                "wrote": false,
-            });
-            how_to_proceed.write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+
+            Ok(crate::answer::refuse(
+                lane_code,
+                how_to_proceed.classified(lane_word),
+                Some(serde_json::json!(right)),
+                serde_json::json!({}),
+            ))
         }
         // **The claim path's own refusal, not a caller mistake about shape.**
         // A second claimant told no while the lease is fresh — the same
@@ -2302,17 +2303,16 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                     &(until - jojobot_domain::session::LEASE_FRESHNESS).to_string(),
                 )
             ));
-            let mut body = serde_json::json!({
-                "status": "blocked", "refusal_code": "MemoryRefusal",
-                "attempted": role,
-                "wrote": false,
-                "holder": holder,
-                "until": until.to_string(),
-            });
-            how_to_proceed.write_into(&mut body);
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                body.to_string(),
-            )]))
+
+            Ok(crate::answer::refuse(
+                lane_code,
+                how_to_proceed.classified(lane_word),
+                Some(serde_json::json!(role)),
+                serde_json::json!({
+                    "holder": holder,
+                    "until": until.to_string(),
+                }),
+            ))
         }
         other => Err(memory_error(other)),
     }
@@ -2327,6 +2327,7 @@ pub(crate) fn memory_error(e: MemoryError) -> McpError {
     }
     let code = memory_refusal_code(&e);
     let word = memory_fix_by(&e);
+    // TEMPORARY(9.3.6) `q-936-answer-path` A7: protocol errors remain outside refuse.
     crate::answer::stamp_error_code(memory_error_arms(e), word, code)
 }
 

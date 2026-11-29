@@ -138,13 +138,13 @@ fn no_box_for(attempted: &str, why: NoBox) -> CallToolResult {
     } else {
         WayForward::from(how_to_proceed)
     };
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "NoBoxFor",
-        "attempted": attempted,
-        "wrote": false,
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        "NoBoxFor",
+        how_to_proceed,
+        Some(serde_json::json!(attempted)),
+        serde_json::json!({}),
+    )
 }
 
 impl Jojobot {

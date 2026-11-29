@@ -72,9 +72,6 @@ pub(crate) fn booting_unknown(
     }
     .into();
     let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "BootingUnknown",
-        "attempted": attempted.as_str(),
-        "wrote": false,
         // **The roster, not only the near misses.** `candidates` answers "did
         // you mean one of these"; it is empty whenever nothing resembles the
         // name, and that is exactly the caller who most needs to be told who
@@ -85,9 +82,14 @@ pub(crate) fn booting_unknown(
     if let Some(left_out) = bots_left_out(left_out) {
         body["bots_left_out"] = left_out;
     }
-    how_to_proceed.write_into(&mut body);
+
     reads.note(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+    crate::answer::refuse(
+        "BootingUnknown",
+        how_to_proceed,
+        Some(serde_json::json!(attempted.as_str())),
+        body,
+    )
 }
 
 /// **The bots a roster names, and how many it leaves out.** At most

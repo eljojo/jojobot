@@ -124,13 +124,13 @@ pub(crate) fn private_box(id: &MessageId) -> CallToolResult {
          their handle."
     )
     .into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "PrivateBox",
-        "attempted": id.as_str(),
-        "wrote": false,
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        "PrivateBox",
+        how_to_proceed,
+        Some(serde_json::json!(id.as_str())),
+        serde_json::json!({}),
+    )
 }
 
 /// **The refusal for a message whose box the board did not list.** The box was
@@ -142,13 +142,13 @@ pub(crate) fn box_moved(id: &MessageId) -> CallToolResult {
         "Nothing was delivered and nothing moved. The box that message '{id}' sits in changed \
          its name while this call ran, so it could not be judged. Send the same call again."
     ));
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "BoxMoved",
-        "attempted": id.as_str(),
-        "wrote": false,
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        "BoxMoved",
+        how_to_proceed,
+        Some(serde_json::json!(id.as_str())),
+        serde_json::json!({}),
+    )
 }
 
 impl Jojobot {

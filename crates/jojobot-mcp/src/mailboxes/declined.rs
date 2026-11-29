@@ -30,14 +30,15 @@ pub(crate) fn not_yours(id: &MessageId, theirs: &MailboxName, above: bool) -> Ca
              need. Your own mail is read_mailbox, which needs no id and no name."
     )
     .into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "NotYours",
-        "attempted": id.as_str(),
-        "wrote": false,
-        "mailbox": theirs.as_str(),
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        "NotYours",
+        how_to_proceed,
+        Some(serde_json::json!(id.as_str())),
+        serde_json::json!({
+            "mailbox": theirs.as_str(),
+        }),
+    )
 }
 
 /// One gate, because there is one way to meet a box name: by naming one that
@@ -93,23 +94,18 @@ pub(crate) fn mailbox_blocked_body(
     candidates: Option<&[MailboxMatch]>,
     how_to_proceed: impl Into<WayForward>,
 ) -> CallToolResult {
-    assert!(
-        crate::answer::listed_refusal_code(code),
-        "unlisted refusal code"
-    );
-    let how_to_proceed = how_to_proceed.into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": code,
-        "attempted": attempted,
-        "wrote": false,
-        "candidates": candidates
-            .unwrap_or_default()
-            .iter()
-            .map(mailbox_candidate_json)
-            .collect::<Vec<_>>(),
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+    crate::answer::refuse(
+        code,
+        how_to_proceed,
+        Some(serde_json::json!(attempted)),
+        serde_json::json!({
+            "candidates": candidates
+                .unwrap_or_default()
+                .iter()
+                .map(mailbox_candidate_json)
+                .collect::<Vec<_>>(),
+        }),
+    )
 }
 
 /// **A title the record cannot carry**, answered as a refusal a caller can act
@@ -155,7 +151,12 @@ pub(crate) fn subject_declined(attempted: &str, said: &MailboxError) -> CallTool
 /// [`crate::boundary`]. What an agent needs is that retrying will not help
 /// and that the message is unhandled.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
-pub(crate) fn mailbox_quarantined(attempted: &str, reason: &str) -> CallToolResult {
+pub(crate) fn mailbox_quarantined(
+    code: &'static str,
+    word: Option<FixBy>,
+    attempted: &str,
+    reason: &str,
+) -> CallToolResult {
     let how_to_proceed: WayForward = format!(
         "{NOTHING_RAN}, and retrying will not help — this is not a missing message. \
              jojobot can see {attempted} but cannot read it as a message, so no verb will act \
@@ -164,14 +165,15 @@ pub(crate) fn mailbox_quarantined(attempted: &str, reason: &str) -> CallToolResu
              so rather than reporting it delivered."
     )
     .into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "MailboxQuarantined",
-        "attempted": attempted,
-        "wrote": false,
-        "reason": crate::boundary::unreadable(&format!("message {attempted}"), reason),
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        code,
+        how_to_proceed.classified(word),
+        Some(serde_json::json!(attempted)),
+        serde_json::json!({
+            "reason": crate::boundary::unreadable(&format!("message {attempted}"), reason),
+        }),
+    )
 }
 
 /// **Told apart from [`mailbox_quarantined`] in every word.** Damage says a
@@ -179,6 +181,8 @@ pub(crate) fn mailbox_quarantined(attempted: &str, reason: &str) -> CallToolResu
 /// "repair" at all — there is nothing broken here.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn mailbox_quarantined_on_purpose(
+    code: &'static str,
+    word: Option<FixBy>,
     attempted: &str,
     by: &str,
     reason: &str,
@@ -189,15 +193,16 @@ pub(crate) fn mailbox_quarantined_on_purpose(
          fault, and lifting it is not something this call can do."
     )
     .into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "MailboxQuarantinedOnPurpose",
-        "attempted": attempted,
-        "wrote": false,
-        "quarantined_by": by,
-        "quarantine_reason": reason,
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        code,
+        how_to_proceed.classified(word),
+        Some(serde_json::json!(attempted)),
+        serde_json::json!({
+            "quarantined_by": by,
+            "quarantine_reason": reason,
+        }),
+    )
 }
 
 /// **A bot named a message that is not in its own box.** The write side's
@@ -206,21 +211,28 @@ pub(crate) fn mailbox_quarantined_on_purpose(
 /// on purpose: a bot's reach over mail it did not receive is one rule, not
 /// two.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
-pub(crate) fn mailbox_not_your_message(attempted: &str, mailbox: &str, by: &str) -> CallToolResult {
+pub(crate) fn mailbox_not_your_message(
+    code: &'static str,
+    word: Option<FixBy>,
+    attempted: &str,
+    mailbox: &str,
+    by: &str,
+) -> CallToolResult {
     let how_to_proceed: WayForward = format!(
         "Nothing was written. Message '{attempted}' is in '{mailbox}', not '{by}' — a message is \
          finished or set aside only by the owner of the box it is in. To reach that owner, post_message writes into their box \
          without reading it, which is the shape of a request."
     )
     .into();
-    let mut body = serde_json::json!({
-        "status": "blocked", "refusal_code": "MailboxNotYourMessage",
-        "attempted": attempted,
-        "wrote": false,
-        "mailbox": mailbox,
-    });
-    how_to_proceed.write_into(&mut body);
-    CallToolResult::success(vec![ContentBlock::text(body.to_string())])
+
+    crate::answer::refuse(
+        code,
+        how_to_proceed.classified(word),
+        Some(serde_json::json!(attempted)),
+        serde_json::json!({
+            "mailbox": mailbox,
+        }),
+    )
 }
 
 /// The mailbox half of [`memory_declined`]: an id that names nothing, and the
@@ -229,11 +241,7 @@ pub(crate) fn mailbox_not_your_message(attempted: &str, mailbox: &str, by: &str)
 /// — in one shape.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn mailbox_declined(e: MailboxError) -> Result<CallToolResult, McpError> {
-    let code = mailbox_refusal_code(&e);
-    let word = mailbox_fix_by(&e);
     mailbox_declined_arms(e)
-        .map(|answered| stamp(answered, word, code))
-        .map_err(|error| crate::answer::stamp_error_code(error, word, code))
 }
 
 /// **The word every mailbox refusal wears, in one exhaustive match.** No
@@ -265,11 +273,19 @@ pub(crate) fn mailbox_fix_by(e: &MailboxError) -> Option<FixBy> {
 }
 
 fn mailbox_declined_arms(e: MailboxError) -> Result<CallToolResult, McpError> {
-    match e {
-        MailboxError::UnknownMessage { attempted } => Ok(mailbox_blocked_body(
-            "MailboxDeclinedArms",
-            &attempted,
+    let code = mailbox_refusal_code(&e);
+    let word = mailbox_fix_by(&e);
+    let blocked = |attempted: &str, text: String| {
+        mailbox_blocked_body(
+            code,
+            attempted,
             None,
+            WayForward::from(text).classified(word),
+        )
+    };
+    match e {
+        MailboxError::UnknownMessage { attempted } => Ok(blocked(
+            &attempted,
             format!(
                 "{NOTHING_RAN}. No message jojobot holds has the id '{attempted}', in any \
                  mailbox. Ids are minted by jojobot and handed back by search, read_mailbox and \
@@ -277,59 +293,54 @@ fn mailbox_declined_arms(e: MailboxError) -> Result<CallToolResult, McpError> {
             ),
         )),
         MailboxError::Quarantined { attempted, reason } => {
-            Ok(mailbox_quarantined(&attempted, &reason))
+            Ok(mailbox_quarantined(code, word, &attempted, &reason))
         }
         MailboxError::QuarantinedOnPurpose {
             attempted,
             by,
             reason,
-        } => Ok(mailbox_quarantined_on_purpose(&attempted, &by, &reason)),
+        } => Ok(mailbox_quarantined_on_purpose(
+            code, word, &attempted, &by, &reason,
+        )),
         MailboxError::NotYourMessage {
             attempted,
             mailbox,
             by,
-        } => Ok(mailbox_not_your_message(&attempted, &mailbox, &by)),
+        } => Ok(mailbox_not_your_message(
+            code, word, &attempted, &mailbox, &by,
+        )),
         // **A processed message is archived and stays readable**, so there is
         // nothing to do but leave it: the error says so.
-        MailboxError::AlreadyProcessed { ref attempted } => Ok(mailbox_blocked_body(
-            "MailboxDeclinedArms",
+        MailboxError::AlreadyProcessed { ref attempted } => Ok(blocked(
             attempted,
-            None,
             format!("Nothing was written: {e}. read_message returns it."),
         )),
         // **A superseded message is final and stays readable**, so there is
         // nothing to do but leave it: the error says so.
-        MailboxError::AlreadySuperseded { ref attempted } => Ok(mailbox_blocked_body(
-            "MailboxDeclinedArms",
+        MailboxError::AlreadySuperseded { ref attempted } => Ok(blocked(
             attempted,
-            None,
             format!("Nothing was written: {e}. read_message returns it."),
         )),
         // The reason already says what was not written and what to send
         // instead, so it is the way forward as it stands.
-        MailboxError::CannotSupersede(ref refusal) => Ok(mailbox_blocked_body(
-            "MailboxDeclinedArms",
-            refusal.attempted(),
-            None,
-            refusal.to_string(),
-        )),
+        MailboxError::CannotSupersede(ref refusal) => {
+            Ok(blocked(refusal.attempted(), refusal.to_string()))
+        }
         // **A malformed name or id is a caller mistake, so it is an answer**
         // (rule 68). The payload of these two IS the value that was refused,
         // so the caller sees what jojobot read.
         MailboxError::InvalidName(ref value) | MailboxError::InvalidMessageId(ref value) => {
-            Ok(mailbox_malformed(&value.clone(), &e))
+            Ok(mailbox_malformed(code, word, &value.clone(), &e))
         }
         // The same answer, with nothing to put in `attempted`: what this
         // refuses is the message the call carried, not something it named.
-        MailboxError::InvalidMessage(_) => Ok(mailbox_malformed("", &e)),
+        MailboxError::InvalidMessage(_) => Ok(mailbox_malformed(code, word, "", &e)),
         // **A refusal nothing in the call can reach** (rule 68), the same
         // shape `memory_declined` gives `MemoryError::KindsNeverLoaded`: the
         // kind set is loaded at startup and no verb re-reads it, so "send it
         // again" is advice that cannot succeed. This says who repairs it.
-        MailboxError::KindsNeverLoaded => Ok(mailbox_blocked_body(
-            "MailboxDeclinedArms",
+        MailboxError::KindsNeverLoaded => Ok(blocked(
             "",
-            None,
             format!(
                 "{NOTHING_RAN}: {e}. The call is not what is wrong, and sending it again \
                  will not help: jojobot loaded no kinds when it started, and nothing a caller \
@@ -350,16 +361,22 @@ fn mailbox_declined_arms(e: MailboxError) -> Result<CallToolResult, McpError> {
 /// Each of these faults has more than one cause and the validators gain new
 /// ones; a refusal that named them would be a catalogue that goes stale on the
 /// day it is added to (rule 106).
-fn mailbox_malformed(attempted: &str, said: &MailboxError) -> CallToolResult {
+fn mailbox_malformed(
+    code: &'static str,
+    word: Option<FixBy>,
+    attempted: &str,
+    said: &MailboxError,
+) -> CallToolResult {
     mailbox_blocked_body(
-        "MailboxMalformed",
+        code,
         attempted,
         None,
-        format!(
+        WayForward::from(format!(
             "Nothing was written: {said}. Nothing about this needs the operator and nothing is \
              missing from the board — the call itself is what jojobot cannot carry out. Send it \
              again with that fixed."
-        ),
+        ))
+        .classified(word),
     )
 }
 
@@ -369,6 +386,7 @@ fn mailbox_malformed(attempted: &str, said: &MailboxError) -> CallToolResult {
 pub(crate) fn mailbox_error(e: MailboxError) -> McpError {
     let code = mailbox_refusal_code(&e);
     let word = mailbox_fix_by(&e);
+    // TEMPORARY(9.3.6) `q-936-answer-path` A7: protocol errors remain outside refuse.
     crate::answer::stamp_error_code(mailbox_error_arms(e), word, code)
 }
 
