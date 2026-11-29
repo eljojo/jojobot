@@ -270,6 +270,10 @@ async fn a_graph_read_builds_one_document_and_keeps_its_answer() {
         assert_eq!(answer.objects[0].entity.id.as_str(), "work:alpha");
         assert_eq!(answer.objects[0].fields["k"], "2000");
         assert_eq!(answer.objects[0].facts.len(), if facts { 2001 } else { 0 });
+        assert_eq!(answer.objects[0].facts_held, 2001);
+        if !facts {
+            assert_eq!(State::facts_counted(), 0, "facts were not requested");
+        }
         assert_eq!(State::scans_counted(), 1, "one document, facts={facts}");
     }
 }

@@ -174,14 +174,28 @@ impl State {
     /// **The document of one thing as its scan serves it**, from the State
     /// alone. `None` when the State holds no such thing.
     pub fn document_scan(&self, object: &ObjectId, declared: &[DeclaredType]) -> Option<DocScan> {
+        self.graph_scan(object, declared, true).map(|(doc, _)| doc)
+    }
+
+    pub(crate) fn graph_scan(
+        &self,
+        object: &ObjectId,
+        declared: &[DeclaredType],
+        facts: bool,
+    ) -> Option<(DocScan, usize)> {
         let thing = self.scan(object, declared)?;
+        let facts_held = thing.claims.len();
         let handle = self.handle_of(&thing.object)?;
         let entity = self.entity(&handle)?;
-        let facts = thing
-            .claims
-            .iter()
-            .filter_map(|(record, _)| self.fact(record))
-            .collect();
+        let facts = if facts {
+            thing
+                .claims
+                .iter()
+                .filter_map(|(record, _)| self.fact(record))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let unmapped = thing
             .unmapped
             .iter()
@@ -202,28 +216,31 @@ impl State {
                 }
             })
             .collect();
-        Some(DocScan {
-            doc_id: thing.object.0.clone(),
-            title: entity.name.clone(),
-            prose: self.layered_prose(
-                &thing.object,
-                thing.body.metadata.get("prose").map_or("", String::as_str),
-            ),
-            entity: Some(entity),
-            facts,
-            fields: thing.fields.clone(),
-            field_links: thing
-                .field_links
-                .iter()
-                .map(|(key, objects)| {
-                    (
-                        key.clone(),
-                        objects.iter().map(|o| self.served_handle(o)).collect(),
-                    )
-                })
-                .collect(),
-            owner: None,
-            unmapped,
-        })
+        Some((
+            DocScan {
+                doc_id: thing.object.0.clone(),
+                title: entity.name.clone(),
+                prose: self.layered_prose(
+                    &thing.object,
+                    thing.body.metadata.get("prose").map_or("", String::as_str),
+                ),
+                entity: Some(entity),
+                facts,
+                fields: thing.fields.clone(),
+                field_links: thing
+                    .field_links
+                    .iter()
+                    .map(|(key, objects)| {
+                        (
+                            key.clone(),
+                            objects.iter().map(|o| self.served_handle(o)).collect(),
+                        )
+                    })
+                    .collect(),
+                owner: None,
+                unmapped,
+            },
+            facts_held,
+        ))
     }
 }

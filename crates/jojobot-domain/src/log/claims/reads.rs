@@ -428,6 +428,8 @@ impl State {
     /// write whose bot only a run names, through the sessions, reads `false`
     /// here, which is "not known to be another bot's".
     pub fn fact(&self, record: &RecordId) -> Option<memory::Fact> {
+        #[cfg(test)]
+        super::FACTS_COUNTED.with(|n| n.set(n.get() + 1));
         let held = self.records.get(record)?;
         let claim = &held.claim;
         let home = self.handle_of(&claim.home)?;

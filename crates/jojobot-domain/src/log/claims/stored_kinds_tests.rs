@@ -84,3 +84,44 @@ async fn the_reads_of_a_stored_thing_decode_its_archived_kind() {
         "the refusal the reads are held clear of reads as written: {refused}"
     );
 }
+
+#[test]
+fn index_read_kinds_follow_apply_and_snapshot_restore() {
+    let mut state = State::default();
+    let key = object("not-a-kind-prefix");
+    let mut row = body(super::KIND_OBJECT, "alpha");
+    let apply = |state: &mut State, row: &super::ObjectBody, at| {
+        state.apply_at(
+            &under(
+                None,
+                None,
+                ClaimEvent::ObjectBaselined {
+                    object: key.clone(),
+                    body: row.clone(),
+                },
+            ),
+            crate::log::Position(at),
+        );
+    };
+    apply(&mut state, &row, 1);
+    assert_eq!(state.kind_objects().count(), 1);
+    assert!(state.kind_set().standing("alpha").is_ok());
+    row.name = "beta".into();
+    apply(&mut state, &row, 2);
+    assert!(state.kind_set().standing("alpha").is_err());
+    assert!(state.kind_set().standing("beta").is_ok());
+    let bytes = serde_json::to_vec(&state).unwrap();
+    let restored = serde_json::from_slice::<State>(&bytes)
+        .unwrap()
+        .restored()
+        .unwrap();
+    assert_eq!(restored.declared_kinds(), state.declared_kinds());
+    assert_eq!(restored.kind_objects().count(), 1);
+    row.archived = true;
+    apply(&mut state, &row, 3);
+    assert!(state.declared_kinds().is_empty());
+    assert_eq!(state.kind_objects().count(), 1);
+    row.kind.0 = "work".into();
+    apply(&mut state, &row, 4);
+    assert_eq!(state.kind_objects().count(), 0);
+}

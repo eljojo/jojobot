@@ -90,6 +90,9 @@ pub(super) async fn check_whole_selection(
     // **Read out what the lookup did not prove**, and let the one check say what
     // it says over a full scan. Its two halves read the selection and the world,
     // so each is read whole or the other half would call a held key unheld.
+    let mut whole = query.clone();
+    whole.include.facts = true;
+    whole.include.prose = false;
     let mut scanned: Vec<DocScan> = Vec::with_capacity(entities.len());
     for entity in entities {
         if entity.kind.is_projected() {
@@ -101,7 +104,8 @@ pub(super) async fn check_whole_selection(
             );
         } else if selected.contains(&entity.id) || walks_by_keys {
             let mut unreadable = BTreeMap::new();
-            let doc = read_doc(store, entity, false, &query.masked, &mut unreadable).await?;
+            let doc =
+                read_doc(store, entity, &whole, &mut unreadable, &mut BTreeMap::new()).await?;
             if let Some(error) = unreadable.remove(&entity.id) {
                 return Err(error);
             }

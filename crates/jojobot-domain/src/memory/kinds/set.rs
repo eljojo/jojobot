@@ -6,30 +6,30 @@ use crate::memory::types::Origin;
 /// What a store declares, as the store reports it. Two stores in one process
 /// hold two of these, and each answers for itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct KindSet(Vec<(String, Origin)>);
+pub struct KindSet(std::sync::Arc<Vec<(String, Origin)>>);
 
 impl KindSet {
     /// **A store's declared kinds.** Each token is interned: a kind a store declares
     /// parses for the rest of the process, and a token nobody declared never does.
     pub fn new(held: Vec<(String, Origin)>) -> Self {
         super::intern_declared(held.iter().map(|(token, _)| token));
-        KindSet(held)
+        KindSet(std::sync::Arc::new(held))
     }
 
     /// **The kinds this build ships and nothing else**, for a case that judges a
     /// handle against a store that was seeded and declared no kind of its own.
     pub fn shipped() -> Self {
-        KindSet(
+        KindSet(std::sync::Arc::new(
             super::SHIPPED
                 .iter()
                 .map(|token| (token.to_string(), Origin::Shipped))
                 .collect(),
-        )
+        ))
     }
 
     /// **The declarations this set holds**, each kind with its origin.
     pub fn declared(&self) -> Vec<(String, Origin)> {
-        self.0.clone()
+        self.0.as_ref().clone()
     }
 
     /// **The kind a declared token names**, or which kind of nothing it found: the

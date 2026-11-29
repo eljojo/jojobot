@@ -26,6 +26,7 @@ use crate::memory::{
 /// facts are returned separately, so they are neither built nor rendered twice.
 pub(crate) struct GraphDocument {
     pub facts: Vec<Fact>,
+    pub facts_held: usize,
     pub scan: Result<Option<DocScan>, MemoryError>,
 }
 
@@ -553,14 +554,17 @@ impl Reads {
     pub(crate) async fn graph_document(
         &self,
         entity: &EntityId,
+        facts: bool,
     ) -> Result<GraphDocument, MemoryError> {
         self.named_of("recall", entity.as_str())?;
         self.leased(entity).await?;
         let answered = self.served(entity, |state, object, declared| {
-            let mut doc = state
-                .document_scan(object, declared)
+            // Damaged pointers must still report their refusal even when claims
+            // are omitted. Sound images need no claim projection for that check.
+            let (mut doc, facts_held) = state
+                .graph_scan(object, declared, facts || !state.merge_damage.is_empty())
                 .ok_or_else(|| contradicted(entity))?;
-            let had_content = !doc.prose.is_empty() || !doc.facts.is_empty();
+            let had_content = !doc.prose.is_empty() || facts_held > 0;
             let facts = rendered_facts(state, std::mem::take(&mut doc.facts))?;
             let scan = (|| {
                 self.named("scan_entity")?;
@@ -580,7 +584,11 @@ impl Reads {
                 }
                 Ok(scan)
             })();
-            Ok(GraphDocument { facts, scan })
+            Ok(GraphDocument {
+                facts,
+                facts_held,
+                scan,
+            })
         });
         self.followed("recall").await;
         answered

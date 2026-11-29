@@ -551,6 +551,7 @@ impl Eq for HeldFields {}
 #[cfg(test)]
 thread_local! {
     static FOLDS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FACTS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SCANS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VISITS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BUILDS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -574,6 +575,14 @@ struct DisplacedNote {
 )]
 pub struct State {
     objects: BTreeMap<ObjectId, ObjectBody>,
+    /// Kind rows and their standing declarations, maintained as object events apply.
+    /// Snapshots rebuild these indexes from the object rows.
+    #[serde(skip)]
+    #[schemars(skip)]
+    kind_rows: BTreeSet<ObjectId>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    kind_snapshot: crate::memory::kinds::KindSet,
     addresses: BTreeMap<String, ObjectId>,
     redirects: BTreeMap<ObjectId, ObjectId>,
     /// The spellings an object answered to once and no longer does, for the
@@ -726,6 +735,13 @@ impl State {
             return Err(format!("the State keeps the position zero in {place}"));
         }
         self.rebuild_declared_snapshot();
+        self.kind_rows = self
+            .objects
+            .iter()
+            .filter(|(_, body)| body.kind.0 == KIND_OBJECT)
+            .map(|(object, _)| object.clone())
+            .collect();
+        self.rebuild_kind_snapshot();
         Ok(self)
     }
 
@@ -747,6 +763,14 @@ impl State {
             ClaimEvent::ObjectBaselined { object, body } => {
                 let held = self.objects.insert(object.clone(), body.clone());
                 self.keep_object(held.as_ref(), body);
+                if body.kind.0 == KIND_OBJECT || self.kind_rows.contains(object) {
+                    if body.kind.0 == KIND_OBJECT {
+                        self.kind_rows.insert(object.clone());
+                    } else {
+                        self.kind_rows.remove(object);
+                    }
+                    self.rebuild_kind_snapshot();
+                }
                 let before = held.map(|held| held.parent);
                 self.index_object(object, before, &body.parent);
             }
@@ -755,6 +779,14 @@ impl State {
                 self.record_object_version(object, body.clone(), None, event, position);
                 let held = self.objects.insert(object.clone(), body.clone());
                 self.keep_object(held.as_ref(), body);
+                if body.kind.0 == KIND_OBJECT || self.kind_rows.contains(object) {
+                    if body.kind.0 == KIND_OBJECT {
+                        self.kind_rows.insert(object.clone());
+                    } else {
+                        self.kind_rows.remove(object);
+                    }
+                    self.rebuild_kind_snapshot();
+                }
                 let before = held.map(|held| held.parent);
                 self.index_object(object, before, &body.parent);
                 if let Some(at) = event.imported_source_time.or(event.written_at) {
@@ -1220,21 +1252,25 @@ impl State {
     /// metadata; no handle names it. An empty answer is a State no reconcile has
     /// filled with kinds yet.
     pub fn declared_kinds(&self) -> Vec<(String, crate::memory::types::Origin)> {
-        let mut kinds: Vec<_> = self
-            .kind_objects()
-            .filter(|(_, body)| !body.archived)
-            .map(|(token, body)| (token.to_string(), kind_origin(body)))
-            .collect();
-        kinds.sort();
-        kinds
+        self.kind_snapshot.declared()
     }
 
     /// **The kinds this State declares, as the set a handle is judged against.**
     /// A State is one store's image, so two stores in one process are judged by
     /// two sets.
     pub fn kind_set(&self) -> crate::memory::kinds::KindSet {
+        self.kind_snapshot.clone()
+    }
+
+    fn rebuild_kind_snapshot(&mut self) {
         self.intern_every_kind();
-        crate::memory::kinds::KindSet::new(self.declared_kinds())
+        let mut kinds: Vec<_> = self
+            .kind_objects()
+            .filter(|(_, body)| !body.archived)
+            .map(|(token, body)| (token.to_string(), kind_origin(body)))
+            .collect();
+        kinds.sort();
+        self.kind_snapshot = crate::memory::kinds::KindSet::new(kinds);
     }
 
     /// **Make every kind this State holds an object for parse, archived ones too.**
@@ -1247,12 +1283,9 @@ impl State {
 
     /// **Every kind object, archived or not**, with its token.
     pub fn kind_objects(&self) -> impl Iterator<Item = (&str, &ObjectBody)> {
-        // Kind identities occupy one ordered range; ordinary things are never kind rows.
-        self.objects
-            .range(ObjectId(import::KIND_PREFIX.to_string())..)
-            .take_while(|(object, _)| object.0.starts_with(import::KIND_PREFIX))
-            .map(|(_, body)| body)
-            .filter(|body| body.kind.0 == KIND_OBJECT)
+        self.kind_rows
+            .iter()
+            .filter_map(|object| self.objects.get(object))
             .map(|body| (body.name.as_str(), body))
     }
 
@@ -1928,6 +1961,7 @@ impl State {
     #[cfg(test)]
     pub(crate) fn reset_folds_counted() {
         FOLDS_COUNTED.with(|n| n.set(0));
+        FACTS_COUNTED.with(|n| n.set(0));
         SCANS_COUNTED.with(|n| n.set(0));
         VISITS_COUNTED.with(|n| n.set(0));
         BUILDS_COUNTED.with(|n| n.set(0));
@@ -1970,6 +2004,11 @@ impl State {
     #[cfg(test)]
     pub(super) fn note_trail_write() {
         TRAIL_WRITES_COUNTED.with(|n| n.set(n.get() + 1));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn facts_counted() -> usize {
+        FACTS_COUNTED.with(std::cell::Cell::get)
     }
 
     /// The count of things a read built a scan of on this thread, for a case.

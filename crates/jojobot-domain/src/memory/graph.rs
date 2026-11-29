@@ -3744,6 +3744,7 @@ pub async fn walk_in_window(
     // full read that follows, so an object is read once whichever way it is served.
     let mut pre_read: HashMap<EntityId, PreRead> = HashMap::new();
     let mut unreadable_scans = BTreeMap::new();
+    let mut facts_held = BTreeMap::new();
 
     // **A browse that asks nothing of what a thing holds is decided by the
     // entities alone**, so its objects are selected from the index and read
@@ -3786,8 +3787,9 @@ pub async fn walk_in_window(
                     .filter(|entity| chosen.contains(&entity.id))
                     .collect();
                 for entity in masked_candidates {
-                    let doc = read_doc(store, entity, false, &query.masked, &mut unreadable_scans)
-                        .await?;
+                    let doc =
+                        read_doc(store, entity, query, &mut unreadable_scans, &mut facts_held)
+                            .await?;
                     if resolve_keys(
                         kinds,
                         std::slice::from_ref(&doc),
@@ -3871,7 +3873,7 @@ pub async fn walk_in_window(
                     .filter(|entity| query.select.counts_as_left_out(entity))
                 {
                     left_out.push(
-                        read_doc(store, entity, false, &query.masked, &mut unreadable_scans)
+                        read_doc(store, entity, query, &mut unreadable_scans, &mut facts_held)
                             .await?,
                     );
                 }
@@ -3909,9 +3911,9 @@ pub async fn walk_in_window(
                 let doc = read_doc(
                     store,
                     &shell.entity,
-                    query.include.prose,
-                    &query.masked,
+                    query,
                     &mut unreadable_scans,
+                    &mut facts_held,
                 )
                 .await?;
                 let Some(mut object) = resolve_keys(
@@ -3927,6 +3929,9 @@ pub async fn walk_in_window(
                     pre_read.insert(shell.entity.id.clone(), PreRead { doc, filled: None });
                     continue;
                 };
+                if let Some(count) = facts_held.get(&object.entity.id) {
+                    object.facts_held = *count;
+                }
                 fill_revision_counts(store, &mut object).await;
                 fill_ages(store, &mut object).await;
                 pre_read.insert(
@@ -4029,14 +4034,7 @@ pub async fn walk_in_window(
             scanned.push(match pre_read.get(&entity.id) {
                 Some(read) => read.doc.clone(),
                 None => {
-                    read_doc(
-                        store,
-                        entity,
-                        query.include.prose,
-                        &query.masked,
-                        &mut unreadable_scans,
-                    )
-                    .await?
+                    read_doc(store, entity, query, &mut unreadable_scans, &mut facts_held).await?
                 }
             });
         } else {
@@ -4054,6 +4052,11 @@ pub async fn walk_in_window(
         }
     }
     let mut found = resolve_keys(kinds, &scanned, &declarations, query, keys_here, standing)?;
+    for object in &mut found.objects {
+        if let Some(count) = facts_held.get(&object.entity.id) {
+            object.facts_held = *count;
+        }
+    }
     // **The history is read after the shape is decided**, once per object in
     // the answer: the walk cannot know which objects it will return, and a read
     // of every entity's writes would pay for the ones nobody asked about.
@@ -4125,13 +4128,24 @@ struct PreRead {
 async fn read_doc(
     store: &Reads,
     entity: &Entity,
-    prose: bool,
-    masked: &BTreeMap<EntityId, Vec<String>>,
+    query: &GraphQuery,
     unreadable_scans: &mut BTreeMap<EntityId, MemoryError>,
+    facts_held: &mut BTreeMap<EntityId, usize>,
 ) -> Result<DocScan, MemoryError> {
     // **A thing the State cannot serve is named, and the rest of the walk is served**
     // (rule 130): its records, fields and scan are all the same refusal.
-    let document = match store.graph_document(&entity.id).await {
+    // Decision replacement words and a named topic's decisions are carried
+    // independently of include.facts.
+    let reads_facts = query.include.facts
+        || query.follow.is_some()
+        || query.select.filters_records()
+        // Without candidates the scan also distinguishes a key held only on
+        // records from a key that nothing holds.
+        || (query.select.candidates.is_none()
+            && query.select.subject.is_none()
+            && query.select.fields.iter().any(|field| field.tree.is_some()))
+        || entity.kind == super::EntityKind::DECISION;
+    let document = match store.graph_document(&entity.id, reads_facts).await {
         Ok(document) => document,
         Err(error) => {
             unreadable_scans.insert(entity.id.clone(), error);
@@ -4148,6 +4162,7 @@ async fn read_doc(
             });
         }
     };
+    facts_held.insert(entity.id.clone(), document.facts_held);
     let facts = document.facts;
     // The scan carries the folded fields, so a readable scan costs no read of its
     // own. A failed scan is the one case that asks the store for them: the answer
@@ -4173,7 +4188,7 @@ async fn read_doc(
         .as_ref()
         .map(|doc| doc.field_links.clone())
         .unwrap_or_default();
-    let prose = if prose {
+    let prose = if query.include.prose {
         scanned.map(|doc| doc.prose).unwrap_or_default()
     } else {
         String::new()
@@ -4193,7 +4208,7 @@ async fn read_doc(
             );
         }
     }
-    for key in masked.get(&entity.id).into_iter().flatten() {
+    for key in query.masked.get(&entity.id).into_iter().flatten() {
         fields.remove(key);
         field_links.remove(key);
     }
