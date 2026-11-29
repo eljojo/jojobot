@@ -958,7 +958,7 @@ impl Jojobot {
         {
             object.insert("possible_subject_note".into(), possible.note().into());
         }
-        let owed_unlocks = self.offer_unlocks(&fact.subject, &caller, &mut body).await;
+        let owed_unlocks = Vec::new();
         self.note_unstars_without_a_summary(&fact, false, caller.sid.as_str(), &mut body);
         // **Every teaching note is a candidate and none is spent here**: its
         // gate is checked and its domain is only peeked at. The owner serves

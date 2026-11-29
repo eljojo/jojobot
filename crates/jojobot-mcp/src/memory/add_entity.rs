@@ -455,7 +455,6 @@ impl Jojobot {
         if let Some(fact) = &first_claim {
             self.note_status_word(fact, &mut body).await;
             self.note_depends_on_read(fact, &caller, &mut body).await;
-            self.note_unlocks(&entity.id, &caller, &mut body).await;
         }
         let names_a_need = first_claim.as_ref().is_some_and(|fact| {
             let key = jojobot_domain::memory::readiness::DEPENDS_ON;

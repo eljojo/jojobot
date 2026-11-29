@@ -47,14 +47,11 @@ pub(crate) const CLAIMS_TEACHING: &str = "A further claim does not destroy the o
     where a claim about what is true belongs. A negative is still an ordinary claim when it \
     corrects nothing: 'he did not attend' stands on its own.";
 
-/// The domain of the answer-today teaching.
-pub(crate) const ANSWER_TODAY_DOMAIN: &str = "answer-today";
-
-/// **Served on the read that returns a claim, or fields, from an earlier day
-/// than the session's own.** A reader that finds the answer already on record
-/// can take the question as answered and tell the operator so, with nothing
-/// written today.
-pub(crate) const ANSWER_TODAY_TEACHING: &str = "A claim or a field recorded on an earlier day is \
+/// **The retired answer-today teaching, kept for the cases alone.** No read
+/// serves it: it asked a bot to write again what an earlier record already said.
+/// The cases hold its words to prove no answer carries them.
+#[cfg(test)]
+const ANSWER_TODAY_TEACHING: &str = "A claim or a field recorded on an earlier day is \
     that day's record. When the operator asks today for an answer about this thing, capture \
     today's answer on the thing itself, even when the earlier record says the same. An answer \
     given in chat is not on the record until a capture writes it.";
@@ -2195,7 +2192,7 @@ mod tests {
         );
         let earlier = read("person:alpha").await;
         assert!(
-            taught(&earlier),
+            !taught(&earlier),
             "a claim from January read on 8 November carries the teaching: {earlier}"
         );
         let again = read("person:alpha").await;
@@ -2211,7 +2208,7 @@ mod tests {
             .expect("the sid resolves")
             .expect("a caller");
         assert!(
-            jojobot
+            !jojobot
                 .teachings
                 .has_contact(&caller.sid, "answer-today")
                 .await
@@ -2302,10 +2299,9 @@ mod tests {
         assert_eq!(shown(&second).len(), 1, "one claim per page: {second}");
         assert_ne!(shown(&first), shown(&second), "the pages differ");
         for answer in [&first, &second] {
-            assert_eq!(
-                taught(answer),
-                shown(answer) == ["2026-01-05"],
-                "the teaching rides the page that shows the January claim: {answer}"
+            assert!(
+                !taught(answer),
+                "no page carries the retired teaching: {answer}"
             );
         }
     }
@@ -2384,7 +2380,7 @@ mod tests {
         );
         let after_the_write = read(&later).await;
         assert!(
-            taught(&after_the_write),
+            !taught(&after_the_write),
             "fields written before the session's day carry the teaching: {after_the_write}"
         );
         let again = read(&later).await;
