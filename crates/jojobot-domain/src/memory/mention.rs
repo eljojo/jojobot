@@ -1192,17 +1192,6 @@ pub async fn rendered_facts_in<S: roster::NameSource + ?Sized>(
     Ok(())
 }
 
-/// **One claim a write hands back, rendered with the roster its words made.**
-pub async fn rendered_fact_in<S: roster::NameSource + ?Sized>(
-    source: &S,
-    fact: &mut super::Fact,
-    known: &Roster,
-) -> Result<(), super::MemoryError> {
-    let declared = source.declared_types().await?;
-    render_fact_for_reader(&known.kinds, fact, &known.known, &declared);
-    Ok(())
-}
-
 /// **One claim a write hands back, rendered with the names the source holds now.** A write
 /// that renames what its words mention (a merge folds the thing its reason names) cannot
 /// render with the roster it made before it landed: that roster still wears the old
@@ -1413,19 +1402,6 @@ pub async fn prepare_edit<S: roster::NameSource + ?Sized>(
         ..patch
     };
     Ok(super::Guarded::Written((patch, known)))
-}
-
-/// **A claim an edit hands back, rendered as a reader is served it**, with the roster
-/// its words made and the names its stored marks hold.
-pub async fn rendered_edit_in<S: roster::NameSource + ?Sized>(
-    source: &S,
-    fact: &mut super::Fact,
-    known: &Roster,
-) -> Result<(), super::MemoryError> {
-    let declared = source.declared_types().await?;
-    let all = known_beside_in(source, known, &[&*fact], &declared).await?;
-    render_fact_for_reader(&all.kinds, fact, &all.known, &declared);
-    Ok(())
 }
 
 /// **A page resolved for writing, once, over any source of names**: the text to store,

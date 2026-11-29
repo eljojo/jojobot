@@ -801,7 +801,7 @@ impl Writes {
                 memory::validate_new_fact_in(&kinds, record)?;
             }
             memory::validate_new_fact_in(&kinds, &first)?;
-            let (first, known) = match Box::pin(mention::prepare_fact(log, first)).await? {
+            let (first, _) = match Box::pin(mention::prepare_fact(log, first)).await? {
                 Guarded::Written(prepared) => prepared,
                 Guarded::Blocked {
                     attempted,
@@ -858,7 +858,7 @@ impl Writes {
                 crate::request::json_text(&fact.address().to_string()),
             );
             log.finish(&call, &batch, landed).await?;
-            Box::pin(mention::rendered_fact_in(log, &mut fact, &known)).await?;
+            Box::pin(mention::rendered_fact_after(log, &mut fact)).await?;
             Ok(Guarded::Written((entity, fact)))
         })
         .await
@@ -1005,7 +1005,7 @@ impl Writes {
                     },
                 });
             }
-            let (claim, known) = match Box::pin(mention::prepare_fact(log, claim)).await? {
+            let (claim, _) = match Box::pin(mention::prepare_fact(log, claim)).await? {
                 Guarded::Written(prepared) => prepared,
                 Guarded::Blocked {
                     attempted,
@@ -1065,7 +1065,7 @@ impl Writes {
                 crate::request::entity_claim_landed(&entity, &fact),
             )
             .await?;
-            Box::pin(mention::rendered_fact_in(log, &mut fact, &known)).await?;
+            Box::pin(mention::rendered_fact_after(log, &mut fact)).await?;
             Ok(Guarded::Written((entity, fact)))
         })
         .await
@@ -1726,7 +1726,7 @@ impl Writes {
             let call = log.entered("capture").await?;
             log.refused_by_the_case(&fact)?;
             memory::validate_new_fact_in(&log.kinds()?, &fact)?;
-            let (fact, known) = match Box::pin(mention::prepare_fact(log, fact)).await? {
+            let (fact, _) = match Box::pin(mention::prepare_fact(log, fact)).await? {
                 Guarded::Written(prepared) => prepared,
                 Guarded::Blocked {
                     attempted,
@@ -1790,7 +1790,7 @@ impl Writes {
             let mut stored = log
                 .read(|state| state.fact(&admitted.record))?
                 .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
-            mention::rendered_fact_in(log, &mut stored, &known).await?;
+            mention::rendered_fact_after(log, &mut stored).await?;
             Ok(Guarded::Written(stored))
         })
         .await
@@ -1973,7 +1973,7 @@ impl Writes {
                 log.told(&call, vec![renewed.home.clone()], false).await;
                 return Ok(Guarded::Written(renewed));
             }
-            let (patch, known) = match Box::pin(mention::prepare_edit(log, address, patch)).await? {
+            let (patch, _) = match Box::pin(mention::prepare_edit(log, address, patch)).await? {
                 Guarded::Written(prepared) => prepared,
                 Guarded::Blocked {
                     attempted,
@@ -2043,7 +2043,7 @@ impl Writes {
                 .ok_or_else(|| {
                     MemoryError::Store("the edit committed and its claim is not held".to_string())
                 })?;
-            Box::pin(mention::rendered_edit_in(log, &mut stored, &known)).await?;
+            Box::pin(mention::rendered_fact_after(log, &mut stored)).await?;
             Ok(Guarded::Written(stored))
         })
         .await
