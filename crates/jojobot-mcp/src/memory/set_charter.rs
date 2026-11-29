@@ -80,7 +80,7 @@ impl Jojobot {
                        direction, a second call: recall that bot with follow, relation \
                        reports_to, direction in."
     )]
-    // TEMPORARY(9.3.8): off the composer, set_charter.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, set_charter.
     pub(crate) async fn set_charter(
         &self,
         Parameters(args): Parameters<SetCharterArgs>,

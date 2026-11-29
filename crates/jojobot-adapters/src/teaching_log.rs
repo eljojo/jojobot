@@ -120,7 +120,7 @@ pub struct Mark {
     pub taught_at: Timestamp,
 }
 
-/// TEMPORARY(9.3.10) the one-way import of pre-log teaching marks, retained
+/// TEMPORARY(9.3.6) `q-936-tail-baseline-schema` the one-way import of pre-log teaching marks, retained
 /// until the explicit upgrade support boundary. A time that cannot be read
 /// stops the import rather than inventing one.
 pub async fn import_marks(pool: &sqlx::MySqlPool) -> Result<Vec<Mark>, TeachingError> {

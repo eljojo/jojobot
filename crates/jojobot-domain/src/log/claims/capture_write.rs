@@ -117,7 +117,7 @@ pub async fn request_of(
     // **Which bot each run belongs to is asked of a write that could be a thought,
     // and of a write made in a run that names no bot**, for the runs that first
     // wrote the claims on its subject and the run it is written in.
-    // TEMPORARY(9.3.7): sessions reach the log then.
+    // TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then.
     let names_no_bot = request.door.run.is_some()
         && !matches!(
             request.door.actor,

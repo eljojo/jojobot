@@ -50,7 +50,7 @@ pub type BootFloorMeasure = dyn Fn(
 /// request is written in, only for a write that could be a thought
 /// ([`CaptureRequest::could_be_a_thought`]). It reaches no write.
 ///
-/// TEMPORARY(9.3.7): sessions reach the log then, and the door reads the image.
+/// TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the door reads the image.
 pub type RunBotsMeasure = dyn Fn(
         Vec<crate::log::RunId>,
     ) -> std::pin::Pin<

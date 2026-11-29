@@ -702,7 +702,7 @@ impl IndexedSessions {
     }
 }
 
-/// TEMPORARY(9.3.7) the session refresh. A read-path catch-up, not a write reaction: search as a subscriber and a query replaces it in 9.3.8.
+/// TEMPORARY(9.3.6) `q-936-sessions-as-events` the session refresh. A read-path catch-up, not a write reaction: search as a subscriber and a query replaces it in 9.3.8.
 #[async_trait]
 impl Refresh for IndexedSessions {
     async fn refresh(&self) {

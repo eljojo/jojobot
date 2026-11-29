@@ -121,7 +121,7 @@ enum Leaves {
     /// asks the one the add's own [`Index`] check cannot: whether the name is
     /// gone.
     NoIndex(&'static str, &'static str),
-    /// TEMPORARY(9.3.10) the one migration the start adopts from the schema's
+    /// TEMPORARY(9.3.6) `q-936-tail-baseline-schema` the one migration the start adopts from the schema's
     /// shape. A fresh store reaches it: 0074 built the index in its own `ALTER`,
     /// so 0090 is never begun and its index stands. Removing the path means
     /// first making 0090 safe to skip, which waits for the support boundary.
@@ -1054,7 +1054,7 @@ pub enum MigrateError {
 /// and this refuses it rather than adopting it — the marker is what makes
 /// acceptance a fact about this runner instead of a guess about the schema.
 /// **The one named exception is `Leaves::IndexIfMissing`**, which records its
-/// migration without issuing it when the index already stands (TEMPORARY(9.3.10)).
+/// migration without issuing it when the index already stands (TEMPORARY(9.3.6) `q-936-tail-baseline-schema`).
 pub async fn run(pool: &MySqlPool) -> Result<Vec<String>, MigrateError> {
     apply(pool, MIGRATIONS).await
 }

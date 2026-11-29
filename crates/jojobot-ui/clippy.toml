@@ -3,8 +3,9 @@
 future-size-threshold = 16384
 
 # TEMPORARY(9.3.6): a page reads through the query handle and names no store
-# port. The ports stay in the domain until 9.3.8 removes them (rule 682); this
-# list is deleted in the same change. The manifest test in lib.rs holds the list
+# port. The store-trait ban goes with the last store port, owned by
+# `q-936-mail-as-events` and `q-936-sessions-as-events` (rule 682).
+# The manifest test in lib.rs holds the list
 # to every public trait the domain exports, so a new port fails until it is
 # listed here or named there as no store.
 disallowed-types = [

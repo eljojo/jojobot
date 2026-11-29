@@ -1097,7 +1097,7 @@ async fn calls_counted_at_once_under_one_key_are_all_counted() {
     }
 }
 
-/// TEMPORARY(9.3.7) kept witness: W: counter bypass racer (calls).
+/// TEMPORARY(9.3.6) `q-936-sessions-as-events` kept witness: W: counter bypass racer (calls).
 /// **The store keeps every add itself, whoever calls it.** No write gate sits
 /// above the store here: 24 calls counted at the same moment under one key are
 /// 24 in the row, because the real store alone would merge concurrent adds to
@@ -1132,7 +1132,7 @@ async fn calls_counted_at_once_through_the_store_alone_are_all_counted() {
     assert_eq!(held[0].count, 24, "{held:?}");
 }
 
-/// TEMPORARY(9.3.7) kept witness: W: counter bypass racer (served).
+/// TEMPORARY(9.3.6) `q-936-sessions-as-events` kept witness: W: counter bypass racer (served).
 /// **A served total is kept in full through the store alone.** 24 adds to one
 /// run at the same moment leave the run's total and the total of its day both
 /// at the sum of the 24, with no write gate above the store.
@@ -1174,7 +1174,7 @@ async fn served_added_at_once_through_the_store_alone_is_all_kept() {
     assert_eq!(days[0].chars, 240, "the day's total: {days:?}");
 }
 
-/// TEMPORARY(9.3.7) kept witness: W: counter bypass racer (reset).
+/// TEMPORARY(9.3.6) `q-936-sessions-as-events` kept witness: W: counter bypass racer (reset).
 /// **A reset racing adds through the store alone loses nothing.** Adds and resets
 /// of one run are issued at the same moment, with no write gate above the store.
 /// What the resets recorded, plus what the run holds afterwards, is everything
@@ -1432,7 +1432,7 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
     );
 }
 
-/// TEMPORARY(9.3.7) kept witness: Session race (nondeterministic: harden or drop).
+/// TEMPORARY(9.3.6) `q-936-sessions-as-events` kept witness: Session race (nondeterministic: harden or drop).
 /// 🚨 **A conflict is not a store failure, and the caller must be told
 /// which one happened — the session rail's own copy of the memory rail's
 /// case.** A batch of concurrent `set_focus` calls on one session's own
@@ -2732,18 +2732,6 @@ async fn dolt_satisfies_the_record_capacity_contract_when_folded() {
     memory::run_all_record_capacity(&log_contract(&folded)).await;
 }
 
-/// TEMPORARY(9.3.8) kept witness: W: per-store mount, receipt.
-/// **The receipt's own contract, against the real store.**
-#[tokio::test]
-async fn dolt_satisfies_the_receipt_contract() {
-    let pool = shared_database("receipt")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    memory::run_all_receipt(&folded_over(&pool).await).await;
-}
 
 /// **The receipt's own contract, through the fold.** The fold image answers a
 /// claim's writes from what the store gave it, so a receipt the store kept and

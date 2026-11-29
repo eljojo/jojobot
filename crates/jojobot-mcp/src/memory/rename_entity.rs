@@ -94,7 +94,7 @@ impl Jojobot {
                        earlier rename moved it is told what it is called now. The receipt's \
                        `changed` lists changes, or is `nothing` or `not_read`."
     )]
-    // TEMPORARY(9.3.8): off the composer, rename_entity.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, rename_entity.
     pub(crate) async fn rename_entity(
         &self,
         Parameters(args): Parameters<RenameEntityArgs>,
@@ -270,7 +270,7 @@ impl Jojobot {
     /// `request_id`: the box that follows its owner. `before` is the thing as it stood
     /// under its old handle, or an error when this call is finishing a rename an earlier
     /// call wrote and so cannot say what it changed.
-    // TEMPORARY(9.3.8): off the composer, rename_entity.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, rename_entity.
     async fn renamed(
         &self,
         args: &RenameEntityArgs,

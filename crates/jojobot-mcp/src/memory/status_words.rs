@@ -18,7 +18,7 @@ impl Jojobot {
     ///
     /// A read failure leaves the note unworked and names it under `reads_left`.
     /// This bookkeeping must never be the reason the write fails or reads as one.
-    // TEMPORARY(9.3.8): off the composer, capture/add_entity/update_entity/update_fact.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/add_entity/update_entity/update_fact.
     pub(crate) async fn note_status_word(&self, fact: &Fact, body: &mut serde_json::Value) {
         if !kinds::holds_columns(fact.subject.kind_token()) {
             return;

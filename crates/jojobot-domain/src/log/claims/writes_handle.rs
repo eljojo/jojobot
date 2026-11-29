@@ -58,7 +58,7 @@ struct LogPath {
     /// clock from it at each write, and the fixed `clock` is the one it was made with.
     hand: Option<Arc<std::sync::Mutex<Clock>>>,
     /// Which bot each run belongs to, for a capture that carries no job.
-    // TEMPORARY(9.3.7): sessions reach the log then, and the door reads the State.
+    // TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the door reads the State.
     run_bots: Option<Arc<job::RunBotsMeasure>>,
     /// Where what the rules of the declared types found besides a refusal goes: the
     /// domain logs nothing, so the layer that can log tells the handle where.
@@ -542,7 +542,7 @@ impl Writes {
 
     /// **Tell the log path which bot each run belongs to**, for a capture that
     /// carries no job: a lookup that fails refuses the write (rule 130).
-    // TEMPORARY(9.3.7): sessions reach the log then, and the door reads the State.
+    // TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the door reads the State.
     pub fn with_run_bots(mut self, run_bots: Arc<job::RunBotsMeasure>) -> Writes {
         if let Some(log) = &mut self.log {
             log.run_bots = Some(run_bots);

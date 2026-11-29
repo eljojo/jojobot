@@ -57,7 +57,7 @@ fn document_order() -> &'static str {
 }
 
 /// **A move that cannot be honoured, in words that say what to send instead.**
-// TEMPORARY(9.3.8): off the composer, update_fact.
+// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, update_fact.
 pub(super) fn refused(list: &EntityId, why: PlaceError) -> MemoryError {
     let way = match &why {
         PlaceError::NotAPlace(_) => format!(

@@ -837,7 +837,7 @@ impl DoltMemory {
     /// them, where a sid that two runs share answers the active run, else the latest.
     /// A lookup that fails refuses the write: a run whose bot was never read is not a
     /// run with no bot, and the claim could be judged the thing's own (rule 130).
-    /// TEMPORARY(9.3.7): sessions reach the log then, and the State answers this.
+    /// TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the State answers this.
     pub fn run_bots(&self) -> std::sync::Arc<jojobot_domain::log::claims::job::RunBotsMeasure> {
         let pool = self.pool.clone();
         std::sync::Arc::new(move |runs| {

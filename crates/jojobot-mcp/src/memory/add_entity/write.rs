@@ -33,7 +33,7 @@ impl Added {
 }
 
 impl Jojobot {
-    // TEMPORARY(9.3.8): off the composer, add_entity.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, add_entity.
     pub(crate) async fn add_entity_write(
         &self,
         by: Attribution<'_>,

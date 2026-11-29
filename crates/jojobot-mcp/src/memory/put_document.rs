@@ -121,7 +121,7 @@ impl Jojobot {
                        `not_read`. A `request_id` returns the first receipt on a resend and \
                        writes no section twice."
     )]
-    // TEMPORARY(9.3.8): off the composer, put_document.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, put_document.
     pub(crate) async fn put_document(
         &self,
         Parameters(args): Parameters<PutDocumentArgs>,
@@ -492,7 +492,7 @@ impl Jojobot {
 ///
 /// `at` is the section's place, counted from 1, and the number of sections in
 /// the put; `sizes` is the piece as a record reads it and the room for one.
-// TEMPORARY(9.3.8): off the composer, put_document.
+// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, put_document.
 fn section_too_big(
     document: &str,
     at: (usize, usize),

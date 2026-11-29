@@ -73,7 +73,7 @@ impl Jojobot {
                        nothing comes back blocked with the nearest handles. The receipt's \
                        `changed` lists changes, or is `nothing` or `not_read`."
     )]
-    // TEMPORARY(9.3.8): off the composer, archive_entity.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, archive_entity.
     pub(crate) async fn archive_entity(
         &self,
         Parameters(args): Parameters<ArchiveEntityArgs>,
@@ -141,7 +141,7 @@ impl Jojobot {
     /// worked out by the restorer rather than said by the operator, that names
     /// both acts. The restore and the claim are one write: a claim the store
     /// refuses takes the restore back with it, and the entity stays archived.
-    // TEMPORARY(9.3.8): off the composer, archive_entity restore.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, archive_entity restore.
     async fn restore(
         &self,
         handle: &EntityId,
