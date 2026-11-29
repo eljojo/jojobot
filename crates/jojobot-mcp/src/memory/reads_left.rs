@@ -121,6 +121,9 @@ pub(crate) const BOARD_WORD_NOTE: &str = "status_word_note";
 pub(crate) const KEYS_LEFT_NOTE: &str = "keys_left_note";
 /// **The default policy a rhythm got**: left off, since what it holds could not be read.
 pub(crate) const POLICY_NOTE: &str = "policy_note";
+/// **The warning that a partially cleared rhythm still falls due**: left off,
+/// since the rhythm's fields could not be read after the clear.
+pub(crate) const HALF_CLEARED_SCHEDULE_NOTE: &str = "half_cleared_schedule_note";
 /// **The emergency-reserve note of a thought**: left off, since the room could not be read.
 pub(crate) const RESERVE_NOTE: &str = "reserve_note";
 /// **The emergency-reserve note of a record**: left off, since the thing's fields could not be read.

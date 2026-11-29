@@ -1232,6 +1232,7 @@ impl Jojobot {
                         held_before.as_ref(),
                         keep,
                         &mut body,
+                        &reads,
                     )
                     .await;
                 if let Some(due) = crate::answer::falls_due_sentence(&fact.subject, due_on_computed)
@@ -1467,6 +1468,7 @@ impl Jojobot {
         before: Option<&std::collections::BTreeMap<String, String>>,
         keep: bool,
         body: &mut serde_json::Value,
+        reads: &super::reads_left::ReadsLeft,
     ) -> String {
         let address = fact.address().to_string();
         // **A keep is not an edit with nothing to say about — it is its own
@@ -1564,7 +1566,14 @@ impl Jojobot {
                     )
                 })
                 .unwrap_or_default(),
-            Err(_) => String::new(),
+            Err(e) => {
+                reads.left(
+                    super::reads_left::HALF_CLEARED_SCHEDULE_NOTE,
+                    &fact.subject,
+                    &e,
+                );
+                String::new()
+            }
         };
         if !half_cleared.is_empty() {
             crate::write_receipts::warnings(body, [half_cleared.trim().into()]);

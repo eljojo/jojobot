@@ -747,3 +747,117 @@ async fn an_archive_over_unreadable_fields_names_the_keys_it_could_not_account_f
     assert!(told.get("reads_left").is_none(), "{told}");
     assert!(told.get("left_the_thing").is_some(), "{told}");
 }
+
+#[tokio::test]
+async fn a_half_cleared_schedule_names_the_follow_up_fields_read_it_could_not_make() {
+    use rmcp::handler::server::wrapper::Parameters;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (healthy, _) = handler_staged();
+    ensure(&healthy, "thing:kettle").await;
+    let mut addresses = Vec::new();
+    for slug in ["polish", "descale"] {
+        healthy
+            .add_entity(Parameters(AddEntityArgs {
+                parent: Some("thing:kettle".into()),
+                ..add_args("rhythm", slug, slug)
+            }))
+            .await
+            .expect("the rhythm is created");
+        let subject = format!("rhythm:{slug}");
+        let written = capture_ok(
+            &healthy,
+            CaptureArgs {
+                sets: Some(
+                    [
+                        ("cadence_days".into(), "7".into()),
+                        ("advances_from".into(), "check_in_date".into()),
+                        ("counts_from".into(), "2026-08-01".into()),
+                    ]
+                    .into(),
+                ),
+                ..capture_args(&subject, "the weekly schedule")
+            },
+        )
+        .await;
+        addresses.push(address_of(&written));
+    }
+    let clear = |address: &str| UpdateFactArgs {
+        clear_fields: Some(vec!["cadence_days".into(), "advances_from".into()]),
+        ..update_args(address)
+    };
+    let well = json_of(
+        &healthy
+            .update_fact(Parameters(clear(&addresses[0])))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(well["success"], true, "{well}");
+    assert!(well.get("reads_left").is_none(), "{well}");
+    assert!(
+        well["postcondition"]
+            .as_str()
+            .unwrap()
+            .contains("counts_from"),
+        "{well}"
+    );
+
+    let after_reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let failures = std::sync::Arc::new(AtomicUsize::new(0));
+    let counted = after_reads.clone();
+    let failed = failures.clone();
+    let observed = healthy.reads.clone();
+    let faulted = healthy
+        .clone()
+        .with_reads(
+            healthy
+                .reads
+                .clone()
+                .with_subject_fault(move |read, subject| {
+                    if read == "fields" && subject == "rhythm:descale" {
+                        let cleared = observed
+                            .at(|state| {
+                                state.resolve(subject).is_some_and(|object| {
+                                    let fields = state.fields(object, &state.declared_types());
+                                    !fields.contains_key("cadence_days")
+                                        && fields.contains_key("counts_from")
+                                })
+                            })
+                            .expect("the preceding reads stay healthy");
+                        // The first post-clear read describes the cleared keys; the second reads the schedule warning.
+                        if cleared && counted.fetch_add(1, Ordering::SeqCst) == 1 {
+                            failed.fetch_add(1, Ordering::SeqCst);
+                            return Err(jojobot_domain::memory::MemoryError::Store(
+                                "the follow-up fields cannot be read".into(),
+                            ));
+                        }
+                    }
+                    Ok(())
+                }),
+        );
+    let receipt = json_of(
+        &faulted
+            .update_fact(Parameters(clear(&addresses[1])))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(receipt["success"], true, "{receipt}");
+    assert_eq!(failures.load(Ordering::SeqCst), 1);
+    assert!(after_reads.load(Ordering::SeqCst) >= 2);
+    let fields = healthy
+        .reads
+        .fields(&jojobot_domain::memory::EntityId("rhythm:descale".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        fields.get("counts_from").map(String::as_str),
+        Some("2026-08-01")
+    );
+    assert!(!fields.contains_key("cadence_days") && !fields.contains_key("advances_from"));
+    assert_eq!(
+        receipt["reads_left"]["not_worked_out"],
+        serde_json::json!([
+            {"what": "half_cleared_schedule_note", "read": "rhythm:descale"}
+        ]),
+        "{receipt}"
+    );
+}
