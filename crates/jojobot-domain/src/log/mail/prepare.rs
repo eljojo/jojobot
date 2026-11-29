@@ -8,7 +8,7 @@
 use jiff::Timestamp;
 
 use super::handles::{Handles, Party, label};
-use super::{BoxId, Cause, MailEvent, Posted, PushEnd, PushOutcome, State, To, Transition};
+use super::{BoxId, Cause, MailEvent, Posted, PushEnd, PushOutcome, Sender, State, To, Transition};
 use crate::log::ObjectId;
 use crate::mailbox::guard::{self, Decision};
 use crate::mailbox::{
@@ -166,8 +166,8 @@ pub struct Post<'a> {
     /// The box the poster owns. A reply to a message in it closes that message, and the
     /// post takes delivery of what waits in it.
     pub caller_box: Option<&'a BoxId>,
-    /// The object the message names as its sender, resolved from the declared handle.
-    pub sender: &'a ObjectId,
+    /// The sender, resolved from the declared handle or the system identity.
+    pub sender: &'a Sender,
     /// The names of the objects mail points at, for the person-or-not guard.
     pub handles: &'a dyn Handles,
     /// The moment of the call: when a push is owed from.
@@ -450,7 +450,10 @@ pub fn message_view(state: &State, handles: &dyn Handles, id: &MessageId) -> Opt
         mailbox: name.clone(),
         body: posted.body.clone(),
         subject: posted.subject.clone(),
-        sender: label(handles, &posted.sender),
+        sender: match &posted.sender {
+            Sender::Object(id) => label(handles, id),
+            Sender::Jojobot => "jojobot".into(),
+        },
         sent_at: posted.sent_at,
         state: served,
         notes: state.notes(id).map(str::to_string),

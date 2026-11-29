@@ -66,7 +66,7 @@ pub(super) fn posted(id: &str, to: &str, second: i64) -> Posted {
     Posted {
         message: message(id),
         box_id: box_id(to),
-        sender: obj("bot:beta"),
+        sender: Sender::Object(obj("bot:beta")),
         recipient: obj(&format!("bot:{to}")),
         subject: None,
         body: format!("body of {id}"),

@@ -14,7 +14,7 @@ mod state;
 
 pub use events::{
     BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
-    RawCell, To, Transition, Unreadable,
+    RawCell, Sender, To, Transition, Unreadable,
 };
 pub use handles::{Handles, Party};
 pub use prepare::{

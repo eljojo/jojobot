@@ -125,7 +125,7 @@ impl Scene {
                 message: &sent,
                 id: id.clone(),
                 caller_box: own.as_ref(),
-                sender: &obj(from),
+                sender: &Sender::Object(obj(from)),
                 handles: &TestHandles,
                 at: at_call,
             },

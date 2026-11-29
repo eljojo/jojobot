@@ -4,7 +4,7 @@
 
 use super::Handles;
 use super::prepare::{mailbox_view, message_view};
-use super::{State, To};
+use super::{Sender, State, To};
 use crate::mailbox::{
     Mailbox, MailboxError, MailboxName, Message, MessageEvent, MessageEventKind, MessageId,
     MessageState, validate_message_id,
@@ -46,7 +46,12 @@ pub fn messages_by_id(state: &State, handles: &dyn Handles, ids: &[MessageId]) -
 pub fn sent_by(state: &State, handles: &dyn Handles, senders: &[&str]) -> Vec<Message> {
     let wanted: std::collections::BTreeSet<&MessageId> = senders
         .iter()
-        .filter_map(|handle| handles.id_of(handle.trim()))
+        .filter_map(|handle| {
+            handles
+                .id_of(handle.trim())
+                .map(Sender::Object)
+                .or_else(|| (handle.trim() == "jojobot").then_some(Sender::Jojobot))
+        })
         .flat_map(|sender| state.sent_by(&sender).collect::<Vec<_>>())
         .collect();
     scan_messages(state, handles)

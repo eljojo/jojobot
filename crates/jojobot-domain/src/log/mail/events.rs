@@ -79,12 +79,19 @@ impl MailEvent {
     }
 }
 
+/// The system can send mail without owning an object or a mailbox.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Sender {
+    Object(ObjectId),
+    Jojobot,
+}
+
 /// What a post decided. The body is the stored text, mentions resolved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Posted {
     pub message: MessageId,
     pub box_id: BoxId,
-    pub sender: ObjectId,
+    pub sender: Sender,
     pub recipient: ObjectId,
     pub subject: Option<String>,
     pub body: String,

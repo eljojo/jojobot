@@ -14,8 +14,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::events::{
-    BoxId, Imported, ImportedState, MailEvent, Posted, PushEnd, PushOutcome, To, Transition,
-    Unreadable,
+    BoxId, Imported, ImportedState, MailEvent, Posted, PushEnd, PushOutcome, Sender, To,
+    Transition, Unreadable,
 };
 use crate::log::ObjectId;
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
@@ -135,6 +135,7 @@ pub struct State {
     /// Per box: the messages that were set aside.
     quarantined: BTreeMap<BoxId, BTreeSet<MessageId>>,
     by_sender: BTreeMap<ObjectId, BTreeSet<MessageId>>,
+    by_jojobot: BTreeSet<MessageId>,
     /// The messages that answer a message.
     children: BTreeMap<MessageId, BTreeSet<MessageId>>,
     /// An original, and the message that replaced it.
@@ -325,10 +326,11 @@ impl State {
                 history,
             },
         );
-        self.by_sender
-            .entry(posted.sender.clone())
-            .or_default()
-            .insert(posted.message.clone());
+        match &posted.sender {
+            Sender::Object(id) => self.by_sender.entry(id.clone()).or_default(),
+            Sender::Jojobot => &mut self.by_jojobot,
+        }
+        .insert(posted.message.clone());
         if let Some(parent) = &posted.in_reply_to {
             self.children
                 .entry(parent.clone())
@@ -672,8 +674,13 @@ impl State {
     }
 
     /// The messages a sender sent, by id.
-    pub fn sent_by(&self, sender: &ObjectId) -> impl Iterator<Item = &MessageId> {
-        self.by_sender.get(sender).into_iter().flatten()
+    pub fn sent_by(&self, sender: &Sender) -> impl Iterator<Item = &MessageId> {
+        match sender {
+            Sender::Object(id) => self.by_sender.get(id),
+            Sender::Jojobot => Some(&self.by_jojobot),
+        }
+        .into_iter()
+        .flatten()
     }
 
     /// The messages that answer a message.

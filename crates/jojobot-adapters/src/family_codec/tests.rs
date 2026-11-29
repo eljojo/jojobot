@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::mail::{
     BoxId, Cause, Imported, ImportedState, ImportedStep, MailEvent, Posted, PushEnd, PushOutcome,
-    RawCell, To, Transition, Unreadable,
+    RawCell, Sender, To, Transition, Unreadable,
 };
 use jojobot_domain::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 
@@ -20,7 +20,7 @@ fn posted() -> Posted {
     Posted {
         message: MessageId("m1".into()),
         box_id: BoxId("box-alpha".into()),
-        sender: ObjectId("obj-beta".into()),
+        sender: Sender::Object(ObjectId("obj-beta".into())),
         recipient: ObjectId("obj-alpha".into()),
         subject: Some("a subject".into()),
         body: "a body".into(),
@@ -71,7 +71,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
         ),
         (
             MailEvent::MessagePosted(Box::new(posted())),
-            r#"{"event_kind":"MailMessagePosted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessagePosted":{"message":"m1","box_id":"box-alpha","sender":"obj-beta","recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null}}}"#,
+            r#"{"event_kind":"MailMessagePosted","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessagePosted":{"message":"m1","box_id":"box-alpha","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null}}}"#,
         ),
         (
             MailEvent::MessageTransitioned(Transition {
@@ -133,7 +133,7 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
                     at: at(),
                 }],
             })),
-            r#"{"event_kind":"MailMessageImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageImported":{"posted":{"message":"m1","box_id":"box-alpha","sender":"obj-beta","recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null},"state":{"Quarantined":{"by":"alpha","reason":"set aside","at":"2023-11-14T22:13:20Z"}},"taken_by":"reading","notes":"a note","history":[{"ordinal":1,"from":"new","to":"Read","by_box":"alpha","notes":null,"reason":null,"session":"run-one","at":"2023-11-14T22:13:20Z"}]}}}"#,
+            r#"{"event_kind":"MailMessageImported","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":"2023-11-14T22:13:20Z","imported_source_time":null,"payload":{"MessageImported":{"posted":{"message":"m1","box_id":"box-alpha","sender":{"Object":"obj-beta"},"recipient":"obj-alpha","subject":"a subject","body":"a body","in_reply_to":null,"thread_root":"m1","supersedes":null,"sent_at":"2023-11-14T22:13:20Z","sender_mail_waiting_at_send":2,"posted_by_session":null},"state":{"Quarantined":{"by":"alpha","reason":"set aside","at":"2023-11-14T22:13:20Z"}},"taken_by":"reading","notes":"a note","history":[{"ordinal":1,"from":"new","to":"Read","by_box":"alpha","notes":null,"reason":null,"session":"run-one","at":"2023-11-14T22:13:20Z"}]}}}"#,
         ),
         (
             MailEvent::UnreadableImported(Box::new(Unreadable {
@@ -256,4 +256,42 @@ fn another_familys_kind_is_not_this_familys_and_an_unknown_mail_kind_is_an_error
         decode_own::<MailEvent>(b"not json"),
         Err(CodecError::Unreadable(_))
     ));
+}
+
+#[test]
+fn a_system_sender_reads_through_the_mail_codec_and_state() {
+    use jojobot_domain::log::mail::{Handles, State, message_by_id, sent_by};
+    use jojobot_domain::memory::EntityId;
+
+    struct NoNames;
+    impl Handles for NoNames {
+        fn handle_of(&self, _: &ObjectId) -> Option<EntityId> {
+            None
+        }
+        fn id_of(&self, _: &str) -> Option<ObjectId> {
+            None
+        }
+    }
+
+    let (_, golden) = every_kind()
+        .into_iter()
+        .find(|(event, _)| matches!(event, MailEvent::MessagePosted(_)))
+        .unwrap();
+    let mut stored: serde_json::Value = serde_json::from_str(golden).unwrap();
+    stored["payload"]["MessagePosted"]["sender"] = serde_json::json!("Jojobot");
+    let bytes = serde_json::to_vec(&stored).unwrap();
+    let decoded = decode_own::<MailEvent>(&bytes).unwrap().unwrap();
+    let mut state = State::default();
+    state.apply(&every_kind().remove(0).0).unwrap();
+    state.apply(&decoded.payload).unwrap();
+    let read = message_by_id(&state, &NoNames, &MessageId("m1".into())).unwrap();
+    assert_eq!(read.sender, "jojobot");
+    assert_eq!(sent_by(&state, &NoNames, &["jojobot"]), [read.clone()]);
+    assert!(sent_by(&state, &NoNames, &["bot:beta"]).is_empty());
+    let encoded: serde_json::Value = serde_json::from_slice(&encode(&decoded).unwrap()).unwrap();
+    assert_eq!(encoded["payload"]["MessagePosted"]["sender"], "Jojobot");
+    let snapshot = serde_json::to_vec(&state).unwrap();
+    let restored: State = serde_json::from_slice(&snapshot).unwrap();
+    assert_eq!(restored, state);
+    assert_eq!(sent_by(&restored, &NoNames, &["jojobot"]), [read]);
 }

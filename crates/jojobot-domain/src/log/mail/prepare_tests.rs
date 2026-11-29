@@ -235,7 +235,7 @@ fn held(
     let mut posted = Posted {
         message: message(id),
         box_id: box_id(to),
-        sender: obj(sender),
+        sender: Sender::Object(obj(sender)),
         recipient: owner(to).id,
         subject: None,
         body: format!("body of {id}"),
@@ -256,7 +256,7 @@ fn post_as(
     id: &str,
     caller_box: Option<&BoxId>,
 ) -> Result<Prepared<Guarded<Posting>>, MailboxError> {
-    let sender = obj(sent.sender.trim());
+    let sender = Sender::Object(obj(sent.sender.trim()));
     prepare_post(
         state,
         Post {
@@ -299,7 +299,11 @@ fn a_post_is_one_event_that_holds_what_it_decided() {
     let [MailEvent::MessagePosted(posted)] = prepared.events.as_slice() else {
         panic!("a post to a bot's box is one event: {:?}", prepared.events);
     };
-    assert_eq!(posted.sender, obj("bot:beta"), "the sender is trimmed");
+    assert_eq!(
+        posted.sender,
+        Sender::Object(obj("bot:beta")),
+        "the sender is trimmed"
+    );
     assert_eq!(posted.recipient, owner("alpha").id);
     assert_eq!(posted.box_id, box_id("alpha"));
     assert_eq!(posted.thread_root, message("m1"));
