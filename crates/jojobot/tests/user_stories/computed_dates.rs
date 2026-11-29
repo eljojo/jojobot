@@ -129,6 +129,7 @@ async fn a_stored_days_rhythm_keeps_its_due_day_and_advances_on_check_in() {
         &[],
     )
     .await;
+    s.wrap("stored the weekly schedule").await;
     let restarted = story.restarted().await;
     let s = restarted.session_on("2026-08-10", None).await;
     let before = s.recall("rhythm:descale").await.json();
