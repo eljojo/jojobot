@@ -10,6 +10,113 @@ fn ids(messages: &[crate::mailbox::Message]) -> Vec<&str> {
 }
 
 #[test]
+fn an_imported_history_continues_after_its_highest_stored_ordinal() {
+    let prefix = [
+        created("alpha"),
+        MailEvent::MessageImported(Box::new(Imported {
+            posted: super::tests::posted("m1", "alpha", 10),
+            state: ImportedState::Read,
+            taken_by: Some(crate::mailbox::TakenBy::Reading),
+            notes: None,
+            history: vec![ImportedStep {
+                ordinal: 7,
+                from: Some(MessageState::New),
+                to: To::Read,
+                by_box: Some("alpha".into()),
+                notes: None,
+                reason: None,
+                session: Some("run-one".into()),
+                at: at(12),
+            }],
+        })),
+    ];
+    let mut state = state_after(&prefix);
+    let prepared = prepare_process(
+        &state,
+        &TestHandles,
+        &[message("m1")],
+        &MailboxName("alpha".into()),
+        Some("done"),
+        at(20),
+    )
+    .expect("the imported read message can be processed");
+    for event in &prepared.events {
+        state.apply(event).expect("the transition applies");
+    }
+    let history = message_history(&state, &message("m1")).expect("the history reads");
+    assert_eq!(
+        history
+            .iter()
+            .map(|event| event.ordinal)
+            .collect::<Vec<_>>(),
+        [7, 8]
+    );
+    assert_eq!(history[0].kind, MessageEventKind::Read);
+    assert_eq!(history[1].kind, MessageEventKind::Processed);
+    assert_eq!(scan_message_events(&state)[0].1, history);
+    let mut replay = prefix.to_vec();
+    replay.extend(prepared.events);
+    assert_eq!(State::replay(&replay).expect("replay"), state);
+    let snapshot = serde_json::to_vec(&state).expect("snapshot");
+    let restored: State = serde_json::from_slice(&snapshot).expect("restored snapshot");
+    assert_eq!(message_history(&restored, &message("m1")).unwrap(), history);
+}
+
+#[test]
+fn equal_time_delivery_keeps_the_filing_order_of_imported_and_live_messages() {
+    for imported in [false, true] {
+        let mut prefix = vec![created("alpha")];
+        for id in ["m9", "m3"] {
+            let posted = super::tests::posted(id, "alpha", 10);
+            prefix.push(if imported {
+                MailEvent::MessageImported(Box::new(Imported {
+                    posted,
+                    state: ImportedState::New,
+                    taken_by: None,
+                    notes: None,
+                    history: Vec::new(),
+                }))
+            } else {
+                MailEvent::MessagePosted(Box::new(posted))
+            });
+        }
+        let mut state = state_after(&prefix);
+        assert_eq!(ids(&scan_messages(&state, &TestHandles)), ["m9", "m3"]);
+        let prepared = prepare_read_box(
+            &state,
+            &TestHandles,
+            &MailboxName("alpha".into()),
+            crate::mailbox::TakenBy::Reading,
+            at(20),
+        )
+        .expect("the box reads");
+        let crate::mailbox::Guarded::Written(delivery) = prepared.answer else {
+            panic!("the box exists");
+        };
+        assert_eq!(
+            delivery
+                .messages
+                .iter()
+                .map(|held| held.message.id.as_str())
+                .collect::<Vec<_>>(),
+            ["m9", "m3"]
+        );
+        for event in &prepared.events {
+            state.apply(event).expect("delivery applies");
+        }
+        assert_eq!(
+            state
+                .unprocessed(&super::tests::box_id("alpha"))
+                .map(|id| id.as_str())
+                .collect::<Vec<_>>(),
+            ["m9", "m3"]
+        );
+        prefix.extend(prepared.events);
+        assert_eq!(State::replay(&prefix).expect("replay"), state);
+    }
+}
+
+#[test]
 fn the_boxes_list_in_the_order_they_were_opened_with_their_counts_and_set_aside_cards() {
     let state = state_after(&[
         created("beta"),

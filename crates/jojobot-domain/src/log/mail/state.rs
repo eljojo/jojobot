@@ -128,10 +128,10 @@ pub struct State {
     names: BTreeMap<MailboxName, BoxId>,
     messages: BTreeMap<MessageId, Row>,
     /// Per box: the messages a delivery hands over or holds, `new` (not superseded) and
-    /// `read`, oldest first by the instant the sender declared, the id breaking a tie.
-    unprocessed: BTreeMap<BoxId, BTreeSet<(Timestamp, MessageId)>>,
+    /// `read`, oldest first by the instant the sender declared, filing order breaking a tie.
+    unprocessed: BTreeMap<BoxId, BTreeSet<(Timestamp, u64, MessageId)>>,
     /// Per box: the `new` messages that are not superseded, in the same order.
-    waiting: BTreeMap<BoxId, BTreeSet<(Timestamp, MessageId)>>,
+    waiting: BTreeMap<BoxId, BTreeSet<(Timestamp, u64, MessageId)>>,
     /// Per box: the messages that were set aside.
     quarantined: BTreeMap<BoxId, BTreeSet<MessageId>>,
     by_sender: BTreeMap<ObjectId, BTreeSet<MessageId>>,
@@ -430,7 +430,13 @@ impl State {
                 });
             }
         }
-        let ordinal = row.history.len() as u32 + 1;
+        let ordinal = row
+            .history
+            .iter()
+            .map(|step| step.ordinal)
+            .max()
+            .unwrap_or(0)
+            + 1;
         row.history.push(Step {
             ordinal,
             from: Some(t.from),
@@ -485,7 +491,7 @@ impl State {
         };
         let row = &self.messages[message];
         let box_id = row.posted.box_id.clone();
-        let key = (row.posted.sent_at, message.clone());
+        let key = (row.posted.sent_at, row.seq, message.clone());
         let counts = &mut self.boxes.get_mut(&box_id).expect("a held box").counts;
         match class {
             Class::New => {
@@ -515,7 +521,7 @@ impl State {
         };
         let row = &self.messages[message];
         let box_id = row.posted.box_id.clone();
-        let key = (row.posted.sent_at, message.clone());
+        let key = (row.posted.sent_at, row.seq, message.clone());
         let counts = &mut self.boxes.get_mut(&box_id).expect("a held box").counts;
         match class {
             Class::New => {
@@ -589,16 +595,16 @@ impl State {
 
     /// When the oldest message still waiting in the box was sent.
     pub fn oldest_new(&self, id: &BoxId) -> Option<Timestamp> {
-        self.waiting.get(id)?.iter().next().map(|(at, _)| *at)
+        self.waiting.get(id)?.iter().next().map(|(at, ..)| *at)
     }
 
-    /// The messages a box owes, oldest first by the instant the sender declared, the id
-    /// breaking a tie: `new` (not superseded) and `read` together.
+    /// The messages a box owes, oldest first by the instant the sender declared, filing
+    /// order breaking a tie: `new` (not superseded) and `read` together.
     pub fn unprocessed(&self, id: &BoxId) -> impl Iterator<Item = &MessageId> {
         self.unprocessed
             .get(id)
             .into_iter()
-            .flat_map(|set| set.iter().map(|(_, message)| message))
+            .flat_map(|set| set.iter().map(|(_, _, message)| message))
     }
 
     /// The messages of the box that were set aside.
@@ -695,9 +701,9 @@ impl State {
 }
 
 fn remove(
-    sets: &mut BTreeMap<BoxId, BTreeSet<(Timestamp, MessageId)>>,
+    sets: &mut BTreeMap<BoxId, BTreeSet<(Timestamp, u64, MessageId)>>,
     box_id: &BoxId,
-    key: &(Timestamp, MessageId),
+    key: &(Timestamp, u64, MessageId),
 ) {
     if let Some(set) = sets.get_mut(box_id) {
         set.remove(key);

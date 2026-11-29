@@ -9,7 +9,6 @@
 //! skipped**: skipping would drop a fact. A kind under another family's prefix is not an
 //! error; it belongs to that family's reader and answers `None`.
 
-use jiff::Timestamp;
 use jojobot_domain::log::Event;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -41,21 +40,21 @@ pub enum CodecError {
     Unknown(String, u32),
 }
 
-/// The stored form of a payload: the log envelope with the payload typed, as bytes. The
-/// moment is the one the write was made at.
-pub fn encode<P: FamilyEvent>(payload: &P, at: Timestamp) -> Result<Vec<u8>, CodecError> {
+/// The stored form of an event, with the kind and meaning version this build writes.
+/// Attribution and source times remain those of the supplied envelope.
+pub fn encode<P: FamilyEvent>(event: &Event<P>) -> Result<Vec<u8>, CodecError> {
     serde_json::to_vec(&Event {
-        event_kind: format!("{}{}", P::FAMILY, payload.kind()),
+        event_kind: format!("{}{}", P::FAMILY, event.payload.kind()),
         meaning_version: MEANING_VERSION,
-        actor: None,
-        run: None,
-        session_card: None,
-        request: None,
-        part: None,
-        occurred_at: None,
-        written_at: Some(at),
-        imported_source_time: None,
-        payload,
+        actor: event.actor.clone(),
+        run: event.run.clone(),
+        session_card: event.session_card.clone(),
+        request: event.request.clone(),
+        part: event.part.clone(),
+        occurred_at: event.occurred_at,
+        written_at: event.written_at,
+        imported_source_time: event.imported_source_time,
+        payload: &event.payload,
     })
     .map_err(|e| CodecError::Unreadable(e.to_string()))
 }
@@ -63,7 +62,7 @@ pub fn encode<P: FamilyEvent>(payload: &P, at: Timestamp) -> Result<Vec<u8>, Cod
 /// **This family's events, out of a log that holds every family's.** A kind that starts
 /// with the family prefix is this family's and must decode; any other kind belongs to
 /// another reader and gives `None`.
-pub fn decode_own<P: FamilyEvent>(bytes: &[u8]) -> Result<Option<P>, CodecError> {
+pub fn decode_own<P: FamilyEvent>(bytes: &[u8]) -> Result<Option<Event<P>>, CodecError> {
     #[derive(serde::Deserialize)]
     struct Named {
         event_kind: String,
@@ -80,7 +79,7 @@ pub fn decode_own<P: FamilyEvent>(bytes: &[u8]) -> Result<Option<P>, CodecError>
     {
         return Err(CodecError::Unknown(event.event_kind, event.meaning_version));
     }
-    Ok(Some(event.payload))
+    Ok(Some(event))
 }
 
 #[cfg(test)]

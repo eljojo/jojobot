@@ -123,7 +123,7 @@ fn a_post_counts_new_and_a_box_delivers_oldest_first_by_the_declared_instant() {
         "by the declared instant, not by arrival"
     );
     assert_eq!(state.oldest_new(&box_id("alpha")), Some(at(10)));
-    // The id breaks a tie between two messages declared at one instant.
+    // Filing order breaks a tie between two messages declared at one instant.
     let tied = state_after(&[
         created("alpha"),
         post("m9", "alpha", 5),
@@ -133,7 +133,7 @@ fn a_post_counts_new_and_a_box_delivers_oldest_first_by_the_declared_instant() {
         .unprocessed(&box_id("alpha"))
         .map(|id| id.as_str())
         .collect();
-    assert_eq!(order, ["m3", "m9"]);
+    assert_eq!(order, ["m9", "m3"]);
     assert_eq!(state.served_state(&message("m1")), Some(MessageState::New));
 }
 

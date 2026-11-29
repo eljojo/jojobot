@@ -33,6 +33,22 @@ fn posted() -> Posted {
     }
 }
 
+fn envelope(payload: MailEvent) -> Event<MailEvent> {
+    Event {
+        event_kind: format!("Mail{}", payload.kind()),
+        meaning_version: 1,
+        actor: None,
+        run: None,
+        session_card: None,
+        request: None,
+        part: None,
+        occurred_at: None,
+        written_at: Some(at()),
+        imported_source_time: None,
+        payload,
+    }
+}
+
 /// One event of every kind, and the bytes it is written as.
 fn every_kind() -> Vec<(MailEvent, &'static str)> {
     vec![
@@ -141,19 +157,81 @@ fn every_kind() -> Vec<(MailEvent, &'static str)> {
 #[test]
 fn the_bytes_of_every_kind_are_pinned() {
     for (event, golden) in every_kind() {
-        let bytes = encode(&event, at()).expect("an event encodes");
+        let event = envelope(event);
+        let bytes = encode(&event).expect("an event encodes");
         let text = String::from_utf8(bytes).expect("the bytes are text");
-        assert_eq!(text, golden, "the bytes of {}", event.kind());
+        assert_eq!(text, golden, "the bytes of {}", event.payload.kind());
     }
 }
 
 #[test]
 fn every_kind_reads_back_as_it_was_written() {
     for (event, _) in every_kind() {
-        let bytes = encode(&event, at()).expect("an event encodes");
-        let back: Option<MailEvent> = decode_own(&bytes).expect("an event decodes");
+        let event = envelope(event);
+        let bytes = encode(&event).expect("an event encodes");
+        let back: Option<Event<MailEvent>> = decode_own(&bytes).expect("an event decodes");
         assert_eq!(back, Some(event));
     }
+}
+
+#[test]
+fn a_decoded_mail_envelope_keeps_the_run_on_its_applied_history() {
+    use jojobot_domain::actor::Actor;
+    use jojobot_domain::log::{RequestId, RunId, SessionCardId};
+    use jojobot_domain::memory::EntityId;
+
+    let written = Event {
+        event_kind: "MailMessageTransitioned".into(),
+        meaning_version: 1,
+        actor: Some(Actor::Bot(EntityId("bot:alpha".into()))),
+        run: Some(RunId("run-one".into())),
+        session_card: Some(SessionCardId("alpha".into())),
+        request: Some(RequestId("beta".into())),
+        part: Some("gamma".into()),
+        occurred_at: Some(at() - jiff::SignedDuration::from_secs(1)),
+        written_at: Some(at()),
+        imported_source_time: Some(at() - jiff::SignedDuration::from_secs(2)),
+        payload: MailEvent::MessageTransitioned(Transition {
+            message: MessageId("m1".into()),
+            from: MessageState::New,
+            to: To::Read,
+            by_box: Some(BoxId("box-alpha".into())),
+            taker: Some(TakenBy::Reading),
+            notes: None,
+            reason: None,
+            at: at(),
+            cause: Cause::Explicit,
+        }),
+    };
+    let bytes = encode(&written).expect("the stored envelope encodes");
+    let decoded = decode_own::<MailEvent>(&bytes)
+        .expect("the stored mail event decodes")
+        .expect("the event belongs to mail");
+    assert_eq!(
+        decoded.run.as_ref().map(|run| run.0.as_str()),
+        Some("run-one")
+    );
+    assert_eq!(decoded, written);
+
+    let mut state = jojobot_domain::log::mail::State::default();
+    state
+        .apply(&every_kind().remove(0).0)
+        .expect("the box exists");
+    state
+        .apply(&MailEvent::MessagePosted(Box::new(posted())))
+        .expect("the message exists");
+    state
+        .apply_in_run(
+            &decoded.payload,
+            decoded.run.as_ref().map(|run| run.0.as_str()),
+        )
+        .expect("the decoded transition applies");
+    let history = jojobot_domain::log::mail::message_history(&state, &MessageId("m1".into()))
+        .expect("the message's history reads");
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].by_session.as_deref(), Some("run-one"));
+    assert_eq!(history[0].prior_state, MessageState::New);
+    assert_eq!(history[0].at, at());
 }
 
 #[test]
@@ -162,7 +240,7 @@ fn another_familys_kind_is_not_this_familys_and_an_unknown_mail_kind_is_an_error
     assert_eq!(decode_own::<MailEvent>(other), Ok(None));
 
     let (event, _) = every_kind().remove(0);
-    let bytes = encode(&event, at()).expect("encodes");
+    let bytes = encode(&envelope(event)).expect("encodes");
     let text = String::from_utf8(bytes).expect("text");
     // A kind of this family this build does not know is an error, never skipped.
     let unknown = text.replace("MailMailboxCreated", "MailSomethingNew");
