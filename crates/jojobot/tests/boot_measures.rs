@@ -706,9 +706,12 @@ async fn log_claim_shape(pool: &sqlx::MySqlPool) -> [i64; 7] {
                 shape[5] += claim
                     .app
                     .map_or(0, |v| serde_json::to_vec(&v).unwrap().len() as i64);
-                shape[6] += serde_json::to_vec(&(claim.refs, claim.stands_for))
-                    .unwrap()
-                    .len() as i64;
+                if !claim.refs.is_empty() {
+                    shape[6] += serde_json::to_vec(&claim.refs).unwrap().len() as i64;
+                }
+                if !claim.stands_for.is_empty() {
+                    shape[6] += serde_json::to_vec(&claim.stands_for).unwrap().len() as i64;
+                }
             }
         }
     }

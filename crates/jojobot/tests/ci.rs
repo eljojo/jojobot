@@ -930,15 +930,9 @@ fn the_pull_request_builds_once_and_runs_the_three_bars_side_by_side() {
     );
 }
 
-/// **The whole-day memory replay has a job of its own, and that job can fail
-/// without stopping another.** It runs after the store job and the build, makes no
-/// check main requires, and runs the bundled binary on the grown store. Its run
-/// step carries `continue-on-error` and is not wrapped in `stop-with-siblings`: the
-/// siblings stop on any red job, and a replay that ran out of time must not stop
-/// the check. **The positives are in the same case**: the job is found, and so is
-/// the step.
+/// The memory replay uses its own job and propagates failure to the job verdict.
 #[test]
-fn the_memory_replay_has_a_job_that_cannot_stop_the_check() {
+fn the_memory_replay_has_a_job_that_reports_failure() {
     let yaml = forgejo_workflow("pull-request");
     let jobs = lines_under(&yaml, "jobs:", 0).join("\n");
     let block = lines_under(&jobs, "memory:", 2).join("\n");
@@ -952,7 +946,6 @@ fn the_memory_replay_has_a_job_that_cannot_stop_the_check() {
         .find(|step| step.contains("make memory CI_ROOT="))
         .unwrap_or_else(|| panic!("no step runs `make memory` at the shared path:\n{block}"));
     for wanted in [
-        "continue-on-error: true",
         "BAR_BUNDLE: target/bundle/manifest.json",
         "BOOT_STORE_DIR: target/boot-store",
         "if: ${{ steps.plan.outputs.fast != 'true' }}",
@@ -962,6 +955,10 @@ fn the_memory_replay_has_a_job_that_cannot_stop_the_check() {
             "the run step lacks {wanted}:\n{step}"
         );
     }
+    assert!(
+        !step.contains("continue-on-error:"),
+        "memory failure must fail its job: {step}"
+    );
     assert!(
         !block.contains("stop-with-siblings"),
         "a red memory job would stop the check:\n{block}"

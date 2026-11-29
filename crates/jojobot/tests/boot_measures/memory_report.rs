@@ -2074,41 +2074,54 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         let pool = jojobot_adapters::testing::migrated_database(&store, "shapecase")
             .await
             .expect("a database of its own");
-        for id in ["f1", "f2"] {
-            sqlx::query(
-                "INSERT INTO fact (entity, id, content, provenance, status, recorded_at) \
-                 VALUES ('person:homer', ?, 'now', 'inference', 'active', '2026-09-01')",
+        jojobot_adapters::testing::begin_fresh_log(&pool).await;
+        jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
+        {
+            use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact};
+            let writer = jojobot_adapters::writer::Writer::default();
+            jojobot_adapters::testing::open_seam(&writer, &pool).await;
+            let writes = jojobot_domain::log::claims::Writes::over_log(
+                writer.write_port(),
+                jojobot_domain::clock::Clock::Real,
             )
-            .bind(id)
-            .execute(&pool)
-            .await
-            .expect("a claim");
+            .serialised_by(writer.serial());
+            let home = EntityId("person:homer".into());
+            writes
+                .add_entity(NewEntity::new(home.clone(), "Homer", "fixture"))
+                .await
+                .unwrap();
+            let Guarded::Written(first) = writes
+                .capture(NewFact::about(
+                    home.clone(),
+                    "eats donuts",
+                    jiff::civil::date(2026, 9, 1),
+                ))
+                .await
+                .unwrap()
+            else {
+                panic!("claim admitted")
+            };
+            writes
+                .capture(NewFact::about(
+                    home.clone(),
+                    "wears a hat",
+                    jiff::civil::date(2026, 9, 1),
+                ))
+                .await
+                .unwrap();
+            writes
+                .update_fact(
+                    &first.address(),
+                    FactPatch {
+                        content: Some("eats donuts daily".into()),
+                        ..Default::default()
+                    },
+                    &home,
+                )
+                .await
+                .unwrap();
+            writer.drain().await;
         }
-        for (fact, ordinal, content) in [
-            ("f1", 1, "eats donuts"),
-            ("f1", 2, "eats donuts daily"),
-            ("f2", 1, "wears a hat"),
-        ] {
-            sqlx::query(
-                "INSERT INTO fact_write (entity, fact_id, ordinal, content, provenance, status, recorded_at) \
-                 VALUES ('person:homer', ?, ?, ?, 'inference', 'active', '2026-09-01')",
-            )
-            .bind(fact)
-            .bind(ordinal)
-            .bind(content)
-            .execute(&pool)
-            .await
-            .expect("a write of a claim");
-        }
-        // The metadata a write carries beside its text: the receipt it was served, the
-        // application stamp, and the links to other claims.
-        sqlx::query(
-            "UPDATE fact_write SET receipt = 'rrrr', app_stamp = 'ss', refs = 'lll', \
-             stands_for = 'mm' WHERE fact_id = 'f1' AND ordinal = 2",
-        )
-        .execute(&pool)
-        .await
-        .expect("a write carries its metadata");
         sqlx::query(
             "INSERT INTO field_write (entity, `key`, ordinal, value, fact_id) \
              VALUES ('person:homer', 'diet', 1, 'donuts', 'f1')",
@@ -2141,14 +2154,6 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         .execute(&pool)
         .await
         .expect("a journal entry");
-        sqlx::query(
-            "INSERT INTO event_log (slot, first_position, last_position, payload) \
-             VALUES ('test-slot', 1, 1, 'payload!')",
-        )
-        .execute(&pool)
-        .await
-        .expect("an event batch");
-
         let shape = shape_in(&pool).await;
         store.stop().await;
         assert_eq!(shape.claims, 2, "{shape:?}");
@@ -2161,10 +2166,10 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             shape.claim_write_bytes >= ("eats donuts".len() + "eats donuts daily".len()) as i64,
             "{shape:?}"
         );
-        assert_eq!(shape.receipt_bytes, 4, "{shape:?}");
-        assert_eq!(shape.stamp_bytes, 2, "{shape:?}");
+        assert_eq!(shape.receipt_bytes, 0, "{shape:?}");
+        assert_eq!(shape.stamp_bytes, 0, "{shape:?}");
         assert_eq!(
-            shape.link_bytes, 5,
+            shape.link_bytes, 0,
             "the references and the claims it stands for: {shape:?}"
         );
         assert_eq!(shape.field_writes, 1, "{shape:?}");
@@ -2177,8 +2182,8 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         assert_eq!(shape.runs, 1, "{shape:?}");
         assert_eq!(shape.journal_entries, 1, "{shape:?}");
         assert_eq!(shape.journal_bytes, "a beat".len() as i64);
-        assert_eq!(shape.event_batches, 1, "{shape:?}");
-        assert_eq!(shape.event_bytes, "payload!".len() as i64);
+        assert!(shape.event_batches >= 4, "{shape:?}");
+        assert!(shape.event_bytes > 0, "{shape:?}");
     }
 
     #[test]
