@@ -63,7 +63,7 @@ async fn a_death_inside_one_migration(version: &str, how: Interruption) {
 
 // Add a named pair here with each migration introduced beyond the cached
 // store's ledger.
-deaths_beyond_the_last_release!();
+deaths_beyond_the_last_release!(kind_leaves => "0132_kind_leaves");
 
 #[tokio::test]
 async fn every_migration_added_since_the_last_release_has_a_death_case() {
