@@ -1516,6 +1516,8 @@ pub(super) struct HomeDouble {
     clear_fails: std::sync::atomic::AtomicBool,
     keep_fails: std::sync::atomic::AtomicBool,
     keep_in_place_answer_fails: std::sync::atomic::AtomicBool,
+    keep_in_place_write_fails: std::sync::atomic::AtomicBool,
+    renewal_fails: std::sync::atomic::AtomicBool,
     /// The row of each role: its moment and the instant it was kept, which a reboot loads.
     rows: std::sync::Mutex<std::collections::BTreeMap<String, (String, jiff::Timestamp)>>,
 }
@@ -1550,6 +1552,9 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HomeDouble {
         &self,
         role: &EntityId,
     ) -> Result<Option<(String, jiff::Timestamp)>, MemoryError> {
+        if self.renewal_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(MemoryError::Store("the renewal cannot be read".into()));
+        }
         Ok(self
             .rows
             .lock()
@@ -1580,6 +1585,12 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HomeDouble {
             .lock()
             .expect("the list")
             .push(format!("keep_in_place:{role}:{moment}"));
+        if self
+            .keep_in_place_write_fails
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(MemoryError::Store("the renewal write failed".into()));
+        }
         let kept_at = self.keep_row(role, moment);
         if self
             .keep_in_place_answer_fails
@@ -3532,4 +3543,74 @@ async fn a_landed_renewal_with_a_failed_answer_is_written() {
             .len(),
         before.len()
     );
+}
+
+/// A failed renewal needs its own readable moment before it can report success.
+#[tokio::test]
+async fn an_unconfirmed_renewal_keeps_the_write_error_and_lease() {
+    use jojobot_domain::session::role_write::RoleWrite;
+    use std::sync::atomic::Ordering::SeqCst;
+
+    for (prior, lands, unreadable) in [
+        (None, false, false),
+        (Some("2026-11-25T01:15:00Z"), false, false),
+        (None, true, true),
+    ] {
+        let (writes, reads, _seam, log, home) = writes_over_a_role().await;
+        let first = writes
+            .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
+            .await
+            .expect("the claim answers")
+            .written()
+            .expect("the claim is written");
+        if let Some(moment) = prior {
+            home.keep_row(&EntityId("badge-r".into()), moment);
+        }
+        let role = EntityId("role:alpha".into());
+        let before = reads.fields(&role).await.expect("the role reads");
+        let batches = log
+            .read_from(Position(0), 100)
+            .await
+            .expect("the log reads");
+        home.keep_in_place_write_fails.store(!lands, SeqCst);
+        home.keep_in_place_answer_fails.store(lands, SeqCst);
+        home.renewal_fails.store(unreadable, SeqCst);
+
+        let renewed = writes
+            .update_fact(
+                &first.address(),
+                RoleWrite::Renew {
+                    claimant: "alpha",
+                    at: "2026-11-25T01:30:00Z".parse().expect("a moment"),
+                }
+                .patch("alpha"),
+                &EntityId("bot:homer".into()),
+            )
+            .await;
+        let expected = if lands {
+            "the renewal answer was lost"
+        } else {
+            "the renewal write failed"
+        };
+        assert!(
+            matches!(&renewed, Err(MemoryError::Store(error)) if error == expected),
+            "prior={prior:?}, lands={lands}, unreadable={unreadable}: {renewed:?}"
+        );
+        assert_eq!(reads.fields(&role).await.expect("the role reads"), before);
+        assert_eq!(
+            log.read_from(Position(0), 100)
+                .await
+                .expect("the log reads")
+                .len(),
+            batches.len()
+        );
+        assert_eq!(
+            home.rows().first().map(|row| row.1.as_str()),
+            if lands {
+                Some("2026-11-25T01:30:00Z")
+            } else {
+                prior
+            }
+        );
+    }
 }
