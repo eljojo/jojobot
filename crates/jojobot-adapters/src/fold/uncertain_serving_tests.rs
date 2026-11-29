@@ -40,11 +40,15 @@ async fn uncertain(with_claim: bool) -> (ServedState, EntityId) {
     if with_claim {
         harness
             .writes
-            .capture(NewFact::about(
-                thing.clone(),
-                "before the unknown commit",
-                jiff::civil::date(2026, 9, 1),
-            ))
+            .capture(NewFact {
+                fields: [("agent".into(), "alpha".into())].into(),
+                sets: ["agent".into()].into(),
+                ..NewFact::about(
+                    thing.clone(),
+                    "before the unknown commit",
+                    jiff::civil::date(2026, 9, 1),
+                )
+            })
             .await
             .expect("captured")
             .written()
@@ -100,7 +104,7 @@ async fn a_scan_listing_no_declined_thing_is_served_from_the_state_while_the_rai
 #[tokio::test]
 async fn a_holder_query_with_nothing_declined_is_served_from_the_state_while_the_rail_is_uncertain()
 {
-    let (served, _) = uncertain(false).await;
+    let (served, _) = uncertain(true).await;
     let held = served
         .reads()
         .keys_holding(
@@ -110,5 +114,5 @@ async fn a_holder_query_with_nothing_declined_is_served_from_the_state_while_the
         )
         .await
         .expect("served from the State");
-    assert!(held.is_empty(), "{held:?}");
+    assert_eq!(held, vec![EntityId("person:alpha".into())]);
 }

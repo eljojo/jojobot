@@ -159,6 +159,23 @@ async fn a_commit_with_no_request_id_seals_the_claims_alone() {
         .unwrap();
     assert_eq!(batches.len(), OPENED + 1);
     assert_eq!(batches[OPENED].members().len(), 1);
+    let decoded = crate::claims_log::codec::decode(&batches[OPENED].members()[0]).unwrap();
+    match decoded.payload {
+        ClaimEvent::ObjectCreated { object, body } => {
+            assert_eq!(object.0, "person:marge");
+            assert_eq!(body.kind.0, "person");
+            assert_eq!(body.name, "person:marge");
+            assert_eq!(body.source, "operator");
+        }
+        other => panic!("the emitted creation is sealed: {other:?}"),
+    }
+    let seam = writer.seam().expect("the seam is open");
+    let held = seam
+        .read_claims(|state| state.object(&ObjectId("person:marge".into())).cloned())
+        .expect("the created object reached State");
+    assert_eq!(held.kind.0, "person");
+    assert_eq!(held.name, "person:marge");
+    assert_eq!(held.source, "operator");
     writer.drain().await;
     server.stop().await;
 }

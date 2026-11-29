@@ -434,10 +434,36 @@ async fn a_snapshot_holding_a_declaration_of_a_retired_kind_is_used() {
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
         .await
         .expect("a snapshot of the State is published");
+    let validity = log.validity().await.unwrap();
+    let restored = restored(&log, &validity)
+        .await
+        .unwrap()
+        .expect("the snapshot is used");
+    let declarations = restored.state.claims.declared_types();
     assert_eq!(
-        reason_of(&log).await,
-        None,
-        "the snapshot reads back, token and all"
+        declarations,
+        vec![DeclaredType {
+            name: "tally".into(),
+            fields: vec![Field {
+                key: "owner".into(),
+                holds: ValueType::Reference,
+                points_at: Kinds::of_logged_token("retired-lemur|retired-stoat"),
+                folds: Fold::Newest,
+                required: false,
+                list: false,
+                one_of: None,
+            }],
+            origin: Origin::Declared,
+            must: None,
+        }]
+    );
+    assert_eq!(
+        declarations[0].fields[0]
+            .points_at
+            .as_ref()
+            .unwrap()
+            .as_token(),
+        "retired-lemur|retired-stoat"
     );
 }
 
