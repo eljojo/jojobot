@@ -55,7 +55,7 @@ testing = [
 
 [dev-dependencies]
 schemars = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 jojobot-roster.workspace = true
 # This crate's own integration suites use its test support, which the feature
 # above keeps out of a normal build.

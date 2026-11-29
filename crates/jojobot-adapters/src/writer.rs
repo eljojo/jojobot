@@ -12,6 +12,7 @@ use jojobot_domain::request::context::Context;
 use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
+pub mod counts;
 mod fence;
 pub(crate) use fence::LOCK_HELD;
 pub mod publish;
@@ -60,6 +61,7 @@ tokio::task_local! {
 }
 
 struct Driver {
+    counts: counts::Buffer,
     id: u64,
     sender: OnceLock<Mutex<Option<mpsc::UnboundedSender<Job>>>>,
     sql: OnceLock<fence::Session>,
@@ -90,6 +92,7 @@ impl Default for Writer {
     fn default() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(Arc::new(Driver {
+            counts: counts::Buffer::default(),
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             sender: OnceLock::new(),
             sql: OnceLock::new(),
@@ -112,6 +115,11 @@ impl Default for Writer {
 }
 
 impl Writer {
+    /// Accounting shares this owner without adding one queued job per call.
+    pub fn counts(&self) -> counts::Handle {
+        counts::Handle::new(self.clone())
+    }
+
     #[cfg(test)]
     pub(crate) async fn fence_contended(&self) {
         self.0.contended.notified().await;
