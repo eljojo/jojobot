@@ -3986,7 +3986,7 @@ pub async fn walk_in_window(
         Some(decision) => replacement_chain(store, &entities, decision).await?,
         None => Vec::new(),
     };
-    let wanted: Vec<&Entity> = entities
+    let wanted: HashSet<&EntityId> = entities
         .iter()
         .filter(|e| match &select.candidates {
             Some(candidates) => candidates.contains(&e.id) || select.counts_as_left_out(e),
@@ -4005,6 +4005,7 @@ pub async fn walk_in_window(
                             .is_none_or(|p| e.parent.as_ref() == Some(p)))
             }
         })
+        .map(|entity| &entity.id)
         .collect();
 
     // A document per entity, so a kind selection and a near-miss screen see
@@ -4024,7 +4025,7 @@ pub async fn walk_in_window(
             }
             continue;
         }
-        if wanted.iter().any(|w| w.id == entity.id) {
+        if wanted.contains(&entity.id) {
             scanned.push(match pre_read.get(&entity.id) {
                 Some(read) => read.doc.clone(),
                 None => {

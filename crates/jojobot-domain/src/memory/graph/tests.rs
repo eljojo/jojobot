@@ -3965,3 +3965,54 @@ fn every_things_children_and_subtree_are_counted_in_one_pass() {
         "one parent read alone counts what the pass counts"
     );
 }
+
+/// A follow reads every entity's records, but returns only the linked entities in order.
+#[tokio::test]
+async fn a_walk_reading_everyone_keeps_the_linked_entities_in_order() {
+    use crate::memory::{NewEntity, NewFact};
+
+    let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
+    for (handle, name) in [
+        ("thing:omega", "Omega"),
+        ("thing:gamma", "Gamma"),
+        ("thing:beta", "Beta"),
+        ("thing:alpha", "Alpha"),
+    ] {
+        writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    for from in ["thing:gamma", "thing:beta"] {
+        writes
+            .capture(NewFact {
+                edge: Some(Edge::new(
+                    EdgeShape::Connection,
+                    EntityId("thing:alpha".into()),
+                )),
+                ..NewFact::about(
+                    EntityId(from.into()),
+                    "points at Alpha",
+                    civil("2026-08-10"),
+                )
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let found = super::walk(
+        &reads,
+        &[],
+        &about("thing:alpha").bare().walking().going(Direction::In),
+    )
+    .await
+    .unwrap();
+    assert_eq!(handles(&found.objects), ["thing:alpha"]);
+    assert_eq!(
+        handles(&found.objects[0].connected),
+        ["thing:beta", "thing:gamma"]
+    );
+}
