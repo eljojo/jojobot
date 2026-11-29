@@ -20,7 +20,7 @@ struct Scene {
 
 impl Scene {
     fn new() -> Scene {
-        crate::memory::kinds::load_shipped();
+        crate::memory::kinds::intern_declared(crate::memory::kinds::SHIPPED);
         Scene {
             events: Vec::new(),
             state: State::default(),

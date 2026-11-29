@@ -286,7 +286,10 @@ fn a_system_sender_reads_through_the_mail_codec_and_state() {
     state.apply(&decoded.payload).unwrap();
     let read = message_by_id(&state, &NoNames, &MessageId("m1".into())).unwrap();
     assert_eq!(read.sender, "jojobot");
-    assert_eq!(sent_by(&state, &NoNames, &["jojobot"]), [read.clone()]);
+    assert_eq!(
+        sent_by(&state, &NoNames, &["jojobot"]),
+        std::slice::from_ref(&read)
+    );
     assert!(sent_by(&state, &NoNames, &["bot:beta"]).is_empty());
     let encoded: serde_json::Value = serde_json::from_slice(&encode(&decoded).unwrap()).unwrap();
     assert_eq!(encoded["payload"]["MessagePosted"]["sender"], "Jojobot");

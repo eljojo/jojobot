@@ -98,6 +98,8 @@ pub(super) fn moved(id: &str, from: MessageState, to: To, second: i64) -> MailEv
 }
 
 pub(super) fn state_after(events: &[MailEvent]) -> State {
+    // A real boot declares the kinds before mail reads its owners.
+    crate::memory::kinds::intern_declared(crate::memory::kinds::SHIPPED);
     State::replay(events).expect("the events apply")
 }
 

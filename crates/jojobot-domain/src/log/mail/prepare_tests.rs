@@ -39,7 +39,7 @@ fn create_for(
     owned_by: &str,
     token: Option<&str>,
 ) -> Result<Prepared<Guarded<Mailbox>>, MailboxError> {
-    crate::memory::kinds::load_shipped();
+    crate::memory::kinds::intern_declared(crate::memory::kinds::SHIPPED);
     prepare_create(
         state,
         &name(text),
@@ -71,7 +71,7 @@ fn a_box_is_opened_for_an_owner_that_resolves_with_one_event() {
 
 #[test]
 fn a_name_is_judged_before_the_owner_and_the_owner_before_the_boxes_that_exist() {
-    crate::memory::kinds::load_shipped();
+    crate::memory::kinds::intern_declared(crate::memory::kinds::SHIPPED);
     let state = state_after(&[created("alpha")]);
     // 1. The name is not well formed, whatever else is wrong.
     assert!(matches!(
