@@ -2076,8 +2076,11 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             .expect("a database of its own");
         jojobot_adapters::testing::begin_fresh_log(&pool).await;
         jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
+        let expected_link_bytes;
         {
-            use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact};
+            use jojobot_domain::memory::{
+                EntityId, FactPatch, Guarded, NewEntity, NewFact, Provenance, Receipt,
+            };
             let writer = jojobot_adapters::writer::Writer::default();
             jojobot_adapters::testing::open_seam(&writer, &pool).await;
             let writes = jojobot_domain::log::claims::Writes::over_log(
@@ -2101,14 +2104,25 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             else {
                 panic!("claim admitted")
             };
-            writes
-                .capture(NewFact::about(
-                    home.clone(),
-                    "wears a hat",
-                    jiff::civil::date(2026, 9, 1),
-                ))
-                .await
-                .unwrap();
+            let held = super::super::claims_state_from(&writer);
+            let object = held.resolve(home.as_str()).unwrap();
+            let first_record = &held.claim_at(&first.address().to_string()).unwrap().record;
+            expected_link_bytes = (object.0.len() + first_record.0.len() + 8) as i64;
+            let mut second =
+                NewFact::about(home.clone(), "wears a hat", jiff::civil::date(2026, 9, 1));
+            second.provenance = Provenance::Testimony;
+            second.receipt = Some(Receipt::Check("fixture check".into()));
+            second.app_stamp = Some(jojobot_domain::app::AppStamp {
+                app: "alpha".into(),
+                grant: "capture".into(),
+                received_at: "2026-09-01T00:00:00Z".into(),
+            });
+            second.refs = vec![home.clone()];
+            second.stands_for = vec![first.address()];
+            assert!(matches!(
+                writes.capture(second).await.unwrap(),
+                Guarded::Written(_)
+            ));
             writes
                 .update_fact(
                     &first.address(),
@@ -2166,10 +2180,10 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             shape.claim_write_bytes >= ("eats donuts".len() + "eats donuts daily".len()) as i64,
             "{shape:?}"
         );
-        assert_eq!(shape.receipt_bytes, 0, "{shape:?}");
-        assert_eq!(shape.stamp_bytes, 0, "{shape:?}");
+        assert_eq!(shape.receipt_bytes, 25, "{shape:?}");
+        assert_eq!(shape.stamp_bytes, 70, "{shape:?}");
         assert_eq!(
-            shape.link_bytes, 0,
+            shape.link_bytes, expected_link_bytes,
             "the references and the claims it stands for: {shape:?}"
         );
         assert_eq!(shape.field_writes, 1, "{shape:?}");
