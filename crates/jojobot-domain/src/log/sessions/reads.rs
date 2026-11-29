@@ -422,7 +422,7 @@ pub fn live_by_agent(state: &State, agent: &str) -> Result<Option<Run>, SessionE
         .into_iter()
         .flatten()
         .filter_map(|r| state.runs.get(r).map(|row| (r, row)))
-        .filter(|(_, row)| row.state == SessionState::Active)
+        .filter(|(_, row)| row.state == SessionState::Active && row.agent.as_deref() == Some(agent))
         .max_by_key(|(r, row)| (row.started.started_at, *r));
     run.map(|(r, _)| session(state, r)).transpose()
 }

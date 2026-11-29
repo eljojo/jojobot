@@ -346,3 +346,19 @@ fn sessions_family_wrap_windows_expire_and_never_revive_a_run() {
         "alpha"
     );
 }
+
+#[test]
+fn sessions_family_agent_reassignment_keeps_only_the_current_host_live() {
+    let (mut state, mut events) = began();
+    let run = RunId("abc123".into());
+    for (agent, time) in [("alpha", 1), ("beta", 2)] {
+        let plan = prepare_agent(&state, &run, agent, at(time)).unwrap();
+        keep(&mut state, &mut events, plan);
+    }
+    assert!(live_by_agent(&state, "alpha").unwrap().is_none());
+    assert_eq!(live_by_agent(&state, "beta").unwrap().unwrap().run, run);
+    let plan = prepare_close(&state, &run, SessionState::Wrapped, None, at(3)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(wrapped_by_agent(&state, "alpha").unwrap().unwrap().run, run);
+    assert_eq!(wrapped_by_agent(&state, "beta").unwrap().unwrap().run, run);
+}
