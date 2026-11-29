@@ -23,9 +23,13 @@ on:
       patch_path:
         description: 'Optional sabotage patch in this branch, applied before the targeted run'
         required: false
+      snapshot_update:
+        description: 'true regenerates and returns served-text snapshots; use jojobot-mcp and FILTER=every_text_a_model_reads_matches_the_snapshot'
+        required: false
+        default: 'false'
 
 concurrency:
-  group: targeted-${{ forgejo.ref }}-${{ forgejo.event.inputs.crate }}-${{ forgejo.event.inputs.FILTER }}${{ forgejo.event.inputs.LIST }}-${{ forgejo.event.inputs.patch_path }}
+  group: targeted-${{ forgejo.ref }}-${{ forgejo.event.inputs.crate }}-${{ forgejo.event.inputs.FILTER }}${{ forgejo.event.inputs.LIST }}-${{ forgejo.event.inputs.patch_path }}-${{ forgejo.event.inputs.snapshot_update || 'false' }}
   cancel-in-progress: true
 
 jobs:
@@ -37,6 +41,7 @@ jobs:
       FILTER: ${{ forgejo.event.inputs.FILTER }}
       LIST: ${{ forgejo.event.inputs.LIST }}
       PATCH_PATH: ${{ forgejo.event.inputs.patch_path }}
+      SNAPSHOT_UPDATE: ${{ forgejo.event.inputs.snapshot_update == 'true' && '1' || '0' }}
     steps:
       - name: Runner cleanup
         run: |
@@ -69,6 +74,14 @@ jobs:
             echo 'the list selects no deployed-store case: no fixture prepared'
           fi
       - run: nix develop -c make narrow CRATE="$CRATE" FILTER="$TARGETED_FILTER"
+      - name: Return generated snapshots
+        if: ${{ success() && forgejo.event.inputs.snapshot_update == 'true' }}
+        uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
+        with:
+          name: served-texts-targeted
+          path: crates/jojobot-mcp/served-texts/*
+          retention-days: 7
+          if-no-files-found: error
       - name: Print failed test output
         if: ${{ failure() }}
         run: |
