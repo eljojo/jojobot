@@ -554,6 +554,36 @@ fn landing_gate_reads_a_gate_whose_only_unfinished_job_is_its_cleanup_job() {
 
 #[test]
 #[cfg(not(jojobot_sandbox))]
+fn landing_gate_cancelled_jobs_have_no_verdict_but_completed_failures_block() {
+    for (job_status, expected) in [("cancelled", 0), ("failure", 1)] {
+        let standing = stand(Forge {
+            runs: vec![(trunk_gate(101, "failure"), String::new())],
+            job_name: Some("flake-check"),
+            primary_status: Some(job_status),
+            ..Default::default()
+        });
+        let (code, output) = landing(&standing);
+        assert_eq!(code, expected, "{job_status}: {output}");
+        if job_status == "cancelled" {
+            assert!(
+                output.contains("no verdict") && output.contains("flake-check"),
+                "{output}"
+            );
+        }
+        assert_eq!(standing.asked_for("/logs"), 0, "{output}");
+    }
+    let standing = stand(Forge {
+        runs: vec![(trunk_gate(101, "failure"), String::new())],
+        primary_status: Some("cancelled"),
+        more_jobs: vec![(101, "build", "failure", String::new())],
+        ..Default::default()
+    });
+    let (code, output) = landing(&standing);
+    assert_eq!(code, 1, "{output}");
+}
+
+#[test]
+#[cfg(not(jojobot_sandbox))]
 fn landing_gate_refuses_red_and_accepts_green_and_no_finished_run() {
     for status in ["failure", "success", "running"] {
         let standing = stand(Forge {

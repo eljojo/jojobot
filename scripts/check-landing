@@ -235,6 +235,13 @@ def main():
             if not placed:
                 print(f"pass: {label} is red but not at the tip (its sha is neither the tip nor an ancestor with an identical tree); it does not block")
                 return 0
+        if run["status"] == "failure":
+            jobs = json.loads(wr.fetch(f"/actions/runs/{run['id']}/jobs"))
+            gate_jobs = [job for job in jobs if job["name"] not in wr.CLEANUP]
+            cancelled = [job["name"] for job in gate_jobs if job["status"] == "cancelled"]
+            if cancelled and all(job["status"] in {"success", "cancelled", "skipped"} for job in gate_jobs):
+                print(f"no verdict: {label}; cancelled jobs: {', '.join(cancelled)}; re-run the tip")
+                return 0
         if run["status"] == "failure" and not only_known_reds(run, known):
             print(f"REFUSE: {label} is red outside known_reds; wait and ticket the EM")
             return 1
