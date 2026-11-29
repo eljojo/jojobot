@@ -239,10 +239,7 @@ async fn a_licence_refusal_names_the_type_to_declare() {
     refusal.says("declare_type");
     let advice_for_size = advice(&refusal);
     let advised = between(&advice_for_size, "name \"", "\" with a field key");
-    // **The advice names the kind the call asked about, which ships with the software and
-    // is closed to a caller**; the story declares the same keys under a name that is no kind.
-    assert_eq!(advised, "thing", "the advice names the kind asked about");
-    let declared = "board";
+    let declared = advised;
     let size = json!({
         "key": between(&advice_for_size, "field key \"", "\" holding"),
         "holds": between(&advice_for_size, "holding \"", "\""),
@@ -265,6 +262,7 @@ async fn a_licence_refusal_names_the_type_to_declare() {
         .await;
     refusal.says("declare_type");
     let advice_for_touches = advice(&refusal);
+    let declared = between(&advice_for_touches, "name \"", "\" with a field key");
     let touches = json!({
         "key": between(&advice_for_touches, "field key \"", "\" holding"),
         "holds": between(&advice_for_touches, "holding \"", "\""),

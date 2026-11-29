@@ -789,7 +789,7 @@ impl Leaf {
             Test::Contains(_) if !declares(kinds, declared, kind, key, |field| field.list) => {
                 return Err(MemoryError::InvalidQuery(format!(
                     "'contains' needs a type declaring '{key}' to hold a list. {}",
-                    declare_it(kind, key, "list:text"),
+                    declare_it(kinds, declared, kind, key, "list:text"),
                 )));
             }
             Test::Order(op, holds, wanted) => {
@@ -813,7 +813,7 @@ impl Leaf {
                         op.said(*holds),
                         key,
                         holds.as_token(),
-                        declare_it(kind, key, holds.as_token()),
+                        declare_it(kinds, declared, kind, key, holds.as_token()),
                     )));
                 }
             }
@@ -823,20 +823,26 @@ impl Leaf {
     }
 }
 
-/// **The call that licenses a comparison**, named exactly: `declare_type`, the
-/// type to put the key on (the kind's own name when the question names a kind),
-/// and what the key holds.
-fn declare_it(kind: Option<&str>, key: &str, holds: &str) -> String {
-    match kind {
-        Some(kind) => format!(
-            "Declare it with declare_type: name \"{kind}\" with a field key \"{key}\" \
-             holding \"{holds}\""
-        ),
-        None => format!(
-            "Declare it with declare_type: a type with a field key \"{key}\" holding \
-             \"{holds}\""
-        ),
+/// **The call that licenses a comparison**, with a caller-owned type name that
+/// no kind or existing declaration holds, and what the key holds.
+fn declare_it(
+    kinds: &super::kinds::KindSet,
+    declared: &[DeclaredType],
+    kind: Option<&str>,
+    key: &str,
+    holds: &str,
+) -> String {
+    let stem = format!("{}-fields", kind.unwrap_or("query"));
+    let mut name = stem.clone();
+    let mut suffix = 2;
+    while kinds.standing(&name).is_ok() || declared.iter().any(|d| d.name == name) {
+        name = format!("{stem}-{suffix}");
+        suffix += 1;
     }
+    format!(
+        "Declare it with declare_type: name \"{name}\" with a field key \"{key}\" \
+         holding \"{holds}\""
+    )
 }
 
 /// **Which way an ordering runs.**
