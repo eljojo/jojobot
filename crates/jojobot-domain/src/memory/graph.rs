@@ -4131,8 +4131,8 @@ async fn read_doc(
 ) -> Result<DocScan, MemoryError> {
     // **A thing the State cannot serve is named, and the rest of the walk is served**
     // (rule 130): its records, fields and scan are all the same refusal.
-    let facts = match store.recall(&entity.id).await {
-        Ok(facts) => facts,
+    let document = match store.graph_document(&entity.id).await {
+        Ok(document) => document,
         Err(error) => {
             unreadable_scans.insert(entity.id.clone(), error);
             return Ok(DocScan {
@@ -4148,10 +4148,11 @@ async fn read_doc(
             });
         }
     };
+    let facts = document.facts;
     // The scan carries the folded fields, so a readable scan costs no read of its
     // own. A failed scan is the one case that asks the store for them: the answer
     // keeps its fields and names the scan as unreadable.
-    let (scanned, mut fields) = match store.scan_entity(&entity.id).await {
+    let (scanned, mut fields) = match document.scan {
         Ok(scanned) => {
             let fields = scanned
                 .as_ref()

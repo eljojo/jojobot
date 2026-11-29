@@ -22,6 +22,13 @@ use crate::memory::{
     types::DeclaredType,
 };
 
+/// The graph's facts and optional scan, built from one document. The scan's
+/// facts are returned separately, so they are neither built nor rendered twice.
+pub(crate) struct GraphDocument {
+    pub facts: Vec<Fact>,
+    pub scan: Result<Option<DocScan>, MemoryError>,
+}
+
 /// What a read asks first: whether the rail the State follows can be read now.
 pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
 
@@ -536,6 +543,44 @@ impl Reads {
                 .ok_or_else(|| contradicted(subject))?
                 .facts;
             rendered_facts(state, facts)
+        });
+        self.followed("recall").await;
+        answered
+    }
+
+    /// Read the graph's records and scan from one State position. A scan failure
+    /// stays separate: graph answers can keep readable records and report the scan.
+    pub(crate) async fn graph_document(
+        &self,
+        entity: &EntityId,
+    ) -> Result<GraphDocument, MemoryError> {
+        self.named_of("recall", entity.as_str())?;
+        self.leased(entity).await?;
+        let answered = self.served(entity, |state, object, declared| {
+            let mut doc = state
+                .document_scan(object, declared)
+                .ok_or_else(|| contradicted(entity))?;
+            let had_content = !doc.prose.is_empty() || !doc.facts.is_empty();
+            let facts = rendered_facts(state, std::mem::take(&mut doc.facts))?;
+            let scan = (|| {
+                self.named("scan_entity")?;
+                self.named_of("scan_entity", entity.as_str())?;
+                // A folded handle's scan is its forwarding stub, while recall
+                // returns the survivor's claims. Former handles have no own scan.
+                let mut scan = if doc.entity.as_ref().is_some_and(|row| row.id == *entity) {
+                    Some(doc)
+                } else {
+                    state.document_scan_named(entity, declared)
+                };
+                if let Some(doc) = scan.as_mut()
+                    && had_content
+                {
+                    let known = known_among(state, &mention::doc_texts(doc, declared))?;
+                    mention::render_scan_for_reader(&known.kinds, doc, &known, declared);
+                }
+                Ok(scan)
+            })();
+            Ok(GraphDocument { facts, scan })
         });
         self.followed("recall").await;
         answered

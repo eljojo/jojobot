@@ -229,3 +229,47 @@ fn every_claims_chains_build_one_chain_each_and_no_scan() {
     assert_eq!(State::scans_counted(), 0);
     assert_eq!(histories[&label("f7")][0].content, "claim number 7");
 }
+
+/// Graph answers retain their fields and requested claims while building one document.
+#[tokio::test]
+async fn a_graph_read_builds_one_document_and_keeps_its_answer() {
+    use crate::memory::{EntityId, graph};
+    use std::sync::{Arc, Mutex};
+    let mut state = a_thing_of_two_thousand_claims();
+    for event in
+        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
+    {
+        state.apply(&event);
+    }
+    let reads = crate::log::claims::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
+    for facts in [false, true] {
+        State::reset_folds_counted();
+        let answer = graph::walk(
+            &reads,
+            &[],
+            &graph::GraphQuery {
+                select: graph::Selection {
+                    subject: Some(EntityId("work:alpha".into())),
+                    ..Default::default()
+                },
+                include: graph::Include {
+                    facts,
+                    prose: false,
+                    stood_for: false,
+                    counted: false,
+                    status: None,
+                },
+                follow: None,
+                history: None,
+                masked: Default::default(),
+            },
+        )
+        .await
+        .expect("the graph reads");
+        assert_eq!(answer.objects.len(), 1);
+        assert_eq!(answer.objects[0].entity.id.as_str(), "work:alpha");
+        assert_eq!(answer.objects[0].fields["k"], "2000");
+        assert_eq!(answer.objects[0].facts.len(), if facts { 2001 } else { 0 });
+        assert_eq!(State::scans_counted(), 1, "one document, facts={facts}");
+    }
+}
