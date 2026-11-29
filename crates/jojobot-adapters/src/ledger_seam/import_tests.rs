@@ -679,7 +679,7 @@ async fn the_seam_knows_the_import_from_its_event() {
                 let rows = seam.rows().unwrap();
                 let head = rows.head_in(&mut tx).await.unwrap();
                 let marker = jojobot_domain::log::claims::import::import_completed(0);
-                let batch = Seam::seal(head, &[], &[marker], at(0), None).unwrap();
+                let batch = Seam::seal(head, &[], &[marker], &[], at(0), None).unwrap();
                 let staged = rows.stage(&mut tx, Position(head), &batch).await.unwrap();
                 sql::commit(tx).await.unwrap();
                 staged.committed();
