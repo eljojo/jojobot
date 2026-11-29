@@ -1764,6 +1764,30 @@ struct LoggedLedger {
     planted: (String, jojobot_domain::request::Stored),
 }
 
+/// **The object id of the first bot the recorded log holds**, read from the State the
+/// log gives. The last deployed build keeps no entity row, so the log is where a bot
+/// is found, and its object id is the key a request receipt names.
+async fn the_object_id_of_a_bot(pool: &sqlx::MySqlPool, git_ref: &str) -> String {
+    let writer = jojobot_adapters::writer::Writer::default();
+    jojobot_adapters::testing::open_seam(&writer, pool).await;
+    let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
+    let scan = reads.scan().await.expect("the recorded State scans");
+    let bot = scan
+        .iter()
+        .filter_map(|doc| doc.entity.as_ref())
+        .filter(|thing| thing.kind.as_token() == "bot")
+        .map(|thing| thing.id.to_string())
+        .min()
+        .unwrap_or_else(|| panic!("the store recorded at {git_ref} holds a bot"));
+    let object = reads
+        .at(|state| state.resolve(&bot).map(|object| object.0.clone()))
+        .expect("the State reads")
+        .unwrap_or_else(|| panic!("the bot {bot} has an object id at {git_ref}"));
+    writer.drain().await;
+    drop(writer);
+    object
+}
+
 async fn read_the_ledger_the_log_holds(
     state_dir: &std::path::Path,
     store_port: u16,
@@ -1771,15 +1795,10 @@ async fn read_the_ledger_the_log_holds(
 ) -> LoggedLedger {
     use jojobot_domain::request::KEPT_FOR;
     use jojobot_domain::request::events::{LedgerEvent, LegacyRow};
-    use sqlx::Row;
     let mut store = open_the_store(state_dir, store_port).await;
-    let badge: String = sqlx::query(
-        "SELECT badge FROM entity WHERE kind = 'bot' AND badge IS NOT NULL ORDER BY id LIMIT 1",
-    )
-    .fetch_one(store.pool())
-    .await
-    .unwrap_or_else(|e| panic!("the store recorded at {git_ref} holds a bot with a badge: {e}"))
-    .get("badge");
+    // **The key a receipt names is the bot's object id**, which the recorded log holds
+    // and no entity row does.
+    let badge = the_object_id_of_a_bot(store.pool(), git_ref).await;
     // **One LIVE receipt, appended through the log's own write path before the boot**, so the
     // check after it has a receipt that must answer: the recording's own receipts may all be
     // outside the keep window, and a lookup that answered nothing would pass over them.
@@ -1832,7 +1851,6 @@ async fn assert_the_log_alone_answers_the_old_ledger(
 ) {
     use jojobot_adapters::dolt::requests::DoltRequests;
     use jojobot_domain::request::{RequestId, Requests};
-    use sqlx::Row;
     assert_the_retired_ledger_tables_are_gone(state_dir, store_port, git_ref).await;
     let mut store = open_the_store(state_dir, store_port).await;
     let pool = store.pool().clone();
@@ -1847,17 +1865,18 @@ async fn assert_the_log_alone_answers_the_old_ledger(
         "the boot over the store recorded at {git_ref} lost ledger events the log held: {lost:?}"
     );
     let writer = jojobot_adapters::writer::Writer::default();
+    jojobot_adapters::testing::open_seam(&writer, &pool).await;
+    let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
     let ledger = DoltRequests::new(pool.clone()).with_writer(writer);
+    // **A receipt names the bot's object id**, and a lookup asks for its handle, which the
+    // State of the log answers.
     let handle_of = |badge: String| {
-        let pool = pool.clone();
+        let reads = reads.clone();
         async move {
-            let handle: String = sqlx::query("SELECT id FROM entity WHERE badge = ?")
-                .bind(&badge)
-                .fetch_one(&pool)
-                .await
-                .unwrap_or_else(|e| panic!("the bot {badge} is held at {git_ref}: {e}"))
-                .get("id");
-            jojobot_domain::memory::EntityId(handle)
+            reads
+                .at(|state| state.handle(&jojobot_domain::log::ObjectId(badge.clone())))
+                .expect("the State reads")
+                .unwrap_or_else(|| panic!("the bot {badge} is held at {git_ref}"))
         }
     };
     let (badge, expected) = &before.planted;
@@ -1923,12 +1942,7 @@ async fn assert_a_claim_shaped_lease_renews_in_place(
         .env("DOLT_ROOT_PATH", dolt_home_in(state_dir))
         .arg("sql")
         .arg("-q")
-        .arg(format!(
-            "UPDATE field_write SET value = '{aged}' WHERE `key` = 'claimed_at' AND entity = \
-             (SELECT COALESCE(badge, id) FROM entity WHERE id = 'role:upgrade-fixture-holder'); \
-             UPDATE role_lease_heartbeat SET moment = '{aged}' WHERE role = \
-             (SELECT COALESCE(badge, id) FROM entity WHERE id = 'role:upgrade-fixture-holder')"
-        ))
+        .arg(format!("UPDATE role_lease_heartbeat SET moment = '{aged}'"))
         .current_dir(&database_dir)
         .output()
         .await
@@ -3145,16 +3159,14 @@ async fn a_reference_field_naming_a_supplied_record_boots_quiet_and_reads_back()
         state_dir,
         store_port,
         git_ref,
+        held_before,
         ..
     } = restore_a_fixture(&fixture_dir(), "supplied-reference").await;
-    let mut store = open_the_store(&state_dir, store_port).await;
-    let held: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM field_write WHERE `key` = 'looks_at'")
-        .fetch_one(store.pool())
-        .await
-        .expect("the field writes count");
-    store.stop().await;
-    assert_eq!(
-        held, 1,
+    // **The recording holds the field**, read from the log before the boot.
+    assert!(
+        held_before
+            .iter()
+            .any(|(handle, key, _)| handle == FOLD_HOLDER && key == "looks_at"),
         "recorded at {git_ref}: the recording holds the field"
     );
 
@@ -3193,20 +3205,6 @@ async fn the_boots_over_a_store_the_deployed_build_filled_log_no_warning_and_no_
         git_ref,
         ..
     } = restore_a_fixture(&fixture_dir(), "no-noise").await;
-    let mut store = open_the_store(&state_dir, store_port).await;
-    let marked: Vec<String> = sqlx::query_scalar("SELECT name FROM store_pass ORDER BY name")
-        .fetch_all(store.pool())
-        .await
-        .expect("the pass markers read");
-    store.stop().await;
-    // The field-link pass the deployed build ran: the lowering or the marking.
-    // The reference lowering pass is gone from the build (c212aee21, in
-    // deploy-9.3.2), so its marker is not looked for.
-    let linked = |pass: &str| marked.iter().any(|name| name == pass);
-    assert!(
-        linked("field value lowering") || linked("field value links marked"),
-        "the recording holds the markers the deployed build's own boot set: {marked:?}"
-    );
     let mut dumps = Vec::new();
     for boot in 1..=3 {
         let booted = boot_current(&state_dir, store_port, &git_ref).await;

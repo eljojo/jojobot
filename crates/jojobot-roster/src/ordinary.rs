@@ -16,12 +16,6 @@
 pub const ORDINARY: &[&str] = &[
     // The things the upgrade gate's old-shape cases make and plant (the fixture
     // names a store the deployed build filled); they name nobody.
-    "bot:gate-heir",
-    "bot:gate-thinker",
-    "thing:gate-whisk",
-    "thing:gate-pointer",
-    "thing:gate-fine",
-    "topic:gate-ordinances",
     // A numbered queue of work items, filed under a queue named for a greek
     // letter. They name nobody.
     "work:alpha-queue",
@@ -296,7 +290,6 @@ pub const ORDINARY: &[&str] = &[
     "view:latest-first",
     "view:started",
     "view:upgrade-fixture-view",
-    "view:upgrade-fixture-retired",
     "view:names-no-kind",
     "view:the-old-loop",
     "bot:conflict-not-a-failure",
@@ -350,7 +343,6 @@ pub const ORDINARY: &[&str] = &[
     "bot:upgrade-fixture-chatterer",
     "bot:upgrade-fixture-heavy",
     "bot:upgrade-fixture-lead",
-    "bot:upgrade-fixture-ledger",
     "bot:older",
     "bot:newer",
     "bot:upgrade-fixture-wrapper",
@@ -753,13 +745,6 @@ pub const ORDINARY: &[&str] = &[
     "thing:wrench", // made up: a tool that has to go back
     "thing:torque-wrench",
     "thing:upgrade-fixture-archived",
-    "thing:upgrade-fixture-cleared",
-    "thing:upgrade-fixture-drawing",
-    "thing:upgrade-fixture-heir",
-    "thing:upgrade-fixture-holder",
-    "thing:upgrade-fixture-husk",
-    "thing:upgrade-fixture-blue",
-    "thing:upgrade-fixture-red",
     "thing:upgrade-fixture-namesake",
     "thing:upgrade-fixture-successor",
     "thing:upgrade-fixture-thing",
@@ -799,7 +784,6 @@ pub const ORDINARY: &[&str] = &[
     "thread:contract-writers-other",
     "thread:contract-writers-quiet",
     "thread:record-capacity-race",
-    "thread:upgrade-fixture-crowded",
     "bot:upgrade-fixture-trail",
     "bot:upgrade-fixture-parted",
     "bot:upgrade-fixture-taken",
