@@ -24,7 +24,6 @@ use crate::actor::Actor;
 use crate::log::{RecordId, RunId};
 use crate::memory::must::MustVerdict;
 use crate::memory::{EntityId, FactAddress, FactPatch, MemoryError, NewFact, RETRACTS};
-use crate::session::RoleState;
 
 /// **The request of an edit**, with its door. `runs` names the bot each run belongs
 /// to, as the sessions say; a run no bot is named for is judged by the bot the first
@@ -34,7 +33,6 @@ pub fn request_of(
     patch: FactPatch,
     caller: &EntityId,
     runs: BTreeMap<RunId, EntityId>,
-    lease: Option<RoleState>,
     today: Date,
 ) -> PatchRequest {
     let door = Door {
@@ -50,7 +48,6 @@ pub fn request_of(
         address: address.to_string(),
         patch,
         door,
-        lease,
         today,
         retraction: false,
     }

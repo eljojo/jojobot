@@ -290,7 +290,6 @@ fn an_edit_that_finishes_a_thing_is_held_and_lifted_by_the_patch_override() {
             ..FactPatch::default()
         },
         door: request("work:phi").door,
-        lease: None,
         today: jiff::civil::date(2026, 11, 18),
         retraction: false,
     };

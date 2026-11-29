@@ -1337,7 +1337,7 @@ impl Jojobot {
         //
         // **A bot request's spec is written under it too**, so the highest generation
         // read below is still the highest when the claim carrying the next one lands.
-        // TEMPORARY(9.3.4) `q-934-jobless-writes-decided-by-old-route`:
+        // TEMPORARY(9.3.6) `q-935-guards-read-outside-the-queue`: the lock goes when the spec write is decided inside the writer's queue.
         // prepare in the one writer replaces only this request-spec clause (see
         // `hold_for_a_request_spec`); the list placement lock stays.
         let _placing = if !mode.placing_held

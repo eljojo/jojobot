@@ -60,7 +60,6 @@ fn request(address: &str, patch: FactPatch) -> PatchRequest {
             run: None,
             aged_before: None,
         },
-        lease: None,
         today: jiff::civil::date(2026, 11, 18),
         retraction: false,
     }

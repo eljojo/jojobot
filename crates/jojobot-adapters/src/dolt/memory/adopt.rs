@@ -1,7 +1,7 @@
 //! **The one test for "this handle is a retired supplied one"**, read by the claims
 //! import. It reads `supplied_handle`, which no boot writes now: the importer cases write it
 //! through [`super::DoltMemory::record_supplied_handles`], and the upgrade gate plants rows.
-//! TEMPORARY(9.3.5), owner card `q-935-memory-whole` slice F: it goes with the importer that reads it.
+//! TEMPORARY(9.3.6) `q-936-tail-baseline-schema`: goes with the memory importer.
 
 use jojobot_domain::memory::MemoryError;
 
@@ -70,7 +70,7 @@ impl super::DoltMemory {
     /// **Record the handles this build supplies as records, and the handles the build
     /// lists as supplied by an earlier build**, in `supplied_handle`: what the claims
     /// import reads to tell a retired supplied handle. A row is never removed.
-    /// TEMPORARY(9.3.5), owner card `q-935-memory-whole` slice F: no boot calls it now, only the importer cases.
+    /// TEMPORARY(9.3.6) `q-936-tail-baseline-schema`: goes with the memory importer.
     pub async fn record_supplied_handles(
         &self,
         retired: &[jojobot_domain::memory::EntityId],

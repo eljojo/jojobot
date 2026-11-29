@@ -48,7 +48,6 @@ mod tests {
                 RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
                 &caller,
                 BTreeMap::new(),
-                None,
                 jiff::civil::date(2026, 10, 9),
             )
         };

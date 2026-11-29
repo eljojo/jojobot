@@ -267,7 +267,7 @@ impl Jojobot {
     /// two writes of one request's spec do not read one number. `None` for a
     /// subject that is no request. The caller must not hold the placement lock of
     /// the same subject already: it is not re-entrant.
-    // TEMPORARY(9.3.4) `q-934-jobless-writes-decided-by-old-route`:
+    // TEMPORARY(9.3.6) `q-935-guards-read-outside-the-queue`: the lock goes when the spec write is decided inside the writer's queue.
     // the spec write is decided in the one writer, which is serialized; this lock goes
     // with the last verb that takes it.
     pub(crate) async fn hold_for_a_request_spec(

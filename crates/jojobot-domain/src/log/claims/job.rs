@@ -11,10 +11,8 @@
 //! The two parts only the answer's layer can compute, the size of a claim as a
 //! read serves it and the weight of a boot, are passed in.
 //!
-//! A capture that reaches the store with no job is decided by the store's old
-//! route, which has a door of its own. TEMPORARY(9.3.4): that route goes when
-//! every caller of a capture carries a job, and then a capture with no job fails.
-//! That step scopes the jobless callers and deletes the route with the last one.
+//! The old store capture route is gone. A capture with no job is decided under
+//! the job `jobless_for` builds in `writes_handle.rs`.
 
 use std::future::Future;
 use std::sync::Arc;

@@ -2701,18 +2701,6 @@ async fn dolt_serves_a_manager_folded_through_a_long_chain_as_the_bot_it_became(
         .await;
 }
 
-/// TEMPORARY(9.3.4) kept witness: W: per-store mount, stands_for.
-/// **The mark's own contract, against the real store.**
-#[tokio::test]
-async fn dolt_satisfies_the_stands_for_contract() {
-    let pool = shared_database("standsfor")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    memory::run_all_stands_for(&folded_over(&pool).await).await;
-}
 
 /// **The mark's own contract, through the fold.** The fold image answers a
 /// claim's writes from what the store gave it, so a field the store kept and the
@@ -2729,18 +2717,6 @@ async fn dolt_satisfies_the_stands_for_contract_when_folded() {
     memory::run_all_stands_for(&log_contract(&folded)).await;
 }
 
-/// TEMPORARY(9.3.4) kept witness: W: per-store mount, record capacity.
-/// **The record ceiling's contract, against the real store.**
-#[tokio::test]
-async fn dolt_satisfies_the_record_capacity_contract() {
-    let pool = shared_database("recordcapacity")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    memory::run_all_record_capacity(&folded_over(&pool).await).await;
-}
 
 /// **The record ceiling's contract, through the fold.** A refusal reads the
 /// store inside the write, and the fold image has to agree with what it held.
@@ -2948,20 +2924,6 @@ async fn a_receipt_cell_is_imported_in_one_spelling_and_a_damaged_cell_is_named(
     );
 }
 
-/// TEMPORARY(9.3.4) kept witness: W: per-store mount, numbered collection.
-/// **Numbered collections, against the real store.** The same specs the fake
-/// passes: a member named by its number, a number held by one member archived
-/// or not, the whole subtree as the scope, and a miss that offers the numbers.
-#[tokio::test]
-async fn dolt_satisfies_the_numbered_collection_contract() {
-    let pool = shared_database("numbered")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    memory::run_all_numbered(&folded_over(&pool).await).await;
-}
 
 /// **A number under a collection is read through the fold**: `<collection>/<N>` names
 /// the member holding N, read from the claims State that holds the numbering. The case
@@ -3402,52 +3364,6 @@ async fn the_dolt_store_draws_the_edge_of_a_list_entry_that_names_one_thing() {
     memory::a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words(&memory).await;
 }
 
-/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: Stored/Supplied guard mount (Dolt).
-/// **…and the supplied-record guard specs**, over a real store wired with
-/// the same shipped view [`memory::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS`]
-/// names — a near-miss is caught and its own override lifts it, an exact
-/// collision never clears, a claim on it reads back, and a rename of it is
-/// refused rather than a silent no-op, on the real store exactly as on the
-/// fake.
-#[tokio::test]
-async fn dolt_satisfies_the_supplied_record_guard_contract() {
-    let scratch = Scratch::new("supplied-guard");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-    let pool = migrated_database(&store, "supplied-guard")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    let supplied = Provisions::new(vec![Provision::record(
-        jojobot_domain::memory::Entity {
-            folded_names: Vec::new(),
-            id: EntityId(memory::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into()),
-            kind: jojobot_domain::memory::EntityKind::VIEW,
-            name: "The Loops".into(),
-            aliases: Vec::new(),
-            source: "jojobot".into(),
-            crm: None,
-            parent: None,
-            boot: Default::default(),
-            merged_into: None,
-            badge: None,
-            archived: None,
-        },
-        std::collections::BTreeMap::new(),
-    )]);
-    let known = jojobot_adapters::testing::TestStore::knowing(&pool, supplied.clone()).await;
-    let port = known.port();
-    memory::add_entity_guards_hold_for_stored_and_supplied(&port, &port).await;
-    memory::a_claim_on_a_supplied_record_reads_back(&port).await;
-    memory::a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(&port).await;
-    memory::an_archive_of_a_supplied_handle_is_refused_not_a_silent_no_op(&port).await;
-    memory::a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(&port).await;
-
-    store.stop().await;
-}
 
 /// **A claim written about a supplied record is in its one document**, over
 /// the real store, exactly as over the fake.
@@ -3574,81 +3490,7 @@ async fn dolt_answers_every_gated_read_alike_stored_and_supplied() {
     .await;
 }
 
-/// TEMPORARY(9.3.4) kept witness: W: Stored/Supplied edit mount (Dolt).
-/// **…and an edit on a claim lands alike for a stored record and a supplied
-/// one, over the real store.**
-///
-/// A database of its own, for the same reason the two cases above get one.
-#[tokio::test]
-async fn dolt_lands_an_edit_alike_stored_and_supplied() {
-    let pool = shared_database("editlandspaired")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
 
-    let supplied = Provisions::new(vec![Provision::record(
-        jojobot_domain::memory::Entity {
-            folded_names: Vec::new(),
-            id: EntityId(memory::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into()),
-            kind: jojobot_domain::memory::EntityKind::VIEW,
-            name: "The Loops".into(),
-            aliases: Vec::new(),
-            source: "jojobot".into(),
-            crm: None,
-            parent: None,
-            boot: Default::default(),
-            merged_into: None,
-            badge: None,
-            archived: None,
-        },
-        std::collections::BTreeMap::new(),
-    )]);
-    // An edit is decided over the State a writer holds, so both ends write through one
-    // store that knows what the build supplies.
-    let opened = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
-    let known = log_contract(&opened);
-
-    memory::an_edit_on_a_captured_claim_lands_stored_and_supplied(&known, &known).await;
-}
-
-/// TEMPORARY(9.3.4) kept witness: W: Stored/Supplied retract mount (Dolt).
-/// **…and a retraction on a claim lands alike for a stored record and a
-/// supplied one, over the real store.**
-///
-/// A database of its own, for the same reason the two cases above get one.
-#[tokio::test]
-async fn dolt_lands_a_retraction_alike_stored_and_supplied() {
-    let pool = shared_database("retractionlandspaired")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    let supplied = Provisions::new(vec![Provision::record(
-        jojobot_domain::memory::Entity {
-            folded_names: Vec::new(),
-            id: EntityId(memory::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into()),
-            kind: jojobot_domain::memory::EntityKind::VIEW,
-            name: "The Loops".into(),
-            aliases: Vec::new(),
-            source: "jojobot".into(),
-            crm: None,
-            parent: None,
-            boot: Default::default(),
-            merged_into: None,
-            badge: None,
-            archived: None,
-        },
-        std::collections::BTreeMap::new(),
-    )]);
-    // A retraction is decided over the State a writer holds, so one writer-backed store
-    // that knows the supplied record serves both the stored claim and the supplied one.
-    let opened = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
-    let known = log_contract(&opened);
-
-    memory::a_retraction_on_a_captured_claim_lands_stored_and_supplied(&known, &known).await;
-}
 
 /// **…and a fact address minted before a fold, over the real store's own
 /// renumbering** — a database of its own, not the shared `run_all` mount,
@@ -4426,37 +4268,7 @@ async fn a_memory_with_gamma() -> (TestStore, jojobot_domain::log::claims::Reads
     (memory, dolt, gamma)
 }
 
-/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: SQL fast path hit.
-/// **A `fields` hit never pays for a listing of every entity.** `resolve`
-/// answers a live handle from one targeted row; the full listing exists only
-/// to say what a name that answered to nothing resembles, and a hit never
-/// needs that question asked.
-#[tokio::test]
-async fn a_fields_hit_answers_with_no_full_listing() {
-    let (memory, dolt, gamma) = a_memory_with_gamma().await;
-    memory
-        .writes
-        .capture(memory::state(NewFact {
-            fields: std::collections::BTreeMap::from([(
-                "due_on".to_string(),
-                "2026-09-14".to_string(),
-            )]),
-            ..NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1))
-        }))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
 
-    let fields = dolt.fields(&gamma).await.expect("fields ok");
-    assert_eq!(
-        fields.get("due_on"),
-        Some(&"2026-09-14".to_string()),
-        "the hit answers correctly"
-    );
-}
-
-/// TEMPORARY(9.3.5) `q-935-s6-delete-the-memory-trait` kept witness: W: SQL fast path miss.
 /// **A `fields` miss still comes back with its near candidates.** The fix
 /// above defers the full listing to the miss branch rather than removing it
 /// — the refusal's whole value is naming a way forward, and that still needs

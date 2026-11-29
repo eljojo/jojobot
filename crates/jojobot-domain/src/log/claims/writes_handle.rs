@@ -293,7 +293,6 @@ impl LogPath {
                 archive,
                 caller,
                 runs,
-                None,
                 self.clock().today_in(&jiff::tz::TimeZone::UTC),
             );
             let landed = match patch_write::admit_act(
@@ -2002,7 +2001,6 @@ impl Writes {
                 patch,
                 caller,
                 runs,
-                None,
                 log.clock().today_in(&jiff::tz::TimeZone::UTC),
             );
             let patched = match patch_write::admit_patch(&Lent(log.port.as_ref()), request, at)? {

@@ -408,7 +408,7 @@ impl Jojobot {
                 // **A write of a bot request's spec waits for the request's lock.** The
                 // generation is not worked out here: the seam numbers every batch that
                 // writes a spec, and refuses a number a caller sends.
-                // TEMPORARY(9.3.4) `q-934-dolt-capture-in-deleted`:
+                // TEMPORARY(9.3.6) `q-935-guards-read-outside-the-queue`: the lock goes when the spec write is decided inside the writer's queue.
                 // prepare in the one writer replaces the lock.
                 let _spec_lock = match self.hold_for_a_request_spec(&handle).await {
                     Ok(guard) => guard,

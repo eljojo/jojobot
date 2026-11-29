@@ -30,11 +30,6 @@ pub struct PatchRequest {
     pub address: String,
     pub patch: FactPatch,
     pub door: Door,
-    /// The lease a role holds, when the writer read it where the renewals are kept:
-    /// a renewal is a heartbeat off the log, so the State may hold an older moment.
-    /// TEMPORARY(9.3.4) `q-934-role-lease-read-from-heartbeat-home`: the writer hands
-    /// prepare the lease then, and this goes.
-    pub lease: Option<crate::session::RoleState>,
     /// **The writer's current day**: a relative day in a type's rule is read against
     /// it when the patch names no `must_day`.
     pub today: jiff::civil::Date,
@@ -271,10 +266,7 @@ pub(super) fn prepare_patch_by(
     // A role's claim, renewed or re-claimed by patch, is judged against the lease
     // the role holds now.
     if let Some(role) = memory::role_named_by(&handle) {
-        let lease = request
-            .lease
-            .clone()
-            .unwrap_or_else(|| crate::session::role_state(Some(&state.fields(&home, declared))));
+        let lease = crate::session::role_state(Some(&state.fields(&home, declared)));
         if let Some(refused) =
             memory::refuses_role_write(&role, patch.role_move.as_ref(), &patch.fields, &lease)
         {
