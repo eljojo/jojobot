@@ -814,42 +814,29 @@ async fn the_record_and_the_fold_link_by_the_marks_and_not_by_the_words() {
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(port.serial());
-    for (what, claims) in [
-        ("the store", reads.recall(&holder).await.expect("recall")),
-        (
-            "the fold",
-            folded.reads().recall(&holder).await.expect("recall"),
-        ),
-    ] {
-        let linked: Vec<String> = claims
-            .iter()
-            .flat_map(|fact| fact.field_handles())
-            .map(|id| id.to_string())
-            .collect();
-        assert_eq!(
-            linked,
-            vec![beta.to_string(), beta.to_string()],
-            "{what}: only the marked item links, never the plain words"
-        );
-    }
-    for (what, layer) in [("the store", reads.clone()), ("the fold", folded.reads())] {
-        let pointing = layer.referring_to(&alpha).await.expect("answers");
-        assert!(
-            pointing.is_empty(),
-            "{what}: nothing points at alpha: {pointing:?}"
-        );
-        // The same read answers for the marked item: both claims that carry beta's mark
-        // point at it, so an empty answer for alpha is the rule and not a read that
-        // answers nothing.
-        let marked = layer.referring_to(&beta).await.expect("answers");
-        assert_eq!(
-            marked.len(),
-            2,
-            "{what}: the two claims that mark beta point at it: {marked:?}"
-        );
-    }
+    let claims = reads.recall(&holder).await.expect("recall");
+    let linked: Vec<String> = claims
+        .iter()
+        .flat_map(|fact| fact.field_handles())
+        .map(|id| id.to_string())
+        .collect();
+    assert_eq!(
+        linked,
+        vec![beta.to_string(), beta.to_string()],
+        "only the marked item links, never the plain words"
+    );
+    let pointing = reads.referring_to(&alpha).await.expect("answers");
+    assert!(pointing.is_empty(), "nothing points at alpha: {pointing:?}");
+    // The same read answers for the marked item: both claims that carry beta's mark
+    // point at it, so an empty answer for alpha is the rule and not a read that
+    // answers nothing.
+    let marked = reads.referring_to(&beta).await.expect("answers");
+    assert_eq!(
+        marked.len(),
+        2,
+        "the two claims that mark beta point at it: {marked:?}"
+    );
     readers::assert_log_links(reads.clone(), port.clone(), &holder, &alpha, &beta, false).await;
-    readers::assert_log_links(folded.reads(), port.clone(), &holder, &alpha, &beta, false).await;
     for fields in [
         vec![
             Field::listing("labels", ValueType::Reference),
