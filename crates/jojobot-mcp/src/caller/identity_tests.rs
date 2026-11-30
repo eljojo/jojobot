@@ -190,6 +190,83 @@ mod a_write_needs_an_identity {
         );
     }
 
+    /// A merge needs identity even when both handles would otherwise be valid.
+    #[tokio::test]
+    async fn merge_refuses_an_anonymous_caller_without_folding_either_handle() {
+        let jojobot = handler();
+        let sid = writing_as(&jojobot);
+        for handle in [
+            "person:milhouse",
+            "person:alpha",
+            "person:bart",
+            "person:nelson",
+        ] {
+            let made = jojobot
+                .add_entity(Parameters(add_args("person", handle, handle)))
+                .await
+                .expect("the fixture entity is created");
+            assert_ne!(json_of(&made)["status"], "blocked", "{handle}");
+        }
+        let args =
+            |duplicate: &str, survivor: &str, sid| crate::memory::merge_entities::MergeArgs {
+                duplicate: duplicate.into(),
+                survivor: survivor.into(),
+                sid,
+                reason: None,
+                recorded_at: None,
+                request_id: None,
+            };
+        let identified = jojobot
+            .merge_entities(Parameters(args(
+                "person:milhouse",
+                "person:alpha",
+                Some(sid.clone()),
+            )))
+            .await
+            .expect("the identified merge answers");
+        assert_ne!(
+            json_of(&identified)["status"],
+            "blocked",
+            "{:?}",
+            json_of(&identified)
+        );
+        let folded = json_of(
+            &jojobot
+                .recall(Parameters(crate::memory::RecallArgs {
+                    sid: Some(sid.clone()),
+                    ..recall_args("person:milhouse")
+                }))
+                .await
+                .expect("the merged handle can be read"),
+        );
+        assert_eq!(folded["objects"][0]["status"], "merged", "{folded}");
+        assert_eq!(
+            folded["objects"][0]["merged_into"], "person:alpha",
+            "{folded}"
+        );
+
+        let anonymous = jojobot
+            .merge_entities(Parameters(args("person:bart", "person:nelson", None)))
+            .await
+            .expect("the anonymous merge answers");
+        refused(&anonymous, "merge_entities");
+        for handle in ["person:bart", "person:nelson"] {
+            let body = json_of(
+                &jojobot
+                    .recall(Parameters(crate::memory::RecallArgs {
+                        sid: Some(sid.clone()),
+                        ..recall_args(handle)
+                    }))
+                    .await
+                    .expect("the untouched handle can be read"),
+            );
+            let object = &body["objects"][0];
+            assert_eq!(object["id"], handle, "{body}");
+            assert!(object.get("merged_into").is_none(), "{body}");
+            assert_ne!(object["status"], "merged", "{body}");
+        }
+    }
+
     /// **Every unidentified write refuses through ONE constructor.**
     ///
     /// The refusal has to separate two problems a caller cannot tell apart —
