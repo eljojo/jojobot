@@ -85,15 +85,16 @@ async fn a_mail_write_is_delivered_once_as_its_applied_range() {
             .unwrap();
     }
     writer.drain().await;
-    let batches = seen.0.lock().unwrap();
-    assert_eq!(batches.len(), 2);
-    assert!(
-        batches
-            .iter()
-            .all(|batch| matches!(batch.as_slice(), [Change::Appended(_)]))
-    );
-    assert_ne!(batches[0], batches[1]);
-    drop(batches);
+    {
+        let batches = seen.0.lock().unwrap();
+        assert_eq!(batches.len(), 2);
+        assert!(
+            batches
+                .iter()
+                .all(|batch| matches!(batch.as_slice(), [Change::Appended(_)]))
+        );
+        assert_ne!(batches[0], batches[1]);
+    }
     world
         .mail
         .create_mailbox(&MailboxName("epsilon".into()), &owner, None)
