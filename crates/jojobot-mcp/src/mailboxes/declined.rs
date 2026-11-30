@@ -472,6 +472,7 @@ pub(crate) mod tests {
     async fn a_malformed_write_is_an_answer_rather_than_an_error() {
         let jojobot = mailbox_handler();
         make_box(&jojobot, "inbox").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "epsilon").await;
         let sid = as_bot(&jojobot, "epsilon");
 
         // A body the record cannot carry — refused inside the domain's write.

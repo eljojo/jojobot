@@ -800,6 +800,7 @@ mod tests {
     async fn a_read_that_asks_for_nothing_still_hands_over_every_leftover() {
         let jojobot = mailbox_handler();
         let reader = owning(&jojobot, "dev").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "delta").await;
         let held_body = "a long hand-off that stays open until the round closes. ".repeat(40);
         let held = json_of(
             &jojobot
@@ -904,6 +905,7 @@ mod tests {
     async fn new_only_elides_a_leftover_s_body_and_never_its_existence() {
         let jojobot = mailbox_handler();
         let reader = owning(&jojobot, "dev").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "delta").await;
         let held_body = "a long hand-off that stays open until the round closes. ".repeat(40);
         let held = json_of(
             &jojobot
@@ -1179,6 +1181,7 @@ mod tests {
     async fn an_unstamped_message_reads_as_unknown_never_as_the_readers_own_run() {
         let jojobot = mailbox_handler();
         let reader = owning(&jojobot, "dev").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "epsilon").await;
         // Posted straight through the store, bypassing the edge that
         // stamps a run — the shape a row written before this column
         // existed left behind.
@@ -1188,7 +1191,7 @@ mod tests {
                 mailbox: jojobot_domain::mailbox::MailboxName("dev".into()),
                 body: "a message with no run recorded".into(),
                 subject: None,
-                sender: "epsilon".into(),
+                sender: "bot:epsilon".into(),
                 sent_at: jiff::Timestamp::now(),
                 in_reply_to: None,
                 sender_mail_waiting_at_send: None,

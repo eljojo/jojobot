@@ -1417,6 +1417,7 @@ mod tests {
     async fn the_post_receipt_does_not_explain_how_the_server_checks_its_own_write() {
         let jojobot = mailbox_handler();
         make_box(&jojobot, "pm").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
 
         let posted = json_of(
             &jojobot
@@ -1555,6 +1556,7 @@ mod tests {
     async fn a_post_is_receipted_without_shipping_the_body_back() {
         let jojobot = mailbox_handler();
         make_box(&jojobot, "pm").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
         let long = "counted the crates and reconciled them against the manifest. ".repeat(60);
 
         let posted = json_of(
@@ -1613,6 +1615,7 @@ mod tests {
     async fn a_reply_carries_the_message_it_answers_and_a_dangling_link_is_blocked() {
         let jojobot = mailbox_handler();
         make_box(&jojobot, "pm").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
         let original = send(&jojobot, "pm", "delta", "build the kiln slice").await;
         let original_id = original["id"].as_str().expect("an id").to_string();
         assert!(

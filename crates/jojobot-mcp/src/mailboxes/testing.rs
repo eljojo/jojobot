@@ -91,6 +91,7 @@ pub(crate) async fn send_titled(
     subject: Option<&str>,
     body: &str,
 ) -> serde_json::Value {
+    ensure_bot(jojobot, sender).await;
     let result = jojobot
         .post_message(Parameters(PostMessageArgs {
             request_id: None,
@@ -106,6 +107,32 @@ pub(crate) async fn send_titled(
     let body = json_of(&result);
     assert_ne!(body["status"], "blocked", "the guard blocked: {body}");
     body
+}
+
+/// A mail sender needs a claims object even when the case gives it no box or session card.
+pub(crate) async fn ensure_bot(jojobot: &Jojobot, bot: &str) {
+    let id = EntityId::new(EntityKind::BOT, bot);
+    if jojobot
+        .reads
+        .list_entities(Some(EntityKind::BOT))
+        .await
+        .expect("fixture identities read")
+        .iter()
+        .any(|entity| entity.id == id)
+    {
+        return;
+    }
+    jojobot
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
+            id,
+            bot,
+            "test-fixture",
+        ))
+        .await
+        .expect("the fixture identity writes")
+        .written()
+        .expect("the fixture identity is admitted");
 }
 
 /// **A held-open message stops costing its full size on every poll — and is
@@ -126,6 +153,7 @@ pub(crate) async fn owning(jojobot: &Jojobot, bot: &str) -> String {
 /// its bot, and nothing else opens one. One box per bot is what every read
 /// path is entitled to assume, so this is the damage those paths must report.
 pub(crate) async fn a_second_box(jojobot: &Jojobot, bot: &str, name: &str) {
+    ensure_bot(jojobot, bot).await;
     let written = jojobot
         .mailboxes
         .create_mailbox(
