@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use jojobot_domain::text::ANSWER_CEILING;
 
 use super::dsl::{Session, Story};
+use super::typed_address_views::the_ledger_under_the_twelfth_rule;
 
 /// A slug of ten letters that depends on nothing but the index, spread far
 /// enough apart that no two screen as near-misses of each other.
@@ -1037,5 +1038,61 @@ async fn aliases_and_a_note_that_land_alone_are_refused_together() {
     assert!(
         after["objects"][0]["fields"].get("note").is_none(),
         "nothing was written: {after}"
+    );
+}
+
+/// `count` aliases of about 130 characters, none shared with any other.
+fn clauses(seed: usize, count: usize) -> Vec<String> {
+    (0..count)
+        .map(|i| {
+            format!("clause{:05} ", seed * 1_000 + i)
+                .repeat(12)
+                .trim()
+                .to_string()
+        })
+        .collect()
+}
+
+/// **An edit that makes the row too big to read back is refused whichever way
+/// the member is named**, with nothing written; a small one lands on each
+/// spelling. The size guard measures the member and not the address.
+#[tokio::test]
+async fn a_relabelling_too_big_to_read_is_refused_by_number_as_by_handle() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    the_ledger_under_the_twelfth_rule(&s).await;
+    let number = format!("{RULES}/12");
+    let handle = "decision:springfield-12";
+    for spelling in [number.as_str(), handle] {
+        let refusal = s
+            .refused(
+                "update_entity",
+                json!({"handle": spelling, "aliases": clauses(1, 400)}),
+            )
+            .await;
+        assert_eq!(refusal.json()["fix_by"], "change", "{}", refusal.raw());
+        refusal.says("aliases");
+    }
+    let untouched = s.call("recall", json!({"subject": handle})).await;
+    assert_eq!(
+        untouched.json()["objects"][0]["alternateName"],
+        json!([]),
+        "the refusals wrote nothing: {}",
+        untouched.raw()
+    );
+    for (spelling, seed) in [(number.as_str(), 2), (handle, 3)] {
+        s.call(
+            "update_entity",
+            json!({"handle": spelling, "aliases": clauses(seed, 3)}),
+        )
+        .await;
+    }
+    let kept = s.call("recall", json!({"subject": handle})).await;
+    assert_eq!(
+        kept.json()["objects"][0]["alternateName"]
+            .as_array()
+            .map(Vec::len),
+        Some(3),
+        "{}",
+        kept.raw()
     );
 }

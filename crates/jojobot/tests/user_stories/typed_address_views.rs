@@ -13,7 +13,7 @@ const RULES: &str = "topic:rules-springfield";
 
 /// Springfield's numbered rules with its twelfth rule, and a ledger that records
 /// which rule governs it.
-async fn the_ledger_under_the_twelfth_rule(s: &Session) {
+pub(super) async fn the_ledger_under_the_twelfth_rule(s: &Session) {
     s.add(RULES, "Springfield rules").await;
     s.numbers_its_members(RULES).await;
     s.call(
@@ -352,62 +352,6 @@ async fn an_address_through_two_collections_names_its_member_everywhere() {
     .await;
     let saved = s.call("recall", json!({"view": "minutes-ledger"})).await;
     assert_eq!(saved.ids(), ["thing:omega"], "{}", saved.raw());
-}
-
-/// `count` aliases of about 130 characters, none shared with any other.
-fn clauses(seed: usize, count: usize) -> Vec<String> {
-    (0..count)
-        .map(|i| {
-            format!("clause{:05} ", seed * 1_000 + i)
-                .repeat(12)
-                .trim()
-                .to_string()
-        })
-        .collect()
-}
-
-/// **An edit that makes the row too big to read back is refused whichever way
-/// the member is named**, with nothing written; a small one lands on each
-/// spelling. The size guard measures the member and not the address.
-#[tokio::test]
-async fn a_relabelling_too_big_to_read_is_refused_by_number_as_by_handle() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    the_ledger_under_the_twelfth_rule(&s).await;
-    let number = format!("{RULES}/12");
-    let handle = "decision:springfield-12";
-    for spelling in [number.as_str(), handle] {
-        let refusal = s
-            .refused(
-                "update_entity",
-                json!({"handle": spelling, "aliases": clauses(1, 400)}),
-            )
-            .await;
-        assert_eq!(refusal.json()["fix_by"], "change", "{}", refusal.raw());
-        refusal.says("aliases");
-    }
-    let untouched = s.call("recall", json!({"subject": handle})).await;
-    assert_eq!(
-        untouched.json()["objects"][0]["alternateName"],
-        json!([]),
-        "the refusals wrote nothing: {}",
-        untouched.raw()
-    );
-    for (spelling, seed) in [(number.as_str(), 2), (handle, 3)] {
-        s.call(
-            "update_entity",
-            json!({"handle": spelling, "aliases": clauses(seed, 3)}),
-        )
-        .await;
-    }
-    let kept = s.call("recall", json!({"subject": handle})).await;
-    assert_eq!(
-        kept.json()["objects"][0]["alternateName"]
-            .as_array()
-            .map(Vec::len),
-        Some(3),
-        "{}",
-        kept.raw()
-    );
 }
 
 /// **A collection that was renamed still answers for its numbers by its old
