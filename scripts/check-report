@@ -18,7 +18,8 @@ per key, `pass` or `FAIL` and the reason, and exits 0 only when all pass.
   COMMIT is the head the forge holds for BRANCH.
   BASE is an ancestor of COMMIT in the current checkout (git merge-base
   --is-ancestor). It fetches nothing: a BASE the checkout does not hold fails.
-  RUN is the number of a run of COMMIT on BRANCH, and it succeeded. A run the forge
+  RUN is the number of a run of COMMIT on BRANCH, or dispatched on COMMIT itself (its ref
+  is the commit, whole or abbreviated to 7 or more), and it succeeded. A run the forge
   still lists as going succeeded when its verdict jobs did and only its cleanup job
   is going, as scripts/wait-run reads it. The number is
   the run's index in the repository, the one scripts/wait-run prints first; the
@@ -310,6 +311,14 @@ def merge_base_says(base, commit):
     return False, f"this checkout cannot compare {base} and {commit}: {ran.stderr.strip()}"
 
 
+def named_by(ref, branch, commit):
+    """Whether a run's ref names BRANCH, or names COMMIT: a run dispatched on the exact
+    commit carries the commit as its ref, whole or abbreviated, never the branch."""
+    if ref == branch:
+        return True
+    return bool(re.fullmatch(r"[0-9a-f]{7,40}", ref)) and commit.startswith(ref)
+
+
 def resolve(rev):
     """The whole commit `rev` names in this checkout, or None."""
     ran = subprocess.run(
@@ -556,7 +565,7 @@ def main():
                     results["RUN"] = (False, f"{number} is the forge id of run #{use}; write RUN: {use}")
                 elif not mine:
                     results["RUN"] = (False, f"{number} is not a run number of {full}")
-                elif mine[0]["prettyref"] != branch:
+                elif not named_by(mine[0]["prettyref"], branch, full):
                     results["RUN"] = (False, f"run {number} is on {mine[0]['prettyref']}, not {branch}")
                 else:
                     # **A run whose verdict jobs have ended is read by their status**, while only
@@ -568,7 +577,7 @@ def main():
                     if status != "success":
                         results["RUN"] = (False, f"run {number} is {status}")
                     else:
-                        results["RUN"] = (True, f"run {number} of {full} on {branch} succeeded")
+                        results["RUN"] = (True, f"run {number} of {full} on {mine[0]['prettyref']} succeeded")
 
     for key in NAMED:
         if key in header:

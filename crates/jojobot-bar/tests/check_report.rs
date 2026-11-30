@@ -6,8 +6,9 @@
 //! below holds the bar's net table. The tool prints one line per key, `pass` or
 //! `FAIL`, and exits 0 only when all nine pass. COMMIT has to be the head the
 //! forge holds for BRANCH. BASE has to be an ancestor of COMMIT in the checkout
-//! the tool runs in (it fetches nothing). RUN has to be a run of COMMIT on BRANCH
-//! that succeeded, found with the lookup `scripts/wait-run` uses. The other four
+//! the tool runs in (it fetches nothing). RUN has to be a run of COMMIT on BRANCH, or
+//! dispatched on COMMIT itself, that succeeded, found with the lookup
+//! `scripts/wait-run` uses. The other four
 //! have to be named, and a RETIRES of none needs its reason. A missing key is a
 //! failure that names it.
 //!
@@ -375,6 +376,62 @@ fn a_run_that_is_not_a_green_run_of_the_commit_on_the_branch_fails() {
         ("no such run", {
             let mut forge = green(&repo);
             forge.runs[0].0 = 701;
+            forge
+        }),
+    ];
+    for (name, forge) in cases {
+        let api = stand(forge);
+        let (code, out, _) = check(&repo, &api, &report(&with(&head, "RUN", "698")));
+        assert_eq!(code, 1, "{name}: {out}");
+        let failed = failures(&out);
+        assert_eq!(failed.len(), 1, "{name}: {out}");
+        assert!(failed[0].contains("RUN"), "{name}: {out}");
+    }
+}
+
+/// **A run dispatched on the exact commit is a run of the commit.** The forge names
+/// such a run by the commit, whole for the pull-request workflow and abbreviated for
+/// the targeted one, and never by the branch. A green one passes RUN.
+#[test]
+fn a_green_run_dispatched_on_the_exact_commit_passes_whatever_its_ref_spells() {
+    let repo = repository();
+    let head = header(&repo);
+    for (name, spelled) in [
+        ("abbreviated", repo.head[..9].to_string()),
+        ("whole", repo.head.clone()),
+    ] {
+        let mut forge = green(&repo);
+        forge.runs[0].1 = spelled;
+        let api = stand(forge);
+        let (code, out, err) = check(&repo, &api, &report(&with(&head, "RUN", "698")));
+        assert_eq!(code, 0, "{name}: {out}{err}");
+        assert!(failures(&out).is_empty(), "{name}: {out}");
+    }
+}
+
+/// **A run named by a commit still has to be a green run of THIS commit.** A red run
+/// on the exact commit, a run whose commit is another one, and a run whose ref spells
+/// another commit while it holds this one all fail, and only RUN fails.
+#[test]
+fn a_run_named_by_a_commit_still_fails_unless_it_is_a_green_run_of_this_commit() {
+    let repo = repository();
+    let head = header(&repo);
+    let cases: Vec<(&str, Forge)> = vec![
+        ("red on the exact commit", {
+            let mut forge = green(&repo);
+            forge.runs[0].1 = repo.head[..9].to_string();
+            forge.runs[0].3 = "failure".into();
+            forge
+        }),
+        ("another commit", {
+            let mut forge = green(&repo);
+            forge.runs[0].1 = repo.side[..9].to_string();
+            forge.runs[0].2 = repo.side.clone();
+            forge
+        }),
+        ("a ref spelling another commit", {
+            let mut forge = green(&repo);
+            forge.runs[0].1 = repo.side[..9].to_string();
             forge
         }),
     ];
