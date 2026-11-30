@@ -39,12 +39,18 @@ pub(crate) async fn finished_passes(pool: &MySqlPool) -> std::collections::BTree
 /// nothing to add. A marker that cannot be written costs one more run of an
 /// idempotent pass at the next boot, so it is logged and not raised.
 pub(crate) async fn finish_pass(pool: &MySqlPool, name: &str) {
-    if let Err(e) = sqlx::query("INSERT IGNORE INTO store_pass (name, finished_at) VALUES (?, ?)")
-        .bind(name)
-        .bind(jiff::Timestamp::now().to_string())
-        .execute(pool)
-        .await
-    {
+    let written = async {
+        let mut transaction = pool.begin().await?;
+        sqlx::query("INSERT IGNORE INTO store_pass (name, finished_at) VALUES (?, ?)")
+            .bind(name)
+            .bind(jiff::Timestamp::now().to_string())
+            .execute(&mut *transaction)
+            .await?;
+        // A later pooled reader must see the marker before it can settle the pass.
+        transaction.commit().await
+    }
+    .await;
+    if let Err(e) = written {
         tracing::warn!(pass = name, error = %e, "store: could not record that a pass finished");
     }
 }
