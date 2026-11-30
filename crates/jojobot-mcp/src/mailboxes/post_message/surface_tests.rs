@@ -25,6 +25,7 @@ async fn the_subject_constraint_is_refused_by_the_verb_and_stated_on_the_paramet
 
     let jojobot = handler();
     make_box(&jojobot, "dev").await;
+    ensure_bot(&jojobot, "gamma").await;
     let sid = as_bot(&jojobot, "gamma");
 
     // **The refusal is a blocked answer, not a raw protocol error** (rule 68):

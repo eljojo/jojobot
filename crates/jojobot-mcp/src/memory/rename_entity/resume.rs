@@ -37,6 +37,7 @@ mod tests {
             ("topic:alpha/2", Some("bot:delta"), true),
         ] {
             let jojobot = handler();
+            crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
             let sid = writing_as(&jojobot);
             let mut collection = add_args("topic", "alpha", "Alpha");
             collection.sets = Some([("numbers_by".into(), "number".into())].into());
