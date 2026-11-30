@@ -98,3 +98,6 @@ mod tests;
 
 mod mapper;
 pub use mapper::map_rows;
+
+#[cfg(test)]
+mod review_tests;

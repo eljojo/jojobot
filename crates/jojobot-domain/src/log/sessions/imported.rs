@@ -162,22 +162,30 @@ pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), 
         .filter_map(|h| h.value.clone())
         .chain(image.agent.clone())
         .collect();
-    let wrapped_at = image
+    let closing = image
         .entries
         .iter()
         .rev()
-        .find(|entry| entry.entry.closing || entry.entry.closing_focus.is_some())
-        .map(|entry| entry.entry.at)
+        .find(|entry| entry.entry.closing)
         .or_else(|| {
             image
-                .history
+                .entries
                 .iter()
                 .rev()
-                .find(|h| {
-                    h.kind.as_deref() == Some("state") && h.value.as_deref() == Some("wrapped")
-                })
-                .and_then(|h| h.at)
+                .find(|entry| entry.entry.closing_focus.is_some())
         });
+    let wrapped_at = Some(closing.map_or_else(
+        || {
+            crate::session::history::last_beat(
+                image.started.started_at,
+                image
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.entry.at, entry.entry.touched)),
+            )
+        },
+        |entry| entry.entry.at,
+    ));
     let wraps = image
         .history
         .iter()

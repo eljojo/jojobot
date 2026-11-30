@@ -73,6 +73,26 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
             );
         }
     }
+    let agents = before
+        .iter()
+        .filter_map(|run| run.agent.clone())
+        .chain(
+            histories
+                .values()
+                .flatten()
+                .filter(|change| {
+                    change.changed == Some(jojobot_domain::session::history::ChangeKind::Agent)
+                })
+                .filter_map(|change| change.value.clone()),
+        )
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut wrapped_by_agent = BTreeMap::new();
+    for agent in agents {
+        wrapped_by_agent.insert(
+            agent.clone(),
+            legacy.wrapped_by_agent(&agent).await.unwrap(),
+        );
+    }
     assert!(!sessions_import_done(&writer, pool).await.unwrap());
     let outcome = import_sessions_once(&writer, pool, &known, &former, jiff::Timestamp::now())
         .await
@@ -92,6 +112,17 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
         1
     );
     let state = family::State::replay(&imported_events).unwrap();
+    for (agent, expected) in wrapped_by_agent {
+        let actual = family::wrapped_by_agent(&state, &agent).unwrap();
+        assert_eq!(
+            actual.as_ref().map(|run| run.id.0.as_str()),
+            expected.as_ref().map(|run| run.id.as_str())
+        );
+        assert_eq!(
+            actual.as_ref().map(|run| run.wrapped_at()),
+            expected.as_ref().map(|run| run.wrapped_at())
+        );
+    }
     let actual = family::all_sessions(&state).unwrap();
     assert_eq!(actual.len(), before.len());
     let object = |raw: &str| {

@@ -78,12 +78,9 @@ async fn session_import_activation_records_empty_baselines_once_with_a_durable_m
     assert_eq!(batches(&writer, &pool).await, log);
 }
 
-#[tokio::test]
-async fn session_import_activation_bounds_batches_without_doubling_counts_on_retry() {
+async fn counted_pool(name: &str) -> (sqlx::MySqlPool, Writer) {
     use jojobot_domain::session::Sessions;
-    let pool = crate::testing::shared_database("session_import_batches")
-        .await
-        .unwrap();
+    let pool = crate::testing::shared_database(name).await.unwrap();
     let writer = writer(&pool).await;
     let legacy =
         crate::dolt::sessions::DoltSessions::open(pool.clone()).with_writer(writer.clone());
@@ -99,6 +96,12 @@ async fn session_import_activation_bounds_batches_without_doubling_counts_on_ret
             .await
             .unwrap();
     }
+    (pool, writer)
+}
+
+#[tokio::test]
+async fn session_import_activation_bounds_batches_without_doubling_counts_on_retry() {
+    let (pool, writer) = counted_pool("session_import_batches").await;
     assert_eq!(
         import_sessions_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH)
             .await
@@ -145,4 +148,68 @@ async fn session_import_activation_bounds_batches_without_doubling_counts_on_ret
         ImportOutcome::AlreadyDone
     );
     assert_eq!(batches(&writer, &pool).await, log);
+}
+
+#[tokio::test]
+async fn session_import_activation_rolls_back_after_the_first_staged_batch() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let (pool, writer) = counted_pool("session_import_rollback").await;
+    let before = batches(&writer, &pool).await;
+    let seen = Arc::new(AtomicUsize::new(0));
+    let error = FAIL_AFTER_BATCH
+        .scope(
+            (1, seen.clone()),
+            import_sessions_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ImportError::Row(_)));
+    assert_eq!(seen.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        batches(&writer, &pool).await,
+        before,
+        "no staged data survives a failed import"
+    );
+    assert!(!sessions_import_done(&writer, &pool).await.unwrap());
+    assert_eq!(
+        import_sessions_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH)
+            .await
+            .unwrap(),
+        ImportOutcome::Done { events: 301 }
+    );
+    assert!(sessions_import_done(&writer, &pool).await.unwrap());
+    let log = batches(&writer, &pool).await;
+    let imported: Vec<_> = log
+        .iter()
+        .filter(|batch| batch.header().batch_id.0.starts_with("sessions-import-v1:"))
+        .collect();
+    assert_eq!(
+        imported
+            .iter()
+            .map(|batch| batch.members().len())
+            .collect::<Vec<_>>(),
+        [256, 45]
+    );
+    let events = imported
+        .iter()
+        .flat_map(|batch| batch.members())
+        .map(|bytes| {
+            crate::family_codec::decode_own::<SessionEvent>(bytes)
+                .unwrap()
+                .unwrap()
+                .payload
+        })
+        .collect::<Vec<_>>();
+    let state = State::replay(&events).unwrap();
+    assert_eq!(
+        jojobot_domain::log::sessions::call_counts(&state)
+            .unwrap()
+            .iter()
+            .map(|count| count.count)
+            .sum::<u64>(),
+        300
+    );
 }

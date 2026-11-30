@@ -9,6 +9,11 @@ use jojobot_domain::memory::{Entity, FormerHandle};
 
 const BATCH_SIZE: usize = 256;
 
+#[cfg(test)]
+tokio::task_local! {
+    static FAIL_AFTER_BATCH: (usize, std::sync::Arc<std::sync::atomic::AtomicUsize>);
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ImportOutcome {
     Done { events: usize },
@@ -107,6 +112,8 @@ pub async fn import_sessions_once(
     let pool = sql::Pool::from(pool.clone());
     let known = known.to_vec();
     let former = former.to_vec();
+    #[cfg(test)]
+    let failure = FAIL_AFTER_BATCH.try_with(Clone::clone).ok();
     writer
         .run(async move {
             let log = owner.shared_log(&pool);
@@ -150,6 +157,13 @@ pub async fn import_sessions_once(
                     .map_err(failed)?,
                 );
                 head = batch.range().last;
+                #[cfg(test)]
+                if let Some((limit, seen)) = &failure {
+                    let count = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    if count == *limit {
+                        return Err(ImportError::Row("injected import failure".into()));
+                    }
+                }
             }
             match sql::commit(tx).await {
                 Ok(()) => {
