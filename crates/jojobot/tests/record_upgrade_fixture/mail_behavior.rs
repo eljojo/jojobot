@@ -4,6 +4,35 @@ use serde_json::{Value, json};
 
 type Pairs = Vec<(String, String)>;
 
+fn recording_message(mut message: Value) -> Value {
+    // The deployed answer composer omits null notes. The oracle compares them
+    // with the imported message's explicit Option value, so keep that null.
+    if let Some(fields) = message.as_object_mut() {
+        fields.entry("notes").or_insert(Value::Null);
+    }
+    message
+}
+
+#[test]
+fn terminal_recording_keeps_absent_and_written_notes() {
+    // Shape observed in run 7037's read_message answer for release-note mail;
+    // the id and body are shortened because only the envelope matters here.
+    let message = json!({
+        "id": "alpha", "mailbox": "assistant", "sender": "jojobot",
+        "sent_at": "2026-11-30T08:02:10.774105063Z", "state": "read",
+        "seen_before": true, "taken_by": "posting",
+        "sender_mail_waiting_at_send": null,
+        "subject": "What changed: 20 notes (1 of 3)", "body": "alpha"
+    });
+    let recorded = recording_message(message.clone());
+    assert_eq!(recorded.get("notes"), Some(&Value::Null));
+    let mut expected = message;
+    expected["notes"] = Value::Null;
+    assert_eq!(recorded, expected);
+    expected["notes"] = json!("acted on the recorded request");
+    assert_eq!(recording_message(expected.clone()), expected);
+}
+
 async fn boot(surface: &Surface, bot: &str) -> String {
     let answer = surface
         .must("start_here", json!({"bot": bot, "brief": true}))
@@ -147,12 +176,14 @@ pub(super) async fn record(
         for id in ids {
             // Set-aside cards have a refusal instead of a readable message. Keep that
             // deployed answer too; the plain-SQL oracle holds their complete raw rows.
-            let message: Value = serde_json::from_str(
-                &surface
-                    .call("read_message", json!({"sid": sid, "message_id": id}))
-                    .await,
-            )
-            .expect("message answer is JSON");
+            let message = recording_message(
+                serde_json::from_str(
+                    &surface
+                        .call("read_message", json!({"sid": sid, "message_id": id}))
+                        .await,
+                )
+                .expect("message answer is JSON"),
+            );
             let history: Value = serde_json::from_str(
                 &surface
                     .call(
