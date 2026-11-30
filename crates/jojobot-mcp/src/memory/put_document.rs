@@ -121,7 +121,6 @@ impl Jojobot {
                        `not_read`. A `request_id` returns the first receipt on a resend and \
                        writes no section twice."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, put_document.
     pub(crate) async fn put_document(
         &self,
         Parameters(args): Parameters<PutDocumentArgs>,
@@ -479,7 +478,7 @@ impl Jojobot {
                 subject
             ),
         );
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body))
     }
 }
 
