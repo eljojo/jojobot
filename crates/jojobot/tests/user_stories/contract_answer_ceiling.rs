@@ -234,6 +234,7 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
     };
     let opening = first.session().await;
     opening.add("bot:sigma", "Sigma").await;
+    opening.add("bot:gamma", "Gamma").await;
 
     let memory = first.writes();
     let today: jiff::civil::Date = "2026-10-01".parse().expect("a day");
@@ -349,9 +350,11 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
     let mail = first.mail_store();
     let mut messages = Vec::new();
     let mut sigma_messages = Vec::new();
+    // Posting takes the sender's mail. A third bot fills sigma's box so both
+    // measured boxes keep their reports new until the calls below take them.
     for (to, from, seed, kept) in [
         ("otto", "bot:sigma", 0, &mut messages),
-        ("sigma", "bot:otto", 1000, &mut sigma_messages),
+        ("sigma", "bot:gamma", 1000, &mut sigma_messages),
     ] {
         for i in 0..MESSAGES {
             let body = filler(700, seed + i);
