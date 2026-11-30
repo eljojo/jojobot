@@ -94,7 +94,6 @@ impl Jojobot {
                        earlier rename moved it is told what it is called now. The receipt's \
                        `changed` lists changes, or is `nothing` or `not_read`."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, rename_entity.
     pub(crate) async fn rename_entity(
         &self,
         Parameters(args): Parameters<RenameEntityArgs>,
@@ -270,7 +269,6 @@ impl Jojobot {
     /// `request_id`: the box that follows its owner. `before` is the thing as it stood
     /// under its old handle, or an error when this call is finishing a rename an earlier
     /// call wrote and so cannot say what it changed.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, rename_entity.
     async fn renamed(
         &self,
         args: &RenameEntityArgs,
@@ -330,7 +328,7 @@ impl Jojobot {
         floor_reads.note(&mut body);
         crate::changed::note_changed(&mut body, self.changed_on(&before, &entity.id).await);
         crate::memory::wire::elide_aliases_past_the_ceiling(&mut body);
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body))
     }
 }
 
