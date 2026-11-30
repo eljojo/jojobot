@@ -425,6 +425,7 @@ pub fn prepare_finish_post(
     already_delivered: Option<&[MessageId]>,
     at: Timestamp,
 ) -> Result<Prepared<Posting>, MailboxError> {
+    let caller_box = caller_box.filter(|id| is_bot_box(state, handles, id));
     validate_message_id(id)?;
     refuse_if_set_aside(state, id)?;
     let view = message_view(state, handles, id).ok_or_else(|| MailboxError::UnknownMessage {
@@ -432,7 +433,7 @@ pub fn prepare_finish_post(
     })?;
     let posted = state.posted(id).expect("the viewed message is held");
     let mut prepared = post_effects(state, posted, handles, caller_box, at, view, Vec::new());
-    if let Some(delivered) = already_delivered {
+    if let Some(delivered) = already_delivered.filter(|_| caller_box.is_some()) {
         prepared.events.retain(|event| !matches!(event,
             MailEvent::MessageTransitioned(step) if step.to == To::Read && step.taker == Some(TakenBy::Posting)
         ));
@@ -457,6 +458,13 @@ pub fn prepare_finish_post(
     Ok(prepared)
 }
 
+pub(super) fn is_bot_box(state: &State, handles: &dyn Handles, id: &BoxId) -> bool {
+    state
+        .box_of(id)
+        .and_then(|(_, owner)| handles.handle_of(owner))
+        .is_some_and(|owner| owner.kind() == Some(crate::memory::EntityKind::BOT))
+}
+
 fn post_effects(
     state: &State,
     posted: &Posted,
@@ -466,6 +474,8 @@ fn post_effects(
     view: Message,
     mut events: Vec<MailEvent>,
 ) -> Prepared<Posting> {
+    // Posting never grants access to a person's box, even for a damaged caller binding.
+    let caller_box = caller_box.filter(|id| is_bot_box(state, handles, id));
     let box_id = posted.box_id.clone();
     let thread_root = posted.thread_root.clone();
     let to_a_person = handles

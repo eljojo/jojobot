@@ -14,6 +14,7 @@ use crate::mailbox::{
 use crate::memory::{EntityId, mention};
 use crate::request::json_text;
 
+use super::prepare::is_bot_box;
 use super::{BoxId, Handles, Party, Posting, Prepared, Sender};
 
 #[derive(Debug)]
@@ -296,7 +297,8 @@ impl Mail {
                     if held.next().is_none() { one } else { None }
                 }
                 Sender::App(_) | Sender::Jojobot => None,
-            };
+            }
+            .filter(|(id, _)| is_bot_box(view.mail, &Names(view.claims), id));
             message.sender_mail_waiting_at_send = mine.as_ref().map(|(_, counts)| counts.new);
             let texts: Vec<_> = std::iter::once(message.body.as_str())
                 .chain(message.subject.as_deref())
@@ -397,14 +399,16 @@ impl Mail {
         let id = id.clone();
         let caller = caller.clone();
         self.execute(acting.session.map(str::to_string), acting.at, move |view| {
-            let mine = party(view.claims, &caller).and_then(|party| {
-                let mut boxes = view
-                    .mail
-                    .boxes()
-                    .filter(|(_, _, owner, _)| **owner == party.id);
-                let mine = boxes.next().map(|(id, ..)| id);
-                if boxes.next().is_none() { mine } else { None }
-            });
+            let mine = party(view.claims, &caller)
+                .and_then(|party| {
+                    let mut boxes = view
+                        .mail
+                        .boxes()
+                        .filter(|(_, _, owner, _)| **owner == party.id);
+                    let mine = boxes.next().map(|(id, ..)| id);
+                    if boxes.next().is_none() { mine } else { None }
+                })
+                .filter(|id| is_bot_box(view.mail, &Names(view.claims), id));
             let mut prepared = super::prepare_finish_post(
                 view.mail,
                 &Names(view.claims),

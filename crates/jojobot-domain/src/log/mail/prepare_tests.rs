@@ -422,6 +422,69 @@ fn a_reply_closes_what_it_answers_in_the_posters_own_box_and_nowhere_else() {
     assert_eq!(written(&prepared).answered, None);
 }
 
+fn person_box_with_mail() -> Vec<MailEvent> {
+    let mut prefix = world();
+    prefix.push(held("m1", "homer", "bot:alpha", 10, |posted| {
+        posted.recipient = obj("person:homer");
+    }));
+    prefix
+}
+
+#[test]
+fn a_post_never_takes_delivery_from_a_person_box() {
+    let prefix = person_box_with_mail();
+    let prepared = post_as(
+        &state_after(&prefix),
+        new_message("alpha", "person:homer", 30),
+        "m2",
+        Some(&box_id("homer")),
+    )
+    .expect("a post");
+    assert!(written(&prepared).delivery.is_none());
+    assert!(written(&prepared).delivered.is_empty());
+    assert!(transitions(&prepared).is_empty());
+    agrees(&prefix, &prepared);
+}
+
+#[test]
+fn a_reply_never_closes_mail_in_a_person_box() {
+    let prefix = person_box_with_mail();
+    let mut reply = new_message("alpha", "person:homer", 30);
+    reply.in_reply_to = Some(message("m1"));
+    let prepared =
+        post_as(&state_after(&prefix), reply, "m2", Some(&box_id("homer"))).expect("a reply");
+    assert!(written(&prepared).answered.is_none());
+    assert!(transitions(&prepared).is_empty());
+    agrees(&prefix, &prepared);
+}
+
+fn finish_from_person_box(already_delivered: Option<&[MessageId]>) {
+    let mut prefix = person_box_with_mail();
+    prefix.push(held("m2", "alpha", "person:homer", 30, |_| {}));
+    let prepared = prepare_finish_post(
+        &state_after(&prefix),
+        &TestHandles,
+        &message("m2"),
+        Some(&box_id("homer")),
+        already_delivered,
+        at(40),
+    )
+    .expect("a committed post resumes");
+    assert!(prepared.answer.delivery.is_none());
+    assert!(prepared.answer.delivered.is_empty());
+    assert!(prepared.events.is_empty());
+}
+
+#[test]
+fn a_resumed_post_never_takes_delivery_from_a_person_box() {
+    finish_from_person_box(None);
+}
+
+#[test]
+fn a_resumed_post_never_reconstructs_delivery_from_a_person_box() {
+    finish_from_person_box(Some(&[message("m1")]));
+}
+
 #[test]
 fn a_newer_word_on_a_thread_closes_the_senders_older_read_messages_on_it_only() {
     let mut prefix = world();
