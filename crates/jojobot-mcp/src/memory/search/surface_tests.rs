@@ -41,7 +41,7 @@ fn teaching_pins() {
 
 const MATCHING_THRESHOLD: Pin = Pin::new(
     Place::Surface("search"),
-    &[super::MATCHING_THRESHOLD, "stem"],
+    &[super::MATCHING_THRESHOLD, "at least half", "stem"],
     "Search teaches the threshold and stemming that the answer uses.",
 );
 const TOOL_MATCHING: Pin = Pin {

@@ -662,6 +662,18 @@ const ESSAY_SESSION_ADDRESS: Pin = Pin {
     )
 };
 
+const ESSAY_SESSION_ARGUMENT_VALUE: Pin = Pin {
+    near: Some((
+        crate::orientation::essay::SESSION_ADDRESS,
+        crate::orientation::essay::SESSION_ADDRESS.len(),
+    )),
+    ..Pin::new(
+        Place::Essay,
+        &["`sid`"],
+        "The session-address clause names the wire argument independently of its source macro.",
+    )
+};
+
 const ESSAY_WRITE_BEATS: Pin = Pin {
     absent: &["one per verb class you use"],
     ..Pin::new(
@@ -969,6 +981,10 @@ fn teaching_pins() {
         (stringify!(SID_READ_MAILBOX), SID_READ_MAILBOX),
         (stringify!(SID_POST_MESSAGE), SID_POST_MESSAGE),
         (stringify!(ESSAY_SESSION_ADDRESS), ESSAY_SESSION_ADDRESS),
+        (
+            stringify!(ESSAY_SESSION_ARGUMENT_VALUE),
+            ESSAY_SESSION_ARGUMENT_VALUE,
+        ),
         (stringify!(ESSAY_WRITE_BEATS), ESSAY_WRITE_BEATS),
         (stringify!(ESSAY_HANDOVER), ESSAY_HANDOVER),
         (stringify!(ESSAY_RESUME_EXCEPTION), ESSAY_RESUME_EXCEPTION),
