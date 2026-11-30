@@ -9,6 +9,10 @@ Both settings use the same answer structure. A strict search keeps its results a
 
 Write receipts keep `success`, `id`, any claim `address` and `derived` values. A parent selected by the server is under `derived.parent` in either setting. Replayed receipts keep the first answer and add the same replay markers under either setting.
 
+## Example
+
+Gamma enables `setting_token_saving` and captures a claim on `thing:kettle`. The receipt still names the claim's `address` and says `success: true`. Gamma reads that address to edit the claim. If the strict budget leaves out a teaching note, `left_out` names the note and the call that returns it.
+
 ## What to do
 
 Read `left_out` before treating an absent note as a check that found nothing. Use the named call to retrieve it. Set `setting_token_saving` through `capture` with `sets` on the calling bot; off is the default.
