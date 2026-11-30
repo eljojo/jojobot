@@ -1,5 +1,5 @@
 //! The deployed-store cases that require CI's fixture.
-//! This applies only to narrow; the boundary and report bars keep every case.
+//! Narrow and targeted planning share this rule; boundary and report keep every case.
 
 pub const CASES: &[&str] = &[
     "a_hand_made_instance_record_keeps_its_operator_and_zone_across_a_boot",
@@ -22,6 +22,7 @@ pub const CASES: &[&str] = &[
     "runs_in_moment_order::the_runs_of_the_last_deployed_store_read_in_moment_order_on_the_head",
     "the_boots_over_a_store_the_deployed_build_filled_log_no_warning_and_no_error",
     "the_current_binary_boots_on_the_last_deployed_store",
+    "the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snapshot",
     "the_last_deployed_store_recorded_six_hours_earlier_reads_back",
     "the_last_deployed_store_recorded_three_days_earlier_reads_back",
     "the_scan_for_oversized_records_finds_one_stored_over_the_ceiling",

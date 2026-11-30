@@ -1,4 +1,5 @@
-//! The startup plan needs metadata, never compiled test binaries.
+//! Startup plans use metadata; targeted server plans list compiled tests to
+//! decide whether their selected cases read the deployed store.
 
 use super::*;
 use jojobot_bar::{job_name, startup_targets};
@@ -31,27 +32,23 @@ fn list_file_text(list: &str) -> std::io::Result<String> {
     Ok(text)
 }
 
-/// **Everything the upgrade gate's cases are written in**, as one string: the
-/// local gate's source, the gate's test file and the files of its directory.
-fn upgrade_gate_sources() -> String {
-    fn walk(path: &Path, into: &mut String) {
-        if let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.flatten() {
-                walk(&entry.path(), into);
-            }
-        } else if let Ok(text) = fs::read_to_string(path) {
-            into.push_str(&text);
-        }
+/// The same names and fixture rule that narrow uses, before any recording.
+fn selected_cases_need_fixture(items: &[&str]) -> std::io::Result<bool> {
+    let output = Command::new(cargo_bin())
+        .args(["test", "-p", "jojobot", "--all-features", "--", "--list"])
+        .args(items)
+        .output()?;
+    if !output.status.success() {
+        return Err(std::io::Error::other(format!(
+            "targeted fixture test listing failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
     }
-    let mut text = String::new();
-    for path in [
-        "crates/jojobot-bar/src/local_upgrade.rs",
-        "crates/jojobot/tests/upgrade_gate.rs",
-        "crates/jojobot/tests/upgrade_gate",
-    ] {
-        walk(Path::new(path), &mut text);
-    }
-    text
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.trim_end().strip_suffix(": test"))
+        .filter(|name| items.iter().any(|item| name.contains(item)))
+        .any(local_upgrade::requires_fixture))
 }
 
 pub(super) fn run(args: &[String]) -> std::io::Result<ExitCode> {
@@ -102,13 +99,10 @@ pub(super) fn run(args: &[String]) -> std::io::Result<ExitCode> {
         }
         // **The later steps read the list and the fixture answer from here.** The
         // fixture is the last deployed store the upgrade gate's cases read: it is
-        // prepared for the server crate when ANY item names text in the gate's
-        // sources, so a list of several items is judged item by item.
+        // prepared only when a selected server case needs it. A pure case in
+        // the same test binary does not need the deployed recording.
         if let Ok(path) = std::env::var("GITHUB_ENV") {
-            let fixture = krate == "jojobot" && {
-                let sources = upgrade_gate_sources();
-                items.iter().any(|item| sources.contains(item))
-            };
+            let fixture = krate == "jojobot" && selected_cases_need_fixture(&items)?;
             writeln!(
                 OpenOptions::new().create(true).append(true).open(path)?,
                 "TARGETED_FILTER={}\nTARGETED_FIXTURE={fixture}",

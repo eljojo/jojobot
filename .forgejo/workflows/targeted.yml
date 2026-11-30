@@ -60,10 +60,10 @@ jobs:
           mkdir -p target/bar
           nix develop -c cargo run -q --locked -p jojobot-bar -- plan targeted "$CRATE" "$FILTER" "$LIST" 2>target/bar/plan.log || { cat target/bar/plan.log >&2; exit 1; }
       # **The deployed-store cases need the fixture, and narrow skips them without it.**
-      # A list with ANY item that appears in the gate's sources records the same last
-      # deployed store the check job downloads, with the same cache, and narrow
-      # then runs those cases. The plan judges each item and writes the answer
-      # (TARGETED_FIXTURE); any other list prepares nothing and runs as before.
+      # The server plan lists selected test names and uses narrow's fixture rule.
+      # Only a selection that reads the deployed store records the same fixture
+      # the check job downloads, with the same cache; pure upgrade-gate cases do
+      # not record it. The plan writes that answer as TARGETED_FIXTURE.
       # The cases do not read BOOT_STORE_DIR, so the grown store is not built.
       - name: Last deployed store
         run: |

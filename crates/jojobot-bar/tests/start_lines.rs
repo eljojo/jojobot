@@ -658,55 +658,60 @@ fn targeted_dispatch_plan_reads_a_long_list_from_a_file_in_the_repository() {
     fs::remove_dir_all(elsewhere).unwrap();
 }
 
-/// **The deployed-store fixture is prepared when ANY item of the list appears in the
-/// gate's sources**, and only for the server crate. The workflow reads the plan's
-/// answer, so a list of several items is judged item by item and not as one string.
+/// Only selected cases that read the deployed store need its recording.
 #[test]
-fn targeted_dispatch_plan_says_the_fixture_is_needed_when_any_item_names_a_gate_case() {
+fn targeted_dispatch_plan_prepares_only_selected_deployed_store_cases() {
     let dir = scratch();
     let gate = dir.join("crates/jojobot/tests/upgrade_gate");
     fs::create_dir_all(&gate).unwrap();
+    let pure = "only_the_recorded_r1_values_are_expected_warnings";
+    let stored = "the_current_binary_boots_on_the_last_deployed_store";
+    let snapshot = "the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snapshot";
+    let death = "deaths::the_marker_stands_and_the_change_has_not_landed";
     fs::write(
-        gate.join("recorded.rs"),
-        "fn a_gate_case_of_the_last_release() {}\n",
+        gate.join("recorded_r1.rs"),
+        format!("fn {pure}() {{}}\nfn {stored}() {{}}\n"),
     )
     .unwrap();
     let fixture = |krate: &str, filter: &str| {
         let env = dir.join("github_env");
         let _ = fs::remove_file(&env);
         let mut command = bar(&dir, &["plan", "targeted", krate, filter]);
-        command.env("GITHUB_ENV", &env);
-        assert!(
-            support::output_fenced(&mut command)
-                .unwrap()
-                .status
-                .success()
+        support::write_loop_cargo(
+            &dir.join("cargo"),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' '{pure}: test' '{stored}: test' '{snapshot}: test' '{death}: test'\n"
+            ),
         );
+        command.env("GITHUB_ENV", &env);
+        let output = support::output_fenced(&mut command).unwrap();
+        assert!(output.status.success(), "{output:?}");
         fs::read_to_string(&env)
             .unwrap()
             .lines()
             .find_map(|line| line.strip_prefix("TARGETED_FIXTURE=").map(str::to_string))
     };
-    assert_eq!(
-        fixture("jojobot", "a_gate_case_of_the_last_release").as_deref(),
-        Some("true")
-    );
-    assert_eq!(
-        fixture(
+    for (krate, filter, needed) in [
+        ("jojobot", pure.to_string(), false),
+        ("jojobot", stored.to_string(), true),
+        ("jojobot", snapshot.to_string(), true),
+        ("jojobot", format!("{pure} {stored}"), true),
+        ("jojobot", "the_current_binary".to_string(), true),
+        ("jojobot", death.to_string(), true),
+        ("jojobot", "the_marker_stands".to_string(), true),
+        (
             "jojobot",
-            "an_unrelated_case a_gate_case_of_the_last_release"
-        )
-        .as_deref(),
-        Some("true")
-    );
-    assert_eq!(
-        fixture("jojobot", "an_unrelated_case another_one").as_deref(),
-        Some("false")
-    );
-    assert_eq!(
-        fixture("jojobot-adapters", "a_gate_case_of_the_last_release").as_deref(),
-        Some("false")
-    );
+            "an_unrelated_case another_one".to_string(),
+            false,
+        ),
+        ("jojobot-adapters", stored.to_string(), false),
+    ] {
+        assert_eq!(
+            fixture(krate, &filter).as_deref(),
+            Some(if needed { "true" } else { "false" }),
+            "{krate} {filter}"
+        );
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
