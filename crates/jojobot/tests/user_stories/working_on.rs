@@ -654,24 +654,12 @@ async fn a_follow_shows_no_working_on_on_a_bot_whose_writer_was_abandoned() {
     a_follow_reaches_a_bot(Writer::Abandoned).await;
 }
 
-/// **The page of a bot answers as `recall` does for every way the writer is
-/// gone.** While the writer is live the page shows the key; once the sitting was
-/// abandoned it says the key is unknown, as it does after a wrap.
-async fn the_page_of_a_bot(writer: Writer) {
-    let (story, _reader) = a_bot_on_the_framing(writer).await;
-    let page = story.page("bot:otto").await;
-    if matches!(writer, Writer::Live) {
-        page.section("fields")
-            .says("working_on")
-            .says("work:frame-the-walls");
-        page.never_says("working-on-unknown");
-    } else {
-        page.never_says("history=working_on");
-        page.says("working-on-unknown");
-    }
-}
-
+/// **The page of a bot answers as `recall` does after its writer was abandoned.**
+/// The stored link is history, so the page says the current work is unknown.
 #[tokio::test]
 async fn the_page_of_a_bot_says_working_on_is_unknown_after_its_writer_was_abandoned() {
-    the_page_of_a_bot(Writer::Abandoned).await;
+    let (story, _reader) = a_bot_on_the_framing(Writer::Abandoned).await;
+    let page = story.page("bot:otto").await;
+    page.never_says("history=working_on");
+    page.says("working-on-unknown");
 }
