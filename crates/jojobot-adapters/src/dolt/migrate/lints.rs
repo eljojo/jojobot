@@ -938,12 +938,7 @@ mod tests {
         let texts: Vec<&str> = sources.iter().map(String::as_str).collect();
         let findings = pass_findings(&texts, PASS_LOCK);
         assert!(findings.is_empty(), "{}", findings.join("\n"));
-        for name in [
-            "mail mentions",
-            "session mentions",
-            "session bot column",
-            "message sender column",
-        ] {
+        for name in ["session mentions", "session bot column"] {
             assert!(PASS_LOCK.contains(name), "the lock holds the pass {name:?}");
         }
     }

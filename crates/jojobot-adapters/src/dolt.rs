@@ -1061,7 +1061,11 @@ pub enum Migrated {
 /// read its table on every boot would make exactly that guess, and would also
 /// pay for the whole table at every start. Do not return to a read on every
 /// boot to catch such a row.
-const PASSES: [&str; 2] = ["session mentions", "session bot column"];
+const PASSES: [&str; 2] = [
+    // The pass-source lint reads one marker per line.
+    "session mentions",
+    "session bot column",
+];
 
 mod store_passes;
 pub(crate) use store_passes::{finish_pass, finished_passes};
@@ -1083,14 +1087,14 @@ async fn settled<E: std::fmt::Display>(
     }
 }
 
-/// **Run every one-time permanent-id migration mail and sessions still
+/// **Run every one-time permanent-id migration sessions still
 /// need, over one read of the entity list, and say what actually happened
 /// for each — never a false `Ran(0)` standing in for a read that never
 /// happened.**
 ///
 /// **A pass that has finished on this store reads none of its table.** The
 /// markers are read first, in one small query, and a pass with one is
-/// reported [`Migrated::Settled`]. When all four are settled the entity list
+/// reported [`Migrated::Settled`]. When both are settled the entity list
 /// and the rename history are not read either. A pass is marked only after it
 /// examined every row and failed on none, so a skipped or failed pass is owed
 /// again at the next boot, and a store that still holds a row written the old
@@ -1099,12 +1103,11 @@ async fn settled<E: std::fmt::Display>(
 /// `reads.list_entities` failing is not an empty store: feeding an empty
 /// `Vec` to a migration either way makes it match nothing and report a
 /// completed run over rows it never saw. So every migration still owed that
-/// needs the read `Skip`s together when it fails, rather than three separate
+/// needs the read `Skip`s together when it fails, rather than separate
 /// copies of the same mistake — this is the one place that decision is made.
 ///
-/// `former_handles` failing is narrower: only the bot-column and
-/// sender-column migrations need it, so only those two `Skip` when it alone
-/// fails.
+/// `former_handles` failing is narrower: only the bot-column migration
+/// needs it, so only that pass `Skip`s when it alone fails.
 pub async fn migrate_permanent_ids(
     pool: &MySqlPool,
     reads: &jojobot_domain::log::claims::Reads,
