@@ -3658,6 +3658,15 @@ mod tests {
         assert!(past["past_the_end"].is_string(), "{past}");
         assert!(past.get("searched").is_none(), "{past}");
     }
+
+    #[tokio::test]
+    async fn an_offset_past_a_zero_total_search_keeps_its_explanation() {
+        let past = searched_over(Vec::new(), 20, 50).await;
+        assert_eq!(past["count"], 0, "{past}");
+        assert!(past["results"].as_array().unwrap().is_empty(), "{past}");
+        assert!(past["past_the_end"].is_string(), "{past}");
+        assert!(past.get("searched").is_none(), "{past}");
+    }
 }
 
 #[cfg(test)]

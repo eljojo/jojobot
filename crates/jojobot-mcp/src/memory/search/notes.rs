@@ -90,7 +90,6 @@ impl Jojobot {
             }
         }
         core.remove("results");
-        core.remove("past_the_end");
         let has_fallbacks = core
             .get("rank_fallbacks")
             .is_some_and(|value| !value.is_null());
