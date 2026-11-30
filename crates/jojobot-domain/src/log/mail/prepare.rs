@@ -695,8 +695,10 @@ pub fn prepare_read_box(
         if view.state == MessageState::New {
             events.push(took(id, box_id, taken_by, at));
             view.state = MessageState::Read;
-            view.taken_by = Some(taken_by);
         }
+        // A legacy leftover can lack a delivery row. The receipt names this
+        // reader without inventing a first taker in the stored history.
+        view.taken_by = view.taken_by.or(Some(taken_by));
         messages.push(Delivered {
             message: view,
             seen_before,

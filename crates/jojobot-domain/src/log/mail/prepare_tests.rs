@@ -685,6 +685,38 @@ fn ids(delivery: &Delivery) -> Vec<(&str, bool)> {
 }
 
 #[test]
+fn a_legacy_leftover_with_no_delivery_row_keeps_its_unknown_first_taker() {
+    let state = state_after(&[
+        created("alpha"),
+        MailEvent::MessageImported(Box::new(Imported {
+            posted: super::tests::posted("m1", "alpha", 1),
+            state: ImportedState::Read,
+            taken_by: None,
+            notes: None,
+            history: Vec::new(),
+        })),
+    ]);
+    for taker in [TakenBy::Reading, TakenBy::Posting] {
+        let prepared = prepare_read_box(&state, &TestHandles, &name("alpha"), taker, at(2))
+            .expect("the leftover is delivered");
+        let Guarded::Written(delivery) = prepared.answer else {
+            panic!("the box is held");
+        };
+        assert_eq!(delivery.messages.len(), 1);
+        assert!(delivery.messages[0].seen_before);
+        assert_eq!(delivery.messages[0].message.taken_by, Some(taker));
+        assert!(prepared.events.is_empty());
+        assert_eq!(state.taken_by(&message("m1")), None);
+        assert_eq!(
+            message_view(&state, &TestHandles, &message("m1"))
+                .unwrap()
+                .taken_by,
+            None
+        );
+    }
+}
+
+#[test]
 fn taking_delivery_of_a_box_hands_over_what_it_owes_oldest_first_and_flags_the_leftovers() {
     let prefix = alpha_world();
     let state = state_after(&prefix);
