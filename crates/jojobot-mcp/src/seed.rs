@@ -695,14 +695,23 @@ mod tests {
     async fn a_near_miss_on_the_board_does_not_deny_the_default_identity_its_box() {
         let (memory, mailboxes) = ports();
         let other = EntityId("bot:gamma".into());
+        memory
+            .writes
+            .add_entity(NewEntity::new(other.clone(), "Gamma", "test-fixture"))
+            .await
+            .expect("the fixture owner writes")
+            .written()
+            .expect("the fixture owner is admitted");
         // One letter off `assistant` — a near miss by the mailbox guard's own
         // budget.
-        mailboxes
+        let opened = mailboxes
             .create_mailbox(&MailboxName("assistan".into()), &other, None)
             .await
-            .expect("create ok")
-            .written()
-            .expect("an empty board blocks nothing");
+            .expect("create ok");
+        assert!(
+            matches!(opened, jojobot_domain::mailbox::Guarded::Written(_)),
+            "an empty board blocks nothing: {opened:?}"
+        );
 
         // The positive the verdict rests on: that board really is hostile to
         // this name. Without it, the assertion below passes on a build where

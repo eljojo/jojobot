@@ -823,6 +823,7 @@ mod tests {
                 .await
                 .expect("put_document answers"),
         );
+        crate::mailboxes::testing::ensure_bot(jojobot, "otto").await;
         let posted = jojobot
             .post_message(Parameters(PostMessageArgs {
                 request_id: None,
@@ -835,6 +836,12 @@ mod tests {
             }))
             .await
             .expect("post_message answers");
+        assert_ne!(
+            json_of(&posted)["status"],
+            "blocked",
+            "{}",
+            text_of(&posted)
+        );
         let message = json_of(&posted)["id"].as_str().expect("an id").to_string();
         keep("post_message", posted);
         keep(

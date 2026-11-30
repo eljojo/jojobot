@@ -93,7 +93,10 @@ async fn the_subject_constraint_is_refused_by_the_verb_and_stated_on_the_paramet
             .await
             .expect("post ok"),
     );
-    assert_eq!(posted["subject"], "what post_message does with a title");
+    assert_eq!(
+        posted["subject"], "what post_message does with a title",
+        "{posted}"
+    );
 }
 
 const SUBJECT_CONTRACT: Pin = Pin::new(

@@ -2226,6 +2226,7 @@ mod tests {
     async fn booting_lands_a_session_knowing_which_identity_it_is() {
         let jojobot = handler();
         make_bot(&jojobot, "otto").await;
+        ensure_bot(&jojobot, "epsilon").await;
         send(&jojobot, "otto", "epsilon", "the shipment landed").await;
 
         jojobot
@@ -2261,7 +2262,14 @@ mod tests {
                 .as_str()
                 .is_some_and(|o| o.contains("provenance"))
         );
-        assert_eq!(body["snapshot"]["entities"]["by_kind"]["bot"], 1);
+        assert_eq!(body["snapshot"]["entities"]["by_kind"]["bot"], 2);
+        assert_eq!(
+            body["snapshot"]["entities"]["bots"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
 
         let me = &body["identity"];
         assert_eq!(me["bot"]["id"], "bot:otto");

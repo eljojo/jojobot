@@ -749,6 +749,7 @@ mod tests {
             .await
             .expect("entity ok");
         make_box(&jojobot, "inbox").await;
+        ensure_bot(&jojobot, "epsilon").await;
         send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
 
         let out = jojobot
@@ -801,11 +802,11 @@ mod tests {
                 "the orientation never teaches `{taught}`"
             );
         }
-        // Two entities, and the second one is the point: the box below belongs
-        // to a bot, because there is no other kind of box.
-        assert_eq!(body["snapshot"]["entities"]["count"], 2);
+        // Both sides of the correspondence are identities in the same claims world.
+        // The box below belongs to a bot, because there is no other kind of box.
+        assert_eq!(body["snapshot"]["entities"]["count"], 3);
         assert_eq!(body["snapshot"]["entities"]["by_kind"]["person"], 1);
-        assert_eq!(body["snapshot"]["entities"]["by_kind"]["bot"], 1);
+        assert_eq!(body["snapshot"]["entities"]["by_kind"]["bot"], 2);
         let bots = body["snapshot"]["entities"]["bots"]
             .as_array()
             .expect("the bots");
@@ -813,15 +814,14 @@ mod tests {
         // Anonymous orientation drains nothing, so it sees no queue: every box
         // has an owner, so mail is either yours or somebody's, and this caller
         // is nobody.
-        assert_eq!(
-            bots[0]["yours"], false,
-            "an anonymous caller drains nothing"
-        );
-        assert!(
-            bots[0]["mail"]["counts"].is_null(),
-            "…and somebody else's queue is not its to weigh: {:?}",
-            bots[0]
-        );
+        assert_eq!(bots.len(), 2, "both correspondence identities are listed");
+        for bot in bots {
+            assert_eq!(bot["yours"], false, "an anonymous caller drains nothing");
+            assert!(
+                bot["mail"]["counts"].is_null(),
+                "…and somebody else's queue is not its to weigh: {bot}"
+            );
+        }
     }
 
     /// **A returning session pays for the essay once.** The orientation prose
