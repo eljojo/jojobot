@@ -445,14 +445,11 @@ async fn a_piece_of_work_that_is_done_is_no_longer_owed() {
     owed().await.never_says("work:phi");
     // And finishing the work takes the stored moment off it, whichever verb
     // wrote the status.
+    // The day it was due is still on the record, so why it was due is not lost.
     s.call("recall", json!({"subject": "work:phi"}))
         .await
         .says("\"decide_by\":\"2026-01-01\"")
         .never_says("\"due_on\"");
-    // The day it was due is still on the record, so why it was due is not lost.
-    s.call("recall", json!({"subject": "work:phi"}))
-        .await
-        .says("\"decide_by\":\"2026-01-01\"");
 }
 
 /// Where an open question is filed: a `work` thing of its own, so that it folds
