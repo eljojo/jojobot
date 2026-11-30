@@ -10,6 +10,22 @@ use serde_json::json;
 
 use super::dsl::Story;
 
+/// **The served description of `post_message` and of its `to` argument say,
+/// before the post, that a post to a folded bot goes to the survivor and that
+/// the receipt's `folded` block says so.** The positive the texts promise is
+/// `mail_to_a_folded_bot_reaches_the_survivor_and_the_receipt_names_the_fold`,
+/// which reads that block off a real receipt.
+#[tokio::test]
+async fn post_message_says_before_the_post_that_a_folded_bots_mail_goes_to_its_survivor() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    for text in [
+        s.description("post_message").await,
+        s.argument_description("post_message", "to").await,
+    ] {
+        assert!(text.contains("`folded`"), "{text}");
+    }
+}
+
 /// **A key a served answer carries is named in the text of the verb that
 /// carries it.** `list_runs` lists a run whose row cannot be read with
 /// `unreadable` and `fix_by`; the four write verbs carry `reads_left` when a read

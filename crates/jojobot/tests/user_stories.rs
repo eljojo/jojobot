@@ -265,8 +265,6 @@ mod charter_changed;
 mod declare_type_needs_a_session;
 #[path = "user_stories/finished_on_any_kind.rs"]
 mod finished_on_any_kind;
-#[path = "user_stories/folded_mail_texts.rs"]
-mod folded_mail_texts;
 /// "I kept editing the old handle after the two things were put together."
 #[path = "user_stories/folded_row_writes.rs"]
 mod folded_row_writes;
