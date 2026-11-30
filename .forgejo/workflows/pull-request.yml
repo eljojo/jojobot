@@ -162,6 +162,12 @@ jobs:
           name: test-bundle
           path: target/bundle.tar.gz
           retention-days: 1
+      # The experiment must not change the binaries delivered to the other jobs.
+      - name: Benchmark story
+        if: ${{ steps.plan.outputs.fast != 'true' }}
+        run: |
+          git apply -- crates/jojobot-bar/benchmark/one-field.patch
+          nix develop -c make narrow CRATE=jojobot FILTER=a_claim_carries_a_kiln_label
       # The bar's own log, kept a week, also covers successful runs whose
       # output is not printed above. v3: v4 refuses any host
       # but GitHub. A failed upload never changes the bar's verdict.

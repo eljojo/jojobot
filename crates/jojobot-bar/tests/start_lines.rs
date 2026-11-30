@@ -130,6 +130,49 @@ fn the_startup_workflow_banner_precedes_checkout_and_its_plan_follows_checkout()
     }
 }
 
+#[test]
+fn the_benchmark_story_step_applies_the_patch_and_keeps_the_story_exit_code() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join(".forgejo/workflows/pull-request.yml")).unwrap();
+    let build = workflow_job(&text, "build");
+    let step = workflow_step(&build, "Benchmark story");
+    assert!(
+        build.find("name: test-bundle").unwrap() < build.find("- name: Benchmark story").unwrap()
+    );
+    for exit in [0, 7] {
+        let dir = scratch();
+        fs::create_dir_all(dir.join("crates/jojobot-bar/benchmark")).unwrap();
+        fs::write(dir.join("a.txt"), "before\n").unwrap();
+        fs::write(
+            dir.join("crates/jojobot-bar/benchmark/one-field.patch"),
+            "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-before\n+after\n",
+        )
+        .unwrap();
+        support::write_executable(
+            &dir.join("nix"),
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" > argv.log\ntest \"$(cat a.txt)\" = after || exit 99\nexit \"$STORY_EXIT\"\n",
+        );
+        let out = support::output_fenced(
+            Command::new("bash")
+                .args(["-euc", &step])
+                .current_dir(&dir)
+                .env("STORY_EXIT", exit.to_string())
+                .env(
+                    "PATH",
+                    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+                ),
+        )
+        .unwrap();
+        assert_eq!(out.status.code(), Some(exit), "{out:?}");
+        assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "after\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("argv.log")).unwrap(),
+            "develop -c make narrow CRATE=jojobot FILTER=a_claim_carries_a_kiln_label\n"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 fn workflow_job(text: &str, name: &str) -> String {
     let marker = format!("\n  {name}:\n");
     text.split_once(&marker)
