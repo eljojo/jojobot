@@ -86,35 +86,3 @@ async fn a_capture_drops_a_copied_placement_key_and_the_list_keeps_no_such_field
         .json();
     assert_eq!(list["objects"][0]["fields"]["weight"], "heavy", "{list}");
 }
-
-/// **Both verbs answer from the one gate**: an edit naming a copied placement
-/// key reports it dropped as a capture does, so the two cannot drift.
-#[tokio::test]
-async fn an_edit_and_a_capture_report_the_same_dropped_key() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    let tent = add_entry(&s, "list:packing", "tent poles", None).await;
-
-    let captured = s
-        .call(
-            "capture",
-            json!({"subject": "list:packing", "content": "stove",
-                   "provenance": "testimony", "fields": {"order": "n"}}),
-        )
-        .await
-        .json();
-    let edited = s
-        .call(
-            "update_fact",
-            json!({"address": tent, "content": "tent repacked", "fields": {"order": "n"}}),
-        )
-        .await
-        .json();
-    assert_eq!(captured["dropped_keys"], json!(["order"]), "{captured}");
-    assert_eq!(edited["dropped_keys"], captured["dropped_keys"], "{edited}");
-    assert!(captured["dropped_keys_note"].is_string(), "{captured}");
-    assert_eq!(
-        edited["dropped_keys_note"], captured["dropped_keys_note"],
-        "{edited}"
-    );
-}

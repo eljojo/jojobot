@@ -2,7 +2,60 @@
 //!
 //! The fixed synthetic receipt set. No operator day is replayed.
 use super::dsl::Story;
+use super::list_receipts::the_packing_list;
 use serde_json::{Value, json};
+
+#[tokio::test]
+async fn an_own_field_the_caller_sent_still_stays_on_the_record_and_is_told() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    the_packing_list(&s).await;
+
+    let sunny = s
+        .call(
+            "capture",
+            json!({"subject": "list:packing", "content": "sunscreen", "provenance": "testimony",
+                   "fields": {"mood": "sunny"}}),
+        )
+        .await;
+    let body = sunny.json();
+    let stayed: Vec<&str> = body["stayed_on_the_record"]
+        .as_array()
+        .expect("a list of keys")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(stayed, ["mood"], "{}", sunny.raw());
+    // Pins the receipt trim of `postcondition`, not a retired key.
+    assert!(body.get("postcondition").is_none(), "{body}");
+    assert!(body["a_key_stayed_off_the_thing"].is_string(), "{body}");
+
+    s.wrap("added sunscreen with a mood").await;
+}
+
+/// **A key named like one the server mints is the caller's own on a thing that
+/// places nothing.** Only a list or a document mints them, so on an ordinary
+/// thing a receipt reports the key as reached like any other.
+#[tokio::test]
+async fn an_order_key_on_an_ordinary_thing_is_told_as_reached() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    s.add("thing:kettle", "Kettle").await;
+
+    let set = s
+        .call(
+            "capture",
+            json!({"subject": "thing:kettle", "content": "third in the queue",
+                   "provenance": "testimony", "sets": {"order": "3"}}),
+        )
+        .await;
+    assert_eq!(
+        set.json()["reached_the_thing"],
+        json!(["order"]),
+        "{}",
+        set.raw()
+    );
+
+    s.wrap("numbered the kettle").await;
+}
 
 async fn fixed_set(lean: bool) -> Vec<(&'static str, Value)> {
     let story = Story::begin_pretending_it_is("bot:otto", "2026-10-23").await;
