@@ -1182,8 +1182,15 @@ async fn the_recorded_seed_and_its_restored_claims_state_hold_the_same_history()
     let after = log_claim_shape(store.pool()).await;
     assert_eq!(after[0], before[0], "calibration creates no claims");
     assert_eq!(after[3], 1395, "the deepest log history reaches production");
-    assert!(after[1] >= before[1] + 1394 + 412);
-    assert!(after[2] >= before[2] + 1394 * 1242 + 412 * 29682);
+    // Existing revisions stay immutable. The deepest prior history bounds how
+    // many padded revisions each selected claim still needs.
+    let deep_additions = (1395 - before[3]).max(1);
+    let heavy_additions = (413 - before[3]).max(1);
+    assert!(after[1] >= before[1] + deep_additions + heavy_additions);
+    assert!(
+        after[2] >= before[2] + deep_additions * 1242 + heavy_additions * 29682,
+        "claim_shape_before={before:?}; claim_shape_after={after:?}"
+    );
     assert_eq!(
         count_of(store.pool(), "(SELECT COUNT(*) FROM fact_write)").await,
         0
