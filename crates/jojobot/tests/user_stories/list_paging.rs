@@ -20,7 +20,7 @@ const LONG: usize = 120;
 
 /// The text of the nth entry: a number first, so order is readable, and enough
 /// words after it that `LONG` of them cannot fit one answer.
-fn entry_text(n: usize) -> String {
+pub(super) fn entry_text(n: usize) -> String {
     format!(
         "item {n:03}: the thing to pack for the trip, with a note on where it lives in the shed \
          and when it was last used. It goes in the green crate on the second shelf, under the \
@@ -45,7 +45,7 @@ async fn put_down(s: &Session, list: &str, count: usize) {
 }
 
 /// The entry texts an answer carries, in the order it carries them.
-fn texts(read: &Answer) -> Vec<String> {
+pub(super) fn texts(read: &Answer) -> Vec<String> {
     read.json()["objects"][0]["entries"]
         .as_array()
         .unwrap_or_else(|| panic!("a list answers with its entries: {}", read.raw()))
@@ -139,47 +139,6 @@ async fn how_far_along_a_long_list_is_counts_every_entry_and_not_the_page_shown(
     assert_eq!(
         ticked["done"], 1,
         "the tick on an unshown entry counts: {ticked}"
-    );
-}
-
-#[tokio::test]
-async fn a_list_of_five_reads_whole_with_nothing_left_out() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    for n in 1..=5 {
-        add_entry(&s, "list:packing", &entry_text(n), None).await;
-    }
-    let read = s.call("recall", json!({"subject": "list:packing"})).await;
-    assert_eq!(texts(&read), (1..=5).map(entry_text).collect::<Vec<_>>());
-    assert!(
-        read.json().get("not_shown").is_none(),
-        "nothing was left out: {}",
-        read.raw()
-    );
-}
-
-#[tokio::test]
-async fn an_offset_past_the_last_entry_says_nothing_is_left_to_read() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    for n in 1..=5 {
-        add_entry(&s, "list:packing", &entry_text(n), None).await;
-    }
-    // Paired: an offset inside the list reads the entries from there on.
-    let inside = s
-        .call("recall", json!({"subject": "list:packing", "offset": 3}))
-        .await;
-    assert_eq!(texts(&inside), (4..=5).map(entry_text).collect::<Vec<_>>());
-    assert!(inside.json().get("past_the_end").is_none());
-
-    let past = s
-        .call("recall", json!({"subject": "list:packing", "offset": 5}))
-        .await;
-    assert!(texts(&past).is_empty(), "no entry is left: {}", past.raw());
-    assert!(
-        past.json()["past_the_end"].is_string(),
-        "an offset past the last entry says so: {}",
-        past.raw()
     );
 }
 
