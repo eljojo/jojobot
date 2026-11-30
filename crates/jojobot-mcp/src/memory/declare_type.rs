@@ -242,7 +242,6 @@ impl Jojobot {
                        what is there without asking again. The receipt's `changed` \
                        lists changes in the type, or is `nothing` or `not_read`."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, declare_type.
     pub(crate) async fn declare_type(
         &self,
         Parameters(mut args): Parameters<DeclareTypeArgs>,
@@ -263,7 +262,7 @@ impl Jojobot {
                 // **A declaration is a write, and a write renews the caller's claim.**
                 // It has no beat of its own to do it.
                 self.renew_role_claims_of(sid.as_deref()).await;
-                json_result(&body)
+                json_result(&super::receipt::composed_receipt(body))
             }
             Err(refused) => Ok(refused),
         }
