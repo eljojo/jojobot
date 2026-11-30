@@ -889,6 +889,43 @@ mod tests {
         answers
     }
 
+    /// **A write verb's receipt is composed under the budget the dispatch
+    /// sets.** With a ceiling no receipt fits, every verb that builds its
+    /// receipt through `composed_receipt` serves it whole and says it is over;
+    /// a verb that skipped the composer would say nothing.
+    #[tokio::test]
+    async fn the_receipt_of_each_write_verb_on_the_composer_says_when_it_is_over() {
+        use crate::answer::compose::{Budget, OVER_BUDGET_KEY};
+        let jojobot = handler();
+        let answers = crate::answer::BUDGET
+            .scope(
+                Budget {
+                    layers: 2400,
+                    ceiling: 10,
+                },
+                every_write(&jojobot),
+            )
+            .await;
+        for verb in [
+            "add_entity",
+            "update_fact",
+            "update_entity",
+            "rename_entity",
+            "archive_entity",
+            "merge_entities",
+            "retract",
+            "put_document",
+            "declare_type",
+            "set_charter",
+        ] {
+            assert!(
+                answers[verb].get(OVER_BUDGET_KEY).is_some(),
+                "{verb} did not compose its receipt: {}",
+                answers[verb]
+            );
+        }
+    }
+
     /// 🚨 **Every write verb's receipt carries `changed`**, a list or the word
     /// `nothing`. The verbs are read off the served surface, so a write verb
     /// added later with no case here, or with no block, fails this.
