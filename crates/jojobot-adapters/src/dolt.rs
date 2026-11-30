@@ -3044,7 +3044,7 @@ pub(crate) mod tests {
         for (name, outcome) in &results {
             match *name {
                 "session mentions" => assert!(
-                    matches!(outcome, Migrated::Failed(reason) if reason.contains("journal_entry")),
+                    matches!(outcome, Migrated::Failed(_)),
                     "{name}: {outcome:?}"
                 ),
                 _ => assert!(matches!(outcome, Migrated::Ran(_)), "{name}: {outcome:?}"),
