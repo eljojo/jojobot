@@ -26,6 +26,7 @@ pub mod nudge;
 pub mod observe;
 pub mod search;
 pub mod served_state;
+pub mod session_import;
 pub mod snapshot_keeper;
 pub mod teaching_log;
 pub mod writer;

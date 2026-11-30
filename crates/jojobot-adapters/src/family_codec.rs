@@ -31,6 +31,13 @@ impl FamilyEvent for jojobot_domain::log::mail::MailEvent {
     }
 }
 
+impl FamilyEvent for jojobot_domain::log::sessions::SessionEvent {
+    const FAMILY: &'static str = "Sessions";
+    fn kind(&self) -> &'static str {
+        jojobot_domain::log::sessions::SessionEvent::kind(self)
+    }
+}
+
 /// Why stored bytes are not an event of this family that this build understands.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CodecError {

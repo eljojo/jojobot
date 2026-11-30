@@ -367,3 +367,33 @@ fn app_mail_keeps_its_typed_sender_through_codec_reads_indexes_and_snapshot() {
     assert_eq!(restored, state);
     assert_eq!(sent_by(&restored, &Names, &["app/springfield-ci"]), [first]);
 }
+
+#[test]
+fn session_import_codec_pins_the_completion_marker_and_meaning() {
+    use jojobot_domain::log::sessions::SessionEvent;
+    let event = Event {
+        event_kind: "SessionsSessionsImportCompleted".into(),
+        meaning_version: 1,
+        actor: None,
+        run: None,
+        session_card: None,
+        request: None,
+        part: None,
+        occurred_at: None,
+        written_at: Some(at()),
+        imported_source_time: None,
+        payload: SessionEvent::SessionsImportCompleted,
+    };
+    let bytes = encode(&event).unwrap();
+    let stored: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(stored["event_kind"], "SessionsSessionsImportCompleted");
+    assert_eq!(stored["meaning_version"], 1);
+    assert_eq!(decode_own::<SessionEvent>(&bytes).unwrap(), Some(event));
+    assert_eq!(decode_own::<MailEvent>(&bytes).unwrap(), None);
+    let mut changed = stored.clone();
+    changed["meaning_version"] = 2.into();
+    assert!(decode_own::<SessionEvent>(&serde_json::to_vec(&changed).unwrap()).is_err());
+    changed = stored;
+    changed["event_kind"] = "SessionsUnknown".into();
+    assert!(decode_own::<SessionEvent>(&serde_json::to_vec(&changed).unwrap()).is_err());
+}
