@@ -102,7 +102,6 @@ impl Jojobot {
                        one answer. The receipt's \
                        `changed` lists changes, or is `nothing` or `not_read`."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, merge_entities.
     pub(crate) async fn merge_entities(
         &self,
         Parameters(args): Parameters<MergeArgs>,
@@ -274,7 +273,7 @@ impl Jojobot {
         if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
             crate::answer::note_teaching(&mut body, CLAIMS_TEACHING);
         }
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body))
     }
 }
 
