@@ -44,7 +44,7 @@ async fn the_text_that_makes_a_list_says_which_setting_fits_and_how_to_tick() {
     assert!(kind.contains("`capture`"), "{kind}");
     let tick = s.argument_description("capture", "tick").await;
     assert!(
-        tick.contains("act"),
+        tick.contains("{entry, act}"),
         "the tick argument names its act: {tick}"
     );
 
