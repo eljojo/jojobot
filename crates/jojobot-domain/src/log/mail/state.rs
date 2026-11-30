@@ -572,6 +572,17 @@ impl State {
 
     // ── reads ──────────────────────────────────────────────────────────────────────
 
+    /// Mail activity advances a stated clock; wall-clock push scheduling does not.
+    pub fn newest_stamp_from(&self, day: jiff::civil::Date) -> Option<Timestamp> {
+        self.messages
+            .values()
+            .flat_map(|row| {
+                std::iter::once(row.posted.sent_at).chain(row.history.iter().map(|step| step.at))
+            })
+            .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
+            .max()
+    }
+
     /// The box wearing this name.
     pub fn box_named(&self, name: &MailboxName) -> Option<&BoxId> {
         self.names.get(name)

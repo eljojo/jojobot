@@ -171,6 +171,41 @@ fn taking_delivery_and_processing_move_the_counts_and_keep_the_history() {
 }
 
 #[test]
+fn mail_activity_advances_the_stated_clock_without_wall_clock_pushes() {
+    let day = at(0).to_zoned(jiff::tz::TimeZone::UTC).date();
+    let mut state = state_after(&[created("alpha"), post("m1", "alpha", 10)]);
+    assert_eq!(state.newest_stamp_from(day), Some(at(10)));
+    state
+        .apply(&MailEvent::PushQueued {
+            message: message("m1"),
+            due_at: at(90_000),
+        })
+        .unwrap();
+    for (sent, second) in [(false, 90_001), (true, 90_061)] {
+        let prepared = prepare_push_result(
+            &state,
+            &message("m1"),
+            sent,
+            at(second),
+            &crate::push::Policy::default(),
+        )
+        .expect("the push result has a pending intent");
+        for event in prepared.events {
+            state.apply(&event).expect("the emitted push event applies");
+        }
+    }
+    assert_eq!(state.newest_stamp_from(day), Some(at(10)));
+    assert_eq!(state.newest_stamp_from(day.tomorrow().unwrap()), None);
+    state
+        .apply(&moved("m1", MessageState::New, To::Quarantined, 20))
+        .unwrap();
+    assert_eq!(state.newest_stamp_from(day), Some(at(20)));
+    let snapshot = serde_json::to_vec(&state).unwrap();
+    let restored: State = serde_json::from_slice(&snapshot).unwrap();
+    assert_eq!(restored.newest_stamp_from(day), Some(at(20)));
+}
+
+#[test]
 fn a_replacement_supersedes_its_unread_original_and_setting_it_aside_gives_it_back() {
     let mut replacement = posted("m2", "alpha", 20);
     replacement.supersedes = Some(message("m1"));
