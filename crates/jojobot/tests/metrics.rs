@@ -329,7 +329,7 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
         has(
             &all,
             "jojobot_store_operation_duration_seconds",
-            &[("rail", "mailboxes")]
+            &[("rail", "sessions"), ("outcome", "ok")]
         ),
         "the production assembly installed the observer: {text}"
     );
@@ -349,6 +349,25 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
             &[("verb", "capture"), ("outcome", "answered")]
         ),
         "{text}"
+    );
+    let post_calls: f64 = text
+        .lines()
+        .filter(|line| {
+            line.starts_with("jojobot_mcp_calls_total{")
+                && line.contains("verb=\"post_message\"")
+                && line.contains("outcome=\"answered\"")
+        })
+        .map(|line| {
+            line.split_whitespace()
+                .nth(1)
+                .expect("a counter value")
+                .parse::<f64>()
+                .expect("a numeric counter")
+        })
+        .sum();
+    assert_eq!(
+        post_calls, 1.0,
+        "the one served Mail post is counted: {text}"
     );
     assert!(
         has(
