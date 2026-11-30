@@ -754,19 +754,28 @@ impl Jojobot {
                             Some(&former.badge) == entity.badge.as_ref()
                                 && MailboxName::named_for(&former.former) == mailbox.name
                         });
+                let mut repair_note = None;
                 if unfinished {
-                    mailbox = self
-                        .mailboxes
-                        .repoint_owner(bot, bot)
-                        .await
-                        .map_err(crate::mailboxes::mailbox_error)?
-                        .unwrap_or(mailbox);
+                    match self.mailboxes.repoint_owner(bot, bot).await {
+                        Ok(repointed) => mailbox = repointed.unwrap_or(mailbox),
+                        // The existing box still reads. A failed name repair must
+                        // not withhold the charter and rules needed to use it.
+                        Err(err) => {
+                            repair_note = Some(crate::boundary::store_failed(
+                                "repairing the mailbox name",
+                                &err.to_string(),
+                            ));
+                        }
+                    }
                 }
                 let mut body = mailbox_json(&mailbox);
                 if let Some(obj) = body.as_object_mut() {
                     obj.insert("available".into(), true.into());
                     if unfinished {
-                        obj.insert("healed".into(), true.into());
+                        obj.insert("healed".into(), repair_note.is_none().into());
+                    }
+                    if let Some(note) = repair_note {
+                        obj.insert("note".into(), note.into());
                     }
                 }
                 crate::mailboxes::wire::note_owed_read(&mut body);
@@ -1835,6 +1844,97 @@ mod tests {
             1,
             "no fresh, empty box was opened beside the one that was repointed: {boxes:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_rename_repair_keeps_boot_and_existing_mail_available() {
+        use crate::mailboxes::post_message::PostMessageArgs;
+        use jojobot_adapters::testing::log_harness::LogHarness;
+        use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
+
+        let log = InMemoryLog::default();
+        let world = Served::of(LogHarness::boot_over(log.clone(), &crate::provisions(), &[]).await);
+        let jojobot = handler_on(&world);
+        make_bot(&jojobot, "gamma").await;
+        jojobot
+            .set_charter(Parameters(SetCharterArgs {
+                request_id: None,
+                bot: "gamma".into(),
+                prose: "Holds the plan.".into(),
+                sid: Some(writing_as(&jojobot)),
+            }))
+            .await
+            .expect("the charter is stored");
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                fields: Some([("starred".into(), "true".into())].into_iter().collect()),
+                ..capture_args("bot:gamma", "checks the board before starting")
+            },
+        )
+        .await;
+        let writer = booted(&jojobot, "gamma").await;
+        jojobot
+            .post_message(Parameters(PostMessageArgs {
+                request_id: None,
+                to: "gamma".into(),
+                body: "retained mail".into(),
+                sid: writer,
+                subject: None,
+                in_reply_to: None,
+                supersedes: None,
+            }))
+            .await
+            .expect("the message is posted");
+        jojobot
+            .writes
+            .rename_entity(
+                &EntityId("bot:gamma".into()),
+                &EntityId("bot:sigma".into()),
+                None,
+                jiff::civil::date(2026, 9, 1),
+                jojobot_domain::memory::Override::none(),
+                None,
+            )
+            .await
+            .expect("the claims rename answers")
+            .written()
+            .expect("the claims rename lands");
+
+        log.inject(Fault::BetweenMembers).await;
+        let body = boot(&jojobot, "sigma").await;
+        assert_eq!(body["identity"]["charter"], "Holds the plan.", "{body}");
+        assert_eq!(
+            body["identity"]["rules"].as_array().unwrap().len(),
+            1,
+            "{body}"
+        );
+        let owned = &body["identity"]["owned_mailbox"];
+        assert_eq!(owned["available"], true, "{body}");
+        assert_eq!(owned["name"], "gamma", "{body}");
+        assert_eq!(owned["healed"], false, "{body}");
+        let note = owned["note"]
+            .as_str()
+            .expect("the repair failure is reported");
+        assert_eq!(note.lines().count(), 1, "{body}");
+        assert!(!note.contains("  "), "{body}");
+        let mail = json_of(
+            &jojobot
+                .read_mailbox(Parameters(ReadMailboxArgs {
+                    counts_only: Some(true),
+                    new_only: None,
+                    sid: Some(body["session"]["sid"].as_str().unwrap().into()),
+                }))
+                .await
+                .expect("the boot's session can read existing mail"),
+        );
+        assert_eq!(mail["counts"]["new"], 1, "{mail}");
+        let repaired = boot(&jojobot, "sigma").await;
+        assert_eq!(
+            repaired["identity"]["owned_mailbox"]["name"], "sigma",
+            "{repaired}"
+        );
+        assert_eq!(jojobot.mailboxes.list_mailboxes().await.unwrap().len(), 1);
     }
 
     /// **Case 2 — the point of the fix.** The same incomplete rename, but
