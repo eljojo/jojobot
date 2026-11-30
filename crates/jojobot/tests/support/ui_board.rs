@@ -211,7 +211,7 @@ async fn seed_mail_and_runs(bot: &EntityId, mailboxes: &Mail, sessions: &InMemor
             mailbox: box_name,
             body: "The gorge inspection needs a second pair of eyes.".to_string(),
             subject: Some("A second pair of eyes".to_string()),
-            sender: "bot:gamma".to_string(),
+            sender: "bot:assistant".to_string(),
             sent_at: FIXED_INSTANT,
             in_reply_to: None,
             sender_mail_waiting_at_send: None,
@@ -219,14 +219,16 @@ async fn seed_mail_and_runs(bot: &EntityId, mailboxes: &Mail, sessions: &InMemor
             supersedes: None,
         })
         .await
-        .expect("the message is posted");
+        .expect("the message is posted")
+        .written()
+        .expect("the message is admitted");
 
     mailboxes
         .post_message(NewMessage {
             mailbox: MailboxName("otto".to_string()),
             body: LONG_BODY.to_string(),
             subject: Some("The north section counts".to_string()),
-            sender: "bot:gamma".to_string(),
+            sender: "bot:assistant".to_string(),
             sent_at: FIXED_INSTANT,
             in_reply_to: None,
             sender_mail_waiting_at_send: None,
@@ -234,7 +236,9 @@ async fn seed_mail_and_runs(bot: &EntityId, mailboxes: &Mail, sessions: &InMemor
             supersedes: None,
         })
         .await
-        .expect("the long message is posted");
+        .expect("the long message is posted")
+        .written()
+        .expect("the long message is admitted");
 
     // Short, so the fold stays the long body's alone — this one is here for the
     // two free-text fields a message carries.
@@ -243,7 +247,7 @@ async fn seed_mail_and_runs(bot: &EntityId, mailboxes: &Mail, sessions: &InMemor
             mailbox: MailboxName("otto".to_string()),
             body: typed("message-body"),
             subject: Some(typed("message-subject")),
-            sender: "bot:gamma".to_string(),
+            sender: "bot:assistant".to_string(),
             sent_at: FIXED_INSTANT,
             in_reply_to: None,
             sender_mail_waiting_at_send: None,
@@ -251,7 +255,9 @@ async fn seed_mail_and_runs(bot: &EntityId, mailboxes: &Mail, sessions: &InMemor
             supersedes: None,
         })
         .await
-        .expect("the markup-bearing message is posted");
+        .expect("the markup-bearing message is posted")
+        .written()
+        .expect("the markup-bearing message is admitted");
 
     let session = sessions
         .begin(NewSession {
@@ -426,19 +432,6 @@ pub async fn seeded_log_board() -> LogBoard {
 /// [`seeded_log_board`] on a stated clock, for a case whose pages order by the day of a write.
 pub async fn seeded_log_board_at(clock: jojobot_domain::clock::Clock) -> LogBoard {
     let board = otto_without_mail_over_the_log_at(clock).await;
-    board
-        .stack
-        .harness
-        .writes
-        .add_entity(NewEntity::new(
-            EntityId("bot:gamma".into()),
-            "Gamma",
-            "the fixture roster",
-        ))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
     seed_mail_and_runs(
         &EntityId("bot:otto".into()),
         &board.mailboxes,

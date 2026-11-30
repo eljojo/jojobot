@@ -1087,7 +1087,7 @@ async fn a_bot_page_shows_the_mailbox_it_owns_and_the_mail_in_it() {
         "a message's subject is what a reader scans: {body}"
     );
     assert!(
-        mail.contains("bot:gamma"),
+        mail.contains("bot:assistant"),
         "who sent it is half of what a message is: {body}"
     );
     assert!(
@@ -1166,7 +1166,7 @@ async fn otto_page_with_mail(n: usize) -> String {
                 mailbox: MailboxName("otto".to_string()),
                 body: format!("body {i}"),
                 subject: Some(format!("mail-{i:02}")),
-                sender: "bot:gamma".to_string(),
+                sender: "bot:assistant".to_string(),
                 sent_at: minute(i),
                 in_reply_to: None,
                 sender_mail_waiting_at_send: None,
@@ -1628,7 +1628,7 @@ async fn the_open_button_takes_delivery_of_one_message_only() {
             mailbox: MailboxName::named_for(&EntityId("person:lisa".into())),
             body: "the second report is about the kiln".to_string(),
             subject: Some("A second report".to_string()),
-            sender: "bot:otto".to_string(),
+            sender: "bot:assistant".to_string(),
             sent_at: FIXED_INSTANT,
             in_reply_to: None,
             sender_mail_waiting_at_send: None,
@@ -1640,6 +1640,7 @@ async fn the_open_button_takes_delivery_of_one_message_only() {
         .written()
         .expect("the post landed")
         .id;
+    assert_eq!(state_in_the_store(&mailboxes, &mail.to_a_bot).await, "new");
     let (addr, ct) = serve_over(endpoints, &[READER], &idp, &board).await;
     let client = browser();
     let cookie = log_in(&client, addr, "/").await;
