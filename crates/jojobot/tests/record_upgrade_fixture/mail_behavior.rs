@@ -5,12 +5,59 @@ use serde_json::{Value, json};
 type Pairs = Vec<(String, String)>;
 
 fn recording_message(mut message: Value) -> Value {
-    // The deployed answer composer omits null notes. The oracle compares them
-    // with the imported message's explicit Option value, so keep that null.
+    // The deployed composer omits null Option values. Both fields are nullable
+    // in every state, including mail processed without ever being delivered.
+    // The import oracle compares them with explicit Option values.
     if let Some(fields) = message.as_object_mut() {
         fields.entry("notes").or_insert(Value::Null);
+        fields.entry("taken_by").or_insert(Value::Null);
     }
     message
+}
+
+fn message_is_complete(message: &Value) -> bool {
+    message["state"].is_string()
+        && message.get("taken_by").is_some()
+        && message.get("notes").is_some()
+}
+
+#[test]
+fn terminal_recording_new_message() {
+    // deploy-9.3.5 wire::message_json + read_message's peer peek branch,
+    // after answer::strip_nulls. A new message has neither notes nor a taker.
+    let message = json!({
+        "body": "alpha", "id": "alpha", "mailbox": "assistant",
+        "sender": "bot:assistant", "sender_mail_waiting_at_send": 2,
+        "sent_at": "2026-11-30T09:29:44.438355398Z", "state": "new",
+        "taken": false, "seen_before": false
+    });
+    let recorded = recording_message(message.clone());
+    assert!(message_is_complete(&recorded));
+    let mut expected = message;
+    expected["notes"] = Value::Null;
+    expected["taken_by"] = Value::Null;
+    assert_eq!(recorded, expected);
+}
+
+#[test]
+fn terminal_recording_processed_without_delivery() {
+    // The read_message payload printed by deploy-9.3.5 in job 28878;
+    // the recorder had already materialized notes before printing it.
+    let message = json!({
+        "body": "will be processed", "id": "5w8pb4", "mailbox": "assistant",
+        "notes": null, "seen_before": true, "sender": "bot:assistant",
+        "sender_mail_waiting_at_send": 2,
+        "sent_at": "2026-11-30T09:29:44.438355398Z", "state": "processed",
+        "written_by_other_run": {"ended": true, "run": "bsegj6"}
+    });
+    let recorded = recording_message(message.clone());
+    assert!(message_is_complete(&recorded));
+    let mut expected = message;
+    expected["taken_by"] = Value::Null;
+    assert_eq!(recorded, expected);
+    expected["taken_by"] = json!("reading");
+    expected["notes"] = json!("acted on the recorded request");
+    assert_eq!(recording_message(expected.clone()), expected);
 }
 
 #[test]
@@ -25,6 +72,7 @@ fn terminal_recording_keeps_absent_and_written_notes() {
         "subject": "What changed: 20 notes (1 of 3)", "body": "alpha"
     });
     let recorded = recording_message(message.clone());
+    assert!(message_is_complete(&recorded));
     assert_eq!(recorded.get("notes"), Some(&Value::Null));
     let mut expected = message;
     expected["notes"] = Value::Null;
@@ -204,9 +252,7 @@ pub(super) async fn record(
                 assert_ne!(message["status"], "blocked", "{message}");
                 assert_eq!(message["id"], id);
                 assert!(
-                    message["state"].is_string()
-                        && message.get("taken_by").is_some()
-                        && message.get("notes").is_some(),
+                    message_is_complete(&message),
                     "the deployed message is complete: {message}"
                 );
                 assert!(
