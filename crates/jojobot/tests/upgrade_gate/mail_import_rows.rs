@@ -34,6 +34,10 @@ async fn rows(pool: &sqlx::MySqlPool) -> Rows {
     }
     let mut tx = pool.begin().await.expect("read transaction");
     let rows = Rows {
+        mail_mentions_settled: read(&mut tx, "SELECT name FROM store_pass")
+            .await
+            .iter()
+            .any(|row| row["name"].as_deref() == Some("mail mentions")),
         boxes: read(&mut tx, "SELECT name, owner FROM mailbox ORDER BY name").await,
         messages: read(&mut tx, "SELECT m.id, m.mailbox, CAST(m.ordinal AS CHAR) AS ordinal, m.body, m.subject, m.sender, m.sent_at, m.state, m.notes, m.in_reply_to, m.supersedes, CAST(m.sender_mail_waiting_at_send AS CHAR) AS sender_mail_waiting_at_send, m.posted_by_session, m.quarantined_by, m.quarantined_at, m.quarantine_reason, d.taken_by FROM message m LEFT JOIN message_delivery d ON d.message_id = m.id ORDER BY m.ordinal, m.id").await,
         history: read(&mut tx, "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, kind, at, by_session, by_box, prior_state, notes, reason FROM message_event ORDER BY message_id, ordinal").await,
@@ -370,17 +374,20 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
         for row in messages {
             let card = row["id"].as_deref().unwrap();
             let readable = row["sender"].as_deref().and_then(&sender_of).is_some();
-            let replaced = row["state"].as_deref() == Some("new")
+            let stored_state = row["state"]
+                .as_deref()
+                .and_then(jojobot_domain::mailbox::MessageState::from_token);
+            let replaced = stored_state == Some(jojobot_domain::mailbox::MessageState::New)
                 && before.messages.iter().any(|other| {
                     other["supersedes"].as_deref() == Some(card)
                         && other["state"].as_deref() != Some("quarantined")
                         && other["sender"].as_deref().and_then(&sender_of).is_some()
                 });
-            let class = match (readable, row["state"].as_deref(), replaced) {
-                (true, Some("new"), false) => 0,
-                (true, Some("read"), _) => 1,
-                (true, Some("processed"), _) => 2,
-                (true, Some("new"), true) | (true, Some("superseded"), _) => 3,
+            let class = match (readable, stored_state, replaced) {
+                (true, Some(jojobot_domain::mailbox::MessageState::New), false) => 0,
+                (true, Some(jojobot_domain::mailbox::MessageState::Read), _) => 1,
+                (true, Some(jojobot_domain::mailbox::MessageState::Processed), _) => 2,
+                (true, Some(jojobot_domain::mailbox::MessageState::New), true) => 3,
                 _ => 4,
             };
             counts[class] += 1;
@@ -452,14 +459,19 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
             posted.sender,
             sender_of(row["sender"].as_deref().unwrap()).expect("a readable sender resolves")
         );
-        // Legacy handles become permanent marks during import. The independent
-        // deployed-surface oracle below still compares the whole served body.
-        let expected_body = row["body"].as_ref().map(|body| {
-            jojobot_domain::memory::mention::resolved(&kinds, body, &known)
-                .expect("the legacy mention kinds are loaded")
-        });
+        // Only an owed legacy pass repairs the three message text columns.
+        // The independent deployed-surface oracle also compares the served text.
+        let legacy_text = |text: &str| {
+            if before.mail_mentions_settled {
+                text.to_owned()
+            } else {
+                jojobot_domain::memory::mention::resolved(&kinds, text, &known)
+                    .expect("the legacy mention kinds are loaded")
+            }
+        };
+        let expected_body = row["body"].as_deref().map(legacy_text);
         assert_eq!(Some(&posted.body), expected_body.as_ref(), "{id}: body");
-        assert_eq!(posted.subject, row["subject"]);
+        assert_eq!(posted.subject, row["subject"].as_deref().map(legacy_text));
         assert_eq!(
             posted.sent_at,
             row["sent_at"]
@@ -483,7 +495,8 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
                 .map(|n| n.parse::<usize>().unwrap())
         );
         assert_eq!(posted.posted_by_session, row["posted_by_session"]);
-        assert_eq!(state.notes(&id), row["notes"].as_deref());
+        let expected_notes = row["notes"].as_deref().map(legacy_text);
+        assert_eq!(state.notes(&id), expected_notes.as_deref());
         assert_eq!(
             state.taken_by(&id).map(|by| by.as_token()),
             row["taken_by"].as_deref()

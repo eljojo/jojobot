@@ -424,3 +424,136 @@ async fn mail_import_keeps_a_read_message_with_a_null_delivery_taker_unknown() {
     assert_eq!(state.taken_by(&id), None);
     assert_eq!(state.counts(&BoxId("alpha".into())).unwrap().read, 1);
 }
+
+#[tokio::test]
+async fn mail_import_legacy_state_tokens_keep_their_readable_states() {
+    let known = known().await;
+    for (token, expected) in [
+        (" new", MessageState::New),
+        (" read", MessageState::Read),
+        (" processed", MessageState::Processed),
+    ] {
+        let mut source = rows();
+        source.messages.retain(|row| cell(row, "id") == Some("m1"));
+        source.messages[0].insert("state".into(), Some(token.into()));
+        source.history.clear();
+        source.pushes.clear();
+        let state = State::replay(&map_rows(&source, &known, &[]).unwrap()).unwrap();
+        let id = MessageId("m1".into());
+        assert!(
+            state.posted(&id).is_some(),
+            "{token:?} was readable before import"
+        );
+        assert_eq!(state.served_state(&id), Some(expected), "{token:?}");
+        assert_eq!(state.counts(&BoxId("alpha".into())).unwrap().unreadable, 0);
+        assert_eq!(
+            state
+                .unprocessed(&BoxId("alpha".into()))
+                .any(|held| held == &id),
+            expected.is_unprocessed(),
+            "{token:?}: delivery retains the legacy state"
+        );
+    }
+}
+
+#[tokio::test]
+async fn mail_import_legacy_mention_pass_stays_settled() {
+    use crate::testing::log_harness::LogHarness;
+    use jojobot_domain::memory::{NewEntity, Override};
+
+    for settled in [false, true] {
+        let world = LogHarness::boot(&Default::default(), &[]).await;
+        for (handle, name) in [("bot:alpha", "Alpha"), ("bot:beta", "Beta")] {
+            world
+                .writes
+                .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+        let kinds = world.read_claims(|state| state.kind_set());
+        let before = world.reads.list_entities(None).await.unwrap();
+        let text = mention::resolved(&kinds, "@thing:gamma", &before).unwrap();
+        assert_eq!(text, "@thing:gamma", "the old repair had no owner to bind");
+
+        let pool = crate::testing::shared_database(if settled {
+            "mail_import_settled_mentions"
+        } else {
+            "mail_import_owed_mentions"
+        })
+        .await
+        .unwrap();
+        crate::dolt::migrate::run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO mailbox (name, owner) VALUES ('alpha', 'bot:alpha')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO message (id, mailbox, ordinal, body, subject, sender, sent_at, state, notes) VALUES ('m1', 'alpha', 1, ?, ?, 'bot:beta', '2026-01-01T00:00:00Z', 'processed', ?)")
+            .bind(&text).bind(&text).bind(&text).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO store_pass (name, finished_at) VALUES ('session mentions', '2026-01-02T00:00:00Z')")
+            .execute(&pool).await.unwrap();
+        if settled {
+            sqlx::query("INSERT INTO store_pass (name, finished_at) VALUES ('mail mentions', '2026-01-02T00:00:00Z')")
+                .execute(&pool).await.unwrap();
+        }
+
+        world
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId("thing:gamma".into()),
+                "Gamma",
+                "fixture",
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let known = world.reads.list_entities(None).await.unwrap();
+        let resolved = mention::resolved(&kinds, &text, &known).unwrap();
+        assert_ne!(
+            resolved, text,
+            "the later owner makes a second repair observable"
+        );
+        let expected = if settled { &text } else { &resolved };
+        let mut tx = pool.begin().await.unwrap();
+        let source = read_rows(&mut tx).await.unwrap();
+        tx.rollback().await.unwrap();
+        let state = State::replay(&map_rows(&source, &known, &[]).unwrap()).unwrap();
+        let id = MessageId("m1".into());
+        let posted = state.posted(&id).unwrap();
+        assert_eq!(&posted.body, expected, "settled={settled}: body");
+        assert_eq!(
+            posted.subject.as_deref(),
+            Some(expected.as_str()),
+            "settled={settled}: subject"
+        );
+        assert_eq!(
+            state.notes(&id),
+            Some(expected.as_str()),
+            "settled={settled}: notes"
+        );
+        world
+            .writes
+            .rename_entity(
+                &EntityId("thing:gamma".into()),
+                &EntityId("thing:delta".into()),
+                None,
+                jiff::civil::date(2026, 1, 3),
+                Override::none(),
+                None,
+            )
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let renamed = world.reads.list_entities(None).await.unwrap();
+        let served = mention::rendered(&kinds, &posted.body, &renamed);
+        if settled {
+            assert!(served.contains("@thing:gamma"), "{served}");
+            assert!(!served.contains("@thing:delta"), "{served}");
+        } else {
+            assert_eq!(served, "@thing:delta");
+        }
+    }
+}

@@ -22,6 +22,8 @@ pub type RawRow = BTreeMap<String, Option<String>>;
 /// One consistent read of the old tables. Numeric cells are decimal text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rows {
+    /// The retired repair already judged the message text on this store.
+    pub mail_mentions_settled: bool,
     pub boxes: Vec<RawRow>,
     pub messages: Vec<RawRow>,
     pub history: Vec<RawRow>,
@@ -86,7 +88,12 @@ pub async fn read_rows(tx: &mut Transaction<'_, MySql>) -> Result<Rows, ImportEr
             })
             .collect()
     }
+    let mail_mentions_settled = read(tx, "SELECT name FROM store_pass")
+        .await?
+        .iter()
+        .any(|row| cell(row, "name") == Some("mail mentions"));
     Ok(Rows {
+        mail_mentions_settled,
         boxes: read(tx, "SELECT name, owner FROM mailbox ORDER BY name").await?,
         messages: read(tx, "SELECT m.id, m.mailbox, CAST(m.ordinal AS CHAR) AS ordinal, m.body, m.subject, m.sender, m.sent_at, m.state, m.notes, m.in_reply_to, m.supersedes, CAST(m.sender_mail_waiting_at_send AS CHAR) AS sender_mail_waiting_at_send, m.posted_by_session, m.quarantined_by, m.quarantined_at, m.quarantine_reason, d.taken_by FROM message m LEFT JOIN message_delivery d ON d.message_id = m.id ORDER BY m.ordinal, m.id").await?,
         history: read(tx, "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, kind, at, by_session, by_box, prior_state, notes, reason FROM message_event ORDER BY message_id, ordinal").await?,
@@ -95,7 +102,10 @@ pub async fn read_rows(tx: &mut Transaction<'_, MySql>) -> Result<Rows, ImportEr
     })
 }
 
-fn repaired(value: &str, known: &[Entity]) -> Result<String, ImportError> {
+fn repaired(value: &str, known: &[Entity], settled: bool) -> Result<String, ImportError> {
+    if settled {
+        return Ok(value.to_owned());
+    }
     let kinds = jojobot_domain::memory::kinds::KindSet::new(
         known
             .iter()
@@ -114,8 +124,11 @@ fn repaired_optional(
     row: &RawRow,
     key: &str,
     known: &[Entity],
+    settled: bool,
 ) -> Result<Option<String>, ImportError> {
-    cell(row, key).map(|v| repaired(v, known)).transpose()
+    cell(row, key)
+        .map(|v| repaired(v, known, settled))
+        .transpose()
 }
 
 fn ordered<'a>(rows: &'a [RawRow], id: &str) -> Result<Vec<&'a RawRow>, ImportError> {
@@ -356,11 +369,11 @@ pub fn map_rows(
         let mapped = (|| {
             order.ok_or_else(|| ImportError::Row("invalid message ordinal".into()))?;
             let name = text(row, "mailbox")?;
-            let state = match cell(row, "state") {
-                Some("new") => ImportedState::New,
-                Some("read") => ImportedState::Read,
-                Some("processed") => ImportedState::Processed,
-                Some("quarantined") => ImportedState::Quarantined {
+            let state = match cell(row, "state").and_then(MessageState::from_token) {
+                Some(MessageState::New) => ImportedState::New,
+                Some(MessageState::Read) => ImportedState::Read,
+                Some(MessageState::Processed) => ImportedState::Processed,
+                None if cell(row, "state") == Some("quarantined") => ImportedState::Quarantined {
                     by: text(row, "quarantined_by")?,
                     reason: text(row, "quarantine_reason")?,
                     at: cell(row, "quarantined_at")
@@ -408,7 +421,7 @@ pub fn map_rows(
                             Some("quarantined") => To::Quarantined,
                             _ => return Err(ImportError::Row("unknown history kind".into())),
                         },
-                        notes: repaired_optional(h, "notes", known)?,
+                        notes: repaired_optional(h, "notes", known, false)?,
                         by_box: optional(h, "by_box"),
                         reason: optional(h, "reason"),
                         session: optional(h, "by_session"),
@@ -434,8 +447,13 @@ pub fn map_rows(
                             .get(&name)
                             .cloned()
                             .ok_or_else(|| ImportError::Row("message has no box".into()))?,
-                        subject: repaired_optional(row, "subject", known)?,
-                        body: repaired(&text(row, "body")?, known)?,
+                        subject: repaired_optional(
+                            row,
+                            "subject",
+                            known,
+                            rows.mail_mentions_settled,
+                        )?,
+                        body: repaired(&text(row, "body")?, known, rows.mail_mentions_settled)?,
                         in_reply_to: optional(row, "in_reply_to").map(MessageId),
                         thread_root: MessageId(root),
                         supersedes: optional(row, "supersedes").map(MessageId),
@@ -450,7 +468,7 @@ pub fn map_rows(
                     },
                     state,
                     taken_by: cell(row, "taken_by").and_then(TakenBy::of_token),
-                    notes: repaired_optional(row, "notes", known)?,
+                    notes: repaired_optional(row, "notes", known, rows.mail_mentions_settled)?,
                     history,
                 },
                 push,
