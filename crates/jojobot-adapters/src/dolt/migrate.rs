@@ -1056,8 +1056,11 @@ pub enum MigrateError {
 /// **The one named exception is `Leaves::IndexIfMissing`**, which records its
 /// migration without issuing it when the index already stands (TEMPORARY(9.3.6) `q-936-tail-baseline-schema`).
 pub async fn run(pool: &MySqlPool) -> Result<Vec<String>, MigrateError> {
-    apply(pool, MIGRATIONS).await
+    apply_with(pool, BASELINE.as_ref(), MIGRATIONS).await
 }
+
+/// The baseline this build ships. None until the ladder is squashed into one.
+const BASELINE: Option<baseline::Baseline> = None;
 
 /// **The versions this build ships, oldest first.** The list the upgrade gate
 /// walks, so a migration added to the build is covered by the gate without a case
@@ -1130,7 +1133,18 @@ async fn leave_interrupted_in(
 /// test can reach a new shape only by calling [`Leaves::reached`] directly,
 /// which proves the question and not that the runner asks it.
 async fn apply(pool: &MySqlPool, migrations: &[Migration]) -> Result<Vec<String>, MigrateError> {
-    Ok(account_of_apply(pool, migrations).await?.applied)
+    apply_with(pool, None, migrations).await
+}
+
+/// The baseline replaces its covered versions even while the list retains them.
+async fn apply_with(
+    pool: &MySqlPool,
+    baseline: Option<&baseline::Baseline>,
+    migrations: &[Migration],
+) -> Result<Vec<String>, MigrateError> {
+    Ok(account_of_apply_with(pool, baseline, migrations)
+        .await?
+        .applied)
 }
 
 /// **What one run of the runner read and what it did with each version.** The
@@ -1155,7 +1169,16 @@ struct Run {
 }
 
 /// The runner, with the account of what it did.
+#[cfg(test)]
 async fn account_of_apply(pool: &MySqlPool, migrations: &[Migration]) -> Result<Run, MigrateError> {
+    account_of_apply_with(pool, None, migrations).await
+}
+
+async fn account_of_apply_with(
+    pool: &MySqlPool,
+    baseline: Option<&baseline::Baseline>,
+    migrations: &[Migration],
+) -> Result<Run, MigrateError> {
     fail_as(sqlx::raw_sql(LEDGER).execute(pool).await, "the ledger")?;
     fail_as(sqlx::raw_sql(BEGUN).execute(pool).await, "the ledger")?;
     keep_derived_tables_out_of_commits(pool).await?;
@@ -1173,6 +1196,11 @@ async fn account_of_apply(pool: &MySqlPool, migrations: &[Migration]) -> Result<
         "the ledger",
     )?;
 
+    let covered: &[&str] = match baseline {
+        Some(baseline) => baseline::settle(pool, baseline, &done, &begun).await?,
+        None => &[],
+    };
+
     let mut ran = Run {
         read_done: done.clone(),
         read_begun: begun.clone(),
@@ -1180,7 +1208,7 @@ async fn account_of_apply(pool: &MySqlPool, migrations: &[Migration]) -> Result<
     };
     for migration in migrations {
         let version = migration.version;
-        if done.iter().any(|seen| seen == version) {
+        if covered.contains(&version) || done.iter().any(|seen| seen == version) {
             ran.held.push(version.to_string());
             continue;
         }
@@ -1427,6 +1455,9 @@ fn failure(version: &str, e: sqlx::Error) -> MigrateError {
     }
 }
 
+mod baseline;
+#[cfg(test)]
+mod baseline_tests;
 mod ledger_drop;
 #[cfg(test)]
 mod ledger_drop_tests;
