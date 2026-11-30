@@ -9,6 +9,7 @@ use serde_json::json;
 
 use super::boot::slug;
 use super::dsl::Story;
+use super::rule_seats::{fill_the_ceiling_with_a_charter, rule};
 
 /// **A fresh instance's anonymous boot stays under the ceiling, and says so
 /// when it left part of the essay out.** The ceiling bounds the answer a
@@ -262,4 +263,165 @@ async fn a_named_boot_of_a_heavy_identity_fits_core_and_floor_with_a_margin() {
          {MARGIN}",
         budget.saturating_sub(whole),
     );
+}
+
+/// **A charter is measured as the boot composes it.** The boot serves the
+/// build's own layer joined to what the instance wrote, so a charter that fits
+/// alone can still leave the boot over. The shipped identity carries a layer
+/// and a bot nobody shipped for does not: filled to the ceiling by the same
+/// check, their boots are the same size within what names and records weigh.
+/// Counting the proposed charter alone left the shipped identity several
+/// thousand characters over.
+#[tokio::test]
+async fn a_charter_is_measured_with_the_layer_the_build_ships() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:omega", "Omega").await;
+
+    fill_the_ceiling_with_a_charter(&s, "bot:omega").await;
+    fill_the_ceiling_with_a_charter(&s, "bot:assistant").await;
+    let (omega, _) = story.call("start_here", json!({"bot": "omega"})).await;
+    let (assistant, _) = story.call("start_here", json!({"bot": "assistant"})).await;
+    let (omega, assistant) = (omega.size(), assistant.size());
+    assert!(
+        omega.abs_diff(assistant) < 1_000,
+        "the check lets the shipped identity's boot run {assistant} against {omega}"
+    );
+
+    s.wrap("filled two bots to the ceiling and compared their boots")
+        .await;
+}
+
+/// **The floor a write measures counts the unseated listing**, because the
+/// listing rides every boot. Two bots filled to the ceiling by the same check,
+/// one holding thirty rules with no seat and one holding none, boot over it by
+/// nearly the same amount — what a boot carries beyond what a write measures.
+/// A floor that left the listing out would let the first boot over by the whole
+/// listing as well.
+#[tokio::test]
+async fn the_floor_a_write_measures_counts_the_unseated_listing() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:omega", "Omega").await;
+    s.add("bot:upsilon", "Upsilon").await;
+    for n in 0..30 {
+        rule(
+            &s,
+            "bot:omega",
+            &format!("an unseated rule {n}"),
+            json!({"subject": format!("area {n}")}),
+        )
+        .await;
+    }
+    fill_the_ceiling_with_a_charter(&s, "bot:omega").await;
+    fill_the_ceiling_with_a_charter(&s, "bot:upsilon").await;
+    let over = |answer: super::dsl::Answer| {
+        answer.json()["over_the_ceiling"]["over"]
+            .as_u64()
+            .expect("a boot filled to the write's ceiling is over by what the write omits")
+    };
+    let (omega, _) = story.call("start_here", json!({"bot": "omega"})).await;
+    let (upsilon, _) = story.call("start_here", json!({"bot": "upsilon"})).await;
+    let (omega, upsilon) = (over(omega), over(upsilon));
+    // The two differ by the note a boot adds when some rules are not carried,
+    // which a write does not measure, and by nothing else: the listing alone
+    // is several times that.
+    assert!(
+        omega.abs_diff(upsilon) < 700,
+        "the listing is outside the floor a write measures: omega boots {omega} over, \
+         upsilon {upsilon}"
+    );
+
+    s.wrap("filled two bots to the ceiling, one holding many rules")
+        .await;
+}
+
+/// **The groups a boot counts the left-out rules under are bounded in number
+/// and in the length of each name.** A rule's `purpose` is whatever its writer
+/// typed, so grouping by the raw value let one long purpose, or one distinct
+/// purpose per rule, cost a boot as much as listing every rule would have. Each
+/// group name is cut to the length of a listed line, the groups are capped, and
+/// what the cap leaves out is still counted, so the counts add up to the rules
+/// left out. A purpose that is short and common keeps its name whole.
+#[tokio::test]
+async fn a_boot_bounds_the_purpose_groups_it_counts_and_the_length_of_each_name() {
+    const LISTED: usize = 20;
+    const GROUPS: usize = 10;
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:sigma", "Sigma").await;
+
+    // Twenty rules fill the listing; the next ones are counted. Three of one
+    // short purpose, one with an enormous purpose, and thirty each with a
+    // purpose of its own.
+    for n in 0..LISTED {
+        rule(
+            &s,
+            "bot:sigma",
+            &format!("a listed rule {n}"),
+            json!({"subject": format!("listed {n}")}),
+        )
+        .await;
+    }
+    let enormous = "an enormously long purpose ".repeat(200);
+    for n in 0..3 {
+        rule(
+            &s,
+            "bot:sigma",
+            &format!("a habit {n}"),
+            json!({"purpose": "habit", "subject": format!("habit {n}")}),
+        )
+        .await;
+    }
+    rule(
+        &s,
+        "bot:sigma",
+        "a rule with a purpose nobody could print",
+        json!({"purpose": enormous, "subject": "the long one"}),
+    )
+    .await;
+    for n in 0..30 {
+        rule(
+            &s,
+            "bot:sigma",
+            &format!("a one-off {n}"),
+            json!({"purpose": format!("one-off purpose {n:02}"), "subject": format!("one-off {n}")}),
+        )
+        .await;
+    }
+    let left_over = 3 + 1 + 30;
+
+    let (sigma, _) = story.call("start_here", json!({"bot": "sigma"})).await;
+    let body = sigma.json();
+    let left_out = &body["identity"]["unseated_rules"]["left_out"];
+    assert_eq!(left_out["count"], left_over, "{body}");
+    let by_purpose = left_out["by_purpose"]
+        .as_object()
+        .expect("grouped by purpose");
+
+    assert!(
+        by_purpose.len() <= GROUPS,
+        "{} groups against a cap of {GROUPS}: {left_out}",
+        by_purpose.len()
+    );
+    for name in by_purpose.keys() {
+        assert!(
+            name.chars().count() <= 80,
+            "a group name is as short as a listed line: {name:?}"
+        );
+    }
+    // The positive beside both bounds: the common short purpose keeps its name
+    // and its count, as the groups did before.
+    assert_eq!(by_purpose["habit"], 3, "{left_out}");
+    // What the cap leaves out is counted, so the whole adds up.
+    let shown: u64 = by_purpose.values().map(|n| n.as_u64().unwrap()).sum();
+    let beyond = &left_out["other_groups"];
+    assert_eq!(
+        shown + beyond["rules"].as_u64().expect("the rest are counted"),
+        left_over as u64,
+        "the groups and what the cap left out add up to the rules left out: {left_out}"
+    );
+    assert!(
+        beyond["groups"].as_u64().unwrap() > 0,
+        "the cap left groups out: {left_out}"
+    );
+
+    s.wrap("booted a bot whose rules carry many purposes").await;
 }
