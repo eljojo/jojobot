@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use jojobot_domain::log::mail::{BoxId, MailEvent};
+use jojobot_domain::log::mail::{BoxId, MailEvent, Sender};
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{Event, LogStore, Position};
