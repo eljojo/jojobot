@@ -106,6 +106,7 @@ pub(crate) const CONTEXT_REFUSAL_CODES: &[&str] = &[
     "NoSuchAddressee",
     "NoSuchView",
     "NotYours",
+    "OperatorPostNotAllowed",
     "OperatorsBox",
     "PrivateBox",
     "ProtocolError",

@@ -335,6 +335,10 @@ pub fn keys_of(token: &str) -> Vec<super::types::Field> {
         // repeat the shipped five**, which a project's list must hold.
         "topic" => vec![
             Field::pointing_at("operator", super::EntityKind::PERSON),
+            Field {
+                list: true,
+                ..Field::pointing_at(super::OPERATOR_POSTERS, super::EntityKind::BOT)
+            },
             Field::listing(COLUMNS, ValueType::Text),
         ],
         // **A question asked by name.** No key is required. What a view needs is
