@@ -140,7 +140,22 @@ fn shipped_half(text: &str) -> String {
             at += 1;
             continue;
         }
-        // Grouped imports use braces without opening a body.
+        // A use tree ends at a semicolon, including wrapped and nested groups.
+        if ["use ", "pub use ", "pub(crate) use "]
+            .iter()
+            .any(|prefix| item.trim_start().starts_with(prefix))
+        {
+            at += 1;
+            while at < lines.len() {
+                let ended = lines[at].trim_end().ends_with(';');
+                at += 1;
+                if ended {
+                    break;
+                }
+            }
+            continue;
+        }
+        // Other one-line declarations have no body to skip.
         if item.trim_end().ends_with(';') || !item.contains('{') {
             at += 2;
             continue;
@@ -591,4 +606,73 @@ fn the_walker_keeps_the_struct_after_a_grouped_test_import() {
         "{shipped}"
     );
     assert!(!shipped.contains("use descriptions::{"), "{shipped}");
+}
+
+// The import and following declarations are copied from adapters/src/fold.rs.
+#[test]
+fn teaching_pins_keep_the_source_after_a_multiline_test_import() {
+    let source = r#"#[cfg(test)]
+use jojobot_domain::memory::{
+    Fact, FactAddress, search,
+    types::{self, DeclaredType},
+};
+
+/// A [`Memory`] whose reads the claims State answers.
+///
+/// Every write verb forwards to the store underneath, and the State holds it in the
+/// same step. Once the fold is filled, every read that reads stored rows is
+/// answered from the State. Two reads forward to the layer beneath and read no row at
+/// all. Before the first fill, and after a refresh that failed, every read
+/// goes to the store.
+#[derive(Clone)]
+pub struct Folded {
+    writer: crate::writer::Writer,
+    inner: Arc<crate::dolt::memory::DoltMemory>,
+    /// **Set once a [`rebuild`](Folded::rebuild) has filled the fold**, and dropped by a
+    /// refresh that failed; `None` sends every read to the store. The fold holds no copy
+    /// of what the claims State answers: this is the mark that the State is the answer.
+    filled: Arc<AtomicBool>,
+    /// Set by the first `rebuild`, whether or not its fill succeeded. A fill that
+    /// failed, or a refresh that failed, leaves no image, and this is what tells
+    /// the next write to fill it again.
+    wanted: Arc<AtomicBool>,
+    /// **Set while the boot's repair passes write, before the claims import.** The
+    /// log holds no State then, so a refresh after such a write reads the store, as
+    /// every refresh did. TEMPORARY(9.3.6) `q-936-tail-baseline-schema`, architect #f9 item 3, rule 682: the
+    /// import's own boot keeps the flag, and both modes go with `DoltMemory`.
+    before_the_import: Arc<AtomicBool>,
+    /// **How many times the image has changed**, bumped under the same lock
+    /// that installs the change, so a reader that sees a number sees at least the
+    /// state it counts. It is the change signal search reads, answered from memory.
+    generation: Arc<AtomicU64>,
+    /// **Set when a renewal the heartbeat home holds could not be read into the State**,
+    /// so the next fill reads the home again. A fill reads nothing from the store, so
+    /// the boot lays the renewals over the State with [`load_leases`](Folded::load_leases)
+    /// and only a read that failed asks the fill to.
+    leases_stale: Arc<AtomicBool>,
+    /// **How reads of roles retry the load of the renewals** while the home is down.
+    lease_retry: Arc<LeaseRetry>,
+}
+
+/// **How a read of a role retries the lease load**: one reload at a time, and none
+/// within the backoff after one failed. A recovery of any kind (a retry, a fill)
+/// clears the failure, so a staleness that comes later is tried at once.
+struct LeaseRetry {
+    one_at_a_time: tokio::sync::Mutex<()>,
+    failed_at: std::sync::Mutex<Option<std::time::Instant>>,
+    backoff_ms: AtomicU64,
+}
+"#;
+    let shipped = shipped_half(source);
+    assert!(shipped.contains("pub struct Folded"), "{shipped}");
+    assert!(
+        shipped.contains("leases_stale: Arc<AtomicBool>"),
+        "{shipped}"
+    );
+    assert!(shipped.contains("struct LeaseRetry"), "{shipped}");
+    assert!(!shipped.contains("Fact, FactAddress, search"), "{shipped}");
+    assert!(
+        !shipped.contains("types::{self, DeclaredType}"),
+        "{shipped}"
+    );
 }
