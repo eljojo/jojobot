@@ -308,7 +308,36 @@ ANY_RESULT = "test result:"
 TESTS_RUN = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed;", re.MULTILINE)
 
 
-def run_and_keep(command):
+class Stop:
+    """A stop is a request, never an exception that can interrupt the restore."""
+
+    def __init__(self):
+        self.code = 0
+        self.child = None
+
+    def request(self, number, _frame):
+        if self.code:
+            return
+        self.code = 128 + number
+        self.kill_child()
+
+    def kill_child(self):
+        if self.child is not None and self.child.returncode is None:
+            try:
+                os.killpg(self.child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    def start(self, command, **streams):
+        # The runner's descendants own its pipes too. Give them a group that
+        # can be stopped without signalling this tool or its caller.
+        self.child = subprocess.Popen(command, start_new_session=True, **streams)
+        if self.code:
+            self.kill_child()
+        return self.child
+
+
+def run_and_keep(command, stop):
     """Run it, show every line as it arrives, and keep both streams.
 
     ⛔️ **Teed rather than captured.** `capture_output` shows the caller nothing
@@ -321,7 +350,7 @@ def run_and_keep(command):
     only it says: that a break did not compile. A person watching sees the same
     lines as before.
     """
-    running = subprocess.Popen(
+    running = stop.start(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
     errored = []
@@ -447,6 +476,7 @@ def disagreement(code, said):
 
 
 def main(argv):
+    parent = os.getppid()
     if argv == ["--gate"]:
         return gate()
     report_outstanding()
@@ -489,21 +519,29 @@ def main(argv):
     ).name
     shutil.copyfile(path, kept)
     print(f"SABOTAGE {path}: kept at {kept}", flush=True)
-    # **Written before the mutation below, on purpose.** A hard kill of this
-    # process can land at any point after this line, and the one thing every
-    # such ending has in common is that this record must already be true.
-    mark_in_flight(os.path.abspath(path), kept, old)
-
     # **Asked to stop is a way of ending, not a way of skipping the restore.**
-    # Turning the signal into an exception is what lets one `finally` cover
-    # every ending this process has.
-    def stop(number, _frame):
-        raise SystemExit(128 + number)
-
+    # A timeout can forward the same signal more than once. Raising in the
+    # handler lets the second one interrupt copyfile in the finally below.
+    stop = Stop()
     for asked in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(asked, stop)
+        signal.signal(asked, stop.request)
+
+    finished = threading.Event()
+
+    def watch_parent():
+        while not finished.wait(0.05):
+            if os.getppid() != parent:
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
 
     try:
+        threading.Thread(target=watch_parent, daemon=True).start()
+        # **Written before the mutation below, on purpose.** A hard kill of this
+        # process can land at any point after this line, and the one thing every
+        # such ending has in common is that this record must already be true.
+        mark_in_flight(os.path.abspath(path), kept, old)
+        if stop.code:
+            return stop.code
         with open(path, "w", encoding="utf-8") as writing:
             writing.write(after)
         # **Read back rather than trusted.** The write is what the verdict
@@ -514,7 +552,9 @@ def main(argv):
             return refuse(f"{path} did not take the sabotage, so no verdict here means anything")
         print(f"SABOTAGE APPLIED to the one site in {path}", flush=True)
 
-        code, said, errored = run_and_keep(command)
+        code, said, errored = run_and_keep(command, stop)
+        if stop.code:
+            return stop.code
         # **Before any verdict, and before the empty-run check**: a break that did
         # not compile measured nothing, and calling it RED reads as a case that
         # caught the break. It has no colour, no probe, and an exit code of its own.
@@ -546,9 +586,10 @@ def main(argv):
         )
         disagreement(code, said)
         if code == 0:
-            probe(path, before, old, command)
-        return code
+            probe(path, before, old, command, stop)
+        return stop.code or code
     finally:
+        finished.set()
         shutil.copyfile(kept, path)
         os.unlink(kept)
         clear_in_flight(os.path.abspath(path), kept)
@@ -814,7 +855,7 @@ def self_check():
     return None
 
 
-def probe(path, before, old, command):
+def probe(path, before, old, command, stop):
     """**Which kind of green that was**, printed and never enforced."""
     text = probe_text(old)
     if text is None:
@@ -831,7 +872,11 @@ def probe(path, before, old, command):
     )
     with open(path, "w", encoding="utf-8") as writing:
         writing.write(before.replace(old, text, 1))
-    ran = subprocess.run(command, capture_output=True, text=True)
+    running = stop.start(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    out, err = running.communicate()
+    if stop.code:
+        return
+    ran = subprocess.CompletedProcess(command, running.returncode, out, err)
     said = ran.stdout + ran.stderr
     said += bar_logs(said)
     if ran_nothing(said):

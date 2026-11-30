@@ -171,3 +171,147 @@ fn a_process_that_reused_the_number_of_a_dead_sabotage_does_not_hide_its_leftove
     later.wait().unwrap();
     assert!(!ran, "a reused process number hid the leftover: {said}");
 }
+
+fn stopped_sabotage(case: &str) {
+    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/sabotage");
+    let ran = support::output_fenced(
+        Command::new("python3").arg("-c").arg(r#"
+import fcntl, os, pathlib, signal, subprocess, sys, tempfile, time
+tool, case = str(pathlib.Path(sys.argv[1]).resolve()), sys.argv[2]
+runner = '''
+import fcntl, os, pathlib, sys, time
+root, phase = pathlib.Path(sys.argv[1]), sys.argv[2]
+if phase == 'probe' and 'panic!' not in (root/'alpha.rs').read_text():
+    print('test result: ok. 1 passed; 0 failed;')
+    sys.exit(0)
+(root/'ready.partial').write_text(str(os.getpid()))
+(root/'ready.partial').replace(root/'ready')
+if phase == 'waiting':
+    with (root/'slot').open() as slot:
+        fcntl.flock(slot, fcntl.LOCK_EX)
+else:
+    print('running 1 test', flush=True)
+time.sleep(30)
+'''
+parent = '''
+import pathlib, subprocess, sys, time
+root = pathlib.Path(sys.argv[1])
+with (root/'output').open('w') as output:
+    child = subprocess.Popen(sys.argv[2:], stdout=output, stderr=output, start_new_session=True)
+    print(child.pid, flush=True)
+    while not (root/'exit-parent').exists():
+        time.sleep(0.005)
+'''
+def wait_for(check):
+    until = time.monotonic() + 5
+    while not check():
+        assert time.monotonic() < until, 'the expected transition never happened'
+        time.sleep(0.005)
+rows = [(phase, number, group) for phase in ('waiting', 'running', 'probe')
+        for number in (signal.SIGTERM, signal.SIGINT) for group in (False, True)]
+if case == 'timeout_group':
+    rows = [('waiting', signal.SIGTERM, True)] * 10 + [('running', signal.SIGINT, True)] * 10
+elif case in ('parent', 'timeout'):
+    rows = [(phase, signal.SIGTERM, False) for phase in ('waiting', 'running', 'probe')]
+elif case == 'repeat':
+    rows = [('running', signal.SIGTERM, False)]
+for attempt, (phase, number, group) in enumerate(rows):
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        target, ready, state = root/'alpha.rs', root/'ready', root/'state'
+        # The larger copy leaves time to signal the observed restore phase.
+        lines = 4_000_000 if case == 'repeat' else 100_000
+        before = b'let alpha = 41;\r\n' + b'// alpha\r\n' * lines
+        target.write_bytes(before)
+        env = dict(os.environ, SABOTAGE_STATE_DIR=str(state), TMPDIR=folder)
+        slot = (root/'slot').open('w')
+        fcntl.flock(slot, fcntl.LOCK_EX)
+        command = [tool, str(target), '41', '42', '--', sys.executable, '-c', runner, folder, phase]
+        if case == 'parent':
+            command = [sys.executable, '-c', parent, folder] + command
+        elif case == 'timeout':
+            command = ['timeout', '5'] + command
+        elif case == 'timeout_group':
+            command = ['timeout', '30'] + command
+        child = subprocess.Popen(
+            command,
+            cwd=root, env=env, start_new_session=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        groups = {child.pid}
+        try:
+            wait_for(ready.exists)
+            groups.add(int(ready.read_text()))
+            applied = b'panic!' if phase == 'probe' else b'42'
+            assert applied in target.read_bytes(), 'the mutation must really be applied'
+            if case == 'parent':
+                groups.add(int(child.stdout.readline()))
+                (root/'exit-parent').touch()
+                child.communicate(timeout=5)
+                try:
+                    wait_for(lambda: target.read_bytes() == before
+                             and not list(state.glob('run-*'))
+                             and 'SABOTAGE RESTORED' in (root/'output').read_text())
+                except AssertionError:
+                    raise AssertionError(f'parent exited but source stayed mutated: {(root/"output").read_text()}')
+                out, err = (root/'output').read_text(), ''
+            else:
+                if case != 'timeout':
+                    (os.killpg if group else os.kill)(child.pid, number)
+                if case == 'repeat':
+                    def restoring():
+                        with target.open('rb') as source:
+                            # CRLF comes from the kept bytes, not the mutation.
+                            return source.read(17) == before[:17]
+                    wait_for(restoring)
+                    os.kill(child.pid, signal.SIGINT)
+                out, err = child.communicate(timeout=8)
+                expected = 124 if case == 'timeout' else 128 + number
+            assert target.read_bytes() == before, f'{case} {phase} attempt {attempt}: source stayed mutated\n{out}\n{err}'
+            assert not list(state.glob('run-*')), f'own in-flight record survived\n{out}\n{err}'
+            assert 'SABOTAGE RESTORED' in out, f'restore receipt missing\n{out}\n{err}'
+            if case != 'parent':
+                assert child.returncode == expected, f'exit {child.returncode}, expected {expected}\n{out}\n{err}'
+        finally:
+            for pgid in groups:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            child.wait()
+            slot.close()
+            target.write_bytes(before)
+"#).arg(tool).arg(case),
+    )
+    .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+#[test]
+fn a_stopped_sabotage_restores_after_its_timeout_group_is_terminated() {
+    stopped_sabotage("timeout_group");
+}
+
+#[test]
+fn a_stopped_sabotage_restores_after_each_direct_signal() {
+    stopped_sabotage("signals");
+}
+
+#[test]
+fn a_stopped_sabotage_restores_when_its_timeout_expires() {
+    stopped_sabotage("timeout");
+}
+
+#[test]
+fn a_stopped_sabotage_restores_when_its_parent_exits() {
+    stopped_sabotage("parent");
+}
+
+#[test]
+fn a_stopped_sabotage_restores_when_another_signal_arrives_during_cleanup() {
+    stopped_sabotage("repeat");
+}
