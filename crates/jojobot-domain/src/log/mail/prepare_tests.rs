@@ -266,7 +266,7 @@ fn post_as(
             sender: &sender,
             handles: &TestHandles,
             at: at(1_000),
-            pushing: true,
+            push_at: Some(at(1_000)),
             open_for: None,
         },
     )
@@ -582,7 +582,7 @@ fn a_post_opens_the_first_person_box_in_its_own_batch() {
             sender: &sender,
             handles: &TestHandles,
             at: at(1_000),
-            pushing: false,
+            push_at: None,
             open_for: Some((&owner, box_id("person-milhouse"))),
         },
     )
@@ -618,7 +618,7 @@ fn a_post_queues_a_push_only_when_a_notifier_is_configured() {
                 sender: &sender,
                 handles: &TestHandles,
                 at: at(1_000),
-                pushing,
+                push_at: pushing.then_some(at(1_000)),
                 open_for: None,
             },
         )

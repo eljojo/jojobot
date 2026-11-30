@@ -320,7 +320,7 @@ impl Mail {
                     sender: &sender,
                     handles: &Names(view.claims),
                     at: acting.at,
-                    pushing,
+                    push_at: pushing.then(jiff::Timestamp::now),
                     open_for: opening
                         .as_ref()
                         .map(|owner| (owner, new_box.expect("an opening has a drawn box id"))),

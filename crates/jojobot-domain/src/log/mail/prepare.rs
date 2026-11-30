@@ -169,10 +169,10 @@ pub struct Post<'a> {
     pub sender: &'a Sender,
     /// The names of the objects mail points at, for the person-or-not guard.
     pub handles: &'a dyn Handles,
-    /// The moment of the call: when a push is owed from.
+    /// The caller's moment, used for state transitions.
     pub at: Timestamp,
-    /// Whether this instance has a notifier to drain its push intents.
-    pub pushing: bool,
+    /// The wall-clock due time when a notifier is configured.
+    pub push_at: Option<Timestamp>,
     pub open_for: Option<(&'a Party, BoxId)>,
 }
 
@@ -396,20 +396,15 @@ pub fn prepare_post(
         posted_by_session: message.posted_by_session.clone(),
     };
     opening.push(MailEvent::MessagePosted(Box::new(posted.clone())));
-    let mut prepared = post_effects(
+    let prepared = post_effects(
         state,
         &posted,
         post.handles,
         post.caller_box,
-        post.at,
+        (post.at, post.push_at),
         view,
         opening,
     );
-    if !post.pushing {
-        prepared
-            .events
-            .retain(|event| !matches!(event, MailEvent::PushQueued { .. }));
-    }
     Ok(Prepared {
         events: prepared.events,
         answer: Guarded::Written(prepared.answer),
@@ -432,7 +427,15 @@ pub fn prepare_finish_post(
         attempted: id.to_string(),
     })?;
     let posted = state.posted(id).expect("the viewed message is held");
-    let mut prepared = post_effects(state, posted, handles, caller_box, at, view, Vec::new());
+    let mut prepared = post_effects(
+        state,
+        posted,
+        handles,
+        caller_box,
+        (at, None),
+        view,
+        Vec::new(),
+    );
     if let Some(delivered) = already_delivered.filter(|_| caller_box.is_some()) {
         prepared.events.retain(|event| !matches!(event,
             MailEvent::MessageTransitioned(step) if step.to == To::Read && step.taker == Some(TakenBy::Posting)
@@ -470,7 +473,7 @@ fn post_effects(
     posted: &Posted,
     handles: &dyn Handles,
     caller_box: Option<&BoxId>,
-    at: Timestamp,
+    (at, push_at): (Timestamp, Option<Timestamp>),
     view: Message,
     mut events: Vec<MailEvent>,
 ) -> Prepared<Posting> {
@@ -557,10 +560,13 @@ fn post_effects(
         }
     }
     // The intent to push is written with the message, for a box a person owns.
-    if to_a_person && new_post {
+    if let Some(due_at) = push_at
+        && to_a_person
+        && new_post
+    {
         events.push(MailEvent::PushQueued {
             message: posted.message.clone(),
-            due_at: at,
+            due_at,
         });
     }
     // Posting takes delivery of the poster's own waiting mail: what was never handed over,

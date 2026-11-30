@@ -128,7 +128,7 @@ impl Scene {
                 sender: &Sender::Object(obj(from)),
                 handles: &TestHandles,
                 at: at_call,
-                pushing: true,
+                push_at: Some(at_call),
                 open_for: None,
             },
         )
