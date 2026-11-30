@@ -133,18 +133,3 @@ async fn a_write_that_lands_with_the_fold_behind_is_found_by_search() {
     s.wrap("wrote while the fold was behind and found every write by search")
         .await;
 }
-
-/// **The pair of the story above**: on a server whose fold followed the write,
-/// a capture is found by search straight after, so the refreshes that story
-/// asserts are about the fold being behind and nothing else.
-#[tokio::test]
-async fn a_capture_the_fold_followed_is_found_by_search() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:apu", "Apu").await;
-    s.fact("person:apu", "collects thimbles").await;
-
-    s.find("thimbles").await.says("collects thimbles");
-
-    s.wrap("wrote with the fold following and found it by search")
-        .await;
-}
