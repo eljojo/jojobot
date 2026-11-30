@@ -90,7 +90,7 @@ jobs:
                "if crate::orientation::skills::is_listed_for(skill, Some(&caller.bot))", skill_case, domain_case),
               ("answer.rs", "        crate::settings::budget(),",
                "        compose::Budget {\n            ceiling: usize::MAX,\n            ..crate::settings::budget()\n        },",
-               "a7c_refusal_core_uses_the_composer_floor", skill_case),
+               "a7c_caller_refusals_use_the_composer_floor", skill_case),
           ]
           for filename, before, after, case, control in mutations:
               source = pathlib.Path("crates/jojobot-mcp/src") / filename

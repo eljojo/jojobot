@@ -1304,3 +1304,31 @@ fn a7c_text_edit_layers_use_the_real_edit_result_and_keep_cut_marks() {
         assert_eq!(served["text_edit"][format!("{key}_bytes")], whole.len());
     }
 }
+
+#[test]
+fn a7c_caller_refusals_use_the_composer_floor() {
+    let ceiling = jojobot_domain::text::ANSWER_CEILING;
+    for size in [16, ceiling + 1] {
+        let way = "x".repeat(size);
+        let result = crate::caller::handle_declined("alpha", way.clone());
+        let body = crate::harness::json_of(&result);
+        assert_eq!(body["attempted"], "alpha");
+        assert_eq!(body["refusal_code"], "HandleDeclined");
+        assert_eq!(body["status"], "blocked");
+        assert_eq!(body["wrote"], false);
+        assert_eq!(body["how_to_proceed"], way);
+        if size > ceiling {
+            assert!(
+                body["over_budget"]
+                    .as_u64()
+                    .is_some_and(|floor| floor > ceiling as u64)
+            );
+        } else {
+            assert!(body.get("over_budget").is_none());
+        }
+    }
+    let unbound = crate::harness::json_of(&crate::caller::session_unbound());
+    assert_eq!(unbound["status"], "blocked");
+    assert_eq!(unbound["wrote"], false);
+    assert!(unbound.get("attempted").is_none());
+}
