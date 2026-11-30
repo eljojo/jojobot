@@ -560,8 +560,14 @@ async fn a_search_leaves_the_review_mark_out_names_it_in_left_out_and_returns_it
         .json();
     assert!(hits(&asked).iter().any(is_a_mark), "{asked}");
     assert!(
-        asked.get("left_out").is_none(),
-        "notes were taught once: {asked}"
+        !asked["left_out"]
+            .as_array()
+            .expect("population exclusions")
+            .iter()
+            .any(|line| line
+                .as_str()
+                .is_some_and(|line| line.contains("review_marks"))),
+        "the requested population is not excluded: {asked}"
     );
 }
 

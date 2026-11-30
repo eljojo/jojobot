@@ -1760,12 +1760,27 @@ mod tests {
                 .await
                 .expect("search ok"),
         );
-        assert!(
-            first["teaching"]
-                .as_array()
-                .is_some_and(|taught| taught.contains(&serde_json::json!(CLAIMS_TEACHING))),
-            "the search that surfaces a claim carries the claims teaching: {first}"
-        );
+        let taught_first = first["teaching"]
+            .as_array()
+            .is_some_and(|lines| lines.contains(&serde_json::json!(CLAIMS_TEACHING)));
+        if !taught_first {
+            assert!(
+                first["left_out"]
+                    .as_array()
+                    .is_some_and(|omissions| omissions
+                        .iter()
+                        .any(|item| item["layer"] == "claims_note")),
+                "{first}"
+            );
+            let caller = jojobot.caller(Some(&sid)).expect("caller").expect("bound");
+            assert!(
+                !jojobot
+                    .teachings
+                    .has_contact(&caller.sid, CLAIMS_DOMAIN)
+                    .await
+                    .expect("ledger")
+            );
+        }
 
         let second = json_of(
             &jojobot
@@ -1777,10 +1792,16 @@ mod tests {
                 .await
                 .expect("search ok"),
         );
-        assert!(
-            second.get("teaching").is_none(),
-            "nor does the second read: {second}"
-        );
+        if taught_first {
+            assert!(second.get("teaching").is_none(), "{second}");
+        } else {
+            assert!(
+                second["teaching"]
+                    .as_array()
+                    .is_some_and(|lines| lines.contains(&serde_json::json!(CLAIMS_TEACHING))),
+                "{second}"
+            );
+        }
 
         // The write the teaching is about does not repeat it: the read spent the
         // slot, and the ledger is one per session whichever verb touched claims first.

@@ -115,13 +115,13 @@ async fn an_archived_claim_is_found_below_the_active_ones_and_a_retracted_one_is
         .await;
     archive.says("pink bicycle").says("pink sedan");
 
-    // ── a later answer does not say it again ──────────────────────────────────
-    //
-    // The sentences that name what a search left out are taught once for each
-    // session and wording; the first answer above carried them.
     assert!(
-        default.json()["left_out"].is_null(),
-        "the second answer of the session leaves the taught sentences out: {}",
+        default.json()["left_out"]
+            .as_array()
+            .expect("population exclusions")
+            .iter()
+            .any(|line| line.as_str().is_some_and(|line| line.contains("retracted"))),
+        "an excluded population stays explicit: {}",
         default.raw()
     );
 

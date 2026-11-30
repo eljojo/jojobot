@@ -34,20 +34,18 @@ async fn a_bots_parentless_create_lands_under_the_bot_and_the_receipt_says_so() 
         Some("bot:marge")
     );
 
-    // The receipt says it was defaulted, where it went, and the call that moves it.
-    let said = &made.json()["parent_defaulted"];
-    assert_eq!(said["parent"], "bot:marge", "{}", made.raw());
-    assert_eq!(said["move"]["tool"], "rename_entity", "{}", made.raw());
-    let arguments = &said["move"]["arguments"];
-    assert_eq!(arguments["handle"], "thing:delta", "{}", made.raw());
-    assert_eq!(arguments["to"], "thing:delta", "{}", made.raw());
-
-    // The call it names moves the thing: the receipt's own arguments, with the
-    // new parent filled in.
+    assert_eq!(
+        made.json()["derived"]["parent"],
+        "bot:marge",
+        "{}",
+        made.raw()
+    );
     s.add("thing:kettle", "Kettle").await;
-    let mut moving = arguments.clone();
-    moving["parent"] = json!("thing:kettle");
-    s.call("rename_entity", moving).await;
+    s.call(
+        "rename_entity",
+        json!({"handle":"thing:delta", "to":"thing:delta", "parent":"thing:kettle"}),
+    )
+    .await;
     assert_eq!(
         parent_of(&s, "thing:delta").await.as_deref(),
         Some("thing:kettle")
@@ -62,7 +60,7 @@ async fn a_bots_parentless_create_with_sets_lands_under_the_bot_too() {
     args["sets"] = json!({"flavour": "pink"});
     let made = s.call("add_entity", args).await;
     assert_eq!(
-        made.json()["parent_defaulted"]["parent"],
+        made.json()["derived"]["parent"],
         "bot:marge",
         "{}",
         made.raw()

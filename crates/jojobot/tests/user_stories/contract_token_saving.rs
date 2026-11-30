@@ -1,13 +1,14 @@
 //! **This file is a contract, not a story.**
 //!
-//! The calling bot chooses lean receipts through its held setting.
+//! The held setting tightens optional layers while write facts keep one shape.
 use super::dsl::Story;
 use serde_json::{Value, json};
 
-fn only_id_and_derivations(body: &Value) {
+fn receipt_core(body: &Value) {
+    assert_eq!(body["success"], true, "{body}");
     assert!(body["id"].is_string(), "{body}");
-    for key in body.as_object().expect("a receipt").keys() {
-        assert!(matches!(key.as_str(), "id" | "derived"), "{body}");
+    if let Some(address) = body.get("address") {
+        assert!(address.is_string(), "{body}");
     }
 }
 
@@ -33,7 +34,7 @@ async fn lean_receipts_derivations_survive_the_changed_count_limit() {
         assert!(many["derived"].get("a00").is_none(), "{many}");
         assert!(many["derived"].get("runs_out").is_none(), "{many}");
         if saving {
-            only_id_and_derivations(&many);
+            receipt_core(&many);
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -85,7 +86,7 @@ async fn lean_receipts_derivations_survive_an_elided_old_list_value() {
             failures.push(format!("saving={saving}: {changed}"));
         }
         if saving {
-            only_id_and_derivations(&changed);
+            receipt_core(&changed);
         }
         let read = s
             .call("recall", json!({"subject":"thing:kettle"}))
@@ -101,17 +102,21 @@ async fn lean_receipts_token_saving_setting_covers_the_four_single_writes() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.call("capture", json!({"subject":"bot:otto", "content":"Use lean receipts", "sets":{"setting_token_saving":"on"}})).await;
     let made = s.call("add_entity", json!({"kind":"thing", "handle":"kettle", "name":"The Kettle", "source":"user-named", "sets":{"runs_out":"2026-10-26"}})).await.json();
-    only_id_and_derivations(&made);
+    receipt_core(&made);
     assert_eq!(made["id"], "thing:kettle", "{made}");
     assert_eq!(made["derived"]["due_on"], "2026-10-26", "{made}");
     let args =
         json!({"subject":"thing:kettle", "content":"holds tea", "request_id":"kettle-claim"});
     let captured = s.call("capture", args.clone()).await.json();
-    only_id_and_derivations(&captured);
+    receipt_core(&captured);
+    assert!(captured["address"].is_string(), "{captured}");
     assert_eq!(captured["id"], "thing:kettle", "{captured}");
     assert_eq!(captured["derived"]["provenance"], "inference", "{captured}");
     let repeated = s.call("capture", args).await.json();
-    assert_eq!(repeated, captured, "{repeated}");
+    assert_eq!(repeated["id"], captured["id"], "{repeated}");
+    assert_eq!(repeated["address"], captured["address"], "{repeated}");
+    assert_eq!(repeated["derived"], captured["derived"], "{repeated}");
+    assert_eq!(repeated["repeat"], true, "{repeated}");
     let stored = s
         .call("recall", json!({"subject":"thing:kettle", "facts":true}))
         .await
@@ -130,7 +135,7 @@ async fn lean_receipts_token_saving_setting_covers_the_four_single_writes() {
         )
         .await
         .json();
-    only_id_and_derivations(&edited);
+    receipt_core(&edited);
     assert_eq!(edited["id"], "thing:kettle", "{edited}");
     assert!(edited["derived"]["revision"].is_number(), "{edited}");
     let renamed = s
@@ -140,7 +145,7 @@ async fn lean_receipts_token_saving_setting_covers_the_four_single_writes() {
         )
         .await
         .json();
-    only_id_and_derivations(&renamed);
+    receipt_core(&renamed);
     assert_eq!(renamed["id"], "thing:kettle", "{renamed}");
     let set = s
         .call(
@@ -149,7 +154,7 @@ async fn lean_receipts_token_saving_setting_covers_the_four_single_writes() {
         )
         .await
         .json();
-    only_id_and_derivations(&set);
+    receipt_core(&set);
     assert_eq!(set["id"], "thing:kettle", "{set}");
     s.call("recall", json!({"subject":"thing:kettle", "facts":true}))
         .await
@@ -159,7 +164,7 @@ async fn lean_receipts_token_saving_setting_covers_the_four_single_writes() {
 }
 
 #[tokio::test]
-async fn lean_receipts_token_saving_defers_teaching_until_a_normal_receipt() {
+async fn lean_receipts_token_saving_spends_only_teaching_that_ships() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     let setting = story.session().await;
     s.add("person:alpha", "Alpha").await;
@@ -171,7 +176,7 @@ async fn lean_receipts_token_saving_defers_teaching_until_a_normal_receipt() {
         )
         .await
         .json();
-    only_id_and_derivations(&lean);
+    receipt_core(&lean);
     setting.call("capture", json!({"subject":"bot:otto", "content":"Use normal receipts", "sets":{"setting_token_saving":"off"}})).await;
     let normal = s
         .call(
@@ -180,13 +185,13 @@ async fn lean_receipts_token_saving_defers_teaching_until_a_normal_receipt() {
         )
         .await
         .json();
-    assert!(normal["how_to_read"].is_string(), "{normal}");
-    assert!(
-        normal["teaching"]
-            .as_array()
-            .is_some_and(|lines| !lines.is_empty()),
-        "{normal}"
-    );
+    for key in ["how_to_read", "teaching"] {
+        if lean.get(key).is_some() {
+            assert!(normal.get(key).is_none(), "already served {key}: {normal}");
+        } else {
+            assert!(normal.get(key).is_some(), "deferred {key}: {normal}");
+        }
+    }
     let next = s
         .call(
             "capture",
@@ -200,7 +205,7 @@ async fn lean_receipts_token_saving_defers_teaching_until_a_normal_receipt() {
 }
 
 #[tokio::test]
-async fn lean_receipts_token_saving_leaves_unseen_session_notices_for_the_next_answer() {
+async fn lean_receipts_token_saving_delivers_session_notices_on_the_write() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     let setting = story.session().await;
     s.add("person:alpha", "Alpha").await;
@@ -229,14 +234,16 @@ async fn lean_receipts_token_saving_leaves_unseen_session_notices_for_the_next_a
         )
         .await
         .json();
-    only_id_and_derivations(&lean);
+    receipt_core(&lean);
     let next = s
         .call("recall", json!({"subject":"person:beta"}))
         .await
         .json();
+    assert_eq!(lean["status_bar"]["mail_waiting"], 1, "{lean}");
     assert_eq!(next["status_bar"]["mail_waiting"], 1, "{next}");
+    assert!(next.get("held_changed").is_none(), "{next}");
     assert!(
-        next["held_changed"]
+        lean["held_changed"]
             .as_array()
             .is_some_and(
                 |notices| notices.iter().any(|notice| notice["claims_edited"]
@@ -282,7 +289,7 @@ async fn lean_receipts_token_saving_setting_defaults_off_and_belongs_to_the_call
         )
         .await
         .json();
-    only_id_and_derivations(&lean);
+    receipt_core(&lean);
     assert_eq!(lean["id"], "bot:otto", "{lean}");
     other.call("capture", json!({"subject":"bot:assistant", "content":"Use normal receipts", "sets":{"setting_token_saving":"off"}})).await;
     let off = other

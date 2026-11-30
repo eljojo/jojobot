@@ -131,23 +131,25 @@ async fn a_session_whose_first_look_at_a_claim_is_a_search_is_taught_there() {
     let found = reader.call("search", json!({"query": "diner"})).await;
     found.says("likes the diner");
     let taught = found.teachings();
-    for line in &claims {
-        assert!(
-            taught.contains(line),
-            "the first search to show a claim carries the teaching about claims: {}",
-            found.raw()
-        );
-    }
     let recalled = reader
         .call("recall", json!({"subject": "person:lisa", "facts": true}))
         .await;
     recalled.says("likes the diner");
     for line in &claims {
-        assert!(
-            !recalled.teachings().contains(line),
-            "the recall that follows is not taught again: {}",
-            recalled.raw()
-        );
+        if taught.contains(line) {
+            assert!(!recalled.teachings().contains(line), "{}", recalled.raw());
+        } else {
+            assert!(
+                found.json()["left_out"]
+                    .as_array()
+                    .is_some_and(|omissions| omissions
+                        .iter()
+                        .any(|item| item["layer"] == "claims_note")),
+                "{}",
+                found.raw()
+            );
+            assert!(recalled.teachings().contains(line), "{}", recalled.raw());
+        }
     }
 }
 

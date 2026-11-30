@@ -112,25 +112,18 @@ async fn lean_receipts_say_success_and_name_the_next_edit() {
         let receipts = fixed_set(lean).await;
         for (label, body) in &receipts {
             assert!(body["id"].is_string(), "{label}: {body}");
-            if lean {
+            assert_eq!(body["success"], true, "{label}: {body}");
+            if label.starts_with("capture")
+                || label.starts_with("update_fact")
+                || *label == "add_entity f1"
+                || *label == "update_entity sets"
+            {
                 assert!(
-                    body.get("success").is_none() && body.get("address").is_none(),
+                    body["address"]
+                        .as_str()
+                        .is_some_and(|address| address.contains("#f")),
                     "{label}: {body}"
                 );
-            } else {
-                assert_eq!(body["success"], true, "{label}: {body}");
-                if label.starts_with("capture")
-                    || label.starts_with("update_fact")
-                    || *label == "add_entity f1"
-                    || *label == "update_entity sets"
-                {
-                    assert!(
-                        body["address"]
-                            .as_str()
-                            .is_some_and(|address| address.contains("#f")),
-                        "{label}: {body}"
-                    );
-                }
             }
         }
     }
@@ -173,17 +166,6 @@ async fn lean_receipts_keep_derivations_and_changed_keys_without_echoes() {
                 assert!(body.get(old).is_none(), "{label}: {old}: {body}");
             }
         }
-        if lean {
-            for (label, body) in &receipts {
-                assert!(
-                    body.as_object()
-                        .expect("receipt")
-                        .keys()
-                        .all(|key| matches!(key.as_str(), "id" | "derived")),
-                    "{label}: {body}"
-                );
-            }
-        }
         for (label, body) in &receipts {
             if let Some(changes) = body["changed"].as_array() {
                 let mut handles = std::collections::BTreeSet::new();
@@ -208,13 +190,11 @@ async fn lean_receipts_keep_derivations_and_changed_keys_without_echoes() {
             receipts[5].1
         );
         assert_eq!(f1.to_string().matches("2026-10-26").count(), 1, "{f1}");
-        if !lean {
-            assert_eq!(
-                f1["changed"][0]["keys"],
-                json!(["due_on", "owner", "runs_out", "status"]),
-                "{f1}"
-            );
-        }
+        assert_eq!(
+            f1["changed"][0]["keys"],
+            json!(["due_on", "owner", "runs_out", "status"]),
+            "{f1}"
+        );
     }
 }
 
@@ -486,14 +466,9 @@ async fn lean_receipts_keep_archived_source_warnings_on_normal_writes() {
     s.call("capture", json!({"subject":"bot:otto", "content":"Use lean receipts", "sets":{"setting_token_saving":"on"}})).await;
     let lean = s.call("capture", json!({"subject":"person:beta", "content":"read the ledger", "derived_from":source["address"]})).await.json();
     assert_eq!(lean["id"], "person:beta", "{lean}");
-    assert!(
-        lean.as_object()
-            .expect("receipt")
-            .keys()
-            .all(|key| matches!(key.as_str(), "id" | "derived")),
-        "{lean}"
-    );
-    let missing: Vec<_> = [captured, edited]
+    assert_eq!(lean["success"], true, "{lean}");
+    assert!(lean["address"].is_string(), "{lean}");
+    let missing: Vec<_> = [captured, edited, lean]
         .into_iter()
         .filter(|body| {
             !body["warnings"].as_array().is_some_and(|lines| {

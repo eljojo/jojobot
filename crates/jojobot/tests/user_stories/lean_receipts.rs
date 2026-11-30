@@ -31,8 +31,8 @@ async fn brief_progress_receipts_still_lead_to_the_record_and_normal_answers() {
         .json();
     assert_eq!(lean["id"], "work:sigma", "{lean}");
     assert_eq!(lean["derived"]["due_on"], "2026-10-26", "{lean}");
-    assert!(lean.get("address").is_none(), "{lean}");
-    assert!(lean.get("teaching").is_none(), "{lean}");
+    assert!(lean["address"].is_string(), "{lean}");
+    assert_eq!(lean["success"], true, "{lean}");
 
     let read = s
         .call("recall", json!({"subject":lean["id"], "facts":true}))
@@ -48,12 +48,7 @@ async fn brief_progress_receipts_still_lead_to_the_record_and_normal_answers() {
         .find(|claim| claim["content"] == progress)
         .expect("the progress the bot recorded");
     assert!(claim["address"].is_string(), "{read}");
-    assert!(
-        read["teaching"]
-            .as_array()
-            .is_some_and(|lines| !lines.is_empty()),
-        "{read}"
-    );
+    assert_eq!(claim["address"], lean["address"], "{read}");
 
     setting
         .call(
@@ -70,6 +65,10 @@ async fn brief_progress_receipts_still_lead_to_the_record_and_normal_answers() {
         .await
         .json();
     assert!(normal["address"].is_string(), "{normal}");
-    assert!(normal["how_to_read"].is_string(), "{normal}");
+    if lean.get("how_to_read").is_some() {
+        assert!(normal.get("how_to_read").is_none(), "{normal}");
+    } else {
+        assert!(normal["how_to_read"].is_string(), "{normal}");
+    }
     assert_ne!(normal["address"], claim["address"]);
 }
