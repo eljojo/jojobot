@@ -164,6 +164,9 @@ pub enum SessionEvent {
         chars: u64,
     },
     UnreadableSessionImported(Unreadable),
+    SessionImported(Box<super::Imported>),
+    RunUsageImported(super::ImportedRunUsage),
+    CharterImported(super::ImportedCharter),
     SessionsImportCompleted,
 }
 
@@ -182,6 +185,9 @@ impl SessionEvent {
             Self::ServedReset { .. } => "ServedReset",
             Self::ServedBaselineImported { .. } => "ServedBaselineImported",
             Self::UnreadableSessionImported(_) => "UnreadableSessionImported",
+            Self::SessionImported(_) => "SessionImported",
+            Self::RunUsageImported(_) => "RunUsageImported",
+            Self::CharterImported(_) => "CharterImported",
             Self::SessionsImportCompleted => "SessionsImportCompleted",
         }
     }

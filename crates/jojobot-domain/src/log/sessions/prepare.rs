@@ -452,7 +452,7 @@ pub fn prepare_append(
         events: vec![SessionEvent::JournalEntryWritten {
             run: run.clone(),
             entry: entry.clone(),
-            ordinal: row.entries.len() as u64 + 1,
+            ordinal: row.entry_ordinals.values().copied().max().unwrap_or(0) + 1,
             at: new.at,
             on: new.on,
             text: normalize_entry(&new.text),
@@ -474,9 +474,7 @@ fn revised(
 ) -> Prepared<EntryId> {
     let ordinal = state.runs[run].wordings[entry]
         .last()
-        .expect("a stored entry has a wording")
-        .ordinal
-        + 1;
+        .map_or(1, |wording| wording.ordinal + 1);
     Prepared {
         events: vec![SessionEvent::JournalEntryRevised {
             run: run.clone(),
@@ -636,11 +634,8 @@ pub fn prepare_served(
         return Ok(Prepared::nothing(()));
     }
     state
-        .served
-        .get(run)
-        .and_then(|days| days.get(&day))
-        .copied()
-        .unwrap_or(0)
+        .day_total(run, &day)
+        .map_err(|e| refused(&e.to_string()))?
         .checked_add(chars)
         .ok_or_else(|| refused("served day count overflow"))?;
     state
@@ -669,7 +664,13 @@ pub fn prepare_reset_served(
     held(state, run)?;
     let mut total = state.total(run).map_err(|e| refused(&e.to_string()))?;
     let mut events = Vec::new();
-    let mut days = state.served.get(run).cloned().unwrap_or_default();
+    let mut days = state.imported_days.get(run).cloned().unwrap_or_default();
+    for (day, chars) in state.served.get(run).into_iter().flatten() {
+        let count = days.entry(*day).or_default();
+        *count = count
+            .checked_add(*chars)
+            .ok_or_else(|| refused("served day count overflow"))?;
+    }
     for (day, chars) in pending {
         let count = days.entry(*day).or_default();
         *count = count

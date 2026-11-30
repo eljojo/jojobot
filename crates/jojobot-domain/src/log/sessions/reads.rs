@@ -466,6 +466,23 @@ pub fn call_counts(state: &State) -> Result<Vec<UsageCount>, SessionError> {
 
 pub fn run_calls(state: &State, run: &RunId) -> Result<Vec<RunCount>, SessionError> {
     let mut counts = BTreeMap::<(String, CallOutcome), u64>::new();
+    for baseline in state.imported_run_usage.get(run).into_iter().flatten() {
+        let outcome = CallOutcome::from_tokens(
+            &baseline.outcome,
+            baseline.fix_by.as_deref().unwrap_or(""),
+            baseline.code.as_deref().unwrap_or(""),
+        )
+        .ok_or_else(|| SessionError::Unreadable {
+            what: "imported run outcome".into(),
+        })?;
+        let count = counts.entry((baseline.verb.clone(), outcome)).or_default();
+        *count = count
+            .checked_add(baseline.calls)
+            .ok_or_else(|| SessionError::Unreadable {
+                what: "imported run count overflow".into(),
+            })?;
+    }
+
     for (key, n) in state
         .usage
         .iter()
@@ -498,8 +515,20 @@ pub fn run_calls(state: &State, run: &RunId) -> Result<Vec<RunCount>, SessionErr
 }
 
 pub fn served_days(state: &State) -> Vec<ServedDay> {
-    state
-        .served
+    let mut days_by_run = state.imported_days.clone();
+    for (run, days) in &state.served {
+        for (day, chars) in days {
+            let count = days_by_run
+                .entry(run.clone())
+                .or_default()
+                .entry(*day)
+                .or_default();
+            *count = count
+                .checked_add(*chars)
+                .expect("apply checks each dated count");
+        }
+    }
+    days_by_run
         .iter()
         .flat_map(|(run, days)| {
             days.iter()
@@ -516,4 +545,26 @@ pub fn served_days(state: &State) -> Vec<ServedDay> {
                 })
         })
         .collect()
+}
+
+/// Import sources keep independent ordinals when a bot changed its handle.
+pub fn imported_charters<'a>(
+    state: &'a State,
+    bot: &ObjectId,
+) -> impl Iterator<Item = &'a super::ImportedCharter> {
+    state
+        .imported_charters
+        .get(bot)
+        .into_iter()
+        .flat_map(|sources| sources.values())
+}
+
+/// A legacy card can have no public name; the internal address still names its card.
+pub fn public_name<'a>(state: &'a State, run: &RunId) -> Option<&'a str> {
+    state
+        .runs
+        .get(run)?
+        .stored_sid
+        .as_deref()
+        .filter(|name| crate::session::is_readable_sid(name))
 }

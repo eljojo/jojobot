@@ -4,6 +4,11 @@
 use sqlx::{Column, MySql, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod activation;
+pub use activation::{
+    ImportOutcome, import_sessions_once, require_sessions_import, sessions_import_done,
+};
+
 pub type RawRow = BTreeMap<String, Option<String>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +29,12 @@ pub struct Rows {
 pub enum ImportError {
     #[error("session import could not reach the store: {0}")]
     Store(String),
+    #[error("session import cannot map a stored row: {0}")]
+    Row(String),
+    #[error("session writes wait until SessionsImportCompleted")]
+    Inactive,
+    #[error("session import commit outcome is unknown")]
+    Indeterminate,
 }
 
 fn failed(error: impl std::fmt::Display) -> ImportError {
@@ -84,3 +95,6 @@ pub async fn read_rows(tx: &mut Transaction<'_, MySql>) -> Result<Rows, ImportEr
 
 #[cfg(test)]
 mod tests;
+
+mod mapper;
+pub use mapper::map_rows;

@@ -17,6 +17,8 @@ mod oracle;
 mod recorded_r1;
 #[path = "upgrade_gate/runs_in_moment_order.rs"]
 mod runs_in_moment_order;
+#[path = "upgrade_gate/session_import_rows.rs"]
+mod session_import_rows;
 mod support;
 
 fn fixture_dir() -> String {

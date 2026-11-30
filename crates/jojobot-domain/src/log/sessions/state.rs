@@ -52,6 +52,7 @@ pub(super) struct Wording {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Row {
     pub started: Started,
+    pub stored_sid: Option<String>,
     pub state: SessionState,
     pub agent: Option<String>,
     pub hosts: BTreeSet<String>,
@@ -62,6 +63,7 @@ pub(super) struct Row {
     pub charter_told: Option<Timestamp>,
     pub displaced_by: Option<RunId>,
     pub entries: Vec<JournalEntry>,
+    pub entry_ordinals: BTreeMap<EntryId, u64>,
     pub wordings: BTreeMap<EntryId, Vec<Wording>>,
     pub history: Vec<History>,
 }
@@ -79,6 +81,9 @@ pub struct State {
     pub(super) usage: BTreeMap<UsageKey, u64>,
     pub(super) served: BTreeMap<RunId, BTreeMap<Date, u64>>,
     pub(super) baselines: BTreeMap<RunId, u64>,
+    pub(super) imported_days: BTreeMap<RunId, BTreeMap<Date, u64>>,
+    pub(super) imported_run_usage: BTreeMap<RunId, Vec<super::ImportedRunUsage>>,
+    pub(super) imported_charters: BTreeMap<ObjectId, BTreeMap<String, super::ImportedCharter>>,
     pub(super) resets: BTreeMap<RunId, Vec<(u64, Timestamp)>>,
     pub(super) unreadable: Vec<Unreadable>,
     /// Replaced from the durable heartbeat home at boot, never emitted as an event.
@@ -158,6 +163,22 @@ impl State {
             .try_fold(total, |n, (x, _)| n.checked_sub(u128::from(*x)))
             .ok_or(ApplyError::Overflow)?;
         u64::try_from(remaining).map_err(|_| ApplyError::Overflow)
+    }
+
+    pub(super) fn day_total(&self, run: &RunId, day: &Date) -> Result<u64, ApplyError> {
+        self.served
+            .get(run)
+            .and_then(|days| days.get(day))
+            .copied()
+            .unwrap_or(0)
+            .checked_add(
+                self.imported_days
+                    .get(run)
+                    .and_then(|days| days.get(day))
+                    .copied()
+                    .unwrap_or(0),
+            )
+            .ok_or(ApplyError::Overflow)
     }
 
     fn record(&mut self, run: &RunId, kind: &str, value: Option<String>, at: Timestamp) {
@@ -258,6 +279,7 @@ impl State {
                     started.run.clone(),
                     Row {
                         started: started.clone(),
+                        stored_sid: Some(started.run.0.clone()),
                         state: SessionState::Active,
                         agent: None,
                         hosts: BTreeSet::new(),
@@ -268,6 +290,7 @@ impl State {
                         charter_told: None,
                         displaced_by: None,
                         entries: Vec::new(),
+                        entry_ordinals: BTreeMap::new(),
                         wordings: BTreeMap::new(),
                         history: Vec::new(),
                     },
@@ -292,10 +315,13 @@ impl State {
                 closing_focus,
             } => {
                 let row = self.row(run)?;
-                if *ordinal != row.entries.len() as u64 + 1 || row.wordings.contains_key(entry) {
+                if *ordinal != row.entry_ordinals.values().copied().max().unwrap_or(0) + 1
+                    || row.wordings.contains_key(entry)
+                {
                     return Err(ApplyError::Ordinal);
                 }
                 let row = self.runs.get_mut(run).expect("held above");
+                row.entry_ordinals.insert(entry.clone(), *ordinal);
                 row.entries.push(JournalEntry {
                     id: entry.clone(),
                     at: *at,
@@ -369,6 +395,9 @@ impl State {
             }
             SessionEvent::ServedCounted { run, day, chars } => {
                 self.row(run)?;
+                self.day_total(run, day)?
+                    .checked_add(*chars)
+                    .ok_or(ApplyError::Overflow)?;
                 let next = self
                     .served
                     .get(run)
@@ -412,6 +441,11 @@ impl State {
             }
             SessionEvent::UnreadableSessionImported(observed) => {
                 self.unreadable.push(observed.clone());
+            }
+            SessionEvent::SessionImported(image) => super::imported::apply_imported(self, image)?,
+            SessionEvent::RunUsageImported(usage) => super::imported::apply_run_usage(self, usage)?,
+            SessionEvent::CharterImported(charter) => {
+                super::imported::apply_charter(self, charter)?
             }
             SessionEvent::SessionsImportCompleted => {
                 self.imported = true;
