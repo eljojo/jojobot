@@ -532,6 +532,28 @@ pub(crate) fn published_arguments(
     schema.get("properties")?.as_object().cloned()
 }
 
+pub(crate) fn empty_answers_type_layers(
+    declared: &DeclaredType,
+    caller: Option<&Caller>,
+    only_narrowing: bool,
+) -> Vec<crate::answer::compose::Layer> {
+    if caller.is_none()
+        || !only_narrowing
+        || declared.origin != jojobot_domain::memory::types::Origin::Shipped
+    {
+        return Vec::new();
+    }
+    vec![
+        crate::answer::teaching_layer(
+            "empty_type_note",
+            crate::answer::compose::Tier::High,
+            "recall",
+            &empty_shipped_type_teaching(&declared.name),
+        )
+        .taught_once(EMPTY_SHIPPED_TYPE_DOMAIN),
+    ]
+}
+
 impl Jojobot {
     /// **Teach the first empty `answers_type` read of a type the software
     /// ships, on whichever verb it arrives.** Both `recall` and `search` call
@@ -551,12 +573,12 @@ impl Jojobot {
         caller: Option<&Caller>,
         only_narrowing: bool,
     ) {
-        if !only_narrowing || declared.origin != jojobot_domain::memory::types::Origin::Shipped {
-            return;
-        }
-        if self.first_contact(EMPTY_SHIPPED_TYPE_DOMAIN, caller).await {
-            crate::answer::note_teaching(body, &empty_shipped_type_teaching(&declared.name));
-        }
+        self.append_legacy_teaching_layers(
+            body,
+            caller,
+            empty_answers_type_layers(declared, caller, only_narrowing),
+        )
+        .await;
     }
 
     /// **Name the reads a dependency makes useful, on the first write in a
@@ -570,23 +592,38 @@ impl Jojobot {
         caller: &Caller,
         body: &mut serde_json::Value,
     ) {
+        let layers = self.depends_on_read_layers(fact).await;
+        self.append_legacy_teaching_layers(body, Some(caller), layers)
+            .await;
+    }
+
+    pub(crate) async fn depends_on_read_layers(
+        &self,
+        fact: &Fact,
+    ) -> Vec<crate::answer::compose::Layer> {
         let key = jojobot_domain::memory::readiness::DEPENDS_ON;
         let sets_dependencies = fact.sets.contains(key)
             && fact
                 .fields
                 .get(key)
                 .is_some_and(|held| !held.trim().is_empty());
-        if sets_dependencies {
-            self.note_dependencies_that_cannot_finish(fact, body).await;
+        let mut layers = if sets_dependencies {
+            self.dependencies_that_cannot_finish_layers(fact).await
+        } else {
+            Vec::new()
+        };
+        if is_project_work(fact.subject.kind()) && sets_dependencies {
+            layers.push(
+                crate::answer::teaching_layer(
+                    "depends_on_read_note",
+                    crate::answer::compose::Tier::High,
+                    "recall",
+                    DEPENDS_ON_READ_TEACHING,
+                )
+                .taught_once(DEPENDS_ON_READ_DOMAIN),
+            );
         }
-        if is_project_work(fact.subject.kind())
-            && sets_dependencies
-            && self
-                .first_contact(DEPENDS_ON_READ_DOMAIN, Some(caller))
-                .await
-        {
-            crate::answer::note_teaching(body, DEPENDS_ON_READ_TEACHING);
-        }
+        layers
     }
 
     /// **Tell new work that needs nothing, and that nothing needs, how to join
@@ -600,31 +637,46 @@ impl Jojobot {
         caller: &Caller,
         body: &mut serde_json::Value,
     ) {
+        let layers = self.needs_join_layers(entity, names_a_need).await;
+        self.append_legacy_teaching_layers(body, Some(caller), layers)
+            .await;
+    }
+
+    pub(crate) async fn needs_join_layers(
+        &self,
+        entity: &EntityId,
+        names_a_need: bool,
+    ) -> Vec<crate::answer::compose::Layer> {
         if names_a_need || entity.kind() != Some(EntityKind::WORK) {
-            return;
+            return Vec::new();
         }
         if !matches!(self.reads.needed_by(entity).await, Ok(needing) if needing.is_empty()) {
-            return;
+            return Vec::new();
         }
-        if self.first_contact(NEEDS_JOIN_DOMAIN, Some(caller)).await {
-            crate::answer::note_teaching(body, NEEDS_JOIN_TEACHING);
-        }
+        vec![
+            crate::answer::teaching_layer(
+                "needs_join_note",
+                crate::answer::compose::Tier::High,
+                "recall",
+                NEEDS_JOIN_TEACHING,
+            )
+            .taught_once(NEEDS_JOIN_DOMAIN),
+        ]
     }
 
     /// **Name each dependency this write holds that can never finish.** The
     /// stored value is kept: the work lands and stays blocked.
-    async fn note_dependencies_that_cannot_finish(
+    async fn dependencies_that_cannot_finish_layers(
         &self,
         fact: &Fact,
-        body: &mut serde_json::Value,
-    ) {
+    ) -> Vec<crate::answer::compose::Layer> {
         use jojobot_domain::memory::completion::{Completion, completion};
         let held = fact
             .fields
             .get(jojobot_domain::memory::readiness::DEPENDS_ON);
         let Ok(instance) = crate::orientation::instance_zone::instance_fields_of(&self.reads).await
         else {
-            return;
+            return Vec::new();
         };
         let mut never = Vec::new();
         for handle in jojobot_domain::memory::types::list_items(held.map_or("", String::as_str)) {
@@ -636,14 +688,17 @@ impl Jojobot {
             }
         }
         if !never.is_empty() {
-            crate::answer::note_hint(
-                body,
+            crate::answer::hint_layers(
                 format!(
                     "{} can never finish, so this work is never ready on it. To wait on a \
                      person, write their handle under `waiting_on`.",
                     never.join(", ")
                 ),
-            );
+                crate::answer::compose::Tier::High,
+                "recall",
+            )
+        } else {
+            Vec::new()
         }
     }
 
@@ -663,11 +718,22 @@ impl Jojobot {
         let Some(caller) = caller else {
             return;
         };
-        for (_, offered, line) in self.skill_offers_for(act, caller).await {
-            if self.first_contact(&offered, Some(caller)).await {
-                crate::answer::note_teaching(body, line);
-            }
-        }
+        let layers = self
+            .skill_offers_for(act, caller)
+            .await
+            .into_iter()
+            .map(|(name, offered, line)| {
+                crate::answer::teaching_layer(
+                    name,
+                    crate::answer::compose::Tier::Low,
+                    "recall",
+                    line,
+                )
+                .taught_once(offered)
+            })
+            .collect();
+        self.append_legacy_teaching_layers(body, Some(caller), layers)
+            .await;
     }
 
     /// **The skill offers this act would make, none of them spent**: for each
@@ -682,6 +748,32 @@ impl Jojobot {
         caller: &Caller,
     ) -> Vec<(&'static str, String, &'static str)> {
         let mut offers = Vec::new();
+        for (name, read, offered, line) in self.skill_offer_candidates(act, caller) {
+            match self.teachings.has_contact(&caller.sid, &read).await {
+                Ok(false) => {}
+                Ok(true) => continue,
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        skill = name,
+                        "whether a skill was read could not be asked — nothing was offered"
+                    );
+                    continue;
+                }
+            }
+            if self.untaught(&offered, caller).await {
+                offers.push((name, offered, line));
+            }
+        }
+        offers
+    }
+
+    fn skill_offer_candidates(
+        &self,
+        act: crate::orientation::skills::Act,
+        caller: &Caller,
+    ) -> Vec<(&'static str, String, String, &'static str)> {
+        let mut offers = Vec::new();
         for skill in self.skills {
             if !crate::orientation::skills::is_listed_for(skill, Some(&caller.bot)) {
                 continue;
@@ -690,24 +782,53 @@ impl Jojobot {
                 continue;
             };
             let read = format!("{SKILL_READ_PREFIX}{}", skill.name);
-            match self.teachings.has_contact(&caller.sid, &read).await {
-                Ok(false) => {}
-                Ok(true) => continue,
-                Err(e) => {
-                    tracing::warn!(
-                        error = %e,
-                        skill = skill.name,
-                        "whether a skill was read could not be asked — nothing was offered"
-                    );
-                    continue;
-                }
-            }
-            let offered = format!("{SKILL_OFFERED_PREFIX}{}", skill.name);
-            if self.untaught(&offered, caller).await {
-                offers.push((skill.name, offered, *line));
-            }
+            offers.push((
+                skill.name,
+                read,
+                format!("{SKILL_OFFERED_PREFIX}{}", skill.name),
+                *line,
+            ));
         }
         offers
+    }
+
+    /// Build offers from one ledger snapshot; the composer filters offered domains.
+    #[allow(dead_code)] // Unmoved verbs still use skill_offers_for until their slice lands.
+    pub(crate) fn skill_offer_layers(
+        &self,
+        act: crate::orientation::skills::Act,
+        caller: &Caller,
+        taught: &std::collections::BTreeSet<String>,
+    ) -> Vec<crate::answer::compose::Layer> {
+        self.skill_offer_candidates(act, caller)
+            .into_iter()
+            .filter(|(_, read, _, _)| !taught.contains(read))
+            .map(|(name, _, offered, line)| {
+                crate::answer::teaching_layer(
+                    name,
+                    crate::answer::compose::Tier::Low,
+                    "recall",
+                    line,
+                )
+                .taught_once(offered)
+            })
+            .collect()
+    }
+
+    async fn append_legacy_teaching_layers(
+        &self,
+        body: &mut serde_json::Value,
+        caller: Option<&Caller>,
+        layers: Vec<crate::answer::compose::Layer>,
+    ) {
+        for layer in layers {
+            if let Some(domain) = layer.domain.as_deref()
+                && !self.first_contact(domain, caller).await
+            {
+                continue;
+            }
+            crate::answer::write_legacy_layers(body, [layer]);
+        }
     }
 
     /// Read the session's taught domains before selecting answer layers.
@@ -810,6 +931,120 @@ mod tests {
     use jojobot_domain::session::testing::InMemorySessions;
     use jojobot_domain::teaching::testing::InMemoryTeachings;
     use rmcp::handler::server::wrapper::Parameters;
+
+    #[tokio::test]
+    async fn a7c_teaching_candidates_do_not_spend_before_selection() {
+        use crate::answer::compose::{Answer, Budget, compose};
+        use std::collections::BTreeSet;
+        let jojobot = handler();
+        jojobot
+            .add_entity(Parameters(add_args("work", "sigma", "Sigma")))
+            .await
+            .expect("work");
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted(&jojobot, "gamma").await;
+        let caller = jojobot.caller(Some(&sid)).unwrap().unwrap();
+        let entity = EntityId("work:sigma".into());
+        let layers = jojobot.needs_join_layers(&entity, false).await;
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].domain.as_deref(), Some("needs-join"));
+        let answer = Answer::new(serde_json::json!({"id":"work:sigma"}), layers);
+        let tight = compose(
+            &answer,
+            Budget {
+                layers: 0,
+                ceiling: 28000,
+            },
+            &BTreeSet::new(),
+        );
+        assert!(tight.served.get("teaching").is_none());
+        assert_eq!(tight.left_out.len(), 1);
+        assert_eq!(tight.left_out[0].layer, "needs_join_note");
+        assert!(
+            !jojobot
+                .teachings
+                .has_contact(&caller.sid, "needs-join")
+                .await
+                .unwrap()
+        );
+        let normal = compose(&answer, Budget::of_setting(false), &BTreeSet::new());
+        assert_eq!(normal.served["teaching"].as_array().unwrap().len(), 1);
+        assert!(
+            !jojobot
+                .teachings
+                .has_contact(&caller.sid, "needs-join")
+                .await
+                .unwrap()
+        );
+        let mut legacy = serde_json::json!({});
+        jojobot
+            .note_needs_join(&entity, false, &caller, &mut legacy)
+            .await;
+        assert_eq!(legacy["teaching"], normal.served["teaching"]);
+        assert!(
+            jojobot
+                .teachings
+                .has_contact(&caller.sid, "needs-join")
+                .await
+                .unwrap()
+        );
+        assert!(jojobot.needs_join_layers(&entity, true).await.is_empty());
+        assert!(
+            jojobot
+                .needs_join_layers(&EntityId("project:atlas".into()), false)
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn a7c_skill_layers_use_scope_and_the_supplied_ledger_snapshot() {
+        use crate::orientation::skills::{Act, PROBES};
+        use std::collections::BTreeSet;
+        let jojobot = handler().with_skills(PROBES);
+        make_bot(&jojobot, "gamma").await;
+        make_bot(&jojobot, "delta").await;
+        let gamma = booted(&jojobot, "gamma").await;
+        let delta = booted(&jojobot, "delta").await;
+        let caller = jojobot.caller(Some(&gamma)).unwrap().unwrap();
+        let other = jojobot.caller(Some(&delta)).unwrap().unwrap();
+        let layers = jojobot.skill_offer_layers(Act::ProjectWrite, &caller, &BTreeSet::new());
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].name, "probe-for-gamma");
+        let offered = layers[0].domain.as_deref().unwrap();
+        assert!(
+            !jojobot
+                .teachings
+                .has_contact(&caller.sid, offered)
+                .await
+                .unwrap()
+        );
+        assert!(
+            jojobot
+                .skill_offer_layers(Act::ProjectWrite, &other, &BTreeSet::new())
+                .is_empty()
+        );
+        assert!(
+            jojobot
+                .skill_offer_layers(Act::CheckIn, &caller, &BTreeSet::new())
+                .is_empty()
+        );
+        assert!(
+            jojobot
+                .skill_offer_layers(
+                    Act::ProjectWrite,
+                    &caller,
+                    &BTreeSet::from([format!("{SKILL_READ_PREFIX}probe-for-gamma")])
+                )
+                .is_empty()
+        );
+        use crate::answer::compose::{Answer, Budget, compose};
+        let taught = BTreeSet::from([offered]);
+        let answer = Answer::new(serde_json::json!({}), layers.clone());
+        let filtered = compose(&answer, Budget::of_setting(false), &taught);
+        assert!(filtered.served.get("teaching").is_none());
+        assert!(filtered.left_out.is_empty());
+    }
 
     /// **A key that fits is the prefix and the part as they are**, so a session
     /// already taught keeps its row, and **a key that does not fit is the prefix and a

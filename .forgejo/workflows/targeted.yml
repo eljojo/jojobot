@@ -73,66 +73,47 @@ jobs:
           else
             echo 'the list selects no deployed-store case: no fixture prepared'
           fi
-      - name: A7c Layer helper controls and append falsification
+      - name: A7c teaching candidate controls and restoring proofs
         run: |
           nix develop -c python3 - <<'PY'
           import pathlib
           import re
           import subprocess
 
-          source = pathlib.Path("crates/jojobot-mcp/src/answer/compose.rs")
-          before = """            Some(slot) => served
-                          .entry(slot.to_string())
-                          .or_insert_with(|| Value::Array(Vec::new()))
-                          .as_array_mut()
-                          .expect("a slot holds an array")
-                          .push(self.body.clone()),"""
-          after = """            Some(slot) => {
-                          served.insert(slot.to_string(), json!([self.body.clone()]));
-                      }"""
-          case = "a7c_type_displaced_layers_preserve_both_arguments"
-          control = "note_type_displaced_is_silent_on_none"
-          subprocess.run(["make", "narrow", "CRATE=jojobot-mcp", "FILTER=compose_tests note_type_displaced"], check=True)
-          for selected, red in [(case, True), (control, False)]:
-              original = source.read_bytes()
-              assert source.read_text().count(before) == 1
-              result = subprocess.run([
-                  "scripts/sabotage", str(source), before, after, "--",
-                  "make", "narrow", "CRATE=jojobot-mcp", "FILTER=" + selected,
-              ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-              print(result.stdout, end="", flush=True)
-              subprocess.run(["sh", "scripts/failed-test-tails", "target/bar/narrow-jojobot-mcp.log"], check=True)
-              assert source.read_bytes() == original, "source not restored"
-              if red:
-                  if (result.returncode != 2 or "SABOTAGE VERDICT RED:" not in result.stdout
-                          or "SABOTAGE REFUSED:" in result.stdout
-                          or not re.search(r"FAILED: [^\n]*::" + re.escape(selected) + r"(?:\s|$)", result.stdout)):
-                      raise SystemExit(f"missing named executed red, exit {result.returncode}")
-              elif result.returncode or "SABOTAGE VERDICT GREEN:" not in result.stdout:
-                  raise SystemExit(f"missing green control, exit {result.returncode}")
-          source = pathlib.Path("crates/jojobot-mcp/src/answer.rs")
-          before = '        "delta",\n        compose::Kind::Core,'
-          after = '        "delta",\n        compose::Kind::Note,'
-          case = "a7c_helper_facts_survive_a_zero_layer_budget"
-          control = "a7c_helper_layers_append_and_filter_taught_domains"
-          for selected, red in [(case, True), (control, False)]:
-              original = source.read_bytes()
-              assert source.read_text().count(before) == 1
-              result = subprocess.run([
-                  "scripts/sabotage", str(source), before, after, "--",
-                  "make", "narrow", "CRATE=jojobot-mcp", "FILTER=" + selected,
-              ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-              print(result.stdout, end="", flush=True)
-              subprocess.run(["sh", "scripts/failed-test-tails", "target/bar/narrow-jojobot-mcp.log"], check=True)
-              assert source.read_bytes() == original, "source not restored"
-              if red:
-                  if (result.returncode != 2 or "SABOTAGE VERDICT RED:" not in result.stdout
-                          or "SABOTAGE REFUSED:" in result.stdout
-                          or not re.search(r"FAILED: [^\n]*::" + re.escape(selected) + r"(?:\s|$)", result.stdout)):
-                      raise SystemExit(f"missing named executed red, exit {result.returncode}")
-              elif result.returncode or "SABOTAGE VERDICT GREEN:" not in result.stdout:
-                  raise SystemExit(f"missing green control, exit {result.returncode}")
-          print("A7c Layer controls, append and core guards measured; source restored")
+          subprocess.run(["make", "narrow", "CRATE=jojobot-mcp",
+              "FILTER=a7c_ refusal_tests new_work_that_needs_nothing an_act_offers_a_scoped_skill"], check=True)
+          domain_case = "a7c_teaching_candidates_do_not_spend_before_selection"
+          skill_case = "a7c_skill_layers_use_scope_and_the_supplied_ledger_snapshot"
+          mutations = [
+              ("teaching.rs", ".taught_once(NEEDS_JOIN_DOMAIN)", '.taught_once(format!("{NEEDS_JOIN_DOMAIN}-alpha"))', domain_case, skill_case),
+              ("teaching.rs", "if !crate::orientation::skills::is_listed_for(skill, Some(&caller.bot))",
+               "if crate::orientation::skills::is_listed_for(skill, Some(&caller.bot))", skill_case, domain_case),
+              ("answer.rs", "        crate::settings::budget(),",
+               "        compose::Budget {\n            ceiling: usize::MAX,\n            ..crate::settings::budget()\n        },",
+               "a7c_refusal_core_uses_the_composer_floor", skill_case),
+          ]
+          for filename, before, after, case, control in mutations:
+              source = pathlib.Path("crates/jojobot-mcp/src") / filename
+              for selected, red in [(case, True), (control, False)]:
+                  original = source.read_bytes()
+                  assert source.read_text().count(before) == 1
+                  result = subprocess.run([
+                      "scripts/sabotage", str(source), before, after, "--",
+                      "make", "narrow", "CRATE=jojobot-mcp", "FILTER=" + selected,
+                  ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                  print(result.stdout, end="", flush=True)
+                  subprocess.run(["sh", "scripts/failed-test-tails", "target/bar/narrow-jojobot-mcp.log"], check=True)
+                  assert source.read_bytes() == original, "source not restored"
+                  if "build: ok — compiled" not in result.stdout or "lint: ok — clean" not in result.stdout:
+                      raise SystemExit("unproven guard: build or lint did not finish cleanly")
+                  if red:
+                      if (result.returncode != 2 or "SABOTAGE VERDICT RED:" not in result.stdout
+                              or "SABOTAGE REFUSED:" in result.stdout
+                              or not re.search(r"FAILED: [^\n]*::" + re.escape(selected) + r"(?:\s|$)", result.stdout)):
+                          raise SystemExit(f"missing named executed red, exit {result.returncode}")
+                  elif result.returncode or "SABOTAGE VERDICT GREEN:" not in result.stdout:
+                      raise SystemExit(f"missing green control, exit {result.returncode}")
+          print("A7c teaching domain, scope and common refusal floor guards measured; source restored")
           PY
       - name: Return generated snapshots
         if: ${{ success() && forgejo.event.inputs.snapshot_update == 'true' }}
