@@ -180,6 +180,18 @@ index ee4d336ac..14fdbf3db 100644
              stale_after: fact.stale_after,
              edge,
              derived_from,
+diff --git a/crates/jojobot-adapters/src/dolt/memory/seed_merge.rs b/crates/jojobot-adapters/src/dolt/memory/seed_merge.rs
+index 068e05e27..6359c6a4a 100644
+--- a/crates/jojobot-adapters/src/dolt/memory/seed_merge.rs
++++ b/crates/jojobot-adapters/src/dolt/memory/seed_merge.rs
+@@ -76,6 +76,7 @@ impl DoltMemory {
+             recorded_at: account.recorded_at,
+             happened_at: account.happened_at,
+             happened_through: account.happened_through,
++            kiln_label: account.kiln_label.clone(),
+             edge: account.edge,
+             fields: account.fields,
+             refs: account.refs,
 diff --git a/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs b/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs
 index ab01d3df1..b4dc0736e 100644
 --- a/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs
@@ -250,6 +262,38 @@ index 458f5a692..3276edf42 100644
                  stale_after: None,
                  edge: None,
                  derived_from: None,
+diff --git a/crates/jojobot-adapters/src/ledger_seam/mention_contract_tests.rs b/crates/jojobot-adapters/src/ledger_seam/mention_contract_tests.rs
+index cbc1b837b..e0116c608 100644
+--- a/crates/jojobot-adapters/src/ledger_seam/mention_contract_tests.rs
++++ b/crates/jojobot-adapters/src/ledger_seam/mention_contract_tests.rs
+@@ -140,6 +140,7 @@ pub(super) async fn plant(
+         recorded_at: day,
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         stale_after: None,
+         edge: None,
+         derived_from: None,
+diff --git a/crates/jojobot-adapters/src/ledger_seam/retained_fold_tests.rs b/crates/jojobot-adapters/src/ledger_seam/retained_fold_tests.rs
+index 834492671..11b6bb384 100644
+--- a/crates/jojobot-adapters/src/ledger_seam/retained_fold_tests.rs
++++ b/crates/jojobot-adapters/src/ledger_seam/retained_fold_tests.rs
+@@ -61,6 +61,7 @@ async fn plant(world: &LogHarness, home: &ObjectId, label: &str, content: &str,
+         recorded_at: day(),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         stale_after: None,
+         edge: None,
+         derived_from: None,
+@@ -358,6 +359,7 @@ async fn a_relation_walk_reads_older_own_fields_by_what_the_thing_holds_over_the
+             recorded_at: day(),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             stale_after: None,
+             edge: None,
+             derived_from: None,
 diff --git a/crates/jojobot-adapters/src/search.rs b/crates/jojobot-adapters/src/search.rs
 index 67fd6fe54..7bd9b98bb 100644
 --- a/crates/jojobot-adapters/src/search.rs
@@ -293,6 +337,50 @@ index 430d20081..6fad07bab 100644
          edge: None,
          fields: Default::default(),
          refs: Vec::new(),
+diff --git a/crates/jojobot-adapters/src/testing/log_harness.rs b/crates/jojobot-adapters/src/testing/log_harness.rs
+index 2baa2cc82..4103276c2 100644
+--- a/crates/jojobot-adapters/src/testing/log_harness.rs
++++ b/crates/jojobot-adapters/src/testing/log_harness.rs
+@@ -325,6 +325,7 @@ impl LogHarness {
+             recorded_at: self.clock.today_in(&jiff::tz::TimeZone::UTC),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             stale_after: None,
+             edge: None,
+             derived_from: None,
+@@ -384,6 +385,7 @@ impl LogHarness {
+             recorded_at: self.clock.today_in(&jiff::tz::TimeZone::UTC),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             stale_after: None,
+             edge: None,
+             derived_from: None,
+diff --git a/crates/jojobot-adapters/tests/dolt_links_by_mark/readers.rs b/crates/jojobot-adapters/tests/dolt_links_by_mark/readers.rs
+index e4710ef99..69cdee27c 100644
+--- a/crates/jojobot-adapters/tests/dolt_links_by_mark/readers.rs
++++ b/crates/jojobot-adapters/tests/dolt_links_by_mark/readers.rs
+@@ -158,6 +158,7 @@ pub(super) async fn import_legacy_fields(
+         recorded_at: date(2026, 8, 1),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         stale_after: None,
+         edge: None,
+         derived_from: None,
+diff --git a/crates/jojobot-adapters/tests/merge_event_dolt.rs b/crates/jojobot-adapters/tests/merge_event_dolt.rs
+index 7b314f00d..c55af21cc 100644
+--- a/crates/jojobot-adapters/tests/merge_event_dolt.rs
++++ b/crates/jojobot-adapters/tests/merge_event_dolt.rs
+@@ -268,6 +268,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
+         recorded_at: date(2026, 9, 3),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge: None,
+         derived_from: None,
+         stale_after: None,
 diff --git a/crates/jojobot-domain/src/log/claims.rs b/crates/jojobot-domain/src/log/claims.rs
 index 1854d9ec7..d8dc43fb2 100644
 --- a/crates/jojobot-domain/src/log/claims.rs
@@ -357,6 +445,18 @@ index 69c61cf9b..3e1122c96 100644
          stale_after: draft.stale_after,
          edge,
          derived_from,
+diff --git a/crates/jojobot-domain/src/log/claims/prepare/merge.rs b/crates/jojobot-domain/src/log/claims/prepare/merge.rs
+index e21e84621..c4b3e4984 100644
+--- a/crates/jojobot-domain/src/log/claims/prepare/merge.rs
++++ b/crates/jojobot-domain/src/log/claims/prepare/merge.rs
+@@ -377,6 +377,7 @@ pub fn merge_staged_events(
+             recorded_at: account.recorded_at,
+             happened_at: account.happened_at,
+             happened_through: account.happened_through,
++            kiln_label: account.kiln_label.clone(),
+             stale_after: None,
+             edge: None,
+             derived_from: None,
 diff --git a/crates/jojobot-domain/src/log/claims/prepare/request.rs b/crates/jojobot-domain/src/log/claims/prepare/request.rs
 index 6dd302520..08d5d18a4 100644
 --- a/crates/jojobot-domain/src/log/claims/prepare/request.rs
@@ -405,6 +505,18 @@ index 8d45cdadc..9e5728b06 100644
          edge: claim.edge.as_ref().and_then(|(shape, object)| {
              EdgeShape::from_token(shape).map(|shape| Edge {
                  shape,
+diff --git a/crates/jojobot-domain/src/log/claims/supplied.rs b/crates/jojobot-domain/src/log/claims/supplied.rs
+index e2af15a9e..89e9990ca 100644
+--- a/crates/jojobot-domain/src/log/claims/supplied.rs
++++ b/crates/jojobot-domain/src/log/claims/supplied.rs
+@@ -136,6 +136,7 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
+                 inserted_at: None,
+                 happened_at: None,
+                 happened_through: None,
++                kiln_label: None,
+                 stale_after: None,
+                 edge: None,
+                 derived_from: None,
 diff --git a/crates/jojobot-domain/src/log/claims/tests.rs b/crates/jojobot-domain/src/log/claims/tests.rs
 index 6531bdc04..597967fb8 100644
 --- a/crates/jojobot-domain/src/log/claims/tests.rs
@@ -546,6 +658,18 @@ index 77a3904fa..d0a603705 100644
              inserted_at: None,
              stale_after: None,
              receipt: None,
+diff --git a/crates/jojobot-domain/src/memory/entries/edges_gate_tests.rs b/crates/jojobot-domain/src/memory/entries/edges_gate_tests.rs
+index cd9977824..e2bdc9be8 100644
+--- a/crates/jojobot-domain/src/memory/entries/edges_gate_tests.rs
++++ b/crates/jojobot-domain/src/memory/entries/edges_gate_tests.rs
+@@ -33,6 +33,7 @@ fn a_testimony_section_with(edges: &str) -> Fact {
+         recorded_at: jiff::civil::date(2026, 10, 21),
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         edge: None,
+         fields: [("edges".to_string(), edges.to_string())].into(),
+         refs: Vec::new(),
 diff --git a/crates/jojobot-domain/src/memory/graph/tests/fixtures.rs b/crates/jojobot-domain/src/memory/graph/tests/fixtures.rs
 index 1212dbb2f..c84464d06 100644
 --- a/crates/jojobot-domain/src/memory/graph/tests/fixtures.rs
@@ -570,6 +694,18 @@ index 784487e71..25477945d 100644
          edge: None,
          fields: fields
              .iter()
+diff --git a/crates/jojobot-domain/src/memory/seats.rs b/crates/jojobot-domain/src/memory/seats.rs
+index 308e9ea1f..0d2f854e0 100644
+--- a/crates/jojobot-domain/src/memory/seats.rs
++++ b/crates/jojobot-domain/src/memory/seats.rs
+@@ -207,6 +207,7 @@ mod unfiled_tests {
+             recorded_at: jiff::civil::date(2026, 7, 1),
+             happened_at: None,
+             happened_through: None,
++            kiln_label: None,
+             edge: None,
+             fields: fields
+                 .iter()
 diff --git a/crates/jojobot-domain/src/memory/testing/contract/base.rs b/crates/jojobot-domain/src/memory/testing/contract/base.rs
 index 04b9bec86..bfe7c7df6 100644
 --- a/crates/jojobot-domain/src/memory/testing/contract/base.rs
@@ -614,6 +750,18 @@ index a9d1fb749..910870aef 100644
              edge: None,
              fields: Default::default(),
              refs: Vec::new(),
+diff --git a/crates/jojobot-domain/tests/link_rule_on/legacy.rs b/crates/jojobot-domain/tests/link_rule_on/legacy.rs
+index 57cebd379..871b2ca5a 100644
+--- a/crates/jojobot-domain/tests/link_rule_on/legacy.rs
++++ b/crates/jojobot-domain/tests/link_rule_on/legacy.rs
+@@ -20,6 +20,7 @@ pub async fn fields(world: &World, holder: &EntityId, fields: &[(&str, &str)]) {
+         recorded_at: day,
+         happened_at: None,
+         happened_through: None,
++        kiln_label: None,
+         stale_after: None,
+         edge: None,
+         derived_from: None,
 diff --git a/crates/jojobot-mcp/served-texts/tools.md b/crates/jojobot-mcp/served-texts/tools.md
 index 88c3b9e42..45b5d1010 100644
 --- a/crates/jojobot-mcp/served-texts/tools.md
@@ -674,6 +822,18 @@ index ae32783d4..bf2dce759 100644
      value(
          "stale_after",
          day(before.stale_after),
+diff --git a/crates/jojobot-mcp/src/harness.rs b/crates/jojobot-mcp/src/harness.rs
+index 570468fe5..7655af33b 100644
+--- a/crates/jojobot-mcp/src/harness.rs
++++ b/crates/jojobot-mcp/src/harness.rs
+@@ -551,6 +551,7 @@ fn staged_fields_events(
+                 recorded_at: jiff::civil::date(2026, 8, 1),
+                 happened_at: None,
+                 happened_through: None,
++                kiln_label: None,
+                 stale_after: None,
+                 edge: None,
+                 derived_from: None,
 diff --git a/crates/jojobot-mcp/src/memory/capture.rs b/crates/jojobot-mcp/src/memory/capture.rs
 index 37d1bd78f..7093d5b31 100644
 --- a/crates/jojobot-mcp/src/memory/capture.rs
@@ -862,6 +1022,18 @@ index 0df70b051..563e5cfdf 100644
  /// A listing leads with each claim; details come when asked.
  #[path = "user_stories/lean_defaults.rs"]
  mod lean_defaults;
+diff --git a/crates/jojobot/tests/user_stories/dsl/faults.rs b/crates/jojobot/tests/user_stories/dsl/faults.rs
+index 2066eefaa..d6a91d1f4 100644
+--- a/crates/jojobot/tests/user_stories/dsl/faults.rs
++++ b/crates/jojobot/tests/user_stories/dsl/faults.rs
+@@ -53,6 +53,7 @@ impl Story {
+                     recorded_at: jiff::civil::date(2026, 10, 20),
+                     happened_at: None,
+                     happened_through: None,
++                    kiln_label: None,
+                     stale_after: None,
+                     edge: None,
+                     derived_from: None,
 diff --git a/crates/jojobot/tests/user_stories/kiln_label.rs b/crates/jojobot/tests/user_stories/kiln_label.rs
 new file mode 100644
 index 000000000..3cc4dd6d7
