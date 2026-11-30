@@ -773,28 +773,24 @@ mod optional;
         // `held_from`'s gating. A file with no entry belongs to no pool.
         let files: Vec<(String, Option<usize>)> = [
             ("fold.rs", Some(1)),
-            ("fold/mail.rs", Some(1)),
             ("fold/sessions.rs", Some(2)),
-            ("observe/mailboxes.rs", Some(3)),
-            ("observe/sessions.rs", Some(4)),
-            ("observe/teachings.rs", Some(4)),
-            ("search/decorators.rs", Some(4)),
-            ("fold/claims_view.rs", Some(6)),
-            ("dolt/mailboxes.rs", Some(7)),
-            ("dolt/mailboxes/push_rows.rs", Some(7)),
-            ("dolt/sessions.rs", Some(8)),
-            ("dolt/sessions/moments.rs", Some(8)),
-            ("dolt/memory.rs", Some(9)),
-            ("dolt/memory/writer.rs", Some(9)),
-            ("dolt/requests.rs", Some(10)),
-            ("observe/requests.rs", Some(10)),
+            ("observe/sessions.rs", Some(3)),
+            ("observe/teachings.rs", Some(3)),
+            ("search/decorators.rs", Some(3)),
+            ("fold/claims_view.rs", Some(5)),
+            ("dolt/sessions.rs", Some(6)),
+            ("dolt/sessions/moments.rs", Some(6)),
+            ("dolt/memory.rs", Some(7)),
+            ("dolt/memory/writer.rs", Some(7)),
+            ("dolt/requests.rs", Some(8)),
+            ("observe/requests.rs", Some(8)),
             ("fold/uncertain.rs", None),
             ("observe.rs", None),
             ("dolt/ids.rs", None),
         ]
         .iter()
         .map(|(path, entry)| (format!("{a}/{path}"), *entry))
-        .chain([("crates/jojobot-forward/src/lib.rs".to_string(), Some(5))])
+        .chain([("crates/jojobot-forward/src/lib.rs".to_string(), Some(4))])
         .collect();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let texts: Vec<(String, String)> = files
@@ -827,7 +823,7 @@ mod optional;
         assert_eq!(
             fates,
             vec![
-                delete, delete, delete, delete, delete, delete, mv, mv, mv, unsettled, unsettled
+                delete, delete, delete, delete, delete, mv, mv, unsettled, unsettled
             ]
         );
     }

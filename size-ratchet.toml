@@ -44,18 +44,13 @@ step = "9.3.6"
 fate = "delete"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/fold.rs", "crates/jojobot-adapters/src/fold/mail.rs"]
+paths = ["crates/jojobot-adapters/src/fold.rs"]
 step = "9.3.6"
 fate = "delete"
 
 [[retirement]]
 paths = ["crates/jojobot-adapters/src/fold/sessions.rs"]
 step = "9.3.7"
-fate = "delete"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/observe/mailboxes.rs"]
-step = "9.3.6"
 fate = "delete"
 
 [[retirement]]
@@ -70,11 +65,6 @@ fate = "delete"
 
 [[retirement]]
 paths = ["crates/jojobot-adapters/src/fold/claims_view.rs"]
-step = "9.3.6"
-fate = "move"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/dolt/mailboxes*"]
 step = "9.3.6"
 fate = "move"
 
