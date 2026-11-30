@@ -404,17 +404,39 @@ fn without_resume_marks(result: &mut CallToolResult) {
 /// made it. Returns whether any part was skipped.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, partially committed writes.
 pub(crate) fn note_resumed(body: &mut Value) -> bool {
-    let skipped = jojobot_domain::request::skipped();
-    if skipped.is_empty() {
-        return false;
+    let layers = resumed_layers(jojobot_domain::request::skipped());
+    let resumed = !layers.is_empty();
+    for layer in layers {
+        body[layer.name] = layer.body;
     }
-    body["repeat"] = true.into();
-    body["parts_already_written"] = skipped.into();
-    body["repeat_note"] = "This request id began a write that commits in parts and did not \
+    resumed
+}
+
+pub(crate) fn resumed_layers(skipped: Vec<String>) -> Vec<crate::answer::compose::Layer> {
+    use crate::answer::compose::{Kind, Layer, Tier};
+    if skipped.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        Layer::new("repeat", Kind::Core, Tier::High, "recall", true.into()),
+        Layer::new(
+            "parts_already_written",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            skipped.into(),
+        ),
+        Layer::new(
+            "repeat_note",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            "This request id began a write that commits in parts and did not \
         finish. The parts named in `parts_already_written` were written by an earlier call and \
         were not written again; this call wrote the rest."
-        .into();
-    true
+                .into(),
+        ),
+    ]
 }
 
 /// **The arguments of a call as one text, the same for the same arguments**: keys
@@ -467,7 +489,7 @@ fn write_canonical(value: &Value, out: &mut String) {
 /// When the receipt was not kept (the process stopped between the commit and the
 /// store of the receipt), the answer says that the write landed and gives what
 /// the write returned.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, tools repeating request_id.
+// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, A6 cached response owner; never recompose the saved receipt.
 fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
     let kept = stored
         .receipt
@@ -494,7 +516,24 @@ fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
             (CallToolResult::success(Vec::new()), body)
         }
     };
-    body["repeat"] = true.into();
+    crate::answer::write_legacy_layers(&mut body, replay_marker_layers(stored, verb, digest));
+    result.content = vec![ContentBlock::text(body.to_string())];
+    result
+}
+
+pub(crate) fn replay_marker_layers(
+    stored: &Stored,
+    verb: &str,
+    digest: &str,
+) -> Vec<crate::answer::compose::Layer> {
+    use crate::answer::compose::{Kind, Layer, Tier};
+    let mut layers = vec![Layer::new(
+        "repeat",
+        Kind::Core,
+        Tier::High,
+        "recall",
+        true.into(),
+    )];
     let mut note = String::from(
         "This request id was spent by a write that landed. This is the receipt that call \
          returned, and nothing was written now.",
@@ -508,27 +547,150 @@ fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
         );
     }
     if stored.verb != verb {
-        body["first_verb"] = stored.verb.as_str().into();
+        layers.push(Layer::new(
+            "first_verb",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            stored.verb.as_str().into(),
+        ));
         note.push_str(&format!(
             " The first call was a {}, not a {verb}.",
             stored.verb
         ));
     }
     if stored.digest != digest {
-        body["arguments_differed"] = true.into();
+        layers.push(Layer::new(
+            "arguments_differed",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            true.into(),
+        ));
         note.push_str(
             " The arguments sent now differ from the arguments of the first call, and the first \
              call's write stands.",
         );
     }
-    body["repeat_note"] = note.into();
-    result.content = vec![ContentBlock::text(body.to_string())];
-    result
+    layers.push(Layer::new(
+        "repeat_note",
+        Kind::Core,
+        Tier::High,
+        "recall",
+        note.into(),
+    ));
+    layers
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a7c_replay_keeps_the_selected_receipt_including_teaching_and_floor() {
+        use crate::answer::compose::{Answer, Budget, Kind, Layer, Tier, compose};
+        use std::collections::BTreeSet;
+        for oversized in [false, true] {
+            let core = serde_json::json!({"address":"person:milhouse#f1", "payload":"x".repeat(if oversized { 28001 } else { 16 })});
+            let layers = if oversized {
+                Vec::new()
+            } else {
+                vec![
+                    Layer::new(
+                        "alpha_note",
+                        Kind::Note,
+                        Tier::High,
+                        "recall",
+                        "alpha".into(),
+                    )
+                    .in_slot("teaching"),
+                    Layer::new(
+                        "beta_note",
+                        Kind::Note,
+                        Tier::Low,
+                        "recall",
+                        "y".repeat(3000).into(),
+                    ),
+                ]
+            };
+            let selected = compose(
+                &Answer::new(core, layers),
+                Budget::of_setting(false),
+                &BTreeSet::new(),
+            )
+            .served;
+            if oversized {
+                assert!(selected["over_budget"].is_number());
+            } else {
+                assert_eq!(selected["teaching"], serde_json::json!(["alpha"]));
+                assert!(selected.get("left_out").is_some());
+            }
+            let first = crate::answer::json_result(&selected).unwrap();
+            let kept = serde_json::to_string(&first).unwrap();
+            let mut replayed = body(&replay(&stored(Some(&kept)), "capture", &digest_of("{}")));
+            assert_eq!(replayed["repeat"], true);
+            assert!(replayed["repeat_note"].is_string());
+            replayed.as_object_mut().unwrap().remove("repeat");
+            replayed.as_object_mut().unwrap().remove("repeat_note");
+            assert_eq!(replayed, selected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a7c_resumed_layers_keep_the_parts_the_ledger_actually_skipped() {
+        use crate::answer::compose::{Answer, Budget, compose};
+        use jojobot_domain::request as ledger;
+        use std::collections::BTreeSet;
+        let scope = ledger::Scope::resuming(
+            ledger::Request {
+                bot: jojobot_domain::memory::EntityId("bot:milhouse".into()),
+                id: ledger::RequestId::parse("alpha").unwrap(),
+                verb: "capture".into(),
+                digest: digest_of("{}"),
+            },
+            None,
+            ["one", "two"]
+                .map(|name| {
+                    (
+                        name.into(),
+                        ledger::Recorded {
+                            landed: String::new(),
+                            note: None,
+                        },
+                    )
+                })
+                .into(),
+        );
+        ledger::within(scope, async {
+            ledger::part("two", None, async {}).await;
+            ledger::part("three", None, async {}).await;
+            ledger::part("one", None, async {}).await;
+            let layers = resumed_layers(ledger::skipped());
+            let selected = compose(
+                &Answer::new(serde_json::json!({}), layers),
+                Budget {
+                    layers: 0,
+                    ceiling: 28000,
+                },
+                &BTreeSet::new(),
+            )
+            .served;
+            assert_eq!(selected["repeat"], true);
+            assert_eq!(
+                selected["parts_already_written"],
+                serde_json::json!(["two", "one"])
+            );
+            assert!(selected["repeat_note"].is_string());
+            let mut legacy = serde_json::json!({});
+            assert!(note_resumed(&mut legacy));
+            assert_eq!(legacy, selected);
+        })
+        .await;
+        assert!(resumed_layers(ledger::skipped()).is_empty());
+        let mut untouched = serde_json::json!({"id":"alpha"});
+        assert!(!note_resumed(&mut untouched));
+        assert_eq!(untouched, serde_json::json!({"id":"alpha"}));
+    }
 
     fn stored(receipt: Option<&str>) -> Stored {
         Stored {
