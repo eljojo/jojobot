@@ -54,45 +54,85 @@ async fn the_real_binary_lets_a_star_in_after_the_oldest_rule_is_unstarred() {
         "Say the day of the week.",
         "Write times in twenty-four hours.",
     ];
-    let mut refused = None;
-    for rule in rules {
-        let said: Value = serde_json::from_str(
-            &surface
-                .call(
-                    "capture",
-                    json!({"subject": "bot:assistant", "content": rule,
-                           "provenance": "testimony", "fields": {"starred": "true"},
-                           "sid": sid}),
-                )
-                .await,
-        )
-        .expect("a capture answer");
-        if said["status"] == "blocked" {
-            refused = Some(said);
-        }
+    let mut addresses = Vec::new();
+    for rule in &rules[..5] {
+        let said = surface
+            .must(
+                "capture",
+                json!({"subject": "bot:assistant", "content": rule,
+                       "provenance": "testimony", "fields": {"starred": "true"},
+                       "sid": sid}),
+            )
+            .await
+            .expect("each of the first five stars lands");
+        assert_eq!(said["success"], true, "{said}");
+        addresses.push(
+            said["address"]
+                .as_str()
+                .expect("the landed rule has an address")
+                .to_string(),
+        );
     }
-    let refused = refused.expect("the sixth star is refused");
-    let oldest = refused["seated"][0]["address"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the refusal names the seated rules: {refused}"))
-        .to_string();
+    let refused: Value = serde_json::from_str(
+        &surface
+            .call(
+                "capture",
+                json!({"subject": "bot:assistant", "content": rules[5],
+                   "provenance": "testimony", "fields": {"starred": "true"}, "sid": sid}),
+            )
+            .await,
+    )
+    .expect("the sixth capture answers");
+    assert_eq!(refused["status"], "blocked", "{refused}");
+    assert_eq!(refused["wrote"], false, "{refused}");
+    let seated: Vec<&str> = refused["seated"]
+        .as_array()
+        .expect("the seated rules are named")
+        .iter()
+        .map(|rule| rule["address"].as_str().expect("a seated address"))
+        .collect();
+    assert_eq!(seated.len(), 5, "{refused}");
+    for address in &addresses {
+        assert!(seated.contains(&address.as_str()), "{refused}");
+    }
+    let oldest = &addresses[0];
     let unstarred = surface
-        .call(
+        .must(
             "update_fact",
             json!({"address": oldest, "fields": {"starred": "false"}, "sid": sid}),
         )
-        .await;
+        .await
+        .expect("the oldest rule is unstarred");
+    assert_eq!(unstarred["success"], true, "{unstarred}");
+    assert_eq!(unstarred["address"], oldest.as_str(), "{unstarred}");
     let again = surface
-        .call(
+        .must(
             "capture",
             json!({"subject": "bot:assistant", "content": rules[5],
                    "provenance": "testimony", "fields": {"starred": "true"}, "sid": sid}),
         )
-        .await;
-    assert!(
-        !again.contains("\"status\":\"blocked\""),
-        "the star lands once the oldest is unstarred: {again}\nunstar said: {unstarred}"
-    );
+        .await
+        .expect("the sixth star lands once a seat is free");
+    assert_eq!(again["success"], true, "{again}");
+    let address = again["address"]
+        .as_str()
+        .expect("the sixth rule has an address");
+    assert!(!addresses.iter().any(|old| old == address), "{again}");
+    let recalled = surface
+        .must(
+            "recall",
+            json!({"subject": "bot:assistant", "facts": true, "sid": sid}),
+        )
+        .await
+        .expect("the starred rule reads back");
+    let rule = recalled["objects"][0]["facts"]
+        .as_array()
+        .expect("the rules are returned")
+        .iter()
+        .find(|rule| rule["address"] == address)
+        .expect("the sixth rule was stored");
+    assert_eq!(rule["fields"]["starred"], "true", "{recalled}");
+    assert_eq!(rule["content"], rules[5], "{recalled}");
     surface.finish().await;
     child.start_kill().expect("the binary stops");
     child.wait().await.expect("the binary is reaped");
