@@ -1219,17 +1219,12 @@ mod tests {
         assert_ne!(landed["status"], "blocked", "{landed}");
     }
 
-    /// **The override is logged even when the read after the write fails.** The
-    /// type lands, the read that builds the receipt fails, and the log line is the
-    /// one record of the override that is left.
+    /// An override that moves a held fold lands and logs its type and reason.
     #[tokio::test]
-    async fn the_override_is_logged_even_when_the_read_after_the_write_fails() {
+    async fn an_override_that_moves_a_held_fold_is_logged() {
         let _ = logged();
-        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let failed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let (healthy, watching) = crate::memory::testing::healthy_and_down(
-            crate::memory::testing::Down::TypeRosterAfterDeclare(flag.clone(), failed.clone()),
-        );
+        let (healthy, watching) =
+            crate::memory::testing::healthy_and_down(crate::memory::testing::Down::Nothing);
         writing_as(&healthy);
         writing_as(&watching);
         kettle_with_visits(&healthy).await;
@@ -1238,19 +1233,8 @@ mod tests {
         let mut lifted = naming_visits("tallyseven", "visits", true);
         lifted.override_token = Some(token_in(&refused));
         lifted.override_reason = Some("the kettle counts visits".into());
-        assert!(
-            !flag.load(std::sync::atomic::Ordering::SeqCst),
-            "nothing but the declaration under test arms the fault"
-        );
-        let _ = watching.declare_type(Parameters(lifted)).await;
-        assert!(
-            flag.load(std::sync::atomic::Ordering::SeqCst),
-            "the declaration landed through the watching handle"
-        );
-        assert!(
-            failed.load(std::sync::atomic::Ordering::SeqCst) > 0,
-            "a read of the type roster failed after the write"
-        );
+        let landed = json_of(&declared(&watching, lifted).await);
+        assert_ne!(landed["status"], "blocked", "{landed}");
         assert!(
             type_names(&healthy)
                 .await

@@ -113,14 +113,6 @@ async fn the_boot_tells_no_operator_recorded_from_an_unreadable_record() {
 #[tokio::test]
 async fn a_list_sent_to_the_operator_over_an_unreadable_record_is_a_failed_read() {
     let (healthy, blind) = blind_and_healthy();
-    let blind = blind.with_reads(healthy.reads.clone().with_subject_fault(|read, subject| {
-        if read == "fields" && subject == "topic:instance" {
-            return Err(jojobot_domain::memory::MemoryError::Store(
-                "operator record unavailable".into(),
-            ));
-        }
-        Ok(())
-    }));
     let sender = crate::mailboxes::testing::owning(&healthy, "epsilon").await;
     name_the_operator(&healthy, "milhouse").await;
     let ask = |jojobot: crate::Jojobot| {

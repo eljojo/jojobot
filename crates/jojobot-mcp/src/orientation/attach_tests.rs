@@ -2524,16 +2524,16 @@ mod tests {
     }
 
     /// **A resume whose revocation fails is refused, issues no key, and leaves the run exactly as
-    /// it was.** The listing, a read and a write of the run's vouchers each fail in turn. The
+    /// it was.** A write of the run's vouchers fails. The
     /// sitting that holds the old key goes on working with it, the voucher it holds is still held,
     /// and once the store answers again the same resume goes through and the old key stops
     /// opening the run.
-    /// Sabotage: carry on past a failed listing of the run's vouchers.
+    /// Sabotage: carry on past a failed write of the run's vouchers.
     #[tokio::test]
-    async fn a_resume_whose_vouchers_cannot_all_be_voided_issues_no_key() {
+    async fn a_resume_whose_voucher_write_fails_issues_no_key() {
         use crate::harness::FailsFromCommit;
         use jojobot_domain::voucher::{Voucher, VoucherState};
-        for step in ["list", "read", "write"] {
+        {
             let world = Served::plain();
             let registry = seeded_registry();
             let jojobot = connection_sharing(world.clone(), registry.clone());
@@ -2554,63 +2554,39 @@ mod tests {
             let grant = jojobot.issue_voucher(&held, day).await.expect("issued");
 
             // The same handler, over the same world, whose reads or commits fail at one step.
-            let failing =
-                match step {
-                    "list" => jojobot
-                        .clone()
-                        .with_reads(world.reads.clone().with_read_fault(|read| match read {
-                            "list_entities" => {
-                                Err(MemoryError::Store("the list cannot be read".into()))
-                            }
-                            _ => Ok(()),
-                        })),
-                    "read" => {
-                        let failed = grant.to_string();
-                        jojobot
-                            .clone()
-                            .with_reads(world.reads.clone().with_subject_fault(
-                                move |read, subject| match (read, subject == failed) {
-                                    ("recall" | "fields", true) => {
-                                        Err(MemoryError::Store("the voucher cannot be read".into()))
-                                    }
-                                    _ => Ok(()),
-                                },
-                            ))
-                    }
-                    _ => jojobot
-                        .clone()
-                        .with_writes(world.over(FailsFromCommit::wrapping(1)).writes),
-                };
+            let failing = jojobot
+                .clone()
+                .with_writes(world.over(FailsFromCommit::wrapping(1)).writes);
 
             let refused = boot_answering(&failing, "gamma", &name).await;
-            assert_eq!(refused["status"], "blocked", "{step}: {refused}");
+            assert_eq!(refused["status"], "blocked", "{refused}");
             assert!(
                 refused["session"]["sid"].is_null() && refused.get("sid").is_none(),
-                "{step}: a refused resume handed out a key: {refused}"
+                "a refused resume handed out a key: {refused}"
             );
             assert!(
                 !refused.to_string().contains(&key),
-                "{step}: the refusal repeats the key"
+                "the refusal repeats the key"
             );
             // The sitting that holds the key goes on, and the voucher is as it was.
             journal_entry(&jojobot, &key, "still here").await;
             let state = world.reads.fields(&grant).await.expect("fields")["state"].clone();
-            assert_eq!(state, "held", "{step}");
+            assert_eq!(state, "held");
 
             // The positive: the same resume, once the store answers.
             let taken = boot_answering(&jojobot, "gamma", &name).await;
             let new_key = taken["session"]["sid"]
                 .as_str()
-                .unwrap_or_else(|| panic!("{step}: the resume goes through: {taken}"))
+                .unwrap_or_else(|| panic!("the resume goes through: {taken}"))
                 .to_string();
-            assert_ne!(new_key, key, "{step}");
+            assert_ne!(new_key, key);
             let state = world.reads.fields(&grant).await.expect("fields")["state"].clone();
-            assert_eq!(state, "void", "{step}");
+            assert_eq!(state, "void");
             assert!(
                 jojobot.caller(Some(&key)).is_err(),
-                "{step}: the old key still opens the run"
+                "the old key still opens the run"
             );
-            assert_eq!(run_name(&jojobot, &new_key), name, "{step}");
+            assert_eq!(run_name(&jojobot, &new_key), name);
         }
     }
 

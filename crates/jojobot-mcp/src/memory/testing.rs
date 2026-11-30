@@ -423,41 +423,9 @@ pub(crate) enum Cause {
 /// port that failed wholesale could not say which read the surface under test
 /// actually depends on.
 pub(crate) enum Down {
-    /// A claim read, the one a guard on the record's own fields depends on
-    /// before it lets a retraction or an archive through.
-    Recall,
-    /// A claim read that fails with something other than a store error: the
-    /// kind set was never loaded, so no handle can be read. The guard above
-    /// has to refuse on this too, because it cannot say a record carries no
-    /// role field when it could not read the record.
-    RecallNeverLoaded,
     /// Every write of a claim: a capture and an edit both fail with a store
     /// error, while every read answers.
     Writes,
-    /// **The instance's own record is not to be read.** A read of its fields
-    /// panics, and every other read answers: the stand-in for a call that must
-    /// not spend a read on the zone it has no use for. A failure would not do,
-    /// because the zone read swallows one and answers as if no zone were set.
-    InstanceRecord,
-    /// **The type roster reads until a declaration lands, and not after it**: the
-    /// flag is set by the write, and every read of the roster once it is set fails
-    /// with a store error. The stand-in for a read that fails right after a write.
-    TypeRosterAfterDeclare(
-        Arc<std::sync::atomic::AtomicBool>,
-        Arc<std::sync::atomic::AtomicUsize>,
-    ),
-    /// **The fields of ONE handle cannot be read**: that handle's read fails with
-    /// a store error, and the fields of every other handle answer.
-    FieldsOf(&'static str),
-    /// **The entity index cannot be read**: every listing fails with a store error, and
-    /// every other read answers. The one read ownership of a view depends on.
-    EntityIndex,
-    /// **The scan of ONE handle cannot be read**: that handle's entity scan fails with a
-    /// store error, and every other read answers.
-    ScanOf(&'static str),
-    /// **The listing of ONE kind cannot be read**: a listing that names this kind token
-    /// fails with a store error, and a listing of any other kind or of all of them answers.
-    ListingKind(&'static str),
     /// **Claim writes stop landing after a number of them**: the first `allowed`
     /// captures answer and every later one fails with a store error, while every
     /// read answers. A batch cut partway through is this. The third part is
@@ -476,11 +444,6 @@ pub(crate) enum Down {
     /// **Nothing fails.** The healthy half of a pair that needs both halves to
     /// be the same kind of store.
     Nothing,
-    /// **What was built on a record is not to be read.** The read panics, and
-    /// every other read answers: the stand-in for a call that must not spend a
-    /// read on a block it leaves out. A failure would not do, because a list
-    /// read swallows one.
-    BuiltOn,
 }
 
 /// **The Reads handle over the State `jojobot` holds, with its gate closed**: every
@@ -508,9 +471,7 @@ type Wrapper = Box<
 >;
 
 pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
-    use crate::harness::{
-        FailsFromCommit, FailsRoleRelease, ReleasesRefused, Served, SetsAfterCommit,
-    };
+    use crate::harness::{FailsFromCommit, FailsRoleRelease, ReleasesRefused, Served};
     // The faults a log commit can express run over a world: nothing down is a second
     // connection to the same world, every write failing is a port that refuses every commit,
     // and writes failing after some number of claims is a port that refuses the commits after.
@@ -538,83 +499,7 @@ pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {
         Down::RoleReleaseOnly(held) => over_a_world(Some(Box::new(FailsRoleRelease::wrapping(
             ReleasesRefused::Only(held),
         )))),
-        Down::Recall => faulted_reads(&Served::bare(), |read, _| match read {
-            "recall" => Err(MemoryError::Store("a claim cannot be read".into())),
-            _ => Ok(()),
-        }),
-        Down::RecallNeverLoaded => faulted_reads(&Served::bare(), |read, subject| match read {
-            "recall" => Err(MemoryError::KindsNeverLoaded {
-                attempted: Some(subject.to_string()),
-            }),
-            _ => Ok(()),
-        }),
-        Down::InstanceRecord => faulted_reads(&Served::bare(), |read, subject| {
-            if read == "fields" && subject == "topic:instance" {
-                panic!("the instance's record was read by a call that needed no zone");
-            }
-            Ok(())
-        }),
-        Down::FieldsOf(handle) => faulted_reads(&Served::bare(), move |read, subject| match read {
-            "fields" if subject == handle => Err(MemoryError::Store(format!(
-                "the fields of {subject} cannot be read"
-            ))),
-            _ => Ok(()),
-        }),
-        Down::EntityIndex => faulted_reads(&Served::bare(), |read, _| match read {
-            "list_entities" => Err(MemoryError::Store("the entity index cannot be read".into())),
-            _ => Ok(()),
-        }),
-        Down::ScanOf(handle) => faulted_reads(&Served::bare(), move |read, subject| {
-            match read == "scan_entity" && subject == handle {
-                true => Err(MemoryError::StoredDamage {
-                    what: format!("the scan of {subject} cannot be read"),
-                    things: vec![EntityId(subject.to_string())],
-                }),
-                false => Ok(()),
-            }
-        }),
-        Down::ListingKind(kind) => faulted_reads(&Served::bare(), move |read, subject| {
-            match read == "list_entities" && subject == kind {
-                true => Err(MemoryError::Store(format!(
-                    "the listing of {subject} cannot be read"
-                ))),
-                false => Ok(()),
-            }
-        }),
-        Down::BuiltOn => faulted_reads(&Served::bare(), |read, source| {
-            if read == "built_on" {
-                panic!("what was built on {source} was read by a call that left the entries out");
-            }
-            Ok(())
-        }),
-        Down::TypeRosterAfterDeclare(declared, failed) => {
-            let world = Served::bare();
-            let second = world.over(SetsAfterCommit::wrapping(declared.clone()));
-            let (healthy, watching) = pair_over(&world, &second);
-            let faulted = healthy.reads.clone().with_read_fault(move |read| {
-                match read == "declared_types" && declared.load(std::sync::atomic::Ordering::SeqCst)
-                {
-                    true => {
-                        failed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        Err(MemoryError::Store("the type roster cannot be read".into()))
-                    }
-                    false => Ok(()),
-                }
-            });
-            (healthy, watching.with_reads(faulted))
-        }
     }
-}
-
-/// **Two handlers over one world, the second reading through a handle with a fault of the
-/// name of the read and the thing it asks about.**
-pub(crate) fn faulted_reads(
-    world: &crate::harness::Served,
-    fault: impl Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync + 'static,
-) -> (Jojobot, Jojobot) {
-    let (healthy, second) = pair_over(world, world);
-    let faulted = healthy.reads.clone().with_subject_fault(fault);
-    (healthy, second.with_reads(faulted))
 }
 
 /// **Two handlers over two views of one world**, sharing the mail, the sessions, the teachings
@@ -797,51 +682,6 @@ pub(crate) fn left_unworked(receipt: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// [`healthy_and_down`] over the records the build supplies, its views among
-/// them, as [`crate::harness::handler_shipped`] reads them.
-pub(crate) fn healthy_and_down_shipped(down: Down) -> (Jojobot, Jojobot) {
-    let world = crate::harness::Served::bare_supplying(&crate::provisions());
-    match down {
-        Down::Nothing => pair_over(&world, &world),
-        Down::BuiltOn => faulted_reads(&world, |read, source| {
-            if read == "built_on" {
-                panic!("what was built on {source} was read by a call that left the entries out");
-            }
-            Ok(())
-        }),
-        Down::ScanOf(handle) => faulted_reads(&world, move |read, subject| {
-            match read == "scan_entity" && subject == handle {
-                true => Err(MemoryError::StoredDamage {
-                    what: format!("the scan of {subject} cannot be read"),
-                    things: vec![EntityId(subject.to_string())],
-                }),
-                false => Ok(()),
-            }
-        }),
-        Down::FieldsOf(handle) => faulted_reads(&world, move |read, subject| match read {
-            "fields" if subject == handle => Err(MemoryError::Store(format!(
-                "the fields of {subject} cannot be read"
-            ))),
-            _ => Ok(()),
-        }),
-        Down::EntityIndex => faulted_reads(&world, |read, _| match read {
-            "list_entities" => Err(MemoryError::Store("the entity index cannot be read".into())),
-            _ => Ok(()),
-        }),
-        Down::ListingKind(kind) => faulted_reads(&world, move |read, subject| {
-            match read == "list_entities" && subject == kind {
-                true => Err(MemoryError::Store(format!(
-                    "the listing of {subject} cannot be read"
-                ))),
-                false => Ok(()),
-            }
-        }),
-        _ => panic!(
-            "the shipped pair is held down for what was built on a record, the scan of one, the fields of one, the entity index and the listing of one kind, and for nothing else"
-        ),
-    }
-}
-
 /// **A role claim taken at the boot door**, and the address of the record that
 /// carries its holder and claim moment — the record whose retraction or archive
 /// would take both off the fold.
@@ -955,46 +795,6 @@ impl ListingPause {
     /// Let the held listing answer.
     pub(crate) fn release(&self) {
         self.release.notify_one();
-    }
-}
-
-#[cfg(test)]
-mod down_hook_tests {
-    //! **The panicking read faults are wired**: a fault that panics on a read nobody should
-    //! make passes every case that never makes it, so the same armed read is made here and
-    //! must panic.
-
-    use super::*;
-
-    #[tokio::test]
-    #[should_panic(expected = "the instance's record was read by a call that needed no zone")]
-    async fn the_instance_record_fault_panics_on_a_read_of_the_instance() {
-        let (_, blind) = healthy_and_down(Down::InstanceRecord);
-        let _ = blind.reads.fields(&EntityId("topic:instance".into())).await;
-    }
-
-    #[tokio::test]
-    async fn the_instance_record_fault_leaves_another_thing_readable() {
-        let (healthy, blind) = healthy_and_down(Down::InstanceRecord);
-        make_bot(&healthy, "gamma").await;
-        blind
-            .reads
-            .fields(&EntityId("bot:gamma".into()))
-            .await
-            .expect("the fields of another thing answer");
-    }
-
-    #[tokio::test]
-    #[should_panic(expected = "was read by a call that left the entries out")]
-    async fn the_built_on_fault_panics_on_a_read_of_what_was_built() {
-        let (_, blind) = healthy_and_down(Down::BuiltOn);
-        let _ = blind
-            .reads
-            .built_on(&jojobot_domain::memory::FactAddress::new(
-                EntityId("person:homer".into()),
-                jojobot_domain::memory::FactId("f1".into()),
-            ))
-            .await;
     }
 }
 

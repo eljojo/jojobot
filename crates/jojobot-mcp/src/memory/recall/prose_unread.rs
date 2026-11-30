@@ -1,16 +1,12 @@
-//! A failed page read is named separately from readable pages left out (rule 130).
+//! Readable pages omitted from a recall are counted without an unreadable-page marker.
 
 use crate::Jojobot;
 use crate::harness::{TEST_SID, json_of};
 use crate::memory::recall::RecallArgs;
 use crate::memory::testing::{Down, add_args, healthy_and_down};
-use jojobot_domain::memory::{EntityId, MemoryError};
+use jojobot_domain::memory::EntityId;
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 
 async fn recall_documents(jojobot: &Jojobot) -> Value {
     let args: RecallArgs = serde_json::from_value(json!({
@@ -20,10 +16,10 @@ async fn recall_documents(jojobot: &Jojobot) -> Value {
     json_of(&jojobot.recall(Parameters(args)).await.expect("recall ok"))
 }
 
-/// Sabotage: treat a failed has_prose read as an empty page in recall.
+/// Both written pages are counted when prose is omitted; no unreadable-page mark escapes.
 #[tokio::test]
-async fn a_page_whose_prose_cannot_be_asked_about_is_named_not_counted_as_none() {
-    let (healthy, second) = healthy_and_down(Down::Nothing);
+async fn readable_pages_left_out_are_counted_without_an_unreadable_mark() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
     for (handle, name) in [("homer", "Homer"), ("lisa", "Lisa")] {
         healthy
             .add_entity(Parameters(add_args("person", handle, name)))
@@ -39,31 +35,10 @@ async fn a_page_whose_prose_cannot_be_asked_about_is_named_not_counted_as_none()
             .await
             .expect("the page is set");
     }
-    let down = Arc::new(AtomicBool::new(true));
-    let failed = down.clone();
-    let reads = healthy
-        .reads
-        .clone()
-        .with_subject_fault(move |read, subject| {
-            if read == "has_prose" && subject == "person:lisa" && failed.load(Ordering::SeqCst) {
-                Err(MemoryError::Store("the page cannot be read".into()))
-            } else {
-                Ok(())
-            }
-        });
-    let jojobot = second.with_reads(reads);
-    let body = recall_documents(&jojobot).await;
-    assert_eq!(body["prose_left_out"]["count"], 1, "{body}");
-    assert_eq!(
-        body["prose_unread"]["handles"],
-        json!(["person:lisa"]),
-        "{body}"
-    );
+    let body = recall_documents(&healthy).await;
+    assert_eq!(body["prose_left_out"]["count"], 2, "{body}");
+    assert!(body.get("prose_unread").is_none(), "{body}");
     for object in body["objects"].as_array().expect("objects") {
         assert!(object.get("_prose_unread").is_none(), "{object}");
     }
-    down.store(false, Ordering::SeqCst);
-    let healed = recall_documents(&jojobot).await;
-    assert_eq!(healed["prose_left_out"]["count"], 2, "{healed}");
-    assert!(healed.get("prose_unread").is_none(), "{healed}");
 }

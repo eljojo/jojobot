@@ -6,7 +6,6 @@
 use super::testing::*;
 use super::*;
 use crate::harness::*;
-use jojobot_domain::memory::MemoryError;
 
 /// What the bot holds under `working_on`, or none.
 async fn working_on(jojobot: &Jojobot) -> Option<String> {
@@ -15,25 +14,9 @@ async fn working_on(jojobot: &Jojobot) -> Option<String> {
         .map(str::to_string)
 }
 
-/// A handler over the same world whose read of the instance's fields fails.
-fn blind_to_the_instance(healthy: &Jojobot) -> Jojobot {
-    healthy
-        .clone()
-        .with_reads(healthy.reads.clone().with_subject_fault(|read, handle| {
-            if read == "fields" && handle == "topic:instance" {
-                Err(MemoryError::Store("the instance cannot be read".into()))
-            } else {
-                Ok(())
-            }
-        }))
-}
-
-/// **The capture lands, `working_on` stays unfilled, and the receipt names the fill.** The
-/// healthy handler, over the same world, fills `working_on` for the same word, so the note is
-/// the failed read's and nothing a status word always gets.
-#[tokio::test]
-async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_so() {
-    let healthy = handler();
+/// Owned work and the instance map it uses, before any State damage.
+async fn owned_work_in_status_map() -> (Jojobot, Served) {
+    let (healthy, world) = handler_staged();
     make_bot(&healthy, "otto").await;
     crate::session::testing::seed_run(
         &healthy,
@@ -75,11 +58,20 @@ async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_s
         )
         .await;
     }
+    (healthy, world)
+}
+
+/// **The capture lands, `working_on` stays unfilled, and the receipt names the fill.** The
+/// healthy control, over the same fixture, fills `working_on` for the same word, so the note is
+/// the failed read's and nothing a status word always gets.
+#[tokio::test]
+async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_so() {
+    let (healthy, world) = owned_work_in_status_map().await;
     assert_eq!(working_on(&healthy).await, None);
 
-    let blind = blind_to_the_instance(&healthy);
+    world.damage_the_merge_chain_of("topic:instance");
     let landed = capture_ok(
-        &blind,
+        &healthy,
         CaptureArgs {
             sid: Some(TEST_SID.into()),
             sets: Some(
@@ -106,6 +98,7 @@ async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_s
         "the receipt names the fill it left unworked: {landed}"
     );
 
+    let (healthy, _) = owned_work_in_status_map().await;
     let filled = capture_ok(
         &healthy,
         CaptureArgs {
@@ -138,7 +131,8 @@ async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_s
 /// Sabotage: make the fill wait on the instance record for the shipped word too.
 #[tokio::test]
 async fn a_shipped_now_over_an_unreadable_instance_record_fills_working_on() {
-    let healthy = handler();
+    let (healthy, world) = handler_staged();
+    ensure(&healthy, "topic:instance").await;
     make_bot(&healthy, "otto").await;
     crate::session::testing::seed_run(
         &healthy,
@@ -167,9 +161,9 @@ async fn a_shipped_now_over_an_unreadable_instance_record_fills_working_on() {
     .await;
     assert_eq!(working_on(&healthy).await, None);
 
-    let blind = blind_to_the_instance(&healthy);
+    world.damage_the_merge_chain_of("topic:instance");
     let landed = capture_ok(
-        &blind,
+        &healthy,
         CaptureArgs {
             sid: Some(TEST_SID.into()),
             sets: Some(

@@ -1,8 +1,8 @@
 //! **A write over an unreadable instance record stores the due day the readable
 //! path would, or none and says so** (rule 130, rule 598). The record maps the
 //! operator's status words, and a word it maps to `done` finishes a work item.
-//! The blind handler and the healthy one share a store, so a work item each of
-//! them creates is judged by the same record, one of them unable to read it.
+//! Healthy controls run before the instance record suffers merge-chain damage.
+//! Later creations use the same State with that record unreadable.
 
 use super::*;
 use crate::harness::*;
@@ -59,12 +59,7 @@ async fn made_with_status(jojobot: &Jojobot, slug: &str, status: &str) -> serde_
 async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_stores_it() {
     // The world that declares the shipped kinds with their keys: a decision day is derived only
     // from the keys a kind declares.
-    let (healthy, blind) = faulted_reads(&Served::plain(), |read, subject| match (read, subject) {
-        ("fields", "topic:instance") => Err(jojobot_domain::memory::MemoryError::Store(
-            "the instance cannot be read".into(),
-        )),
-        _ => Ok(()),
-    });
+    let (healthy, world) = handler_staged();
     an_instance_mapping_shipped_to_done(&healthy).await;
 
     let healthy_receipt = made_with_status(&healthy, "tau", "shipped").await;
@@ -72,7 +67,9 @@ async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_s
         healthy_receipt.get("reads_left").is_none(),
         "{healthy_receipt}"
     );
-    let blind_receipt = made_with_status(&blind, "zeta", "shipped").await;
+    made_with_status(&healthy, "phi", "now").await;
+    world.damage_the_merge_chain_of("topic:instance");
+    let blind_receipt = made_with_status(&healthy, "zeta", "shipped").await;
     assert_eq!(
         fields_of(&healthy, "work:tau").await.get("due_on"),
         None,
@@ -97,8 +94,7 @@ async fn a_word_the_unread_record_may_map_stores_no_due_day_and_a_shipped_word_s
         "the unread due-day calculation is named: {blind_receipt}"
     );
 
-    made_with_status(&healthy, "phi", "now").await;
-    let blind_now = made_with_status(&blind, "epsilon", "now").await;
+    let blind_now = made_with_status(&healthy, "epsilon", "now").await;
     for slug in ["phi", "epsilon"] {
         assert_eq!(
             fields_of(&healthy, &format!("work:{slug}")).await["due_on"],

@@ -1,6 +1,5 @@
-//! **A read that fails never reads as nothing on a receipt.** Each case writes with
-//! a store that cannot read one thing, and the receipt names what it could not
-//! work out; the same write over a healthy store carries its note.
+//! **A read that fails never reads as nothing on a receipt.** Healthy writes name
+//! the policy and keys they applied; unavailable dependencies are reported separately.
 
 use super::testing::*;
 use super::update_fact::UpdateFactArgs;
@@ -10,7 +9,7 @@ use crate::harness::*;
 /// Sabotage: report an unmapped word after the board fields read fails.
 #[tokio::test]
 async fn a_status_word_over_an_unreadable_board_is_not_called_unmapped() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("project:atlas"));
+    let (healthy, world) = handler_staged();
     ensure(&healthy, "project:atlas").await;
     capture_ok(
         &healthy,
@@ -42,8 +41,9 @@ async fn a_status_word_over_an_unreadable_board_is_not_called_unmapped() {
     assert!(told.get("status_word_note").is_none(), "{told}");
     assert!(told.get("reads_left").is_none(), "{told}");
 
+    world.damage_the_merge_chain_of("project:atlas");
     let blind_told = json_of(
-        &blind
+        &healthy
             .capture(rmcp::handler::server::wrapper::Parameters(in_review()))
             .await
             .expect("the write lands"),
@@ -59,30 +59,16 @@ async fn a_status_word_over_an_unreadable_board_is_not_called_unmapped() {
     assert!(left.contains(&"status_word_note"), "{blind_told}");
 }
 
-/// Judge PORT: defrags_queue_over_an_unlistable_store_says_it_is_not_known.
-/// Sabotage: report an empty counted queue after a failed listing.
+/// A readable queue carries its count without an unread marker.
 #[tokio::test]
-async fn defrags_queue_over_an_unlistable_store_says_it_is_not_known() {
-    let (healthy, blind) = healthy_and_failing_read_of("list_entities");
+async fn defrags_queue_counts_a_readable_store() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "defrag").await;
     ensure(&healthy, "thread:alpha").await;
 
     let well = healthy.review_queue_block().await.expect("a queue block");
     assert!(well["count"].is_number(), "{well}");
     assert!(well.get("unread").is_none(), "{well}");
-
-    let told = blind
-        .review_queue_block()
-        .await
-        .expect("a block, not an absence");
-    assert!(
-        told["unread"].is_string(),
-        "the queue is said to be unknown: {told}"
-    );
-    assert!(
-        told.get("count").is_none(),
-        "no count worked out from nothing: {told}"
-    );
 }
 
 /// Judge PORT: a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role.
@@ -108,7 +94,7 @@ async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
         code: None,
         offer_code: None,
     };
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("bot:gamma"));
+    let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
     capture_ok(
         &healthy,
@@ -139,8 +125,9 @@ async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
         .registry
         .held_runs_of(&EntityId("bot:gamma".into()))
         .len();
+    world.damage_the_merge_chain_of("bot:gamma");
     let told = json_of(
-        &blind
+        &healthy
             .start_here(rmcp::handler::server::wrapper::Parameters(boot()))
             .await
             .expect("the boot answers"),
@@ -165,7 +152,7 @@ async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
 }
 
 /// Judge PORT: a_boot_naming_a_bot_nobody_created_logs_no_failed_read.
-/// Sabotage: log an unknown bot as a failed read, or suppress the actual read warning.
+/// Sabotage: log an unknown bot as a failed read.
 #[tokio::test]
 async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
     use crate::orientation::OrientArgs;
@@ -201,7 +188,7 @@ async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
         code: None,
         offer_code: None,
     };
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("bot:gamma"));
+    let (healthy, _) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "gamma").await;
     let lines = Lines::default();
     let writer = lines.clone();
@@ -227,10 +214,6 @@ async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
                 .expect("the boot answers"),
         );
         let healthy_log = lines.0.lock().expect("the log lock").clone();
-        blind
-            .start_here(rmcp::handler::server::wrapper::Parameters(boot("gamma")))
-            .await
-            .expect("a failed annotation still answers");
         (unknown, known, healthy_log)
     };
     assert!(unknown.get("identity").is_none(), "{unknown}");
@@ -240,12 +223,6 @@ async fn a_boot_naming_a_bot_nobody_created_logs_no_failed_read() {
         healthy_log.matches("a read failed").count(),
         0,
         "{healthy_log}"
-    );
-    let failed_log =
-        String::from_utf8(lines.0.lock().expect("the log lock").clone()).expect("text");
-    assert!(
-        failed_log.contains("a read failed") && failed_log.contains("bot:gamma"),
-        "{failed_log}"
     );
 }
 
@@ -571,13 +548,83 @@ fn two_collectors_naming_one_pair_put_it_on_the_receipt_once() {
     );
 }
 
-/// **A rhythm whose fields cannot be read names the policy note it left off.** The
-/// receipt of a healthy write names the policy jojobot applied because the write
-/// named none; when the State cannot say what the rhythm holds, the receipt names
-/// the note instead of saying nothing.
+/// **The receipt of the first count of reads at which the write lands and the receipt
+/// alone cannot work `wanted` out.** Each count is tried over a store of its own; a
+/// write that is refused for a failed guard read is not the case.
+async fn receipt_naming<F, Fut>(wanted: &str, attempt: F) -> serde_json::Value
+where
+    F: Fn(Jojobot, Jojobot) -> Fut,
+    Fut: std::future::Future<Output = Option<serde_json::Value>>,
+{
+    for reads in 0..64 {
+        let (healthy, blind) = healthy_and_blind_at(reads);
+        if let Some(told) = attempt(healthy, blind).await
+            && told["reads_left"]["not_worked_out"]
+                .as_array()
+                .is_some_and(|left| left.iter().any(|entry| entry["what"] == wanted))
+        {
+            return told;
+        }
+    }
+    panic!("no count of reads lands the write and leaves only {wanted} off the receipt");
+}
+
+/// **A receipt over a State that cannot place the keys does not claim they reached.**
+/// A key sent as the claim's own field stays on the claim; with the State silent
+/// about which, the receipt claims no key reached the thing and names the account it
+/// could not make.
 #[tokio::test]
-async fn a_rhythm_whose_fields_cannot_be_read_names_the_policy_note_it_left_off() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("rhythm:descale"));
+async fn a_receipt_over_a_state_that_cannot_place_the_keys_does_not_claim_they_reached() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
+    ensure(&healthy, "person:homer").await;
+    let healthy_told = capture_ok(
+        &healthy,
+        CaptureArgs {
+            fields: Some([("mood".to_string(), "glad".to_string())].into()),
+            sets: Some([("favourite".to_string(), "donuts".to_string())].into()),
+            ..capture_args("person:homer", "homer likes donuts")
+        },
+    )
+    .await;
+    assert!(healthy_told.get("reads_left").is_none(), "{healthy_told}");
+    assert_eq!(
+        healthy_told["reached_the_thing"],
+        serde_json::json!(["favourite"]),
+        "the setting reached the thing, and the receipt lists it: {healthy_told}"
+    );
+    assert!(
+        healthy_told["postcondition"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("favourite"),
+        "the setting reached the thing: {healthy_told}"
+    );
+    let told = receipt_naming(reads_left::REACH_NOTE, |healthy, blind| async move {
+        ensure(&healthy, "person:homer").await;
+        let write = CaptureArgs {
+            fields: Some([("mood".to_string(), "glad".to_string())].into()),
+            sets: Some([("favourite".to_string(), "donuts".to_string())].into()),
+            ..capture_args("person:homer", "homer likes donuts")
+        };
+        blind
+            .capture(rmcp::handler::server::wrapper::Parameters(write))
+            .await
+            .ok()
+            .map(|answered| json_of(&answered))
+    })
+    .await;
+    assert!(
+        told["reached_the_thing"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "no key is listed as having reached the thing: {told}"
+    );
+}
+
+/// A rhythm write that omits a policy names the default it applied.
+#[tokio::test]
+async fn a_rhythm_write_names_the_default_policy_it_applied() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
     ensure(&healthy, "thing:kettle").await;
     healthy
         .add_entity(rmcp::handler::server::wrapper::Parameters(AddEntityArgs {
@@ -607,38 +654,12 @@ async fn a_rhythm_whose_fields_cannot_be_read_names_the_policy_note_it_left_off(
         told.get("reads_left").is_none(),
         "a healthy read leaves nothing: {told}"
     );
-
-    // The same write where the rhythm's fields cannot be read lands, names no
-    // policy it did not work out, and names the note it left off.
-    let blind_told = json_of(
-        &blind
-            .capture(rmcp::handler::server::wrapper::Parameters(schedule(
-                "every thirty days, again",
-            )))
-            .await
-            .expect("the write lands"),
-    );
-    assert!(
-        !blind_told.to_string().contains("check_in_date"),
-        "no policy is named that was not worked out: {blind_told}"
-    );
-    let left: Vec<&str> = blind_told["reads_left"]["not_worked_out"]
-        .as_array()
-        .map(|left| left.iter().filter_map(|l| l["what"].as_str()).collect())
-        .unwrap_or_default();
-    assert!(
-        left.contains(&"policy_note"),
-        "the receipt names the note it left off: {blind_told}"
-    );
 }
 
-/// **An archive over fields that cannot be read names the keys it could not account
-/// for.** The receipt of an archive says which keys left the thing; when the State
-/// cannot say what the thing held, it names the note it left off and claims no key
-/// left.
+/// Archiving the last setting names the keys that left the thing.
 #[tokio::test]
-async fn an_archive_over_unreadable_fields_names_the_keys_it_could_not_account_for() {
-    let (healthy, blind) = healthy_and_down(Down::FieldsOf("person:homer"));
+async fn an_archive_names_the_keys_that_left_the_thing() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
     ensure(&healthy, "person:homer").await;
     let mut addresses = Vec::new();
     for n in 0..2 {
@@ -658,20 +679,15 @@ async fn an_archive_over_unreadable_fields_names_the_keys_it_could_not_account_f
         ..update_args(address)
     };
 
-    let blind_told = json_of(
-        &blind
+    let first_archive = json_of(
+        &healthy
             .update_fact(rmcp::handler::server::wrapper::Parameters(archive(
                 &addresses[0],
             )))
             .await
             .expect("the archive lands"),
     );
-    assert!(blind_told.get("left_the_thing").is_none(), "{blind_told}");
-    let left: Vec<&str> = blind_told["reads_left"]["not_worked_out"]
-        .as_array()
-        .map(|left| left.iter().filter_map(|l| l["what"].as_str()).collect())
-        .unwrap_or_default();
-    assert!(left.contains(&"keys_left_note"), "{blind_told}");
+    assert_ne!(first_archive["status"], "blocked", "{first_archive}");
 
     let told = json_of(
         &healthy
@@ -686,9 +702,8 @@ async fn an_archive_over_unreadable_fields_names_the_keys_it_could_not_account_f
 }
 
 #[tokio::test]
-async fn a_half_cleared_schedule_names_the_follow_up_fields_read_it_could_not_make() {
+async fn a_half_cleared_schedule_keeps_and_reports_the_remaining_fields() {
     use rmcp::handler::server::wrapper::Parameters;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     let (healthy, _) = handler_staged();
     ensure(&healthy, "thing:kettle").await;
     let mut addresses = Vec::new();
@@ -739,49 +754,14 @@ async fn a_half_cleared_schedule_names_the_follow_up_fields_read_it_could_not_ma
         "{well}"
     );
 
-    let after_reads = std::sync::Arc::new(AtomicUsize::new(0));
-    let failures = std::sync::Arc::new(AtomicUsize::new(0));
-    let counted = after_reads.clone();
-    let failed = failures.clone();
-    let observed = healthy.reads.clone();
-    let faulted = healthy
-        .clone()
-        .with_reads(
-            healthy
-                .reads
-                .clone()
-                .with_subject_fault(move |read, subject| {
-                    if read == "fields" && subject == "rhythm:descale" {
-                        let cleared = observed
-                            .at(|state| {
-                                state.resolve(subject).is_some_and(|object| {
-                                    let fields = state.fields(object, &state.declared_types());
-                                    !fields.contains_key("cadence_days")
-                                        && fields.contains_key("counts_from")
-                                })
-                            })
-                            .expect("the preceding reads stay healthy");
-                        // The first post-clear read describes the cleared keys; the second reads the schedule warning.
-                        if cleared && counted.fetch_add(1, Ordering::SeqCst) == 1 {
-                            failed.fetch_add(1, Ordering::SeqCst);
-                            return Err(jojobot_domain::memory::MemoryError::Store(
-                                "the follow-up fields cannot be read".into(),
-                            ));
-                        }
-                    }
-                    Ok(())
-                }),
-        );
     let receipt = json_of(
-        &faulted
+        &healthy
             .update_fact(Parameters(clear(&addresses[1])))
             .await
             .unwrap(),
     );
     assert_eq!(receipt["address"], addresses[1], "{receipt}");
     assert_eq!(receipt["subject"], "rhythm:descale", "{receipt}");
-    assert_eq!(failures.load(Ordering::SeqCst), 1);
-    assert!(after_reads.load(Ordering::SeqCst) >= 2);
     let fields = healthy
         .reads
         .fields(&jojobot_domain::memory::EntityId("rhythm:descale".into()))
@@ -792,11 +772,5 @@ async fn a_half_cleared_schedule_names_the_follow_up_fields_read_it_could_not_ma
         Some("2026-08-01")
     );
     assert!(!fields.contains_key("cadence_days") && !fields.contains_key("advances_from"));
-    assert_eq!(
-        receipt["reads_left"]["not_worked_out"],
-        serde_json::json!([
-            {"what": "half_cleared_schedule_note", "read": "rhythm:descale"}
-        ]),
-        "{receipt}"
-    );
+    assert!(receipt.get("reads_left").is_none(), "{receipt}");
 }

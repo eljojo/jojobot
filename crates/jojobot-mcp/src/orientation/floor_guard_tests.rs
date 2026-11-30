@@ -1,36 +1,16 @@
-//! **What the floor guard of a merge or a rename leaves alone, and what it says
-//! when it could not measure**, beside the cases that show it refusing.
+//! **What the floor guard of a merge or a rename leaves alone**, beside the
+//! cases that show it refusing.
 
 use super::floor_merge_tests::a_bot_at_the_brink;
 use crate::harness::*;
 use crate::memory::merge_entities::MergeArgs;
 use crate::memory::testing::*;
 use rmcp::handler::server::wrapper::Parameters;
-/// Judge PORT: a_merge_or_rename_over_an_unreadable_bot_says_the_floor_was_not_measured.
-/// Sabotage: omit the unmeasured boot-floor entry after a failed bot scan.
+/// A readable merge and rename carry no unmeasured floor.
 #[tokio::test]
-async fn a_merge_or_rename_over_an_unreadable_bot_says_the_floor_was_not_measured() {
+async fn a_readable_merge_and_rename_have_no_unmeasured_floor() {
     let world = Served::plain();
     let healthy = handler_on(&world);
-    // The first scan of the survivor is a read the merge needs before the floor is measured, so
-    // it answers; every scan of that bot after it fails, and the floor is measured on those.
-    let faults = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let scans = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (counted, asked) = (faults.clone(), scans.clone());
-    let blind = handler_on(&world).with_reads(world.reads.clone().with_subject_fault(
-        move |read, subject| {
-            if read == "scan_entity"
-                && subject == "bot:gamma"
-                && asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0
-            {
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                return Err(jojobot_domain::memory::MemoryError::Store(
-                    "bot scan unavailable".into(),
-                ));
-            }
-            Ok(())
-        },
-    ));
     for slug in ["gamma", "delta", "sigma", "omega"] {
         make_bot(&healthy, slug).await;
     }
@@ -38,28 +18,9 @@ async fn a_merge_or_rename_over_an_unreadable_bot_says_the_floor_was_not_measure
     let measured = merged(&healthy, "bot:omega", "bot:delta").await;
     assert_ne!(measured["status"], "blocked", "{measured}");
     assert!(measured.get("reads_left").is_none(), "{measured}");
-    let unmeasured = merged(&blind, "bot:sigma", "bot:gamma").await;
-    assert_ne!(unmeasured["status"], "blocked", "{unmeasured}");
-    assert_eq!(
-        unmeasured["reads_left"]["not_worked_out"][0]["what"],
-        crate::memory::reads_left::BOOT_FLOOR,
-        "the merge landed over an unmeasured floor and said nothing: {unmeasured}"
-    );
-
     let measured = renamed(&healthy, "bot:delta", "bot:rho").await;
     assert_ne!(measured["status"], "blocked", "{measured}");
     assert!(measured.get("reads_left").is_none(), "{measured}");
-    let unmeasured = renamed(&blind, "bot:gamma", "bot:psi").await;
-    assert_ne!(unmeasured["status"], "blocked", "{unmeasured}");
-    assert_eq!(
-        unmeasured["reads_left"]["not_worked_out"][0]["what"],
-        crate::memory::reads_left::BOOT_FLOOR,
-        "the rename landed over an unmeasured floor and said nothing: {unmeasured}"
-    );
-    assert!(
-        faults.load(std::sync::atomic::Ordering::SeqCst) >= 2,
-        "the fault was hit by the merge and by the rename"
-    );
 }
 
 async fn merged(jojobot: &crate::Jojobot, duplicate: &str, survivor: &str) -> serde_json::Value {

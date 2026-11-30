@@ -1848,27 +1848,30 @@ mod tests {
     }
 
     /// **An instance record that cannot be read refuses a post to the operator
-    /// with retry**, never as an instance with no operator (rule 130). Two
-    /// handlers over one State, the second unable to read the instance's
-    /// record: its post is refused with retry and opens nothing, and its boot
-    /// says the record could not be read rather than how to name an operator.
-    /// The same post through the healthy handler lands.
+    /// with retry**, never as an instance with no operator (rule 130). Damage
+    /// to the instance's merge chain refuses the post and opens nothing; boot
+    /// names the unreadable record instead of asking to name an operator.
+    /// The same post in a healthy instance of the fixture lands.
     /// Judge PORT: a_post_to_the_operator_over_an_unreadable_instance_record_is_refused_with_retry.
     /// Sabotage: take a failed read of the instance record as an instance that names no operator.
     #[tokio::test]
     async fn a_post_to_the_operator_over_an_unreadable_instance_record_is_refused_with_retry() {
-        let (healthy, blind) = crate::memory::testing::healthy_and_down(
-            crate::memory::testing::Down::FieldsOf("topic:instance"),
-        );
-        owning(&healthy, "epsilon").await;
-        name_the_operator(&healthy, "milhouse").await;
+        async fn operator_world() -> (Jojobot, crate::harness::Served) {
+            let world = crate::harness::Served::bare();
+            let healthy = crate::harness::handler_on(&world);
+            owning(&healthy, "epsilon").await;
+            name_the_operator(&healthy, "milhouse").await;
+            (healthy, world)
+        }
+        let (healthy, world) = operator_world().await;
+        world.damage_the_merge_chain_of("topic:instance");
 
         let refused = json_of(
-            &blind
+            &healthy
                 .post_message(Parameters(PostMessageArgs {
                     request_id: None,
                     to: "person:milhouse".into(),
-                    sid: as_bot(&blind, "epsilon"),
+                    sid: as_bot(&healthy, "epsilon"),
                     subject: None,
                     body: "for the operator".into(),
                     in_reply_to: None,
@@ -1882,13 +1885,15 @@ mod tests {
         assert_eq!(refused["fix_by"], "retry", "{refused}");
         assert!(boxes_owned_by(&healthy, "person:milhouse").await.is_empty());
 
-        let boot = crate::harness::boot_answering_dated(&blind, "epsilon", "new", None, None).await;
+        let boot =
+            crate::harness::boot_answering_dated(&healthy, "epsilon", "new", None, None).await;
         let said = boot["operator"].as_str().unwrap_or_default();
         assert!(
             said.contains("topic:instance") && !said.contains("add_entity"),
             "the boot says the record could not be read: {boot}"
         );
 
+        let (healthy, _) = operator_world().await;
         send(&healthy, "person:milhouse", "epsilon", "for the operator").await;
         assert_eq!(boxes_owned_by(&healthy, "person:milhouse").await.len(), 1);
     }

@@ -1751,14 +1751,26 @@ mod begin_retry {
     /// **A call that already has its day never reads the instance's zone.** A
     /// date the caller named, or a day the run stated at the door, settles the
     /// day on its own, and the zone is only the frame for a day nobody gave.
-    /// The watching handler panics if the instance's record is read, so the
-    /// named and the stated day each have to be answered without it. The zone
-    /// is still honoured when no day was given: the healthy handler, sharing
-    /// the store, is asked for it with a zone written.
+    /// The watching handler counts State reads, so the named and stated day
+    /// each have to be answered without one. The same counter must move when
+    /// no day was given and the instance's written zone decides the answer.
     #[tokio::test]
     async fn a_call_that_has_its_day_never_reads_the_instances_zone() {
         use crate::memory::testing::{Down, capture_args, capture_ok, healthy_and_down};
-        let (healthy, watching) = healthy_and_down(Down::InstanceRecord);
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (healthy, watching) = healthy_and_down(Down::Nothing);
+        let reads = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = reads.clone();
+        let watching = watching.with_reads(jojobot_domain::log::claims::Reads::new(
+            healthy
+                .reads
+                .claims_lender()
+                .expect("the world lends its State"),
+            std::sync::Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        ));
         make_bot(&healthy, "gamma").await;
         let plain = as_bot(&healthy, "gamma");
 
@@ -1767,6 +1779,11 @@ mod begin_retry {
             .await
             .expect("a named day is a day");
         assert_eq!(named.to_string(), "2026-03-01");
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "the named day reads no State"
+        );
 
         // A run that states its day at the door carries it on every call.
         let booted = boot_answering_dated(&healthy, "gamma", "new", Some("2026-02-02"), None).await;
@@ -1776,6 +1793,11 @@ mod begin_retry {
             .await
             .expect("a stated day is a day");
         assert_eq!(stated.to_string(), "2026-02-02");
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "the stated day reads no State"
+        );
 
         // The positive: with no day given, the instance's zone still decides
         // today. One of the widest zones is on another day than UTC.
@@ -1796,7 +1818,7 @@ mod begin_retry {
             },
         )
         .await;
-        let given_none = healthy
+        let given_none = watching
             .dated(None, Some(&plain))
             .await
             .expect("today in the instance's zone");
@@ -1806,6 +1828,10 @@ mod begin_retry {
                 .clock()
                 .today_in(&jiff::tz::TimeZone::get(zone).expect("a zone")),
             "a day nobody gave is answered in the instance's zone"
+        );
+        assert!(
+            reads.load(Ordering::SeqCst) > 0,
+            "the zone control reads State"
         );
     }
 }

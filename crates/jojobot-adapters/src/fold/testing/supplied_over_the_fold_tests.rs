@@ -1,5 +1,5 @@
 //! Scoped mention names and admission over the event log.
-use crate::testing::log_harness::LogHarness;
+use crate::testing::log_harness::{LogHarness, ObservedLog};
 use crate::testing::log_memory::LogMemory;
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::memory::owned::{Provision, Provisions};
@@ -1041,63 +1041,9 @@ async fn a_sets_only_edit_of_a_supplied_record_lands_through_the_fold_and_reads_
     );
 }
 
-struct ObservedLog {
-    inner: jojobot_domain::log::testing::InMemoryLog,
-    reads: std::sync::atomic::AtomicUsize,
-}
-impl ObservedLog {
-    fn calls(&self) -> usize {
-        self.reads.load(std::sync::atomic::Ordering::SeqCst)
-    }
-    fn reset(&self) {
-        self.reads.store(0, std::sync::atomic::Ordering::SeqCst);
-    }
-    fn seen(&self) -> usize {
-        self.calls()
-    }
-}
-#[async_trait::async_trait]
-impl jojobot_domain::log::LogStore for ObservedLog {
-    async fn validity(
-        &self,
-    ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
-        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.inner.validity().await
-    }
-    async fn append(
-        &self,
-        head: jojobot_domain::log::Position,
-        batch: &jojobot_domain::log::SealedBatch,
-    ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
-        self.inner.append(head, batch).await
-    }
-    async fn read_from(
-        &self,
-        position: jojobot_domain::log::Position,
-        bound: usize,
-    ) -> Result<Vec<jojobot_domain::log::SealedBatch>, jojobot_domain::log::LogError> {
-        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.inner.read_from(position, bound).await
-    }
-    async fn load_snapshot(
-        &self,
-    ) -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
-        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.inner.load_snapshot().await
-    }
-    async fn store_snapshot(
-        &self,
-        snapshot: &jojobot_domain::log::ValidatedSnapshot,
-    ) -> Result<(), jojobot_domain::log::LogError> {
-        self.inner.store_snapshot(snapshot).await
-    }
-}
 async fn observed_stack() -> (Store, Arc<ObservedLog>, Store) {
     use jojobot_domain::log::LogStore;
-    let observed = Arc::new(ObservedLog {
-        inner: Default::default(),
-        reads: Default::default(),
-    });
+    let observed = Arc::new(ObservedLog::default());
     let harness = LogHarness::boot_over_store_at(
         jojobot_domain::clock::Clock::Real,
         observed.clone(),

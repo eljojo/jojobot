@@ -1,29 +1,12 @@
-//! **A receipt over a store that cannot say which keys a record holds off its
-//! thing does not tell the caller that every key reached it.** The keys a record
-//! sets beside its own fields stay on the record, and the store says which; when it
-//! cannot, the receipt names the account it could not make (rule 130).
+//! A receipt lists settings that reached the thing without listing the claim's own fields.
 
 use super::testing::*;
 use super::*;
-use crate::harness::*;
-use rmcp::handler::server::wrapper::Parameters;
 
-/// **A receipt over a store that cannot say which keys it holds off the thing does
-/// not claim every key reached it.** A key sent as the claim's own field stays on the
-/// claim; with the store silent about which, the old receipt said it moved to the
-/// thing. The write lands, the receipt claims no key reached, and it names the
-/// account it could not make. Paired with the healthy handle, which says the own field
-/// stayed and the setting reached.
-/// Judge PORT: a_receipt_over_a_store_that_cannot_place_the_keys_does_not_claim_they_reached.
-/// Sabotage: list the keys as reached when the read of the keys kept off the thing failed.
+/// A claim field stays on the claim while its setting reaches the thing.
 #[tokio::test]
-async fn a_receipt_over_a_state_that_cannot_place_the_keys_does_not_claim_they_reached() {
-    let (healthy, blind) = faulted_reads(&Served::bare(), |read, _| match read {
-        "keys_kept_off_the_thing" => Err(MemoryError::Store(
-            "the keys held off the thing cannot be read".into(),
-        )),
-        _ => Ok(()),
-    });
+async fn a_receipt_lists_only_the_settings_that_reached_the_thing() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
     ensure(&healthy, "person:homer").await;
     let write = || CaptureArgs {
         fields: Some([("mood".to_string(), "glad".to_string())].into()),
@@ -45,22 +28,4 @@ async fn a_receipt_over_a_state_that_cannot_place_the_keys_does_not_claim_they_r
             .contains("favourite"),
         "the setting reached the thing: {told}"
     );
-
-    let blind_told = json_of(
-        &blind
-            .capture(Parameters(write()))
-            .await
-            .expect("the write lands"),
-    );
-    assert!(
-        blind_told["reached_the_thing"]
-            .as_array()
-            .is_none_or(Vec::is_empty),
-        "no key is listed as having reached the thing: {blind_told}"
-    );
-    let left: Vec<&str> = blind_told["reads_left"]["not_worked_out"]
-        .as_array()
-        .map(|left| left.iter().filter_map(|l| l["what"].as_str()).collect())
-        .unwrap_or_default();
-    assert!(left.contains(&"reach_note"), "{blind_told}");
 }

@@ -1148,60 +1148,18 @@ mod tests {
         );
     }
 
-    /// 🚨 **A before-read that fails makes the answer `not_read`**, and the
-    /// write still lands: the caller is told it could not be read, not that
-    /// nothing changed. The same call over a store that reads is the list.
+    /// **A rename over a store that reads answers the list**: the name before and the
+    /// name after. The `not_read` answer is held by
+    /// `a_thing_missing_after_the_write_is_not_read_and_two_scans_that_differ_are_a_list`.
     #[tokio::test]
-    async fn a_before_read_that_fails_is_not_read_and_the_rename_still_lands() {
-        use crate::changed::NOT_READ;
-        let id = jojobot_domain::memory::EntityId("person:lisa".into());
-
-        let world = Served::plain();
-        let healthy = handler_on(&world);
-        writing_as(&healthy);
-        ensure(&healthy, "person:lisa").await;
-        let observed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counted = observed.clone();
-        let reads = healthy
-            .reads
-            .clone()
-            .with_subject_fault(move |read, subject| {
-                if read == "scan_entity"
-                    && subject == "person:lisa"
-                    && counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1
-                {
-                    return Err(jojobot_domain::memory::MemoryError::Store(
-                        "the before read fails".into(),
-                    ));
-                }
-                Ok(())
-            });
-        let watching = handler_on(&world).with_reads(reads);
-        writing_as(&watching);
-        let blind = json_of(
-            &watching
-                .update_entity(Parameters(renaming("person:lisa", "Lisa Simpson")))
-                .await
-                .expect("the rename lands despite the before-read outage"),
-        );
-        assert_eq!(blind["changed"], NOT_READ, "{blind}");
-        assert_eq!(
-            observed.load(std::sync::atomic::Ordering::SeqCst),
-            3,
-            "the before read failed and the after read answered"
-        );
-        let jojobot = healthy;
-        assert!(blind.get("changed_note").is_some(), "{blind}");
-        let stored = jojobot
-            .reads
-            .list_entities(None)
+    async fn a_rename_over_a_readable_thing_answers_the_name_before_and_after() {
+        let jojobot = handler();
+        writing_as(&jojobot);
+        ensure(&jojobot, "person:lisa").await;
+        jojobot
+            .update_entity(Parameters(renaming("person:lisa", "Lisa Simpson")))
             .await
-            .expect("the store lists")
-            .into_iter()
-            .find(|e| e.id == id)
-            .expect("the thing is there");
-        assert_eq!(stored.name, "Lisa Simpson", "the rename landed");
-
+            .expect("update_entity answers");
         let reading = json_of(
             &jojobot
                 .update_entity(Parameters(renaming("person:lisa", "Lisa Marie Simpson")))

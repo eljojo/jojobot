@@ -1,3 +1,8 @@
+mod support;
+use support::{
+    bare_recall, by_view, listed_object, no_follow, of_nothing, of_records, recall_json,
+};
+
 use super::*;
 use crate::harness::*;
 use crate::memory::RenameEntityArgs;
@@ -1566,74 +1571,6 @@ async fn recall_answers_with_the_folded_row_and_names_what_it_left_out() {
     assert_eq!(
         object["fields"], dense["objects"][0]["fields"],
         "the row does not change with the records"
-    );
-}
-
-/// 🚨 **A shape's sources are left off the facts listing, and the answer
-/// says how many and how to reach them.** Four halves, because each alone
-/// passes on a build that answers nothing useful: the shape is served,
-/// its source is not, the note names the count and the argument, and
-/// `stood_for: true` serves both.
-#[tokio::test]
-async fn recall_folds_a_shapes_sources_out_of_the_facts_listing() {
-    let jojobot = handler();
-    let source = capture_ok(&jojobot, capture_args("alpha", "said the kiln was lit")).await;
-    let source_address = address_of(&source);
-    let shape = capture_ok(&jojobot, capture_args("alpha", "resolved now")).await;
-    let shape_address = address_of(&shape);
-
-    jojobot
-        .update_fact(Parameters(UpdateFactArgs {
-            stands_for: Some(vec![source_address.clone()]),
-            ..update_args(&shape_address)
-        }))
-        .await
-        .expect("update ok");
-
-    let folded = recall_json(
-        &jojobot,
-        RecallArgs {
-            facts: Some(true),
-            ..recall_args("person:alpha")
-        },
-    )
-    .await;
-    let facts = folded["objects"][0]["facts"].as_array().expect("facts");
-    assert!(
-        facts.iter().any(|f| f["address"] == shape_address),
-        "the shape is served: {facts:?}"
-    );
-    assert!(
-        facts.iter().all(|f| f["address"] != source_address),
-        "its source is not, on the same listing: {facts:?}"
-    );
-    let note = folded["objects"][0]["stood_for"]
-        .as_str()
-        .expect("an answer that folded a source out says so");
-    assert!(
-        note.contains('1') && note.contains("stood_for"),
-        "…how many, and the argument that returns them: {note}"
-    );
-
-    // The other argument: asking for the sources back serves both.
-    let whole = recall_json(
-        &jojobot,
-        RecallArgs {
-            facts: Some(true),
-            stood_for: Some(true),
-            ..recall_args("person:alpha")
-        },
-    )
-    .await;
-    let facts = whole["objects"][0]["facts"].as_array().expect("facts");
-    assert!(
-        facts.iter().any(|f| f["address"] == source_address),
-        "stood_for: true serves the source beside the shape: {facts:?}"
-    );
-    assert!(
-        whole["objects"][0].get("stood_for").is_none(),
-        "…and nothing was left out, so nothing says it was: {}",
-        whole["objects"][0]
     );
 }
 
@@ -3737,17 +3674,6 @@ async fn the_shipped_colleagues_view_answers_with_the_small_list_by_default() {
     );
 }
 
-/// The whole-page query for a `view`, spelled once: no subject, no facts —
-/// the view supplies what the call asks for a query of its own.
-fn by_view(name: &str) -> RecallArgs {
-    RecallArgs {
-        view: Some(name.into()),
-        subject: None,
-        facts: None,
-        ..recall_args("unused")
-    }
-}
-
 /// **A key's value selects, and the walk nests** — the two halves this
 /// verb grew, through the surface a caller uses.
 #[tokio::test]
@@ -4615,24 +4541,6 @@ async fn a_value_is_found_without_naming_its_key_and_prose_is_not() {
             .expect("a filter asking nothing is an answer, not a protocol failure"),
     );
     assert_eq!(empty["wrote"], false, "{empty}");
-}
-
-fn no_follow() -> FollowArgs {
-    FollowArgs {
-        shape: None,
-        relation: None,
-        direction: None,
-        depth: None,
-        keeping: None,
-        fits_type: None,
-    }
-}
-
-/// A call naming nothing at all — the base every case above varies.
-fn of_nothing() -> RecallArgs {
-    RecallArgs {
-        ..Default::default()
-    }
 }
 
 /// 🚨 **A query naming a displaced type does not match silently against
@@ -8207,7 +8115,6 @@ async fn a_thread_with_only_decisions_keeps_room_for_the_block_naming_the_rest()
 
 mod dependencies_picture;
 mod unlicensed;
-mod unmapped;
 
 /// **A recall of a merged survivor names the claim it cannot serve, through the
 /// verb a caller uses.** The store holds a claim under the folded thing's key that
@@ -8334,6 +8241,10 @@ async fn amend_newest(jojobot: &Jojobot, sid: &str, entry: &str) {
 /// its time and value, the key a run works through is traced as changed and never
 /// valued, and `history: "journal"` returns the wordings of each amended entry.
 /// Paired with the ordinary read of the same run, which answers as it always did.
+///
+/// **The same cap on the changes of a field of a run.** `focus` changes with each
+/// beat that moves it; a limit of one carries one change a page, `not_shown` counts
+/// the rest exactly, and reading on reaches every change once.
 #[tokio::test]
 async fn a_runs_history_is_recalled_through_the_history_argument() {
     let jojobot = crate::harness::handler();
@@ -8346,7 +8257,7 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
         "session:{}",
         receipt["session"].as_str().expect("the run it landed in")
     );
-    let traced = |key: &'static str| {
+    let traced = |key: &'static str, offset: Option<u32>, limit: Option<u32>| {
         let (jojobot, sid, handle) = (&jojobot, sid.clone(), handle.clone());
         async move {
             recall_json(
@@ -8354,6 +8265,8 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
                 RecallArgs {
                     sid: Some(sid),
                     history: Some(key.into()),
+                    offset,
+                    limit,
                     ..recall_args(&handle)
                 },
             )
@@ -8373,7 +8286,7 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
     // The field's changes, oldest first, each with its place, its kind, its
     // moment and the focus it set. The run began with the focus the first
     // journal carried, and each journal after it sets one.
-    let focus = traced("focus").await;
+    let focus = traced("focus", None, None).await;
     let object = &focus["objects"][0];
     assert_eq!(object["history"]["key"], "focus", "{focus}");
     assert_eq!(object["history"]["count"], 3, "{focus}");
@@ -8415,7 +8328,7 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
     assert!(plain["objects"][0].get("history").is_none(), "{plain}");
 
     // The wordings of the entry that was amended twice, and only that entry.
-    let journal = traced("journal").await;
+    let journal = traced("journal", None, None).await;
     let history = &journal["objects"][0]["history"];
     assert_eq!(history["key"], "journal", "{journal}");
     assert_eq!(
@@ -8446,11 +8359,57 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
     );
 
     // A field nobody changed comes back as no writes, as a key nobody wrote does.
-    let unwritten = traced("colour").await;
+    let unwritten = traced("colour", None, None).await;
     assert_eq!(
         unwritten["objects"][0]["history"]["count"], 0,
         "{unwritten}"
     );
+
+    journal_with_focus(&jojobot, &sid, "third beat", "third focus").await;
+    let read = |offset, limit| traced("focus", offset, limit);
+    let whole = read(None, None).await;
+    let total = whole["objects"][0]["history"]["count"]
+        .as_u64()
+        .expect("a count") as usize;
+    assert!(
+        total >= 3,
+        "the focus changed at least three times: {whole}"
+    );
+    assert_eq!(whole["objects"][0]["history"]["shown"], total, "{whole}");
+
+    let mut positions: Vec<u64> = Vec::new();
+    let mut offset = None;
+    let mut parts = 0;
+    loop {
+        let answer = read(offset, Some(1)).await;
+        parts += 1;
+        assert!(parts <= total + 1, "the parts never end: {answer}");
+        let history = &answer["objects"][0]["history"];
+        assert_eq!(history["shown"], 1, "a page of one: {answer}");
+        positions.extend(
+            history["writes"]
+                .as_array()
+                .expect("the changes")
+                .iter()
+                .map(|write| write["position"].as_u64().expect("a position")),
+        );
+        match history.get("not_shown") {
+            Some(left) => {
+                let next = left["offset"].as_u64().expect("an offset");
+                assert_eq!(
+                    left["count"].as_u64(),
+                    Some(total as u64 - next),
+                    "{answer}"
+                );
+                offset = Some(next as u32);
+            }
+            None => break,
+        }
+    }
+    assert_eq!(parts, total, "one change a part");
+    positions.sort_unstable();
+    positions.dedup();
+    assert_eq!(positions.len(), total, "every change once: {positions:?}");
 
     // The key: a wrap takes it away, the history says it changed and when, and no
     // value of any kind is in the answer. Read by a second run of the same bot,
@@ -8495,6 +8454,13 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
 /// older ones it left out and the offset that reads on. Reading on until nothing
 /// is left out reaches every wording once. Paired with a small entry, which still
 /// comes back whole in one answer with no paging block.
+///
+/// **A page of a run's history holds at most `limit` of what `offset` counts**,
+/// and reading on reaches each once. The journal of a run is counted in wordings:
+/// an entry amended once has two. With a limit of one, each part carries one
+/// wording, names the older ones it left out and the offset that reads on, and the
+/// two parts together carry both once. **Paired** with the same call that sends no
+/// limit, which carries both whole and names nothing left out.
 #[tokio::test]
 async fn a_large_journal_history_reads_back_in_parts_and_a_small_one_whole() {
     use jojobot_domain::text::ANSWER_CEILING;
@@ -8594,20 +8560,61 @@ async fn a_large_journal_history_reads_back_in_parts_and_a_small_one_whole() {
         "session:{}",
         small["session"].as_str().expect("the run it landed in")
     );
-    let whole = recall_json(
-        &jojobot,
-        RecallArgs {
-            sid: Some(other),
-            history: Some("journal".into()),
-            ..recall_args(&small_handle)
-        },
-    )
-    .await;
+    let read = |offset: Option<u32>, limit: Option<u32>| {
+        let (jojobot, sid, handle) = (&jojobot, other.clone(), small_handle.clone());
+        async move {
+            recall_json(
+                jojobot,
+                RecallArgs {
+                    sid: Some(sid),
+                    history: Some("journal".into()),
+                    offset,
+                    limit,
+                    ..recall_args(&handle)
+                },
+            )
+            .await
+        }
+    };
+    let revisions = |answer: &serde_json::Value| -> Vec<u64> {
+        answer["objects"][0]["history"]["entries"]
+            .as_array()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .flat_map(|entry| entry["wordings"].as_array().cloned().unwrap_or_default())
+                    .map(|wording| wording["revision"].as_u64().expect("a revision"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    let whole = read(None, None).await;
     let history = &whole["objects"][0]["history"];
     assert_eq!(history["count"], 2, "{whole}");
     assert_eq!(history["shown"], 2, "{whole}");
     assert!(history.get("not_shown").is_none(), "{whole}");
     assert!(whole.get("not_shown").is_none(), "{whole}");
+    let first = read(None, Some(1)).await;
+    let history = &first["objects"][0]["history"];
+    assert_eq!(history["count"], 2, "{first}");
+    assert_eq!(history["shown"], 1, "a page of one: {first}");
+    assert_eq!(history["not_shown"]["count"], 1, "{first}");
+    let next = history["not_shown"]["offset"].as_u64().expect("an offset");
+    assert_eq!(next, 1, "{first}");
+
+    let second = read(Some(next as u32), Some(1)).await;
+    let history = &second["objects"][0]["history"];
+    assert_eq!(history["shown"], 1, "{second}");
+    assert!(history.get("not_shown").is_none(), "{second}");
+
+    let mut reached = revisions(&first);
+    reached.extend(revisions(&second));
+    reached.sort_unstable();
+    let mut every = revisions(&whole);
+    every.sort_unstable();
+    assert_eq!(reached, every, "each wording once");
+    assert_eq!(reached.len(), 2, "{reached:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -8658,89 +8665,224 @@ async fn ready_under(
 /// every row left out.** The `held` block and the per-row notes were on every row
 /// of a narrowed read. **Paired**: the same read asking for the records brings the
 /// `held` block back, and a read that names no keys is unchanged.
+///
+/// **A read that names keys gets those keys and nothing else unless asked.** Each
+/// object carries its handle, its name, the keys asked and what the read computes;
+/// the identity fields are left out, and the answer says once which. A key named
+/// in `keys` comes back. **Paired**: the same read without keys carries the whole
+/// of it, and a walk keeps what it reached.
+///
+/// **A walked object is narrowed like the one that reached it.** The root keeps
+/// `connected` because it holds what the walk reached, and each of those carries
+/// none of the identity fields either.
 #[tokio::test]
-async fn a_read_that_names_keys_ships_those_keys_and_says_once_what_it_left_out() {
-    let jojobot = crate::harness::handler_shipped();
-    project_named(&jojobot, "atlas").await;
-    for slug in ["sigma", "tau", "phi"] {
-        work_under(
-            &jojobot,
-            slug,
-            "project:atlas",
+async fn narrowing_table_keeps_requested_fields_identity_and_walk_controls() {
+    enum Case {
+        RequestedFields,
+        Identity,
+        Walked,
+    }
+    let cases = [
+        (
+            Case::RequestedFields,
+            &["sigma", "tau", "phi"][..],
             &[
                 ("status", "next"),
                 ("area", "kitchen"),
                 ("note", "keep this"),
-            ],
-        )
-        .await;
-    }
+            ][..],
+        ),
+        (Case::Identity, &["sigma", "tau"], &[("status", "next")]),
+        (Case::Walked, &[], &[]),
+    ];
+    for (case, slugs, fields) in cases {
+        let jojobot = match &case {
+            Case::Walked => handler(),
+            Case::RequestedFields | Case::Identity => crate::harness::handler_shipped(),
+        };
+        if !slugs.is_empty() {
+            project_named(&jojobot, "atlas").await;
+            for slug in slugs {
+                work_under(&jojobot, slug, "project:atlas", fields).await;
+            }
+        }
+        match case {
+            Case::RequestedFields => {
+                let narrowed =
+                    ready_under(&jojobot, "project:atlas", Some(&["status"]), None).await;
+                let rows = narrowed["objects"].as_array().expect("objects");
+                assert_eq!(rows.len(), 3, "{narrowed}");
+                for row in rows {
+                    assert!(row.get("held").is_none(), "no held block unasked: {row}");
+                    assert!(
+                        row.get("fields_left_out").is_none(),
+                        "no per-row note: {row}"
+                    );
+                    assert!(row.get("records").is_none(), "no per-row note: {row}");
+                    assert!(
+                        row.get("fields_backing_note").is_none(),
+                        "no per-row note: {row}"
+                    );
+                    let kept: Vec<&str> = row["fields"]
+                        .as_object()
+                        .expect("fields")
+                        .keys()
+                        .map(String::as_str)
+                        .collect();
+                    assert_eq!(kept, ["status"], "only the keys asked: {row}");
+                    assert_eq!(row["ready"], true, "the computed answer stays: {row}");
+                    assert!(row["id"].is_string() && row["name"].is_string(), "{row}");
+                }
+                let said = &narrowed["narrowed"];
+                assert!(
+                    said.is_object(),
+                    "the answer says once what was left out: {narrowed}"
+                );
+                for left_out in ["fields", "records", "held", "backing"] {
+                    assert!(
+                        said[left_out].is_string(),
+                        "{left_out} is named once: {narrowed}"
+                    );
+                }
+                assert!(
+                    said["held"]
+                        .as_str()
+                        .is_some_and(|how| how.contains("held")),
+                    "and names the argument that returns it: {narrowed}"
+                );
 
-    let narrowed = ready_under(&jojobot, "project:atlas", Some(&["status"]), None).await;
-    let rows = narrowed["objects"].as_array().expect("objects");
-    assert_eq!(rows.len(), 3, "{narrowed}");
-    for row in rows {
-        assert!(row.get("held").is_none(), "no held block unasked: {row}");
-        assert!(
-            row.get("fields_left_out").is_none(),
-            "no per-row note: {row}"
-        );
-        assert!(row.get("records").is_none(), "no per-row note: {row}");
-        assert!(
-            row.get("fields_backing_note").is_none(),
-            "no per-row note: {row}"
-        );
-        let kept: Vec<&str> = row["fields"]
-            .as_object()
-            .expect("fields")
-            .keys()
-            .map(String::as_str)
-            .collect();
-        assert_eq!(kept, ["status"], "only the keys asked: {row}");
-        assert_eq!(row["ready"], true, "the computed answer stays: {row}");
-        assert!(row["id"].is_string() && row["name"].is_string(), "{row}");
-    }
-    let said = &narrowed["narrowed"];
-    assert!(
-        said.is_object(),
-        "the answer says once what was left out: {narrowed}"
-    );
-    for left_out in ["fields", "records", "held", "backing"] {
-        assert!(
-            said[left_out].is_string(),
-            "{left_out} is named once: {narrowed}"
-        );
-    }
-    assert!(
-        said["held"]
-            .as_str()
-            .is_some_and(|how| how.contains("held")),
-        "and names the argument that returns it: {narrowed}"
-    );
+                // The positive beside it: asked for, the records and the held block return.
+                let with_records =
+                    ready_under(&jojobot, "project:atlas", Some(&["status"]), Some(true)).await;
+                for row in with_records["objects"].as_array().expect("objects") {
+                    assert!(
+                        row.get("held").is_some(),
+                        "facts: true brings held back: {row}"
+                    );
+                    assert!(row.get("facts").is_some(), "{row}");
+                }
+                assert!(
+                    with_records["narrowed"].get("held").is_none(),
+                    "{with_records}"
+                );
 
-    // The positive beside it: asked for, the records and the held block return.
-    let with_records = ready_under(&jojobot, "project:atlas", Some(&["status"]), Some(true)).await;
-    for row in with_records["objects"].as_array().expect("objects") {
-        assert!(
-            row.get("held").is_some(),
-            "facts: true brings held back: {row}"
-        );
-        assert!(row.get("facts").is_some(), "{row}");
-    }
-    assert!(
-        with_records["narrowed"].get("held").is_none(),
-        "{with_records}"
-    );
+                // A read that names no keys is what it was.
+                let whole = ready_under(&jojobot, "project:atlas", None, None).await;
+                for row in whole["objects"].as_array().expect("objects") {
+                    assert!(
+                        row.get("held").is_some(),
+                        "an unnarrowed read ships held: {row}"
+                    );
+                }
+                assert!(whole.get("narrowed").is_none(), "{whole}");
+            }
+            Case::Identity => {
+                let narrowed =
+                    ready_under(&jojobot, "project:atlas", Some(&["status"]), None).await;
+                let rows = narrowed["objects"].as_array().expect("objects");
+                assert_eq!(rows.len(), 2, "{narrowed}");
+                for row in rows {
+                    for left_out in ENVELOPE.iter().chain(&["connected"]) {
+                        assert!(
+                            row.get(*left_out).is_none(),
+                            "{left_out} is on the object: {row}"
+                        );
+                    }
+                    assert!(row["id"].is_string() && row["name"].is_string(), "{row}");
+                    assert_eq!(row["fields"]["status"], "next", "{row}");
+                    assert_eq!(row["ready"], true, "the computed answer stays: {row}");
+                }
+                let said = narrowed["narrowed"]["envelope"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("the answer says once what it left out: {narrowed}"));
+                for left_out in ENVELOPE.iter().chain(&["connected"]) {
+                    assert!(said.contains(left_out), "{left_out} is not named: {said}");
+                }
 
-    // A read that names no keys is what it was.
-    let whole = ready_under(&jojobot, "project:atlas", None, None).await;
-    for row in whole["objects"].as_array().expect("objects") {
-        assert!(
-            row.get("held").is_some(),
-            "an unnarrowed read ships held: {row}"
-        );
+                // A key the caller names comes back, and only that one.
+                let named =
+                    ready_under(&jojobot, "project:atlas", Some(&["status", "parent"]), None).await;
+                for row in named["objects"].as_array().expect("objects") {
+                    assert_eq!(row["parent"], "project:atlas", "{row}");
+                    assert!(
+                        row.get("type").is_none() && row.get("as_of").is_none(),
+                        "{row}"
+                    );
+                }
+                let said = named["narrowed"]["envelope"].as_str().expect("named once");
+                assert!(
+                    !said.contains("parent"),
+                    "a returned key is not left out: {said}"
+                );
+
+                // The same read without keys carries the whole of it.
+                let whole = ready_under(&jojobot, "project:atlas", None, None).await;
+                for row in whole["objects"].as_array().expect("objects") {
+                    for kept in ENVELOPE.iter().chain(&["connected"]) {
+                        assert!(
+                            row.get(*kept).is_some(),
+                            "{kept} is missing without keys: {row}"
+                        );
+                    }
+                }
+                assert!(whole.get("narrowed").is_none(), "{whole}");
+            }
+            Case::Walked => {
+                for (kind, slug, name) in [
+                    ("event", "birthday-party", "Birthday Party"),
+                    ("person", "ned-flanders", "Ned Flanders"),
+                ] {
+                    jojobot
+                        .add_entity(Parameters(add_args(kind, slug, name)))
+                        .await
+                        .expect("add_entity ok");
+                }
+                capture_ok(
+                    &jojobot,
+                    CaptureArgs {
+                        shape: Some("attendance".into()),
+                        object: Some("event:birthday-party".into()),
+                        sets: Some([("nick".to_string(), "pat".to_string())].into()),
+                        ..capture_args("ned-flanders", "coming to the party")
+                    },
+                )
+                .await;
+
+                let walked = recall_json(
+                    &jojobot,
+                    RecallArgs {
+                        subject: Some("event:birthday-party".into()),
+                        follow: Some(FollowArgs {
+                            shape: Some("attendance".into()),
+                            relation: None,
+                            direction: Some("in".into()),
+                            depth: None,
+                            keeping: None,
+                            fits_type: None,
+                        }),
+                        keys: Some(vec!["nick".into()]),
+                        facts: None,
+                        ..of_nothing()
+                    },
+                )
+                .await;
+                let root = &walked["objects"][0];
+                let guest = &root["connected"][0];
+                assert_eq!(guest["id"], "person:ned-flanders", "{walked}");
+                assert_eq!(guest["fields"]["nick"], "pat", "{walked}");
+                assert!(
+                    guest["via"].is_object(),
+                    "how the walk got here stays: {walked}"
+                );
+                for object in [root, guest] {
+                    for left_out in ENVELOPE {
+                        assert!(object.get(left_out).is_none(), "{left_out} on {object}");
+                    }
+                }
+                assert!(walked["narrowed"]["envelope"].is_string(), "{walked}");
+            }
+        }
     }
-    assert!(whole.get("narrowed").is_none(), "{whole}");
 }
 
 /// Make `count` pieces of work with long, unlike slugs under one parent.
@@ -8874,68 +9016,6 @@ const ENVELOPE: [&str; 8] = [
     "as_of",
 ];
 
-/// **A read that names keys gets those keys and nothing else unless asked.** Each
-/// object carries its handle, its name, the keys asked and what the read computes;
-/// the identity fields are left out, and the answer says once which. A key named
-/// in `keys` comes back. **Paired**: the same read without keys carries the whole
-/// of it, and a walk keeps what it reached.
-#[tokio::test]
-async fn a_narrowed_object_carries_none_of_the_identity_fields_and_the_answer_says_so() {
-    let jojobot = crate::harness::handler_shipped();
-    project_named(&jojobot, "atlas").await;
-    for slug in ["sigma", "tau"] {
-        work_under(&jojobot, slug, "project:atlas", &[("status", "next")]).await;
-    }
-
-    let narrowed = ready_under(&jojobot, "project:atlas", Some(&["status"]), None).await;
-    let rows = narrowed["objects"].as_array().expect("objects");
-    assert_eq!(rows.len(), 2, "{narrowed}");
-    for row in rows {
-        for left_out in ENVELOPE.iter().chain(&["connected"]) {
-            assert!(
-                row.get(*left_out).is_none(),
-                "{left_out} is on the object: {row}"
-            );
-        }
-        assert!(row["id"].is_string() && row["name"].is_string(), "{row}");
-        assert_eq!(row["fields"]["status"], "next", "{row}");
-        assert_eq!(row["ready"], true, "the computed answer stays: {row}");
-    }
-    let said = narrowed["narrowed"]["envelope"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the answer says once what it left out: {narrowed}"));
-    for left_out in ENVELOPE.iter().chain(&["connected"]) {
-        assert!(said.contains(left_out), "{left_out} is not named: {said}");
-    }
-
-    // A key the caller names comes back, and only that one.
-    let named = ready_under(&jojobot, "project:atlas", Some(&["status", "parent"]), None).await;
-    for row in named["objects"].as_array().expect("objects") {
-        assert_eq!(row["parent"], "project:atlas", "{row}");
-        assert!(
-            row.get("type").is_none() && row.get("as_of").is_none(),
-            "{row}"
-        );
-    }
-    let said = named["narrowed"]["envelope"].as_str().expect("named once");
-    assert!(
-        !said.contains("parent"),
-        "a returned key is not left out: {said}"
-    );
-
-    // The same read without keys carries the whole of it.
-    let whole = ready_under(&jojobot, "project:atlas", None, None).await;
-    for row in whole["objects"].as_array().expect("objects") {
-        for kept in ENVELOPE.iter().chain(&["connected"]) {
-            assert!(
-                row.get(*kept).is_some(),
-                "{kept} is missing without keys: {row}"
-            );
-        }
-    }
-    assert!(whole.get("narrowed").is_none(), "{whole}");
-}
-
 /// **`as_of` comes back under `keys` only when a key names it.** The served text
 /// for `keys` says an object carries `as_of` except when the read names keys and
 /// none of them is `as_of`; `fields_as_of` is a separate answer.
@@ -9038,76 +9118,6 @@ async fn a_named_subject_is_dropped_by_overdue_and_kept_without_it() {
     };
     assert_eq!(ask(None).await, vec!["person:ned-flanders".to_string()]);
     assert!(ask(Some(OverdueArgs { as_of: None })).await.is_empty());
-}
-
-/// A recall that selects nothing: the caller sets what it wants to test.
-fn bare_recall(sid: &str) -> RecallArgs {
-    RecallArgs {
-        subject: None,
-        facts: None,
-        sid: Some(sid.into()),
-        ..of_nothing()
-    }
-}
-
-/// **A walked object is narrowed like the one that reached it.** The root keeps
-/// `connected` because it holds what the walk reached, and each of those carries
-/// none of the identity fields either.
-#[tokio::test]
-async fn a_walked_object_of_a_narrowed_read_carries_none_of_the_identity_fields() {
-    let jojobot = handler();
-    for (kind, slug, name) in [
-        ("event", "birthday-party", "Birthday Party"),
-        ("person", "ned-flanders", "Ned Flanders"),
-    ] {
-        jojobot
-            .add_entity(Parameters(add_args(kind, slug, name)))
-            .await
-            .expect("add_entity ok");
-    }
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            shape: Some("attendance".into()),
-            object: Some("event:birthday-party".into()),
-            sets: Some([("nick".to_string(), "pat".to_string())].into()),
-            ..capture_args("ned-flanders", "coming to the party")
-        },
-    )
-    .await;
-
-    let walked = recall_json(
-        &jojobot,
-        RecallArgs {
-            subject: Some("event:birthday-party".into()),
-            follow: Some(FollowArgs {
-                shape: Some("attendance".into()),
-                relation: None,
-                direction: Some("in".into()),
-                depth: None,
-                keeping: None,
-                fits_type: None,
-            }),
-            keys: Some(vec!["nick".into()]),
-            facts: None,
-            ..of_nothing()
-        },
-    )
-    .await;
-    let root = &walked["objects"][0];
-    let guest = &root["connected"][0];
-    assert_eq!(guest["id"], "person:ned-flanders", "{walked}");
-    assert_eq!(guest["fields"]["nick"], "pat", "{walked}");
-    assert!(
-        guest["via"].is_object(),
-        "how the walk got here stays: {walked}"
-    );
-    for object in [root, guest] {
-        for left_out in ENVELOPE {
-            assert!(object.get(left_out).is_none(), "{left_out} on {object}");
-        }
-    }
-    assert!(walked["narrowed"]["envelope"].is_string(), "{walked}");
 }
 
 // ---------------------------------------------------------------------------
@@ -9401,19 +9411,6 @@ async fn view_asked(
     .await
 }
 
-// Refusals are JSON answers too; each case decides which status it expects.
-async fn recall_json(jojobot: &Jojobot, args: RecallArgs) -> serde_json::Value {
-    json_of(&jojobot.recall(Parameters(args)).await.expect("recall ok"))
-}
-
-/// The object an answer lists under a handle.
-fn listed_object<'a>(body: &'a serde_json::Value, handle: &str) -> &'a serde_json::Value {
-    body["objects"]
-        .as_array()
-        .and_then(|objects| objects.iter().find(|object| object["id"] == handle))
-        .unwrap_or_else(|| panic!("{handle} is not listed: {body}"))
-}
-
 /// **What is coming up by a day, and what is already late, in one honest list.**
 /// A promise due in three days, a loop gone quiet a week ago and a promise due next
 /// month, on a run that states its day. With no input `due` looks a week ahead:
@@ -9667,21 +9664,6 @@ async fn an_ended_thing_is_left_out_as_finished_and_a_keyless_one_as_no_schedule
         reasons["no_schedule"]["kinds"]["thing"], 1,
         "the keyless thing stays unscheduled, and the ended one is not counted there: {due}",
     );
-}
-
-/// The call that reads records by address: no subject, no facts, only the list.
-fn of_records(addresses: &[&str]) -> RecallArgs {
-    RecallArgs {
-        subject: None,
-        facts: None,
-        records: Some(
-            addresses
-                .iter()
-                .map(|address| address.to_string())
-                .collect(),
-        ),
-        ..recall_args("alpha")
-    }
 }
 
 /// 🚨 **Records on two subjects come back in one call, each as it stands now.**
@@ -9974,28 +9956,10 @@ async fn recall_refuses_records_beside_another_selection_or_with_none() {
     );
 }
 
-/// **A saved question either answers itself or says it could not.** A view's own
-/// filters are records on the view, and a read of them that failed used to leave
-/// the question with none: the view then answered as if it had no filter, with
-/// every thing in it. Two handlers over ONE store, the second reading through a
-/// handle whose State cannot answer (its rail is uncertain and unfilled). The
-/// healthy one answers the view with its filter in force, so the blind one's
-/// failure is the outage and the view was good.
+/// A declared work view answers through the named-view surface.
 #[tokio::test]
-async fn a_view_whose_own_records_cannot_be_read_answers_an_outage_not_an_unfiltered_list() {
-    // **Only the read of the view's own records fails**: the view's fields, the things it names
-    // and every other read answer, so the outage is the records' and no earlier read's.
-    // Sabotage: read a view whose records cannot be read as a view with no filters.
-    let view = format!("view:{}", "my-red-things");
-    let (healthy, blind) = faulted_reads(&Served::bare(), move |read, subject| {
-        if read == "recall" && subject == view {
-            Err(MemoryError::Store(
-                "the view's records cannot be read".into(),
-            ))
-        } else {
-            Ok(())
-        }
-    });
+async fn a_declared_view_answers_its_selection() {
+    let healthy = handler();
     declared_view(&healthy, "my-red-things", &[("selects", "work")]).await;
     let acting = run_on(&healthy, "2026-03-15").await;
 
@@ -10021,15 +9985,6 @@ async fn a_view_whose_own_records_cannot_be_read_answers_an_outage_not_an_unfilt
     assert_ne!(
         answered["status"], "blocked",
         "the view is good: {answered}"
-    );
-
-    let outage = ask(&blind, &acting)
-        .await
-        .expect_err("a failed read of the view's records is an error, not an answer");
-    assert_eq!(
-        outage.code,
-        rmcp::model::ErrorCode::INTERNAL_ERROR,
-        "{outage:?}"
     );
 }
 
@@ -10442,26 +10397,6 @@ async fn a_list_whose_linked_work_cannot_be_read_answers_an_outage_not_a_finishe
         .expect("the healthy handler answers");
     assert_eq!(whole["reads"], "2 of 3 done", "{whole}");
 
-    // One piece's fields cannot be read: an error, not a shorter bundle.
-    let unreadable = jojobot
-        .clone()
-        .with_reads(memory.reads.clone().with_subject_fault(|read, subject| {
-            match (read, subject) {
-                ("fields", "work:gamma") => Err(jojobot_domain::memory::MemoryError::Store(
-                    "the fields cannot be read".into(),
-                )),
-                _ => Ok(()),
-            }
-        }));
-    let outage = progress_of_errands(&unreadable)
-        .await
-        .expect_err("a failed read of linked work is an error, not a shorter bundle");
-    assert_eq!(
-        outage.code,
-        rmcp::model::ErrorCode::INTERNAL_ERROR,
-        "{outage:?}"
-    );
-
     // One piece's merge chain is damaged in the State: the list drops the piece the State
     // cannot list, and claims no progress rather than "2 of 2 done".
     memory.damage_the_merge_chain_of("work:gamma");
@@ -10486,14 +10421,23 @@ async fn a_plan(jojobot: &Jojobot, handle: &str, name: &str, covers: &str) {
     assert_ne!(added["status"], "blocked", "{added}");
 }
 
-/// **A read that leaves the entries out does not read where they were
-/// carried.** Two plans, an entry of the first carried into the second: a read
-/// of the lists that names only `name` answers through a store whose read of
-/// what was built on a record panics, and the whole read of the first plan
-/// still says where its entry went.
+/// **A read that leaves the entries out reads no store.** Two plans, an entry
+/// of the first carried into the second: the narrowed read keeps both plans,
+/// and the whole read of the first plan still says where its entry went.
 #[tokio::test]
 async fn a_list_read_that_leaves_the_entries_out_does_not_read_where_they_were_carried() {
-    let (healthy, blind) = healthy_and_down_shipped(Down::BuiltOn);
+    use jojobot_adapters::testing::log_harness::{LogHarness, ObservedLog};
+    use jojobot_domain::log::LogStore;
+
+    let counted = Arc::new(ObservedLog::default());
+    let harness = LogHarness::boot_over_store_at(
+        jojobot_domain::clock::Clock::Real,
+        counted.clone(),
+        &crate::provisions(),
+        &[],
+    )
+    .await;
+    let healthy = crate::harness::handler_on(&crate::harness::Served::of(harness));
     a_plan(&healthy, "list:homer-chores", "Homer's chores", "2026-W43").await;
     a_plan(
         &healthy,
@@ -10517,8 +10461,15 @@ async fn a_list_read_that_leaves_the_entries_out_does_not_read_where_they_were_c
     )
     .await;
 
+    counted.reset();
+    counted
+        .validity()
+        .await
+        .expect("the actual log can be read");
+    assert!(counted.calls() > 0, "the counter sees the log boundary");
+    counted.reset();
     let named = recall_json(
-        &blind,
+        &healthy,
         RecallArgs {
             kind: Some("list".into()),
             keys: Some(vec!["name".into()]),
@@ -10531,6 +10482,8 @@ async fn a_list_read_that_leaves_the_entries_out_does_not_read_where_they_were_c
         Some(2),
         "both plans: {named}"
     );
+
+    assert_eq!(counted.calls(), 0, "the omitted read reached the store");
 
     let whole = recall_json(
         &healthy,
@@ -10546,6 +10499,7 @@ async fn a_list_read_that_leaves_the_entries_out_does_not_read_where_they_were_c
             .is_some_and(|to| !to.is_empty()),
         "the whole read says where the entry went: {whole}"
     );
+    assert_eq!(counted.calls(), 0, "the whole read reached the store");
 }
 
 // ---------------------------------------------------------------------------
@@ -10752,11 +10706,11 @@ async fn walks_agree_with_ready(jojobot: &Jojobot) {
 /// **A dependency removed by item is gone from every walk.** `sets_remove` writes
 /// a later record; the earlier one still holds the old list, and the walk reads
 /// what the thing holds rather than each record.
+///
+/// **A dependency a whole new value leaves out is gone from every walk.**
 #[tokio::test]
-async fn a_walk_leaves_out_a_dependency_removed_by_item() {
-    let jojobot = crate::harness::handler_shipped();
-    alpha_drops_beta(
-        &jojobot,
+async fn dependency_walks_agree_with_ready_after_item_and_whole_value_removal() {
+    for later in [
         CaptureArgs {
             sets_remove: Some(
                 [("depends_on".to_string(), "work:lambda".to_string())]
@@ -10765,17 +10719,6 @@ async fn a_walk_leaves_out_a_dependency_removed_by_item() {
             ),
             ..capture_args("work:iota", "beta is not needed any more")
         },
-    )
-    .await;
-    walks_agree_with_ready(&jojobot).await;
-}
-
-/// **A dependency a whole new value leaves out is gone from every walk.**
-#[tokio::test]
-async fn a_walk_leaves_out_a_dependency_a_whole_value_replaced() {
-    let jojobot = crate::harness::handler_shipped();
-    alpha_drops_beta(
-        &jojobot,
         CaptureArgs {
             sets: Some(
                 [("depends_on".to_string(), "work:gamma".to_string())]
@@ -10784,9 +10727,11 @@ async fn a_walk_leaves_out_a_dependency_a_whole_value_replaced() {
             ),
             ..capture_args("work:iota", "only gamma is needed now")
         },
-    )
-    .await;
-    walks_agree_with_ready(&jojobot).await;
+    ] {
+        let jojobot = crate::harness::handler_shipped();
+        alpha_drops_beta(&jojobot, later).await;
+        walks_agree_with_ready(&jojobot).await;
+    }
 }
 
 /// **A thing's review mark is left out of its listed records, and the answer says

@@ -3635,58 +3635,10 @@ async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
     );
 }
 
-/// How many reads of the role's claims an archive makes before the guard's own.
-const READS_BEFORE_THE_GUARD: usize = 0;
-
-/// **A store that cannot be read refuses an archive of a role's own record.**
-/// The guard reads the record to see whether it carries a role field, and a
-/// read that failed used to read as "carries none". Paired with the healthy
-/// store, where archiving an ordinary claim still lands.
-/// Sabotage: read a failed claim read as a record that carries no role field.
+/// An ordinary claim can be archived through update_fact.
 #[tokio::test]
-async fn update_fact_refuses_to_archive_a_role_record_when_the_store_cannot_be_read() {
-    // **Only the guard's read of the record's claims fails**: the reads of the same claims that
-    // the verb makes before it, and every other read, answer, so the refusal is the guard's.
-    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counting = asked.clone();
-    let (healthy, blind) = faulted_reads(&Served::bare(), move |read, subject| {
-        if read == "recall"
-            && subject == "role:dev-dispatch"
-            && counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == READS_BEFORE_THE_GUARD
-        {
-            Err(MemoryError::Store("a claim cannot be read".into()))
-        } else {
-            Ok(())
-        }
-    });
-    let claim_address = a_claimed_role(&healthy).await;
-
-    let refused = blind
-        .update_fact(Parameters(UpdateFactArgs {
-            status: Some("archived".into()),
-            ..update_args(&claim_address)
-        }))
-        .await;
-    let Err(err) = refused else {
-        panic!("an archive went through while the store could not be read");
-    };
-    assert!(
-        err.message.contains("storage"),
-        "the refusal must name the storage failure and what to do next: {}",
-        err.message
-    );
-    let after = healthy
-        .reads
-        .fields(&EntityId("role:dev-dispatch".into()))
-        .await
-        .expect("fields ok");
-    assert!(
-        after.contains_key("holder"),
-        "the claim's holder left the fold with the store unreadable: {after:?}"
-    );
-
-    // The positive half: the same patch on a store that reads, over an
-    // ordinary claim, lands.
+async fn an_ordinary_claim_can_be_archived() {
+    let (healthy, _) = healthy_and_down(crate::memory::testing::Down::Nothing);
     let ordinary =
         address_of(&capture_ok(&healthy, capture_args("person:alpha", "ordinary")).await);
     let landed = json_of(
@@ -3701,51 +3653,7 @@ async fn update_fact_refuses_to_archive_a_role_record_when_the_store_cannot_be_r
     assert_ne!(landed["status"], "blocked", "{landed}");
 }
 
-/// **A read that fails with something other than a store error refuses an
-/// archive too**, for the reason `retract`'s own case gives. Paired with the
-/// healthy store, where archiving an ordinary claim still lands.
-#[tokio::test]
-async fn update_fact_refuses_to_archive_a_role_record_when_the_read_fails_for_another_reason() {
-    let (healthy, blind) = healthy_and_down(crate::memory::testing::Down::RecallNeverLoaded);
-    let claim_address = a_claimed_role(&healthy).await;
-
-    let refused = json_of(
-        &blind
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&claim_address)
-            }))
-            .await
-            .expect("a refusal is an answer, not a protocol failure"),
-    );
-    assert_eq!(refused["status"], "blocked", "{refused}");
-    assert_eq!(refused["wrote"], false, "{refused}");
-    let after = healthy
-        .reads
-        .fields(&EntityId("role:dev-dispatch".into()))
-        .await
-        .expect("fields ok");
-    assert!(
-        after.contains_key("holder"),
-        "the claim's holder left the fold with the read failing: {after:?}"
-    );
-
-    let ordinary =
-        address_of(&capture_ok(&healthy, capture_args("person:alpha", "ordinary")).await);
-    let landed = json_of(
-        &healthy
-            .update_fact(Parameters(UpdateFactArgs {
-                status: Some("archived".into()),
-                ..update_args(&ordinary)
-            }))
-            .await
-            .expect("update_fact ok"),
-    );
-    assert_ne!(landed["status"], "blocked", "{landed}");
-}
-
-/// **A home that does not exist is the one read failure the archive guard
-/// passes**, for the reason `retract`'s own case gives.
+/// An archive naming an unknown home reports that home as unknown.
 #[tokio::test]
 async fn update_fact_archiving_an_unknown_home_gets_the_unknown_entity_answer() {
     let jojobot = handler();

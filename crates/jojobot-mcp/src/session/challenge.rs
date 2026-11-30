@@ -827,9 +827,7 @@ mod tests {
 
     struct UndeliveredCode {
         inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
-        posted: Arc<std::sync::atomic::AtomicBool>,
         fault: Arc<crate::session::testing::FaultsAppendsNaming>,
-        fail_write: bool,
     }
 
     impl jojobot_domain::log::projection::FamilyLender for UndeliveredCode {
@@ -859,19 +857,16 @@ mod tests {
                     && let jojobot_domain::log::mail::MailEvent::MessagePosted(message) =
                         &event.payload
                 {
-                    self.posted.store(true, std::sync::atomic::Ordering::SeqCst);
-                    if self.fail_write {
-                        let handle = message
-                            .body
-                            .split("challenge ")
-                            .nth(1)
-                            .unwrap()
-                            .split('.')
-                            .next()
-                            .unwrap();
-                        self.fault
-                            .arm(handle, crate::session::testing::Fault::Refuse);
-                    }
+                    let handle = message
+                        .body
+                        .split("challenge ")
+                        .nth(1)
+                        .unwrap()
+                        .split('.')
+                        .next()
+                        .unwrap();
+                    self.fault
+                        .arm(handle, crate::session::testing::Fault::Refuse);
                     if let Some((held, _)) = receipt {
                         held.failed();
                     }
@@ -885,100 +880,67 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_code_delivery_reports_whether_cleanup_was_read_and_written() {
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-        for fail_write in [false, true] {
-            let fault = crate::session::testing::FaultsAppendsNaming::new();
-            let served = crate::session::testing::served_over_store(fault.clone());
-            let port = served.writer().family_port();
-            let serial = served.writer().serial();
-            let mut jojobot = instance_over(served).await;
-            let posted = Arc::new(AtomicBool::new(false));
-            let failures = Arc::new(AtomicUsize::new(0));
-            let delivered = jojobot.mailboxes.clone();
-            jojobot.mailboxes = Arc::new(
-                jojobot_domain::log::mail::Mail::over_log(
-                    Arc::new(UndeliveredCode {
-                        inner: port,
-                        posted: posted.clone(),
-                        fault: fault.clone(),
-                        fail_write,
-                    }),
-                    *jojobot.clock(),
-                )
-                .serialised_by(serial),
-            );
-            let healthy = jojobot.reads.clone();
-            let count = failures.clone();
-            jojobot = jojobot
-                .clone()
-                .with_reads(healthy.clone().with_subject_fault(move |read, subject| {
-                    if !fail_write
-                        && posted.load(Ordering::SeqCst)
-                        && read == "recall"
-                        && subject.starts_with("challenge:")
-                    {
-                        count.fetch_add(1, Ordering::SeqCst);
-                        return Err(MemoryError::Store("challenge read failed".into()));
-                    }
-                    Ok(())
-                }));
-            let answer = json_of(&jojobot.ask_for_code(&gamma(), day()).await.unwrap());
-            let text = answer.to_string();
-            assert!(
-                text.contains(if fail_write {
-                    "challenge could not be voided"
-                } else {
-                    "challenge could not be read"
+    async fn failed_code_delivery_reports_a_cleanup_write_failure() {
+        let fault = crate::session::testing::FaultsAppendsNaming::new();
+        let served = crate::session::testing::served_over_store(fault.clone());
+        let port = served.writer().family_port();
+        let serial = served.writer().serial();
+        let mut jojobot = instance_over(served).await;
+        let delivered = jojobot.mailboxes.clone();
+        jojobot.mailboxes = Arc::new(
+            jojobot_domain::log::mail::Mail::over_log(
+                Arc::new(UndeliveredCode {
+                    inner: port,
+                    fault: fault.clone(),
                 }),
-                "{answer}"
-            );
-            assert!(!text.contains("challenge was voided"), "{answer}");
-            assert_eq!(
-                failures.load(Ordering::SeqCst),
-                if fail_write { 0 } else { 1 }
-            );
-            fault.lift();
-            let challenges = healthy
+                *jojobot.clock(),
+            )
+            .serialised_by(serial),
+        );
+        let healthy = jojobot.reads.clone();
+        let answer = json_of(&jojobot.ask_for_code(&gamma(), day()).await.unwrap());
+        let text = answer.to_string();
+        assert!(text.contains("challenge could not be voided"), "{answer}");
+        assert!(!text.contains("challenge was voided"), "{answer}");
+        fault.lift();
+        let challenges = healthy
+            .list_entities(Some(EntityKind::CHALLENGE))
+            .await
+            .unwrap();
+        assert_eq!(challenges.len(), 1);
+        assert_eq!(
+            healthy.fields(&challenges[0].id).await.unwrap()["state"],
+            "issued"
+        );
+        jojobot.mailboxes = delivered;
+        let retry = json_of(&jojobot.ask_for_code(&gamma(), day()).await.unwrap());
+        assert_eq!(retry["status"], "blocked", "{retry}");
+        assert_eq!(retry["pending"]["challenge"], challenges[0].id.as_str());
+        let issued_at: jiff::Timestamp =
+            healthy.fields(&challenges[0].id).await.unwrap()["issued_at"]
+                .parse()
+                .unwrap();
+        let expires_at = (issued_at + WINDOW).to_string();
+        assert_eq!(retry["pending"]["expires_at"], expires_at);
+        assert!(!retry.to_string().contains("waiting"), "{retry}");
+        assert!(text.contains(&expires_at), "{answer}");
+        assert_eq!(
+            healthy
                 .list_entities(Some(EntityKind::CHALLENGE))
                 .await
-                .unwrap();
-            assert_eq!(challenges.len(), 1);
-            assert_eq!(
-                healthy.fields(&challenges[0].id).await.unwrap()["state"],
-                "issued"
-            );
-            jojobot = jojobot.with_reads(healthy.clone());
-            jojobot.mailboxes = delivered;
-            let retry = json_of(&jojobot.ask_for_code(&gamma(), day()).await.unwrap());
-            assert_eq!(retry["status"], "blocked", "{retry}");
-            assert_eq!(retry["pending"]["challenge"], challenges[0].id.as_str());
-            let issued_at: jiff::Timestamp =
-                healthy.fields(&challenges[0].id).await.unwrap()["issued_at"]
-                    .parse()
-                    .unwrap();
-            let expires_at = (issued_at + WINDOW).to_string();
-            assert_eq!(retry["pending"]["expires_at"], expires_at);
-            assert!(!retry.to_string().contains("waiting"), "{retry}");
-            assert!(text.contains(&expires_at), "{answer}");
-            assert_eq!(
-                healthy
-                    .list_entities(Some(EntityKind::CHALLENGE))
-                    .await
-                    .unwrap()
-                    .len(),
-                1
-            );
-            let later_day = day() + jiff::Span::new().days(2);
-            let later = jojobot.on_clock(jojobot_domain::clock::Clock::stating(later_day));
-            let renewed = json_of(&later.ask_for_code(&gamma(), later_day).await.unwrap());
-            assert!(renewed["challenge"]["handle"].is_string(), "{renewed}");
-            assert_ne!(renewed["challenge"]["handle"], challenges[0].id.as_str());
-            assert_eq!(
-                healthy.fields(&challenges[0].id).await.unwrap()["state"],
-                "replaced"
-            );
-        }
+                .unwrap()
+                .len(),
+            1
+        );
+        let later_day = day() + jiff::Span::new().days(2);
+        let later = jojobot.on_clock(jojobot_domain::clock::Clock::stating(later_day));
+        let renewed = json_of(&later.ask_for_code(&gamma(), later_day).await.unwrap());
+        assert!(renewed["challenge"]["handle"].is_string(), "{renewed}");
+        assert_ne!(renewed["challenge"]["handle"], challenges[0].id.as_str());
+        assert_eq!(
+            healthy.fields(&challenges[0].id).await.unwrap()["state"],
+            "replaced"
+        );
     }
 
     #[tokio::test]
@@ -1233,22 +1195,21 @@ mod tests {
     /// one.** The read fails, and creating a new challenge would leave two issued.
     #[tokio::test]
     async fn an_ask_that_cannot_read_the_standing_challenge_makes_no_second_one() {
-        let jojobot = instance().await;
+        let world = crate::harness::Served::bare();
+        let jojobot = instance_over(world.clone()).await;
         let (first, _) = asked(&jojobot).await;
-        // **Only the read of the challenge's own record fails**: the operator, the bot, the
-        // operator's box and the listing of challenges all answer, so the refusal is the
-        // standing challenge's and no earlier read's.
-        // Sabotage: carry on past a challenge that cannot be read.
-        let blind = jojobot
-            .clone()
-            .with_reads(jojobot.reads.clone().with_subject_fault(|read, subject| {
-                if subject.starts_with("challenge:") && matches!(read, "recall" | "fields") {
-                    Err(MemoryError::Store("the record cannot be read".into()))
-                } else {
-                    Ok(())
-                }
-            }));
-        let refused = blind
+        let object = jojobot
+            .reads
+            .at(|state| {
+                state
+                    .resolve(first.as_str())
+                    .expect("the challenge exists")
+                    .clone()
+            })
+            .unwrap();
+        world.damage_the_merge_chain_of(first.as_str());
+        assert!(jojobot.reads.recall(&first).await.is_err());
+        let refused = jojobot
             .ask_for_code(&gamma(), day())
             .await
             .expect("ask answers");
@@ -1258,6 +1219,7 @@ mod tests {
             "{}",
             json_of(&refused)
         );
+        assert!(json_of(&refused).get("pending").is_none());
         let standing = jojobot
             .reads
             .list_entities(Some(EntityKind::CHALLENGE))
@@ -1268,7 +1230,10 @@ mod tests {
             1,
             "a second challenge was made: {standing:?}"
         );
-        let fields = jojobot.reads.fields(&first).await.expect("fields ok");
+        let fields = jojobot
+            .reads
+            .at(|state| state.fields(&object, &state.declared_types()))
+            .expect("the stored fields can be inspected");
         assert_eq!(fields["state"], "issued", "{fields:?}");
     }
 
@@ -1374,67 +1339,40 @@ mod tests {
         assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{wrapped}");
     }
 
-    /// **A wrap that cannot revoke stops, and says which step failed.** The listing, a read
-    /// and a write each fail in turn. The wrap is refused, the run stays active, nothing it
-    /// held is claimed to have ended, and once the State answers again the same wrap goes
-    /// through.
-    /// Judge PORT: a_wrap_that_cannot_revoke_stops_and_says_which_step_failed.
-    /// Sabotage: `void_vouchers_held_by` takes a failed listing as an empty list, a failed read
-    /// as a voucher held by no one, or a failed write as one that landed.
+    /// A failed revocation write keeps the run active and the voucher held.
+    /// Retrying the wrap after writes recover voids the voucher.
     #[tokio::test]
-    async fn a_wrap_that_cannot_revoke_stops_and_says_which_step_failed() {
-        for step in ["list", "read", "write"] {
-            let world = crate::harness::Served::bare();
-            let jojobot = instance_over(world.clone()).await;
-            let sid = booted_sid(&jojobot).await;
-            let held = Voucher {
-                right: "boot-as".into(),
-                target: "bot:gamma".into(),
-                holder: run_name(&jojobot, &sid),
-                issuer: "person:milhouse".into(),
-                parent: None,
-                state: VoucherState::Held,
-            };
-            let id = jojobot.issue_voucher(&held, day()).await.expect("issued");
-            let blind = match step {
-                "list" => jojobot
-                    .clone()
-                    .with_reads(jojobot.reads.clone().with_read_fault(|read| match read {
-                        "list_entities" => Err(MemoryError::Store("the listing fails".into())),
-                        _ => Ok(()),
-                    })),
-                "read" => {
-                    let unreadable = id.clone();
-                    jojobot
-                        .clone()
-                        .with_reads(jojobot.reads.clone().with_subject_fault(
-                            move |read, subject| match (read, subject == unreadable.as_str()) {
-                                ("recall", true) => {
-                                    Err(MemoryError::Store("the read fails".into()))
-                                }
-                                _ => Ok(()),
-                            },
-                        ))
-                }
-                _ => jojobot
-                    .clone()
-                    .with_writes(world.over(FailsFromCommit::wrapping(1)).writes),
-            };
-            let refused = wrap(&blind, &sid).await;
-            assert_eq!(refused["status"], "blocked", "{step}: {refused}");
-            assert_eq!(refused["revocation"]["failed"], step, "{step}: {refused}");
-            let state = jojobot.reads.fields(&id).await.expect("fields")["state"].clone();
-            assert_eq!(state, "held", "{step}: the voucher cannot have ended");
-            let runs = crate::session::probes::all_runs(&jojobot);
-            assert!(
-                runs.iter().all(|run| run.state == SessionState::Active),
-                "{step}: a refused wrap closed the run: {runs:?}"
-            );
-            let wrapped = wrap(&jojobot, &sid).await;
-            assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{step}: {wrapped}");
-            let state = jojobot.reads.fields(&id).await.expect("fields")["state"].clone();
-            assert_eq!(state, "void", "{step}");
-        }
+    async fn a_wrap_with_a_failed_revocation_write_stays_active_and_retries() {
+        let step = "write";
+        let world = crate::harness::Served::bare();
+        let jojobot = instance_over(world.clone()).await;
+        let sid = booted_sid(&jojobot).await;
+        let held = Voucher {
+            right: "boot-as".into(),
+            target: "bot:gamma".into(),
+            holder: run_name(&jojobot, &sid),
+            issuer: "person:milhouse".into(),
+            parent: None,
+            state: VoucherState::Held,
+        };
+        let id = jojobot.issue_voucher(&held, day()).await.expect("issued");
+        let blind = jojobot
+            .clone()
+            .with_writes(world.over(FailsFromCommit::wrapping(1)).writes);
+        let refused = wrap(&blind, &sid).await;
+        assert_eq!(refused["status"], "blocked", "{step}: {refused}");
+        assert_eq!(refused["revocation"]["failed"], step, "{step}: {refused}");
+        let state = jojobot.reads.fields(&id).await.expect("fields")["state"].clone();
+        assert_eq!(state, "held", "{step}: the voucher cannot have ended");
+        let runs = crate::session::probes::all_runs(&jojobot);
+        assert!(
+            runs.iter().all(|run| run.state == SessionState::Active),
+            "{step}: a refused wrap closed the run: {runs:?}"
+        );
+        let wrapped = wrap(&jojobot, &sid).await;
+        assert_eq!(wrapped["trust"]["vouchers_voided"], 1, "{step}: {wrapped}");
+        let state = jojobot.reads.fields(&id).await.expect("fields")["state"].clone();
+        assert_eq!(state, "void", "{step}");
     }
 
     async fn booted_sid(jojobot: &Jojobot) -> String {

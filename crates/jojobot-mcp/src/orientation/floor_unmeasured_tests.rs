@@ -1,17 +1,13 @@
 //! **A boot floor a write could not measure is said, and a seat count that is
 //! no number is refused whether or not the fields read** (rule 130).
 //!
-//! Each case runs two handlers over one store, the second unable to read the
-//! fields of `bot:gamma`, and puts the blind answer beside the healthy one.
+//! The cases compare readable floors with omitted measurements and check that
+//! an invalid seat count is refused before a State read.
 
 use crate::harness::*;
 use crate::memory::SetCharterArgs;
 use crate::memory::testing::*;
 use rmcp::handler::server::wrapper::Parameters;
-
-fn blind_and_healthy() -> (crate::Jojobot, crate::Jojobot) {
-    healthy_and_down(Down::FieldsOf("bot:gamma"))
-}
 
 async fn charter_of(jojobot: &crate::Jojobot, prose: &str) -> serde_json::Value {
     json_of(
@@ -27,56 +23,45 @@ async fn charter_of(jojobot: &crate::Jojobot, prose: &str) -> serde_json::Value 
     )
 }
 
-/// **A charter written while the bot's fields cannot be read lands, and the
-/// answer says the boot floor was not measured.** The healthy handler's answer
-/// to the same call carries no such block, so the block is the read that failed
-/// and nothing a charter always gets.
+/// **A charter written over a readable bot lands without an unmeasured floor.**
 #[tokio::test]
-async fn a_charter_written_over_unreadable_fields_says_the_floor_was_not_measured() {
-    // **Only the read of the bot's fields fails**: its claims, the list of bots and every other
-    // read answer, so the note is the fields read's and no earlier read's.
-    // Sabotage: end the seat read on a failure without naming it.
-    let (healthy, blind) = blind_and_healthy();
+async fn a_charter_written_over_a_readable_bot_has_no_unmeasured_floor() {
+    let (healthy, _) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "gamma").await;
 
     let measured = charter_of(&healthy, "Gamma keeps the ledgers.").await;
     assert_ne!(measured["status"], "blocked", "{measured}");
     assert!(measured.get("reads_left").is_none(), "{measured}");
-
-    let unmeasured = charter_of(&blind, "Gamma keeps the ledgers, and the shelves.").await;
-    assert_ne!(unmeasured["status"], "blocked", "{unmeasured}");
-    let left = unmeasured["reads_left"]["not_worked_out"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the answer names no read it left: {unmeasured}"));
-    assert!(
-        left.iter()
-            .any(|read| read["what"] == crate::memory::reads_left::BOOT_FLOOR),
-        "{unmeasured}"
-    );
 }
 
-/// **A seat count that is no number is refused, fields read or not.** The check
-/// is asked directly: a capture over unreadable fields stops earlier with a store
-/// error to retry, so the verb never reaches this check there. Both handlers
-/// refuse the same capture for the number, and the blind one has said nothing
-/// about a floor it never measured (the refusal is not a measurement).
+/// **A seat count that is no number is refused before reading State.** A valid
+/// count reaches the same State-read counter, so zero means validation did not
+/// read, rather than that the counter cannot observe the floor check.
 #[tokio::test]
-async fn a_seat_count_that_is_no_number_is_refused_whether_or_not_the_fields_read() {
-    let (healthy, blind) = blind_and_healthy();
+async fn a_seat_count_that_is_no_number_is_refused_before_reading_state() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (healthy, watching) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "gamma").await;
-    // The claims unreadable as well as the fields: the check stops at its first
-    // read, and the number has to be judged before it.
-    let (_, blind_to_claims) = healthy_and_down(Down::Recall);
+    let state_reads = Arc::new(AtomicUsize::new(0));
+    let counted = state_reads.clone();
+    let watching = watching.with_reads(jojobot_domain::log::claims::Reads::new(
+        healthy
+            .reads
+            .claims_lender()
+            .expect("the world lends its State"),
+        Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }),
+    ));
     let gamma = jojobot_domain::memory::EntityId("bot:gamma".into());
     let writer = jojobot_domain::memory::EntityId("bot:otto".into());
     let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
     let mut new = jojobot_domain::memory::NewFact::about(gamma, "gamma carries abc seats", today);
     new.fields = [("rule_seats".to_string(), "abc".to_string())].into();
-    for (who, jojobot) in [
-        ("healthy", &healthy),
-        ("blind to fields", &blind),
-        ("blind to claims", &blind_to_claims),
-    ] {
+    for (who, jojobot) in [("healthy", &healthy), ("watching", &watching)] {
         let reads = crate::memory::reads_left::ReadsLeft::default();
         let refused = jojobot
             .refuses_a_boot_floor_for_capture(&new, &writer, &reads)
@@ -89,6 +74,15 @@ async fn a_seat_count_that_is_no_number_is_refused_whether_or_not_the_fields_rea
             other => panic!("{who}: expected the seat count refused, got {other:?}"),
         }
     }
+    assert_eq!(state_reads.load(Ordering::SeqCst), 0);
+
+    new.fields.insert("rule_seats".into(), "5".into());
+    let reads = crate::memory::reads_left::ReadsLeft::default();
+    let refused = watching
+        .refuses_a_boot_floor_for_capture(&new, &writer, &reads)
+        .await;
+    assert!(refused.is_none(), "{refused:?}");
+    assert!(state_reads.load(Ordering::SeqCst) > 0);
 }
 
 fn gamma() -> jojobot_domain::memory::EntityId {
@@ -101,7 +95,7 @@ fn gamma() -> jojobot_domain::memory::EntityId {
 /// number is judged before any read.
 #[tokio::test]
 async fn an_edit_with_a_bad_seat_count_aimed_at_no_claim_is_refused_for_the_count() {
-    let (healthy, _) = blind_and_healthy();
+    let (healthy, _) = healthy_and_down(Down::Nothing);
     make_bot(&healthy, "gamma").await;
     let address = jojobot_domain::memory::FactAddress {
         home: gamma(),
@@ -124,33 +118,6 @@ async fn an_edit_with_a_bad_seat_count_aimed_at_no_claim_is_refused_for_the_coun
     }
 }
 
-/// A handler over the same world as `healthy` whose reads fail the way `fault` says, by the name
-/// of the read alone.
-fn blind_by_read_name(
-    healthy: &crate::Jojobot,
-    fault: impl Fn(&'static str) -> Result<(), jojobot_domain::memory::MemoryError>
-    + Send
-    + Sync
-    + 'static,
-) -> crate::Jojobot {
-    healthy
-        .clone()
-        .with_reads(healthy.reads.clone().with_read_fault(fault))
-}
-
-/// A handler over the same world as `healthy` whose claim reads of `bot:gamma` fail.
-fn blind_to_the_claims_of_gamma() -> (crate::Jojobot, crate::Jojobot) {
-    faulted_reads(&Served::bare(), |read, subject| {
-        if read == "recall" && subject == "bot:gamma" {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the claims of gamma cannot be read".into(),
-            ))
-        } else {
-            Ok(())
-        }
-    })
-}
-
 fn names_gamma_unmeasured(reads: &crate::memory::reads_left::ReadsLeft) -> bool {
     reads.block().is_some_and(|block| {
         block["not_worked_out"].as_array().is_some_and(|left| {
@@ -170,8 +137,9 @@ fn names_gamma_unmeasured(reads: &crate::memory::reads_left::ReadsLeft) -> bool 
 /// Sabotage: read the held claims before the number is judged.
 #[tokio::test]
 async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadable_claims() {
-    let (healthy, blind) = blind_to_the_claims_of_gamma();
+    let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
+    world.damage_the_merge_chain_of("bot:gamma");
     let address = jojobot_domain::memory::FactAddress {
         home: gamma(),
         local: jojobot_domain::memory::FactId("f1".into()),
@@ -183,14 +151,14 @@ async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadabl
     };
 
     let reads = crate::memory::reads_left::ReadsLeft::default();
-    let numeric = blind
+    let numeric = healthy
         .refuses_a_boot_floor_for_edit(&address, &seats("3"), &writer, &reads)
         .await;
     assert!(numeric.is_none(), "{numeric:?}");
     assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block());
 
     let reads = crate::memory::reads_left::ReadsLeft::default();
-    match blind
+    match healthy
         .refuses_a_boot_floor_for_edit(&address, &seats("abc"), &writer, &reads)
         .await
     {
@@ -206,14 +174,8 @@ async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadabl
 /// Sabotage: end the relabelling check on a scan failure without naming it.
 #[tokio::test]
 async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured() {
-    let (healthy, _) = healthy_and_down(Down::Nothing);
+    let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
-    let blind = blind_by_read_name(&healthy, |read| match read {
-        "scan_entity" => Err(jojobot_domain::memory::MemoryError::Store(
-            "the scan cannot be read".into(),
-        )),
-        _ => Ok(()),
-    });
     let patch = jojobot_domain::memory::EntityPatch {
         name: Some("Gamma, renamed".into()),
         ..Default::default()
@@ -228,9 +190,10 @@ async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured()
     );
     assert!(reads.block().is_none(), "{:?}", reads.block());
 
+    world.damage_the_merge_chain_of("bot:gamma");
     let reads = crate::memory::reads_left::ReadsLeft::default();
     assert!(
-        blind
+        healthy
             .refuses_a_boot_floor_for_relabelling(&gamma(), &patch, &reads)
             .await
             .is_none()
@@ -243,7 +206,7 @@ async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured()
 /// Sabotage: skip a bot whose claims cannot be read without naming it.
 #[tokio::test]
 async fn the_floors_of_bots_name_each_bot_they_could_not_measure() {
-    let (healthy, blind) = blind_to_the_claims_of_gamma();
+    let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
 
     let reads = crate::memory::reads_left::ReadsLeft::default();
@@ -251,61 +214,9 @@ async fn the_floors_of_bots_name_each_bot_they_could_not_measure() {
     assert!(floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
     assert!(reads.block().is_none(), "{:?}", reads.block());
 
-    let reads = crate::memory::reads_left::ReadsLeft::default();
-    let floors = blind.boot_floors_of_bots(&reads).await;
-    assert!(!floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
-    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block());
-}
-
-/// **A list of bots that cannot be read is named as the read that failed**, and no bot is
-/// measured from a list that was not read.
-/// Sabotage: return no floors for a failed list without naming it.
-#[tokio::test]
-async fn the_floors_of_bots_name_the_list_of_bots_when_it_cannot_be_read() {
-    let (healthy, _) = healthy_and_down(Down::Nothing);
-    make_bot(&healthy, "gamma").await;
-    let blind = blind_by_read_name(&healthy, |read| match read {
-        "list_entities" => Err(jojobot_domain::memory::MemoryError::Store(
-            "the list cannot be read".into(),
-        )),
-        _ => Ok(()),
-    });
-
+    world.damage_the_merge_chain_of("bot:gamma");
     let reads = crate::memory::reads_left::ReadsLeft::default();
     let floors = healthy.boot_floors_of_bots(&reads).await;
-    assert!(floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
-    assert!(reads.block().is_none(), "{:?}", reads.block());
-
-    let reads = crate::memory::reads_left::ReadsLeft::default();
-    let floors = blind.boot_floors_of_bots(&reads).await;
-    assert!(floors.is_empty(), "{floors:?}");
-    let named = reads.block().is_some_and(|block| {
-        block["not_worked_out"].as_array().is_some_and(|left| {
-            left.iter().any(|read| {
-                read["what"] == crate::memory::reads_left::BOOT_FLOOR
-                    && read["read"] == "the list of bots"
-            })
-        })
-    });
-    assert!(named, "{:?}", reads.block());
-}
-
-/// **A bot whose boot the floor cannot be worked out for is named**, though its claims, fields
-/// and the list of bots read. The scan of its prose fails inside the measure.
-/// Sabotage: skip a bot whose floor the measure cannot give without naming it.
-#[tokio::test]
-async fn the_floors_of_bots_name_a_bot_whose_floor_the_measure_could_not_give() {
-    let (healthy, _) = healthy_and_down(Down::Nothing);
-    make_bot(&healthy, "gamma").await;
-    let blind = blind_by_read_name(&healthy, |read| match read {
-        "scan_entity" => Err(jojobot_domain::memory::MemoryError::Store(
-            "the prose cannot be scanned".into(),
-        )),
-        _ => Ok(()),
-    });
-
-    let reads = crate::memory::reads_left::ReadsLeft::default();
-    let floors = blind.boot_floors_of_bots(&reads).await;
     assert!(!floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
     assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block());
 }
@@ -331,13 +242,14 @@ fn gamma_entries(receipt: &serde_json::Value) -> usize {
 /// Sabotage: carry the second measure's reads on a collector of its own.
 #[tokio::test]
 async fn creating_a_bot_over_unreadable_claims_names_each_unmeasured_bot_once() {
-    let (healthy, blind) = blind_to_the_claims_of_gamma();
+    let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
+    world.damage_the_merge_chain_of("bot:gamma");
 
     let created = json_of(
-        &blind
+        &healthy
             .add_entity(Parameters(crate::memory::AddEntityArgs {
-                sid: Some(writing_as(&blind)),
+                sid: Some(writing_as(&healthy)),
                 ..add_args("bot", "delta", "delta")
             }))
             .await
@@ -346,9 +258,6 @@ async fn creating_a_bot_over_unreadable_claims_names_each_unmeasured_bot_once() 
     assert_eq!(gamma_entries(&created), 1, "{created}");
 }
 
-/// How many claim reads of `bot:gamma` one measure of the floors makes.
-const FIRST_MEASURE_READS: usize = 1;
-
 /// **A bot the write left unmeasurable is named though the first measure read it.** The claims of
 /// `bot:gamma` read for the measure before the creation and stop reading after it, so only the
 /// measure after the write fails. The receipt has to carry that read, once. The healthy handler's
@@ -356,23 +265,11 @@ const FIRST_MEASURE_READS: usize = 1;
 /// Sabotage: drop the reads of the measure after the write.
 #[tokio::test]
 async fn creating_a_bot_names_a_bot_only_the_second_measure_could_not_read() {
-    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counting = asked.clone();
-    let (healthy, blind) = faulted_reads(&Served::bare(), move |read, subject| {
-        if read == "recall"
-            && subject == "bot:gamma"
-            && counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= FIRST_MEASURE_READS
-        {
-            Err(jojobot_domain::memory::MemoryError::Store(
-                "the claims of gamma stopped reading".into(),
-            ))
-        } else {
-            Ok(())
-        }
-    });
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (healthy, world) = handler_staged();
     make_bot(&healthy, "gamma").await;
-    // Whatever the setup read, the count restarts for the measures this case makes.
-    asked.store(0, std::sync::atomic::Ordering::SeqCst);
     let create = |jojobot: &crate::Jojobot, slug: &'static str| {
         let args = crate::memory::AddEntityArgs {
             sid: Some(writing_as(jojobot)),
@@ -392,7 +289,40 @@ async fn creating_a_bot_names_a_bot_only_the_second_measure_could_not_read() {
     let measured = create(&healthy, "delta").await;
     assert!(measured.get("reads_left").is_none(), "{measured}");
 
-    asked.store(0, std::sync::atomic::Ordering::SeqCst);
-    let created = create(&blind, "epsilon").await;
+    let before = Arc::new(AtomicBool::new(false));
+    let damaged = Arc::new(AtomicBool::new(false));
+    let saw_before = before.clone();
+    let did_damage = damaged.clone();
+    let reads = healthy.reads.clone().with_after_read(move |read| {
+        let world = world.clone();
+        let saw_before = saw_before.clone();
+        let did_damage = did_damage.clone();
+        async move {
+            if read != "list_entities" {
+                return;
+            }
+            let created = world
+                .reads
+                .scan_entity(&jojobot_domain::memory::EntityId("bot:epsilon".into()))
+                .await
+                .expect("the created bot can be looked up")
+                .is_some();
+            if !created {
+                world
+                    .reads
+                    .recall(&gamma())
+                    .await
+                    .expect("the first measure can read gamma");
+                saw_before.store(true, Ordering::SeqCst);
+            } else if !did_damage.swap(true, Ordering::SeqCst) {
+                assert!(saw_before.load(Ordering::SeqCst));
+                world.damage_the_merge_chain_of("bot:gamma");
+            }
+        }
+    });
+    let changing = healthy.clone().with_reads(reads);
+    let created = create(&changing, "epsilon").await;
+    assert!(before.load(Ordering::SeqCst));
+    assert!(damaged.load(Ordering::SeqCst));
     assert_eq!(gamma_entries(&created), 1, "{created}");
 }
