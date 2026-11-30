@@ -726,21 +726,41 @@ type ClaimHistories = std::collections::BTreeMap<
 >;
 
 async fn calibration_histories(pool: &sqlx::MySqlPool) -> ClaimHistories {
+    use jojobot_domain::log::claims::ClaimEvent;
+
     let writer = Writer::default();
-    let _log = WriterLog::open(pool.clone(), writer.clone())
+    let log = WriterLog::open(pool.clone(), writer.clone())
         .await
         .expect("the calibration history opens");
     let state = claims_state_from(&writer);
-    let mut histories = ClaimHistories::new();
-    for entity in state.entities() {
-        let object = state
-            .resolve(entity.id.as_str())
-            .expect("the entity resolves");
-        for (record, history) in state.claim_histories(object) {
-            histories.insert(record.clone(), history.to_vec());
+    // The entity history listing hides supplied defaults; calibration counts
+    // those records too, so discover identities from the actual claim events.
+    let mut records = std::collections::BTreeSet::new();
+    for batch in log
+        .read_from(Position(0), 1_000_000)
+        .await
+        .expect("the calibration history reads")
+    {
+        for member in batch.members() {
+            let Some(event) = jojobot_adapters::claims_log::codec::decode_own(member)
+                .expect("the calibration claim decodes")
+            else {
+                continue;
+            };
+            if let ClaimEvent::RecordCreated { record, .. }
+            | ClaimEvent::RecordRevised { record, .. } = event.payload
+            {
+                records.insert(record);
+            }
         }
     }
-    histories
+    records
+        .into_iter()
+        .map(|record| {
+            let history = state.claim_history(&record).to_vec();
+            (record, history)
+        })
+        .collect()
 }
 
 fn assert_claim_calibration(
@@ -1280,6 +1300,7 @@ async fn the_recorded_seed_and_its_restored_claims_state_hold_the_same_history()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn calibration_oracle_rejects_missing_ordinary_revisions() {
+    use jojobot_domain::memory::owned::{Provision, Provisions};
     use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact};
 
     let scratch = Scratch::new("calibration-oracle");
@@ -1337,9 +1358,15 @@ async fn calibration_oracle_rejects_missing_ordinary_revisions() {
         }
         writer.drain().await;
     }
+    let supplied = Provisions::new(vec![Provision::prose(
+        EntityId("thing:kettle".into()),
+        "alpha supplied text",
+    )]);
+    jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(pool, &supplied).await;
     let before = log_claim_shape(pool).await;
     let histories_before = calibration_histories(pool).await;
-    assert_eq!((before[0], before[1], before[3]), (4, 6, 2));
+    assert_eq!((before[0], before[1], before[3]), (5, 7, 2));
+    assert_eq!(histories_before.len(), 5, "supplied defaults are counted");
     grow_log_claims(pool).await;
     let after = log_claim_shape(pool).await;
     let histories_after = calibration_histories(pool).await;
@@ -1350,7 +1377,11 @@ async fn calibration_oracle_rejects_missing_ordinary_revisions() {
     let mut missing_shape = after;
     let mut ordinary = 0;
     for (record, history) in &histories_before {
-        if history.len() == 1 {
+        if history.len() == 1
+            && !record
+                .0
+                .starts_with(jojobot_domain::log::claims::import::SUPPLY_PREFIX)
+        {
             ordinary += 1;
             let removed = missing.get_mut(record).unwrap().pop().unwrap();
             missing_shape[1] -= 1;
