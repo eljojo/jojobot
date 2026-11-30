@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use jojobot_domain::text::ANSWER_CEILING;
 
 use super::dsl::{Session, Story};
-use super::typed_address_views::the_ledger_under_the_twelfth_rule;
+use super::typed_address_views::{RULES, the_ledger_under_the_twelfth_rule};
 
 /// A slug of ten letters that depends on nothing but the index, spread far
 /// enough apart that no two screen as near-misses of each other.

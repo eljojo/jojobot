@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::dsl::{Session, Story};
 
-const RULES: &str = "topic:rules-springfield";
+pub(super) const RULES: &str = "topic:rules-springfield";
 
 /// Springfield's numbered rules with its twelfth rule, and a ledger that records
 /// which rule governs it.
