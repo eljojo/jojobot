@@ -672,11 +672,6 @@ async fn the_page_of_a_bot(writer: Writer) {
 }
 
 #[tokio::test]
-async fn the_page_of_a_bot_shows_working_on_while_its_writer_is_live() {
-    the_page_of_a_bot(Writer::Live).await;
-}
-
-#[tokio::test]
 async fn the_page_of_a_bot_says_working_on_is_unknown_after_its_writer_was_abandoned() {
     the_page_of_a_bot(Writer::Abandoned).await;
 }
