@@ -457,6 +457,18 @@ index e21e84621..c4b3e4984 100644
              stale_after: None,
              edge: None,
              derived_from: None,
+diff --git a/crates/jojobot-domain/src/log/claims/prepare/patch.rs b/crates/jojobot-domain/src/log/claims/prepare/patch.rs
+index af3652df2..e8254824c 100644
+--- a/crates/jojobot-domain/src/log/claims/prepare/patch.rs
++++ b/crates/jojobot-domain/src/log/claims/prepare/patch.rs
+@@ -516,6 +516,7 @@ fn revised(
+         recorded_at: after.recorded_at,
+         happened_at: after.happened_at,
+         happened_through: after.happened_through,
++        kiln_label: after.kiln_label.clone(),
+         stale_after: after.stale_after,
+         receipt: after.receipt.clone(),
+         edge: match (&after.edge, edge) {
 diff --git a/crates/jojobot-domain/src/log/claims/prepare/request.rs b/crates/jojobot-domain/src/log/claims/prepare/request.rs
 index 6dd302520..08d5d18a4 100644
 --- a/crates/jojobot-domain/src/log/claims/prepare/request.rs
