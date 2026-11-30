@@ -18,6 +18,7 @@ async fn legacy_is_text(
     plain: &EntityId,
     marked: &EntityId,
     unlinked: &[&EntityId],
+    expected_keys: &[&str],
 ) {
     let fields = memory.reads.fields(holder).await.unwrap();
     assert_eq!(fields["owner_of"], plain.to_string());
@@ -32,6 +33,10 @@ async fn legacy_is_text(
     assert_eq!(referring.len(), 2);
     let declarations = memory.reads.declared_types().await.unwrap();
     let keys = jojobot_domain::memory::graph::reference_keys(&declarations);
+    assert_eq!(
+        keys, expected_keys,
+        "the fixture declarations name these reference keys"
+    );
     let held = jojobot_domain::memory::entitlement::ranked(
         &referring,
         marked,
@@ -41,7 +46,7 @@ async fn legacy_is_text(
     );
     assert_eq!(
         held.len(),
-        if keys.iter().any(|key| key == "legacy") {
+        if expected_keys.contains(&"legacy") {
             2
         } else {
             0
@@ -56,10 +61,8 @@ async fn legacy_is_text(
     }
     use jojobot_domain::memory::graph::{self, Along, Direction, Follow, GraphQuery};
     let mut paths = vec![Along::AnyEdge];
-    for key in ["legacy", "marked"] {
-        if keys.iter().any(|declared| declared == key) {
-            paths.push(Along::Relation(key.into()));
-        }
+    for key in expected_keys {
+        paths.push(Along::Relation((*key).into()));
     }
     for along in paths {
         let mut asks = vec![
@@ -149,25 +152,31 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
         ],
     )
     .await;
-    legacy_is_text(&memory, &holder, &alpha, &beta, &[&alpha]).await;
+    legacy_is_text(&memory, &holder, &alpha, &beta, &[&alpha], &[]).await;
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-    for fields in [
-        vec![
-            Field::listing("marked", ValueType::Reference),
-            Field::listing("legacy", ValueType::Reference),
-        ],
-        vec![
-            Field::new("marked", ValueType::Reference),
-            Field::new("legacy", ValueType::Reference),
-        ],
-        vec![Field::new("legacy", ValueType::Text)],
+    for (fields, expected_keys) in [
+        (
+            vec![
+                Field::listing("marked", ValueType::Reference),
+                Field::listing("legacy", ValueType::Reference),
+            ],
+            vec!["legacy", "marked"],
+        ),
+        (
+            vec![
+                Field::new("marked", ValueType::Reference),
+                Field::new("legacy", ValueType::Reference),
+            ],
+            vec!["legacy", "marked"],
+        ),
+        (vec![Field::new("legacy", ValueType::Text)], vec![]),
     ] {
         memory
             .writes
             .declare_type(DeclaredType::new("contract-legacy-links", fields), None)
             .await
             .unwrap();
-        legacy_is_text(&memory, &holder, &alpha, &beta, &[&alpha]).await;
+        legacy_is_text(&memory, &holder, &alpha, &beta, &[&alpha], &expected_keys).await;
     }
     memory
         .writes
@@ -183,7 +192,7 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
         .unwrap()
         .written()
         .unwrap();
-    legacy_is_text(&memory, &holder, &alpha, &beta, &[&renamed]).await;
+    legacy_is_text(&memory, &holder, &alpha, &beta, &[&renamed], &[]).await;
     memory
         .writes
         .add_entity(NewEntity::new(
@@ -195,5 +204,5 @@ async fn link_rule_leftovers_unmarked_legacy_items_link_nowhere_after_rename_and
         .unwrap()
         .written()
         .unwrap();
-    legacy_is_text(&memory, &holder, &alpha, &beta, &[&alpha, &renamed]).await;
+    legacy_is_text(&memory, &holder, &alpha, &beta, &[&alpha, &renamed], &[]).await;
 }
