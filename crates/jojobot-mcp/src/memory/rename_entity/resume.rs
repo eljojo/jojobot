@@ -107,4 +107,66 @@ mod tests {
             assert_eq!(boxes[0].name.as_str(), name, "{boxes:?}");
         }
     }
+
+    #[tokio::test]
+    async fn a_recorded_box_part_keeps_the_rename_receipt_on_replay() {
+        let jojobot = handler();
+        make_bot(&jojobot, "delta").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
+        let sid = writing_as(&jojobot);
+        let request = Request {
+            bot: EntityId("bot:otto".into()),
+            id: RequestId::parse("rename-box-replay").unwrap(),
+            verb: "rename_entity".into(),
+            digest: request::digest_of("{}"),
+        };
+        let scope = Scope::new(request.clone());
+        let args = || {
+            serde_json::from_value(json!({
+                "handle": "bot:delta", "to": "bot:epsilon", "sid": sid
+            }))
+            .unwrap()
+        };
+        let first = json_of(
+            &request::within(scope.clone(), jojobot.rename_entity(Parameters(args())))
+                .await
+                .expect("the first rename answers"),
+        );
+        assert_eq!(first["mailbox"], "epsilon", "{first}");
+        let box_part = scope
+            .recorded("box")
+            .expect("the real box write is recorded");
+        let landed: serde_json::Value = serde_json::from_str(&box_part.landed).unwrap();
+        assert_eq!(landed["owner"], "bot:epsilon", "{landed}");
+        let recorded = ["rename", "box"]
+            .into_iter()
+            .map(|part| {
+                (
+                    part.to_string(),
+                    scope
+                        .recorded(part)
+                        .expect("the real write recorded its part"),
+                )
+            })
+            .collect();
+        let replay = Scope::resuming(request, scope.receipt().key, recorded);
+        let before = jojobot.mailboxes.changes();
+        let repeated = json_of(
+            &request::within(replay.clone(), jojobot.rename_entity(Parameters(args())))
+                .await
+                .expect("the replay answers"),
+        );
+        assert_eq!(
+            repeated["mailbox"],
+            "epsilon",
+            "recorded box: {:?}; {repeated}",
+            scope.recorded("box")
+        );
+        assert!(replay.was_finished(), "{repeated}");
+        assert_eq!(
+            jojobot.mailboxes.changes(),
+            before,
+            "a replay writes no box"
+        );
+    }
 }

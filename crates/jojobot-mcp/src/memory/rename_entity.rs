@@ -40,7 +40,16 @@ impl Jojobot {
             Part::Recorded(recorded) => {
                 let named = serde_json::from_str::<serde_json::Value>(&recorded.landed)
                     .ok()
-                    .and_then(|landed| landed.get("mailbox")?.as_str().map(str::to_string));
+                    .and_then(|landed| {
+                        landed
+                            .get("mailbox")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_string)
+                            .or_else(|| {
+                                let owner = landed.get("owner")?.as_str()?;
+                                Some(mailbox::MailboxName::named_for(&EntityId(owner.into())).0)
+                            })
+                    });
                 (
                     named
                         .map(|name| vec![("mailbox", name.into())])
