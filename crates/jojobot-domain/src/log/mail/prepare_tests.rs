@@ -5,6 +5,7 @@ use super::tests::{TestHandles, box_id, created, obj, party, post, state_after};
 use super::*;
 use crate::mailbox::guard::{self, MatchReason};
 use crate::mailbox::{Guarded, Mailbox, MailboxError, MailboxName, OwnerLookup};
+use crate::memory::kinds::KindSet;
 fn owner(name: &str) -> Party {
     party(&format!("bot:{name}"))
 }
@@ -42,6 +43,7 @@ fn create_for(
     crate::memory::kinds::intern_declared(crate::memory::kinds::SHIPPED);
     prepare_create(
         state,
+        &KindSet::shipped(),
         &name(text),
         &owner(owned_by),
         &OwnerLookup::Known,
@@ -77,6 +79,7 @@ fn a_name_is_judged_before_the_owner_and_the_owner_before_the_boxes_that_exist()
     assert!(matches!(
         prepare_create(
             &state,
+            &KindSet::shipped(),
             &name("Not A Name"),
             &owner("zeta"),
             &OwnerLookup::Unknown(Vec::new()),
@@ -89,6 +92,7 @@ fn a_name_is_judged_before_the_owner_and_the_owner_before_the_boxes_that_exist()
     //    written, even though the name also collides with a box that exists.
     let prepared = prepare_create(
         &state,
+        &KindSet::shipped(),
         &name("alpha"),
         &owner("alpha"),
         &OwnerLookup::Unknown(Vec::new()),
@@ -265,6 +269,7 @@ fn post_as(
             caller_box,
             sender: &sender,
             handles: &TestHandles,
+            kinds: &KindSet::shipped(),
             at: at(1_000),
             push_at: Some(at(1_000)),
             open_for: None,
@@ -581,6 +586,7 @@ fn a_post_opens_the_first_person_box_in_its_own_batch() {
             caller_box: None,
             sender: &sender,
             handles: &TestHandles,
+            kinds: &KindSet::shipped(),
             at: at(1_000),
             push_at: None,
             open_for: Some((&owner, box_id("person-milhouse"))),
@@ -617,6 +623,7 @@ fn a_post_queues_a_push_only_when_a_notifier_is_configured() {
                 caller_box: None,
                 sender: &sender,
                 handles: &TestHandles,
+                kinds: &KindSet::shipped(),
                 at: at(1_000),
                 push_at: pushing.then_some(at(1_000)),
                 open_for: None,

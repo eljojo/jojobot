@@ -9,6 +9,7 @@ use super::*;
 use crate::mailbox::{
     Guarded, MailboxName, Message, MessageId, MessageState, NewMessage, OwnerLookup, TakenBy,
 };
+use crate::memory::kinds::KindSet;
 use crate::push::Policy;
 
 struct Scene {
@@ -85,6 +86,7 @@ impl Scene {
     fn open(&mut self, name: &str, owner: &str) {
         let prepared = prepare_create(
             &self.state,
+            &KindSet::shipped(),
             &MailboxName(name.into()),
             &party(owner),
             &OwnerLookup::Known,
@@ -127,6 +129,7 @@ impl Scene {
                 caller_box: own.as_ref(),
                 sender: &Sender::Object(obj(from)),
                 handles: &TestHandles,
+                kinds: &KindSet::shipped(),
                 at: at_call,
                 push_at: Some(at_call),
                 open_for: None,

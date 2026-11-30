@@ -16,7 +16,7 @@ use crate::mailbox::{
     normalize_body, normalize_notes, normalize_subject, refuse_quarantine_of, validate_body,
     validate_mailbox_name, validate_message_id, validate_notes, validate_sender, validate_subject,
 };
-use crate::memory::EntityId;
+use crate::memory::{EntityId, kinds::KindSet};
 use crate::push::Policy;
 
 /// What a call decided: the events to append, possibly none, and its answer.
@@ -62,6 +62,7 @@ pub fn mailbox_view(state: &State, handles: &dyn Handles, id: &BoxId) -> Option<
 /// and the token that refusal minted lifts it. An exact name is never lifted.
 pub fn prepare_create(
     state: &State,
+    kinds: &KindSet,
     name: &MailboxName,
     owner: &Party,
     owner_lookup: &OwnerLookup,
@@ -69,7 +70,7 @@ pub fn prepare_create(
     box_id: BoxId,
 ) -> Result<Prepared<Guarded<Mailbox>>, MailboxError> {
     validate_mailbox_name(name)?;
-    crate::memory::validate_subject_in(&crate::memory::kinds::KindSet::shipped(), &owner.handle)
+    crate::memory::validate_subject_in(kinds, &owner.handle)
         .map_err(|e| MailboxError::InvalidName(e.to_string()))?;
     if let OwnerLookup::Unknown(candidates) = owner_lookup {
         return Ok(Prepared::nothing(Guarded::UnknownOwner {
@@ -169,6 +170,8 @@ pub struct Post<'a> {
     pub sender: &'a Sender,
     /// The names of the objects mail points at, for the person-or-not guard.
     pub handles: &'a dyn Handles,
+    /// The vocabulary of the same claims State that resolved the owner.
+    pub kinds: &'a KindSet,
     /// The caller's moment, used for state transitions.
     pub at: Timestamp,
     /// The wall-clock due time when a notifier is configured.
@@ -241,6 +244,7 @@ pub fn prepare_post(
                 let name = MailboxName::named_for(&owner.handle);
                 let mut created = prepare_create(
                     state,
+                    post.kinds,
                     &name,
                     owner,
                     &OwnerLookup::Known,
@@ -258,6 +262,7 @@ pub fn prepare_post(
                     let token = guard::override_token(attempted, candidates);
                     created = prepare_create(
                         state,
+                        post.kinds,
                         &name,
                         owner,
                         &OwnerLookup::Known,

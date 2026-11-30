@@ -156,6 +156,59 @@ fn message(to: &str, from: &str) -> jojobot_domain::mailbox::NewMessage {
 }
 
 #[tokio::test]
+async fn a_mailbox_owner_of_a_declared_kind_uses_the_states_vocabulary() {
+    use jojobot_domain::log::claims::import::kind_object_events;
+    use jojobot_domain::mailbox::{Guarded, MailboxError};
+    use jojobot_domain::memory::types::Origin;
+    use jojobot_domain::memory::{EntityId, NewEntity};
+
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let declaration =
+        world.read_claims(|state| kind_object_events(state, "figurine", Some(Origin::Declared)));
+    world.submit_events(declaration).await;
+    assert!(
+        world
+            .reads
+            .declared_kinds()
+            .await
+            .expect("the State's vocabulary reads")
+            .contains(&("figurine".into(), Origin::Declared))
+    );
+    let owner = EntityId("figurine:alpha".into());
+    world
+        .writes
+        .add_entity(NewEntity::new(owner.clone(), "Alpha", "fixture"))
+        .await
+        .expect("the declared-kind owner write answers")
+        .written()
+        .expect("the owner is admitted");
+    let name = MailboxName("alpha".into());
+
+    // A token interned by another State does not become this State's vocabulary.
+    let other = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    assert!(matches!(
+        other.mail.create_mailbox(&name, &owner, None).await,
+        Err(MailboxError::InvalidName(_))
+    ));
+    assert!(other.mail.list_mailboxes().await.unwrap().is_empty());
+
+    let created = world
+        .mail
+        .create_mailbox(&name, &owner, None)
+        .await
+        .expect("a kind the State declares is valid for a box owner");
+    let Guarded::Written(created) = created else {
+        panic!("the declared-kind owner is known: {created:?}");
+    };
+    assert_eq!(created.owner, owner);
+    assert_eq!(created.name, name);
+    assert_eq!(
+        world.mail.list_mailboxes().await.expect("the box reads"),
+        [created]
+    );
+}
+
+#[tokio::test]
 async fn the_mail_handle_queues_pushes_only_with_a_configured_notifier() {
     use crate::testing::log_harness::LogHarness;
     use jojobot_domain::memory::{EntityId, NewEntity};

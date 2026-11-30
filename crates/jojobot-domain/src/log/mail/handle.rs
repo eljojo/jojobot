@@ -186,7 +186,8 @@ impl Mail {
         let id = BoxId((self.draw)());
         self.execute(None, self.clock.now(), move |view| {
             crate::mailbox::validate_mailbox_name(&name)?;
-            crate::memory::validate_subject_in(&view.claims.kind_set(), &owner)
+            let kinds = view.claims.kind_set();
+            crate::memory::validate_subject_in(&kinds, &owner)
                 .map_err(|error| MailboxError::InvalidName(error.to_string()))?;
             let Some(found) = party(view.claims, &owner) else {
                 let crate::memory::MemoryError::UnknownEntity { nearest, .. } =
@@ -207,6 +208,7 @@ impl Mail {
             };
             let prepared = super::prepare_create(
                 view.mail,
+                &kinds,
                 &name,
                 &found,
                 &OwnerLookup::Known,
@@ -323,6 +325,7 @@ impl Mail {
                     caller_box: mine.map(|(id, _)| id),
                     sender: &sender,
                     handles: &Names(view.claims),
+                    kinds: &view.claims.kind_set(),
                     at: acting.at,
                     push_at: pushing.then(jiff::Timestamp::now),
                     open_for: opening
