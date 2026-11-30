@@ -23,7 +23,7 @@ async fn the_real_binary_lets_a_star_in_after_the_oldest_rule_is_unstarred() {
         .env_remove("JOJOBOT_ISSUER")
         .env("RUST_LOG", "info")
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .expect("the binary runs");
