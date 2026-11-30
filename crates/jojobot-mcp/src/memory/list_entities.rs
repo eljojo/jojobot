@@ -273,6 +273,37 @@ mod tests {
         );
     }
 
+    /// **The listing is composed under the budget the dispatch sets**, with the
+    /// status bar's room kept: under a ceiling no entity fits, the first one
+    /// ships whole and the answer says how far over it is.
+    #[tokio::test]
+    async fn a_listing_under_a_tiny_ceiling_serves_one_entity_and_says_it_is_over() {
+        use crate::answer::compose::{Budget, OVER_BUDGET_KEY};
+        let jojobot = handler();
+        ensure(&jojobot, "person:bart").await;
+        ensure(&jojobot, "person:milhouse").await;
+        let body = crate::answer::BUDGET
+            .scope(
+                Budget {
+                    layers: 2400,
+                    ceiling: crate::answer::STATUS_BAR_ROOM + 20,
+                },
+                jojobot.list_entities(Parameters(ListEntitiesArgs {
+                    kind: None,
+                    parent: None,
+                    offset: None,
+                    sid: None,
+                    reship: None,
+                })),
+            )
+            .await
+            .expect("list_entities ok");
+        let body = json_of(&body);
+        assert_eq!(body["entities"].as_array().map(Vec::len), Some(1), "{body}");
+        assert!(body[OVER_BUDGET_KEY].is_u64(), "{body}");
+        assert!(body["not_shown"].is_object(), "{body}");
+    }
+
     /// 🚨 **The listing accounts for what it excluded as archived** — the
     /// same reason `recall`'s `withheld` exists: an empty inventory and a
     /// suppressed one read as the same "nothing here" without a count.

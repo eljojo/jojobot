@@ -665,6 +665,41 @@ async fn a_thing_that_is_not_a_document_is_refused_and_an_offset_past_the_end_is
     assert_eq!(past["markdown"], "");
     assert!(past.get("next_offset").is_none(), "{past}");
     assert_eq!(past["sections"], 1);
+    // The one pager says so when an offset is past the last section: the old
+    // read said nothing, and this is a deliberate addition.
+    assert!(past["past_the_end"].is_string(), "{past}");
+}
+
+/// **A first section larger than the ceiling ships whole and says it is over.**
+/// The composer measures the page by its addresses, so the text the read adds
+/// afterwards must be counted too, or the answer is over with no word of it.
+#[tokio::test]
+async fn a_first_section_above_the_ceiling_ships_whole_and_says_it_is_over() {
+    use crate::answer::compose::{Budget, OVER_BUDGET_KEY};
+    let jojobot = handler();
+    let text = "k".repeat(2_000);
+    put_ok(&jojobot, "document:homer", &format!("# One\n\n{text}\n")).await;
+    let part = crate::answer::BUDGET
+        .scope(
+            Budget {
+                layers: 2400,
+                ceiling: crate::answer::STATUS_BAR_ROOM + 700,
+            },
+            read_part(&jojobot, "document:homer", None),
+        )
+        .await;
+    assert!(
+        part["markdown"]
+            .as_str()
+            .is_some_and(|md| md.contains(&text)),
+        "the first section is served whole: {part}"
+    );
+    assert!(
+        part[OVER_BUDGET_KEY]
+            .as_u64()
+            .is_some_and(|size| size > 700),
+        "an over-ceiling read says how big it is: {part}"
+    );
 }
 
 /// **A section cut for size is several pieces, and `sections` and `offset` count

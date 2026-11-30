@@ -209,6 +209,7 @@ impl Jojobot {
         } else if let Some(served) = body.as_object_mut() {
             served.remove("next_offset");
         }
+        answer::mark_over_read(&mut body);
         json_result(&body)
     }
 }

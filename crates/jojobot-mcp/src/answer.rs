@@ -46,8 +46,28 @@ pub(crate) fn refuse(
 /// deletes this subtraction.
 pub(crate) fn compose_read(answer: &compose::Answer) -> compose::Composed {
     let mut budget = budget();
-    budget.ceiling = budget.ceiling.saturating_sub(STATUS_BAR_ROOM);
+    budget.ceiling = read_ceiling(budget);
     compose::compose(answer, budget, &std::collections::BTreeSet::new())
+}
+
+fn read_ceiling(budget: compose::Budget) -> usize {
+    budget.ceiling.saturating_sub(STATUS_BAR_ROOM)
+}
+
+/// Say how big a read's answer is when a verb added text after composing it and
+/// the whole is over the ceiling, as the composer does for what it measured.
+///
+/// TEMPORARY(9.3.6) `q-936-answer-path` off the composer: only `read_document`
+/// serves text the composer did not measure, and goes when the text rides a layer.
+pub(crate) fn mark_over_read(body: &mut serde_json::Value) {
+    let size = served_len(body);
+    if size > read_ceiling(budget())
+        && let Some(served) = body.as_object_mut()
+    {
+        served
+            .entry(compose::OVER_BUDGET_KEY)
+            .or_insert(size.into());
+    }
 }
 
 tokio::task_local! {
