@@ -126,7 +126,6 @@ async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State
                         || state.unreadable().any(|held| held.card == id),
                     "a set-aside card cannot disappear"
                 );
-                assert!(mail.message_history(&id).await.is_err());
                 continue;
             }
             let actual =
@@ -542,6 +541,37 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
             assert_eq!(
                 held.at,
                 row["quarantined_at"].as_ref().map(|at| at.parse().unwrap())
+            );
+            let expected: Vec<_> = before
+                .history
+                .iter()
+                .filter(|event| event["message_id"].as_deref() == Some(id.as_str()))
+                .map(|event| jojobot_domain::mailbox::MessageEvent {
+                    ordinal: event["ordinal"].as_ref().unwrap().parse().unwrap(),
+                    kind: jojobot_domain::mailbox::MessageEventKind::from_token(
+                        event["kind"].as_deref().unwrap(),
+                    )
+                    .expect("the recorded history kind is known"),
+                    at: event["at"].as_ref().unwrap().parse().unwrap(),
+                    by_session: event["by_session"].clone(),
+                    by_box: event["by_box"]
+                        .clone()
+                        .map(jojobot_domain::mailbox::MailboxName),
+                    prior_state: jojobot_domain::mailbox::MessageState::from_token(
+                        event["prior_state"].as_deref().unwrap_or("new"),
+                    )
+                    .expect("the recorded prior state is known"),
+                    notes: event["notes"].clone(),
+                    reason: event["reason"].clone(),
+                })
+                .collect();
+            assert!(!expected.is_empty(), "the quarantined history was recorded");
+            assert_eq!(
+                mail.message_history(&id)
+                    .await
+                    .expect("the quarantined message retains its history"),
+                expected,
+                "{id}: retained history"
             );
         }
     }
