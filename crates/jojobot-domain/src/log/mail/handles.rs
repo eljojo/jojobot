@@ -9,6 +9,8 @@ use crate::memory::EntityId;
 pub trait Handles {
     /// The handle an object answers to now, when it has one.
     fn handle_of(&self, id: &ObjectId) -> Option<EntityId>;
+    /// The object's own handle, without following a merge to another owner.
+    fn own_handle_of(&self, id: &ObjectId) -> Option<EntityId>;
     /// The object a handle names now, when it names one.
     fn id_of(&self, handle: &str) -> Option<ObjectId>;
 }

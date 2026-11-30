@@ -80,6 +80,9 @@ impl jojobot_domain::log::mail::Handles for Names<'_> {
     fn handle_of(&self, id: &jojobot_domain::log::ObjectId) -> Option<EntityId> {
         self.0.handle(id)
     }
+    fn own_handle_of(&self, id: &jojobot_domain::log::ObjectId) -> Option<EntityId> {
+        self.0.own_handle(id)
+    }
     fn id_of(&self, handle: &str) -> Option<jojobot_domain::log::ObjectId> {
         self.0.resolve(handle).cloned()
     }

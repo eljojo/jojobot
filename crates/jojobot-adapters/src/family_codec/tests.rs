@@ -269,6 +269,9 @@ fn a_system_sender_reads_through_the_mail_codec_and_state() {
         fn handle_of(&self, _: &ObjectId) -> Option<EntityId> {
             None
         }
+        fn own_handle_of(&self, _: &ObjectId) -> Option<EntityId> {
+            None
+        }
         fn id_of(&self, _: &str) -> Option<ObjectId> {
             None
         }
@@ -309,6 +312,9 @@ fn app_mail_keeps_its_typed_sender_through_codec_reads_indexes_and_snapshot() {
     impl Handles for Names {
         fn handle_of(&self, id: &ObjectId) -> Option<EntityId> {
             (id.0 == "obj-beta").then(|| EntityId("bot:beta".into()))
+        }
+        fn own_handle_of(&self, id: &ObjectId) -> Option<EntityId> {
+            self.handle_of(id)
         }
         fn id_of(&self, handle: &str) -> Option<ObjectId> {
             (handle == "bot:beta").then(|| ObjectId("obj-beta".into()))

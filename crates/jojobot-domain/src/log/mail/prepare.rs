@@ -44,7 +44,7 @@ pub fn mailbox_view(state: &State, handles: &dyn Handles, id: &BoxId) -> Option<
     Some(Mailbox {
         name: name.clone(),
         owner: handles
-            .handle_of(owner)
+            .own_handle_of(owner)
             .unwrap_or_else(|| EntityId(owner.0.clone())),
         counts: StateCounts {
             new: counts.new,
@@ -464,7 +464,7 @@ pub fn prepare_finish_post(
 pub(super) fn is_bot_box(state: &State, handles: &dyn Handles, id: &BoxId) -> bool {
     state
         .box_of(id)
-        .and_then(|(_, owner)| handles.handle_of(owner))
+        .and_then(|(_, owner)| handles.own_handle_of(owner))
         .is_some_and(|owner| owner.kind() == Some(crate::memory::EntityKind::BOT))
 }
 
@@ -482,7 +482,7 @@ fn post_effects(
     let box_id = posted.box_id.clone();
     let thread_root = posted.thread_root.clone();
     let to_a_person = handles
-        .handle_of(&posted.recipient)
+        .own_handle_of(&posted.recipient)
         .is_some_and(|handle| handle.kind() == Some(crate::memory::EntityKind::PERSON));
     let new_post = !events.is_empty();
     let mut closed: Vec<MessageId> = Vec::new();

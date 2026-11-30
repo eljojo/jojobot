@@ -34,6 +34,10 @@ impl Handles for TestHandles {
         Some(EntityId(format!("{kind}:{slug}")))
     }
 
+    fn own_handle_of(&self, id: &ObjectId) -> Option<EntityId> {
+        self.handle_of(id)
+    }
+
     fn id_of(&self, handle: &str) -> Option<ObjectId> {
         handle.contains(':').then(|| obj(handle))
     }

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::harness::{as_bot, json_of};
-use crate::mailboxes::testing::{counts, mailbox_handler, owning, send};
+use crate::mailboxes::testing::{boxes_owned_by, counts, mailbox_handler, owning, send};
 use crate::memory::testing::{Down, healthy_and_down};
 use jojobot_domain::memory::{EntityId, EntityKind, MemoryError};
 
@@ -209,10 +209,26 @@ fn waiting(counts: &serde_json::Value) -> u64 {
 #[tokio::test]
 async fn mail_to_a_folded_bot_lands_in_the_survivors_box_and_the_receipt_names_the_fold() {
     let jojobot = mailbox_handler();
-    owning(&jojobot, "lisa").await;
+    let lisa = owning(&jojobot, "lisa").await;
     owning(&jojobot, "delta").await;
     owning(&jojobot, "bart").await;
+    let retained = send(&jojobot, "bot:lisa", "bart", "retentionneedle").await;
     fold(&jojobot, "bot:lisa", "bot:delta").await;
+
+    assert_eq!(boxes_owned_by(&jojobot, "bot:delta").await.len(), 1);
+    assert_eq!(boxes_owned_by(&jojobot, "bot:lisa").await.len(), 1);
+    let retained = json_of(
+        &jojobot
+            .read_message(Parameters(crate::mailboxes::ReadMessageArgs {
+                message_id: retained["id"].as_str().expect("a retained message").into(),
+                sid: Some(lisa),
+                history: None,
+            }))
+            .await
+            .expect("the old owner can still read the retained mail"),
+    );
+    assert_eq!(retained["body"], "retentionneedle");
+    assert_eq!(retained["mailbox"], "lisa");
 
     let receipt = send(&jojobot, "bot:lisa", "bart", "your turn on the damper").await;
     assert_eq!(receipt["mailbox"], "delta", "{receipt}");

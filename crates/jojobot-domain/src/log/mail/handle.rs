@@ -763,6 +763,9 @@ impl Handles for Names<'_> {
     fn handle_of(&self, id: &crate::log::ObjectId) -> Option<EntityId> {
         self.0.handle(id)
     }
+    fn own_handle_of(&self, id: &crate::log::ObjectId) -> Option<EntityId> {
+        self.0.own_handle(id)
+    }
     fn id_of(&self, handle: &str) -> Option<crate::log::ObjectId> {
         self.0.resolve(handle).cloned()
     }

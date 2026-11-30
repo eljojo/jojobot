@@ -287,6 +287,10 @@ impl Handles for Counting {
         TestHandles.handle_of(id)
     }
 
+    fn own_handle_of(&self, id: &ObjectId) -> Option<EntityId> {
+        self.handle_of(id)
+    }
+
     fn id_of(&self, handle: &str) -> Option<ObjectId> {
         TestHandles.id_of(handle)
     }
