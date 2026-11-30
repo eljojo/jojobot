@@ -770,6 +770,94 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_fold_refusal_precedes_a_shipped_type_refusal() {
+        let jojobot = handler();
+        writing_as(&jojobot);
+        kettle_with_visits(&jojobot).await;
+        let shipped = DeclaredType::shipped("rota", vec![Field::new("starts", ValueType::Date)]);
+        jojobot
+            .writes
+            .declare_type(shipped.clone(), None)
+            .await
+            .unwrap();
+
+        let refused = blocked(&declared(&jojobot, naming_visits("rota", "visits", true)).await);
+        assert_eq!(refused["refusal_code"], "RefusalForFoldMoves", "{refused}");
+        let mut lifted = naming_visits("rota", "visits", true);
+        lifted.override_token = Some(token_in(&refused));
+        lifted.override_reason = Some("count the visits".into());
+        let refused = blocked(&declared(&jojobot, lifted).await);
+        assert_eq!(refused["refusal_code"], "ShippedType", "{refused}");
+        let plain = blocked(&declared(&jojobot, naming_visits("rota", "visits", false)).await);
+        assert_eq!(plain["refusal_code"], "ShippedType", "{plain}");
+        assert_eq!(stored(&jojobot, "rota").await, shipped);
+        assert_eq!(kettle_visits(&jojobot).await.as_deref(), Some("5"));
+    }
+
+    #[tokio::test]
+    async fn a_fold_refusal_precedes_a_numbering_refusal() {
+        use jojobot_domain::memory::{NewEntity, NewFact};
+
+        let jojobot = handler();
+        writing_as(&jojobot);
+        let collection = EntityId("topic:alpha".into());
+        let member = EntityId("topic:beta".into());
+        jojobot
+            .writes
+            .add_entity(NewEntity::new(collection.clone(), "Alpha", "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        jojobot
+            .writes
+            .add_entity(NewEntity {
+                parent: Some(collection.clone()),
+                ..NewEntity::new(member.clone(), "Beta", "fixture")
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        for (subject, key, value) in [
+            (&collection, "numbers_by", "number"),
+            (&member, "number", "1"),
+            (&member, "number", "1"),
+        ] {
+            let mut fact =
+                NewFact::about(subject.clone(), "a number", jiff::civil::date(2026, 11, 1));
+            fact.fields.insert(key.into(), value.into());
+            fact.sets.insert(key.into());
+            jojobot
+                .writes
+                .capture(fact)
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+        let number = || async {
+            jojobot
+                .reads
+                .fields(&member)
+                .await
+                .unwrap()
+                .get("number")
+                .cloned()
+        };
+        assert_eq!(number().await.as_deref(), Some("1"));
+        let refused = blocked(&declared(&jojobot, naming_visits("tally", "number", true)).await);
+        assert_eq!(refused["refusal_code"], "RefusalForFoldMoves", "{refused}");
+        let mut lifted = naming_visits("tally", "number", true);
+        lifted.override_token = Some(token_in(&refused));
+        lifted.override_reason = Some("count the number writes".into());
+        let refused = blocked(&declared(&jojobot, lifted).await);
+        assert_eq!(refused["refusal_code"], "NumberFreed", "{refused}");
+        assert!(!type_names(&jojobot).await.contains(&"tally".to_string()));
+        assert_eq!(number().await.as_deref(), Some("1"));
+    }
+
     /// 🚨 **A declaration never silently changes what an existing thing reads
     /// back.** A thing wrote `visits` 3 then 5 and reads 5. A type that counts
     /// `visits` would make it read 8, for every thing holding the key, so the

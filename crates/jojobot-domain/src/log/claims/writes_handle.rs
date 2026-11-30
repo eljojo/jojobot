@@ -2398,15 +2398,13 @@ impl Writes {
         let call = log.entered("declare_type").await?;
         let at = log.clock().now();
         let kinds = log.kinds()?;
-        let (declared, events) = log.read(|state| {
-            super::type_change::prepare_declare_type(
-                state,
-                &declared,
-                &kinds,
-                at,
-                by_session.map(str::to_string),
-            )
-        })??;
+        // Validate before the override; shipped and numbering refusals follow it.
+        let declared = if override_words.is_some() {
+            types::validate_type_in(&kinds, &declared)?;
+            declared.normalized()
+        } else {
+            declared
+        };
         let moved = if let Some(FoldOverride { token, reason }) = &override_words {
             let moved =
                 log.read(|state| super::type_change::fold_moves_on_held_keys(state, &declared))?;
@@ -2431,6 +2429,15 @@ impl Writes {
         } else {
             Vec::new()
         };
+        let (declared, events) = log.read(|state| {
+            super::type_change::prepare_declare_type(
+                state,
+                &declared,
+                &kinds,
+                at,
+                by_session.map(str::to_string),
+            )
+        })??;
         let landed = format!("{{\"name\":{}}}", crate::request::json_text(&declared.name));
         let receipt = crate::request::take().map(|reservation| (reservation, landed));
         // A declaration the State holds makes no event: with no id to spend there is
