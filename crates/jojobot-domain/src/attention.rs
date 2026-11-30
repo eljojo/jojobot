@@ -3267,6 +3267,18 @@ mod tests {
             !Promises.ending().expect("a promise ends").any_word,
             "a promise's day is required, so its words are a closed list"
         );
+
+        let mut recurring = weekly(date(2026, 3, 1), AdvancesFrom::CheckInDate);
+        recurring.insert(ENDED.to_string(), "kept".to_string());
+        let carriers = shipped();
+        let asked: Vec<&dyn Carrier> = carriers.iter().map(AsRef::as_ref).collect();
+        let due = owed_as("rhythm", &asked, &recurring, &BTreeMap::new());
+        assert_eq!(
+            due,
+            Due::On(date(2026, 3, 8)),
+            "an ending word does not finish a recurring schedule"
+        );
+        assert!(due.owed_on(date(2026, 3, 9)));
     }
 
     /// **A rule is checked against the day the loop will run it from.** The same

@@ -2989,8 +2989,10 @@ send none. It reads, and never acts.
 A thing falls due by the keys it carries, whatever its kind: on a schedule
 (`cadence_days` or `rrule`, with `anchored_on`, `counts_from`,
 `snoozed_until`), or on the day under `runs_out`, `decide_by` or
-`promised_by`. Work or a project at `done`, and a thing with `ended`, owes
-nothing. A thing with none of those keys is never owed. A thing whose due
+`promised_by`. Work or a project at `done` owes nothing. For `runs_out`,
+`decide_by` or `promised_by`, an ending word under `ended` stops it being
+owed; it does not end a recurring schedule. A thing with none of those
+keys is never owed. A thing whose due
 moment cannot be read comes back owed, so you can see which key it lacks.
 
 The answer runs oldest due first, each with `overdue_by_days` (`null`
