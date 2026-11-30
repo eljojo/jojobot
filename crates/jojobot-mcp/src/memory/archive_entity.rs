@@ -73,7 +73,6 @@ impl Jojobot {
                        nothing comes back blocked with the nearest handles. The receipt's \
                        `changed` lists changes, or is `nothing` or `not_read`."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, archive_entity.
     pub(crate) async fn archive_entity(
         &self,
         Parameters(args): Parameters<ArchiveEntityArgs>,
@@ -129,7 +128,7 @@ impl Jojobot {
         );
         crate::changed::note_changed(&mut body, self.changed_on(&before, &entity.id).await);
         crate::memory::wire::elide_aliases_past_the_ceiling(&mut body);
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body))
     }
 }
 
@@ -141,7 +140,6 @@ impl Jojobot {
     /// worked out by the restorer rather than said by the operator, that names
     /// both acts. The restore and the claim are one write: a claim the store
     /// refuses takes the restore back with it, and the entity stays archived.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, archive_entity restore.
     async fn restore(
         &self,
         handle: &EntityId,
@@ -224,7 +222,7 @@ impl Jojobot {
         };
         crate::changed::note_changed(&mut body, changed);
         crate::memory::wire::elide_aliases_past_the_ceiling(&mut body);
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body))
     }
 }
 
