@@ -725,9 +725,7 @@ pub fn prepare_baseline_import(
 pub fn prepare_import_complete(state: &State) -> Result<Prepared<()>, SessionError> {
     importing(state)?;
     for (run, row) in &state.runs {
-        if row.state != SessionState::Active
-            && !(row.state == SessionState::Wrapped && matches!(row.window, Window::Open(_)))
-        {
+        if !super::session(state, run)?.takes_writes() {
             continue;
         }
         let key = state

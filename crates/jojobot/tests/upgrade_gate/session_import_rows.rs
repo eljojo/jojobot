@@ -209,7 +209,11 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
                 wordings[&(old.id.clone(), entry.id.clone())]
             );
         }
-        if let Some(hash) = &old.key_hash {
+        if let Some(hash) = old
+            .key_hash
+            .as_ref()
+            .filter(|hash| hash.as_str() != jojobot_domain::session::KEY_VOID)
+        {
             let verifier = family::Verifier::try_from(hash.clone()).unwrap();
             assert_eq!(
                 family::resolve_verifier(&state, &verifier, old.started_at),

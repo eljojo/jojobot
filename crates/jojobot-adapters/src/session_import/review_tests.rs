@@ -104,3 +104,69 @@ async fn session_import_requires_a_current_key_for_a_wrapped_open_window() {
     offered.sessions[0].insert("wrap_window".into(), Some("offered wc-alpha".into()));
     assert!(map_rows(&offered, &known, &[]).is_ok());
 }
+
+#[tokio::test]
+async fn session_import_keeps_a_wrapped_void_key_and_its_retired_trail() {
+    use jojobot_domain::session::{KEY_VOID, KeyTrail, RetiredBy, RetiredKey};
+    let pool = crate::testing::shared_database("session_import_void_key")
+        .await
+        .unwrap();
+    let legacy = DoltSessions::open(pool.clone());
+    let mut input = new_run("k3f9");
+    input.key_hash = Some("a".repeat(64));
+    let run = legacy.begin(input).await.unwrap();
+    legacy.close(&run.id, SessionState::Wrapped).await.unwrap();
+    let retired_at: Timestamp = "2026-01-01T01:00:00Z".parse().unwrap();
+    let trail = KeyTrail {
+        retired: Some(RetiredKey {
+            hash: "a".repeat(64),
+            at: retired_at,
+            by: RetiredBy::Wrapped,
+        }),
+        ..Default::default()
+    };
+    // The served wrap closes the run, then persists the void sentinel and trail.
+    legacy
+        .set_key_hash(&run.id, KEY_VOID, &trail)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let rows = read_rows(&mut tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(rows.sessions[0]["key_hash"].as_deref(), Some("void"));
+    let known = known().await;
+    let state = family::State::replay(&map_rows(&rows, &known, &[]).unwrap()).unwrap();
+    let imported = family::session_by_card(
+        &state,
+        &jojobot_domain::log::SessionCardId(run.id.0.clone()),
+    )
+    .unwrap();
+    assert!(state.import_completed());
+    assert!(family::key_verifiers(&state, retired_at).is_empty());
+    let retired = imported.key_trail.retired.unwrap();
+    assert_eq!(retired.verifier.as_str(), "a".repeat(64));
+    assert_eq!(retired.at, retired_at);
+    assert_eq!(retired.by, RetiredBy::Wrapped);
+    assert!(
+        family::resolve_verifier(
+            &state,
+            &family::Verifier::try_from("a".repeat(64)).unwrap(),
+            retired_at
+        )
+        .is_none()
+    );
+    let mut invalid = rows;
+    invalid.sessions[0].insert("key_hash".into(), Some("invalid".into()));
+    assert!(map_rows(&invalid, &known, &[]).is_err());
+    legacy
+        .set_wrap_window(&run.id, Some(WrapWindow::Open("wc-alpha".into())))
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let open = read_rows(&mut tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    assert!(
+        map_rows(&open, &known, &[]).is_err(),
+        "void is not a current verifier for a writable window"
+    );
+}

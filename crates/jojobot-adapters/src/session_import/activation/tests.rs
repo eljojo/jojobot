@@ -151,7 +151,7 @@ async fn session_import_activation_bounds_batches_without_doubling_counts_on_ret
 }
 
 #[tokio::test]
-async fn session_import_activation_rolls_back_after_the_first_staged_batch() {
+async fn session_import_activation_rolls_back_after_the_second_staged_batch() {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -161,13 +161,13 @@ async fn session_import_activation_rolls_back_after_the_first_staged_batch() {
     let seen = Arc::new(AtomicUsize::new(0));
     let error = FAIL_AFTER_BATCH
         .scope(
-            (1, seen.clone()),
+            (2, seen.clone()),
             import_sessions_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH),
         )
         .await
         .unwrap_err();
     assert!(matches!(error, ImportError::Row(_)));
-    assert_eq!(seen.load(Ordering::SeqCst), 1);
+    assert_eq!(seen.load(Ordering::SeqCst), 2);
     assert_eq!(
         batches(&writer, &pool).await,
         before,

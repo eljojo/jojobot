@@ -106,6 +106,7 @@ fn key(row: &RawRow) -> Result<Option<ImportedKey>, ImportError> {
         _ => return Err(ImportError::Row("incomplete retired key".into())),
     };
     let verifier = cell(row, "key_hash")
+        .filter(|hash| *hash != jojobot_domain::session::KEY_VOID)
         .map(|hash| Verifier::try_from(hash.to_string()).map_err(ImportError::Row))
         .transpose()?;
     let taken_at = maybe(row, "taken_at")?;
