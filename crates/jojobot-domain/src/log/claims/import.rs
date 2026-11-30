@@ -255,6 +255,7 @@ pub fn reconcile_kinds(
 /// **The events one kind write leaves in the State's kind objects.** `held` is the
 /// origin the kind's row holds after the write, or `None` once the row is gone. A State
 /// that holds no kind object yet gets none: the boot's reconcile reads the table then.
+#[cfg(any(test, feature = "testing"))]
 pub fn kind_object_events(
     state: &State,
     token: &str,
@@ -293,38 +294,6 @@ pub fn kind_object_events(
         }
         _ => Vec::new(),
     }
-}
-
-/// **The events that make the State's kind objects exactly `held`**, for a store double
-/// whose kinds change after its boot: each kind missing is created, a live object of
-/// a kind no longer held is archived, an archived one held again is made live.
-pub fn kind_objects_of(state: &State, held: &[(String, Origin)]) -> Vec<Event<ClaimEvent>> {
-    let mut events = Vec::new();
-    for (token, origin) in held {
-        let identity = kind_identity(token);
-        match state.object(&identity) {
-            Some(body)
-                if !body.archived
-                    && body
-                        .metadata
-                        .get(super::KIND_ORIGIN_KEY)
-                        .map(String::as_str)
-                        == Some(origin.as_token()) => {}
-            _ => events.push(plain(ClaimEvent::ObjectRevised {
-                object: identity.clone(),
-                body: kind_body(token, *origin, false),
-            })),
-        }
-    }
-    for (token, body) in state.kind_objects() {
-        if !body.archived && !held.iter().any(|(held, _)| held == token) {
-            events.push(plain(ClaimEvent::ObjectRevised {
-                object: kind_identity(token),
-                body: kind_body(token, Origin::Shipped, true),
-            }));
-        }
-    }
-    events
 }
 
 /// **The declarations a later boot appends so the State holds what the build ships.**

@@ -54,27 +54,6 @@ pub fn is_request(subject: &super::EntityId) -> bool {
         .is_some_and(|rest| rest.starts_with(':'))
 }
 
-/// **The live claim that carries a generation beside an act that changed a bot
-/// request's spec.** The number is jojobot's own, so it is a derived key.
-pub fn generation_companion(
-    subject: &super::EntityId,
-    number: String,
-    recorded_at: jiff::civil::Date,
-    session: Option<&str>,
-) -> super::NewFact {
-    super::NewFact {
-        sets: [GENERATION.to_string()].into(),
-        derived: [GENERATION.to_string()].into(),
-        fields: super::review::settings_fields([(GENERATION.to_string(), number)].into()),
-        session: session.map(str::to_string),
-        ..super::NewFact::about(
-            subject.clone(),
-            format!("Set {GENERATION} on @{}.", subject.as_str()),
-            recorded_at,
-        )
-    }
-}
-
 /// **Whether `caller` may write the spec key `key` of `subject`.** Anybody may
 /// on a subject that is no request. On a request the target is read from the
 /// chart: the bots above the held target, or above the target a creation names.
@@ -172,13 +151,13 @@ pub fn same_value(held: Option<&str>, written: &str) -> bool {
 /// included, because a number that was ever issued names a spec for good. A
 /// clear, a value that is no number and a request that never held one count as
 /// 0.
+#[cfg(any(test, feature = "testing"))]
 pub fn highest_generation_ever(writes: &[super::FieldWrite]) -> u64 {
     highest_number(writes.iter().map(|write| write.value.as_deref()))
 }
 
 /// **The highest number among the values written under [`GENERATION`]**, 0 when
-/// none is a number. The one reading of the history that
-/// [`highest_generation_ever`] and the State's own history both use.
+/// none is a number. The State and row-history test oracle share this rule.
 pub fn highest_number<'a>(values: impl IntoIterator<Item = Option<&'a str>>) -> u64 {
     values
         .into_iter()
@@ -236,7 +215,7 @@ pub fn spec_after(
 /// **The number is one past `highest_ever`, the highest ever written on the
 /// request, and never one past the folded value.** A retract takes the newest
 /// claim out of the fold, and a number read from the fold would then name a second
-/// spec. The caller reads `highest_ever` ([`highest_generation_ever`]) and writes
+/// spec. The caller reads `highest_ever` ([`highest_number`]) and writes
 /// under the request's lock, so two writes do not read the same number.
 pub fn next_generation(
     subject: &super::EntityId,
@@ -251,6 +230,7 @@ pub fn next_generation(
 /// active write of [`GENERATION`] other than `withdrawn`, or 0 when no claim
 /// holds a number that parses. Read from the history of the key, as
 /// [`spec_withdrawing`] reads the spec.
+#[cfg(any(test, feature = "testing"))]
 pub fn generation_withdrawing(
     writes: &[super::FieldWrite],
     withdrawn: Option<&super::FactId>,
@@ -284,42 +264,12 @@ pub fn next_generation_withdrawing(
     })
 }
 
-/// **The generation a retract makes, from what the rows hold**: the writes on the
-/// request and the folds before and after the retract. The same number the claims
-/// State works out for the same act ([`next_generation_withdrawing`]), so a store
-/// that writes its rows writes the claim the seam mints.
-pub fn generation_after_a_retract(
-    subject: &super::EntityId,
-    held: &[super::KeyWrite],
-    before: &std::collections::BTreeMap<String, String>,
-    after: &std::collections::BTreeMap<String, String>,
-) -> Option<u64> {
-    let folded = |fold: &std::collections::BTreeMap<String, String>| {
-        fold.get(GENERATION)
-            .and_then(|value| value.trim().parse::<u64>().ok())
-            .unwrap_or(0)
-    };
-    let highest = highest_number(
-        held.iter()
-            .filter(|write| write.key == GENERATION)
-            .map(|write| write.value.as_deref()),
-    );
-    next_generation_withdrawing(
-        subject,
-        &spec_of(before),
-        &spec_of(after),
-        folded(before),
-        folded(after),
-        highest,
-    )
-    .map(|number| number.parse().expect("a generation is a number"))
-}
-
 /// **The spec the history of the spec keys holds once one claim is taken out.**
 /// Each spec key reads its newest write among the active claims other than
 /// `withdrawn`; a clear, or a blank value, leaves the key off. This is the fold
 /// of a withdrawal as the store will leave it, read before the act so the number
 /// it makes can be written with it.
+#[cfg(any(test, feature = "testing"))]
 pub fn spec_withdrawing(
     history: &std::collections::BTreeMap<String, Vec<super::FieldWrite>>,
     withdrawn: Option<&super::FactId>,

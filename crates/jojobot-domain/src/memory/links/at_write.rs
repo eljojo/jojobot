@@ -50,27 +50,6 @@ pub fn referenced_by(kinds: &kinds::KindSet, fields: &BTreeMap<String, String>) 
         .collect()
 }
 
-/// **The handles each field value names**, kept apart by key — what a store
-/// lowers to permanent ids on a write (see [`handles_in_value`]), whatever the
-/// key and whether or not any type declares it.
-pub fn handle_field_values(
-    kinds: &kinds::KindSet,
-    fields: &BTreeMap<String, String>,
-) -> Vec<(String, Vec<String>)> {
-    fields
-        .iter()
-        .filter_map(|(key, value)| {
-            let handles = handles_in_value(kinds, value);
-            (!handles.is_empty()).then(|| {
-                (
-                    key.clone(),
-                    handles.iter().map(|id| id.to_string()).collect(),
-                )
-            })
-        })
-        .collect()
-}
-
 /// **How a handle in a field value is stored**: the permanent id the thing
 /// wears, behind the mark a stored mention wears.
 ///

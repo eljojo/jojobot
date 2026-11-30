@@ -10,7 +10,7 @@ use super::{ClaimEvent, State};
 use crate::log::{Event, ObjectId};
 use crate::memory::kinds::KindSet;
 use crate::memory::numbered::{Change, Reach};
-use crate::memory::types::{DeclaredType, Field, KindKeysPlan, Kinds, Origin};
+use crate::memory::types::{DeclaredType, Kinds};
 use crate::memory::{MemoryError, types};
 
 /// The written declaration and the fold changes admitted by its queued decision.
@@ -227,123 +227,10 @@ pub fn prepare_declare_type(
     Ok((declared, events))
 }
 
-/// **The declaration a kind holds once a declaration of its keys has landed**, as the
-/// store's rows hold it: the keys the plan writes, then the keys it keeps, each with
-/// the origin that owns it. `held` is every key the kind holds before, with its
-/// field; the plan's kept keys take their field from it. With no plan the kind is
-/// as it was. A kind with no key holds no declaration, which is none here.
-/// The type takes the origin of its first key, as the rows read back.
-pub fn effective_kind_declaration(
-    token: &str,
-    plan: Option<&KindKeysPlan>,
-    held: &[(Field, Origin)],
-) -> Option<DeclaredType> {
-    let rows: Vec<(Field, Origin)> = match plan {
-        None => held.to_vec(),
-        Some(plan) => plan
-            .rows
-            .iter()
-            .filter_map(|row| match &row.written {
-                Some(field) => Some((field.clone(), row.origin)),
-                None => held.iter().find(|(field, _)| field.key == row.key).cloned(),
-            })
-            .collect(),
-    };
-    let origin = rows.first()?.1;
-    Some(DeclaredType {
-        name: token.to_string(),
-        fields: rows.into_iter().map(|(field, _)| field).collect(),
-        origin,
-        must: None,
-    })
-}
-
-/// **The events of withdrawing the declaration of `kind`**, when the rows hold
-/// none: one `TypeWithdrawn` if the State holds a declaration for the kind, and
-/// none if it holds nothing, so a repeat of a reclaim leaves the log as it was.
-pub fn type_withdrawal_events(
-    kind: &ObjectId,
-    held: Option<&DeclaredType>,
-    at: Timestamp,
-    run: Option<String>,
-) -> Vec<Event<ClaimEvent>> {
-    if held.is_none() {
-        return Vec::new();
-    }
-    vec![live(
-        ClaimEvent::TypeWithdrawn { kind: kind.clone() },
-        at,
-        run,
-    )]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::memory::types::{Field, ValueType};
-
-    /// **A kind's declaration is the keys the plan leaves it, kept ones included**,
-    /// in the plan's order and with the origin of the first.
-    #[test]
-    fn a_kind_declaration_holds_the_written_and_the_kept_keys() {
-        use crate::memory::types::{HeldKindKey, PlannedKindKey, plan_kind_keys};
-
-        let witness = Field::new("witness", ValueType::Text);
-        let date = Field::new("date", ValueType::Text);
-        let held = vec![(witness.clone(), Origin::Shipped)];
-        let plan = plan_kind_keys(
-            "pledge",
-            Origin::Declared,
-            std::slice::from_ref(&date),
-            &[HeldKindKey {
-                key: "witness".into(),
-                origin: Origin::Shipped,
-            }],
-        )
-        .expect("a caller may add a key");
-        let _: &[PlannedKindKey] = &plan.rows;
-        let effective =
-            effective_kind_declaration("pledge", Some(&plan), &held).expect("the kind holds keys");
-        let keys: Vec<&str> = effective.fields.iter().map(|f| f.key.as_str()).collect();
-        assert_eq!(keys, ["witness", "date"]);
-        assert_eq!(effective.origin, Origin::Shipped);
-        assert!(effective_kind_declaration("pledge", None, &[]).is_none());
-        assert_eq!(
-            effective_kind_declaration("pledge", None, &held).map(|d| d.fields),
-            Some(vec![witness])
-        );
-    }
-
-    /// **A declaration that names no keys holds no declaration**: the rows keep no
-    /// key for such a kind, so the State is to keep none, whether the plan has no
-    /// rows or there is no plan and nothing is held.
-    #[test]
-    fn a_declaration_naming_no_keys_holds_no_declaration() {
-        use crate::memory::types::plan_kind_keys;
-
-        let plan = plan_kind_keys("pledge", Origin::Declared, &[], &[])
-            .expect("a kind may be declared with no key");
-        assert!(plan.rows.is_empty());
-        assert!(effective_kind_declaration("pledge", Some(&plan), &[]).is_none());
-        assert!(effective_kind_declaration("pledge", None, &[]).is_none());
-    }
-
-    /// A withdrawal is made only when the State holds a declaration, and it names
-    /// the kind.
-    #[test]
-    fn a_withdrawal_is_made_only_when_the_state_holds_a_declaration() {
-        let (kind, at) = (ObjectId("pledge".into()), Timestamp::UNIX_EPOCH);
-        assert!(type_withdrawal_events(&kind, None, at, None).is_empty());
-        let held = declared(&["witness"]);
-        let events = type_withdrawal_events(&kind, Some(&held), at, None);
-        let [event] = events.as_slice() else {
-            panic!("a withdrawal makes one event: {events:?}");
-        };
-        assert_eq!(
-            event.payload,
-            ClaimEvent::TypeWithdrawn { kind: kind.clone() }
-        );
-    }
 
     fn declared(keys: &[&str]) -> DeclaredType {
         DeclaredType::new(

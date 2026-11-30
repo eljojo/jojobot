@@ -7,7 +7,6 @@
 //! their [`dolt`] port until their family switch. The search projection
 //! ([`search`]) reads those same handles. CalDAV and Raindrop clients are still pending.
 
-pub(crate) mod claims_capture;
 pub mod claims_import;
 pub mod claims_log;
 pub(crate) mod claims_patch;
@@ -65,3 +64,6 @@ mod ledger_seam_tests;
 
 #[cfg(test)]
 mod push_tests;
+
+#[cfg(test)]
+mod capture_admission_tests;

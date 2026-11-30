@@ -20,11 +20,34 @@ use jojobot_domain::memory::{
     EntityId, FactStatus, Guarded, MemoryError, NewFact, Provenance, Standing,
 };
 
-use super::{Admission, admit};
 use crate::dolt::Dolt;
+use crate::ledger_seam::{Seam, SeamPort};
 use crate::testing::{Scratch, free_port, migrated_database};
-use crate::writer::requests;
 use crate::writer::{Writer, sql};
+use jojobot_domain::log::claims::capture_write::{
+    self, Admission, Build, Lent, Measure, RequestBoot,
+};
+use jojobot_domain::log::claims::{WritePort, job};
+
+async fn admit(
+    seam: &Arc<Seam>,
+    build: Build<'_>,
+    measure: Measure<'_>,
+    boot_floor: Option<Arc<RequestBoot>>,
+    run_bots: Option<Arc<job::RunBotsMeasure>>,
+    at: Timestamp,
+) -> Result<Result<Admission, Declined>, MemoryError> {
+    let port = SeamPort(seam.clone());
+    port.settle().await?;
+    let request =
+        capture_write::request_of(&Lent(&port), build, measure, boot_floor, run_bots, at).await?;
+    let decided = capture_write::decide(&Lent(&port), request, at)?;
+    if let Ok(admitted) = &decided {
+        port.submit(None, Vec::new(), admitted.events.clone(), at)
+            .await?;
+    }
+    Ok(decided)
+}
 
 fn at() -> Timestamp {
     Timestamp::from_second(1_700_000_000).expect("a moment")
@@ -241,11 +264,9 @@ async fn capture_once(
     let pool = pool.clone();
     writer
         .run(async move {
-            let tx = pool.begin().await.unwrap();
-            let seam = crate::writer::Writer::current()
-                .and_then(|writer| writer.seam())
-                .expect("begin opened the seam");
-            let decided = admit(
+            let writer = Writer::current().expect("a writer job");
+            let seam = writer.ensure_seam(&pool).await.unwrap();
+            admit(
                 &seam,
                 Box::new(move |_, _| Ok(request(subject, record))),
                 Box::new(move |state, _| {
@@ -259,11 +280,7 @@ async fn capture_once(
                 at(),
             )
             .await
-            .unwrap();
-            requests::commit(tx, &Clock::default(), || "{}".into())
-                .await
-                .unwrap();
-            decided
+            .unwrap()
         })
         .await
 }
@@ -632,13 +649,23 @@ async fn filed_in_a_run_of_homer(
 /// **A refused capture leaves nothing**: no event in the log, no record held.
 #[tokio::test]
 async fn a_refused_capture_leaves_nothing() {
-    let (_scratch, mut server, store, pool, writer) = world("capture-job-refused").await;
-    let saw = Arc::new(Mutex::new(Vec::new()));
-    let refused = capture_once(&writer, &pool, "person:marge", "r1", saw)
-        .await
-        .err()
-        .expect("an unknown subject is refused");
-    assert!(matches!(refused, Declined::Blocked { .. }));
+    let (_scratch, mut server, store, _pool, writer) = world("capture-job-refused").await;
+    let memory = declared(
+        &writer,
+        &store,
+        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
+    )
+    .await;
+    let fact = NewFact::about(
+        EntityId("person:marge".into()),
+        "a claim",
+        date(2026, 4, 19),
+    );
+    let refused = within(job(), writer.run(async move { memory.capture(fact).await })).await;
+    assert!(
+        matches!(refused, Ok(Guarded::Blocked { .. })),
+        "an unknown subject is blocked: {refused:?}"
+    );
 
     assert!(
         writer
@@ -684,10 +711,8 @@ async fn the_request_a_measure_sees_carries_the_moment_of_the_write() {
     let (recorded, store) = (seen.clone(), pool.clone());
     writer
         .run(async move {
-            let tx = store.begin().await.unwrap();
-            let seam = crate::writer::Writer::current()
-                .and_then(|writer| writer.seam())
-                .expect("begin opened the seam");
+            let writer = Writer::current().expect("a writer job");
+            let seam = writer.ensure_seam(&store).await.unwrap();
             admit(
                 &seam,
                 Box::new(move |_, _| Ok(request("person:homer", "r1"))),
@@ -702,9 +727,6 @@ async fn the_request_a_measure_sees_carries_the_moment_of_the_write() {
             .await
             .unwrap()
             .expect("the capture is admitted");
-            requests::commit(tx, &Clock::default(), || "{}".into())
-                .await
-                .unwrap();
         })
         .await;
     assert_eq!(
@@ -1104,10 +1126,8 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
         let pool = pool.clone();
         writer
             .run(async move {
-                let tx = pool.begin().await.unwrap();
-                let seam = crate::writer::Writer::current()
-                    .and_then(|writer| writer.seam())
-                    .expect("begin opened the seam");
+                let writer = Writer::current().expect("a writer job");
+                let seam = writer.ensure_seam(&pool).await.unwrap();
                 let thought = CaptureRequest {
                     edge: Some((
                         jojobot_domain::memory::EdgeShape::Connection,
@@ -1124,7 +1144,7 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
                                 .collect())
                         })
                     });
-                let decided = admit(
+                admit(
                     &seam,
                     Box::new(move |_, _| Ok(thought)),
                     Box::new(|_, _| fits()),
@@ -1133,11 +1153,7 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
                     at(),
                 )
                 .await
-                .unwrap();
-                requests::commit(tx, &Clock::default(), || "{}".into())
-                    .await
-                    .unwrap();
-                decided
+                .unwrap()
             })
             .await
     };

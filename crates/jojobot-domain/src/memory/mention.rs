@@ -1130,32 +1130,6 @@ pub async fn prepared_reason<S: roster::NameSource + ?Sized>(
     Ok((stored, known))
 }
 
-/// **The names a write's answer needs to render**: the roster its words made, and the
-/// names the claims it hands back hold. A claim the write did not re-word keeps the
-/// marks it was stored with, which the text the caller sent does not name.
-pub async fn known_beside_in<S: roster::NameSource + ?Sized>(
-    source: &S,
-    known: &Roster,
-    facts: &[&super::Fact],
-    declared: &[super::types::DeclaredType],
-) -> Result<Roster, super::MemoryError> {
-    let texts: Vec<&str> = facts
-        .iter()
-        .flat_map(|fact| fact_texts(fact, declared))
-        .collect();
-    let mut all = known.known.clone();
-    for entity in roster::known_from(source, &texts).await? {
-        if !all.iter().any(|held| held.id == entity.id) {
-            all.push(entity);
-        }
-    }
-    Ok(Roster {
-        known: all,
-        kinds: known.kinds.clone(),
-        ..Roster::default()
-    })
-}
-
 /// **A reason an answer carries, rendered as a reader is served it.** Reads the roster
 /// only when the reason holds a stored mark.
 pub async fn rendered_reason_in<S: roster::NameSource + ?Sized>(

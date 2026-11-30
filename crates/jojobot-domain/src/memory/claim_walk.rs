@@ -236,21 +236,6 @@ pub fn moves_in(
     }
 }
 
-/// **Where the events sent a thing**: the survivor of the newest event that folded
-/// it, `None` when none did. What a store that holds its events whole hands
-/// [`follow_thing`].
-pub fn survivor_in(
-    events: &[MergeEvent],
-) -> impl Fn(&EntityId) -> Result<Option<EntityId>, MergeLoop> + '_ {
-    |folded| {
-        Ok(events
-            .iter()
-            .rev()
-            .find(|event| event.folded == *folded)
-            .map(|event| event.survivor.clone()))
-    }
-}
-
 /// **Every thing folded into one thing**, directly or through things folded into
 /// those, found by asking the store what was folded into each in turn. Each thing
 /// counts once and the start never counts. A thing folded into itself through the

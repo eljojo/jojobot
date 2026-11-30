@@ -20,10 +20,10 @@ index 000000000..da3da4e0f
 +--
 +-- **Nullable and unfilled**, for the reason the claim's own column is.
 +ALTER TABLE fact_write ADD COLUMN kiln_label VARCHAR(255) NULL;
-diff --git a/crates/jojobot-adapters/src/claims_capture/tests.rs b/crates/jojobot-adapters/src/claims_capture/tests.rs
+diff --git a/crates/jojobot-adapters/src/capture_admission_tests.rs b/crates/jojobot-adapters/src/capture_admission_tests.rs
 index b8f8f2283..eeb8275fd 100644
---- a/crates/jojobot-adapters/src/claims_capture/tests.rs
-+++ b/crates/jojobot-adapters/src/claims_capture/tests.rs
+--- a/crates/jojobot-adapters/src/capture_admission_tests.rs
++++ b/crates/jojobot-adapters/src/capture_admission_tests.rs
 @@ -124,6 +124,7 @@ fn seeded() -> Vec<Event<ClaimEvent>> {
                      recorded_at: date(2026, 4, 1),
                      happened_at: None,

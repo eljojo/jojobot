@@ -145,35 +145,6 @@ pub fn reference_field_values(
         .collect()
 }
 
-/// **The handle-valued fields under keys no type calls a reference**, with the
-/// handles each value names (see [`handles_in_value`]) — what a store lowers to
-/// permanent ids on a write, beside [`reference_field_values`], which has the
-/// declared ones. A key a declaration calls a reference is left to that, so the
-/// two never touch one key.
-pub fn handle_field_values(
-    kinds: &kinds::KindSet,
-    fields: &BTreeMap<String, String>,
-    declared: &[types::DeclaredType],
-) -> Vec<(String, Vec<String>)> {
-    let referenced: Vec<String> = reference_field_values(fields, declared)
-        .into_iter()
-        .map(|(key, _)| key)
-        .collect();
-    fields
-        .iter()
-        .filter(|(key, _)| !referenced.contains(key))
-        .filter_map(|(key, value)| {
-            let handles = handles_in_value(kinds, value);
-            (!handles.is_empty()).then(|| {
-                (
-                    key.clone(),
-                    handles.iter().map(|id| id.to_string()).collect(),
-                )
-            })
-        })
-        .collect()
-}
-
 /// **How a handle under an undeclared key is stored**: the permanent id the
 /// thing wears, behind the mark a stored mention wears.
 ///
@@ -291,41 +262,9 @@ pub fn names_in_fields(kinds: &kinds::KindSet, fields: &BTreeMap<String, String>
     at_write::names_in_fields(kinds, fields)
 }
 
-/// **Whether a record's fields link to `target`**: whether the marks the record
-/// was stored with say so ([`Fact::field_links`]).
-pub fn fact_names_target(fact: &Fact, target: &EntityId) -> bool {
-    count_a_link_read();
-    fact.field_links.values().flatten().any(|id| id == target)
-}
-
-#[cfg(feature = "testing")]
-thread_local! {
-    static LINK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(feature = "testing")]
-fn count_a_link_read() {
-    LINK_READS.with(|reads| reads.set(reads.get() + 1));
-}
-
-#[cfg(not(feature = "testing"))]
-fn count_a_link_read() {}
-
-/// **How many times this thread has read a record's links**, through
-/// [`fact_names_target`] and [`names_in_fact`]. A read of [`Fact::field_links`]
-/// directly is not counted. A test instrument behind the `testing` feature, so a
-/// production build carries no counter: a case reads it before and after a write
-/// on one thread to hold the write's cost to a number of passes over the records.
-/// A write run on another thread is not counted either.
-#[cfg(feature = "testing")]
-pub fn link_reads_on_this_thread() -> usize {
-    LINK_READS.with(std::cell::Cell::get)
-}
-
-/// **Every name a record's fields link to**: the counterpart of
-/// [`fact_names_target`] for a reader that holds the records by what they name.
+/// The names in a record's stored field-link metadata.
+#[cfg(any(test, feature = "testing"))]
 pub fn names_in_fact(fact: &Fact) -> Vec<String> {
-    count_a_link_read();
     fact.field_links
         .values()
         .flatten()

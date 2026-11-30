@@ -114,6 +114,7 @@ pub(super) fn handled() {
 /// seals them with the request's ledger event (see `requests::commit`), so a
 /// writer never stages a batch of its own. Outside a writer job there is no
 /// batch to join, and the call fails.
+#[cfg(test)]
 pub(crate) fn emit(events: Vec<Event<ClaimEvent>>) -> Result<(), sqlx::Error> {
     if let Some(state) = prepared() {
         let mut state = state.lock().expect("the prepared state is not poisoned");

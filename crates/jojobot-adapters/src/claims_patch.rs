@@ -1,5 +1,5 @@
 //! **The edit job's admission**, run inside a writer job over the claims State the
-//! writer's seam holds, as [`crate::claims_capture`] runs a capture. The decision is
+//! writer's seam holds. The decision is
 //! the domain's ([`jojobot_domain::log::claims::patch_write`]); this adds the seam's
 //! settle before it and, after it, the staging of what it admitted in the open
 //! transaction's batch and the report of what the rules found. Nothing is read from

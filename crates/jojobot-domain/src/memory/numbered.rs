@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::guard::{EntityMatch, MatchReason};
-use super::{Entity, EntityId, FactStatus, FormerHandle, KeyWrite, MemoryError};
+use super::{Entity, EntityId, FormerHandle, MemoryError};
 
 /// The key a collection carries to say what its members are numbered by.
 pub const NUMBERS_BY: &str = "numbers_by";
@@ -530,17 +530,6 @@ impl Change {
         }
     }
 
-    /// **What an edit of a record changes**: the subject as it will stand, and the
-    /// keys the edit set blank. The fold reads such a value as unset, so without
-    /// the keys a blank number set on a member that held none would not be seen.
-    pub fn of_update(
-        subject: &EntityId,
-        after: &BTreeMap<String, String>,
-        patch: &super::FactPatch,
-    ) -> Change {
-        Change::of_capture(subject, after, &patch.fields)
-    }
-
     /// **Whether a thing the change leaves in place holds a `numbers_by`**, so a
     /// store that numbers nothing yet still has to ask.
     pub fn sets_numbering(&self) -> bool {
@@ -983,46 +972,6 @@ pub fn reach_of(
         }
     }
     reach
-}
-
-/// **What one thing's claims held that are no longer current, by key, and when
-/// it began numbering by its key**, from the writes a store keeps for it
-/// ([`KeyWrite`], any key): see [`retired_numbers`] and [`founded_at`]. The thing's
-/// entry in the result holds both when there is anything to say.
-pub fn retired_of_writes(thing: &EntityId, writes: &[KeyWrite]) -> Retired {
-    let mut by_key: BTreeMap<&str, Vec<&KeyWrite>> = BTreeMap::new();
-    for write in writes {
-        by_key.entry(write.key.as_str()).or_default().push(write);
-    }
-    let mut out = Retired::default();
-    for (key, mut writes) in by_key {
-        writes.sort_by_key(|w| w.ordinal);
-        if key == NUMBERS_BY {
-            let start = founded_at(writes.iter().map(|w| {
-                (
-                    w.value.as_deref(),
-                    w.status == FactStatus::Active,
-                    w.written_at,
-                )
-            }));
-            out.founded.insert(thing.clone(), start);
-        }
-        let numbers = retired_numbers(writes.iter().map(|w| {
-            (
-                w.fact.0.clone(),
-                w.value.as_deref(),
-                w.status == FactStatus::Active,
-                w.written_at,
-            )
-        }));
-        if !numbers.is_empty() {
-            out.taken_back
-                .entry(thing.clone())
-                .or_default()
-                .insert(key.to_string(), numbers);
-        }
-    }
-    out
 }
 
 /// **What a collection numbering says of a write that would free a number.** A
