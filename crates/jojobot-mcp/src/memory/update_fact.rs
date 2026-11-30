@@ -443,7 +443,6 @@ impl Jojobot {
     /// **A rewrite also names the keys its claim must still back**, because the
     /// revision counts the claim's own writes only, and the store checks them with
     /// the revision. See [`RewriteGuard`].
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, update_fact/update_entity delegated settings.
     pub(super) async fn update_fact_checking_revision(
         &self,
         args: UpdateFactArgs,
@@ -1346,7 +1345,7 @@ impl Jojobot {
                         &crate::teaching::field_shadows_argument_teaching(shadowed, &owning_verb),
                     );
                 }
-                json_result(&body)
+                json_result(&super::receipt::composed_receipt(body))
             }
             Guarded::Blocked {
                 attempted,
@@ -1791,7 +1790,6 @@ impl Jojobot {
     /// **The end of an edit whose claim an earlier call wrote**: the stored due
     /// moment is taken off the finished thing, as the plan in the claim's note
     /// says, and the receipt is built from the claim as it was written.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, update_fact resumed.
     async fn finish_the_edit(
         &self,
         args: &UpdateFactArgs,
@@ -1864,12 +1862,11 @@ impl Jojobot {
         receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);
         crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body))
     }
 
     /// **The end of a move whose section an earlier call wrote**: the chunks that
     /// did not move follow it, in the places the plan in the note chose.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, update_fact resumed move.
     async fn finish_move(
         &self,
         args: &UpdateFactArgs,
@@ -1956,7 +1953,7 @@ impl Jojobot {
         receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);
         crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body))
     }
 }
 
