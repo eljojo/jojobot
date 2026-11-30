@@ -5,6 +5,12 @@ use crate::caller::Caller;
 
 pub use jojobot_query_api::words::not_listed_note;
 
+pub(super) struct SearchPage<'a> {
+    pub page: crate::answer::compose::Page,
+    pub rendered: &'a [serde_json::Value],
+    pub fallbacks: &'a [bool],
+}
+
 impl Jojobot {
     pub(super) async fn teach_search_notes(
         &self,
@@ -12,8 +18,9 @@ impl Jojobot {
         caller: Option<&Caller>,
         budget: crate::answer::compose::Budget,
         notes: Vec<crate::memory::receipt_owner::TeachingNote>,
+        source: SearchPage<'_>,
     ) {
-        use crate::answer::compose::{Answer, Kind, Layer, Tier, compose};
+        use crate::answer::compose::{Kind, Layer, Page, Tier};
         use std::collections::BTreeSet;
 
         let taught = match caller {
@@ -58,7 +65,8 @@ impl Jojobot {
                         serde_json::json!({"note":text}),
                     )
                     .taught_once(domain)
-                    .merged(),
+                    .merged()
+                    .when_page(|_| true),
                 );
             }
         }
@@ -75,9 +83,77 @@ impl Jojobot {
                 .is_some_and(|taught| !taught.contains(&domain))
             {
                 layers.push(
-                    Layer::new(key, Kind::Note, Tier::Medium, "search", text).taught_once(domain),
+                    Layer::new(key, Kind::Note, Tier::Medium, "search", text)
+                        .taught_once(domain)
+                        .when_page(|_| true),
                 );
             }
+        }
+        core.remove("results");
+        core.remove("past_the_end");
+        let has_fallbacks = core
+            .get("rank_fallbacks")
+            .is_some_and(|value| !value.is_null());
+        let budget = crate::answer::compose::Budget {
+            ceiling: crate::answer::read_ceiling(budget),
+            ..budget
+        };
+        let SearchPage {
+            page,
+            rendered,
+            fallbacks,
+        } = source;
+        let fixed = page.compose("results", core.into(), budget, |frame, count| {
+            frame.insert("count".into(), count.into());
+            if has_fallbacks {
+                frame.insert(
+                    "rank_fallbacks".into(),
+                    fallbacks[..count].iter().filter(|yes| **yes).count().into(),
+                );
+            }
+            let mut details = serde_json::json!({"results": rendered[..count]});
+            wire::say_details_left_out(&mut details, wire::Marks::Take);
+            if let Some(account) = details.get("details_left_out") {
+                frame.insert("details_left_out".into(), account.clone());
+            } else {
+                frame.remove("details_left_out");
+            }
+        });
+        let kept = fixed.served["results"].as_array().expect("page prefix");
+        if taught
+            .as_ref()
+            .is_some_and(|taught| !taught.contains(crate::teaching::CLAIMS_DOMAIN))
+        {
+            layers.push(
+                Layer::new(
+                    "claims_note",
+                    Kind::Note,
+                    Tier::Medium,
+                    "search",
+                    crate::teaching::CLAIMS_TEACHING.into(),
+                )
+                .taught_once(crate::teaching::CLAIMS_DOMAIN)
+                .in_slot("teaching")
+                .when_page(|items| items.iter().any(is_an_active_claim)),
+            );
+        }
+        let domain =
+            crate::teaching::ledger_key(crate::teaching::SEARCH_CAVEATS_DOMAIN, READ_THE_DOCUMENT);
+        if taught
+            .as_ref()
+            .is_some_and(|taught| !taught.contains(&domain))
+        {
+            layers.push(
+                Layer::new(
+                    "read_the_document",
+                    Kind::Note,
+                    Tier::Medium,
+                    "search",
+                    READ_THE_DOCUMENT.into(),
+                )
+                .taught_once(domain)
+                .when_page(|items| items.iter().any(|hit| hit.get("document").is_some())),
+            );
         }
         for note in notes {
             if taught
@@ -87,20 +163,22 @@ impl Jojobot {
                 layers.push(
                     Layer::new(note.name, Kind::Note, note.tier, "search", note.text.into())
                         .taught_once(note.domain)
-                        .in_slot("teaching"),
+                        .in_slot("teaching")
+                        .when_page(|_| true),
                 );
             }
         }
         let mut spent = BTreeSet::new();
         loop {
-            let composed = compose(
-                &Answer::new(core.clone().into(), layers.clone()),
-                budget,
-                &BTreeSet::new(),
-            );
+            let composed =
+                Page::with_notes("results", fixed.served.clone(), budget, layers.clone());
             let mut lost = BTreeSet::new();
             if let Some(caller) = caller {
-                for layer in &layers {
+                for candidate in &layers {
+                    if !(candidate.trigger)(kept) {
+                        continue;
+                    }
+                    let layer = &candidate.layer;
                     if composed
                         .left_out
                         .iter()
@@ -123,8 +201,9 @@ impl Jojobot {
                 *body = composed.served;
                 return;
             }
-            layers.retain(|layer| {
-                layer
+            layers.retain(|candidate| {
+                candidate
+                    .layer
                     .domain
                     .as_deref()
                     .is_none_or(|domain| !lost.contains(domain))

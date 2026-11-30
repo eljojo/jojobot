@@ -782,6 +782,74 @@ fn a_layer_outside_the_budget_ships_over_the_limit_and_crowds_out_a_suggestion()
     assert_eq!(names(&roomy), ["hint", "teaching"], "{}", roomy.served);
 }
 
+#[test]
+fn conditional_page_notes_do_not_displace_core_or_force_an_account_over_the_ceiling() {
+    let page = Page {
+        items: vec![PageItem::new(json!("alpha")), PageItem::new(json!("beta"))],
+        what: "entities",
+        offset: 0,
+        limit: 2,
+        total: 2,
+        not_shown: "not_shown",
+    };
+    let expected = json!({"ok": true, "entities": ["alpha", "beta"]});
+    let ceiling = super::served_len(&expected) + 2;
+    let budget = Budget {
+        layers: 1000,
+        ceiling,
+    };
+    let fixed = page.compose("entities", json!({"ok": true}), budget, |_, _| {});
+    let note = || teaching_note("claims_note", Tier::Medium, &"note ".repeat(20));
+    let tight = Page::with_notes(
+        "entities",
+        fixed.served.clone(),
+        budget,
+        vec![note().when_page(|_| true)],
+    );
+    assert_eq!(tight.served, expected);
+    assert_eq!(left(&tight), ["claims_note"]);
+    assert_eq!(tight.over_budget, None);
+
+    let roomy = Page::with_notes(
+        "entities",
+        fixed.served.clone(),
+        Budget {
+            layers: 1000,
+            ceiling: 1000,
+        },
+        vec![note().when_page(|_| true)],
+    );
+    assert_eq!(roomy.served["entities"], expected["entities"]);
+    assert!(roomy.served["teaching"].is_array());
+    assert!(roomy.left_out.is_empty());
+
+    let absent = Page::with_notes(
+        "entities",
+        fixed.served.clone(),
+        Budget {
+            layers: 1000,
+            ceiling: 1000,
+        },
+        vec![note().when_page(|items| items.iter().any(|item| item == "gamma"))],
+    );
+    assert_eq!(absent.served, expected);
+    assert!(absent.left_out.is_empty());
+
+    let accounted = Page::with_notes(
+        "entities",
+        fixed.served,
+        Budget {
+            layers: 0,
+            ceiling: 1000,
+        },
+        vec![note().when_page(|_| true)],
+    );
+    assert_eq!(accounted.served["entities"], expected["entities"]);
+    assert_eq!(accounted.served["left_out"][0]["layer"], "claims_note");
+    assert!(accounted.served.get("teaching").is_none());
+    assert_eq!(accounted.over_budget, None);
+}
+
 fn page_layer(items: Vec<PageItem>, offset: usize, limit: usize, total: usize) -> Layer {
     Layer::items(
         "entities",

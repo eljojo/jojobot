@@ -51,7 +51,7 @@ pub(crate) fn compose_read(answer: &compose::Answer) -> compose::Composed {
     compose::compose(answer, budget, &std::collections::BTreeSet::new())
 }
 
-fn read_ceiling(budget: compose::Budget) -> usize {
+pub(crate) fn read_ceiling(budget: compose::Budget) -> usize {
     budget.ceiling.saturating_sub(STATUS_BAR_ROOM)
 }
 

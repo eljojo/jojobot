@@ -156,7 +156,6 @@ impl MailExcluded {
 /// is simply not in it, and an answer that comes back without mail hits and
 /// without a word reads as "no message says that". That is a different claim
 /// from "jojobot has read no messages", and it is the one a caller acts on.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, search.
 fn mail_coverage(query: &SearchQuery, coverage: Coverage) -> serde_json::Value {
     let excluded = |note: &str| serde_json::json!({ "searched": false, "note": note });
     // **Whose mail a search over mail never reaches.** A person's box is kept
@@ -206,7 +205,6 @@ fn mail_coverage(query: &SearchQuery, coverage: Coverage) -> serde_json::Value {
 /// not re-read afterwards. The write landed either way. What a caller loses is
 /// the guarantee that this answer reflects it, and the way back is `recall`,
 /// which is complete.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, search.
 fn memory_coverage(coverage: Coverage) -> serde_json::Value {
     match coverage {
         Coverage::Unread => serde_json::json!({
@@ -246,7 +244,6 @@ fn memory_coverage(coverage: Coverage) -> serde_json::Value {
 /// boot scan, so a read that fails leaves the last good index standing and
 /// the answer would otherwise look complete. Without this, "no session says
 /// that" and "jojobot could not look" are the same silence.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, search.
 fn session_coverage(coverage: Coverage) -> serde_json::Value {
     match coverage {
         Coverage::Unread => serde_json::json!({
@@ -340,7 +337,6 @@ impl Jojobot {
             .map(crate::held::search_answer)
     }
 
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, search.
     async fn search_inner(&self, args: SearchArgs) -> Result<CallToolResult, McpError> {
         // Resolved before the query is built — see [`Jojobot::attributable`].
         // This verb publishes a `sid` and says it is what tells jojobot who is
@@ -636,7 +632,7 @@ impl Jojobot {
         // when the call asked.
         saving.explain(&mut body);
         let details_asked = args.details.unwrap_or(false);
-        let rendered: Vec<(serde_json::Value, usize)> = hits
+        let rendered: Vec<serde_json::Value> = hits
             .iter()
             .map(|hit| {
                 let snippet = match hit {
@@ -665,92 +661,52 @@ impl Jojobot {
                     json["document"] = document.clone();
                 }
                 trim_hit(&mut json, args.include_links.unwrap_or(false));
-                let size = crate::answer::served_len(&json) + 1;
-                (json, size)
+                json
             })
             .collect();
-        // **Room for the claims teaching, set aside whenever a claim could be
-        // among the hits**, so it fits under the ceiling beside them.
-        let teaching_room = if rendered.iter().any(|(json, _)| is_an_active_claim(json)) {
-            crate::answer::served_len(&serde_json::json!([crate::teaching::CLAIMS_TEACHING])) + 16
-        } else {
-            0
+        // The Page charges the hits as served; the private detail marks stay
+        // beside the candidates so the core account follows the kept prefix.
+        let mut clean = serde_json::json!({"results": rendered});
+        wire::say_details_left_out(&mut clean, wire::Marks::Take);
+        let page = crate::answer::compose::Page {
+            items: clean["results"]
+                .as_array()
+                .expect("rendered hits")
+                .iter()
+                .cloned()
+                .map(crate::answer::compose::PageItem::new)
+                .collect(),
+            what: "hits",
+            offset,
+            limit: page,
+            total: ranked_len,
+            not_shown: "not_shown",
         };
-        // **Room for the line that names the call to the whole document**, set
-        // aside whenever a section hit could be among the hits.
-        let document_room = if documents.is_empty() {
-            0
-        } else {
-            crate::answer::served_len(&serde_json::json!([READ_THE_DOCUMENT])) + 32
-        };
-        // **Room for the line that says details were left out**, set aside
-        // whenever a hit could have left some.
-        let details_room = if rendered
+        let fallbacks: Vec<bool> = hits
             .iter()
-            .any(|(json, _)| json.get(wire::OBJECT_LEFT_OUT).is_some())
-        {
-            crate::answer::served_len(&wire::details_note(
-                usize::MAX,
-                &vec!["x".repeat(96); wire::ADDRESSES_NAMED],
-            )) + 32
-        } else {
-            0
-        };
-        let rest = crate::answer::served_len(&body)
-            + crate::answer::widest_not_shown("hits")
-            + crate::answer::STATUS_BAR_ROOM
-            + teaching_room
-            + document_room
-            + details_room;
-        let kept = jojobot_domain::text::Capped::beside(rest).head(&rendered, |(_, size)| *size);
-        // **Hits on sections of one document sit together**, under the best-ranked
-        // of them, and each says which document it is part of. Within what shipped
-        // only: grouping the whole ranking would move a hit across a page edge and
-        // the pages would no longer tile, and grouping before the cut would make
-        // the shipped hits no prefix of the page.
-        let shipped = &hits[..kept.kept().len()];
-        body["results"] = grouped_order(shipped)
+            .map(|hit| matches!(hit, Hit::Fact { fact, .. } if fact.happened_at.is_none()))
+            .collect();
+        self.teach_search_notes(
+            &mut body,
+            asking.as_ref(),
+            budget,
+            teaching_notes,
+            notes::SearchPage {
+                page,
+                rendered: &rendered,
+                fallbacks: &fallbacks,
+            },
+        )
+        .await;
+        // Group only the prefix selected in rank order, so the next offset
+        // still advances over exactly the hits this answer served.
+        let count = body["results"].as_array().expect("served hits").len();
+        let kept = body["results"].as_array().expect("served hits").clone();
+        body["results"] = grouped_order(&hits[..count])
             .into_iter()
-            .map(|at| kept.kept()[at].0.clone())
+            .map(|at| kept[at].clone())
             .collect::<Vec<_>>()
             .into();
-        body["count"] = kept.kept().len().into();
-        // **Said once, off the hits that shipped**, with the marks taken off.
-        wire::say_details_left_out(&mut body, wire::Marks::Take);
-        // **Once per answer**, and only when a hit that shipped is a section.
-        if kept
-            .kept()
-            .iter()
-            .any(|(json, _)| json.get("document").is_some())
-        {
-            body["read_the_document"] = READ_THE_DOCUMENT.into();
-        }
-        // **The first answer to a session that shows it a claim carries the
-        // claims teaching**, before the session decides how to write one. Asked
-        // of the hits that shipped, so a claim left out spends nothing.
-        if kept.kept().iter().any(|(json, _)| is_an_active_claim(json)) {
-            teaching_notes.push(crate::memory::receipt_owner::TeachingNote::new(
-                "claims_note",
-                crate::teaching::CLAIMS_DOMAIN,
-                crate::teaching::CLAIMS_TEACHING,
-                crate::answer::compose::Tier::Medium,
-            ));
-        }
-        let remaining = ranked_len.saturating_sub(offset + kept.kept().len());
-        if remaining > 0 {
-            body["not_shown"] =
-                crate::answer::not_shown(remaining, offset + kept.kept().len(), "hits");
-        }
-        if matches!(query.rank_clock, RankClock::HappenedAt) {
-            body["rank_fallbacks"] = hits
-                .iter()
-                .take(kept.kept().len())
-                .filter(|hit| matches!(hit, Hit::Fact { fact, .. } if fact.happened_at.is_none()))
-                .count()
-                .into();
-        }
-        self.teach_search_notes(&mut body, asking.as_ref(), budget, teaching_notes)
-            .await;
         if let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
             self.registry.note_shown(caller.sid.as_str(), &body);
         }
@@ -899,7 +855,6 @@ const SHARES_A_WORD_SHOWN: usize = 5;
 ///
 /// **It follows the question that was asked.** A search that already matched the
 /// earlier wordings is not sent back to ask again.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, search.
 pub(crate) fn corpus_note(include_history: bool) -> serde_json::Value {
     let note = if include_history {
         "this search matched the earlier wordings of a claim as well as its current one, \
@@ -1009,7 +964,6 @@ pub(crate) fn prepared_query(
     })
 }
 
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, search.
 pub(crate) fn matching_note(query: &search::SearchQuery, with_note: bool) -> serde_json::Value {
     let exact = query
         .terms()
@@ -3466,6 +3420,64 @@ mod tests {
         assert_eq!(whole["count"], ranks.len(), "{whole}");
         assert_eq!(whole["not_shown"]["count"], 100 - ranks.len(), "{whole}");
         assert_eq!(whole["not_shown"]["offset"], ranks.len(), "{whole}");
+    }
+
+    #[tokio::test]
+    async fn a_search_page_uses_the_call_ceiling_and_keeps_its_first_hit_whole() {
+        let page = crate::settings::CALL_BUDGET
+            .scope(
+                crate::settings::TokenSaving::with_budget(crate::answer::compose::Budget {
+                    layers: 0,
+                    ceiling: 1,
+                }),
+                searched_over(ranked_hits(100, 1_000), 100, 0),
+            )
+            .await;
+        assert_eq!(ranks_of(&page), [0], "{page}");
+        assert_eq!(
+            page["results"][0]["snippet"],
+            "0000 ".to_string() + &"kiln ".repeat(200)
+        );
+        assert_eq!(page["not_shown"]["offset"], 1, "{page}");
+        assert_eq!(page["not_shown"]["count"], 99, "{page}");
+        assert!(page["over_budget"].is_number(), "{page}");
+    }
+
+    #[tokio::test]
+    async fn a_search_page_spends_no_room_on_notes_the_layer_budget_drops() {
+        let budget = crate::answer::compose::Budget {
+            layers: 0,
+            ..crate::answer::compose::Budget::of_setting(false)
+        };
+        let mut page = crate::settings::CALL_BUDGET
+            .scope(
+                crate::settings::TokenSaving::with_budget(budget),
+                searched_over(ranked_hits(100, 300), 100, 0),
+            )
+            .await;
+        let shown = page["results"].as_array().unwrap().len();
+        assert!(shown > 1 && shown < 100, "{page}");
+        assert!(page["matching"].get("note").is_none(), "{page}");
+        assert!(
+            crate::answer::served_len(&page) + crate::answer::STATUS_BAR_ROOM <= budget.ceiling
+        );
+        let next = crate::settings::CALL_BUDGET
+            .scope(
+                crate::settings::TokenSaving::with_budget(budget),
+                searched_over(ranked_hits(100, 300), 100, shown as u32),
+            )
+            .await;
+        page["results"]
+            .as_array_mut()
+            .unwrap()
+            .push(next["results"][0].clone());
+        page["count"] = (shown + 1).into();
+        page["not_shown"]["offset"] = (shown + 1).into();
+        page["not_shown"]["count"] = (99 - shown).into();
+        assert!(
+            crate::answer::served_len(&page) + crate::answer::STATUS_BAR_ROOM > budget.ceiling,
+            "the next whole hit fits after the optional notes were dropped: {page}"
+        );
     }
 
     /// **The characters a page may differ from the sum of its parts by**: the

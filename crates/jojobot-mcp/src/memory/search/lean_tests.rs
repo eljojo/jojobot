@@ -922,3 +922,79 @@ async fn search_lean_part5_waiting_mail_is_independent_of_the_layer_budget() {
         "{lean}"
     );
 }
+
+#[tokio::test]
+async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
+    let jojobot = handler_with(Arc::new(SpySearch::answering(vec![
+        Hit::Prose {
+            doc_id: "doc-alpha".into(),
+            title: "alpha".into(),
+            entity: None,
+            edges: Vec::new(),
+            snippet: "damper notes".into(),
+        },
+        hit(fact("damper stays open", None)),
+    ])));
+    let sid = writing_as(&jojobot);
+    let caller = jojobot.caller(Some(&sid)).unwrap().unwrap();
+    let first = crate::settings::CALL_BUDGET
+        .scope(
+            crate::settings::TokenSaving::with_budget(crate::answer::compose::Budget {
+                layers: usize::MAX,
+                ceiling: 1,
+            }),
+            answer_args(
+                &jojobot,
+                SearchArgs {
+                    query: Some("damper".into()),
+                    sid: Some(sid.clone()),
+                    ..search_args()
+                },
+            ),
+        )
+        .await;
+    assert_eq!(first["results"].as_array().unwrap().len(), 1, "{first}");
+    assert_eq!(first["results"][0]["hit"], "prose", "{first}");
+    assert_eq!(first["not_shown"]["offset"], 1, "{first}");
+    assert!(
+        !jojobot
+            .teachings
+            .has_contact(&caller.sid, crate::teaching::CLAIMS_DOMAIN)
+            .await
+            .unwrap(),
+        "a cut claim spent its teaching: {first}"
+    );
+
+    let next = crate::settings::CALL_BUDGET
+        .scope(
+            crate::settings::TokenSaving::with_budget(crate::answer::compose::Budget {
+                layers: usize::MAX,
+                ..crate::answer::compose::Budget::of_setting(false)
+            }),
+            answer_args(
+                &jojobot,
+                SearchArgs {
+                    query: Some("damper".into()),
+                    sid: Some(sid),
+                    offset: Some(1),
+                    ..search_args()
+                },
+            ),
+        )
+        .await;
+    assert_eq!(next["results"][0]["hit"], "fact", "{next}");
+    assert!(
+        next["teaching"]
+            .as_array()
+            .is_some_and(|notes| !notes.is_empty()),
+        "{next}"
+    );
+    assert!(
+        jojobot
+            .teachings
+            .has_contact(&caller.sid, crate::teaching::CLAIMS_DOMAIN)
+            .await
+            .unwrap(),
+        "the served teaching was not spent: {next}"
+    );
+}

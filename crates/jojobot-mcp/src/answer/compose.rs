@@ -155,10 +155,24 @@ impl Layer {
         }
     }
 
+    pub(crate) fn when_page(self, trigger: fn(&[Value]) -> bool) -> ConditionalNote {
+        ConditionalNote {
+            layer: self,
+            trigger,
+        }
+    }
+
     pub(crate) fn taught_once(mut self, domain: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         self.domain = Some(domain.into());
         self
     }
+}
+
+/// A teaching offered only when its trigger holds over the kept page prefix.
+#[derive(Clone)]
+pub(crate) struct ConditionalNote {
+    pub(crate) layer: Layer,
+    pub(crate) trigger: fn(&[Value]) -> bool,
 }
 
 /// A verb's whole answer before the budget decides what ships.
@@ -330,9 +344,20 @@ impl Page {
     }
 
     fn fit(&self, name: &str, served: &mut Map<String, Value>, ceiling: usize) {
+        self.fit_with(name, served, ceiling, &|_, _| {});
+    }
+
+    fn fit_with(
+        &self,
+        name: &str,
+        served: &mut Map<String, Value>,
+        ceiling: usize,
+        frame: &impl Fn(&mut Map<String, Value>, usize),
+    ) {
         let candidates = &self.items[..self.items.len().min(self.limit.max(1))];
         let fits = |served: &mut Map<String, Value>, count: usize, cost: usize| {
             self.frame(name, count, served);
+            frame(served, count);
             super::served_len(&Value::Object(served.clone())) + cost + count.saturating_sub(1)
                 <= ceiling
         };
@@ -382,10 +407,93 @@ impl Page {
             kept
         };
         self.frame(name, kept.len(), served);
+        frame(served, kept.len());
         served.insert(
             name.into(),
             Value::Array(kept.into_iter().cloned().collect()),
         );
+    }
+
+    /// Fit the requested data first. Conditional teachings use only the room
+    /// left by that prefix; neither a note nor its account displaces data.
+    pub(crate) fn compose(
+        &self,
+        name: &str,
+        core: Value,
+        budget: Budget,
+        frame: impl Fn(&mut Map<String, Value>, usize),
+    ) -> Composed {
+        let mut served = core.as_object().expect("a page core is an object").clone();
+        self.fit_with(name, &mut served, budget.ceiling, &frame);
+        Self::with_notes(name, served.into(), budget, Vec::new())
+    }
+
+    pub(crate) fn with_notes(
+        name: &str,
+        core: Value,
+        budget: Budget,
+        mut notes: Vec<ConditionalNote>,
+    ) -> Composed {
+        let mut served = core.as_object().expect("a page core is an object").clone();
+        served.remove(OVER_BUDGET_KEY);
+        notes.retain(|note| (note.trigger)(served[name].as_array().expect("page prefix")));
+        notes.sort_by_key(|note| (note.layer.tier, note.layer.cost));
+        let mut left_out = Vec::new();
+        let mut used = served.get(LEFT_OUT_KEY).map_or(0, |account| {
+            super::served_len(&json!({LEFT_OUT_KEY: account}))
+        });
+        for note in notes {
+            let layer = note.layer;
+            assert!(
+                layer.kind == Kind::Note && layer.items.is_none(),
+                "a conditional teaching is a scalar note"
+            );
+            let mut proposed = served.clone();
+            layer.write_scalar_into(&mut proposed);
+            if used.saturating_add(layer.cost) <= budget.layers
+                && super::served_len(&Value::Object(proposed.clone())) <= budget.ceiling
+            {
+                served = proposed;
+                used += layer.cost;
+            } else {
+                left_out.push(LeftOut {
+                    layer: layer.name,
+                    call: layer.returned_by,
+                });
+            }
+        }
+        let mut form = Form::Full;
+        if !left_out.is_empty() {
+            for candidate in Form::RICHEST_FIRST {
+                let mut proposed = served.clone();
+                let extra = account(&left_out, candidate);
+                let mut entries = proposed
+                    .remove(LEFT_OUT_KEY)
+                    .map(|held| held.as_array().expect("population exclusions").clone())
+                    .unwrap_or_default();
+                match extra {
+                    Value::Array(more) => entries.extend(more),
+                    other => entries.push(other),
+                }
+                proposed.insert(LEFT_OUT_KEY.into(), entries.into());
+                if super::served_len(&Value::Object(proposed.clone())) <= budget.ceiling {
+                    served = proposed;
+                    form = candidate;
+                    break;
+                }
+            }
+        }
+        let floor = super::served_len(&Value::Object(served.clone()));
+        let over_budget = (floor > budget.ceiling).then_some(floor);
+        if over_budget.is_some() {
+            served.insert(OVER_BUDGET_KEY.into(), floor.into());
+        }
+        Composed {
+            served: served.into(),
+            left_out,
+            form,
+            over_budget,
+        }
     }
 }
 
