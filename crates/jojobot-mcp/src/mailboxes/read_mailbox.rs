@@ -1344,10 +1344,29 @@ mod tests {
                 .await
                 .expect("an answer"),
         );
+        assert!(
+            posted["sender_mail_waiting_at_send"].is_null(),
+            "a person's waiting count stays private: {posted}"
+        );
         assert!(!posted.to_string().contains("wiggum"), "{posted}");
         assert!(
             posted.get("your_mail").is_none(),
             "a person's box is handed to nobody by a post: {posted}"
+        );
+        let received = json_of(
+            &jojobot
+                .read_mailbox(Parameters(ReadMailboxArgs {
+                    counts_only: None,
+                    new_only: None,
+                    sid: Some(as_bot(&jojobot, "sigma")),
+                }))
+                .await
+                .expect("the recipient reads its own box"),
+        );
+        assert_eq!(received["messages"].as_array().expect("delivery").len(), 1);
+        assert!(
+            received["messages"][0]["sender_mail_waiting_at_send"].is_null(),
+            "a recipient never sees the person's waiting count: {received}"
         );
         assert_eq!(
             store_counts(&jojobot, &held).await,
