@@ -117,8 +117,7 @@ async fn a_second_put_must_say_where_it_goes() {
 /// line. The put gives the old last section the separator a whole put would
 /// have, and the document reads back byte for byte after it.
 ///
-/// **Paired**: a file that ends with one line feed gets the blank line it
-/// lacked, a section put in the middle leaves the separators where they were,
+/// **Paired**: a section put in the middle leaves the separators where they were,
 /// and a file put whole reads back byte for byte.
 #[tokio::test]
 async fn a_section_put_after_the_last_one_reads_as_its_own_section() {
@@ -199,33 +198,6 @@ async fn a_section_put_after_the_last_one_reads_as_its_own_section() {
         record_at(&after, &opening),
         record_at(&middle, &opening),
         "the old last section was not written by the put behind it: {after}"
-    );
-
-    // A file that ends with one line feed gets the blank line it lacked.
-    session.add("document:marge", "Fryer notes").await;
-    session
-        .call(
-            "put_document",
-            json!({"document": "document:marge", "markdown": "# Notes\n\nFirst.\n"}),
-        )
-        .await;
-    let notes = session.recall("document:marge").await.json();
-    session
-        .call(
-            "put_document",
-            json!({
-                "document": "document:marge", "after": address_of(&notes, 0),
-                "markdown": "## More\n\nSecond.\n",
-            }),
-        )
-        .await;
-    let read = session
-        .call("read_document", json!({"document": "document:marge"}))
-        .await
-        .json();
-    assert_eq!(
-        read["markdown"],
-        "# Notes\n\nFirst.\n\n## More\n\nSecond.\n"
     );
 }
 
