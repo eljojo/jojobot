@@ -237,6 +237,17 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
     jojobot_adapters::testing::open_seam(&writer, pool).await;
     let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
     let known = reads.list_entities(None).await.expect("entity world");
+    let kinds = jojobot_domain::memory::kinds::KindSet::new(
+        known
+            .iter()
+            .map(|entity| {
+                (
+                    entity.id.kind_token().to_string(),
+                    jojobot_domain::memory::types::Origin::Declared,
+                )
+            })
+            .collect(),
+    );
     let former = reads
         .at(|state| state.former_handles())
         .expect("former handles");
@@ -442,7 +453,13 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
             posted.sender,
             sender_of(row["sender"].as_deref().unwrap()).expect("a readable sender resolves")
         );
-        assert_eq!(Some(&posted.body), row["body"].as_ref());
+        // Legacy handles become permanent marks during import. The independent
+        // deployed-surface oracle below still compares the whole served body.
+        let expected_body = row["body"].as_ref().map(|body| {
+            jojobot_domain::memory::mention::resolved(&kinds, body, &known)
+                .expect("the legacy mention kinds are loaded")
+        });
+        assert_eq!(Some(&posted.body), expected_body.as_ref(), "{id}: body");
         assert_eq!(posted.subject, row["subject"]);
         assert_eq!(
             posted.sent_at,
