@@ -2025,7 +2025,7 @@ async fn fields_every_thing_holds(pool: &sqlx::MySqlPool) -> (Vec<RecordedField>
         let Some(thing) = &doc.entity else { continue };
         // The log scan holds the claim's moment. The served lease overlays its
         // later heartbeat, so compare this value on its immutable claim.
-        let claim = if thing.id.kind() == Some(jojobot_domain::memory::EntityKind::Role)
+        let claim = if thing.id.kind() == Some(jojobot_domain::memory::EntityKind::ROLE)
             && doc.fields.contains_key("claimed_at")
         {
             let backing = reads
