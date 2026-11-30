@@ -82,14 +82,11 @@ fn answer(forge: &Forge, path: &str) -> (u16, String) {
             None => (404, "404 page not found".into()),
         };
     }
-    if let Some(query) = rest.strip_prefix("/actions/runs?") {
-        let head = query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("head_sha="));
+    if rest.starts_with("/actions/runs?") {
+        // Return every configured run so the caller must check each commit itself.
         let listed: Vec<Value> = forge
             .runs
             .iter()
-            .filter(|(_, _, sha, _)| head.is_none_or(|head| head == sha))
             .map(|(id, branch, sha, status)| {
                 json!({
                     "id": id,
@@ -442,6 +439,48 @@ fn a_run_named_by_a_commit_still_fails_unless_it_is_a_green_run_of_this_commit()
         let failed = failures(&out);
         assert_eq!(failed.len(), 1, "{name}: {out}");
         assert!(failed[0].contains("RUN"), "{name}: {out}");
+    }
+}
+
+/// A malformed RUN is a header failure; a numeric run still reaches the forge.
+#[test]
+fn run_guard_rejects_pending_and_non_numeric_values() {
+    let repo = repository();
+    let api = stand(green(&repo));
+    let head = header(&repo);
+    for run in ["pending", "not-a-number"] {
+        let (code, out, err) = check(&repo, &api, &report(&with(&head, "RUN", run)));
+        assert_eq!(code, 1, "{run}: {out}{err}");
+        let failed = failures(&out);
+        assert_eq!(failed.len(), 1, "{run}: {out}{err}");
+        assert!(
+            failed[0].contains("RUN") && failed[0].contains(run),
+            "{out}"
+        );
+    }
+    let (code, out, err) = check(&repo, &api, &report(&with(&head, "RUN", "698")));
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(failures(&out).is_empty(), "{out}");
+}
+
+/// A forge response cannot make a successful run of another commit pass RUN.
+#[test]
+fn run_guard_checks_the_commit_when_the_forge_returns_other_heads() {
+    let repo = repository();
+    let head = header(&repo);
+    for (sha, expected) in [(&repo.side, 1), (&repo.head, 0)] {
+        let mut forge = green(&repo);
+        forge.runs[0].2 = sha.clone();
+        let api = stand(forge);
+        let (code, out, err) = check(&repo, &api, &report(&with(&head, "RUN", "698")));
+        assert_eq!(code, expected, "{sha}: {out}{err}");
+        let failed = failures(&out);
+        if expected == 1 {
+            assert_eq!(failed.len(), 1, "{out}");
+            assert!(failed[0].contains("RUN"), "{out}");
+        } else {
+            assert!(failed.is_empty(), "{out}");
+        }
     }
 }
 
