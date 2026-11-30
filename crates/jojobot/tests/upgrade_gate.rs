@@ -91,9 +91,9 @@ struct Restored {
     state_dir: std::path::PathBuf,
     store_port: u16,
     git_ref: String,
-    /// What every thing held in the old store, as `(handle, key, value)`, read
-    /// before the current binary touched it.
-    held_before: Vec<(String, String, String)>,
+    /// What every thing held in the old store, read before the current binary
+    /// touched it, with the claim address when a heartbeat overlays the value.
+    held_before: Vec<RecordedField>,
     /// Every entity handle the recorded log holds, archived and folded ones
     /// included, read before the current binary touched it.
     handles: Vec<String>,
@@ -2004,35 +2004,56 @@ async fn has_column(pool: &sqlx::MySqlPool, table: &str, column: &str) -> bool {
     found > 0
 }
 
-/// **Every value a thing holds in the recorded store**, as `(handle, key, value)`,
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct RecordedField {
+    handle: String,
+    key: String,
+    value: String,
+    claim: Option<String>,
+}
+
+/// **Every value a thing holds in the recorded store**, with its handle and key,
 /// read from the State the log gives, before the current binary boots over it. The
 /// log is opened in-process and closed again, so nothing it reads is left open.
-async fn fields_every_thing_holds(
-    pool: &sqlx::MySqlPool,
-) -> (Vec<(String, String, String)>, Vec<String>) {
+async fn fields_every_thing_holds(pool: &sqlx::MySqlPool) -> (Vec<RecordedField>, Vec<String>) {
     let writer = jojobot_adapters::writer::Writer::default();
     jojobot_adapters::testing::open_seam(&writer, pool).await;
-    let scan = jojobot_adapters::follower::Follower::over(writer.clone())
-        .reads()
-        .scan()
-        .await
-        .expect("the recorded State scans");
+    let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
+    let scan = reads.scan().await.expect("the recorded State scans");
+    let mut held = Vec::new();
+    for doc in &scan {
+        let Some(thing) = &doc.entity else { continue };
+        // The log scan holds the claim's moment. The served lease overlays its
+        // later heartbeat, so compare this value on its immutable claim.
+        let claim = if thing.id.kind() == Some(jojobot_domain::memory::EntityKind::Role)
+            && doc.fields.contains_key("claimed_at")
+        {
+            let backing = reads
+                .backing(&thing.id)
+                .await
+                .expect("the lease claim reads");
+            let claim = &backing
+                .get("claimed_at")
+                .expect("the moment has a claim")
+                .fact;
+            Some(
+                jojobot_domain::memory::FactAddress::new(thing.id.clone(), claim.clone())
+                    .to_string(),
+            )
+        } else {
+            None
+        };
+        for (key, value) in doc.fields.iter().filter(|(_, value)| !value.is_empty()) {
+            held.push(RecordedField {
+                handle: thing.id.to_string(),
+                key: key.clone(),
+                value: value.clone(),
+                claim: claim.as_ref().filter(|_| key == "claimed_at").cloned(),
+            });
+        }
+    }
     writer.drain().await;
     drop(writer);
-    let mut held: Vec<(String, String, String)> = scan
-        .iter()
-        .filter_map(|doc| {
-            let thing = doc.entity.as_ref()?;
-            Some(
-                doc.fields
-                    .iter()
-                    .filter(|(_, value)| !value.is_empty())
-                    .map(|(key, value)| (thing.id.to_string(), key.clone(), value.clone()))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .flatten()
-        .collect();
     held.sort();
     let mut handles: Vec<String> = scan
         .iter()
@@ -2046,20 +2067,52 @@ async fn fields_every_thing_holds(
 /// is still held, under the same key, after the current binary has booted on it.
 /// A value that names another thing was stored as that thing's permanent id and
 /// is served as the handle the thing answers to; it is compared as that handle,
-/// item by item and in order.
+/// item by item and in order. A role's claimed moment is compared on its claim;
+/// the lease cases check the renewal that the served field lays over it.
 async fn assert_every_thing_holds_what_it_held(
     surface: &Surface,
     git_ref: &str,
-    held_before: &[(String, String, String)],
+    held_before: &[RecordedField],
 ) {
     eprintln!(
         "upgrade gate: comparing {} values the store recorded at {git_ref} held before the upgrade",
         held_before.len()
     );
-    for (handle, key, was) in held_before {
+    for RecordedField {
+        handle,
+        key,
+        value: was,
+        claim,
+    } in held_before
+    {
         // **The one change the boot makes on purpose**: a role's holder and moment
         // move off the bot onto the role object, which the role cases hold.
         if key.starts_with("role/") {
+            continue;
+        }
+        if let Some(address) = claim {
+            let read = surface
+                .call(
+                    "recall",
+                    json!({"subject": handle, "facts": true, "reship": true,
+                        "record_keys": ["address", "sets", "fields"]}),
+                )
+                .await;
+            let parsed: serde_json::Value = serde_json::from_str(&read).unwrap_or_else(|_| {
+                panic!("recorded at {git_ref}: {address} did not read: {read}")
+            });
+            let record = parsed["objects"]
+                .as_array()
+                .and_then(|objects| objects.iter().find(|object| object["id"] == *handle))
+                .and_then(|object| object["facts"].as_array())
+                .and_then(|records| records.iter().find(|record| record["address"] == *address))
+                .unwrap_or_else(|| panic!("recorded at {git_ref}: {address} is missing: {read}"));
+            let now = record["sets"]
+                .get(key)
+                .or_else(|| record["fields"].get(key))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_else(|| panic!("recorded at {git_ref}: {address} lost {key}: {read}"));
+            recorded_r1::assert_still_held(git_ref, address, key, was, now);
             continue;
         }
         let read = surface
