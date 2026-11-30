@@ -60,6 +60,12 @@ pub(crate) struct Note {
 /// fails for it.
 pub(crate) const SHIPPED: &[(&str, &str)] = &[
     (
+        "read-document-says-when-an-offset-is-past-the-end",
+        include_str!(
+            "../release-notes/deploy-9.3.6/read-document-says-when-an-offset-is-past-the-end.md"
+        ),
+    ),
+    (
         "the-instance-unread-block-is-gone-from-write-receipts",
         include_str!(
             "../release-notes/deploy-9.3.5/the-instance-unread-block-is-gone-from-write-receipts.md"
