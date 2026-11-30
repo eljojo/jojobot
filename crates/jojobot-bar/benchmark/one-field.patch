@@ -857,9 +857,9 @@ index 37d1bd78f..7093d5b31 100644
 +    /// A free-text label for the claim, when the caller gives one.
 +    #[serde(default)]
 +    pub(crate) kiln_label: Option<String>,
-     /// The edge shape this claim draws: `location` (object is a place) ·
-     /// `membership` (an org) · `attendance` (an event) · `about` (any kind) ·
-     /// `connection` (any kind — a link is there and how it relates was not
+     #[doc = descriptions::thought_shape!()]
+     #[serde(default)]
+     pub(crate) shape: Option<String>,
 @@ -1714,6 +1717,7 @@ impl Jojobot {
              // nothing, which is the whole reason this field is separate.
              happened_at: parse_date(args.happened_at.as_deref())?,
@@ -948,7 +948,7 @@ diff --git a/crates/jojobot-mcp/src/memory/update_fact.rs b/crates/jojobot-mcp/s
 index c1e26604d..6e761cbab 100644
 --- a/crates/jojobot-mcp/src/memory/update_fact.rs
 +++ b/crates/jojobot-mcp/src/memory/update_fact.rs
-@@ -99,6 +99,10 @@ pub struct UpdateFactArgs {
+@@ -101,6 +101,10 @@
      /// one, alongside `clear_happened_at`) rather than a span.
      #[serde(default)]
      pub clear_happened_through: Option<bool>,
@@ -956,9 +956,9 @@ index c1e26604d..6e761cbab 100644
 +    /// record says.
 +    #[serde(default)]
 +    pub kiln_label: Option<String>,
-     /// `active` or `archived`. ARCHIVE, RETRACT OR REWRITE — one rule, stated the
-     /// same in update_fact, its status argument and retract. A claim that was
-     /// true and has changed, or that was never true: archive it with update_fact
+     #[doc = descriptions::status!()]
+     #[serde(default)]
+     pub(crate) status: Option<String>,
 @@ -808,6 +812,7 @@ impl Jojobot {
              clear_happened_at: args.clear_happened_at.unwrap_or(false),
              happened_through: parse_date(args.happened_through.as_deref())?,

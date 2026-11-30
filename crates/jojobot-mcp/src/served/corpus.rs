@@ -10,8 +10,10 @@ pub(crate) enum Origin {
     Instructions,
     Tool,
     Schema,
+    Structure,
     Argument,
     Orientation,
+    Boot,
     Skill,
     Teaching,
     Coverage,
@@ -27,24 +29,27 @@ pub(crate) struct Entry {
     pub(crate) text: String,
 }
 
-pub(crate) const SERVED: &[Origin] = &[
+// Language rules read prose; description-free schema paths stay in entries().
+pub(crate) const PROSE: &[Origin] = &[
     Origin::Instructions,
     Origin::Tool,
     Origin::Schema,
     Origin::Argument,
     Origin::Orientation,
+    Origin::Boot,
     Origin::Skill,
     Origin::Teaching,
     Origin::Coverage,
     Origin::Refusal,
 ];
 
-pub(crate) const WITH_SOURCE: &[Origin] = &[
+pub(crate) const PROSE_WITH_SOURCE: &[Origin] = &[
     Origin::Instructions,
     Origin::Tool,
     Origin::Schema,
     Origin::Argument,
     Origin::Orientation,
+    Origin::Boot,
     Origin::Skill,
     Origin::Teaching,
     Origin::Coverage,
@@ -234,7 +239,7 @@ pub(crate) fn tools(doc: &mut Doc) {
             ),
             None => doc.prose("(no description)"),
         }
-        doc.origin = Origin::Schema;
+        doc.origin = Origin::Structure;
         let mut lifted = Vec::new();
         lift_descriptions(&mut whole, "", &mut lifted);
         doc.text(
@@ -319,6 +324,7 @@ async fn orientation(doc: &mut Doc) {
             section.body,
         );
     }
+    doc.origin = Origin::Boot;
     doc.heading(3, "Boot answers");
     doc.prose(
         "Every sentence in the answer to `start_here`, by the path it sits at. An id, a count and \
@@ -809,15 +815,31 @@ async fn corpus_origins_cover_rendered_surfaces() {
             1,
             "{source}"
         );
+        let raw = format!("{}'s argument schema", tool.name);
+        assert_eq!(
+            all.iter()
+                .filter(|entry| entry.origin == Origin::Schema && entry.source == raw)
+                .count(),
+            1,
+            "{raw}"
+        );
         let schema = format!("`{}` — structure", tool.name);
         assert_eq!(
             all.iter()
-                .filter(|entry| entry.origin == Origin::Schema && entry.source == schema)
+                .filter(|entry| entry.origin == Origin::Structure && entry.source == schema)
                 .count(),
             1,
             "{schema}"
         );
     }
+    let charter = "Named boot of the shipped identity — `.identity.charter`";
+    assert_eq!(
+        all.iter()
+            .filter(|entry| entry.origin == Origin::Boot && entry.source == charter)
+            .count(),
+        1,
+        "{charter}"
+    );
     let rows = crate::mailboxes::declined::tests::mailbox_refusal_rows();
     assert!(!rows.is_empty());
     for (label, error, _) in rows {
@@ -972,7 +994,7 @@ async fn wrap_window_is_filled_at_every_served_origin() {
 // A real refusal must remain in the corpus across snapshot line wrapping.
 #[tokio::test]
 async fn a8_the_corpus_reaches_the_real_refusal_rows() {
-    let texts = crate::served::corpus::texts(crate::served::corpus::SERVED).await;
+    let texts = crate::served::corpus::texts(crate::served::corpus::PROSE).await;
     let rows = crate::mailboxes::declined::tests::mailbox_refusal_rows();
     assert!(!rows.is_empty());
     for (label, error, _) in rows {
@@ -1063,7 +1085,7 @@ pub(crate) fn assert_description_names(verb: &str, names: &[&str]) {
 /// carries.
 #[tokio::test]
 async fn the_gathered_text_holds_every_coverage_note() {
-    let gathered = crate::served::corpus::texts(crate::served::corpus::SERVED).await;
+    let gathered = crate::served::corpus::texts(crate::served::corpus::PROSE).await;
     let notes = crate::memory::search::coverage_notes();
     assert!(
         !notes.is_empty(),

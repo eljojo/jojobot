@@ -3,6 +3,11 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
+mod descriptions;
+
+#[cfg(test)]
+pub(crate) use descriptions::OPERATOR_ADDRESS;
+
 use super::*;
 
 mod closing;
@@ -30,17 +35,7 @@ pub struct PostMessageArgs {
     /// A post into your own box delivers nothing, and a post that had nothing to
     /// hand over still succeeded.
     pub(crate) to: String,
-    /// The message itself. Prose: paragraphs are fine.
-    ///
-    /// Write `@kind:slug` to link to something that already exists, e.g.
-    /// `@person:milhouse`, or `@<collection>/<N>` for its numbered member.
-    /// Missing numbers are kept as written and marked unresolved on read; links keep the
-    /// name that does not move and serve today's handle, even after a rename. Text inside
-    /// backticks or a fenced block is literal, kept as written and never becomes a link.
-    ///
-    /// To quote the operator, write the address of the claim that holds their
-    /// words, `@kind:slug#fN`: jojobot writes those words in beside it, and
-    /// refuses a claim they did not say themselves.
+    #[doc = descriptions::quote_operator!()]
     pub(crate) body: String,
     /// **Your session id.** Required here, because it is what jojobot records
     /// as the sender: a message from nobody is a message nobody can reply to,
@@ -67,18 +62,7 @@ pub struct PostMessageArgs {
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) request_id: Option<String>,
-    /// What this message is about, in one line — a title, not a summary.
-    /// Optional, and worth giving: it is what a reader sees in a listing and on
-    /// a search hit before they open anything. Do NOT also repeat it as the
-    /// body's first line.
-    ///
-    /// **Validated, not styled: one plain line of unformatted text.** It is
-    /// shown as a title rather than rendered, so a line break, a backtick or
-    /// any other control character is refused and nothing is written — name a
-    /// tool or a field in plain words, even though every other prose surface
-    /// here takes markdown. A title over 120 characters is refused rather than
-    /// cut, because shortening your own title is yours to do. Carries
-    /// `@kind:slug` mentions exactly as `body` does.
+    #[doc = descriptions::subject_contract!()]
     #[serde(default)]
     pub(crate) subject: Option<String>,
 
@@ -420,39 +404,8 @@ struct Collected {
 
 #[tool_router(router = post_message_router, vis = "pub(crate)")]
 impl Jojobot {
-    #[tool(
-        description = "Leave a message for someone who is not in this conversation. \
-                       `to` must come down to exactly one box jojobot can read: a bot \
-                       by name or handle, or the operator by their person handle \
-                       (`person:` and the slug; a first post or code request opens \
-                       their box and no bot reads it back). A name no colleague \
-                       answers to, or a colleague whose mail is missing or doubled, \
-                       comes back status: blocked with nothing written, and the \
-                       answer says which. A post to a folded bot goes to the bot \
-                       it was folded into; the receipt's `folded` block says so. Give it a one-line `subject`, which a reader \
-                       sees on a listing before opening anything. A body too long to be handed to its reader whole is \
-                       refused with nothing written: split it, or put the text on a \
-                       document (put_document) and send its address. To correct or \
-                       withdraw a message you sent, post again to the same box with \
-                       `supersedes` set to its id: the reader is handed the new one, \
-                       and the old one, if unread, becomes superseded, a final state. \
-                       IT ANSWERS WITH A RECEIPT, NOT THE MESSAGE: the id that \
-                       list_sent shows and `supersedes` names, the state as it \
-                       stands (`read` already is success), \
-                       body_bytes and body_elided: true. Your body is not echoed \
-                       back; list_sent with include_bodies returns it, taking no \
-                       delivery. POSTING ALSO DELIVERS: mail in YOUR OWN box that no \
-                       read has handed you yet rides back under your_mail, out of \
-                       `new` and yours to finish. Mail an earlier read already handed \
-                       you is not listed again: it is counted under \
-                       your_mail.leftovers and still owed, and mail replaced before \
-                       you read it is superseded, a final state, and no post or read names it; \
-                       read_message returns it by id. \
-                       The sender is the bot behind the `sid` you pass, never one you \
-                       declare, and a sid jojobot is not holding comes back status: \
-                       blocked with nothing written. The receipt's `changed` lists \
-                       what moved."
-    )]
+    #[tool]
+    #[doc = descriptions::description!()]
     // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, post_message.
     pub(crate) async fn post_message(
         &self,
@@ -2673,3 +2626,9 @@ mod tests {
 
 #[cfg(test)]
 mod surface_tests;
+
+#[cfg(test)]
+pub(crate) use descriptions::SUBJECT_CONTRACT;
+
+#[cfg(test)]
+pub(crate) use descriptions::QUOTE_OPERATOR;

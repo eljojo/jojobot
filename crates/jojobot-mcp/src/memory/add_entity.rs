@@ -3,6 +3,8 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
+mod descriptions;
+
 use super::*;
 pub(crate) mod write;
 use crate::teaching::{
@@ -13,89 +15,7 @@ use crate::teaching::{
 /// Arguments to `add_entity`.
 #[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
 pub struct AddEntityArgs {
-    /// One of `person`, `project`, `place`, `event`, `work`, `thing`, `org`,
-    /// `topic`, `bot`, `pet`, `rhythm`, `promise`, `machine`, `view`, `thread`, `decision`, `role`, `voucher` and `challenge` (issued by the engine, never created here), `document`, `list`, `trip`, `bot-request`.
-    ///
-    /// **A `bot-request` asks for a bot to run.** Its spec keys, set in `sets`, are
-    /// `target_bot` (the bot, fixed once the request exists), `desired`, `machine`,
-    /// `model` and `bound_app` (the app that reports on it). Only a bot above the
-    /// target writes the spec; jojobot raises `generation` on each change of it, and
-    /// only the bound app writes `observed_state`, `observed_generation`,
-    /// `runtime_ref` and `last_result`.
-    ///
-    /// **A `list` is an ordered set of short entries on the thing it is about** — a
-    /// checklist, a queue, a rotation. Make it with `parent` set to that thing, then
-    /// `capture` each entry on the list: it goes at the end, after the entry named
-    /// in `after`, or at the front with `after: "first"`, and `recall` of the list
-    /// reads its entries in order under `entries`. Its optional keys, set in
-    /// `sets`, are `tick` (how a done entry is treated: `sink` for a checklist,
-    /// `leave` for a queue, `back` for a rotation, read as `sink` when absent; an
-    /// entry is ticked with `capture`, whose `tick` names the entry and its `act`) and
-    /// `covers` (the one day, `2026-10-19`, or ISO week, `2026-W43`, a plan is for).
-    /// To carry an open entry of a plan to the next plan, `capture` it there with
-    /// `derived_from` set to the old entry's address.
-    ///
-    /// **A `document` holds long markdown text**: write it with `put_document`, read it
-    /// with `read_document`. Its optional keys, set in `sets`, are `one_liner` (what it
-    /// is, in a line), `stale_after` (the day past which it promises nothing) and
-    /// `resource` (the page it mirrors elsewhere).
-    ///
-    /// **A pet is a `pet` and not a `thing`.** `thing` is a named possession —
-    /// a bike, a hand tool — and a companion animal is not one.
-    ///
-    /// **A computer is a `machine` and not a `thing` either**, and the kind
-    /// names the object rather than a role: a guest running on another machine
-    /// is a `machine`, and so is the one it runs on.
-    ///
-    /// **A `rhythm` is a recurring loop** — a thing that comes round on a
-    /// cadence — and, with `promise`, one of the two kinds that REQUIRE a
-    /// `parent`: the parent says whose job the loop is. Two loops on one object
-    /// are two rhythms, which is why they are entities rather than a label on
-    /// the object.
-    ///
-    /// **A `promise` is something somebody has to do by a day** — a borrowed
-    /// thing that has to go back. It is its own entity for the same reason: it
-    /// keeps its own events, and two can exist about one thing. Its `parent`
-    /// says whose job it is to keep.
-    ///
-    /// **A `work` is a piece of a `project`'s work, filed under it**, and it
-    /// carries the keys that say where it stands: `status`, `owner`,
-    /// `waiting_on` and `depends_on`, which is read from both ends: a read of the
-    /// work a thing depends on carries `needed_by`. A `project` may list its own
-    /// statuses under `columns`. The projects skill, fetched through `start_here`, says how
-    /// to write and read them.
-    ///
-    /// **A `bot` is made by this call**, and the mailbox it owns opens in the
-    /// same act.
-    ///
-    /// **A `trip` is a journey**: `departs_from` and `arrives_at` (a place
-    /// each), `leaves_on` and `returns_on` (dates).
-    ///
-    /// **A `thread` is an ongoing line in somebody's life, not a `project`
-    /// and not a `topic`.** A project moves toward completion and ends when
-    /// it is DONE; a thread ends when it stops being TRUE. A topic is the glue noun
-    /// for a world-fact belonging to no person, place or project; a thread
-    /// belongs to somebody's life and is never the anchor of last resort.
-    ///
-    /// **A `decision` is what was decided on a thread**, a child of it: `parent`
-    /// is the thread. Its words are an ordinary claim on it, testimony when the
-    /// operator decided. Reading the thread, or a topic that holds decisions, puts
-    /// its standing decisions first, in number order when the container numbers
-    /// them. A decision that changes is a new `decision` that names the old one in
-    /// `replaces` and in a claim's `derived_from`, and the old one is archived with
-    /// the reason; reading the old one says `replaced_by` with the new words, and
-    /// `standing_replacement` when that one was replaced too.
-    ///
-    /// **A `role` is a seat one session holds at a time**, the child of the bot
-    /// that holds it: `holder`, `claimed_at` and `agent` say who has it, since
-    /// when and in which runtime agent. jojobot makes one the first time a role is
-    /// claimed, and no caller writes its `holder` and `claimed_at`.
-    ///
-    /// **A `voucher` is a grant to do one gated act, and a `challenge` is a code
-    /// waiting to be presented on a boot. Both are issued, never created here**:
-    /// a call that names one is refused with nothing written. A session gets a
-    /// voucher by booting with the operator's code: `start_here` with `bot` and
-    /// `ask_for_code` asks for one.
+    #[doc = descriptions::kind!()]
     pub(crate) kind: String,
     /// The slug half of the handle (`[a-z0-9-]+`), or a full `kind:slug` id
     /// whose kind must match `kind`. The handle is the name this entity is

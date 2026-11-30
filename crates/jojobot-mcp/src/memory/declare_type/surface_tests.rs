@@ -36,7 +36,7 @@ async fn declare_types_text_scopes_a_type_to_the_thing() {
         "declare_type's argument schema",
     ];
 
-    let served = crate::served::corpus::texts(crate::served::corpus::SERVED).await;
+    let served = crate::served::corpus::texts(crate::served::corpus::PROSE).await;
     let mut scoped_to_a_record: Vec<String> = Vec::new();
     let mut read: Vec<&str> = Vec::new();
     for site in SITES {

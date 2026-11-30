@@ -7,6 +7,11 @@
 //! when a filter chose them. A verb whose answer changed shape with its
 //! arguments would make every caller branch on which question they had asked.
 
+mod descriptions;
+
+#[cfg(test)]
+pub(crate) use descriptions::{CLOSING_FOCUS, VIEW_NARROWING};
+
 use jojobot_domain::attention;
 
 use super::*;
@@ -92,14 +97,7 @@ pub struct OrderArgs {
     pub(crate) direction: Option<String>,
 }
 
-/// The `follow` argument of a `recall` — which edges to walk, and how far.
-/// Leave both `shape` and `relation` unset and a walk also reaches a
-/// mention (an entity named in a claim's own words), a ref (an entity a
-/// claim touches with no claim about how) and a field link (an entity whose
-/// handle a thing holds as a whole field value, or as an item of a comma
-/// list, under any key) — each
-/// labelled mention, ref or field, never as an edge. Naming a shape or a
-/// relation narrows to that alone: none has one.
+#[doc = descriptions::follow_args!()]
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct FollowArgs {
     /// Narrow to one shape (`location` · `membership` · `attendance` · `about`
@@ -215,56 +213,7 @@ pub struct RecallArgs {
     /// A missing `work:q-N` offers work holding number N first.
     #[serde(default)]
     pub(crate) subject: Option<String>,
-    /// Every entity of one kind. `session` reads your own past runs.
-    ///
-    /// **YOUR OWN PAST RUNS ARE A KIND:** `session` reads this identity's own past
-    /// runs and no other's, and `prose: true` brings back a run's chronology
-    /// (list_runs gives each run's state and focus line; this is the read for what
-    /// it did). The focus a run closed on is not in that prose: wrap_session's
-    /// closing entry carries it as `closing_focus`. A selection that reaches
-    /// another identity's runs counts them as `withheld` and shows none of them; a
-    /// filter that leaves out runs of YOUR OWN says how many as
-    /// `own_runs_excluded`. A run carries its name as the `sid` field, which you
-    /// can filter on and which is never its key, and `near` places a run on the day
-    /// it started. start_here resumes an unwrapped run by that name; only the
-    /// `wrap_code` a wrap handed back reopens a wrapped one. A call with no sid owns no run: boot with start_here and pass
-    /// the sid it returns to read your own. A run carries `served_since_compaction`,
-    /// `served_lifetime` and `compactions` (how many it reported), and a read of
-    /// one run adds a `served_<YYYY-MM-DD>` key for each day it was served on.
-    ///
-    /// **WEEKS OF USAGE ARE A KIND:** `usage` reads what each bot's runs add up
-    /// to, one record per bot per ISO week (`week`, `from` and `to`; `partial`
-    /// is true while the week is still open): runs begun, compactions reported,
-    /// characters served, and the calls the bot made. `compactions` counts the
-    /// compactions reported in the week, on the day the run was in when it
-    /// reported (a run that states no day, on the day it was recorded), and
-    /// `served_at_compaction` sums the totals they set back. `counted_from` is the earliest dated change of the
-    /// bot's runs, which bounds the compactions: one before it left no dated
-    /// record, so an earlier week can read low.
-    ///
-    /// `served_chars` is the week's total of what the bot was served, counted on
-    /// the day each answer was served (`served_basis` is `day`), with one
-    /// `served_<YYYY-MM-DD>` key for each day that had any. `served_counted_from`
-    /// is the first day anything was counted for the bot. A week before it holds
-    /// `served_chars` 0 and is not exact: read `served_by_run_start` for it, what
-    /// the runs that began in the week were served over their whole lives.
-    ///
-    /// `calls` and `refused` are the week's totals; `calls_<verb>` counts every
-    /// call to a verb, `refused_<verb>` the ones refused, and
-    /// `refused_<verb>_<retry|change|person>` the refusals by who fixes them. A
-    /// verb never called, and a word that never fixed a refusal, has no key, so a
-    /// bare key (`where: "refused_capture"`) asks whether it happened, but only
-    /// from `calls_counted_from` on, the first day a call of the bot was counted.
-    /// A week before it holds no call keys whatever the bot did, so the answer
-    /// there is unknown, never no. A call is counted once, after it is answered,
-    /// on the day the run was in; a resend of a request id that landed is not
-    /// counted again. A call is counted under the bot of its session, and a boot
-    /// that opens or resumes a run is counted under that run. A call with no
-    /// session, an anonymous boot and a refused boot count for no bot; a resume
-    /// offer, for the bot named. A call no verb serves is counted as the verb
-    /// `unserved`. They are computed when read and nobody writes one. You read
-    /// your own bot's weeks and those of every bot below it on the chart; the
-    /// assistant reads all; the rest are counted as `withheld`.
+    #[doc = descriptions::kind!()]
     #[serde(default)]
     pub(crate) kind: Option<String>,
     /// **Only the direct children of this entity**, as `kind:slug` (a bare
@@ -360,44 +309,7 @@ pub struct RecallArgs {
     /// part of that order. Things that hold no such key come last.
     #[serde(default)]
     pub(crate) order: Option<OrderArgs>,
-    /// Whether each object's claims come back — those its fields were
-    /// written in, each with its own wording, provenance and the address that
-    /// edits it.
-    ///
-    /// **Off by default.** The fields are what a thing HOLDS and they come
-    /// back always; the claims say the same thing at length, and shipping every one
-    /// of them unasked is the cost a caller cannot decline. Ask for them when
-    /// you need a claim's own words, where it came from, or its address —
-    /// and an answer that left them out says how many there were.
-    ///
-    /// **A claim written more than once says so.** `revised`/`revision_count`
-    /// come back on any claim that was rewritten — absent on one that was
-    /// not, exactly as `stale` is absent on a fresh claim — because two
-    /// claims that were rewritten a different number of times otherwise read
-    /// back identical. `history_record` on this same call is the door that
-    /// opens onto the earlier wording; the count only says the door is worth
-    /// opening.
-    ///
-    /// **Who holds what comes back unasked** on a read that names no `keys`: every
-    /// object carries a `held` block listing the claims that point at it, best
-    /// first, each marked by its `liveness`: what admits somebody and is good on the
-    /// day (`live`), what admits them and has lapsed (`lapsed`), and, only when
-    /// nothing admits anybody, whatever else points here through a declared key
-    /// (`related`). Each says who holds it (`holder`), what backs it (`provenance`)
-    /// and how sure the operator was (`standing`). It says nothing about whether
-    /// anybody may go, which is a judgement jojobot does not make; it is bounded,
-    /// counts what it left out (`left_out`) and, for admitting claims, names the
-    /// walk that returns the rest. **A bot's own thoughts age
-    /// quietly:** asking facts of a bot that carries thought_capacity adds a `room`
-    /// block naming the capacity, how many thoughts count against it now and how
-    /// many have gone quiet from being untouched too long (still there, marked
-    /// aged_out on the claim, uncounted rather than hidden). The block
-    /// names its threshold (`ages_after_runs`, and `ages_after_from` saying whether
-    /// the bot's own thought_ages_after_runs gave it or the default did) and is
-    /// sent when a thought has gone quiet or the room is over its capacity
-    /// (`over`), and the bot's runs can be read. When one has gone quiet it names the call that brings
-    /// it back (`bring_back`). A write that would go over the capacity is
-    /// refused the same way.
+    #[doc = descriptions::facts!()]
     #[serde(default)]
     pub(crate) facts: Option<bool>,
     /// **Whether each claim comes back with its details.** Off by default: a
@@ -466,42 +378,7 @@ pub struct RecallArgs {
     /// Objects that are not bots carry no charter at all.
     #[serde(default)]
     pub(crate) charter: Option<bool>,
-    /// **Which keys of each object's fields come back, and only those.** Name
-    /// the keys you want, and every object in the answer — the ones a walk
-    /// reaches included — carries its handle and name, just those of its fields
-    /// and what the read computes. Its other identity fields (alternateName,
-    /// archived, boot, crm, source, type, parent, as_of) are not there unless a key
-    /// names them, and `connected` is left out where nothing was reached.
-    ///
-    /// **Eliding is never silent.** The answer says once, in `narrowed`, what
-    /// the objects left out: the keys they hold that were not brought
-    /// (`left_out_keys`) and, where it is true, that their claims, their `held`
-    /// block and who backs each value are not here, each with the argument that
-    /// returns it; asking again without `keys` reads them all. When a view
-    /// supplied the keys, each object says so in `fields_left_out`, naming them:
-    /// ask again without the view, sending its kind, or with `keys` naming the
-    /// ones left out. A key an object does not hold is simply not there.
-    ///
-    /// **A bot's `working_on`** is the thing its session said it is doing, and
-    /// it is a field only while that session is live. After the wrap or the
-    /// sweep the key is not there and the answer carries `working_on_note`.
-    ///
-    /// Omit it and every key comes back, which is the normal read. This
-    /// narrows what each object says, never which objects come back, and it
-    /// leaves facts, prose and the charter as the arguments for those say.
-    /// **A list's blocks are keys too**: `entries`, `plan`, `progress`, `ticked`,
-    /// `last_ticked` and `ticks` come back only when `keys` names them, so a list
-    /// read that sends `keys` and wants its entries sends `entries`.
-    /// **A view can carry it** as its `shows_keys`, and what you send beside
-    /// the view's name wins.
-    ///
-    /// **How old what an object holds is:** each object carries `as_of`, the day
-    /// the store last took in a write about it, and `fields_as_of` for any key
-    /// whose own day is older; an object with no `as_of` has no write the store
-    /// could date. **A read that names `keys` leaves `as_of` out unless `as_of` is
-    /// one of them**, while `fields_as_of` still dates the keys it returns that
-    /// are older than the object. That is a day the store saw, while
-    /// `overdue`'s `as_of` is the day an overdue question is asked about.
+    #[doc = descriptions::keys!()]
     #[serde(default)]
     pub(crate) keys: Option<Vec<String>>,
     /// **Which keys of each fact record come back, and only those**, as `keys` does
@@ -528,79 +405,10 @@ pub struct RecallArgs {
     /// is made of. A read that names no keys carries `held` as it always did.
     #[serde(default)]
     pub(crate) held: Option<bool>,
-    /// **The writes behind one key, oldest first** — name the key, and each
-    /// object comes back carrying every write of it, with the claim each one
-    /// arrived in and that claim's date.
-    ///
-    /// A read is current truth: one value per key, the newest write. This is
-    /// the other question the same data answers — every time the key was
-    /// written — and **the count of the writes is the answer to "how many
-    /// times"**. Ask it of `weight` and you get what a thing has weighed over
-    /// the years; ask it of a key a sitting records once each time it happens
-    /// and you get how often. A write that took the key off the thing comes
-    /// back with no value; a blank write comes back with the blank as its value,
-    /// and it took the key off the thing all the same, unless the key is a
-    /// declared list, which a blank leaves holding an empty list.
-    ///
-    /// Omit it and no history comes back at all, which is the normal read: a
-    /// caller who wants the value wants one value. A key nobody has written
-    /// comes back as no writes rather than as a refusal — the thing is there
-    /// and nothing was recorded under that key.
-    ///
-    /// The count of the writes is the answer to how many times: a key a sitting
-    /// records once each time something happens is how you count occurrences. A key
-    /// nobody wrote comes back as no writes, never as a refusal. A long history is
-    /// cut to its newest twenty, saying how many exist and how many it left out;
-    /// `history_most` raises the window. Each write also names its `writer` and
-    /// `run` when those were recorded.
-    ///
-    /// On a session it traces the run's own fields, named focus, timezone,
-    /// stated_day, wrap_window, state, served_chars, charter_told or key, and
-    /// `journal` returns the wordings of each entry written more than once. A
-    /// run's history comes back in parts under the answer ceiling, newest
-    /// first: `history_most` counts the changes or wordings of a part, and
-    /// `offset` reads on. Each change of a field carries its `position`, its
-    /// place in the order the run's changes were made.
+    #[doc = descriptions::history!()]
     #[serde(default)]
     pub(crate) history: Option<String>,
-    /// **The writes behind one CLAIM, oldest first** — name a claim's address
-    /// `kind:slug#local-id`, and the object it is filed under comes back
-    /// carrying every write of that claim: what it said, what it said
-    /// underneath, who backed it and whether it stood, each time it was
-    /// written.
-    ///
-    /// The other half of the same axis. `history` names a KEY and traces a
-    /// value across every claim that touched it; this names one CLAIM and
-    /// traces the claim itself, which is how you read what a claim said before
-    /// somebody corrected it. Name one or the other, never both.
-    ///
-    /// Each write says **when it happened** and where it sits in the order.
-    /// That moment is not the claim's own first-recorded one, which answers a
-    /// different question and is on the claim. A write kept before jojobot
-    /// recorded one carries none. **Each write also names the `run` that made
-    /// it**, by the run's public name, which opens nothing: a caller reads its
-    /// own runs with `recall` kind session. A write no run made, and one kept
-    /// before runs were recorded, carries none.
-    ///
-    /// **The address is selection enough.** Send it on its own and the read
-    /// answers about the thing the address names — you do not have to repeat
-    /// the subject beside it. Name a `subject` as well and it has to be that
-    /// same thing, or the call is refused: two arguments pointing at two
-    /// things is a mistake worth hearing about rather than one jojobot picks
-    /// between.
-    ///
-    /// **Or a thing's own handle**, `kind:slug`, with no `#`: then the object
-    /// comes back carrying every write of the THING itself — the name, aliases,
-    /// prose and archive state it held before somebody changed them, and the run
-    /// that changed them. Each version holds what the thing held after that write;
-    /// a key it held nothing for is left out. A write kept before jojobot kept
-    /// versions carries only its place in the order and its moment, and the
-    /// answer says the earlier values were not kept. **A thing others were
-    /// folded into carries their versions too**, in the order they were written,
-    /// each marked with the `thing` that wrote it; a child a fold moved under it
-    /// has a version of its own for the move.
-    ///
-    /// Omit it and no chain comes back, which is the normal read.
+    #[doc = descriptions::history_record!()]
     #[serde(default)]
     pub(crate) history_record: Option<String>,
     /// **Claim addresses to read as they stand now**, `kind:slug#fN` each, on
@@ -723,51 +531,7 @@ pub struct RecallArgs {
     /// say. The answer always says how many exist and how many it left out.
     #[serde(default)]
     pub(crate) values_most: Option<u32>,
-    /// **Keep only what is OWED as of a date** — what has a due moment that
-    /// day has reached.
-    ///
-    /// It OFFERS and never acts: arithmetic on what a thing holds and the day
-    /// you name, never a judgement that something should happen. **Name the
-    /// day in `as_of` or it reads the run's day** — the day it stated, else
-    /// today in its zone — so *what is owed as of next Friday* is the same
-    /// question asked about a different day.
-    ///
-    /// **What falls due, and when, is the answer of the keys a thing carries,
-    /// whatever its kind.** A thing on a schedule (`cadence_days`/`rrule`,
-    /// `anchored_on`, `counts_from`, `snoozed_until`) is next due a cadence
-    /// after the day its cycle counts from; a thing carrying `runs_out`,
-    /// `decide_by` or `promised_by` is due on that day. This filter compares the
-    /// moment rather than computing it. A `work` item or `project` at `done`
-    /// owes nothing, and neither does a thing whose `ended` is set beside
-    /// `runs_out`, `decide_by` or `promised_by`.
-    ///
-    /// **A thing that carries none of those keys is absent**, whatever its
-    /// kind: a rhythm nobody has put a schedule on made no promise to be late
-    /// against, and a person who holds none of them is never late.
-    ///
-    /// **But a thing whose due moment cannot be READ comes back owed**,
-    /// carrying its fields so you can see which key it is short of. That is
-    /// deliberate: a half-built rhythm that surfaced at no read ever would never
-    /// be heard from again.
-    ///
-    /// **Absence here is not proof a write landed.** This asks whether
-    /// something is owed as of the date named — never whether an edit you
-    /// just made took effect, and a write can succeed while leaving the very
-    /// thing it was meant to change untouched. To confirm an edit worked,
-    /// recall the thing by its own handle and read the field back directly;
-    /// leaving a filtered list is not the same claim as a field changing.
-    ///
-    /// **The answer orders what it found, oldest due first, and each object
-    /// carries `overdue_by_days`** — how many days past the date named it
-    /// fell due, so the order is one you can check rather than one you have
-    /// to trust. `null` on the one thing this cannot measure: a due moment
-    /// that cannot be read sorts first, loudly, rather than behind a number
-    /// that would have to be guessed. Absent entirely when this call asked no
-    /// overdue question.
-    ///
-    /// **It filters what another way of selecting chose** (a kind, a parent, a
-    /// view): a call that names only `overdue` is refused as one that narrows
-    /// nothing.
+    #[doc = descriptions::overdue!()]
     #[serde(default)]
     pub(crate) overdue: Option<OverdueArgs>,
     /// **Only the things defrag has not reviewed**, oldest change first: a thing
@@ -793,104 +557,10 @@ pub struct RecallArgs {
     /// **What else was recorded around a day.** See [`NearArgs`].
     #[serde(default)]
     pub(crate) near: Option<NearArgs>,
-    /// Which edges to walk. Omit to walk none, and the answer is flat.
-    ///
-    /// **Walking.** The answer nests: a walked object carries the objects it
-    /// reached, each carrying its own, so one call answers 'these objects, and what
-    /// each is connected to'. Each hop is bounded: a wide fan-in comes back cut to
-    /// what fits, in the order the walk reached it, and `connected_left_out` on the
-    /// object above says how many did not fit (recall that handle again, or narrow
-    /// with `keeping`). An object that draws edges the walk did not follow says so;
-    /// an empty `connected` with no such note is an object with nothing beyond it.
-    /// With `shape` and `relation` both unset a walk also reaches a MENTION (an
-    /// entity named in a claim's own words), a REF (an entity a claim touches with
-    /// no claim about how) and a FIELD LINK (an entity whose handle a thing holds
-    /// as a whole field value, or as an item of a comma list, under any key),
-    /// each labelled mention, ref or field rather than as an edge; naming a shape
-    /// or a relation answers only that. For one kind of thing, SELECT it (`kind`
-    /// plus a `fields` filter on the key) rather than walking: traversal reaches,
-    /// selection chooses. A key's declared value type licenses how you compare it
-    /// (`before`/`after` on a date, `less`/`greater` on a number, `equals` on
-    /// anything), and nothing is gated by a declaration: an undeclared thing is
-    /// still found by the keys it carries.
+    #[doc = descriptions::follow!()]
     #[serde(default)]
     pub(crate) follow: Option<FollowArgs>,
-    /// **A question asked by name** — a view's handle, or its bare slug.
-    ///
-    /// A view is a record that holds a query, so asking for one is naming it.
-    /// **Some ship with the software and you can declare your own**, with
-    /// `add_entity` of kind `view` and the keys `selects`, `shows` and `asks`,
-    /// with `where` (a line over keys, as the call's own `where`), `order` (a
-    /// key, then `ascending` or `descending`) and `scope` (`thing` or `record`)
-    /// for which of them and in what order.
-    /// **A view that takes values declares them in `inputs`** (`project: kind
-    /// project`) and uses each as `$name` in `parent` (`parent: "$project"`), in
-    /// `where`, in `as_of` (the day an overdue ask is asked about) or in
-    /// `answers_type` (the declared type whose things it finds). `shows_keys`
-    /// names the keys each object comes back with.
-    /// **A view needs something that narrows it**: `selects` (a kind), `parent`,
-    /// `asks: overdue`, `asks: ready`, `asks: plan` or `asks: unreviewed`,
-    /// `answers_type` or `where`.
-    /// Asked as it stands without one, it is refused, naming the view and those
-    /// keys; a kind, subject, parent, answers_type or fields sent beside it count.
-    /// A write that leaves it with none still lands, with a note saying so.
-    /// Both are records of the same shape, so nothing about the answer depends
-    /// on where the view came from.
-    ///
-    /// What the view says is what this call asks; anything you send beside it
-    /// is yours and wins, so a view is a starting point rather than a cage. The
-    /// one exception: `ready` and `plan` are asked of the work kind unless you
-    /// name a `kind` or a `subject`, and then of that one, by the `depends_on` it holds.
-    ///
-    /// **A view may take inputs, and you fill them with `inputs`** rather than
-    /// with a `where` of your own: `view: "ready", inputs: {project:
-    /// "project:atlas"}` lists the ready work under that project. Recall a view's
-    /// handle, or `kind: "view"` for all of them, to read what each takes.
-    ///
-    /// A name that is no view comes back blocked, with the views that exist.
-    ///
-    /// `view: "colleagues"` lists the identities here and what each is for; `view:
-    /// "loops"` lists the recurring things (rhythms) and what each last recorded;
-    /// `view: "ready"` lists the work that is not finished, whose dependencies are
-    /// all finished and that waits on no one. It does not check `status`, so work
-    /// parked at someday comes back too. The blocked work is counted as left out,
-    /// and the answer names the call that says why: send the view with `subject`
-    /// set to one piece of work and it comes back with `ready: false` and
-    /// `blocked_by`. The same call carries `dependencies`: one picture of everything under
-    /// that work that is not finished, each piece once, with its `status`, `ready`, when it
-    /// is not ready what stops it (`blocked_by`) and what it waits on (`waiting_on`), what it
-    /// still `needs` and `frees` (how many other pieces in the picture would be ready if it were finished
-    /// now), the `leaves` nothing else holds up, the `cycles`, and, when the picture is cut,
-    /// `unread` naming the handles it did not enter (`frees` is then a lower bound). The
-    /// object and its blockers keep the room they need, and the picture is cut into what is
-    /// left of the answer: the pieces it cuts are counted under `unread`, which lists some of
-    /// their handles when the room is short; a picture with room for a count only comes back as
-    /// `left_out`; and when not even that fits, `dependencies` is left out altogether and the
-    /// answer says nothing of it. The same call narrowed with `keys` gives it room. A view's
-    /// answer can be narrowed with `where`: `view: "ready"`
-    /// with `where` set to your board's not-started status, for example
-    /// `where: "status = next"`, lists the ready work not yet started. On a
-    /// view that holds a `where` of its own, yours replaces it. `view:
-    /// "plan"` lists all the work that is not finished, ready or not, each piece
-    /// with `ready` and, when it is not ready, `blocked_by`; send it with `parent`
-    /// set to a project to read that project's whole plan in one call. A view
-    /// carries its own `shows_keys`, and a `keys` you send wins over it. `view:
-    /// "due"` lists what is coming up by the day `inputs: {by: ...}` names (a week
-    /// ahead when you send none) and what is already late, whatever kinds owe
-    /// something: an object past due carries `overdue_by_days`, one not
-    /// yet due `due_in_days`. `view: "board"` takes the `project` it is about and
-    /// lists that project's work ordered by status, each piece with its status,
-    /// what it depends on, its owner and whether it is `finished`. The `board`
-    /// block carries `status_words` and the `done` count. `view: "of-type"` takes a `type` (text)
-    /// and lists the things that answer that declared type, each with the keys it
-    /// lacks; it finds things only, so for a type another kind answers send
-    /// `answers_type` to `recall` directly. `view: "unreviewed"` lists the things
-    /// defrag has not reviewed, oldest change first, as `unreviewed: true` does.
-    /// `view: "usage"` lists what each bot's runs add up to, newest week first;
-    /// `inputs: {bot: ...}` narrows it to one bot. `view: "lists"` lists every
-    /// list with its tick setting, how far along it is by its own ticks
-    /// (`ticked`) and the day it was last ticked (`last_ticked`);
-    /// `inputs: {under: ...}` narrows it to the lists hung on one thing, of any kind.
+    #[doc = descriptions::view!()]
     #[serde(default)]
     pub(crate) view: Option<String>,
     /// **The values a view takes**, as `{name: value}`, beside `view`.
@@ -2812,36 +2482,8 @@ type FillSessionProseFuture<'a> = std::pin::Pin<
 /// The graph query — objects, what is on them, and what they reach.
 #[tool_router(router = recall_router, vis = "pub(crate)")]
 impl Jojobot {
-    #[tool(
-        description = "The graph query: say the shape you want and get that shape back. Use \
-                       it for a handle, a kind, a type or a key and its value; search is for \
-                       words. THREE AXES COMBINE INTO ONE QUESTION. \
-                       WHICH OBJECTS: subject (one handle or `<collection>/<N>`; a named \
-                       handle that names nothing is blocked with the nearest), kind, \
-                       parent, answers_type, fields (a key and the value it holds), where (one \
-                       line over keys, status != done && owner = bot:gamma) or view (a question worked out, asked by name; \
-                       start with one if it fits). A call that narrows nothing is refused: name one of subject, \
-                       kind, parent, roots (the things under nothing standing), answers_type, fields, where, view, unreviewed or near, or a \
-                       claim's address (history_record, built_on). WHAT OF EACH: every object comes back as \
-                       its FIELDS, what the thing HOLDS: every write on it folded, the newest \
-                       write of each key winning (a snoozed rhythm also carries \
-                       `snooze` {until, in_force}). facts, prose, charter, history, \
-                       history_record, values, backing, stood_for and review_marks ask for more, each off \
-                       by default; `keys` asks for less, list \
-                       blocks too, and `record_keys` for less of each fact record (`records_narrowed` names what it hid; \
-                       `fields_left_out` does for a view's shows_keys). A merged thing carries \
-                       `foldedNames` and can carry `claims_left_out`: \
-                       claims under a thing merged into it that it cannot serve, each with a \
-                       reason and an address that history_record reads with no subject \
-                       (records reads several). An app's claim carries a server-set \
-                       `recorded_by` {app, grant, received_at}, not the describing key; \
-                       archive and re-capture it, never rewrite it. WHICH EDGES: follow {shape or relation, direction, depth, \
-                       keeping, fits_type}, and the answer nests. Unlike search, recall \
-                       returns claims of EVERY status unless you pass `status`. Your own past \
-                       runs are kind session. AN ANSWER STOPS AT THE CEILING, never \
-                       mid-record: `limit` sizes pages; not_shown names the next offset. Empty answers \
-                       name what they searched."
-    )]
+    #[tool]
+    #[doc = descriptions::description!()]
     // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall.
     pub(crate) async fn recall(
         &self,

@@ -5,14 +5,143 @@
 //! text rather than code, and because the one-door test counts how many places
 //! reach for it: defined once, read once.
 
+macro_rules! lesson_mention_example {
+    () => {
+        "@person:milhouse and @person:nelson"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const MENTION_EXAMPLE: &str = lesson_mention_example!();
+
+macro_rules! lesson_claim_role {
+    () => {
+        "Claim a role"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const CLAIM_ROLE: &str = lesson_claim_role!();
+
+macro_rules! lesson_identity_lesson {
+    () => {
+        "An **identity** is an entity of kind `bot`"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const IDENTITY_LESSON: &str = lesson_identity_lesson!();
+
+macro_rules! lesson_continue_run {
+    () => {
+        "**CLEAR AND RESUME"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const CONTINUE_RUN: &str = lesson_continue_run!();
+
+macro_rules! lesson_record_beat {
+    () => {
+        "Record a beat"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const RECORD_BEAT: &str = lesson_record_beat!();
+
+macro_rules! lesson_session_address {
+    () => {
+        "`sid` you carry"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const SESSION_ADDRESS: &str = lesson_session_address!();
+
+macro_rules! lesson_reads_untallied {
+    () => {
+        "Reads are not journalled"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const READS_UNTALLIED: &str = lesson_reads_untallied!();
+
+macro_rules! lesson_list_kind {
+    () => {
+        "A **list**"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const LIST_KIND: &str = lesson_list_kind!();
+
+macro_rules! lesson_sweep_anchor {
+    () => {
+        "Booting an identity starts or resumes"
+    };
+}
+
+#[cfg(test)]
+pub(crate) const SWEEP_ANCHOR: &str = lesson_sweep_anchor!();
+
+macro_rules! lesson_synthesis_recipe {
+    () => {
+        "- *\"These three claims are really saying one thing now — mark the newest as standing for the others\"* → `update_fact` the newest, with `stands_for` naming the older claims' addresses. This is a synthesis, not a citation: the named claims stay as they are, active and readable. `recall`'s facts listing hides them; `stood_for: true` returns them. Marking keeps provenance; a shape nobody said is inference. `clear_stands_for` takes the mark off. A mark naming an address that does not exist, the record's own address, one already a shape, or an empty set is refused."
+    };
+}
+
+#[cfg(test)]
+pub(crate) const SYNTHESIS_RECIPE: &str = lesson_synthesis_recipe!();
+
+macro_rules! lesson_resume_exception {
+    () => {
+        "The resume note is **the one sanctioned exception to journal leanness**. Everywhere else a beat is high-level; here, be dense and specific — where you got to, what you already ruled out, the exact next step, the thing that will bite whoever picks this up."
+    };
+}
+
+#[cfg(test)]
+pub(crate) const RESUME_EXCEPTION: &str = lesson_resume_exception!();
+
+macro_rules! lesson_stopped_session {
+    () => {
+        "`abandoned` is neither of these, and it is **not a failure**: it means the run was never wrapped up. A session stops without telling its story — a disconnect, a closed laptop, an agent that moved on — and the next boot marks it so. Its chronology survives and is worth reading; **resuming it is ordinary, not recovery**. The difference between `wrapped` and `abandoned` is whether a run ended or merely stopped."
+    };
+}
+
+#[cfg(test)]
+pub(crate) const STOPPED_SESSION: &str = lesson_stopped_session!();
+
+macro_rules! lesson_own_mailbox {
+    () => {
+        "**You read your OWN mailbox, and the surface offers no other**: `read_mailbox` opens the box your `sid` owns, with no name to pass, because looking in somebody else's would move their mail out of `new` and its real reader would never see it fresh."
+    };
+}
+
+#[cfg(test)]
+pub(crate) const OWN_MAILBOX: &str = lesson_own_mailbox!();
+
+macro_rules! lesson_box_affordance {
+    () => {
+        "The snapshot names up to twenty identities when you boot with no bot, and only yours when you boot as one: that is a fact about the board and **not an invitation**. Only your own comes back with counts — somebody else's queue is not yours to weigh. If you need something from a colleague, ask them — and know that `post_message` is not a pure write: it also takes delivery of YOUR box. Whatever was waiting rides back with the receipt under your_mail, out of `new` and yours to finish, because posting is the moment a reply is most likely to be waiting. A post lists only mail no read had handed you; mail you were already working is counted under `your_mail.leftovers`. Posting into your own box delivers nothing."
+    };
+}
+
+#[cfg(test)]
+pub(crate) const BOX_AFFORDANCE: &str = lesson_box_affordance!();
+
 /// The core as written, with the kind sentence left as [`KINDS_MARK`].
-const CORE_TEMPLATE: &str = r#"# jojobot — start here
+const CORE_TEMPLATE: &str = concat!(
+    r#"# jojobot — start here
 
 jojobot is a personal-assistant server: the durable memory and message rail behind an assistant serving one person, the operator. You are one of possibly many AI sessions connected to it — jojobot itself never thinks; it stores, guards, and serves. What you write here outlives this conversation and will be read back as truth by sessions that cannot ask you what you meant.
 
 ## The two worlds
 
-**MEMORY** is a typed graph of the operator's life. An **entity** is a noun — {kinds} — with a handle like `person:milhouse`, the name it is addressed by and the only name a caller ever sends. A **machine** is a computer — a server, a laptop, a router, a guest running on another machine. The kind names the OBJECT, not a role it plays, so a guest is a machine exactly as its host is, and which hosts which is a link between them. A **rhythm** is a recurring loop and it is one of the two kinds that REQUIRE a `parent` — the other is a **promise**, something somebody has to do by the day in `promised_by` — which says whose job it is: a maintenance loop under the thing maintained, a review loop under the bot that carries it. Two loops on one object are two rhythms, which is why they are entities, not a label. A **view** is a question asked by name: a query over this graph, held as a record, so asking for it is naming it. Some ship with the software and you can declare your own. A **thread** is an ongoing line in somebody's life — a situation, not a task — and it ends when it stops being TRUE, never when it is done: a `project` moves toward completion and ends there, a `topic` is the glue noun for a world-fact belonging to no person, place or project, and a thread is not the anchor of last resort. A **list** is ordered entries on a thing, a checklist or a queue. A **fact** is one dated claim about an entity, addressed `person:milhouse#f3`, carrying a **provenance**: `testimony` (the operator said or confirmed it), `observation` (an AI read it out of a system of record and says which one) or `inference` (an AI derived it). Inference is the default and reads back as a hypothesis; only the operator's confirmation moves a claim to testimony. **A claim also carries a `standing`, which answers a different question: `settled` or open.** Provenance says who backs it; standing says how sure anybody is. A claim nobody declared one on is stored with the standing its provenance implies. **An `observation` reads back as a finding rather than a hypothesis, and must name where it was read** — the field `read_from`, plus `read_ref` for what was read there if you have it — because who confirmed something and on what is one question, and a claim answering half of it is refused. A fact may draw one typed **edge** at another entity — `location` · `membership` · `attendance` · `about` · `connection` — and edges are what make cross-entity questions answerable. `connection` is the one to reach for when a link is there and how it relates was not recorded: filing that as `about` would state something nobody said. **`search` is the front door** to all of it — and to the messages in mailboxes too, when you ask for them with `include_mail: true`: one ranked list, one call.
+**MEMORY** is a typed graph of the operator's life. An **entity** is a noun — {kinds} — with a handle like `person:milhouse`, the name it is addressed by and the only name a caller ever sends. A **machine** is a computer — a server, a laptop, a router, a guest running on another machine. The kind names the OBJECT, not a role it plays, so a guest is a machine exactly as its host is, and which hosts which is a link between them. A **rhythm** is a recurring loop and it is one of the two kinds that REQUIRE a `parent` — the other is a **promise**, something somebody has to do by the day in `promised_by` — which says whose job it is: a maintenance loop under the thing maintained, a review loop under the bot that carries it. Two loops on one object are two rhythms, which is why they are entities, not a label. A **view** is a question asked by name: a query over this graph, held as a record, so asking for it is naming it. Some ship with the software and you can declare your own. A **thread** is an ongoing line in somebody's life — a situation, not a task — and it ends when it stops being TRUE, never when it is done: a `project` moves toward completion and ends there, a `topic` is the glue noun for a world-fact belonging to no person, place or project, and a thread is not the anchor of last resort. "#,
+    lesson_list_kind!(),
+    r#" is ordered entries on a thing, a checklist or a queue. A **fact** is one dated claim about an entity, addressed `person:milhouse#f3`, carrying a **provenance**: `testimony` (the operator said or confirmed it), `observation` (an AI read it out of a system of record and says which one) or `inference` (an AI derived it). Inference is the default and reads back as a hypothesis; only the operator's confirmation moves a claim to testimony. **A claim also carries a `standing`, which answers a different question: `settled` or open.** Provenance says who backs it; standing says how sure anybody is. A claim nobody declared one on is stored with the standing its provenance implies. **An `observation` reads back as a finding rather than a hypothesis, and must name where it was read** — the field `read_from`, plus `read_ref` for what was read there if you have it — because who confirmed something and on what is one question, and a claim answering half of it is refused. A fact may draw one typed **edge** at another entity — `location` · `membership` · `attendance` · `about` · `connection` — and edges are what make cross-entity questions answerable. `connection` is the one to reach for when a link is there and how it relates was not recorded: filing that as `about` would state something nobody said. **`search` is the front door** to all of it — and to the messages in mailboxes too, when you ask for them with `include_mail: true`: one ranked list, one call.
 
 **`sets` is what makes a key a property of a thing.** A write carries two bags. **A thing's fields are every `sets` write on it, folded, the newest write of each key winning (a counter sums)**; a write that takes a key off takes it off the thing, and a thing is found and filtered by those keys. A claim's `fields` are its own labels: they stay on that claim, and a filter on the thing will not find one. Six keys only label a claim (`read_from`, `read_ref`, `starred`, `subject`, `purpose`, `recorded_by`). Nothing need be declared; a key you invent is kept as written. A handle, or one in a comma list, is a link and must exist. **Carrying keys is what makes a thing ANSWER a type**, and answering one is not being held to one. Declare a type to say which keys it names; a thing holding all of them FITS it. Its keys refuse no write. **What a write may take off a thing is its KIND's question**: a kind may name keys that the things of that kind have to keep, and a write that would drop one of those is blocked, naming the key it would lose. A `rhythm` has to keep its `name` and `last_check_in`, and a `promise` its `promised_by`. A kind may also name a key that holds one of a named set: the `status` of a `project` or `work` holds someday, next, now, waiting or done and the words `columns` adds, and any other word lands, counts as not finished and comes back with the write that binds it. The closed lists on a loop, a promise and a view still refuse. **The floor is what a thing already holds**: a record written a piece at a time is never blocked on the way up. Declaring a type buys write-time help, the vocabulary search asks with, and ordering and traversal on its keys. `answers_type` selects things carrying SOME of a type's keys and says which each one lacks; `fits_type` keeps only the things with no gaps. Ask `answers_type` which of these are described like a pet, and `fits_type` which ARE pets.
 
@@ -39,7 +168,8 @@ Send it when your run is not happening now: a session catching up on last week, 
 **Every answer may carry a `status_bar`**: `mail_waiting` (the count of new mail for you), `charter_changed` (the call that reads a charter another identity rewrote) and `mail_pile` (twenty read, not closed), each present only when there is something to say. **No block means none or unknown.** Beside it, `held_changed` (a key of the answer) names by `handle` or claim `address` what you were served that another session has since written to, with `claims_new` and `claims_edited` under a handle. Recall it before editing and send `expected_revision`.
 
 **This is the short form.** The rest — mailboxes, more worked examples, the six gates, bots and sessions — comes from `start_here` naming no bot, which ships the sections that fit and names the rest; `section` returns one whole.
-"#;
+"#
+);
 
 /// The mark in the core's text that stands for the kind sentence.
 const KINDS_MARK: &str = "{kinds}";
@@ -98,15 +228,23 @@ fn core_for(count: usize) -> String {
 /// candidate for one, only a rule. An anonymous boot gets it joined with the
 /// core, as the one candidate ranked against the boot's declared ceiling —
 /// see `essay_for_boot` in `jojobot-mcp`'s `orient` module.
-const REMAINDER_TEMPLATE: &str = r#"
+const REMAINDER_TEMPLATE: &str = concat!(
+    r#"
 **jojobot hands back the small answer and keeps the large one reachable.** A write returns a receipt rather than the thing you wrote; a message body is not echoed to its author; a delivery leaves out what it handed you once; prose is off by default on a read, because a page is bigger than a claim. The reason is always the same: context is the scarce thing in this conversation, and an answer that ships everything spends it on what you already have. **Eliding is never silent** — whenever less comes back, the answer says what was left out and which call returns it.
 
 **MAILBOXES** are the async rail between sessions: named boxes where one session leaves a message another will find. A message is `new` → `read` → `processed`. Reading your own box IS taking delivery; anything delivered but not yet processed comes back under `leftovers` (counted, five ids;`new_only: false` returns the bodies), so crashed work resurfaces on its own. `processed` means acted-on, and it is a terminal archive: nothing here is ever deleted. **A bot's box belongs to exactly one bot**, is named for it, and comes into being with it: a box states its owner, so whose it is is a fact you can read rather than an arrangement you have to be told. Only `add_entity` opens a bot's box, a boot repairs a missing one, and the operator's opens at its first post or code request; no bot reads it back. **Yours is yours by construction**: booting as your identity is what tells you which box you drain. **Messages are searchable, on request**: `search` with `include_mail: true` finds mail you sent, mail in your own box and every bot's box below you along `reports_to`, in every state. Other mail above or beside you, and the operator's box, is never searched. `read_message` takes one message from your own box without making the rest yours. Outside your own box it shows a permitted message by id, new included, with `taken: false`: no state moves and nobody takes on work. `list_sent` shows your outbox, your mail to the operator as a receipt only; naming another sender shows only mail in boxes you can see, with the rest counted as `withheld` and no metadata or digests.
 
 ## Working here, by example
 
-- *"Milhouse and Nelson were both at the gorge stunt show"* → the operator named three things in one breath; write them as handles rather than as words so a later session can follow them: `capture` subject `event:gorge-stunt-show`, content `"@person:milhouse and @person:nelson were at it"`. A handle written this way is stored as the name that does not move, served back as whatever that thing is called today — the same three nouns written as plain prose leave words a later session has nothing to follow. Works the same in a claim's `details` and in a bot's charter prose.
-- *"These three claims are really saying one thing now — mark the newest as standing for the others"* → `update_fact` the newest, with `stands_for` naming the older claims' addresses. This is a synthesis, not a citation: the named claims stay as they are, active and readable. `recall`'s facts listing hides them; `stood_for: true` returns them. Marking keeps provenance; a shape nobody said is inference. `clear_stands_for` takes the mark off. A mark naming an address that does not exist, the record's own address, one already a shape, or an empty set is refused.
+- *"Milhouse and Nelson were both at the gorge stunt show"* → the operator named three things in one breath; write them as handles rather than as words so a later session can follow them: `capture` subject `event:gorge-stunt-show`, content `""#,
+    lesson_mention_example!(),
+    concat!(
+        concat!(
+            concat!(
+                r#" were at it"`. A handle written this way is stored as the name that does not move, served back as whatever that thing is called today — the same three nouns written as plain prose leave words a later session has nothing to follow. Works the same in a claim's `details` and in a bot's charter prose.
+"#,
+                lesson_synthesis_recipe!(),
+                r#"
 - *No mailbox fits what you want to leave* → write to the bot it concerns, or say plainly there is nowhere fitting and let the operator decide: **only a new bot opens a box**.
 - *"Which people are in Shelbyville?"* → `search` with kind `person` and edge `{shape: location, object: place:shelbyville}` — an edge walk, not a text match.
 - *"I mistyped that just now"* → `recall` the subject with `facts: true`, then `update_fact` rewrites the claim in place — the record becomes what it should have said, and the wrong wording stays readable through `history_record`. *"That changed"* or *"that was never true"* is a different move: the old claim was so once, or never was — `update_fact` the old claim with `status: archived` and `details` saying why ("confirmed by the operator: not allergic after all"), then `capture` the new one, naming the archived claim as its `derived_from` when there is a direct replacement. Archive it, never negate it: rewriting a claim into its own denial ("the club does NOT meet on Tuesdays" replacing "the club meets on Tuesdays") leaves a sentence about what is not so where a claim about what is true belongs. A negative is still an ordinary fact when it is not correcting anything — "he did not attend" stands on its own. A claim about a past event that turned out never to have happened is a third move: `retract` it, which leaves a dated record of the retraction.
@@ -125,40 +263,84 @@ A plain **error** is a narrow thing: **a token this server cannot parse at all**
 
 ## Bots
 
-An **identity** is an entity of kind `bot`: a handle like `bot:gamma`, a **charter** (its prose — what this identity is, its hard lines, where its work lives), **rules** as ordinary facts about it (so each one carries its own provenance: an inferred rule is a hypothesis, not a policy), and **one owned mailbox**, named for it and opened with it — not optional, and not separately created: an identity that cannot be written to is not one. If you were told which identity you are, pass that name to `start_here` — the one door — and it hands over everything here plus that identity. If you were NOT told, the snapshot names the bots and counts the rest under `bots_left_out` with the calls that list them all, so you need not guess a name; a refusal for a name that is no bot lists them the same way. Two bots ship, the assistant and defrag; every other bot is data somebody wrote.
+"#
+            ),
+            lesson_identity_lesson!(),
+            concat!(
+                concat!(
+                    r#": a handle like `bot:gamma`, a **charter** (its prose — what this identity is, its hard lines, where its work lives), **rules** as ordinary facts about it (so each one carries its own provenance: an inferred rule is a hypothesis, not a policy), and **one owned mailbox**, named for it and opened with it — not optional, and not separately created: an identity that cannot be written to is not one. If you were told which identity you are, pass that name to `start_here` — the one door — and it hands over everything here plus that identity. If you were NOT told, the snapshot names the bots and counts the rest under `bots_left_out` with the calls that list them all, so you need not guess a name; a refusal for a name that is no bot lists them the same way. Two bots ship, the assistant and defrag; every other bot is data somebody wrote.
 
 ## Sessions
 
-A **session is one mortal run of a bot** — the unit of work, not the unit of connection. It outlives a disconnect and a device hop: what makes two connections one session is the `sid` you carry, so pass it on every call.
+A **session is one mortal run of a bot** — the unit of work, not the unit of connection. It outlives a disconnect and a device hop: what makes two connections one session is the "#,
+                    lesson_session_address!(),
+                    concat!(
+                        r#", so pass it on every call.
 
-**Booting an identity starts or resumes its session; there is no separate verb.** `start_here` with your bot name sweeps that bot's stale sessions to `abandoned` (a day without a beat on the clock; two stated days for a run that states its own). If a resumable session remains you get the choice — what each was working on, and whether it is still running or stopped — and NO sid until you answer: `resume` takes the run's name (its `run`), `new` or a `wrap_code`: resume inherits its chronology and hands back a new `sid`, new mints a fresh `sid` beside it, closing nothing; a fresh role lease blocks a new claim even from another run of the same bot, until its holder wraps, the lease expires or a code the operator typed for that bot authorizes takeover. With nothing to resume the sid comes back straight away. Either way the record is written **lazily**, on your first real write; a boot that does nothing keeps only a note of its key.
+**"#,
+                        lesson_sweep_anchor!(),
+                        r#" its session; there is no separate verb.** `start_here` with your bot name sweeps that bot's stale sessions to `abandoned` (a day without a beat on the clock; two stated days for a run that states its own). If a resumable session remains you get the choice — what each was working on, and whether it is still running or stopped — and NO sid until you answer: `resume` takes the run's name (its `run`), `new` or a `wrap_code`: resume inherits its chronology and hands back a new `sid`, new mints a fresh `sid` beside it, closing nothing; a fresh role lease blocks a new claim even from another run of the same bot, until its holder wraps, the lease expires or a code the operator typed for that bot authorizes takeover. With nothing to resume the sid comes back straight away. Either way the record is written **lazily**, on your first real write; a boot that does nothing keeps only a note of its key.
 
 A session has two halves. Its **focus** is what it is working on NOW, one line, rewritten in place. Its **chronology** is what happened: append-only, oldest first; you amend only your own newest entry.
 
-- *Record a beat* → `journal` — **a literal journal, not a log.** What you did, found, and what went wrong; NOT every tool call or file: a reader months from now wants the story, and a firehose buries it. Pass `focus` when what you are working on changes.
+- *"#
+                    )
+                ),
+                lesson_record_beat!(),
+                concat!(
+                    r#"* → `journal` — **a literal journal, not a log.** What you did, found, and what went wrong; NOT every tool call or file: a reader months from now wants the story, and a firehose buries it. Pass `focus` when what you are working on changes.
 - *Fix the beat you just wrote* → `amend_journal`. Only the most recent one; everything older is what it was.
 - *End* → `wrap_session` with the story, written for somebody with none of your context. It becomes your final entry and the session goes `wrapped` — terminal both ways, except through the `wrap_code` its wrap hands back. It is published NOWHERE: your chronology is the record.
 
-jojobot also writes **its own beats** into your chronology: one per class of WRITE you make, its count kept current. Reads are not journalled. They are marked apart (`beat` names the class) because what you said you did and what jojobot saw you do are different evidence.
+jojobot also writes **its own beats** into your chronology: one per class of WRITE you make, its count kept current. "#,
+                    lesson_reads_untallied!(),
+                    r#". They are marked apart (`beat` names the class) because what you said you did and what jojobot saw you do are different evidence.
 
-**Claim a role** — the seat one session holds, kind `role` — by naming `claim` on `start_here`, to refuse a second claimant while yours is fresh: `taken`, `refused`, `unavailable` or `conflict` (a collision with another write; retry the same call). Every write and your mailbox polls renew it, at most every {{renewal}}; the lease is {{lease}}; wrapping releases it.
+**"#
+                )
+            )
+        ),
+        lesson_claim_role!(),
+        concat!(
+            r#"** — the seat one session holds, kind `role` — by naming `claim` on `start_here`, to refuse a second claimant while yours is fresh: `taken`, `refused`, `unavailable` or `conflict` (a collision with another write; retry the same call). Every write and your mailbox polls renew it, at most every {{renewal}}; the lease is {{lease}}; wrapping releases it.
 
 ### The two endings, and they are not interchangeable
 
 **WRAP when the work is over, or must move to another agent now.** The story is the handover: the wrap frees your role at once, and the next agent boots fresh and reads it. Never pass your `sid` on; it is your session's secret.
 
-**CLEAR AND RESUME when the run may go quiet without a wrap** — a crash, a quota wall. **Journal a resume note as you go**: once the run has been quiet for the lease, the next boot of this identity is offered it by name and by what it says it is working on, and whoever picks it up reads your chronology. **A compaction is not a quiet run**: it is the same run without what it was taught and shown. Call `start_here` with `compacted: true` and your `sid`, and jojobot forgets what it believes you hold. The run, its key and its chronology stay.
+"#,
+            lesson_continue_run!(),
+            concat!(
+                r#" when the run may go quiet without a wrap** — a crash, a quota wall. **Journal a resume note as you go**: once the run has been quiet for the lease, the next boot of this identity is offered it by name and by what it says it is working on, and whoever picks it up reads your chronology. **A compaction is not a quiet run**: it is the same run without what it was taught and shown. Call `start_here` with `compacted: true` and your `sid`, and jojobot forgets what it believes you hold. The run, its key and its chronology stay.
 
-The resume note is **the one sanctioned exception to journal leanness**. Everywhere else a beat is high-level; here, be dense and specific — where you got to, what you already ruled out, the exact next step, the thing that will bite whoever picks this up.
+"#,
+                lesson_resume_exception!(),
+                concat!(
+                    r#"
 
-`abandoned` is neither of these, and it is **not a failure**: it means the run was never wrapped up. A session stops without telling its story — a disconnect, a closed laptop, an agent that moved on — and the next boot marks it so. Its chronology survives and is worth reading; **resuming it is ordinary, not recovery**. The difference between `wrapped` and `abandoned` is whether a run ended or merely stopped.
+"#,
+                    lesson_stopped_session!(),
+                    concat!(
+                        r#"
 
 ### Your box is yours; the others are not
 
-**You read your OWN mailbox, and the surface offers no other**: `read_mailbox` opens the box your `sid` owns, with no name to pass, because looking in somebody else's would move their mail out of `new` and its real reader would never see it fresh.
+"#,
+                        lesson_own_mailbox!(),
+                        concat!(
+                            r#"
 
-The snapshot names up to twenty identities when you boot with no bot, and only yours when you boot as one: that is a fact about the board and **not an invitation**. Only your own comes back with counts — somebody else's queue is not yours to weigh. If you need something from a colleague, ask them — and know that `post_message` is not a pure write: it also takes delivery of YOUR box. Whatever was waiting rides back with the receipt under your_mail, out of `new` and yours to finish, because posting is the moment a reply is most likely to be waiting. A post lists only mail no read had handed you; mail you were already working is counted under `your_mail.leftovers`. Posting into your own box delivers nothing.
-"#;
+"#,
+                            lesson_box_affordance!(),
+                            r#"
+"#
+                        )
+                    )
+                )
+            )
+        )
+    )
+);
 
 /// **The rest of the essay as it is served**: the template with the windows it
 /// states written from their constants (see [`crate::windows`]).

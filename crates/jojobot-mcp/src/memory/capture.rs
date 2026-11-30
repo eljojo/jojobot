@@ -13,6 +13,14 @@ use jojobot_domain::memory::graph;
 
 use super::clauses::{happened_at_clause, stale_after_clause};
 use super::receipt_owner::TeachingNote;
+mod descriptions;
+
+#[cfg(test)]
+pub(crate) use descriptions::OTHER_THOUGHT_SEAT;
+
+#[cfg(test)]
+pub(crate) use descriptions::OTHER_BOT_THOUGHT;
+
 use super::*;
 use crate::answer::compose::Tier;
 use crate::session::session_declined;
@@ -166,35 +174,7 @@ pub struct CaptureArgs {
     /// nobody can read.
     #[serde(default)]
     pub(crate) happened_through: Option<String>,
-    /// The edge shape this claim draws: `location` (object is a place) ·
-    /// `membership` (an org) · `attendance` (an event) · `about` (any kind) ·
-    /// `connection` (any kind — a link is there and how it relates was not
-    /// recorded). Requires `object`; neither works alone. Every read and write
-    /// receipt serves the same shape word that a write takes.
-    ///
-    /// **Draw `connection` with the subject as YOUR OWN bot handle and the
-    /// claim becomes a thought of yours, not an ordinary claim about an
-    /// entity.** A connection claim another bot writes on your handle is an
-    /// ordinary claim: it takes no seat and a full room does not refuse it.
-    /// A thing carrying `thought_capacity` holds only that many
-    /// thoughts at once. A write that would go over is refused, naming how
-    /// many are held and asking you to name one to drop and why, or to archive
-    /// when the room is already over — see `drop`, below. One nobody touches for long enough goes quiet on its
-    /// own: still there, just no longer counted. How long is counted in the
-    /// bot's runs: its own `thought_ages_after_runs` setting, twenty when it
-    /// has none. `update_fact`'s `keep: true` is the designed way to say one
-    /// still matters, on purpose, without changing a word of it.
-    ///
-    /// **`thought_capacity` is a ceiling, and the thing it binds cannot set
-    /// it.** Send this key about your own handle and the write is refused,
-    /// whatever else the call carries — only a different identity may raise
-    /// or lower it. The same holds for `thought_ages_after_runs`.
-    ///
-    /// A thought's content and details together are capped at the bot's own
-    /// `thought_body_cap`; with none, at 200 characters if the bot carries
-    /// `thought_capacity`, and a bot with neither is not capped. A longer one is
-    /// refused. Put the substance on the thing it points at and keep the thought
-    /// short. An ordinary claim's details have no cap.
+    #[doc = descriptions::thought_shape!()]
     #[serde(default)]
     pub(crate) shape: Option<String>,
     /// The entity the edge points at, as `kind:slug`. **It must already exist**,
@@ -211,45 +191,7 @@ pub struct CaptureArgs {
     /// is itself a claim.
     #[serde(default)]
     pub(crate) derived_from: Option<String>,
-    /// **The claim's fields**, as a flat bag of key/value pairs — anything
-    /// worth recording about this claim beyond the sentence.
-    ///
-    /// Flat and free-form on purpose: jojobot stores what you put here, acts
-    /// only on the keys the build names, and keeps a key it has never seen
-    /// exactly as you wrote it. **A value that is a handle, or an item of a
-    /// comma list that is a handle, is a link and must name something that
-    /// exists**; the loose items beside it stay text, and a handle inside a
-    /// longer sentence is prose. **Nothing has to be declared first**, and no
-    /// name for the class of thing is asked for: the fields ARE what the claim
-    /// says, and a type is something the keys answer rather than something you
-    /// announce.
-    ///
-    /// **`"starred": "true"` competes for one of the few seats a bot's own
-    /// boot spends on its rules, and it stays on the claim: it never folds onto
-    /// the thing.** An unstarred rule is fetched with `facts: true` when it is
-    /// needed rather than shown by default. Seats are few on purpose — starring
-    /// everything is the same as starring nothing — and **a star into full
-    /// seats is refused, naming the seated rules: unstar one to make room.**
-    /// **How many seats
-    /// a bot has is `rule_seats`, written about it by a different identity** —
-    /// a bot cannot raise its own — and a star or a count that would leave
-    /// the boot over its size ceiling is refused, naming the overage.
-    ///
-    /// **Six keys describe their own claim and never fold onto the thing:**
-    /// `read_from`, `read_ref`, `starred`, `subject`, `purpose` and `recorded_by`.
-    /// Read them back with `facts: true`; find by them with a `fields` filter and
-    /// `scope: record`. A field you send that equals what jojobot ships as its
-    /// default today is stored exactly as you sent it either way, and the receipt's
-    /// echoes_defaults names which key that was.
-    ///
-    /// **A pass, ticket, membership or registration somebody holds** is a claim on
-    /// the HOLDER, with `admits` (the handle of the event, place or
-    /// organisation it opens), `valid_from` and `valid_until` (days; no window
-    /// reads as live) and optionally `tier`, all in `sets`. That an event offers a tier is a claim
-    /// on the event instead. Holding is not attendance, not wanting to go and not a
-    /// calendar entry: each is its own claim. Recall the holder with facts to read
-    /// what they hold, or the event for its `held` block, which ranks who holds
-    /// what, live first, on the day it names in `as_of`.
+    #[doc = descriptions::fields!()]
     #[serde(default)]
     pub(crate) fields: Option<std::collections::BTreeMap<String, String>>,
     /// **What this claim sets on its thing**, as key/value pairs: the keys that
@@ -311,42 +253,7 @@ pub struct CaptureArgs {
     /// touches it.
     #[serde(default)]
     pub(crate) refs: Option<Vec<String>>,
-    /// **Record this as a check-in on a rhythm** — `ran`, `skipped` or
-    /// `snoozed`. The subject must be a `rhythm`; on anything else this is
-    /// refused.
-    ///
-    /// **The difference between the three is whether the cycle is consumed.**
-    /// `ran` happened. `skipped` did not happen and the cycle advances anyway,
-    /// with the claim saying plainly that it did not — which is what lets a
-    /// skipped cycle be told from a completed one later. `snoozed` does NOT
-    /// consume the cycle: it lasts until the day it names in `snoozed_until`,
-    /// and the rhythm comes back then and is acted on again.
-    ///
-    /// **jojobot does the arithmetic.** It writes `outcome`, `last_check_in`
-    /// (the day of this check-in, `recorded_at`, today when you send none) and,
-    /// when the cycle is consumed, the new
-    /// `counts_from` — worked out from `advances_from`, or its default. Do not
-    /// compute those yourself and do not send them in `fields`.
-    ///
-    /// **A snooze names the day it lasts until**, as `snoozed_until` in
-    /// `sets` (`YYYY-MM-DD`), a day after this check-in's own, which is
-    /// `recorded_at` (today when you send none). The rhythm is
-    /// not owed again before that day, and on it the rhythm comes back and is
-    /// acted on again; it falls due on the later of that day and its own. A
-    /// snooze with no day, or a day that is not after that day, comes back
-    /// blocked and nothing is written. The next `ran` or `skipped` check-in
-    /// ends the snooze, so send `snoozed_until` with `snoozed` only.
-    ///
-    /// **What the check MEASURED is yours to send** in `fields`: a reading, a
-    /// distance, a count. A cadence is always time, so a measurement is a field
-    /// on the check-in and never a unit of the schedule.
-    ///
-    /// A rhythm short of a cadence (`cadence_days` or `rrule`), stored or sent in
-    /// this call's `sets`, comes back blocked naming both, and nothing is written. A rhythm
-    /// short only of `counts_from` still takes a `ran` or `skipped` check-in —
-    /// that outcome OPENS the rhythm, and the basis becomes this check-in's own
-    /// date. `snoozed` cannot open a rhythm, so it still refuses on a
-    /// `counts_from` the rhythm does not hold.
+    #[doc = descriptions::check_in!()]
     #[serde(default)]
     pub(crate) check_in: Option<String>,
     // Described by attribute for the reason `happened_at` is.
@@ -378,9 +285,7 @@ pub struct CaptureArgs {
     /// `drop_because`.
     #[serde(default)]
     pub(crate) drop: Option<String>,
-    /// **The one-line reason the dropped thought no longer earns its
-    /// slot** — your own testimony, at the moment of the act. Archived onto
-    /// the dropped claim as its own `details`. Required whenever `drop` is.
+    #[doc = descriptions::thought_drop_because!()]
     #[serde(default)]
     pub(crate) drop_because: Option<String>,
     /// **Where a new entry goes on a list**, when `subject` is a thing of kind
@@ -439,23 +344,7 @@ pub struct CaptureArgs {
     /// rotation never turns twice. Not beside `entries`, `tick` or `after`.
     #[serde(default)]
     pub(crate) ticks: Option<Vec<TickArg>>,
-    /// **The emergency reserve — usable once, and only once.** Set this
-    /// instead of `drop` and a write that would take a full room over its
-    /// ceiling lands anyway, over capacity, rather than being refused. A
-    /// room already over capacity — a borrow already outstanding — refuses
-    /// this exactly as it would with `borrow` unset: the priority once
-    /// you're over is steering back to a clean state, never borrowing
-    /// again on top of it. Bring the room back at or under capacity first
-    /// — archive a live thought with `update_fact`, not a `drop` here,
-    /// which swaps one in for one out and leaves the debt exactly where it
-    /// was. Ignored wherever `drop` already lands the write, or the room is
-    /// not at capacity to begin with.
-    ///
-    /// **A thread holds three live claims unless a bot above its writers
-    /// sets `record_capacity` on it**, and a capture past that is refused
-    /// with nothing written. The refusal names four routes: `rewrite` a claim in place with
-    /// `update_fact`, `archive` one, `split` into a child thread, or move long
-    /// text to a `document`. `borrow` lands one claim over the ceiling, once.
+    #[doc = descriptions::thought_borrow!()]
     #[serde(default)]
     pub(crate) borrow: Option<bool>,
     /// **Your session id**, exactly as the boot door returned it. Pass it on
@@ -816,33 +705,8 @@ impl Jojobot {
 /// address a later `update_fact` can edit it through.
 #[tool_router(router = capture_router, vis = "pub(crate)")]
 impl Jojobot {
-    #[tool(
-        description = "Remember one claim about an entity (a handle, or `<collection>/<N>`, \
-                       the member numbered N): the words, when \
-                       they became true, and who backs them. PROVENANCE: testimony (the operator said it), \
-                       observation (you READ it in a system of record, so `read_from` in \
-                       fields must name the system or the call is refused) or inference (you \
-                       worked it out; the default, and a hypothesis, not a finding). STANDING \
-                       (settled or open) is how sure anyone is, apart from provenance, \
-                       which it follows unless you set it. A NEW THING THAT HAPPENED \
-                       IS A NEW CLAIM: capture it again, never update_fact. Every entity the call names — the subject, an \
-                       edge's object, refs — must ALREADY EXIST, or nothing is written and \
-                       the answer is status: blocked with candidates: add_entity first, then \
-                       capture. `fields` is a flat bag that stays \
-                       on the claim (a handle, or one in a comma list, is a link and must \
-                       exist; six keys describe their own claim); \
-                       `sets` sets keys on the thing itself in the same call, the only bag \
-                       that reaches it. A connection claim with your OWN bot handle as \
-                       subject is a `thought`, capped in length, content and details together \
-                       (`thought_body_cap`, else 200 with `thought_capacity`), and in count (`thought_capacity`). In a full room \
-                       a new thought needs `drop` with `drop_because`, or `borrow` once to land \
-                       one over; a room over capacity takes none until you archive back under \
-                       it. Another bot's such claim is ordinary and takes no seat. `record_capacity` caps any thing's live claims; a \
-                       THREAD holds 3 unless a bot above its writers sets it. On a `list`, `after` places an \
-                       entry and `tick` marks one. `sets_add` and `sets_remove` change a list \
-                       key by its items. A claim too big to read back \
-                       whole is refused. The receipt's `changed` lists changes, or is `nothing` or `not_read`."
-    )]
+    #[tool]
+    #[doc = descriptions::description!()]
     pub(crate) async fn capture(
         &self,
         Parameters(args): Parameters<CaptureArgs>,

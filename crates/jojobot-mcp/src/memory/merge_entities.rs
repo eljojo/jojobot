@@ -3,33 +3,24 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
+mod descriptions;
+
+#[cfg(test)]
+pub(crate) use descriptions::MERGE_NO_SEAT;
+
+#[cfg(test)]
+pub(crate) use descriptions::MERGE_OWN_THOUGHT;
+
+#[cfg(test)]
+pub(crate) use descriptions::ROLE_GATE;
+
 use super::*;
 use crate::teaching::{CLAIMS_DOMAIN, CLAIMS_TEACHING};
 
 /// Arguments to `merge_entities`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct MergeArgs {
-    /// **The handle that stops being a thing of its own** — the duplicate.
-    /// The survivor answers for everything it holds, and the handle itself goes
-    /// on resolving.
-    ///
-    /// A handle already merged away is refused, and the answer names the handle
-    /// to use instead. A role object (kind role), on either side, is merged only
-    /// by the bot it belongs to or a bot heading the chart, and the answer tells
-    /// you who may.
-    ///
-    /// A merge into your own bot is refused when the duplicate carries a key a bot
-    /// cannot set about itself (thought_capacity, thought_body_cap,
-    /// thought_ages_after_runs, record_capacity, rule_seats, claims_role,
-    /// reports_to), because the merge would set it on you: have a different
-    /// identity merge it, or archive the claim that sets the key on the duplicate
-    /// first, with update_fact and status archived (taking the key off with
-    /// clear_fields is not enough: the merge reads what the duplicate wrote). A connection claim the survivor's own bot wrote counts
-    /// as its thought, and a claim another bot wrote arrives as an ordinary claim
-    /// that takes no seat. A merge that would leave a room over its capacity
-    /// (every thought that counts is held, none ages out), or bring a thought over
-    /// its body cap, is refused with nothing moved: archive thoughts, or shorten
-    /// the one named, with update_fact, then merge again.
+    #[doc = descriptions::duplicate!()]
     pub(crate) duplicate: String,
     /// **The handle that survives.** Everything the duplicate held is read from
     /// here.
@@ -72,36 +63,8 @@ pub struct MergeArgs {
 /// Merge one thing into another, and record that it happened.
 #[tool_router(router = merge_entities_router, vis = "pub(crate)")]
 impl Jojobot {
-    #[tool(
-        description = "Merge a duplicate into the thing it duplicates — the repair for one \
-                       thing named twice. A deliberate act rather than a flag on an edit, \
-                       because there is no way back. The survivor answers for the duplicate's \
-                       claims, the edges drawn at it, the history under its keys, and its \
-                       names, listed as `foldedNames`; its prose stays behind. \
-                       A dated claim of the merge lands beside them. NOTHING IS DELETED: \
-                       the duplicate's handle keeps answering, so a handle written down \
-                       anywhere still resolves, but a recall of it comes back with status \
-                       merged, names the survivor in merged_into and holds nothing of its \
-                       own. It does not answer as the survivor: recall the survivor to read \
-                       everything. USE IT WHEN TWO HANDLES ARE ONE THING. It does not ask \
-                       whether they really are: that is your judgement, so putting two \
-                       unrelated things together is allowed and is recorded exactly as \
-                       legibly. If you are unsure, read both with recall first. THE SURVIVOR \
-                       SERVES THE DUPLICATE'S CLAIMS UNDER ITS OWN HANDLE, each under a new \
-                       address. An address you were holding for one of them still names it: \
-                       update_fact, retract and recall with history_record act on the claim \
-                       where it is now. The answer's claims_moved counts the claims the \
-                       survivor serves under its own handle now. TWO DOCUMENTS MERGE INTO \
-                       ONE: the duplicate's sections follow the survivor's last. A document \
-                       and a thing do not merge. A refusal is status: \
-                       blocked with nothing moved, and the answer says why and who may; among them: one \
-                       handle named as both sides; a thing folded into its own descendant; \
-                       a handle already merged away; a role object merged by anyone but its owner or a bot heading the chart; a \
-                       thought room or thought ceiling the merge would break; a number the \
-                       merge would lose; or a result that could not be read back whole in \
-                       one answer. The receipt's \
-                       `changed` lists changes, or is `nothing` or `not_read`."
-    )]
+    #[tool]
+    #[doc = descriptions::description!()]
     pub(crate) async fn merge_entities(
         &self,
         Parameters(args): Parameters<MergeArgs>,

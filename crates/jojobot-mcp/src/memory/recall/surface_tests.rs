@@ -1,69 +1,29 @@
 //! Contracts on the text this verb serves.
 
-use crate::served::corpus::{argument_description, assert_description_names, tool_description};
+use crate::served::corpus::{argument_description, tool_description};
 use crate::served::teaches::{Pin, Place, check};
 use crate::*;
 
-/// **`recall`'s own description names the snooze answer and its `in_force`.** A
-/// capability only a reader of the diff knows about has no path.
-#[test]
-fn the_recall_description_names_the_snooze_answer() {
-    let tools = Jojobot::tool_router().list_all();
-    let recall = tools
-        .iter()
-        .find(|t| t.name.as_ref() == "recall")
-        .expect("the surface offers recall");
-    let described = recall.description.as_deref().unwrap_or_default();
-    assert!(
-        described.contains("in_force") && described.contains("`snooze`"),
-        "the recall description does not name the snooze answer: {described}"
-    );
-}
+const SNOOZE_ANSWER: Pin = Pin::new(
+    Place::Tool("recall"),
+    &["in_force", "`snooze`"],
+    "The read names the snooze block and its current effect.",
+);
 
-/// **The `overdue` argument tells a caller not to read a write's success off
-/// this filter.** A model that just edited something and checked it against
-/// this list, rather than reading the record back, took a coincidence as
-/// confirmation — the failure this sentence exists to head off, at the one
-/// place a caller stands right before making that mistake.
-#[test]
-fn the_overdue_argument_says_absence_is_not_a_writes_confirmation() {
-    let tools = Jojobot::tool_router().list_all();
-    let recall = tools
-        .iter()
-        .find(|t| t.name.as_ref() == "recall")
-        .expect("the surface offers recall");
-    let schema = serde_json::to_value(&recall.input_schema).expect("the schema serializes");
-    let described = schema["properties"]["overdue"]["description"]
-        .as_str()
-        .expect("the overdue argument carries its own description");
-    assert!(
-        described.contains("not proof a write landed"),
-        "the overdue argument does not say that leaving this list is not the same claim as a \
-         write taking effect: {described}"
-    );
-}
+const OVERDUE_WRITE_CONFIRMATION: Pin = Pin::new(
+    Place::Argument("recall", "overdue"),
+    &[super::descriptions::OVERDUE_WRITE_CONFIRMATION],
+    "Leaving an overdue list does not confirm that a write changed the target.",
+);
 
-/// **`recall` says the overdue question is asked about the run's day**: the day
-/// the run stated, else today in its zone. The argument used to say "the one
-/// clock read", which names a clock the run has no say over and says nothing
-/// of the day a run states.
-#[test]
-fn recall_names_the_runs_day_as_the_day_overdue_is_asked_about() {
-    let tools = Jojobot::tool_router().list_all();
-    let recall = tools
-        .iter()
-        .find(|t| t.name.as_ref() == "recall")
-        .expect("the surface offers recall");
-    let schema = serde_json::to_string(&recall.input_schema).expect("the schema serializes");
-    assert!(
-        schema.contains("the run's day"),
-        "recall's arguments do not say the overdue day is the run's day: {schema}"
-    );
-    assert!(
-        !schema.contains("the one clock read"),
-        "recall's arguments still call the overdue day the one clock read"
-    );
-}
+const RUNS_DAY: Pin = Pin {
+    absent: &["the one clock read"],
+    ..Pin::new(
+        Place::Schema("recall"),
+        &[super::descriptions::RUNS_DAY],
+        "The overdue question uses the day of the run.",
+    )
+};
 
 const SESSION_RUNS: Pin = Pin::new(
     Place::Argument("recall", "kind"),
@@ -71,13 +31,17 @@ const SESSION_RUNS: Pin = Pin::new(
     "A caller can read past runs and identify those withheld.",
 );
 
-/// **`recall`'s description names the kind that reads what each bot's runs add
-/// up to, and the view that asks for it.**
-#[test]
-fn the_recall_description_names_usage_weeks_and_their_view() {
-    // The schema is served as JSON, so the quotes of an example are escaped.
-    assert_description_names("recall", &["`usage`", "`withheld`", r#"view: \"usage\""#]);
-}
+const USAGE_KIND: Pin = Pin::new(
+    Place::Argument("recall", "kind"),
+    &["`usage`", "`withheld`"],
+    "The read names weekly usage and whose records the caller can see.",
+);
+
+const USAGE_VIEW: Pin = Pin::new(
+    Place::Argument("recall", "view"),
+    &["`usage`"],
+    "A caller can find the named view for weekly usage.",
+);
 
 const THOUGHT_ROOM: Pin = Pin::new(
     Place::Argument("recall", "facts"),
@@ -109,72 +73,53 @@ const FACT_CONTINUATION: Pin = Pin::new(
     "A caller can continue claims omitted from a subject answer.",
 );
 
-/// **`recall` says how old what an object holds is.** The answer's `as_of` and
-/// `fields_as_of` are explained here or nowhere, and `overdue` takes an `as_of`
-/// of its own, so the description has to say which is which.
-#[test]
-fn the_recall_description_says_how_old_what_an_object_holds_is() {
-    assert_description_names(
-        "recall",
-        &["`as_of`", "`fields_as_of`", "`overdue`'s `as_of`"],
-    );
-}
+const FIELD_DATES: Pin = Pin::new(
+    Place::Argument("recall", "keys"),
+    &["`as_of`", "`fields_as_of`", "`overdue`'s `as_of`"],
+    "A read distinguishes the field dates from the overdue question date.",
+);
 
-/// **`recall`'s refusal of a query that narrows nothing lists `parent` among the
-/// ways to select**, as the selection itself counts it: a bot's children are a
-/// question on their own, and a list that leaves the argument out sends a
-/// caller to a kind or a subject it did not need.
-#[test]
-fn the_recall_description_lists_parent_among_the_ways_to_select() {
-    assert_description_names(
-        "recall",
-        &[
-            "subject, kind, parent, roots (the things under nothing standing), answers_type, fields, where, view, unreviewed or near",
-        ],
-    );
-}
+const SELECTOR_LIST: Pin = Pin::new(
+    Place::Surface("recall"),
+    &[super::descriptions::SELECTOR_LIST],
+    "The surface keeps the query-selector lesson; its identifiers are checked within the bounded clause.",
+);
 
-/// **`recall` says what its three newest behaviours are, where a caller reads
-/// them.** A view's keys come back by asking without the view, a status filter
-/// narrows the claims an answer lists, and a comma list of handles is a field
-/// link beside a whole value.
-///
-/// Each is pinned on the identifier only that behaviour carries, within a short
-/// window after the sentence it corrects, because the same words appear
-/// elsewhere in the description and a search over the whole text would pass on
-/// the wrong sentence. The `keys` argument and the `follow` argument are read
-/// from the published schema, which is where a client reads them.
-#[test]
-fn the_recall_description_says_the_view_the_status_filter_and_the_handle_list() {
-    let tools = Jojobot::tool_router().list_all();
-    let recall = tools
-        .iter()
-        .find(|t| t.name.as_ref() == "recall")
-        .expect("the surface offers recall");
-    let description = recall.description.as_deref().unwrap_or_default();
-    let schema = serde_json::to_string(&*recall.input_schema).expect("the schema serializes");
-    let keys_argument = serde_json::to_value(&*recall.input_schema).expect("the schema serializes")
-        ["properties"]["keys"]["description"]
-        .as_str()
-        .expect("recall's keys argument carries a description")
-        .to_string();
-    // The window starts at the anchor and is counted in characters, so a
-    // multi-byte character cannot split it.
-    let near = |text: &str, anchor: &str, width: usize, needle: &str| {
-        let at = text
-            .find(anchor)
-            .unwrap_or_else(|| panic!("`{anchor}` is not in: {text}"));
-        let window: String = text[at..].chars().take(width).collect();
-        assert!(
-            window.contains(needle),
-            "`{needle}` is not within {width} characters after `{anchor}`: {window}"
-        );
-    };
-    near(&keys_argument, "asking again without", 260, "its kind");
-    near(description, "claims of EVERY status", 140, "`status`");
-    near(&schema, "FIELD LINK", 200, "comma");
-    near(&schema, "a field link (an entity", 200, "comma");
-}
+const CLAIM_STATUS_SCOPE: Pin = Pin {
+    near: Some((super::descriptions::CLAIM_STATUS_ANCHOR, 140)),
+    ..Pin::new(
+        Place::Tool("recall"),
+        &["`status`"],
+        "The claim-status lesson names its filter in the same window.",
+    )
+};
+
+const FOLLOW_FIELD_LINK: Pin = Pin {
+    near: Some((super::descriptions::FOLLOW_ANCHOR, 200)),
+    ..Pin::new(
+        Place::Schema("recall"),
+        &["comma"],
+        "The follow field-link definition includes comma lists in the serialized schema.",
+    )
+};
+
+const WALK_FIELD_LINK: Pin = Pin {
+    near: Some((super::descriptions::FOLLOW_ARGS_ANCHOR, 200)),
+    ..Pin::new(
+        Place::Schema("recall"),
+        &["comma"],
+        "The walk's type description includes comma lists in the serialized schema.",
+    )
+};
+
+const VIEW_KEYS_RECOVERY: Pin = Pin {
+    near: Some((super::descriptions::VIEW_KEYS_ANCHOR, 260)),
+    ..Pin::new(
+        Place::Argument("recall", "keys"),
+        &[super::descriptions::VIEW_KEYS_KIND],
+        "The recovery lesson asks for the view's kind when its keys are left out.",
+    )
+};
 
 /// **`recall`'s own description names the argument that narrows each object's
 /// keys, what an answer says when it left some out, and the view key that
@@ -203,30 +148,16 @@ fn recall_names_the_keys_argument_and_what_an_answer_says_it_left_out() {
     }
 }
 
-/// **recall's description says what the dependency picture does when the answer has no room
-/// for it**, in the three ways the code does it: the nodes it cut are counted under `unread`,
-/// a picture with room for a count only comes back as `left_out`, and when not even the count
-/// fits the `dependencies` key is left out altogether. A served sentence cannot describe a
-/// marker the code does not write, so the third is pinned by the one word only it carries.
-#[test]
-fn recall_says_what_becomes_of_the_picture_when_the_answer_has_no_room() {
-    let tools = Jojobot::tool_router().list_all();
-    let recall = tools
-        .iter()
-        .find(|t| t.name == "recall")
-        .expect("recall is a tool");
-    // The picture rides on the `view` argument's own description.
-    let schema = serde_json::Value::Object((*recall.input_schema).clone());
-    let description = schema["properties"]["view"]["description"]
-        .as_str()
-        .unwrap_or_default();
-    for word in ["dependencies", "unread", "left_out", "altogether"] {
-        assert!(
-            description.contains(word),
-            "recall's `view` does not name `{word}`: {description}"
-        );
-    }
-}
+const DEPENDENCY_PICTURE: Pin = Pin::new(
+    Place::Argument("recall", "view"),
+    &[
+        super::descriptions::DEPENDENCY_PICTURE,
+        "dependencies",
+        "unread",
+        "left_out",
+    ],
+    "A cut picture names unread nodes, counts an omitted picture, or omits the whole block.",
+);
 
 /// 🚨 **The recall description lists every way a call can narrow.** A call that
 /// narrows nothing is refused, so a way the code counts that the text leaves out
@@ -237,7 +168,7 @@ fn recall_says_what_becomes_of_the_picture_when_the_answer_has_no_room() {
 fn the_recall_description_names_every_way_a_call_narrows() {
     let described = tool_description("recall");
     let start = described
-        .find("A call that narrows nothing is refused")
+        .find(super::descriptions::SELECTOR_ANCHOR)
         .expect("recall says what makes a call a question");
     let rest = &described[start..];
     let end = rest
@@ -327,7 +258,22 @@ async fn the_colleagues_view_shows_working_on() {
 #[test]
 fn teaching_pins() {
     check(&[
+        (stringify!(RUNS_DAY), RUNS_DAY),
+        (stringify!(SELECTOR_LIST), SELECTOR_LIST),
+        (stringify!(VIEW_KEYS_RECOVERY), VIEW_KEYS_RECOVERY),
+        (stringify!(CLAIM_STATUS_SCOPE), CLAIM_STATUS_SCOPE),
+        (stringify!(FOLLOW_FIELD_LINK), FOLLOW_FIELD_LINK),
+        (stringify!(WALK_FIELD_LINK), WALK_FIELD_LINK),
+        (stringify!(SNOOZE_ANSWER), SNOOZE_ANSWER),
+        (stringify!(DEPENDENCY_PICTURE), DEPENDENCY_PICTURE),
+        (stringify!(FIELD_DATES), FIELD_DATES),
+        (
+            stringify!(OVERDUE_WRITE_CONFIRMATION),
+            OVERDUE_WRITE_CONFIRMATION,
+        ),
         (stringify!(SESSION_RUNS), SESSION_RUNS),
+        (stringify!(USAGE_KIND), USAGE_KIND),
+        (stringify!(USAGE_VIEW), USAGE_VIEW),
         (stringify!(THOUGHT_ROOM), THOUGHT_ROOM),
         (stringify!(HELD_ITEM_KEYS), HELD_ITEM_KEYS),
         (stringify!(EMPTY_TYPE_KEYS), EMPTY_TYPE_KEYS),

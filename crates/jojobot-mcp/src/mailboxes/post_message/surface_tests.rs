@@ -1,6 +1,6 @@
 //! Contracts on the text this verb serves.
 
-use crate::served::corpus::argument_description;
+use crate::served::teaches::{Pin, Place, check};
 use crate::*;
 
 /// **A validated constraint is stated where a caller reads it, not only where
@@ -94,40 +94,22 @@ async fn the_subject_constraint_is_refused_by_the_verb_and_stated_on_the_paramet
             .expect("post ok"),
     );
     assert_eq!(posted["subject"], "what post_message does with a title");
-
-    // The constraint is on the parameter, where it is read before the call.
-    let tools = Jojobot::tool_router().list_all();
-    let post = tools
-        .iter()
-        .find(|t| t.name == "post_message")
-        .expect("post_message is a tool");
-    let subject = post
-        .input_schema
-        .get("properties")
-        .and_then(|p| p.get("subject"))
-        .and_then(|s| s.get("description"))
-        .and_then(|d| d.as_str())
-        .expect("the subject parameter is described");
-    assert!(
-        subject.contains("backtick"),
-        "the trap a caller falls into must be named where they read: {subject}"
-    );
-    assert!(
-        subject.contains("nothing is written"),
-        "…and it must read as a validated contract rather than as advice: {subject}"
-    );
 }
 
-/// **`post_message`'s body teaches quoting the operator by address, before the
-/// first post.** One sentence in the argument a caller reads while writing the
-/// message: the address of the claim that holds their words, `@kind:slug#fN`.
-/// Paired with the post it describes: `quoting_the_operator` writes one and
-/// reads the words back beside the citation.
+const SUBJECT_CONTRACT: Pin = Pin::new(
+    Place::Argument("post_message", "subject"),
+    &[super::SUBJECT_CONTRACT, "backtick"],
+    "The subject parameter states the validated refusal that the live case checks.",
+);
+const QUOTE_OPERATOR: Pin = Pin::new(
+    Place::Argument("post_message", "body"),
+    &[super::QUOTE_OPERATOR, "@kind:slug#fN"],
+    "A message cites recorded operator words by claim address.",
+);
 #[test]
-fn post_messages_body_teaches_quoting_the_operator_by_address() {
-    let body = argument_description("post_message", "body");
-    assert!(
-        body.contains("@kind:slug#fN") && body.contains("quote the operator"),
-        "post_message's body does not teach quoting the operator by address: {body}"
-    );
+fn teaching_pins() {
+    check(&[
+        (stringify!(SUBJECT_CONTRACT), SUBJECT_CONTRACT),
+        (stringify!(QUOTE_OPERATOR), QUOTE_OPERATOR),
+    ]);
 }

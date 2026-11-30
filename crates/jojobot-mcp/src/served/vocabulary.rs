@@ -1,6 +1,6 @@
 //! Vocabulary rules for the served corpus.
 
-use crate::served::corpus::assert_description_names;
+use crate::served::corpus::{argument_description, assert_description_names};
 use crate::*;
 
 #[derive(Clone, Copy)]
@@ -181,7 +181,7 @@ async fn no_agent_facing_text_teaches_the_store() {
         ("`add_entity` — argument `/inputSchema.source`", "card"),
     ];
 
-    let served = crate::served::corpus::texts(crate::served::corpus::WITH_SOURCE).await;
+    let served = crate::served::corpus::texts(crate::served::corpus::PROSE_WITH_SOURCE).await;
     Sweep {
         name: "The served text teaches the store",
         scope: Scope::Text,
@@ -260,7 +260,7 @@ async fn no_agent_facing_text_says_a_kind_holds_a_thing_to_nothing() {
         .filter(|(_, required)| !required.is_empty())
         .collect();
 
-    let served = crate::served::corpus::texts(crate::served::corpus::WITH_SOURCE).await;
+    let served = crate::served::corpus::texts(crate::served::corpus::PROSE_WITH_SOURCE).await;
     assert!(
         !served.is_empty(),
         "nothing was gathered, so the sweep below reads no text at all and passes on an empty          corpus"
@@ -270,26 +270,27 @@ async fn no_agent_facing_text_says_a_kind_holds_a_thing_to_nothing() {
     // claim rather than one wording of it: what makes such a sentence wrong is
     // that it tells a caller no kind holds anything.
     const EMPTY_FLOOR: &[&str] = &["names any key", "held to anything", "holds nothing to"];
-    let mut claiming: Vec<String> = Vec::new();
-    for (what, text) in &served {
-        for sentence in sentences(text) {
-            if !mentions(&sentence, "kind") {
-                continue;
-            }
-            for marker in EMPTY_FLOOR {
-                if says(&sentence, marker) {
-                    claiming.push(format!("{what} says {marker:?} of a kind"));
-                }
-            }
+    if !holding.is_empty() {
+        let patterns: Vec<_> = EMPTY_FLOOR
+            .iter()
+            .map(|marker| {
+                (
+                    *marker,
+                    "A kind can require keys that its things must keep.",
+                )
+            })
+            .collect();
+        Sweep {
+            name: "The served text denies the keys required by the shipped kinds",
+            scope: Scope::Sentence,
+            patterns: &patterns,
+            applies: |sentence| mentions(sentence, "kind"),
+            matches: says,
+            exceptions: &[],
+            replacement: None,
         }
+        .check(&served);
     }
-    assert!(
-        holding.is_empty() || claiming.is_empty(),
-        "the kinds hold things to keys ({holding:?}) and agent-facing text says they hold them          to nothing. A session reads that as permission and plans a write the floor rule          refuses:
-  {}",
-        claiming.join("
-  "),
-    );
 
     // …and the true claim in its place: **the refusal for a write that drops a
     // required key names the kind and the key.** A teaching goes where its subject
@@ -372,7 +373,7 @@ async fn no_agent_facing_text_folds_the_records() {
         "`recall` — description",
     ];
 
-    let served = crate::served::corpus::texts(crate::served::corpus::WITH_SOURCE).await;
+    let served = crate::served::corpus::texts(crate::served::corpus::PROSE_WITH_SOURCE).await;
     Sweep {
         name: "The served text folds records instead of writes",
         scope: Scope::Sentence,
@@ -524,7 +525,7 @@ async fn no_agent_facing_text_promises_a_permanent_handle() {
         "add_entity's argument schema",
     ];
 
-    let served = crate::served::corpus::texts(crate::served::corpus::WITH_SOURCE).await;
+    let served = crate::served::corpus::texts(crate::served::corpus::PROSE_WITH_SOURCE).await;
     let patterns: Vec<_> = FOREVER.iter().chain(OVERPROMISED).copied().collect();
     Sweep {
         name: "The served text overpromises what follows a handle",
@@ -574,7 +575,9 @@ async fn no_agent_facing_text_promises_a_permanent_handle() {
 /// stays armed for whatever served text describes the capability next.
 #[tokio::test]
 async fn a_description_of_renaming_names_what_does_not_follow_it() {
-    let served = crate::served::corpus::texts(crate::served::corpus::WITH_SOURCE).await;
+    // A source literal can be one fragment of a description assembled by concat!.
+    // The limit must appear in the complete description a caller reads.
+    let served = crate::served::corpus::texts(crate::served::corpus::PROSE).await;
     let unlimited = descriptions_missing_a_named_limit(&served);
     assert!(
         unlimited.is_empty(),
@@ -756,7 +759,7 @@ async fn no_agent_facing_text_makes_the_fields_the_identity() {
     // Where the model is taught, so where it has to be right.
     const TAUGHT_BY: &[&str] = &["`recall` — description"];
 
-    let served = crate::served::corpus::texts(crate::served::corpus::WITH_SOURCE).await;
+    let served = crate::served::corpus::texts(crate::served::corpus::PROSE_WITH_SOURCE).await;
     Sweep {
         name: "The served text makes fields the identity",
         scope: Scope::Sentence,
@@ -800,7 +803,7 @@ async fn every_edge_shape_is_named_on_the_surface() {
     let mut unnamed: Vec<String> = Vec::new();
     for shape in EdgeShape::ALL {
         let needle = format!("`{}`", shape.as_token());
-        let named = crate::served::corpus::texts(crate::served::corpus::SERVED)
+        let named = crate::served::corpus::texts(crate::served::corpus::PROSE)
             .await
             .iter()
             .any(|(_, text)| text.to_lowercase().contains(&needle));
@@ -889,18 +892,25 @@ fn no_agent_facing_text_asks_a_caller_to_declare_a_sender() {
 /// the case cannot pass over nothing.
 #[tokio::test]
 async fn no_served_text_calls_the_provenance_default_the_weakest() {
-    let texts = crate::served::corpus::texts(crate::served::corpus::SERVED).await;
+    let texts = crate::served::corpus::texts(crate::served::corpus::PROSE).await;
     assert!(
         texts.len() > 40,
         "the corpus of served texts is too small to be the served surface: {}",
         texts.len()
     );
-    for (place, text) in &texts {
-        assert!(
-            !text.to_lowercase().contains("weakest"),
-            "{place} describes the provenance default as the weakest backing"
-        );
+    Sweep {
+        name: "The served text calls the provenance default the weakest",
+        scope: Scope::Text,
+        patterns: &[(
+            "weakest",
+            "An unconfirmed claim is a hypothesis, not weak storage.",
+        )],
+        applies: |_| true,
+        matches: |text, marker| text.contains(marker),
+        exceptions: &[],
+        replacement: None,
     }
+    .check(&texts);
 }
 
 /// **The hypothesis labelling is still taught, and so is where durable things
@@ -1067,6 +1077,369 @@ fn the_orientation_says_a_kind_holds_a_thing_and_a_type_does_not() {
         assert!(
             taught.contains(word),
             "the paragraph does not name the shipped status '{word}': {taught}"
+        );
+    }
+}
+
+/// **Every key a shipped carrier reads is named where a write is described.**
+///
+/// At the moment a model writes, everything it reads says a key it invents is
+/// kept as written. Nothing said which keys make a thing fall due, so a model
+/// wrote a key no carrier reads and told the operator the thing would come up.
+/// The two write verbs' `fields` descriptions and the served instructions name
+/// the keys, and they are built from the shipped carriers, so a carrier added
+/// later is named with no edit here.
+///
+/// ⚠️ **It fails when the corpus comes back empty**, because a sweep over
+/// nothing reports success: the keys are counted before they are looked for.
+#[test]
+fn every_key_a_shipped_carrier_reads_is_named_where_a_write_is_described() {
+    // **Read off each carrier's own interface, never through the function the
+    // published text is built with**: a key that function dropped would then be
+    // missing from the corpus too, and the sweep would agree with the bug.
+    let keys: Vec<String> = jojobot_domain::attention::shipped()
+        .iter()
+        .flat_map(|carrier| carrier.interface().fields)
+        .map(|field| field.key)
+        .collect();
+    assert!(
+        keys.len() >= 7,
+        "the shipped carriers name {} keys, which is too few to be the carriers — the corpus is \
+         not being read: {keys:?}",
+        keys.len(),
+    );
+
+    let tools = Jojobot::tool_router().list_all();
+    let mut places: Vec<(String, String)> = vec![(
+        "Instructions sent at connection".into(),
+        crate::instructions(),
+    )];
+    for verb in ["capture", "update_fact"] {
+        let tool = tools
+            .iter()
+            .find(|t| t.name.as_ref() == verb)
+            .unwrap_or_else(|| panic!("the surface offers {verb}"));
+        let schema = serde_json::to_value(&tool.input_schema).expect("the schema serializes");
+        // **The `sets` argument**, the bag that makes a key act on a thing: a date
+        // under `fields` stays on the claim and moves nothing.
+        let described = schema["properties"]["sets"]["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{verb}'s sets argument carries a description"));
+        places.push((format!("{verb}'s sets argument"), described.to_string()));
+    }
+    assert_eq!(places.len(), 3, "three places describe a write");
+    for (place, text) in &places {
+        for key in &keys {
+            assert!(
+                text.contains(&format!("`{key}`")),
+                "{place} does not name `{key}`, a key a shipped carrier reads: {text}",
+            );
+        }
+    }
+}
+
+/// **The keys that describe their claim are taught where a write is described,
+/// and so is what a handle in a field does.** A model writing a rule or a
+/// check-in read that a key it invents is kept and folds onto the thing, and
+/// nothing told it six keys stay on the claim, how to read them back, or that a
+/// value that is a handle is a link refused when it names nothing.
+///
+/// The six names are read off the shipped `record-labels` type, never through
+/// the function that builds the text, so a seventh is named with no edit here.
+///
+/// ⚠️ **It fails when the corpus comes back empty**: the keys are counted
+/// before they are looked for.
+#[test]
+fn the_write_descriptions_teach_the_describing_keys_and_the_handle_link() {
+    let labels: Vec<String> = crate::seed::shipped_types()
+        .into_iter()
+        .find(|declared| declared.name == "record-labels")
+        .expect("the build ships the record-labels type")
+        .fields
+        .into_iter()
+        .map(|field| field.key)
+        .collect();
+    assert!(
+        labels.len() >= 6,
+        "the shipped record-labels type names {} keys, too few to be the six: {labels:?}",
+        labels.len(),
+    );
+    let tools = Jojobot::tool_router().list_all();
+    let mut places: Vec<(String, String)> = Vec::new();
+    for verb in ["capture", "update_fact"] {
+        let tool = tools
+            .iter()
+            .find(|t| t.name.as_ref() == verb)
+            .unwrap_or_else(|| panic!("the surface offers {verb}"));
+        let schema = serde_json::to_value(&tool.input_schema).expect("the schema serializes");
+        let described = schema["properties"]["fields"]["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{verb}'s fields argument carries a description"));
+        places.push((format!("{verb}'s fields argument"), described.to_string()));
+    }
+    assert_eq!(places.len(), 2, "two verbs write fields");
+    for (place, text) in &places {
+        for key in &labels {
+            assert!(
+                text.contains(&format!("`{key}`")),
+                "{place} does not name `{key}`, a key that describes its claim: {text}",
+            );
+        }
+        for word in ["facts", "scope"] {
+            assert!(text.contains(word), "{place} does not say `{word}`: {text}");
+        }
+    }
+    assert!(
+        places[0].1.contains("link"),
+        "capture's fields argument does not say a handle is a link: {}",
+        places[0].1
+    );
+    let instructions = crate::instructions();
+    for word in ["link", "counter"] {
+        assert!(
+            instructions.contains(word),
+            "the served instructions do not say `{word}` where fields are described: \
+             {instructions}"
+        );
+    }
+}
+
+/// **A work item or project at its finishing status is not owed, and every place
+/// a write is described says so.** The closing sentence of the description says
+/// no other key acts on what is owed, and `status` on those two kinds does.
+///
+/// The kinds and the word are read off the shipped kinds here, not out of the
+/// text, so a kind added to the rule is named with no edit.
+///
+/// ⚠️ **It fails when the corpus comes back empty**: the kinds are counted
+/// before they are looked for.
+#[test]
+fn every_place_a_write_is_described_says_a_finished_piece_of_work_is_not_owed() {
+    use jojobot_domain::memory::kinds;
+    let finishing: Vec<&str> = kinds::SHIPPED
+        .iter()
+        .copied()
+        .filter(|kind| kinds::holds_columns(kind))
+        .collect();
+    assert!(
+        finishing.len() >= 2,
+        "the shipped kinds that finish are {finishing:?}, too few to be work and project"
+    );
+
+    let tools = Jojobot::tool_router().list_all();
+    let mut places: Vec<(String, String)> = vec![(
+        "Instructions sent at connection".into(),
+        crate::instructions(),
+    )];
+    for verb in ["capture", "update_fact"] {
+        let tool = tools
+            .iter()
+            .find(|t| t.name.as_ref() == verb)
+            .unwrap_or_else(|| panic!("the surface offers {verb}"));
+        let schema = serde_json::to_value(&tool.input_schema).expect("the schema serializes");
+        // The paragraph that says what is owed is on `sets`, the bag that acts.
+        let described = schema["properties"]["sets"]["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{verb}'s sets argument carries a description"));
+        places.push((format!("{verb}'s sets argument"), described.to_string()));
+    }
+    for (place, text) in &places {
+        for named in finishing
+            .iter()
+            .copied()
+            .chain([kinds::STATUS, kinds::FINISHED])
+        {
+            assert!(
+                text.contains(&format!("`{named}`")),
+                "{place} does not name `{named}` where it says what is owed: {text}",
+            );
+        }
+    }
+}
+
+/// **Every served place that teaches the provenance vocabulary teaches all
+/// three values.**
+///
+/// A session acts on what it is told, so text that still says a claim is either
+/// the operator's word or a guess does not merely go stale: it teaches a
+/// session to file a claim it read out of a system of record as one of the two
+/// wrong things.
+///
+/// **The corpus is the essay and every served description**, and a block
+/// counts when it names both of the older values — the vocabulary is what is
+/// being taught there, and a passage naming one of them in passing is not.
+///
+/// ⚠️ **It fails when the corpus comes back empty**, because a sweep over
+/// nothing reports success: the count of teaching blocks is asserted before
+/// they are read.
+#[tokio::test]
+async fn every_served_place_that_teaches_provenance_names_all_three_values() {
+    let corpus = crate::served::corpus::texts(&[
+        crate::served::corpus::Origin::Orientation,
+        crate::served::corpus::Origin::Boot,
+        crate::served::corpus::Origin::Tool,
+        crate::served::corpus::Origin::Argument,
+    ])
+    .await;
+
+    let teaching: Vec<&(String, String)> = corpus
+        .iter()
+        .filter(|(_, text)| text.contains("testimony") && text.contains("inference"))
+        .collect();
+    assert!(
+        teaching.len() >= 3,
+        "the sweep found {} places teaching the provenance vocabulary, which is too few to be          the surface — the corpus is not being read",
+        teaching.len(),
+    );
+    for (what, text) in teaching {
+        assert!(
+            text.contains("observation"),
+            "{what} teaches that a claim is testimony or inference and no third thing, so a              session reading it files a claim it read out of a system of record as one of the              two wrong ones",
+        );
+    }
+}
+
+/// **Every write verb that publishes `sets` names it in its own description.**
+/// A caller reads the description to learn what a verb can do and the argument
+/// docs only to learn how; an argument only the docs mention goes unfound. Each
+/// verb is read from the published schema, so a verb that gains `sets` later
+/// is held to the same rule without being listed here.
+#[test]
+fn every_verb_that_takes_sets_names_it_in_its_description() {
+    let tools = Jojobot::tool_router().list_all();
+    let takers: Vec<_> = tools
+        .iter()
+        .filter(|tool| {
+            serde_json::to_value(&tool.input_schema).expect("the schema serializes")
+                ["properties"]["sets"]
+                .is_object()
+        })
+        .collect();
+    let names: Vec<&str> = takers.iter().map(|t| t.name.as_ref()).collect();
+    for verb in ["add_entity", "capture", "update_fact", "update_entity"] {
+        assert!(
+            names.contains(&verb),
+            "{verb} publishes no `sets`: {names:?}"
+        );
+    }
+    for tool in takers {
+        let description = tool.description.as_deref().unwrap_or_default();
+        assert!(
+            description.contains("`sets`"),
+            "{}'s description does not name `sets`: {description}",
+            tool.name
+        );
+    }
+}
+
+/// 🚨 **Every text that says what narrows a view names each key of the one list.**
+/// The asking skill and the `view` argument of `recall` each carry the sentence,
+/// and the list is `Narrowing::view_keys()`, which the refusal reads too. Pinned
+/// by the identifiers a caller writes in `sets`, never by the sentence around
+/// them; each text is cut to the paragraph that carries the sentence, because
+/// `parent` and `where` are words the same texts spend elsewhere.
+#[test]
+fn the_texts_that_say_what_narrows_a_view_name_every_key_of_the_one_list() {
+    // Each spelling is a whole key as a caller writes it in `sets` (`asks:
+    // unreviewed`, not `asks`), and a spelling that holds two ways is split into
+    // them, so the shared word `asks` cannot stand for every ask.
+    let keys: Vec<String> = jojobot_domain::memory::graph::Narrowing::view_keys()
+        .into_iter()
+        .flat_map(|spelled| spelled.split(" or "))
+        .map(str::to_string)
+        .collect();
+    let skill = crate::orientation::skills::named(crate::orientation::skills::SKILLS, "asking")
+        .expect("the asking skill ships")
+        .body;
+    let argument = argument_description("recall", "view");
+    let view_narrowing = crate::windows::fill(crate::memory::recall::VIEW_NARROWING);
+    for (text, opening) in [
+        (skill, "A view that narrows nothing as it is asked"),
+        (argument.as_str(), view_narrowing.as_str()),
+    ] {
+        let start = text
+            .find(opening)
+            .unwrap_or_else(|| panic!("the text carries the sentence `{opening}`: {text}"));
+        // The sentence that lists the keys: up to the first full stop that ends a
+        // word, so a key named again in the sentence after it does not count.
+        let rest = &text[start..];
+        let end = rest
+            .char_indices()
+            .find(|(at, c)| {
+                *c == '.'
+                    && rest[at + 1..]
+                        .chars()
+                        .next()
+                        .is_none_or(char::is_whitespace)
+            })
+            .map_or(rest.len(), |(at, _)| at);
+        let sentence = &rest[..end];
+        for key in &keys {
+            assert!(
+                sentence.contains(key.as_str()),
+                "the sentence at `{opening}` names `{key}`: {sentence}"
+            );
+        }
+    }
+}
+
+/// **Every kind the store accepts is a kind the surface lists.**
+///
+/// A kind the store accepts and the surface does not list is a kind a caller
+/// reads as one an entity cannot be given. For `bot` that is the whole of how
+/// an identity is made, because nothing about a bot is compiled in.
+///
+/// **The list lives in ONE place**, the `kind` argument, which is what makes
+/// this checkable at all: a second copy in the verb description is how the
+/// first one goes stale unnoticed. This pins the
+/// surviving one against the enum, so a kind added to the store cannot be
+/// missing from the only place a caller is told about it.
+///
+/// It pins tokens rather than phrasing — a rewrite of the sentence around them
+/// is free, and dropping a kind out of it is not.
+#[test]
+fn every_kind_the_store_accepts_is_listed_where_a_caller_reads() {
+    use jojobot_domain::memory::EntityKind;
+
+    let tools = Jojobot::tool_router().list_all();
+    let add_entity = tools
+        .iter()
+        .find(|t| t.name.as_ref() == "add_entity")
+        .expect("the surface offers add_entity");
+    // **The argument's own description, read out of the schema a client
+    // receives** — not the whole schema as one string, where a token could be
+    // satisfied by any other argument's prose.
+    let schema = serde_json::to_value(&add_entity.input_schema).expect("the schema serializes");
+    // **The opening paragraph, which is where the list is** — not the whole
+    // description, where a token is satisfied by any sentence that happens to
+    // mention it. That distinction is not academic: the prose below the list
+    // says the word `bot` twice, so a check over the whole text passes with the
+    // kind missing from the list a caller actually reads.
+    let described = schema["properties"]["kind"]["description"]
+        .as_str()
+        .expect("the kind argument carries its own description")
+        .to_string();
+    let listed = described
+        .split("\n\n")
+        .next()
+        .expect("a description has a first paragraph")
+        .to_string();
+
+    // ⛔️ **`usage` is not offered either**: a week of usage is computed at the
+    // read and no call makes one.
+    // ⛔️ **`session` is deliberately not offered.** A session is not created
+    // through `add_entity` — it begins when a bot boots and its life is held by
+    // the session verbs — so listing it would name a kind this argument cannot
+    // make. It is addressable for READING, which is a different question from
+    // what a caller may create.
+    for kind in EntityKind::ALL
+        .into_iter()
+        .filter(|kind| !kind.is_projected())
+    {
+        let token = kind.as_token();
+        assert!(
+            listed.contains(&format!("`{token}`")),
+            "the `kind` argument does not list `{token}`, which the store accepts: {listed}"
         );
     }
 }

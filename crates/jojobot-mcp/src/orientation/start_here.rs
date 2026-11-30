@@ -3,6 +3,11 @@
 //! One verb, one file: its arguments, the description a caller reads,
 //! and an entrypoint that chains the systems below it.
 
+mod descriptions;
+
+#[cfg(test)]
+pub(crate) use descriptions::ROLE_GATE;
+
 use super::*;
 
 /// Arguments to `start_here` — **the one door**, with or without an identity.
@@ -146,63 +151,10 @@ pub struct OrientArgs {
     /// did.
     #[serde(default)]
     pub(crate) today: Option<String>,
-    /// **Omit this on a boot.** The instance holds the operator's zone and
-    /// answers every run that sends none in it; the boot says which zone it
-    /// used and where it came from. Send an IANA name only when this run really
-    /// works in another zone, and send it again when you resume from somewhere
-    /// else. A zone you invent moves the day for everything this run writes.
-    ///
-    /// It is what *today* means for everything day-grained: the date a `capture`
-    /// gets when you name none, and whether a rhythm has fallen due.
-    /// A zone you send wins over the instance's, and the boot tells you when the
-    /// one you sent differs from it.
-    ///
-    /// ⚠️ **Two sessions in different zones will disagree about what today is
-    /// for the same stored claim, and that is correct.** A claim captured at
-    /// nine in the evening is already the next day in a zone further east; both
-    /// runs are reading the same claim and answering in their own frame. It is
-    /// not a fault and there is nothing to work around.
-    ///
-    /// Send none and the instance's zone answers, or UTC when its operator set
-    /// none. On a resume, sending none keeps the zone the run already had
-    /// rather than moving it.
+    #[doc = descriptions::timezone_lesson!()]
     #[serde(default)]
     pub(crate) timezone: Option<String>,
-    /// **A role to claim, by a name you choose.** Boot names this when you
-    /// want jojobot to refuse a second claimant while your claim is fresh —
-    /// **`taken` means your claim succeeded and YOU hold the role; it never
-    /// means somebody else has it, which is `refused`.** **A fresh lease held
-    /// by another run, of your own bot or any other, refuses you, naming the run, when its
-    /// lease was last renewed and when it runs out: the role changes hands when that run
-    /// wraps, when the lease runs out, or at the operator's word. A claim that
-    /// presents the operator's code (`ask_for_code`, then `challenge` and `code`)
-    /// takes it, and the answer says `took_over_from` that run and
-    /// `abandoned_by` the operator's word, and `holder_still_active` when
-    /// that run lost the role but could not be closed.** The answer is one of
-    /// `taken`, `refused` naming who holds it and until
-    /// when — or, when the role belongs to another bot, naming that `owner`, or,
-    /// when its role object is archived, saying who may restore it, and writing
-    /// nothing — `conflict` when the claim collided with another write
-    /// landing the same instant, or `unavailable` when the store could not
-    /// decide it. **A conflict is the store working correctly** —
-    /// retry the same call. **An unavailable
-    /// claim holds nothing**, and its answer says what to do next.
-    /// **A boot that names no claim claims the role the bot carries in
-    /// `claims_role`, if it carries one**, and is otherwise unchanged.
-    /// `claims_role` is written about a bot by
-    /// a different identity, never by the bot itself.
-    /// **A bot that carries `requires_agent: true`, written the same way, has
-    /// a claim refused unless it names an agent**: send `agent` as the value of
-    /// `$PASEO_AGENT_ID`. The operator's code takes a role without one.
-    ///
-    /// **Every write you make while holding it renews the lease**, not
-    /// only a journal beat — capture, add_entity, post_message and the
-    /// rest all count, declare_type and amend_journal too, and so does a
-    /// read_mailbox of your own box — and the lease is {{lease}}. A write less than {{renewal}}
-    /// after the last renewal renews nothing, so a lapse can come up to that
-    /// much sooner than {{lease}} after your last write. **Wrapping releases
-    /// whatever you held**, so a fresh session may claim the same role at
-    /// once.
+    #[doc = descriptions::claim_lifecycle!()]
     #[serde(default)]
     pub(crate) claim: Option<String>,
     /// **Ask for a code to boot as the bot `bot` names.** A session the operator
@@ -246,37 +198,8 @@ pub struct OrientArgs {
 /// roles ("the operator"), and every example identity is fictional.
 #[tool_router(router = start_here_router, vis = "pub(crate)")]
 impl Jojobot {
-    #[tool(
-        description = "New here? Call this first — it is the ONE door, whether or not you \
-                       have an identity. With no bot it is a read-only orientation: what \
-                       jojobot is, a live snapshot (entities by kind, UP TO TWENTY BOTS NAMED \
-                       so you can see which identities you could boot as, the rest counted) \
-                       and the skills index (a \
-                       name and what each is FOR, never the procedures: call again with \
-                       skill: its name to get one). NAME A BOT and the answer also carries \
-                       that identity: its charter, its starred rules as dated claims each \
-                       with provenance (testimony and observation default to settled, inference to \
-                       open), and the counts of the mailbox it owns. THIS DOOR CREATES \
-                       NO IDENTITY: a name that is no bot comes back blocked, listing up to \
-                       twenty bots. Booting starts or resumes that bot's session — there \
-                       is no separate start verb — and THIS DOOR IS WHERE A SESSION ID COMES \
-                       FROM: that `sid` rides every verb after it, reads included, and \
-                       passing `sid` here tells you whether it still addresses your session. \
-                       A bot with a run to pick up gets a resume-or-new choice and no sid \
-                       until it answers with `resume`: the name of the run (its `run`), `new`, \
-                       or the wrap_code a wrap handed back. CALLED THIS BEFORE? Pass brief: \
-                       true to skip the essay; \
-                       calling without brief reads the essay. `claim` holds a named role for \
-                       {{lease}} so two sessions never work one role at once; \
-                       a run that holds it keeps it until it wraps or its lease runs out, or the operator's \
-                       code takes it, abandoning an active holder and leaving a wrapped one wrapped (taken, refused, conflict or unavailable; a claim is refused while its role \
-                       object is archived, and archive_entity restores it); every write, and \
-                       read_mailbox and read_message, renews the lease \
-                       unless the last renewal is less than {{renewal}} old, and wrapping \
-                       releases \
-                       it. A boot writes the sweep, a missing box's repair, a key note and, \
-                       when asked, a claim, a pick-up, a code's spend or wrong try or a wrap window."
-    )]
+    #[tool]
+    #[doc = descriptions::description!()]
     // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     pub(crate) async fn start_here(
         &self,
@@ -2532,3 +2455,12 @@ mod tests {
 
 #[cfg(test)]
 mod surface_tests;
+
+#[cfg(test)]
+pub(crate) use descriptions::CLAIM_LIFECYCLE;
+
+#[cfg(test)]
+pub(crate) use descriptions::TIMEZONE_LESSON;
+
+#[cfg(test)]
+pub(crate) use descriptions::SID_READS;

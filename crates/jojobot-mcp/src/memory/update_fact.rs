@@ -7,6 +7,8 @@ use jojobot_domain::attention;
 use jojobot_domain::memory::text_edit::{TextEdit, TextField};
 
 use super::clauses::{happened_at_clause, stale_after_clause};
+mod descriptions;
+
 use super::*;
 use crate::teaching::{
     CLAIM_DIRECTION_DOMAIN, CLAIM_DIRECTION_TEACHING, CLAIM_SUBJECT_DOMAIN, CLAIM_SUBJECT_TEACHING,
@@ -99,22 +101,7 @@ pub struct UpdateFactArgs {
     /// one, alongside `clear_happened_at`) rather than a span.
     #[serde(default)]
     pub clear_happened_through: Option<bool>,
-    /// `active` or `archived`. ARCHIVE, RETRACT OR REWRITE — one rule, stated the
-    /// same in update_fact, its status argument and retract. A claim that was
-    /// true and has changed, or that was never true: archive it with update_fact
-    /// (status: archived, the reason in details) and capture the replacement,
-    /// naming the old claim in derived_from. A claim about a past EVENT that turned
-    /// out never to have happened: retract it, which also leaves a dated claim of
-    /// the retraction. A mistyped or reworded claim: rewrite it. Archiving and
-    /// retracting are one-way for a claim: nothing edits an archived claim,
-    /// status included, so there is no un-archive (an archived ENTITY comes back
-    /// with restore: true). Rewriting `content` into its own denial ("the club
-    /// does NOT meet on Tuesdays" replacing "the club meets on Tuesdays") leaves a
-    /// sentence about what is not so where a claim about what is true belongs. A
-    /// negative stays an ordinary claim when it is not correcting anything: "the guest
-    /// did not attend" stands on its own, written with `capture` like any other
-    /// claim. The receipt of an archive names the keys the thing lost, under
-    /// `left_the_thing`.
+    #[doc = descriptions::status!()]
     #[serde(default)]
     pub(crate) status: Option<String>,
     /// `testimony`, `observation` or `inference`. Moving a claim TO `testimony`
@@ -152,8 +139,7 @@ pub struct UpdateFactArgs {
     /// declares its provenance and its standing on honour. Settling an open
     /// claim takes a `receipt` instead, and this flag does not settle it.
     ///
-    /// The flag is trusted, not checked: nothing verifies that the operator said
-    /// yes.
+    #[doc = descriptions::confirmation_is_trusted!()]
     #[serde(default)]
     pub(crate) confirmed_by_user: Option<bool>,
     /// **Why this claim is settled**, required to move an open claim to
@@ -403,33 +389,8 @@ impl super::declined::AcceptsOverride for UpdateFactArgs {
 /// Edit one addressed fact in place — fix the source, never an addendum.
 #[tool_router(router = update_fact_router, vis = "pub(crate)")]
 impl Jojobot {
-    #[tool(
-        description = "Edit one addressed claim in place — fix the source, never an \
-                       addendum. It changes `content`, `details`, `recorded_at` (the day \
-                       the claim was MADE, never the day you call), `status`, \
-                       `provenance`, `standing`, `fields`, `sets`, `stands_for` and the claim's edge. \
-                       ARCHIVE, RETRACT OR REWRITE — one rule, stated the \
-                       same in update_fact, its status argument and retract. A claim that was \
-                       true and has changed, or that was never true: archive it with \
-                       update_fact (status: archived, the reason in details) and capture \
-                       the replacement, naming the old claim in derived_from. A claim \
-                       about a past EVENT that turned out never to have happened: retract \
-                       it, which also leaves a dated claim of the retraction. A mistyped \
-                       or reworded claim: rewrite it. Archiving and retracting are \
-                       one-way for a claim: nothing edits an archived claim, status \
-                       included, so there is no un-archive (an archived ENTITY comes back \
-                       with restore: true). A rewrite keeps every earlier wording readable (recall with \
-                       history_record: the address), so a claim you disagree with is safe \
-                       to correct, except testimony from an earlier session or an app's \
-                       claim: TESTIMONY IS REWRITTEN IN PLACE ONLY BY \
-                       THE SESSION THAT WROTE IT, and any other is archived and replaced, \
-                       with derived_from naming the archived claim. Two moves are \
-                       gated: anything to testimony needs confirmed_by_user; open \
-                       to settled needs a `receipt` (`check` or `confirmed`), which \
-                       leaves provenance alone. A call naming no change is refused; keep: true alone touches it. \
-                       expected_revision (recall's revision_count): a stale edit is refused with retry. find, replace, field (content or \
-                       details): change one span, if find occurs once. Naming an own key in `sets` moves it. An unknown address is blocked with candidates. `sets_add` and `sets_remove` change a list key by its items. `after` moves a list entry (`first`, `last`, an address) or a section. The receipt is read back from the store; `changed` lists what moved."
-    )]
+    #[tool]
+    #[doc = descriptions::description!()]
     pub(crate) async fn update_fact(
         &self,
         Parameters(args): Parameters<UpdateFactArgs>,

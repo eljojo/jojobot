@@ -86,88 +86,33 @@ care.
 
 ```text
 One of `person`, `project`, `place`, `event`, `work`, `thing`, `org`,
-`topic`, `bot`, `pet`, `rhythm`, `promise`, `machine`, `view`, `thread`, `decision`, `role`, `voucher` and `challenge` (issued by the engine, never created here), `document`, `list`, `trip`, `bot-request`.
+`topic`, `bot`, `pet`, `rhythm`, `promise`, `machine`, `view`, `thread`,
+`decision`, `role`, `document`, `list`, `trip`, `bot-request`. `voucher` and
+`challenge` are issued by jojobot, never created here: a session gets a
+voucher by booting with the operator's code (`start_here` with
+`ask_for_code`).
 
-**A `bot-request` asks for a bot to run.** Its spec keys, set in `sets`, are
-`target_bot` (the bot, fixed once the request exists), `desired`, `machine`,
-`model` and `bound_app` (the app that reports on it). Only a bot above the
-target writes the spec; jojobot raises `generation` on each change of it, and
-only the bound app writes `observed_state`, `observed_generation`,
-`runtime_ref` and `last_result`.
-
-**A `list` is an ordered set of short entries on the thing it is about** — a
-checklist, a queue, a rotation. Make it with `parent` set to that thing, then
-`capture` each entry on the list: it goes at the end, after the entry named
-in `after`, or at the front with `after: "first"`, and `recall` of the list
-reads its entries in order under `entries`. Its optional keys, set in
-`sets`, are `tick` (how a done entry is treated: `sink` for a checklist,
-`leave` for a queue, `back` for a rotation, read as `sink` when absent; an
-entry is ticked with `capture`, whose `tick` names the entry and its `act`) and
-`covers` (the one day, `2026-10-19`, or ISO week, `2026-W43`, a plan is for).
-To carry an open entry of a plan to the next plan, `capture` it there with
-`derived_from` set to the old entry's address.
-
-**A `document` holds long markdown text**: write it with `put_document`, read it
-with `read_document`. Its optional keys, set in `sets`, are `one_liner` (what it
-is, in a line), `stale_after` (the day past which it promises nothing) and
-`resource` (the page it mirrors elsewhere).
-
-**A pet is a `pet` and not a `thing`.** `thing` is a named possession —
-a bike, a hand tool — and a companion animal is not one.
-
-**A computer is a `machine` and not a `thing` either**, and the kind
-names the object rather than a role: a guest running on another machine
-is a `machine`, and so is the one it runs on.
-
-**A `rhythm` is a recurring loop** — a thing that comes round on a
-cadence — and, with `promise`, one of the two kinds that REQUIRE a
-`parent`: the parent says whose job the loop is. Two loops on one object
-are two rhythms, which is why they are entities rather than a label on
-the object.
-
-**A `promise` is something somebody has to do by a day** — a borrowed
-thing that has to go back. It is its own entity for the same reason: it
-keeps its own events, and two can exist about one thing. Its `parent`
-says whose job it is to keep.
-
-**A `work` is a piece of a `project`'s work, filed under it**, and it
-carries the keys that say where it stands: `status`, `owner`,
-`waiting_on` and `depends_on`, which is read from both ends: a read of the
-work a thing depends on carries `needed_by`. A `project` may list its own
-statuses under `columns`. The projects skill, fetched through `start_here`, says how
-to write and read them.
-
-**A `bot` is made by this call**, and the mailbox it owns opens in the
-same act.
-
-**A `trip` is a journey**: `departs_from` and `arrives_at` (a place
-each), `leaves_on` and `returns_on` (dates).
-
-**A `thread` is an ongoing line in somebody's life, not a `project`
-and not a `topic`.** A project moves toward completion and ends when
-it is DONE; a thread ends when it stops being TRUE. A topic is the glue noun
-for a world-fact belonging to no person, place or project; a thread
-belongs to somebody's life and is never the anchor of last resort.
-
-**A `decision` is what was decided on a thread**, a child of it: `parent`
-is the thread. Its words are an ordinary claim on it, testimony when the
-operator decided. Reading the thread, or a topic that holds decisions, puts
-its standing decisions first, in number order when the container numbers
-them. A decision that changes is a new `decision` that names the old one in
-`replaces` and in a claim's `derived_from`, and the old one is archived with
-the reason; reading the old one says `replaced_by` with the new words, and
-`standing_replacement` when that one was replaced too.
-
-**A `role` is a seat one session holds at a time**, the child of the bot
-that holds it: `holder`, `claimed_at` and `agent` say who has it, since
-when and in which runtime agent. jojobot makes one the first time a role is
-claimed, and no caller writes its `holder` and `claimed_at`.
-
-**A `voucher` is a grant to do one gated act, and a `challenge` is a code
-waiting to be presented on a boot. Both are issued, never created here**:
-a call that names one is refused with nothing written. A session gets a
-voucher by booting with the operator's code: `start_here` with `bot` and
-`ask_for_code` asks for one.
+- `pet` is a companion animal; `thing` is a possession. `machine` is any
+  computer, a guest or its host.
+- `rhythm` (a recurring loop) and `promise` (something owed by a day)
+  REQUIRE a `parent`: whose job it is.
+- `work` sits under a `project` and carries `status`, `owner`, `waiting_on`
+  and `depends_on`; the projects skill says how.
+- `thread` is an ongoing line in somebody's life; it ends when it stops
+  being true. A `project` ends when it is done. A `topic` holds a
+  world-fact that belongs to nobody.
+- `decision` sits under its thread. A changed decision is a new one naming
+  the old in `replaces`.
+- `list` sits under what it is about; add entries with `capture`. Its
+  `tick` is `sink` (checklist, the default), `leave` (queue) or `back`
+  (rotation); `covers` makes it a plan for one day or ISO week.
+- `document` holds long markdown: `put_document`, `read_document`.
+- `trip`: `departs_from`, `arrives_at`, `leaves_on`, `returns_on`.
+- `bot` opens its mailbox in the same act. `role` is made by jojobot at the
+  first claim.
+- `bot-request` asks for a bot to run: a bot above the target writes
+  `target_bot`, `desired`, `machine`, `model` and `bound_app`; only the
+  bound app writes what it observed.
 ```
 
 #### `add_entity` — argument `/inputSchema.name`
@@ -434,6 +379,7 @@ Another bot's such claim is ordinary and takes no seat.
 On a `list`, `after` places an entry and `tick` marks one.
 `sets_add` and `sets_remove` change a list key by its items.
 A claim too big to read back whole is refused.
+The receipt is read back from the store.
 The receipt's `changed` lists changes, or is `nothing` or `not_read`.
 ```
 
@@ -628,42 +574,17 @@ text to a `document`. `borrow` lands one claim over the ceiling, once.
 #### `capture` — argument `/inputSchema.check_in`
 
 ```text
-**Record this as a check-in on a rhythm** — `ran`, `skipped` or
-`snoozed`. The subject must be a `rhythm`; on anything else this is
-refused.
+**A check-in on a rhythm**: `ran`, `skipped` or `snoozed`; any other
+subject is refused. `ran` and `skipped` consume the cycle (a skip says it
+did not happen); `snoozed` does not, and needs `snoozed_until` in `sets`,
+a day after this check-in's `recorded_at`, or it is refused. The rhythm is
+not owed before that day; the next `ran` or `skipped` ends the snooze.
 
-**The difference between the three is whether the cycle is consumed.**
-`ran` happened. `skipped` did not happen and the cycle advances anyway,
-with the claim saying plainly that it did not — which is what lets a
-skipped cycle be told from a completed one later. `snoozed` does NOT
-consume the cycle: it lasts until the day it names in `snoozed_until`,
-and the rhythm comes back then and is acted on again.
-
-**jojobot does the arithmetic.** It writes `outcome`, `last_check_in`
-(the day of this check-in, `recorded_at`, today when you send none) and,
-when the cycle is consumed, the new
-`counts_from` — worked out from `advances_from`, or its default. Do not
-compute those yourself and do not send them in `fields`.
-
-**A snooze names the day it lasts until**, as `snoozed_until` in
-`sets` (`YYYY-MM-DD`), a day after this check-in's own, which is
-`recorded_at` (today when you send none). The rhythm is
-not owed again before that day, and on it the rhythm comes back and is
-acted on again; it falls due on the later of that day and its own. A
-snooze with no day, or a day that is not after that day, comes back
-blocked and nothing is written. The next `ran` or `skipped` check-in
-ends the snooze, so send `snoozed_until` with `snoozed` only.
-
-**What the check MEASURED is yours to send** in `fields`: a reading, a
-distance, a count. A cadence is always time, so a measurement is a field
-on the check-in and never a unit of the schedule.
-
-A rhythm short of a cadence (`cadence_days` or `rrule`), stored or sent in
-this call's `sets`, comes back blocked naming both, and nothing is written. A rhythm
-short only of `counts_from` still takes a `ran` or `skipped` check-in —
-that outcome OPENS the rhythm, and the basis becomes this check-in's own
-date. `snoozed` cannot open a rhythm, so it still refuses on a
-`counts_from` the rhythm does not hold.
+jojobot writes `outcome`, `last_check_in` and the new `counts_from` (from
+`advances_from`); never send them. What the check measured goes in
+`fields`. A rhythm with no cadence (`cadence_days` or `rrule`) is refused.
+One short only of `counts_from` is opened by a `ran` or `skipped`
+check-in, never by `snoozed`.
 ```
 
 #### `capture` — argument `/inputSchema.content`
@@ -751,45 +672,21 @@ on the first call: a resend returns its first receipt and writes none twice. Not
 #### `capture` — argument `/inputSchema.fields`
 
 ```text
-**The claim's fields**, as a flat bag of key/value pairs — anything
-worth recording about this claim beyond the sentence.
+**The claim's own keys**, a flat bag that stays on this claim and never
+reaches the thing (that is `sets`). Any key is kept as written. A value
+that is a handle, or an item of a comma list that is one, is a link and
+must name something that exists.
 
-Flat and free-form on purpose: jojobot stores what you put here, acts
-only on the keys the build names, and keeps a key it has never seen
-exactly as you wrote it. **A value that is a handle, or an item of a
-comma list that is a handle, is a link and must name something that
-exists**; the loose items beside it stay text, and a handle inside a
-longer sentence is prose. **Nothing has to be declared first**, and no
-name for the class of thing is asked for: the fields ARE what the claim
-says, and a type is something the keys answer rather than something you
-announce.
-
-**`"starred": "true"` competes for one of the few seats a bot's own
-boot spends on its rules, and it stays on the claim: it never folds onto
-the thing.** An unstarred rule is fetched with `facts: true` when it is
-needed rather than shown by default. Seats are few on purpose — starring
-everything is the same as starring nothing — and **a star into full
-seats is refused, naming the seated rules: unstar one to make room.**
-**How many seats
-a bot has is `rule_seats`, written about it by a different identity** —
-a bot cannot raise its own — and a star or a count that would leave
-the boot over its size ceiling is refused, naming the overage.
-
-**Six keys describe their own claim and never fold onto the thing:**
-`read_from`, `read_ref`, `starred`, `subject`, `purpose` and `recorded_by`.
-Read them back with `facts: true`; find by them with a `fields` filter and
-`scope: record`. A field you send that equals what jojobot ships as its
-default today is stored exactly as you sent it either way, and the receipt's
-echoes_defaults names which key that was.
-
-**A pass, ticket, membership or registration somebody holds** is a claim on
-the HOLDER, with `admits` (the handle of the event, place or
-organisation it opens), `valid_from` and `valid_until` (days; no window
-reads as live) and optionally `tier`, all in `sets`. That an event offers a tier is a claim
-on the event instead. Holding is not attendance, not wanting to go and not a
-calendar entry: each is its own claim. Recall the holder with facts to read
-what they hold, or the event for its `held` block, which ranks who holds
-what, live first, on the day it names in `as_of`.
+- `starred: "true"` asks for one of the few rule seats a bot's boot
+  carries; a star into full seats is refused, naming the seated rules. A
+  bot's seat count is `rule_seats`, set only by another identity.
+- `read_from`, `read_ref`, `starred`, `subject`, `purpose` and
+  `recorded_by` describe the claim itself. Read them with `facts: true`;
+  find by them with a `fields` filter at `scope: record`.
+- A pass, ticket or membership is a claim on the HOLDER, with `admits`,
+  `valid_from`, `valid_until` and optionally `tier`, in `sets`. Read what
+  somebody holds by recalling them with facts, or the event's `held`
+  block, which ranks who holds what on the day `as_of` names.
 
 `read_from`, `read_ref`, `starred`, `subject`, `purpose` and `recorded_by` describe their own claim and never fold onto the thing: read them back with `facts: true`, and find by them with a `fields` filter with `scope: record`.
 ```
@@ -2845,44 +2742,23 @@ read them. Applies to every claim this call returns, `records` included.
 #### `recall` — argument `/inputSchema.facts`
 
 ```text
-Whether each object's claims come back — those its fields were
-written in, each with its own wording, provenance and the address that
-edits it.
+Whether each object's claims come back, each with its wording, provenance
+and the address that edits it. Off by default: the fields come back
+always, and an answer that left the claims out says how many there were.
+A claim rewritten carries `revised` and `revision_count`; `history_record`
+reads its earlier wordings.
 
-**Off by default.** The fields are what a thing HOLDS and they come
-back always; the claims say the same thing at length, and shipping every one
-of them unasked is the cost a caller cannot decline. Ask for them when
-you need a claim's own words, where it came from, or its address —
-and an answer that left them out says how many there were.
+A read that names no `keys` also carries a `held` block: the claims that
+point at the object, best first, each with its `liveness` (`live`,
+`lapsed`, or `related` when nothing admits anybody), `holder`,
+`provenance` and `standing`, and what it left out under `left_out`. It
+never judges whether anybody may go.
 
-**A claim written more than once says so.** `revised`/`revision_count`
-come back on any claim that was rewritten — absent on one that was
-not, exactly as `stale` is absent on a fresh claim — because two
-claims that were rewritten a different number of times otherwise read
-back identical. `history_record` on this same call is the door that
-opens onto the earlier wording; the count only says the door is worth
-opening.
-
-**Who holds what comes back unasked** on a read that names no `keys`: every
-object carries a `held` block listing the claims that point at it, best
-first, each marked by its `liveness`: what admits somebody and is good on the
-day (`live`), what admits them and has lapsed (`lapsed`), and, only when
-nothing admits anybody, whatever else points here through a declared key
-(`related`). Each says who holds it (`holder`), what backs it (`provenance`)
-and how sure the operator was (`standing`). It says nothing about whether
-anybody may go, which is a judgement jojobot does not make; it is bounded,
-counts what it left out (`left_out`) and, for admitting claims, names the
-walk that returns the rest. **A bot's own thoughts age
-quietly:** asking facts of a bot that carries thought_capacity adds a `room`
-block naming the capacity, how many thoughts count against it now and how
-many have gone quiet from being untouched too long (still there, marked
-aged_out on the claim, uncounted rather than hidden). The block
-names its threshold (`ages_after_runs`, and `ages_after_from` saying whether
-the bot's own thought_ages_after_runs gave it or the default did) and is
-sent when a thought has gone quiet or the room is over its capacity
-(`over`), and the bot's runs can be read. When one has gone quiet it names the call that brings
-it back (`bring_back`). A write that would go over the capacity is
-refused the same way.
+Asked of a bot with `thought_capacity`, it adds a `room` block when a
+thought has gone quiet or the room is `over`: the capacity, how many count
+now, how many are `aged_out` after `ages_after_runs` runs (and
+`ages_after_from`, which setting gave it), and `bring_back`, the call that
+returns one.
 ```
 
 #### `recall` — argument `/inputSchema.fields`
@@ -2944,39 +2820,18 @@ is made of. A read that names no keys carries `held` as it always did.
 #### `recall` — argument `/inputSchema.history`
 
 ```text
-**The writes behind one key, oldest first** — name the key, and each
-object comes back carrying every write of it, with the claim each one
-arrived in and that claim's date.
+**Every write of one key, oldest first**, each with the claim it arrived
+in, its day, and its `writer` and `run` when recorded. The number of
+writes answers "how many times". A write that took the key off reads as no
+value (a blank leaves a declared list empty); a key never written reads as
+no writes, not a refusal. The newest twenty come back; `history_most`
+raises it. Omit it for the normal read, one value per key.
 
-A read is current truth: one value per key, the newest write. This is
-the other question the same data answers — every time the key was
-written — and **the count of the writes is the answer to "how many
-times"**. Ask it of `weight` and you get what a thing has weighed over
-the years; ask it of a key a sitting records once each time it happens
-and you get how often. A write that took the key off the thing comes
-back with no value; a blank write comes back with the blank as its value,
-and it took the key off the thing all the same, unless the key is a
-declared list, which a blank leaves holding an empty list.
-
-Omit it and no history comes back at all, which is the normal read: a
-caller who wants the value wants one value. A key nobody has written
-comes back as no writes rather than as a refusal — the thing is there
-and nothing was recorded under that key.
-
-The count of the writes is the answer to how many times: a key a sitting
-records once each time something happens is how you count occurrences. A key
-nobody wrote comes back as no writes, never as a refusal. A long history is
-cut to its newest twenty, saying how many exist and how many it left out;
-`history_most` raises the window. Each write also names its `writer` and
-`run` when those were recorded.
-
-On a session it traces the run's own fields, named focus, timezone,
-stated_day, wrap_window, state, served_chars, charter_told or key, and
-`journal` returns the wordings of each entry written more than once. A
-run's history comes back in parts under the answer ceiling, newest
-first: `history_most` counts the changes or wordings of a part, and
-`offset` reads on. Each change of a field carries its `position`, its
-place in the order the run's changes were made.
+On a session it traces the run's own fields (focus, timezone, stated_day,
+wrap_window, state, served_chars, charter_told, key), and `journal`
+returns each re-worded entry's wordings, newest first in parts:
+`history_most` sizes a part, `offset` reads on, and each change carries
+its `position`.
 ```
 
 #### `recall` — argument `/inputSchema.history_most`
@@ -2994,44 +2849,18 @@ you reach the far end — deliberately, rather than by surprise.
 #### `recall` — argument `/inputSchema.history_record`
 
 ```text
-**The writes behind one CLAIM, oldest first** — name a claim's address
-`kind:slug#local-id`, and the object it is filed under comes back
-carrying every write of that claim: what it said, what it said
-underneath, who backed it and whether it stood, each time it was
-written.
+**Every write of one claim, oldest first**: name its address
+`kind:slug#local-id`. Each write says what the claim said and underneath,
+who backed it, whether it stood, when, and the `run` that made it. Use it
+to read what a claim said before a correction. `history` traces one key
+across claims instead; send one or the other.
 
-The other half of the same axis. `history` names a KEY and traces a
-value across every claim that touched it; this names one CLAIM and
-traces the claim itself, which is how you read what a claim said before
-somebody corrected it. Name one or the other, never both.
+Or name a thing's own handle, with no `#`, for every write of the thing
+itself: its name, aliases, prose and archive state, including those of
+things folded into it.
 
-Each write says **when it happened** and where it sits in the order.
-That moment is not the claim's own first-recorded one, which answers a
-different question and is on the claim. A write kept before jojobot
-recorded one carries none. **Each write also names the `run` that made
-it**, by the run's public name, which opens nothing: a caller reads its
-own runs with `recall` kind session. A write no run made, and one kept
-before runs were recorded, carries none.
-
-**The address is selection enough.** Send it on its own and the read
-answers about the thing the address names — you do not have to repeat
-the subject beside it. Name a `subject` as well and it has to be that
-same thing, or the call is refused: two arguments pointing at two
-things is a mistake worth hearing about rather than one jojobot picks
-between.
-
-**Or a thing's own handle**, `kind:slug`, with no `#`: then the object
-comes back carrying every write of the THING itself — the name, aliases,
-prose and archive state it held before somebody changed them, and the run
-that changed them. Each version holds what the thing held after that write;
-a key it held nothing for is left out. A write kept before jojobot kept
-versions carries only its place in the order and its moment, and the
-answer says the earlier values were not kept. **A thing others were
-folded into carries their versions too**, in the order they were written,
-each marked with the `thing` that wrote it; a child a fold moved under it
-has a version of its own for the move.
-
-Omit it and no chain comes back, which is the normal read.
+The address is selection enough; a `subject` beside it must be the same
+thing, or the call is refused.
 ```
 
 #### `recall` — argument `/inputSchema.inputs`
@@ -3058,97 +2887,45 @@ its shape.
 #### `recall` — argument `/inputSchema.keys`
 
 ```text
-**Which keys of each object's fields come back, and only those.** Name
-the keys you want, and every object in the answer — the ones a walk
-reaches included — carries its handle and name, just those of its fields
-and what the read computes. Its other identity fields (alternateName,
-archived, boot, crm, source, type, parent, as_of) are not there unless a key
-names them, and `connected` is left out where nothing was reached.
+**Only these keys of each object's fields come back**, with its handle and
+name and what the read computes; its other identity fields
+(`alternateName`, `archived`, `boot`, `crm`, `source`, `type`, `parent`,
+`as_of`) come back only if named, and `connected` only where something was
+reached. Omit it for every key. It narrows what each object says, never
+which objects come back.
 
-**Eliding is never silent.** The answer says once, in `narrowed`, what
-the objects left out: the keys they hold that were not brought
-(`left_out_keys`) and, where it is true, that their claims, their `held`
-block and who backs each value are not here, each with the argument that
-returns it; asking again without `keys` reads them all. When a view
-supplied the keys, each object says so in `fields_left_out`, naming them:
-ask again without the view, sending its kind, or with `keys` naming the
-ones left out. A key an object does not hold is simply not there.
-
-**A bot's `working_on`** is the thing its session said it is doing, and
-it is a field only while that session is live. After the wrap or the
-sweep the key is not there and the answer carries `working_on_note`.
-
-Omit it and every key comes back, which is the normal read. This
-narrows what each object says, never which objects come back, and it
-leaves facts, prose and the charter as the arguments for those say.
-**A list's blocks are keys too**: `entries`, `plan`, `progress`, `ticked`,
-`last_ticked` and `ticks` come back only when `keys` names them, so a list
-read that sends `keys` and wants its entries sends `entries`.
-**A view can carry it** as its `shows_keys`, and what you send beside
-the view's name wins.
-
-**How old what an object holds is:** each object carries `as_of`, the day
-the store last took in a write about it, and `fields_as_of` for any key
-whose own day is older; an object with no `as_of` has no write the store
-could date. **A read that names `keys` leaves `as_of` out unless `as_of` is
-one of them**, while `fields_as_of` still dates the keys it returns that
-are older than the object. That is a day the store saw, while
+The answer says once, in `narrowed`, what it left out (`left_out_keys`,
+and the claims, `held` block and backing, each with the argument that
+returns it). When a view supplied the keys, each object names them in
+`fields_left_out`: ask again without the view, sending its kind, or with
+`keys` naming the ones left out. A list's
+blocks (`entries`, `plan`, `progress`, `ticked`, `last_ticked`, `ticks`)
+are keys too, and a view's `shows_keys` yields to what you send. A bot's
+`working_on` is a field only while its session is live; after it the
+answer carries `working_on_note`. `as_of` (the day the store last took a
+write about the object) comes back only when named; `fields_as_of` still
+dates the older keys returned. Those are days the store saw, while
 `overdue`'s `as_of` is the day an overdue question is asked about.
 ```
 
 #### `recall` — argument `/inputSchema.kind`
 
 ```text
-Every entity of one kind. `session` reads your own past runs.
+Every entity of one kind. Two kinds are computed when read:
 
-**YOUR OWN PAST RUNS ARE A KIND:** `session` reads this identity's own past
-runs and no other's, and `prose: true` brings back a run's chronology
-(list_runs gives each run's state and focus line; this is the read for what
-it did). The focus a run closed on is not in that prose: wrap_session's
-closing entry carries it as `closing_focus`. A selection that reaches
-another identity's runs counts them as `withheld` and shows none of them; a
-filter that leaves out runs of YOUR OWN says how many as
-`own_runs_excluded`. A run carries its name as the `sid` field, which you
-can filter on and which is never its key, and `near` places a run on the day
-it started. start_here resumes an unwrapped run by that name; only the
-`wrap_code` a wrap handed back reopens a wrapped one. A call with no sid owns no run: boot with start_here and pass
-the sid it returns to read your own. A run carries `served_since_compaction`,
-`served_lifetime` and `compactions` (how many it reported), and a read of
-one run adds a `served_<YYYY-MM-DD>` key for each day it was served on.
+**`session` is your own past runs**, never another identity's (those are
+counted as `withheld`). `prose: true` brings back a run's chronology; the
+focus a run closed on is wrap_session's `closing_focus`, not in it. A run
+carries its public name as `sid`, which opens nothing, and
+`served_since_compaction`, `served_lifetime` and `compactions`.
 
-**WEEKS OF USAGE ARE A KIND:** `usage` reads what each bot's runs add up
-to, one record per bot per ISO week (`week`, `from` and `to`; `partial`
-is true while the week is still open): runs begun, compactions reported,
-characters served, and the calls the bot made. `compactions` counts the
-compactions reported in the week, on the day the run was in when it
-reported (a run that states no day, on the day it was recorded), and
-`served_at_compaction` sums the totals they set back. `counted_from` is the earliest dated change of the
-bot's runs, which bounds the compactions: one before it left no dated
-record, so an earlier week can read low.
-
-`served_chars` is the week's total of what the bot was served, counted on
-the day each answer was served (`served_basis` is `day`), with one
-`served_<YYYY-MM-DD>` key for each day that had any. `served_counted_from`
-is the first day anything was counted for the bot. A week before it holds
-`served_chars` 0 and is not exact: read `served_by_run_start` for it, what
-the runs that began in the week were served over their whole lives.
-
-`calls` and `refused` are the week's totals; `calls_<verb>` counts every
-call to a verb, `refused_<verb>` the ones refused, and
-`refused_<verb>_<retry|change|person>` the refusals by who fixes them. A
-verb never called, and a word that never fixed a refusal, has no key, so a
-bare key (`where: "refused_capture"`) asks whether it happened, but only
-from `calls_counted_from` on, the first day a call of the bot was counted.
-A week before it holds no call keys whatever the bot did, so the answer
-there is unknown, never no. A call is counted once, after it is answered,
-on the day the run was in; a resend of a request id that landed is not
-counted again. A call is counted under the bot of its session, and a boot
-that opens or resumes a run is counted under that run. A call with no
-session, an anonymous boot and a refused boot count for no bot; a resume
-offer, for the bot named. A call no verb serves is counted as the verb
-`unserved`. They are computed when read and nobody writes one. You read
-your own bot's weeks and those of every bot below it on the chart; the
-assistant reads all; the rest are counted as `withheld`.
+**`usage` is each bot's totals per ISO week** (`week`, `from`, `to`,
+`partial`): runs begun, compactions, `served_chars`, and `calls`,
+`refused`, `calls_<verb>`, `refused_<verb>` and
+`refused_<verb>_<retry|change|person>`. A key that was never counted is
+absent, and a week before `calls_counted_from` or `served_counted_from` is
+unknown, never zero. You read your own bot's weeks and those of bots below
+you on the chart.
 ```
 
 #### `recall` — argument `/inputSchema.limit`
@@ -3206,51 +2983,20 @@ part of that order. Things that hold no such key come last.
 #### `recall` — argument `/inputSchema.overdue`
 
 ```text
-**Keep only what is OWED as of a date** — what has a due moment that
-day has reached.
+**Keep only what is OWED as of a date**: `as_of`, or the run's day when you
+send none. It reads, and never acts.
 
-It OFFERS and never acts: arithmetic on what a thing holds and the day
-you name, never a judgement that something should happen. **Name the
-day in `as_of` or it reads the run's day** — the day it stated, else
-today in its zone — so *what is owed as of next Friday* is the same
-question asked about a different day.
+A thing falls due by the keys it carries, whatever its kind: on a schedule
+(`cadence_days` or `rrule`, with `anchored_on`, `counts_from`,
+`snoozed_until`), or on the day under `runs_out`, `decide_by` or
+`promised_by`. Work or a project at `done`, and a thing with `ended`, owes
+nothing. A thing with none of those keys is never owed. A thing whose due
+moment cannot be read comes back owed, so you can see which key it lacks.
 
-**What falls due, and when, is the answer of the keys a thing carries,
-whatever its kind.** A thing on a schedule (`cadence_days`/`rrule`,
-`anchored_on`, `counts_from`, `snoozed_until`) is next due a cadence
-after the day its cycle counts from; a thing carrying `runs_out`,
-`decide_by` or `promised_by` is due on that day. This filter compares the
-moment rather than computing it. A `work` item or `project` at `done`
-owes nothing, and neither does a thing whose `ended` is set beside
-`runs_out`, `decide_by` or `promised_by`.
-
-**A thing that carries none of those keys is absent**, whatever its
-kind: a rhythm nobody has put a schedule on made no promise to be late
-against, and a person who holds none of them is never late.
-
-**But a thing whose due moment cannot be READ comes back owed**,
-carrying its fields so you can see which key it is short of. That is
-deliberate: a half-built rhythm that surfaced at no read ever would never
-be heard from again.
-
-**Absence here is not proof a write landed.** This asks whether
-something is owed as of the date named — never whether an edit you
-just made took effect, and a write can succeed while leaving the very
-thing it was meant to change untouched. To confirm an edit worked,
-recall the thing by its own handle and read the field back directly;
-leaving a filtered list is not the same claim as a field changing.
-
-**The answer orders what it found, oldest due first, and each object
-carries `overdue_by_days`** — how many days past the date named it
-fell due, so the order is one you can check rather than one you have
-to trust. `null` on the one thing this cannot measure: a due moment
-that cannot be read sorts first, loudly, rather than behind a number
-that would have to be guessed. Absent entirely when this call asked no
-overdue question.
-
-**It filters what another way of selecting chose** (a kind, a parent, a
-view): a call that names only `overdue` is refused as one that narrows
-nothing.
+The answer runs oldest due first, each with `overdue_by_days` (`null`
+where the moment cannot be read). It filters another selection; on its own
+it is refused. Leaving this list does not prove an edit landed: read the
+field back by handle.
 ```
 
 #### `recall` — argument `/inputSchema.parent`
@@ -3487,82 +3233,37 @@ say. The answer always says how many exist and how many it left out.
 #### `recall` — argument `/inputSchema.view`
 
 ```text
-**A question asked by name** — a view's handle, or its bare slug.
+**A question asked by name**: a view's handle or bare slug. Some ship with
+jojobot; declare your own with `add_entity` kind `view` (`selects`, `where`,
+`order`, `scope`, `asks`, `parent`, `answers_type`, `shows_keys`, and
+`inputs` used as `$name`). A view needs something that narrows it:
+`selects`, `parent`, `asks: overdue`, `asks: ready`, `asks: plan`,
+`asks: unreviewed`, `answers_type` or `where`, or it is refused. Anything
+you send beside it wins over the view, and `where`
+replaces its own. Fill its inputs with `inputs`; recall the view's handle to
+read what it takes. A name that is no view is refused, naming the views.
 
-A view is a record that holds a query, so asking for one is naming it.
-**Some ship with the software and you can declare your own**, with
-`add_entity` of kind `view` and the keys `selects`, `shows` and `asks`,
-with `where` (a line over keys, as the call's own `where`), `order` (a
-key, then `ascending` or `descending`) and `scope` (`thing` or `record`)
-for which of them and in what order.
-**A view that takes values declares them in `inputs`** (`project: kind
-project`) and uses each as `$name` in `parent` (`parent: "$project"`), in
-`where`, in `as_of` (the day an overdue ask is asked about) or in
-`answers_type` (the declared type whose things it finds). `shows_keys`
-names the keys each object comes back with.
-**A view needs something that narrows it**: `selects` (a kind), `parent`,
-`asks: overdue`, `asks: ready`, `asks: plan` or `asks: unreviewed`,
-`answers_type` or `where`.
-Asked as it stands without one, it is refused, naming the view and those
-keys; a kind, subject, parent, answers_type or fields sent beside it count.
-A write that leaves it with none still lands, with a note saying so.
-Both are records of the same shape, so nothing about the answer depends
-on where the view came from.
-
-What the view says is what this call asks; anything you send beside it
-is yours and wins, so a view is a starting point rather than a cage. The
-one exception: `ready` and `plan` are asked of the work kind unless you
-name a `kind` or a `subject`, and then of that one, by the `depends_on` it holds.
-
-**A view may take inputs, and you fill them with `inputs`** rather than
-with a `where` of your own: `view: "ready", inputs: {project:
-"project:atlas"}` lists the ready work under that project. Recall a view's
-handle, or `kind: "view"` for all of them, to read what each takes.
-
-A name that is no view comes back blocked, with the views that exist.
-
-`view: "colleagues"` lists the identities here and what each is for; `view:
-"loops"` lists the recurring things (rhythms) and what each last recorded;
-`view: "ready"` lists the work that is not finished, whose dependencies are
-all finished and that waits on no one. It does not check `status`, so work
-parked at someday comes back too. The blocked work is counted as left out,
-and the answer names the call that says why: send the view with `subject`
-set to one piece of work and it comes back with `ready: false` and
-`blocked_by`. The same call carries `dependencies`: one picture of everything under
-that work that is not finished, each piece once, with its `status`, `ready`, when it
-is not ready what stops it (`blocked_by`) and what it waits on (`waiting_on`), what it
-still `needs` and `frees` (how many other pieces in the picture would be ready if it were finished
-now), the `leaves` nothing else holds up, the `cycles`, and, when the picture is cut,
-`unread` naming the handles it did not enter (`frees` is then a lower bound). The
-object and its blockers keep the room they need, and the picture is cut into what is
-left of the answer: the pieces it cuts are counted under `unread`, which lists some of
-their handles when the room is short; a picture with room for a count only comes back as
-`left_out`; and when not even that fits, `dependencies` is left out altogether and the
-answer says nothing of it. The same call narrowed with `keys` gives it room. A view's
-answer can be narrowed with `where`: `view: "ready"`
-with `where` set to your board's not-started status, for example
-`where: "status = next"`, lists the ready work not yet started. On a
-view that holds a `where` of its own, yours replaces it. `view:
-"plan"` lists all the work that is not finished, ready or not, each piece
-with `ready` and, when it is not ready, `blocked_by`; send it with `parent`
-set to a project to read that project's whole plan in one call. A view
-carries its own `shows_keys`, and a `keys` you send wins over it. `view:
-"due"` lists what is coming up by the day `inputs: {by: ...}` names (a week
-ahead when you send none) and what is already late, whatever kinds owe
-something: an object past due carries `overdue_by_days`, one not
-yet due `due_in_days`. `view: "board"` takes the `project` it is about and
-lists that project's work ordered by status, each piece with its status,
-what it depends on, its owner and whether it is `finished`. The `board`
-block carries `status_words` and the `done` count. `view: "of-type"` takes a `type` (text)
-and lists the things that answer that declared type, each with the keys it
-lacks; it finds things only, so for a type another kind answers send
-`answers_type` to `recall` directly. `view: "unreviewed"` lists the things
-defrag has not reviewed, oldest change first, as `unreviewed: true` does.
-`view: "usage"` lists what each bot's runs add up to, newest week first;
-`inputs: {bot: ...}` narrows it to one bot. `view: "lists"` lists every
-list with its tick setting, how far along it is by its own ticks
-(`ticked`) and the day it was last ticked (`last_ticked`);
-`inputs: {under: ...}` narrows it to the lists hung on one thing, of any kind.
+Shipped views:
+- `colleagues`: the identities here and what each is for.
+- `loops`: the rhythms and what each last recorded.
+- `ready`: unfinished work whose dependencies are finished and that waits
+  on no one (status is not checked). With `subject` set to one piece of
+  work it says why it is not ready (`blocked_by`) and carries
+  `dependencies`, the picture of everything unfinished under it. A picture
+  cut for room names what it did not enter under `unread`, shrinks to a
+  count under `left_out`, and when not even that fits, `dependencies` is
+  left out altogether.
+- `plan`: all unfinished work, ready or not; with `parent` a project's
+  whole plan.
+- `due`: what falls due by `inputs: {by}` (a week ahead by default) and
+  what is already late, with `overdue_by_days` or `due_in_days`.
+- `board`: one `project`'s work by status.
+- `of-type`: the things that answer a declared `type`, with the keys each
+  lacks.
+- `unreviewed`: what defrag has not reviewed, oldest change first.
+- `usage`: each bot's weekly totals; `inputs: {bot}` for one.
+- `lists`: every list with its tick setting and progress;
+  `inputs: {under}` for the lists on one thing.
 ```
 
 #### `recall` — argument `/inputSchema.where`
@@ -5232,16 +4933,7 @@ that already stands for others, because a shape cannot name a shape.
 #### `update_fact` — argument `/inputSchema.status`
 
 ```text
-`active` or `archived`. ARCHIVE, RETRACT OR REWRITE — one rule, stated the
-same in update_fact, its status argument and retract. A claim that was
-true and has changed, or that was never true: archive it with update_fact
-(status: archived, the reason in details) and capture the replacement,
-naming the old claim in derived_from. A claim about a past EVENT that turned
-out never to have happened: retract it, which also leaves a dated claim of
-the retraction. A mistyped or reworded claim: rewrite it. Archiving and
-retracting are one-way for a claim: nothing edits an archived claim,
-status included, so there is no un-archive (an archived ENTITY comes back
-with restore: true). Rewriting `content` into its own denial ("the club
+`active` or `archived`. ARCHIVE, RETRACT OR REWRITE — one rule, stated the same in update_fact, its status argument and retract. A claim that was true and has changed, or that was never true: archive it with update_fact (status: archived, the reason in details) and capture the replacement, naming the old claim in derived_from. A claim about a past EVENT that turned out never to have happened: retract it, which also leaves a dated claim of the retraction. A mistyped or reworded claim: rewrite it. Archiving and retracting are one-way for a claim: nothing edits an archived claim, status included, so there is no un-archive (an archived ENTITY comes back with restore: true). Rewriting `content` into its own denial ("the club
 does NOT meet on Tuesdays" replacing "the club meets on Tuesdays") leaves a
 sentence about what is not so where a claim about what is true belongs. A
 negative stays an ordinary claim when it is not correcting anything: "the guest
