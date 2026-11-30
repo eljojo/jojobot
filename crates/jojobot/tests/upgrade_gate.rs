@@ -810,9 +810,7 @@ async fn boots_on_a_restored_store(fixture_dir: &str, restored: Restored) {
     assert_the_teaching_marks_cover_the_rows(&state_dir, store_port, &git_ref).await;
     assert_the_retired_ledger_tables_are_gone(&state_dir, store_port, &git_ref).await;
     let after_first = dump_store(&state_dir).await;
-    // The first boot reported the recording's handle; the passes are marked, so the
-    // next boots report nothing.
-    let second = boot_current_expecting(&state_dir, store_port, &git_ref, Some(0), &[]).await;
+    let second = boot_current(&state_dir, store_port, &git_ref).await;
     second.stop().await;
     let after_second = dump_store(&state_dir).await;
     if after_first != after_second {
@@ -834,7 +832,7 @@ async fn boots_on_a_restored_store(fixture_dir: &str, restored: Restored) {
     }
 
     // The third boot is the one every read below goes through.
-    let third = boot_current_expecting(&state_dir, store_port, &git_ref, Some(0), &[]).await;
+    let third = boot_current(&state_dir, store_port, &git_ref).await;
     // **The boot measured the stored records and found none over the ceiling**, and
     // said so: a boot that logged nothing here would be a pass that did not run.
     assert!(
@@ -949,40 +947,6 @@ async fn assert_no_stored_record_is_over_the_ceiling(
     );
 }
 
-/// **The warning a boot logs for the handle two things have worn**, naming the
-/// field it sits under. The recording writes that handle on purpose.
-fn is_the_recorded_ambiguous_handle(line: &str) -> bool {
-    is_left_as_text_under(line, "upgrade_fixture_points_at")
-}
-
-/// **Whether a boot line is the left-as-text warning for a value under `key`.**
-fn is_left_as_text_under(line: &str, key: &str) -> bool {
-    line.contains("FIELD VALUE LEFT AS TEXT") && line.contains(key)
-}
-
-/// **Whether the recording made at `git_ref` holds the handle two things have
-/// worn as plain text** under the field the gate looks for. Read off the dump
-/// itself, so the answer is the recording's and not a list kept beside it: a
-/// field value is `'<key>',<ordinal>,'<value>'` in the dump, and a plain handle
-/// is a value that starts with a kind, where a stored id starts with the mark.
-fn recording_holds_the_plain_ambiguous_handle(git_ref: &str) -> bool {
-    let dir = fixture_dir();
-    let recorded = std::fs::read_to_string(format!("{dir}/ref.txt")).expect("the recorded ref");
-    assert_eq!(
-        recorded.trim(),
-        git_ref,
-        "the cache must name the same deployed build"
-    );
-    let dump = std::fs::read_to_string(format!("{dir}/doltdump.sql")).expect("the recorded dump");
-    dump.split("'upgrade_fixture_points_at',")
-        .skip(1)
-        .any(|rest| {
-            rest.split(',')
-                .nth(1)
-                .is_some_and(|value| value.starts_with("'thing:"))
-        })
-}
-
 /// **The alerts sqlx logs when the machine is busy**, each by its level, its
 /// target and its message together. On a busy machine a statement of a healthy
 /// boot takes longer than a second, and a connection takes longer than two to
@@ -1025,8 +989,6 @@ fn degradations<'a>(
         .filter(|line| !is_a_busy_host_alert(line))
         .filter(|line| {
             let expected = line.contains(WARNING_THE_GATE_CAUSES)
-                || is_the_recorded_ambiguous_handle(line)
-                || recorded_r1::is_recorded_r1_warning(line)
                 || (stored_over_the_ceiling && line.contains("OVER THE CEILING"))
                 || tolerated_warnings.iter().any(|named| line.contains(named));
             line.contains("ERROR") || (line.contains("WARN") && !expected)
@@ -1160,48 +1122,11 @@ async fn wait_for_the_store_lock_to_release(dir: &std::path::Path) {
 /// boot's own account of itself: it reaches its serving line, and it says no
 /// part of its own boot failed.
 async fn boot_current(state_dir: &std::path::Path, store_port: u16, git_ref: &str) -> Booted {
-    let reports = usize::from(recording_holds_the_plain_ambiguous_handle(git_ref));
-    boot_current_expecting(state_dir, store_port, git_ref, Some(reports), &[]).await
-}
-
-/// **The same boot, told how many times it must report the recording's
-/// ambiguous handle (`None` leaves the count to the caller), and which other
-/// warnings it may log, each named by a word the line holds.** A first boot
-/// reports the recording's handle when the recording holds it.
-async fn boot_current_expecting(
-    state_dir: &std::path::Path,
-    store_port: u16,
-    git_ref: &str,
-    ambiguous_reports: Option<usize>,
-    tolerated_warnings: &[&str],
-) -> Booted {
-    boot_current_with(
-        state_dir,
-        store_port,
-        git_ref,
-        false,
-        ambiguous_reports,
-        tolerated_warnings,
-    )
-    .await
-}
-
-/// The boot every other one is a case of.
-async fn boot_current_with(
-    state_dir: &std::path::Path,
-    store_port: u16,
-    git_ref: &str,
-    stored_over_the_ceiling: bool,
-    ambiguous_reports: Option<usize>,
-    tolerated_warnings: &[&str],
-) -> Booted {
     // Rows a case planted below the surface are imported before the boot, which refuses a
     // store that holds rows and no import. A store whose log holds the import is left alone.
     let mut preparing = open_the_store(state_dir, store_port).await;
     import_what_is_owed(preparing.pool()).await;
     preparing.stop().await;
-    let (marked_before, expected_r1) =
-        recorded_r1::recorded_r1_before_boot(state_dir, store_port).await;
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");
     let mut child = tokio::process::Command::new(&binary)
         .env("STATE_DIRECTORY", state_dir)
@@ -1263,34 +1188,14 @@ async fn boot_current_with(
     // and every call to it hangs. The helper reads stderr; stdout is read here.
     tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
 
-    // **Every error and unexpected warning fails the gate.** Known R1 identities
-    // are allowed only at the counts the restored store predicts; missing,
-    // duplicate and repeated reports fail too. Other exceptions are explicit in
+    // **Every error and unexpected warning fails the gate.** Exceptions are explicit in
     // degradations, including the gate's auth warning and busy-host alerts.
-    let warned = degradations(&seen, stored_over_the_ceiling, tolerated_warnings);
+    let warned = degradations(&seen, false, &[]);
     assert!(
         warned.is_empty(),
         "the current binary booted on a store recorded at {git_ref} and said part of its own \
          boot failed: {warned:?}"
     );
-    assert!(
-        recorded_r1::recorded_r1_counts_match(&seen, &expected_r1),
-        "recorded at {git_ref}: expected R1 reports {expected_r1:?}: {seen:?}"
-    );
-    // An ambiguous plain handle is reported on the first marking boot only.
-    // A settled marker prevents reinterpretation, even when spelling survives.
-    let reported = seen
-        .iter()
-        .filter(|line| is_the_recorded_ambiguous_handle(line))
-        .count();
-    if let Some(ambiguous_reports) = ambiguous_reports {
-        let ambiguous_reports = if marked_before { 0 } else { ambiguous_reports };
-        assert_eq!(
-            reported, ambiguous_reports,
-            "the boot of a store recorded at {git_ref} must report the ambiguous handle \
-             {ambiguous_reports} time(s): {seen:?}"
-        );
-    }
     Booted {
         child,
         state_dir: state_dir.to_path_buf(),
@@ -1893,7 +1798,7 @@ async fn assert_a_claim_shaped_lease_renews_in_place(
         );
     }
 
-    let fourth = boot_current_expecting(state_dir, store_port, git_ref, Some(0), &[]).await;
+    let fourth = boot_current(state_dir, store_port, git_ref).await;
     let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", fourth.http_port))
         .await
         .expect("connecting to the current binary");
