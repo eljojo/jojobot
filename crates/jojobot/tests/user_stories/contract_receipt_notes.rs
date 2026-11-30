@@ -219,3 +219,20 @@ async fn lean_receipts_keep_each_calls_warning_while_teaching_the_static_note_on
     assert!(matching.get("recorded_at_note").is_none(), "{matching}");
     assert!(matching["address"].is_string(), "{matching}");
 }
+
+#[tokio::test]
+async fn the_first_capture_of_a_session_names_all_three_corrections() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("person:milhouse", "Milhouse").await;
+
+    let first = s
+        .call(
+            "capture",
+            json!({"subject": "person:milhouse", "content": "bakes on Sundays"}),
+        )
+        .await;
+    let lines = first.teachings().join("\n");
+    for verb in ["update_fact", "archive", "retract"] {
+        assert!(lines.contains(verb), "{verb} is not taught: {lines}");
+    }
+}

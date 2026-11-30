@@ -35,20 +35,3 @@ async fn a_read_of_a_missing_document_opens_as_a_read_does() {
         .await;
     write.says("Nothing was written");
 }
-
-#[tokio::test]
-async fn the_first_capture_of_a_session_names_all_three_corrections() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:milhouse", "Milhouse").await;
-
-    let first = s
-        .call(
-            "capture",
-            json!({"subject": "person:milhouse", "content": "bakes on Sundays"}),
-        )
-        .await;
-    let lines = first.teachings().join("\n");
-    for verb in ["update_fact", "archive", "retract"] {
-        assert!(lines.contains(verb), "{verb} is not taught: {lines}");
-    }
-}

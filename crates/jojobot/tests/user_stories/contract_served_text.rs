@@ -97,3 +97,27 @@ async fn the_verbs_whose_refusal_carries_a_token_publish_the_override_arguments(
     s.call("capture", call).await;
     s.recall("bot:gamma").await.says("a note");
 }
+
+/// **A capability arrives as an argument on a verb that exists, and the document
+/// verbs are the served exception.** `view` is an argument of `recall` and no
+/// verb is named for a view; `read_document` and `put_document` are verbs.
+#[tokio::test]
+async fn a_capability_arrives_as_an_argument_and_the_document_verbs_are_served_verbs() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+
+    // The argument a view arrives as is published by the verb that reads.
+    let view = s.argument_description("recall", "view").await;
+    assert!(!view.trim().is_empty(), "recall publishes view");
+    // The negative: no verb is named for a view, and the verbs beside it are
+    // there, so the list that was read is the whole list.
+    s.has_no_verb_containing("view", &["recall", "search"])
+        .await;
+    // The exception: a document is read and written whole, by verbs.
+    let served = s.served_verbs().await;
+    for verb in ["read_document", "put_document"] {
+        assert!(
+            served.iter().any(|v| v == verb),
+            "{verb} is a served verb: {served:?}"
+        );
+    }
+}
