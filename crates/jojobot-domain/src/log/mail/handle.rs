@@ -77,7 +77,11 @@ impl Mail {
         let mut read = Some(read);
         let mut answer = None;
         if !self.port.lend(&mut |view| {
-            answer = Some(read.take().expect("the State is lent once")(view));
+            let claims = view.claims;
+            answer = Some(
+                read.take().expect("the State is lent once")(view)
+                    .map_err(|error| render_error(claims, error)),
+            );
         }) {
             return Err(MailboxError::Store(
                 "the mail State is not available".into(),
@@ -787,6 +791,14 @@ fn known(claims: &Claims, texts: &[&str]) -> mention::Roster {
         kinds,
         ..Default::default()
     }
+}
+
+fn render_error(claims: &Claims, mut error: MailboxError) -> MailboxError {
+    if let MailboxError::QuarantinedOnPurpose { reason, .. } = &mut error {
+        let roster = known(claims, &[reason]);
+        *reason = mention::rendered(&roster.kinds, reason, &roster);
+    }
+    error
 }
 
 fn render_messages<'a>(claims: &Claims, messages: impl Iterator<Item = &'a mut Message>) {
