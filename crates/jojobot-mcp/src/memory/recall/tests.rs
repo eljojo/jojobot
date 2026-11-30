@@ -9353,14 +9353,23 @@ async fn a_one_subject_recall_of_a_leaf_carries_no_children() {
 async fn a_thing_reached_by_a_walk_does_not_carry_a_child_count() {
     let jojobot = crate::harness::handler_shipped();
     project_with_children(&jojobot).await;
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            shape: Some("connection".into()),
+            object: Some("project:atlas".into()),
+            ..capture_args("work:sigma", "work connects to its project")
+        },
+    )
+    .await;
 
     let body = recall_json(
         &jojobot,
         RecallArgs {
             subject: Some("work:sigma".into()),
             follow: Some(FollowArgs {
-                shape: None,
-                relation: Some("parent".into()),
+                shape: Some("connection".into()),
+                relation: None,
                 direction: None,
                 depth: Some(1),
                 keeping: None,
@@ -9373,10 +9382,16 @@ async fn a_thing_reached_by_a_walk_does_not_carry_a_child_count() {
     )
     .await;
 
-    assert!(
-        !body.to_string().contains("how_to_list"),
-        "nothing in a leaf's answer says it is a parent: {body}"
-    );
+    let roots = body["objects"].as_array().expect("the root is returned");
+    assert_eq!(roots.len(), 1, "{body}");
+    assert_eq!(roots[0]["id"], "work:sigma", "{body}");
+    assert!(roots[0].get("children").is_none(), "{body}");
+    let connected = roots[0]["connected"]
+        .as_array()
+        .expect("the parent is reached");
+    assert_eq!(connected.len(), 1, "{body}");
+    assert_eq!(connected[0]["id"], "project:atlas", "{body}");
+    assert!(connected[0].get("children").is_none(), "{body}");
 }
 
 /// **A child folded into another thing is neither counted nor listed under its
