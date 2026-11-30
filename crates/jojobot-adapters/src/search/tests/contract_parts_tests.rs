@@ -53,7 +53,7 @@ async fn every_searchable_case_holds_alone_over_the_log() {
     let total = contract::case_count();
     let names = contract::case_names();
     let mut ran = 0usize;
-    for i in 0..total {
+    for (i, name) in names.iter().enumerate().take(total) {
         ran += tokio::spawn(async move {
             let world =
                 LogHarness::boot(&jojobot_domain::memory::owned::Provisions::default(), &[]).await;
@@ -67,7 +67,7 @@ async fn every_searchable_case_holds_alone_over_the_log() {
             .await
         })
         .await
-        .unwrap_or_else(|_| panic!("position {i}: {} fails alone over the log", names[i]));
+        .unwrap_or_else(|_| panic!("position {i}: {name} fails alone over the log"));
     }
     assert_eq!(
         ran,

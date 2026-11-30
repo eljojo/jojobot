@@ -104,8 +104,7 @@ async fn alone_contract_part(part: usize) {
         .await
         .expect("the store comes up");
     let mut failing = Vec::new();
-    let names = memory::case_names();
-    for (case, name) in names.iter().enumerate().take(to).skip(from) {
+    for case in from..to {
         let pool = migrated_database(&store, &format!("alone{case}"))
             .await
             .expect("a database of this case's own");
