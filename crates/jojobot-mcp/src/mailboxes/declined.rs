@@ -16,7 +16,6 @@ pub(crate) use codes::{MAILBOXES_REFUSAL_CODES, mailbox_refusal_code};
 ///
 /// Mail above or beside the caller stays unreadable, even in the archive.
 /// Posting asks its owner without reading it or taking delivery.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn not_yours(id: &MessageId, theirs: &MailboxName, above: bool) -> CallToolResult {
     let relation = if above {
         "above you on the chart"
@@ -52,7 +51,6 @@ pub(crate) enum BlockedBox {
 /// suspects you meant. A successful result carrying a structured payload, not a
 /// protocol error — the same shape the Memory verbs use, so one client-side
 /// branch handles both contexts.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn mailbox_blocked(
     attempted: &MailboxName,
     candidates: &[MailboxMatch],
@@ -120,7 +118,6 @@ pub(crate) fn mailbox_blocked_body(
 /// **The reason comes from the validator rather than from a copy of it here.**
 /// A subject can be refused for more than one fault, and a refusal that named
 /// one of them would be a catalogue that goes stale the day another is added.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn subject_declined(attempted: &str, said: &MailboxError) -> CallToolResult {
     mailbox_blocked_body(
         "SubjectDeclined",
@@ -150,7 +147,6 @@ pub(crate) fn subject_declined(attempted: &str, said: &MailboxError) -> CallTool
 /// what is malformed does not go in it. The detail is logged instead; see
 /// [`crate::boundary`]. What an agent needs is that retrying will not help
 /// and that the message is unhandled.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn mailbox_quarantined(
     code: &'static str,
     word: Option<FixBy>,
@@ -179,7 +175,6 @@ pub(crate) fn mailbox_quarantined(
 /// **Told apart from [`mailbox_quarantined`] in every word.** Damage says a
 /// person has to repair it; this says who decided and why, and never says
 /// "repair" at all — there is nothing broken here.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn mailbox_quarantined_on_purpose(
     code: &'static str,
     word: Option<FixBy>,
@@ -210,7 +205,6 @@ pub(crate) fn mailbox_quarantined_on_purpose(
 /// `mark_processed`, retiring or quarantining, and the two answers read alike
 /// on purpose: a bot's reach over mail it did not receive is one rule, not
 /// two.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn mailbox_not_your_message(
     code: &'static str,
     word: Option<FixBy>,
@@ -239,7 +233,6 @@ pub(crate) fn mailbox_not_your_message(
 /// quarantined card that names something jojobot cannot read. Different answers
 /// — one is repairable by a better id, the other only by a person on the board
 /// — in one shape.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn mailbox_declined(e: MailboxError) -> Result<CallToolResult, McpError> {
     mailbox_declined_arms(e)
 }
@@ -382,17 +375,17 @@ fn mailbox_malformed(
 
 /// Map a domain [`MailboxError`] to an MCP error, splitting client mistakes from
 /// server-side failures — the same split [`memory_error`] makes.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail tools.
 pub(crate) fn mailbox_error(e: MailboxError) -> McpError {
     let code = mailbox_refusal_code(&e);
     let word = mailbox_fix_by(&e);
-    // TEMPORARY(9.3.6) `q-936-answer-path` A7: protocol errors remain outside refuse.
-    crate::answer::stamp_error_code(mailbox_error_arms(e), word, code)
-}
-
-fn mailbox_error_arms(e: MailboxError) -> McpError {
     match e {
-        MailboxError::Indeterminate => McpError::internal_error(e.to_string(), None),
+        MailboxError::Indeterminate => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            e.to_string(),
+            None,
+            code,
+            word,
+        ),
         // **Backstops, not the intended answer.** Every one of these is a
         // caller mistake and `mailbox_declined` answers all of them as blocked
         // results with a way forward (rule 68). They are reached only by a verb
@@ -410,27 +403,44 @@ fn mailbox_error_arms(e: MailboxError) -> McpError {
         | MailboxError::CannotSupersede(_)
         | MailboxError::OwnerHasMultipleBoxes { .. }
         | MailboxError::NameTaken { .. }
-        | MailboxError::KindsNeverLoaded => McpError::invalid_params(e.to_string(), None),
+        | MailboxError::KindsNeverLoaded => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            e.to_string(),
+            None,
+            code,
+            word,
+        ),
         // Not a caller mistake, and not something a caller can fix by calling
         // differently: the store failed, which is a condition on the server
         // side.
-        MailboxError::Store(msg) => {
-            McpError::internal_error(crate::boundary::store_failed("this call", &msg), None)
-        }
+        MailboxError::Store(msg) => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            crate::boundary::store_failed("this call", &msg),
+            None,
+            code,
+            word,
+        ),
         // **A refusal is not an outage** — see the memory rail's own doc on
         // this shape: the store answered, and the same call meets the same
         // refusal.
-        MailboxError::Refused(rule) => {
-            McpError::internal_error(crate::boundary::refused("this call", &rule), None)
-        }
+        MailboxError::Refused(rule) => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            crate::boundary::refused("this call", &rule),
+            None,
+            code,
+            word,
+        ),
         // **A conflict is not a failure** — see the memory rail's own doc on
         // this shape. It reaches the caller through the same JSON-RPC error
         // shape as `Store` (a payload a client cannot act on is a server
         // fault whatever the underlying cause), but the sentence itself
         // says the opposite of `store_failed`'s: retry, not escalate.
-        MailboxError::Conflict => McpError::internal_error(
+        MailboxError::Conflict => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
             crate::boundary::conflict("this call", &MailboxError::Conflict.to_string()),
             None,
+            code,
+            word,
         ),
     }
 }

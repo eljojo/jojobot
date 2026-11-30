@@ -286,8 +286,11 @@ impl Jojobot {
             let folds = match field.folds.as_deref().map(str::trim) {
                 None | Some("") => Fold::Newest,
                 Some(token) => Fold::of_token(token).ok_or_else(|| {
-                    McpError::invalid_params(
+                    crate::answer::protocol_error(
+                        rmcp::model::ErrorCode::INVALID_PARAMS,
                         format!("'{token}' is no fold: use newest or sum"),
+                        None,
+                        "ProtocolError",
                         None,
                     )
                 })?,
@@ -596,15 +599,24 @@ fn why_no_field(set: &kinds::KindSet, token: &str) -> McpError {
         && holds.trim() == ValueType::Reference.as_token()
         && let Err(why) = set.resolve(kind.trim())
     {
-        return McpError::invalid_params(format!("'{token}': {why}"), None);
+        return crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            format!("'{token}': {why}"),
+            None,
+            "ProtocolError",
+            None,
+        );
     }
-    McpError::invalid_params(
+    crate::answer::protocol_error(
+        rmcp::model::ErrorCode::INVALID_PARAMS,
         format!(
             "'{token}' is no value type: use text, number, date, date_range, period, boolean, \
              reference or expression — and a reference may name the kind it points at, as 'reference:place', \
              using one of the kinds add_entity takes. Put 'list:' in front of any of them for a \
              key holding zero or more, as 'list:reference:person'"
         ),
+        None,
+        "ProtocolError",
         None,
     )
 }

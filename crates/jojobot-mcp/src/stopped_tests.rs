@@ -2,7 +2,7 @@
 //! The verbs' own cases (`resend_advice`, `request_ids_in_parts`) travel the
 //! surface; these hold the decision where it is made.
 
-use crate::answer::{FixBy, WayForward, stamp_error};
+use crate::answer::{FixBy, WayForward, protocol_error};
 use crate::stopped::Stopped;
 use jojobot_domain::mailbox::MailboxError;
 use jojobot_domain::memory::MemoryError;
@@ -105,7 +105,15 @@ fn an_answer_and_a_protocol_error_give_the_cause_their_word_names() {
         Stopped::Refused(why) => assert_eq!(why, "say it"),
         other => panic!("{other:?}"),
     }
-    let error = |word| stamp_error(McpError::internal_error("it ended", None), Some(word));
+    let error = |word| {
+        protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            "it ended",
+            None,
+            "ProtocolError",
+            Some(word),
+        )
+    };
     assert!(matches!(
         Stopped::of_error(&error(FixBy::Retry)),
         Stopped::Store

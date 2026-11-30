@@ -1055,8 +1055,11 @@ fn parse_clock(raw: Option<&str>) -> Result<graph::Clock, McpError> {
         None | Some("") | Some("recorded_on") => Ok(graph::Clock::RecordedOn),
         Some("taken_in") => Ok(graph::Clock::TakenIn),
         Some("happened_at") => Ok(graph::Clock::HappenedAt),
-        Some(other) => Err(McpError::invalid_params(
+        Some(other) => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!("clock must be recorded_on, taken_in or happened_at, got '{other}'"),
+            None,
+            "ProtocolError",
             None,
         )),
     }

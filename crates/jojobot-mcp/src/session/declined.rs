@@ -242,17 +242,17 @@ fn session_declined_arms(e: SessionError, sid: &str) -> Result<CallToolResult, M
 
 /// Map a [`SessionError`] to an MCP error, splitting client mistakes from
 /// server-side failures — the same split the other two contexts make.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, session-store call paths.
 pub(crate) fn session_error(e: SessionError) -> McpError {
     let code = session_refusal_code(&e);
     let word = session_fix_by(&e);
-    // TEMPORARY(9.3.6) `q-936-answer-path` A7: protocol errors remain outside refuse.
-    crate::answer::stamp_error_code(session_error_arms(e), word, code)
-}
-
-fn session_error_arms(e: SessionError) -> McpError {
     match e {
-        SessionError::Indeterminate => McpError::internal_error(e.to_string(), None),
+        SessionError::Indeterminate => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            e.to_string(),
+            None,
+            code,
+            word,
+        ),
         // **Backstops, not the intended answer.** Every one of these is a
         // caller mistake and `session_declined` answers all of them as blocked
         // results with a way forward (rule 68). They are reached only by a verb
@@ -265,32 +265,52 @@ fn session_error_arms(e: SessionError) -> McpError {
         | SessionError::NotWrapped { .. }
         | SessionError::NoEntries { .. }
         | SessionError::NotABeat { .. }
-        | SessionError::KindsNeverLoaded => McpError::invalid_params(e.to_string(), None),
+        | SessionError::KindsNeverLoaded => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            e.to_string(),
+            None,
+            code,
+            word,
+        ),
         // **The adapter's own account does not cross.** It names pages and
         // tables, which is its business and never a caller's — logged instead,
         // where an operator debugging a real failure wants it. See
         // [`crate::boundary`].
-        SessionError::Store(_) => McpError::internal_error(
+        SessionError::Store(_) => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
             crate::boundary::store_failed("this call", &e.to_string()),
             None,
+            code,
+            word,
         ),
-        SessionError::Unreadable { what } => {
-            McpError::internal_error(crate::boundary::damaged("this call", &what), None)
-        }
+        SessionError::Unreadable { what } => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            crate::boundary::damaged("this call", &what),
+            None,
+            code,
+            word,
+        ),
         // **A refusal is not an outage** — see the memory rail's own doc on
         // this shape: the store answered, and the same call meets the same
         // refusal.
-        SessionError::Refused(rule) => {
-            McpError::internal_error(crate::boundary::refused("this call", &rule), None)
-        }
+        SessionError::Refused(rule) => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            crate::boundary::refused("this call", &rule),
+            None,
+            code,
+            word,
+        ),
         // **A conflict is not a failure** — see the memory rail's own doc on
         // this shape. It reaches the caller through the same JSON-RPC error
         // shape as `Store` (a payload a client cannot act on is a server
         // fault whatever the underlying cause), but the sentence itself
         // says the opposite of `store_failed`'s: retry, not escalate.
-        SessionError::Conflict => McpError::internal_error(
+        SessionError::Conflict => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
             crate::boundary::conflict("this call", &SessionError::Conflict.to_string()),
             None,
+            code,
+            word,
         ),
     }
 }

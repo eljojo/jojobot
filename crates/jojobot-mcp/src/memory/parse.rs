@@ -36,10 +36,24 @@ pub(crate) type ParsedEdge = Result<Result<Option<Edge>, CallToolResult>, McpErr
 /// 'person'" has been handed a contradiction and no way forward (rule 68).
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, add_entity/recall/search/list_entities.
 pub(crate) fn parse_kind(set: &kinds::KindSet, raw: &str) -> Result<EntityKind, McpError> {
-    let token = kinds::KindToken::parse(raw)
-        .map_err(|why| McpError::invalid_params(format!("kind '{raw}': {why}"), None))?;
-    set.resolve(token.as_str())
-        .map_err(|why| McpError::invalid_params(format!("kind '{raw}': {why}"), None))
+    let token = kinds::KindToken::parse(raw).map_err(|why| {
+        crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            format!("kind '{raw}': {why}"),
+            None,
+            "ProtocolError",
+            None,
+        )
+    })?;
+    set.resolve(token.as_str()).map_err(|why| {
+        crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            format!("kind '{raw}': {why}"),
+            None,
+            "ProtocolError",
+            None,
+        )
+    })
 }
 
 /// Build an entity id from a `kind` argument and a handle that may be a bare
@@ -55,8 +69,11 @@ pub(crate) fn entity_id(
     match handle.trim().split_once(':') {
         None => Ok(EntityId::new(kind, handle)),
         Some((k, slug)) if set.resolve(k).ok() == Some(kind) => Ok(EntityId::new(kind, slug)),
-        Some((k, _)) => Err(McpError::invalid_params(
+        Some((k, _)) => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!("handle '{handle}' says kind '{k}' but kind is '{kind}'"),
+            None,
+            "ProtocolError",
             None,
         )),
     }
@@ -84,11 +101,14 @@ pub(crate) fn bot_id(name: &str) -> Result<EntityId, McpError> {
     match name.split_once(':') {
         None => Ok(EntityId::new(EntityKind::BOT, name)),
         Some(("bot", slug)) => Ok(EntityId::new(EntityKind::BOT, slug)),
-        Some((kind, _)) => Err(McpError::invalid_params(
+        Some((kind, _)) => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!(
                 "'{name}' is a {kind}, and this verb takes a bot — pass a bare name, or a handle \
                  with the bot kind on it"
             ),
+            None,
+            "ProtocolError",
             None,
         )),
     }
@@ -100,8 +120,11 @@ pub(crate) fn bot_id(name: &str) -> Result<EntityId, McpError> {
 pub(crate) fn parse_shape(raw: &str) -> Result<EdgeShape, McpError> {
     EdgeShape::from_token(raw).ok_or_else(|| {
         let shapes: Vec<&str> = EdgeShape::ALL.iter().map(|s| s.as_token()).collect();
-        McpError::invalid_params(
+        crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!("shape must be one of {}, got '{raw}'", shapes.join(", ")),
+            None,
+            "ProtocolError",
             None,
         )
     })
@@ -114,8 +137,11 @@ pub(crate) fn parse_shape(raw: &str) -> Result<EdgeShape, McpError> {
 pub(crate) fn parse_shape_filter(raw: &str) -> Result<EdgeShape, McpError> {
     EdgeShape::from_word(raw).ok_or_else(|| {
         let written: Vec<&str> = EdgeShape::ALL.iter().map(|s| s.as_token()).collect();
-        McpError::invalid_params(
+        crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!("shape must be one of {}, got '{raw}'", written.join(", ")),
+            None,
+            "ProtocolError",
             None,
         )
     })
@@ -131,7 +157,13 @@ pub(crate) fn parse_direction(raw: Option<&str>) -> Result<Direction, McpError> 
     match raw.map(str::trim).filter(|d| !d.is_empty()) {
         None => Ok(Direction::default()),
         Some(token) => Direction::of_token(token).ok_or_else(|| {
-            McpError::invalid_params(format!("direction must be out or in, got '{token}'"), None)
+            crate::answer::protocol_error(
+                rmcp::model::ErrorCode::INVALID_PARAMS,
+                format!("direction must be out or in, got '{token}'"),
+                None,
+                "ProtocolError",
+                None,
+            )
         }),
     }
 }
@@ -148,8 +180,11 @@ pub(crate) fn parse_scope(
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
         None => Ok(Scope::default()),
         Some(token) => Scope::of_token(token).ok_or_else(|| {
-            McpError::invalid_params(
+            crate::answer::protocol_error(
+                rmcp::model::ErrorCode::INVALID_PARAMS,
                 format!("scope must be thing or record, got '{token}'"),
+                None,
+                "ProtocolError",
                 None,
             )
         }),
@@ -166,8 +201,11 @@ pub(crate) fn parse_compare(
     match raw.map(str::trim).filter(|c| !c.is_empty()) {
         None => Ok(Compare::Equals),
         Some(token) => Compare::of_token(token).ok_or_else(|| {
-            McpError::invalid_params(
+            crate::answer::protocol_error(
+                rmcp::model::ErrorCode::INVALID_PARAMS,
                 format!("compare must be equals, before, after, less or greater, got '{token}'"),
+                None,
+                "ProtocolError",
                 None,
             )
         }),
@@ -219,7 +257,8 @@ pub(crate) fn parse_status(raw: &str) -> Result<FactStatus, McpError> {
     match raw.trim() {
         "active" => Ok(FactStatus::Active),
         "archived" => Ok(FactStatus::Archived),
-        "negated" => Err(McpError::invalid_params(
+        "negated" => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             "there is no 'negated' status: to record that something is NOT so, archive the \
              claim (status: 'archived', with a note saying why) and capture the replacement. \
              A rewrite of the content is for a mistyped or reworded claim. NOT FOR A PAST \
@@ -227,8 +266,11 @@ pub(crate) fn parse_status(raw: &str) -> Result<FactStatus, McpError> {
              archive it, or retract it."
                 .to_string(),
             None,
+            "ProtocolError",
+            None,
         )),
-        "superseded" | "retracted" => Err(McpError::invalid_params(
+        "superseded" | "retracted" => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!(
                 "there is no '{}' status: it is 'archived' now, whether the claim changed or \
                  was never true. A note on the record says which, and a replacement, if there \
@@ -236,9 +278,14 @@ pub(crate) fn parse_status(raw: &str) -> Result<FactStatus, McpError> {
                 raw.trim(),
             ),
             None,
+            "ProtocolError",
+            None,
         )),
-        other => Err(McpError::invalid_params(
+        other => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!("status must be 'active' or 'archived', got '{other}'"),
+            None,
+            "ProtocolError",
             None,
         )),
     }
@@ -264,13 +311,16 @@ pub(crate) fn parse_boot(raw: Option<&str>) -> Result<Boot, McpError> {
     match token {
         "always" => Ok(Boot::Always),
         "on-demand" => Ok(Boot::OnDemand),
-        other => Err(McpError::invalid_params(
+        other => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!(
                 "boot must be `always` or `on-demand`, got '{other}'. `always` marks this entity \
                  as part of the core an assistant loads every session; `on-demand` is the \
                  default. It does not name a mailbox — a bot's box is opened with the bot and is \
                  named for it."
             ),
+            None,
+            "ProtocolError",
             None,
         )),
     }
@@ -283,8 +333,11 @@ pub(crate) fn parse_one_provenance(raw: &str) -> Result<Provenance, McpError> {
         "testimony" => Ok(Provenance::Testimony),
         "observation" => Ok(Provenance::Observation),
         "inference" => Ok(Provenance::Inference),
-        other => Err(McpError::invalid_params(
+        other => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!("provenance must be 'testimony', 'observation' or 'inference', got '{other}'"),
+            None,
+            "ProtocolError",
             None,
         )),
     }
@@ -297,8 +350,11 @@ pub(crate) fn parse_provenance(raw: Option<&str>) -> Result<Provenance, McpError
         None | Some("") | Some("inference") => Ok(Provenance::Inference),
         Some("testimony") => Ok(Provenance::Testimony),
         Some("observation") => Ok(Provenance::Observation),
-        Some(other) => Err(McpError::invalid_params(
+        Some(other) => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!("provenance must be 'testimony', 'observation' or 'inference', got '{other}'"),
+            None,
+            "ProtocolError",
             None,
         )),
     }
@@ -315,8 +371,11 @@ pub(crate) fn parse_standing(raw: &str) -> Result<Standing, McpError> {
     match raw.trim() {
         "settled" => Ok(Standing::Settled),
         "open" => Ok(Standing::Open),
-        other => Err(McpError::invalid_params(
+        other => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!("standing must be 'settled' or 'open', got '{other}'"),
+            None,
+            "ProtocolError",
             None,
         )),
     }
@@ -348,11 +407,14 @@ pub(crate) fn parse_day(raw: Option<&str>) -> Result<Option<jiff::civil::Date>, 
         return Ok(None);
     };
     said.parse().map(Some).map_err(|_| {
-        McpError::invalid_params(
+        crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!(
                 "`today` is {said:?}, which is no day — send a calendar day as YYYY-MM-DD, or \
                  leave it off and the sweep answers on the clock"
             ),
+            None,
+            "ProtocolError",
             None,
         )
     })
@@ -365,12 +427,15 @@ pub(crate) fn parse_zone(raw: Option<&str>) -> Result<jiff::tz::TimeZone, McpErr
         return Ok(jiff::tz::TimeZone::UTC);
     };
     jiff::tz::TimeZone::get(name).map_err(|e| {
-        McpError::invalid_params(
+        crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!(
                 "'{name}' is no timezone this build can resolve: {e}. Send an IANA name, like \
                  'America/New_York' or 'Europe/Madrid', or send none and days are resolved in \
                  the instance's zone, or {FALLBACK_ZONE} when it has none."
             ),
+            None,
+            "ProtocolError",
             None,
         )
     })
@@ -396,7 +461,15 @@ pub(crate) fn parse_zone(raw: Option<&str>) -> Result<jiff::tz::TimeZone, McpErr
 /// uttered.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, date-consuming memory/session tools.
 pub(crate) fn parse_date(raw: Option<&str>) -> Result<Option<jiff::civil::Date>, McpError> {
-    jojobot_query_api::parse_date(raw).map_err(|error| McpError::invalid_params(error, None))
+    jojobot_query_api::parse_date(raw).map_err(|error| {
+        crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            error,
+            None,
+            "ProtocolError",
+            None,
+        )
+    })
 }
 
 #[cfg(test)]

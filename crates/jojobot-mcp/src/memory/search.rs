@@ -301,8 +301,11 @@ fn parse_rank_clock(raw: Option<&str>) -> Result<RankClock, McpError> {
     match raw.map(str::trim) {
         None | Some("") | Some("recorded_on") => Ok(RankClock::RecordedAt),
         Some("happened_at") => Ok(RankClock::HappenedAt),
-        Some(other) => Err(McpError::invalid_params(
+        Some(other) => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             format!("clock must be recorded_on or happened_at, got '{other}'"),
+            None,
+            "ProtocolError",
             None,
         )),
     }

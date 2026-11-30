@@ -171,7 +171,7 @@ pub(crate) struct WayForward {
 /// change retries the second forever, or gives up on the first. Every refusal
 /// carries one of three words: in the body of a blocked answer, written by
 /// [`WayForward::write_into`], and in the `data` of a protocol error, written
-/// by [`stamp_error`]. Each error type picks its word in ONE exhaustive match,
+/// by [`protocol_error`]. Each error type picks its word in ONE exhaustive match,
 /// so a kind added without a word does not compile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FixBy {
@@ -270,7 +270,7 @@ impl WayForward {
     }
 }
 
-/// **The word a protocol error carries**, as [`stamp_error`] put it in its
+/// **The word a protocol error carries**, as [`protocol_error`] put it in its
 /// `data`, or nothing when it carries none.
 pub(crate) fn fix_by_of(error: &McpError) -> Option<FixBy> {
     error
@@ -281,86 +281,32 @@ pub(crate) fn fix_by_of(error: &McpError) -> Option<FixBy> {
         .and_then(FixBy::of_token)
 }
 
-/// SDK parameter failures are error results, not protocol errors. Keep their
-/// content intact and give accounting the same bounded reason the client reads.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, all tool dispatch.
-pub(crate) fn normalize_refusal(
-    result: Result<CallToolResponse, McpError>,
-) -> Result<CallToolResponse, McpError> {
-    let mut response = result.map_err(stamp_missing_code)?;
-    if let CallToolResponse::Complete(answer) = &mut response
-        && answer.is_error == Some(true)
-    {
-        let mut body = answer
-            .structured_content
-            .take()
-            .or_else(|| {
-                answer.content.iter().find_map(|block| {
-                    serde_json::from_str::<serde_json::Value>(&block.as_text()?.text).ok()
-                })
-            })
-            .and_then(|body| body.as_object().cloned())
-            .unwrap_or_default();
-        let code = body
-            .get("refusal_code")
-            .and_then(serde_json::Value::as_str)
-            .map(|code| {
-                if listed_refusal_code(code) {
-                    code
-                } else {
-                    "unlisted"
-                }
-            })
-            .unwrap_or("InvalidArguments")
-            .to_string();
-        body.insert("refusal_code".into(), code.into());
-        answer.structured_content = Some(body.into());
-    }
-    Ok(response)
-}
-
-/// Router errors have no domain lane to name their reason.
-// TEMPORARY(9.3.6) `q-936-answer-path` A7: router errors remain outside refuse.
-pub(crate) fn stamp_missing_code(error: McpError) -> McpError {
-    if error
-        .data
-        .as_ref()
-        .and_then(|v| v.get("refusal_code"))
-        .is_some()
-    {
-        return error;
-    }
-    let word = fix_by_of(&error);
-    stamp_error(error, word)
-}
-
-pub(crate) fn stamp_error(error: McpError, word: Option<FixBy>) -> McpError {
-    stamp_error_code(error, word, "ProtocolError")
-}
-
-/// Keep the lane's reason beside its word without changing the error's prose.
-// TEMPORARY(9.3.6) `q-936-answer-path` A7: protocol errors remain outside refuse.
-pub(crate) fn stamp_error_code(
-    mut error: McpError,
-    word: Option<FixBy>,
+/// Build native protocol errors with their metadata before they leave a lane.
+pub(crate) fn protocol_error(
+    rpc_code: rmcp::model::ErrorCode,
+    message: impl Into<std::borrow::Cow<'static, str>>,
+    data: Option<serde_json::Value>,
     code: &'static str,
+    word: Option<FixBy>,
 ) -> McpError {
-    let mut data = error
-        .data
-        .take()
-        .and_then(|v| v.as_object().cloned())
+    let mut data = data
+        .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
-    data.insert("refusal_code".into(), code.into());
-    error.data = Some(data.into());
+    data.entry("refusal_code").or_insert(code.into());
     if let Some(word) = word {
-        let mut data = match error.data.take() {
-            Some(serde_json::Value::Object(fields)) => fields,
-            _ => serde_json::Map::new(),
-        };
         data.insert(FixBy::KEY.to_string(), word.as_token().into());
-        error.data = Some(serde_json::Value::Object(data));
     }
-    error
+    McpError::new(rpc_code, message, Some(data.into()))
+}
+
+/// The SDK's parameter failure stays an error result with its original text.
+pub(crate) fn parameter_error(
+    message: impl Into<std::borrow::Cow<'static, str>>,
+) -> CallToolResponse {
+    let message: std::borrow::Cow<'static, str> = message.into();
+    let mut result = CallToolResult::error(vec![ContentBlock::text(message)]);
+    result.structured_content = Some(serde_json::json!({"refusal_code":"InvalidArguments"}));
+    result.into()
 }
 
 impl From<String> for WayForward {
@@ -1548,17 +1494,27 @@ mod tests {
         assert_eq!(body["fix_by"], "retry", "{body}");
     }
 
-    /// Protocol failures keep their metadata until their answer path is ported.
+    /// Protocol failures carry their metadata from construction.
     #[test]
     fn protocol_errors_keep_the_word_in_data() {
-        let error = stamp_error(
-            McpError::internal_error("the store failed", None),
+        let error = protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            "the store failed",
+            None,
+            "ProtocolError",
             Some(FixBy::Retry),
         );
         assert_eq!(error.message, "the store failed");
         assert_eq!(error.data.expect("data")["fix_by"], "retry");
         assert_eq!(
-            stamp_error(McpError::internal_error("x", None), None).data,
+            protocol_error(
+                rmcp::model::ErrorCode::INTERNAL_ERROR,
+                "x",
+                None,
+                "ProtocolError",
+                None
+            )
+            .data,
             Some(serde_json::json!({"refusal_code": "ProtocolError"}))
         );
     }

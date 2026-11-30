@@ -664,13 +664,16 @@ impl Jojobot {
         // unknown provenance or edge shape is: nothing about the store is
         // wrong, and the vocabulary is closed.
         let Some(outcome) = attention::Outcome::of_token(outcome) else {
-            return Err(McpError::invalid_params(
+            return Err(crate::answer::protocol_error(
+                rmcp::model::ErrorCode::INVALID_PARAMS,
                 format!(
                     "check_in takes one of: {}",
                     attention::Outcome::ALL
                         .map(attention::Outcome::as_token)
                         .join(", ")
                 ),
+                None,
+                "ProtocolError",
                 None,
             ));
         };

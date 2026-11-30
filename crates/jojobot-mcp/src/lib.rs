@@ -656,7 +656,6 @@ impl ServerHandler for Jojobot {
         let (result, counted) = settings::CALL_BUDGET
             .scope(setting, self.serve_call(request, context))
             .await;
-        let result = crate::answer::normalize_refusal(result);
         if counted {
             self.count_call(verb, caller, named_bot, &result, started.elapsed())
                 .await;
@@ -802,6 +801,39 @@ impl ServerHandler for Jojobot {
 }
 
 impl Jojobot {
+    async fn call_route(
+        &self,
+        call: rmcp::handler::server::tool::ToolCallContext<'_, Self>,
+    ) -> Result<CallToolResponse, McpError> {
+        let name = call.name();
+        let route = self
+            .tool_router
+            .map
+            .get(name)
+            .filter(|_| self.tool_router.has_route(name))
+            .ok_or_else(|| {
+                crate::answer::protocol_error(
+                    ErrorCode::INVALID_PARAMS,
+                    "tool not found",
+                    None,
+                    "ProtocolError",
+                    None,
+                )
+            })?;
+        match (route.call)(call).await {
+            Ok(answer) => Ok(answer),
+            Err(error)
+                if error.code == ErrorCode::INVALID_PARAMS
+                    && error
+                        .message
+                        .starts_with("failed to deserialize parameters:") =>
+            {
+                Ok(crate::answer::parameter_error(error.message))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// **Everything a call does between its arrival and its answer**, and
     /// whether the answer is one to count: a spent request id answers from the
     /// ledger.
@@ -882,10 +914,9 @@ impl Jojobot {
             .scope(receipt_call.clone(), async {
                 match &scope {
                     Some((scope, _flight)) => {
-                        jojobot_domain::request::within(scope.clone(), self.tool_router.call(call))
-                            .await
+                        jojobot_domain::request::within(scope.clone(), self.call_route(call)).await
                     }
-                    None => self.tool_router.call(call).await,
+                    None => self.call_route(call).await,
                 }
             })
             .await;

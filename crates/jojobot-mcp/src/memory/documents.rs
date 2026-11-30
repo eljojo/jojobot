@@ -972,7 +972,13 @@ pub(crate) fn stopped_with(
             if let (Some(data), Some(carried)) = (data.as_object_mut(), carried.as_object()) {
                 data.extend(carried.clone());
             }
-            Err(McpError::new(error.code, words, Some(data)))
+            Err(crate::answer::protocol_error(
+                error.code,
+                words,
+                Some(data),
+                "ProtocolError",
+                None,
+            ))
         }
     }
 }

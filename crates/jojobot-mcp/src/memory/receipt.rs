@@ -40,10 +40,13 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
         (Some(check), None) => Ok(Receipt::Check(check.clone())),
         (None, Some(confirmed)) => {
             let on = parse_date(Some(&confirmed.on))?.ok_or_else(|| {
-                McpError::invalid_params(
+                crate::answer::protocol_error(
+                    rmcp::model::ErrorCode::INVALID_PARAMS,
                     "a confirmed receipt needs the day the operator confirmed it, `on`, as \
                      YYYY-MM-DD"
                         .to_string(),
+                    None,
+                    "ProtocolError",
                     None,
                 )
             })?;
@@ -52,11 +55,14 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
                 at: confirmed.at.clone(),
             })
         }
-        _ => Err(McpError::invalid_params(
+        _ => Err(crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
             "a receipt names exactly one of `check` (what was checked, written so another agent \
              can run it again) and `confirmed` (the operator confirmed it: `on` the day, `at` \
              where, a message id or the session)"
                 .to_string(),
+            None,
+            "ProtocolError",
             None,
         )),
     }

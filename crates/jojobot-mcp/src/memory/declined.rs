@@ -2320,26 +2320,24 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
 
 /// Map a domain [`MemoryError`] to an MCP error, splitting client mistakes
 /// (invalid params) from server-side failures.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, memory-store boundary paths.
 pub(crate) fn memory_error(e: MemoryError) -> McpError {
     if let MemoryError::MailboxRead(error) = e {
         return crate::mailboxes::mailbox_error(*error);
     }
     let code = memory_refusal_code(&e);
     let word = memory_fix_by(&e);
-    // TEMPORARY(9.3.6) `q-936-answer-path` A7: protocol errors remain outside refuse.
-    crate::answer::stamp_error_code(memory_error_arms(e), word, code)
-}
-
-fn memory_error_arms(e: MemoryError) -> McpError {
     match e {
         MemoryError::MailboxRead(error) => crate::mailboxes::mailbox_error(*error),
         MemoryError::HandleDeclined { .. }
         | MemoryError::RenameWouldUnseatTheOperator { .. }
         | MemoryError::MailboxRenameWouldChangeWhoMayRead { .. }
-        | MemoryError::MailboxRenameWouldCollide { .. } => {
-            McpError::invalid_params(e.to_string(), None)
-        }
+        | MemoryError::MailboxRenameWouldCollide { .. } => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            e.to_string(),
+            None,
+            code,
+            word,
+        ),
         // **Backstops, not the intended answer.** Every one of these is a
         // caller mistake and `memory_declined` answers all of them as blocked
         // results with a way forward (rule 68). They are reached only by a verb
@@ -2410,32 +2408,59 @@ fn memory_error_arms(e: MemoryError) -> McpError {
         | MemoryError::TestimonyRewritten { .. }
         | MemoryError::AppClaimRewritten { .. }
         | MemoryError::KeyInOtherBag { .. }
-        | MemoryError::UnstatedProvenance => McpError::invalid_params(e.to_string(), None),
-        MemoryError::Store(msg) => {
-            McpError::internal_error(crate::boundary::store_failed("this call", &msg), None)
-        }
-        MemoryError::Indeterminate => McpError::internal_error(e.to_string(), None),
+        | MemoryError::UnstatedProvenance => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            e.to_string(),
+            None,
+            code,
+            word,
+        ),
+        MemoryError::Store(msg) => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            crate::boundary::store_failed("this call", &msg),
+            None,
+            code,
+            word,
+        ),
+        MemoryError::Indeterminate => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            e.to_string(),
+            None,
+            code,
+            word,
+        ),
         // **Damage is not an outage.** The store answered and what it holds is
         // wrong; the sentence names the damage and says a person must repair it,
         // and never says to try again.
-        MemoryError::StoredDamage { what, .. } => {
-            McpError::internal_error(crate::boundary::damaged("this call", &what), None)
-        }
+        MemoryError::StoredDamage { what, .. } => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            crate::boundary::damaged("this call", &what),
+            None,
+            code,
+            word,
+        ),
         // **A refusal is not an outage** — see the domain's own doc on
         // [`MemoryError::Refused`]. The sentence says the store answered and that
         // sending the same call again meets the same refusal.
-        MemoryError::Refused(rule) => {
-            McpError::internal_error(crate::boundary::refused("this call", &rule), None)
-        }
+        MemoryError::Refused(rule) => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
+            crate::boundary::refused("this call", &rule),
+            None,
+            code,
+            word,
+        ),
         // **A conflict is not a failure** — see the domain's own doc on
         // [`MemoryError::Conflict`]. It reaches the caller through the same
         // JSON-RPC error shape as `Store` (rated with the same severity,
         // because a payload a client cannot act on is a server fault
         // whatever the underlying cause), but the sentence itself says the
         // opposite of `store_failed`'s: retry, not escalate.
-        MemoryError::Conflict => McpError::internal_error(
+        MemoryError::Conflict => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
             crate::boundary::conflict("this call", &MemoryError::Conflict.to_string()),
             None,
+            code,
+            word,
         ),
         // **Reaching this arm is itself the bug.** `FoldBehind` says the write
         // landed — every verb that can raise it (`capture`, `update_fact`,
@@ -2445,12 +2470,15 @@ fn memory_error_arms(e: MemoryError) -> McpError {
         // failed, which is exactly false; there is no channel through this
         // function that says otherwise, so a call site missing that handling
         // is what needs fixing, not this arm.
-        MemoryError::FoldBehind { .. } => McpError::internal_error(
+        MemoryError::FoldBehind { .. } => crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INTERNAL_ERROR,
             format!(
                 "{e}. This is not a failed write — the record landed. The verb that raised this \
                  is missing its fold-behind handling; that is the defect to fix."
             ),
             None,
+            code,
+            word,
         ),
     }
 }

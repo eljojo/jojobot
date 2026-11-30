@@ -85,3 +85,42 @@ fn refusal_scaffold_keeps_an_error_table_without_a_word() {
     ));
     assert!(body.get("fix_by").is_none());
 }
+
+#[test]
+fn a7c_native_protocol_constructor_keeps_wire_fields_and_partial_write_data() {
+    let error = protocol_error(
+        rmcp::model::ErrorCode::INTERNAL_ERROR,
+        "alpha",
+        Some(serde_json::json!({"landed":{"id":"thing:kettle"}})),
+        "ProtocolError",
+        Some(FixBy::Retry),
+    );
+    assert_eq!(error.code, rmcp::model::ErrorCode::INTERNAL_ERROR);
+    assert_eq!(error.message, "alpha");
+    assert_eq!(
+        error.data,
+        Some(
+            serde_json::json!({"landed":{"id":"thing:kettle"}, "refusal_code":"ProtocolError", "fix_by":"retry"})
+        )
+    );
+    let wrapped = protocol_error(error.code, "beta", error.data, "ProtocolError", None);
+    assert_eq!(wrapped.message, "beta");
+    assert_eq!(
+        wrapped.data.as_ref().unwrap()["landed"]["id"],
+        "thing:kettle"
+    );
+    assert_eq!(wrapped.data.as_ref().unwrap()["fix_by"], "retry");
+}
+
+#[test]
+fn a7c_sdk_parameter_error_is_built_with_its_code_and_original_text() {
+    let CallToolResponse::Complete(result) = parameter_error("alpha") else {
+        panic!("a complete parameter error")
+    };
+    assert_eq!(result.is_error, Some(true));
+    assert_eq!(result.content[0].as_text().unwrap().text, "alpha");
+    assert_eq!(
+        result.structured_content,
+        Some(serde_json::json!({"refusal_code":"InvalidArguments"}))
+    );
+}
