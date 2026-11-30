@@ -1333,15 +1333,54 @@ async fn leave_replacing(
 }
 
 async fn open_box(served: &Served, name: &str, owner: &str) {
+    let owner = EntityId(owner.into());
+    if served
+        .memory
+        .scan_entity(&owner)
+        .await
+        .expect("the owner lookup reads")
+        .is_none()
+    {
+        let mut new = NewEntity::new(owner.clone(), owner.slug(), "fixture");
+        match served
+            .writes
+            .add_entity(new.clone())
+            .await
+            .expect("the owner write answers")
+        {
+            jojobot_domain::memory::Guarded::Written(_) => {}
+            jojobot_domain::memory::Guarded::Blocked {
+                attempted,
+                candidates,
+            } => {
+                new.override_token = Some(jojobot_domain::memory::guard::override_token(
+                    &attempted,
+                    &candidates,
+                ));
+                new.override_reason = Some(
+                    "The mailbox bot and the existing role or work are distinct fixtures.".into(),
+                );
+                served
+                    .writes
+                    .add_entity(new)
+                    .await
+                    .expect("the owner write answers")
+                    .written()
+                    .expect("the distinct fixture owner is admitted");
+            }
+        }
+    }
     served
         .mailboxes
         .create_mailbox(
             &jojobot_domain::mailbox::MailboxName(name.into()),
-            &EntityId(owner.into()),
+            &owner,
             None,
         )
         .await
-        .expect("a box opens");
+        .expect("the box creation answers")
+        .written()
+        .expect("the box creation is admitted");
 }
 
 #[tokio::test]
