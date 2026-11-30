@@ -575,6 +575,7 @@ pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
         | MemoryError::InvalidQuery { .. }
         | MemoryError::InvalidType { .. }
         | MemoryError::ShippedType { .. }
+        | MemoryError::RefusalForFoldMoves { .. }
         | MemoryError::RepeatsShipped
         | MemoryError::BreaksFit { .. }
         | MemoryError::UnmetNeeds { .. }
@@ -1050,6 +1051,17 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
                  only the part you are adding — what you write is kept beside what is already \
                  there, and a read hands back both."
             ),
+        )),
+        MemoryError::RefusalForFoldMoves {
+            incoming,
+            moved,
+            token,
+            reason_owed,
+        } => Ok(super::declare_type::refusal_for_fold_moves(
+            &incoming,
+            &moved,
+            &token,
+            reason_owed,
         )),
         MemoryError::ShippedType {
             ref name,
@@ -2353,6 +2365,7 @@ pub(crate) fn memory_error(e: MemoryError) -> McpError {
         | MemoryError::InvalidQuery(_)
         | MemoryError::InvalidType(_)
         | MemoryError::ShippedType { .. }
+        | MemoryError::RefusalForFoldMoves { .. }
         | MemoryError::RepeatsShipped
         | MemoryError::BreaksFit { .. }
         | MemoryError::UnmetNeeds { .. }

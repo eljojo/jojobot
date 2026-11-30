@@ -25,6 +25,7 @@ use super::entity_write::{
 use super::import::live;
 use super::lease_home::{LeaseHome, after_append, renew_in_place, renewal_moment};
 use super::patch_write;
+use super::type_change::{FoldOverride, TypeDeclaration};
 use super::{
     ClaimEvent, Declined, MergeRequest, RenameInputs, RenameRequest, State, WritePort, job,
     prepare_merge, prepare_rename,
@@ -2339,19 +2340,45 @@ impl Writes {
         declared: types::DeclaredType,
         by_session: Option<&str>,
     ) -> Result<types::DeclaredType, MemoryError> {
+        self.declare_type_job(declared, by_session, None)
+            .await
+            .map(|change| change.declared)
+    }
+
+    /// A caller's declaration judges fold changes inside the writer's queued job.
+    pub async fn declare_type_with_override(
+        &self,
+        declared: types::DeclaredType,
+        by_session: Option<&str>,
+        token: Option<String>,
+        reason: Option<String>,
+    ) -> Result<TypeDeclaration, MemoryError> {
+        self.declare_type_job(declared, by_session, Some(FoldOverride { token, reason }))
+            .await
+    }
+
+    async fn declare_type_job(
+        &self,
+        declared: types::DeclaredType,
+        by_session: Option<&str>,
+        override_words: Option<FoldOverride>,
+    ) -> Result<TypeDeclaration, MemoryError> {
         if self.runs_serially()? {
             let me = self.clone();
             let session = by_session.map(str::to_string);
             return self
                 .counted_serially(
                     "declare_type",
-                    Box::pin(async move { me.declare_type_in(declared, session.as_deref()).await }),
+                    Box::pin(async move {
+                        me.declare_type_in(declared, session.as_deref(), override_words)
+                            .await
+                    }),
                 )
                 .await;
         }
         self.counted(
             "declare_type",
-            Box::pin(self.declare_type_in(declared, by_session)),
+            Box::pin(self.declare_type_in(declared, by_session, override_words)),
         )
         .await
     }
@@ -2363,7 +2390,8 @@ impl Writes {
         &self,
         declared: types::DeclaredType,
         by_session: Option<&str>,
-    ) -> Result<types::DeclaredType, MemoryError> {
+        override_words: Option<FoldOverride>,
+    ) -> Result<TypeDeclaration, MemoryError> {
         let Some(log) = &self.log else {
             return Err(no_log());
         };
@@ -2379,18 +2407,42 @@ impl Writes {
                 by_session.map(str::to_string),
             )
         })??;
+        let moved = if let Some(FoldOverride { token, reason }) = &override_words {
+            let moved =
+                log.read(|state| super::type_change::fold_moves_on_held_keys(state, &declared))?;
+            if !moved.is_empty() {
+                let expected = super::type_change::fold_move_token(&declared, &moved);
+                if token.as_deref() != Some(expected.as_str())
+                    || memory::guard::kept_override_reason(token.as_deref(), reason.as_deref())
+                        .is_none()
+                {
+                    return Err(MemoryError::RefusalForFoldMoves {
+                        incoming: Box::new(declared),
+                        moved,
+                        token: expected,
+                        reason_owed: token.is_some()
+                            && reason
+                                .as_deref()
+                                .is_none_or(|reason| reason.trim().is_empty()),
+                    });
+                }
+            }
+            moved
+        } else {
+            Vec::new()
+        };
         let landed = format!("{{\"name\":{}}}", crate::request::json_text(&declared.name));
         let receipt = crate::request::take().map(|reservation| (reservation, landed));
         // A declaration the State holds makes no event: with no id to spend there is
         // nothing to append, and the call answers as landed.
         if events.is_empty() && receipt.is_none() {
-            return Ok(declared);
+            return Ok(TypeDeclaration { declared, moved });
         }
         log.port
             .submit(receipt, Vec::new(), events.clone(), at)
             .await?;
         log.landed(&call, &events).await;
-        Ok(declared)
+        Ok(TypeDeclaration { declared, moved })
     }
 }
 

@@ -21,7 +21,7 @@
 
 use super::*;
 use jojobot_domain::memory::kinds;
-use jojobot_domain::memory::types::{FoldMove, folds_moved_by};
+use jojobot_domain::memory::types::FoldMove;
 
 /// One key of a type, and what it holds.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -334,52 +334,33 @@ impl Jojobot {
         if let Err(invalid) = jojobot_domain::memory::types::validate_type_in(&kinds, &incoming) {
             return memory_declined("declare_type", invalid).map(Err);
         }
-        let held = self.reads.declared_types().await.map_err(memory_error)?;
-        let moved = self
-            .fold_moves_on_held_keys(&incoming, &held)
-            .await
-            .map_err(memory_error)?;
-        let mut overridden: Option<String> = None;
-        if !moved.is_empty() {
-            let token = fold_move_token(&incoming, &moved);
-            let lifted = args.override_token().is_some_and(|sent| sent == token);
-            match jojobot_domain::memory::guard::kept_override_reason(
-                args.override_token(),
-                args.override_reason(),
-            ) {
-                Some(reason) if lifted => overridden = Some(reason.to_string()),
-                _ => {
-                    return Ok(Err(refusal_for_fold_moves(
-                        &incoming,
-                        &moved,
-                        &token,
-                        &TokenSlot::from(&args),
-                    )));
-                }
-            }
-        }
-
         // **The declaration as it stood, read before the write replaces it.**
         let before = self
             .reads
             .declared_types()
             .await
             .map(|types| types.into_iter().find(|t| t.name == args.name.trim()));
-        let declared = match jojobot_domain::request::armed(
-            self.writes
-                .declare_type(DeclaredType::new(&args.name, fields), by_session),
-        )
+        let change = match jojobot_domain::request::armed(self.writes.declare_type_with_override(
+            DeclaredType::new(&args.name, fields),
+            by_session,
+            args.override_token().map(str::to_string),
+            args.override_reason().map(str::to_string),
+        ))
         .await
         {
             Ok(declared) => declared,
             Err(e) => return memory_declined("declare_type", e).map(Err),
         };
+        let declared = change.declared;
+        let moved = change.moved;
         // **The override is logged before anything else is read**, so a read that
         // fails after the write still leaves the one record of it that outlives the
         // receipt (rule 545). A held value is never logged: only the type, the keys
         // whose fold moved and how many things hold each, and the reason as one
         // capped line.
-        if let Some(reason) = &overridden {
+        if !moved.is_empty()
+            && let Some(reason) = args.override_reason().map(str::trim)
+        {
             let keys = moved
                 .iter()
                 .map(|(change, things)| format!("{}={things}", change.key))
@@ -432,10 +413,12 @@ impl Jojobot {
             })
             .collect();
         crate::answer::note_delta(&mut body, trimmed);
-        if let Some(reason) = &overridden {
+        if !moved.is_empty()
+            && let Some(reason) = args.override_reason().map(str::trim)
+        {
             // **The override and its reason are kept twice** (rule 545): in the
             // receipt, and in the server log written above.
-            body["override_reason"] = reason.clone().into();
+            body["override_reason"] = reason.into();
         }
         if !moved.is_empty() {
             body["fold_moved"] = moved
@@ -460,39 +443,6 @@ impl Jojobot {
     }
 }
 
-impl Jojobot {
-    /// **The keys `incoming` would fold differently, with how many things hold
-    /// each**, leaving out any key nothing holds (rule 498: whether a fold moves is
-    /// [`folds_moved_by`]'s answer; this adds only who is affected). A thing holds
-    /// a key when its fields carry it; a thing folded into another is read through
-    /// the survivor, and an archived thing still reads back what it holds.
-    async fn fold_moves_on_held_keys(
-        &self,
-        incoming: &DeclaredType,
-        held: &[DeclaredType],
-    ) -> Result<Vec<(FoldMove, usize)>, MemoryError> {
-        let moves = folds_moved_by(incoming, held);
-        if moves.is_empty() {
-            return Ok(Vec::new());
-        }
-        let things = self.reads.list_entities(None).await?;
-        let mut counts = vec![0usize; moves.len()];
-        for thing in things.iter().filter(|thing| thing.merged_into.is_none()) {
-            let fields = self.reads.fields(&thing.id).await?;
-            for (at, change) in moves.iter().enumerate() {
-                if fields.keys().any(|key| key.trim() == change.key) {
-                    counts[at] += 1;
-                }
-            }
-        }
-        Ok(moves
-            .into_iter()
-            .zip(counts)
-            .filter(|(_, things)| *things > 0)
-            .collect())
-    }
-}
-
 /// **The most characters of an override reason the server log keeps.**
 const LOGGED_REASON_CHARS: usize = 300;
 
@@ -508,38 +458,13 @@ fn loggable(reason: &str) -> String {
         .to_string()
 }
 
-/// **The token that lifts the refusal of one declaration's fold moves, and no
-/// other**: a function of the type's name, of each key with how it would fold and
-/// of the keys the declaration names.
-fn fold_move_token(incoming: &DeclaredType, moved: &[(FoldMove, usize)]) -> String {
-    let what = moved
-        .iter()
-        .map(|(change, _)| {
-            format!(
-                "{}:{}>{}",
-                change.key,
-                change.from.as_token(),
-                change.to.as_token()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(",");
-    // **The declaration's keys are part of what the token answers for**, so a token
-    // from the refusal of one declaration lifts no other of the same name.
-    let declared = format!("{:?}", incoming.fields);
-    jojobot_domain::memory::guard::override_token(
-        &EntityId(format!("type:{}#{what}#{declared}", incoming.name)),
-        &[],
-    )
-}
-
 /// **The refusal**: each key, how it reads now and would read, how many things
 /// would change, and what lifts it.
-fn refusal_for_fold_moves(
+pub(super) fn refusal_for_fold_moves(
     incoming: &DeclaredType,
     moved: &[(FoldMove, usize)],
     token: &str,
-    slot: &TokenSlot,
+    reason_owed: bool,
 ) -> CallToolResult {
     let words = |fold: Fold| match fold {
         Fold::Sum => "a total of its writes",
@@ -558,7 +483,7 @@ fn refusal_for_fold_moves(
         })
         .collect::<Vec<_>>()
         .join("; ");
-    let advice = if slot.reason_owed() {
+    let advice = if reason_owed {
         format!(
             "Nothing was written. The override_token was not enough: lifting this takes a \
              reason. Re-call declare_type with override_token: \"{token}\" and \
@@ -812,6 +737,39 @@ mod tests {
             .collect()
     }
 
+    #[tokio::test]
+    async fn a_declaration_reads_held_keys_after_a_write_ahead_in_the_queue() {
+        for raced in [false, true] {
+            let (jojobot, world) = handler_staged();
+            writing_as(&jojobot);
+            crate::memory::testing::ensure(&jojobot, "thing:kettle").await;
+            let jojobot = if raced {
+                handler_on(
+                    &world.racing_a_write_ahead_in_the_queue("thing:kettle", &[("visits", "3")]),
+                )
+            } else {
+                jojobot
+            };
+            writing_as(&jojobot);
+            let answer = json_of(&declared(&jojobot, naming_visits("tally", "visits", true)).await);
+            assert_eq!(
+                answer["status"] == "blocked",
+                raced,
+                "raced={raced}: {answer}"
+            );
+            assert_eq!(
+                type_names(&jojobot).await.contains(&"tally".to_string()),
+                !raced,
+                "a refused declaration writes nothing: {answer}"
+            );
+            assert_eq!(
+                kettle_visits(&jojobot).await.as_deref(),
+                raced.then_some("3"),
+                "the queued write is visible without changing its fold"
+            );
+        }
+    }
+
     /// 🚨 **A declaration never silently changes what an existing thing reads
     /// back.** A thing wrote `visits` 3 then 5 and reads 5. A type that counts
     /// `visits` would make it read 8, for every thing holding the key, so the
@@ -951,8 +909,24 @@ mod tests {
         assert!(advice.contains("1 thing would change"), "{advice}");
     }
 
+    async fn a_read_fault_does_not_bypass_the_fold_guard(healthy: Jojobot, watching: Jojobot) {
+        writing_as(&healthy);
+        writing_as(&watching);
+        kettle_with_visits(&healthy).await;
+        let refused = blocked(&declared(&watching, naming_visits("tally", "visits", true)).await);
+        assert_eq!(refused["refusal_code"], "RefusalForFoldMoves", "{refused}");
+        assert!(
+            refused["how_to_proceed"]
+                .as_str()
+                .is_some_and(|advice| advice.contains("1 thing would change")),
+            "{refused}"
+        );
+        assert!(!type_names(&healthy).await.contains(&"tally".to_string()));
+        assert_eq!(kettle_visits(&healthy).await.as_deref(), Some("5"));
+    }
+
     #[tokio::test]
-    async fn a_declaration_is_refused_when_the_declared_types_cannot_be_read() {
+    async fn a_declaration_counts_held_keys_when_the_declared_types_cannot_be_read() {
         let (healthy, watching) =
             crate::memory::testing::healthy_and_failing_read_of("declared_types");
         let observed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -966,7 +940,7 @@ mod tests {
             }
             Ok(())
         }));
-        a_failed_read_refuses_the_declaration(healthy, watching).await;
+        a_read_fault_does_not_bypass_the_fold_guard(healthy, watching).await;
         assert_eq!(observed.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
@@ -999,21 +973,19 @@ mod tests {
         );
     }
 
-    /// **The listing of things alone fails**, and the guard that asks which things hold
-    /// the key still refuses the declaration instead of finding none.
+    /// A failed listing read cannot hide a key the queued State holds.
     #[tokio::test]
-    async fn a_declaration_is_refused_when_the_listing_alone_cannot_be_read() {
+    async fn a_declaration_counts_held_keys_when_the_listing_alone_cannot_be_read() {
         let (healthy, watching) =
             crate::memory::testing::healthy_and_failing_read_of("list_entities");
-        a_failed_read_refuses_the_declaration(healthy, watching).await;
+        a_read_fault_does_not_bypass_the_fold_guard(healthy, watching).await;
     }
 
-    /// **The fields of a thing alone fail**, and the guard refuses the declaration
-    /// instead of counting the thing as one that holds nothing.
+    /// A failed fields read cannot hide a key the queued State holds.
     #[tokio::test]
-    async fn a_declaration_is_refused_when_a_things_fields_alone_cannot_be_read() {
+    async fn a_declaration_counts_held_keys_when_a_things_fields_alone_cannot_be_read() {
         let (healthy, watching) = crate::memory::testing::healthy_and_failing_read_of("fields");
-        a_failed_read_refuses_the_declaration(healthy, watching).await;
+        a_read_fault_does_not_bypass_the_fold_guard(healthy, watching).await;
     }
 
     /// **What the process's one log sink has kept**, installed on first use. It

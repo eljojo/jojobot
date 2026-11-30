@@ -13,6 +13,79 @@ use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::{DeclaredType, Field, KindKeysPlan, Kinds, Origin};
 use crate::memory::{MemoryError, types};
 
+/// The written declaration and the fold changes admitted by its queued decision.
+pub struct TypeDeclaration {
+    pub declared: DeclaredType,
+    pub moved: Vec<(types::FoldMove, usize)>,
+}
+
+pub(super) struct FoldOverride {
+    pub token: Option<String>,
+    pub reason: Option<String>,
+}
+
+/// **The keys `incoming` would fold differently, with how many things hold
+/// each**, leaving out any key nothing holds (rule 498: whether a fold moves is
+/// [`types::folds_moved_by`]'s answer; this adds only who is affected). A thing holds
+/// a key when its fields carry it; a thing folded into another is read through
+/// the survivor, and an archived thing still reads back what it holds.
+pub fn fold_moves_on_held_keys(
+    state: &State,
+    incoming: &DeclaredType,
+) -> Vec<(types::FoldMove, usize)> {
+    let held = state.declared_types();
+    let moves = types::folds_moved_by(incoming, &held);
+    if moves.is_empty() {
+        return Vec::new();
+    }
+    let mut counts = vec![0usize; moves.len()];
+    for thing in state
+        .listing()
+        .iter()
+        .filter(|thing| thing.merged_into.is_none())
+    {
+        let Some(object) = state.resolve(&thing.id.0) else {
+            continue;
+        };
+        let fields = state.fields(object, &held);
+        for (at, change) in moves.iter().enumerate() {
+            if fields.keys().any(|key| key.trim() == change.key) {
+                counts[at] += 1;
+            }
+        }
+    }
+    moves
+        .into_iter()
+        .zip(counts)
+        .filter(|(_, things)| *things > 0)
+        .collect()
+}
+
+/// **The token that lifts the refusal of one declaration's fold moves, and no
+/// other**: a function of the type's name, of each key with how it would fold and
+/// of the keys the declaration names.
+pub fn fold_move_token(incoming: &DeclaredType, moved: &[(types::FoldMove, usize)]) -> String {
+    let what = moved
+        .iter()
+        .map(|(change, _)| {
+            format!(
+                "{}:{}>{}",
+                change.key,
+                change.from.as_token(),
+                change.to.as_token()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    // **The declaration's keys are part of what the token answers for**, so a token
+    // from the refusal of one declaration lifts no other of the same name.
+    let declared = format!("{:?}", incoming.fields);
+    crate::memory::guard::override_token(
+        &crate::memory::EntityId(format!("type:{}#{what}#{declared}", incoming.name)),
+        &[],
+    )
+}
+
 /// The events of declaring `declared` when the State holds `held` for its name:
 /// none when the State already holds exactly this declaration, so a seed run
 /// over a log that holds the shipped types leaves the log as it was, and one

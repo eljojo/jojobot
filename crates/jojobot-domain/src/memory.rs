@@ -5849,6 +5849,14 @@ pub enum Landed {
 /// these; the domain and the MCP layer speak only this vocabulary.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MemoryError {
+    /// A declaration changes how keys already held are folded (rule 472).
+    #[error("the declaration of '{incoming_name}' changes how held keys fold", incoming_name = .incoming.name)]
+    RefusalForFoldMoves {
+        incoming: Box<types::DeclaredType>,
+        moved: Vec<(types::FoldMove, usize)>,
+        token: String,
+        reason_owed: bool,
+    },
     /// The owner and chart heads are the callers that may change a role object.
     #[error("the role '{role}' may only be changed by its owner or a chart head")]
     HandleDeclined {

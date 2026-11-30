@@ -18,6 +18,7 @@ memory_refusal_code, MEMORY_REFUSAL_CODES, MemoryError;
     InvalidQuery(..),
     InvalidType(..),
     ShippedType { .. },
+    RefusalForFoldMoves { .. },
     RepeatsShipped,
     BreaksFit { .. },
     UnmetNeeds { .. },
