@@ -10,7 +10,8 @@
 
 use super::*;
 use crate::memory::testing::{SpySearch, add_args};
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+use jojobot_domain::log::mail::Mail;
+
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use rmcp::handler::server::wrapper::Parameters;
@@ -137,6 +138,7 @@ fn served_declaring(
 pub(crate) struct Served {
     pub(crate) reads: jojobot_domain::log::claims::Reads,
     pub(crate) writes: jojobot_domain::log::claims::Writes,
+    pub(crate) mail: Arc<Mail>,
     harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
     /// The indexes built over this world, filled again after a staged write: a staged write
     /// is raw events in the log, which the write verbs' publication never tells them of.
@@ -144,6 +146,15 @@ pub(crate) struct Served {
 }
 
 impl Served {
+    pub(crate) async fn unreadable_mail(
+        &self,
+        name: &jojobot_domain::mailbox::MailboxName,
+        id: &jojobot_domain::mailbox::MessageId,
+        why: &str,
+    ) {
+        self.harness.unreadable_mail(name, id, why).await;
+    }
+
     /// The writer this world's verbs commit through.
     pub(crate) fn writer(&self) -> jojobot_adapters::writer::Writer {
         self.harness.writer()
@@ -173,6 +184,7 @@ impl Served {
         Served {
             reads: harness.reads.clone(),
             writes: harness.writes.clone(),
+            mail: harness.mail.clone(),
             harness: Arc::new(harness),
             indexes: Default::default(),
         }
@@ -198,6 +210,7 @@ impl Served {
         Served {
             reads: self.reads.clone(),
             writes: self.writes.clone().with_must_decision(decide),
+            mail: self.mail.clone(),
             harness: self.harness.clone(),
             indexes: self.indexes.clone(),
         }
@@ -260,6 +273,7 @@ impl Served {
         Served {
             reads: self.reads.clone(),
             writes,
+            mail: self.mail.clone(),
             harness: self.harness.clone(),
             indexes: self.indexes.clone(),
         }
@@ -499,6 +513,7 @@ impl Served {
         Served {
             reads: self.reads.clone(),
             writes,
+            mail: self.mail.clone(),
             harness: self.harness.clone(),
             indexes: self.indexes.clone(),
         }
@@ -1121,7 +1136,7 @@ pub(crate) fn handler_on(served: &Served) -> Jojobot {
             writes: served.writes.clone(),
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1140,7 +1155,7 @@ pub(crate) fn handler_on_registry(
             writes: served.writes.clone(),
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         registry,
@@ -1156,7 +1171,7 @@ pub(crate) fn handler_on_searching(served: &Served, search: Arc<SpySearch>) -> J
             writes: served.writes.clone(),
         },
         search,
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1165,7 +1180,7 @@ pub(crate) fn handler_on_searching(served: &Served, search: Arc<SpySearch>) -> J
 
 /// Run `future` to its end on a thread of its own, so a synchronous test constructor can
 /// call an async harness verb inside or outside a runtime.
-fn on_a_runtime<T: Send>(future: impl std::future::Future<Output = T> + Send) -> T {
+pub(crate) fn on_a_runtime<T: Send>(future: impl std::future::Future<Output = T> + Send) -> T {
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
@@ -1190,7 +1205,7 @@ pub(crate) fn handler_staged() -> (Jojobot, Served) {
             writes: served.writes.clone(),
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1206,7 +1221,7 @@ pub(crate) fn handler() -> Jojobot {
             writes: served.writes,
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1225,7 +1240,7 @@ pub(crate) fn handler_bare() -> Jojobot {
             writes: served.writes,
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1248,7 +1263,7 @@ pub(crate) fn handler_declaring(
             writes: served.writes,
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1281,7 +1296,7 @@ pub(crate) fn handler_shipped() -> Jojobot {
             writes: served.writes,
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1348,7 +1363,7 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
             writes: harness.writes,
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        harness.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1361,7 +1376,6 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
 /// so a case that expects `bot:assistant` or `topic:instance` finds them. The
 /// mailboxes are the ones the identities' boxes open in.
 pub(crate) async fn log_booted(
-    mailboxes: &Arc<dyn Mailboxes>,
     clock: jojobot_domain::clock::Clock,
 ) -> jojobot_adapters::testing::log_harness::LogHarness {
     let shipped: Vec<_> = jojobot_domain::memory::kinds::shipped_declarations()
@@ -1374,7 +1388,7 @@ pub(crate) async fn log_booted(
         &shipped,
     )
     .await;
-    crate::seed::startup_seeds(&harness.writes, &harness.reads, mailboxes, &clock).await;
+    crate::seed::startup_seeds(&harness.writes, &harness.reads, &harness.mail, &clock).await;
     harness
 }
 
@@ -1417,7 +1431,7 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
             writes: served.writes,
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1491,7 +1505,7 @@ fn indexed_over_reads(
             writes: served.writes.clone(),
         },
         search,
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1508,7 +1522,7 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
             writes: served.writes,
         },
         spy,
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -1931,8 +1945,8 @@ mod log_boot_tests {
     /// types are declared, and a second boot over the same seeds adds nothing.
     #[tokio::test]
     async fn a_stack_booted_on_the_log_holds_what_the_startup_passes_seed() {
-        let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let harness = log_booted(&mailboxes, jojobot_domain::clock::Clock::Real).await;
+        let harness = log_booted(jojobot_domain::clock::Clock::Real).await;
+        let mailboxes = harness.mail.clone();
         let held: Vec<String> = harness
             .reads
             .list_entities(None)

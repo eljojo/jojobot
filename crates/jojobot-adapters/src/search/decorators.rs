@@ -379,7 +379,7 @@ impl Refresh for IndexedMemory {
 #[derive(Clone)]
 pub struct IndexedMailboxes {
     writer: crate::writer::Writer,
-    inner: Arc<dyn Mailboxes>,
+    inner: Arc<jojobot_domain::log::mail::Mail>,
     index: Arc<FullTextIndex>,
     /// **The port's change count when the index last held the whole board**,
     /// or `NOT_SEEN`. A refresh that finds the same count and no failure on
@@ -408,7 +408,7 @@ impl IndexedMailboxes {
     /// published after it, and no board copy is older than a change that a later
     /// count covers. The order is the index's, so two decorators over one index
     /// share it. A search that finds the count current takes no part in it.
-    pub fn new(inner: Arc<dyn Mailboxes>, index: Arc<FullTextIndex>) -> Self {
+    pub fn new(inner: Arc<jojobot_domain::log::mail::Mail>, index: Arc<FullTextIndex>) -> Self {
         IndexedMailboxes {
             writer: index.owner(),
             inner,
@@ -498,57 +498,34 @@ impl IndexedMailboxes {
             .collect())
     }
 
-    /// Index the messages a verb just wrote or changed, each when its box is on
-    /// the board and no person owns it. **A board that does not list the box
-    /// leaves the message out**: the next refresh reads the whole board and
-    /// indexes it if it belongs there, while a message wrongly indexed could
-    /// not be taken back.
-    ///
-    /// **The boxes are listed once for the whole batch**, never once per
-    /// message: the listing is a tally of every box, so a delivery of many
-    /// messages would otherwise cost the boxes times the messages.
-    ///
-    /// **A board that cannot be listed leaves the messages out and says so.**
-    /// The index cannot tell whose box each one is, so it holds an older board
-    /// than the store does; the mail half is marked behind and the reason is
-    /// logged, the same way a board read that fails in a refresh is. The verb
-    /// itself succeeded and is not failed for it.
-    async fn reindex(&self, messages: &[&Message]) -> Result<(), MailboxError> {
-        if messages.is_empty() {
-            return Ok(());
+    async fn absorb(
+        &self,
+        ids: &[jojobot_domain::mailbox::MessageId],
+        range: jojobot_domain::log::Range,
+    ) {
+        let began = self.index.reading_begins();
+        let indexed = async {
+            let public = self.public_boxes().await?;
+            let changed = self.inner.messages_by_id(ids).await?;
+            let mut board = self
+                .index
+                .messages
+                .read()
+                .expect("mail mirror poisoned")
+                .clone();
+            board.retain(|message| !ids.contains(&message.id));
+            board.extend(
+                changed
+                    .into_iter()
+                    .filter(|message| public.contains(&message.mailbox)),
+            );
+            self.index
+                .ingest_mail_changes(&board, began)
+                .map_err(indexing)?;
+            Ok(())
         }
-        let public = match self.public_boxes().await {
-            Ok(public) => public,
-            Err(e) => {
-                self.index.mail_refresh_failed();
-                tracing::warn!(
-                    error = %e,
-                    mailbox = %messages[0].mailbox,
-                    "SEARCH INDEX BEHIND — a message was written and the boxes could not be \
-                     listed, so the index could not tell whether its box is a person's and \
-                     left it out. Mail search reports itself stale until a board read lands."
-                );
-                return Ok(());
-            }
-        };
-        for message in messages
-            .iter()
-            .filter(|message| public.contains(&message.mailbox))
-        {
-            self.index.ingest_message(message).map_err(indexing)?;
-        }
-        Ok(())
-    }
-
-    /// Index the messages a write just changed, read from the State, and move
-    /// the count to the State's when this write is the only change since the
-    /// index held the whole board.
-    async fn absorb(&self, ids: &[jojobot_domain::mailbox::MessageId], position: u64) {
-        let indexed = match self.inner.messages_by_id(ids).await {
-            Ok(messages) => self.reindex(&messages.iter().collect::<Vec<_>>()).await,
-            Err(e) => Err(e),
-        };
-        self.settle(position.checked_sub(1), indexed);
+        .await;
+        self.settle(Some(range.first.0 - 1), range.last.0, indexed);
     }
 
     /// **The one place the count of the board the index holds is published.**
@@ -593,7 +570,7 @@ impl IndexedMailboxes {
     /// obeys posts the message twice or never marks a delivery it already holds.
     /// So the write stands, and the index is marked behind, which makes mail search say so on every answer until a board
     /// read lands. The count stays where it is.
-    fn settle(&self, before: Option<u64>, indexed: Result<(), MailboxError>) {
+    fn settle(&self, before: Option<u64>, position: u64, indexed: Result<(), MailboxError>) {
         if let Err(e) = indexed {
             self.index.mail_refresh_failed();
             tracing::warn!(
@@ -606,7 +583,7 @@ impl IndexedMailboxes {
             return;
         }
         if let (Some(before), Some(now)) = (before, self.inner.changes())
-            && now == before.wrapping_add(1)
+            && now == position
             && self.board_seen_at.load(std::sync::atomic::Ordering::SeqCst) == before
         {
             self.publish(Some(now), None);
@@ -808,20 +785,65 @@ fn indexing(e: MemoryError) -> MailboxError {
 impl crate::writer::publish::Subscriber for IndexedMailboxes {
     async fn changed(&self, changes: &[crate::writer::publish::Change]) {
         use crate::writer::publish::Change;
-        let mut touched = Vec::new();
         for change in changes {
-            match change {
-                Change::Messages(ids) => touched.extend(ids.iter().cloned()),
-                Change::MailPosition(position) => {
-                    let ids = std::mem::take(&mut touched);
-                    if !ids.is_empty() {
-                        self.absorb(&ids, *position).await;
+            let Change::Appended(range) = change else {
+                continue;
+            };
+            let batch = match self.writer.appended(*range).await {
+                Ok(batch) => batch,
+                Err(error) => {
+                    self.index.mail_refresh_failed();
+                    tracing::warn!(%error, "the mail index could not read the published batch");
+                    continue;
+                }
+            };
+            let mut touched = Vec::new();
+            let mut whole_board = false;
+            let mut unreadable = false;
+            for bytes in batch.members() {
+                use jojobot_domain::log::mail::MailEvent;
+                match crate::family_codec::decode_own::<MailEvent>(bytes) {
+                    Ok(Some(event)) => match event.payload {
+                        MailEvent::MessagePosted(row) => {
+                            touched.push(row.message);
+                            touched.extend(row.supersedes);
+                        }
+                        MailEvent::MessageTransitioned(step) => {
+                            // Setting a replacement aside restores its original to the board.
+                            if step.to == jojobot_domain::log::mail::To::Quarantined {
+                                self.writer.family_port().lend(&mut |view| {
+                                    if let Some(original) = view
+                                        .mail
+                                        .posted(&step.message)
+                                        .and_then(|posted| posted.supersedes.as_ref())
+                                    {
+                                        touched.push(original.clone());
+                                    }
+                                });
+                            }
+                            touched.push(step.message);
+                        }
+                        MailEvent::MessageImported(row) => touched.push(row.posted.message),
+                        MailEvent::MailboxRepointed { .. } => whole_board = true,
+                        _ => {}
+                    },
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "the mail index could not decode the published batch");
+                        unreadable = true;
                     }
                 }
-                Change::Appended(_)
-                | Change::Posted(_)
-                | Change::Began(_)
-                | Change::Things { .. } => {}
+            }
+            if unreadable {
+                self.index.mail_refresh_failed();
+            } else if whole_board {
+                if self.rebuild_owned().await.is_err() {
+                    self.index.mail_refresh_failed();
+                }
+            } else if touched.is_empty() {
+                self.settle(Some(range.first.0 - 1), range.last.0, Ok(()));
+            } else {
+                self.absorb(&touched, *range).await;
             }
         }
     }

@@ -263,143 +263,6 @@ impl Jojobot {
             false => names.join(", "),
         }
     }
-    /// **Your own waiting mail, taken as part of posting.**
-    ///
-    /// A real delivery: everything unprocessed, except mail its sender replaced
-    /// before anybody read it, moves out of `new` and becomes
-    /// yours to finish, exactly as opening the box would. It is recorded as
-    /// taken by POSTING rather than by reading, so the sender's own view stays
-    /// honest — `new` is the only pickup signal a sender has, and this is the
-    /// one way mail leaves it without anybody looking.
-    ///
-    /// `None` when there is nothing to hand over or nowhere to read from. A
-    /// post that could not also deliver is still a post that succeeded: the
-    /// message was filed, which is what the caller asked for.
-    async fn delivered_with_the_post(
-        &self,
-        bot: &EntityId,
-        posted_into: &mailbox::MailboxName,
-        viewer: Option<&SessionId>,
-        run: &str,
-    ) -> Collected {
-        let OwnBox::The(own) = self.own_box(bot).await else {
-            return Collected::default();
-        };
-        // **A person's box is handed to nobody by a post.** A handle bound to a
-        // person is not a bot's, and the box it owns is read by that person
-        // alone. A board that cannot say whose the box is hands nothing over.
-        if self.box_is_private(&own).await.unwrap_or(true) {
-            return Collected::default();
-        }
-        // **A note you left yourself is not mail you have received.** Posting
-        // into your own box and taking delivery in the same call would hand
-        // you back the message you had just written, marked as delivered — the
-        // call undoing itself, and the one message on the board a caller
-        // demonstrably already has.
-        if &own == posted_into {
-            return Collected::default();
-        }
-        // **The delivery is a part of its own, written once under a
-        // `request_id`.** An earlier call that took the mail left the ids it took,
-        // so a resend hands over the same mail rather than the leftovers of it.
-        use jojobot_domain::request::{Part, part};
-        let taken = match part(
-            "delivery",
-            None,
-            self.mailboxes.read_mailbox(
-                &own,
-                mailbox::TakenBy::Posting,
-                jojobot_domain::mailbox::Acting::by(run, self.clock().now()),
-            ),
-        )
-        .await
-        {
-            Part::Ran(Ok(mailbox::Guarded::Written(delivery))) => (delivery, false),
-            Part::Ran(Ok(_)) => return Collected::default(),
-            Part::Ran(Err(e)) => {
-                return Collected {
-                    failed: Some(crate::stopped::Stopped::of_mailbox(&e)),
-                    ..Collected::default()
-                };
-            }
-            Part::Recorded(recorded) => {
-                let ids: Vec<MessageId> =
-                    serde_json::from_str::<serde_json::Value>(&recorded.landed)
-                        .ok()
-                        .and_then(|landed| {
-                            landed.get("ids")?.as_array().map(|ids| {
-                                ids.iter()
-                                    .filter_map(|id| {
-                                        id.as_str().map(|id| MessageId(id.to_string()))
-                                    })
-                                    .collect()
-                            })
-                        })
-                        .unwrap_or_default();
-                let mut messages = match self.mailboxes.messages_by_id(&ids).await {
-                    Ok(messages) => messages,
-                    Err(e) => {
-                        return Collected {
-                            failed: Some(crate::stopped::Stopped::of_mailbox(&e)),
-                            ..Collected::default()
-                        };
-                    }
-                };
-                messages.sort_by_key(|message| message.sent_at);
-                (
-                    Delivery {
-                        mailbox: own.clone(),
-                        messages: messages
-                            .into_iter()
-                            .map(|message| Delivered {
-                                message,
-                                seen_before: false,
-                            })
-                            .collect(),
-                    },
-                    true,
-                )
-            }
-        };
-        let (delivery, resumed) = taken;
-        if delivery.messages.is_empty() {
-            return Collected::default();
-        }
-        // **Only what nobody has taken is listed.** A bot still acting on its
-        // mail posts again and again, and a leftover is mail it was handed by
-        // an earlier read: an envelope for each, on every post, is the same
-        // thing shipped over and over. They stay owed, and `read_mailbox`
-        // still returns them flagged — that is crash recovery. Here they are
-        // named, and the answer names the call that returns them.
-        let (delivery, leftovers) = match resumed {
-            true => (delivery, Vec::new()),
-            false => split_leftovers(delivery, true),
-        };
-        // The same rendering `read_mailbox` uses, so mail taken this way reads
-        // identically to mail somebody went and got.
-        let mut rendered = delivery_json(&delivery, true);
-        self.mark_other_runs(&mut rendered, &delivery, viewer).await;
-        self.mark_replaces_seen(&mut rendered, &delivery).await;
-        // **Counts, not lists.** The ids of the leftovers and the withheld
-        // messages are the same on every post; `read_mailbox` lists them.
-        note_unshipped_mail_as_counts(&mut rendered, &leftovers);
-        if delivery.messages.is_empty() {
-            drop_the_envelope_of_an_empty_delivery(&mut rendered);
-        }
-        Collected {
-            delivery: Some((rendered, delivery)),
-            failed: None,
-        }
-    }
-}
-
-/// **What a post's collection of the sender's own mail left**: the mail, if
-/// there was any, and whether the collection failed.
-#[derive(Default)]
-struct Collected {
-    delivery: Option<(serde_json::Value, Delivery)>,
-    /// Why the collection failed, kept so the call is told what to do next.
-    failed: Option<crate::stopped::Stopped>,
 }
 
 #[tool_router(router = post_message_router, vis = "pub(crate)")]
@@ -439,35 +302,50 @@ impl Jojobot {
         if let Some(recorded) = jojobot_domain::request::skip("post") {
             let posted = serde_json::from_str::<serde_json::Value>(&recorded.landed)
                 .ok()
-                .and_then(|landed| {
-                    landed
-                        .get("id")?
-                        .as_str()
-                        .map(|id| MessageId(id.to_string()))
+                .and_then(|landed| landed.get("id")?.as_str().map(|id| MessageId(id.into())));
+            let Some(id) = posted else {
+                return mailbox_declined(MailboxError::Store(
+                    "the committed post cannot be named".into(),
+                ));
+            };
+            let delivered = jojobot_domain::request::skip("delivery")
+                .map(|recorded| serde_json::from_str::<serde_json::Value>(&recorded.landed))
+                .transpose()
+                .map_err(|error| McpError::internal_error(error.to_string(), None))?
+                .map(|value| {
+                    value["ids"]
+                        .as_array()
+                        .map(|ids| {
+                            ids.iter()
+                                .filter_map(|id| id.as_str().map(|id| MessageId(id.into())))
+                                .collect()
+                        })
+                        .unwrap_or_default()
                 });
-            let found = match posted {
-                Some(id) => self.mailboxes.message_by_id(&id).await.ok().flatten(),
-                None => None,
-            };
-            return match found {
-                Some(message) => {
-                    self.posted(
-                        &sid,
-                        &caller,
-                        recipient.to_the_operator,
-                        recipient.fold.as_ref(),
-                        message,
-                    )
-                    .await
-                }
-                None => Ok(crate::caller::handle_declined(
-                    "post_message",
-                    crate::answer::WayForward::person(
-                        "The message was posted under this request_id, but it cannot be read \
-                         back, so the rest cannot be finished.",
+            let posting =
+                match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
+                    self.mail_job(Some(&sid)),
+                    self.mailboxes.finish_post(
+                        &id,
+                        &caller.bot,
+                        delivered,
+                        mailbox::Acting::by(caller.sid.as_str(), self.clock().now()),
                     ),
-                )),
-            };
+                ))
+                .await
+                {
+                    Ok(posting) => posting,
+                    Err(error) => return mailbox_declined(error),
+                };
+            return self
+                .posted(
+                    &sid,
+                    &caller,
+                    recipient.to_the_operator,
+                    recipient.fold.as_ref(),
+                    posting,
+                )
+                .await;
         }
         let destination = match self.message_destination(&recipient).await? {
             Ok(destination) => destination,
@@ -516,6 +394,7 @@ impl Jojobot {
                 write::MessageAudit {
                     sender_mail_waiting_at_send,
                     posted_by_session,
+                    run: Some(caller.sid.as_str().to_string()),
                 },
             )
             .await?
@@ -547,8 +426,10 @@ impl Jojobot {
         caller: &crate::caller::Caller,
         to_the_operator: bool,
         fold: Option<&folded::Fold>,
-        message: Message,
+        posting: jojobot_domain::log::mail::Posting,
     ) -> Result<CallToolResult, McpError> {
+        let closed = closing::Closed::of(&posting);
+        let message = posting.posted;
         self.beat("post_message", message.mailbox.as_str(), Some(sid))
             .await;
         let mut body = message_receipt_json(
@@ -577,7 +458,6 @@ impl Jojobot {
         }
         // **A reply closes what it answers, and a newer message closes the
         // sender's older ones on its thread** (see [`closing`]).
-        let closed = self.close_what_a_post_settles(sid, caller, &message).await;
         if !closed.is_empty() {
             body["closed"] = closed.receipt();
         }
@@ -590,30 +470,25 @@ impl Jojobot {
         // a piece of work — and two agents each holding an unread reply
         // are two agents talking past each other, with nothing blocked
         // and nothing to notice.
-        let collected_mail = self
-            .delivered_with_the_post(
-                &caller.bot,
-                &message.mailbox,
-                caller.card.as_ref(),
-                caller.sid.as_str(),
-            )
-            .await;
-        // **With an id the call is not finished until the mail is taken**: the
-        // same call sent again hands over the same mail and posts nothing twice.
-        if let Some(cause) = &collected_mail.failed
-            && jojobot_domain::request::carries_an_id()
-        {
-            return Ok(crate::caller::handle_declined(
-                "post_message",
-                cause.unfinished(
-                    "The message was posted, and your own mail was not collected.",
-                    "Send the same call again with the same request_id and it hands you the \
-                     mail and posts nothing twice.",
-                ),
-            ));
-        }
+        let delivered = if let Some(delivery) = posting.delivery {
+            if delivery.messages.is_empty() {
+                None
+            } else {
+                let (delivery, leftovers) = split_leftovers(delivery, true);
+                let mut rendered = delivery_json(&delivery, true);
+                self.mark_other_runs(&mut rendered, &delivery, caller.card.as_ref())
+                    .await;
+                self.mark_replaces_seen(&mut rendered, &delivery).await;
+                note_unshipped_mail_as_counts(&mut rendered, &leftovers);
+                if delivery.messages.is_empty() {
+                    drop_the_envelope_of_an_empty_delivery(&mut rendered);
+                }
+                Some((rendered, delivery))
+            }
+        } else {
+            None
+        };
         jojobot_domain::request::finished();
-        let delivered = collected_mail.delivery;
         let changed = match crate::request::note_resumed(&mut body) {
             true => changed.and(crate::changed::Changed::not_read()),
             false => changed,
@@ -1826,13 +1701,33 @@ mod tests {
     /// store, not from the verb.
     #[tokio::test]
     async fn the_first_post_to_the_operator_opens_their_one_box_and_lands() {
-        let jojobot = mailbox_handler();
+        let (jojobot, faults) = counting_handler();
         owning(&jojobot, "epsilon").await;
         name_the_operator(&jojobot, "milhouse").await;
         assert!(
             boxes_owned_by(&jojobot, "person:milhouse").await.is_empty(),
             "naming the operator opens nothing: a post is what opens the box"
         );
+
+        let post = |in_reply_to| {
+            jojobot.post_message(Parameters(PostMessageArgs {
+                request_id: None,
+                to: "person:milhouse".into(),
+                sid: as_bot(&jojobot, "epsilon"),
+                subject: None,
+                body: "the first note".into(),
+                in_reply_to,
+                supersedes: None,
+            }))
+        };
+        let refused = json_of(&post(Some("9999".into())).await.unwrap());
+        assert_eq!(refused["status"], "blocked", "{refused}");
+        assert!(boxes_owned_by(&jojobot, "person:milhouse").await.is_empty());
+        faults.refuse_writes(true);
+        let error = post(None).await.unwrap_err();
+        assert_eq!(error.data.as_ref().unwrap()["refusal_code"], "Store");
+        assert!(boxes_owned_by(&jojobot, "person:milhouse").await.is_empty());
+        faults.refuse_writes(false);
 
         let first = send(&jojobot, "person:milhouse", "epsilon", "the first note").await;
         assert_eq!(first["mailbox"], "person-milhouse", "{first}");

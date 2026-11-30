@@ -1,6 +1,6 @@
 use super::*;
 use jojobot_adapters::search::{IndexedMailboxes, Retrieval};
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use serde_json::json;
@@ -9,7 +9,7 @@ async fn room() -> Jojobot {
     let served = crate::harness::Served::of(crate::harness::served(&crate::provisions()));
     let memory = served.indexed().await;
     let index = memory.index();
-    let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+    let boxes = served.mail.clone();
     let mail = Arc::new(IndexedMailboxes::new(boxes.clone(), index.clone()));
     let handler = Jojobot::new(
         served.ports(),

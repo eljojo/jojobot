@@ -1470,12 +1470,11 @@ mod tests {
     /// reason to believe trying again would do anything different.
     #[tokio::test]
     async fn a_claim_that_conflicts_tells_the_caller_to_retry() {
+        let served = Served::plain().over(FailsFromCommit::wrapping_for(2, Cause::Conflict));
         let jojobot = Jojobot::new(
-            Served::plain()
-                .over(FailsFromCommit::wrapping_for(2, Cause::Conflict))
-                .ports(),
+            served.ports(),
             Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            served.mail.clone(),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             Arc::new(crate::sid::SessionRegistry::new()),
@@ -2488,7 +2487,7 @@ mod tests {
     #[tokio::test]
     async fn a_vocabulary_that_cannot_be_read_says_so_rather_than_shipping_none() {
         let served = crate::harness::Served::bare();
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let boxes = served.mail.clone();
         let reading = Jojobot::new(
             crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
@@ -2561,7 +2560,7 @@ mod tests {
     #[tokio::test]
     async fn a_type_roster_outage_does_not_read_as_a_kind_vocabulary_outage_or_the_reverse() {
         let world = crate::harness::Served::bare();
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let boxes = world.mail.clone();
         let handler_failing = |read_down: &'static str| {
             Jojobot::new(
                 world.ports(),
@@ -2608,10 +2607,11 @@ mod tests {
     /// State lists no kinds then, and the boot says it could not read them.
     #[tokio::test]
     async fn a_state_that_never_loaded_its_kinds_says_the_vocabulary_is_unreadable() {
+        let mail_world = crate::harness::Served::bare();
         let unloaded = Jojobot::new(
-            crate::harness::Served::bare().ports(),
+            mail_world.ports(),
             Arc::new(SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            mail_world.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
@@ -2666,7 +2666,7 @@ mod tests {
     #[tokio::test]
     async fn an_unreadable_entity_index_no_longer_hides_who_drains_what() {
         let served = crate::harness::Served::bare();
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let boxes = served.mail.clone();
         let seeded = Jojobot::new(
             crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
@@ -2786,15 +2786,16 @@ mod tests {
     /// shown here, rather than repeating a flag on every bot in the list.
     #[tokio::test]
     async fn a_boot_shows_nothing_at_all_about_a_box_that_is_not_its_own() {
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(boxes.clone());
+        let (jojobot, boxes) = mailbox_world();
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
-        boxes.quarantine_by_damage(
-            &MailboxName("delta".into()),
-            &MessageId("4212".into()),
-            "its row cannot be read — a state or a sender has been edited past parsing",
-        );
+        boxes
+            .unreadable_mail(
+                &MailboxName("delta".into()),
+                &MessageId("4212".into()),
+                "its row cannot be read — a state or a sender has been edited past parsing",
+            )
+            .await;
 
         let booted = boot(&jojobot, "gamma").await;
         // **The positive the absences rest on**: the booting bot is on the board.
@@ -2830,8 +2831,7 @@ mod tests {
     /// nothing is lost by leaving the key out when there is nothing to say.
     #[tokio::test]
     async fn a_boots_own_quarantine_is_present_only_when_it_is_not_zero() {
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(boxes.clone());
+        let (jojobot, boxes) = mailbox_world();
         make_bot(&jojobot, "gamma").await;
 
         let clean = boot(&jojobot, "gamma").await;
@@ -2841,11 +2841,13 @@ mod tests {
             "a clean box must not carry an empty quarantine report: {mine}"
         );
 
-        boxes.quarantine_by_damage(
-            &MailboxName("gamma".into()),
-            &MessageId("4212".into()),
-            "its row cannot be read — a state or a sender has been edited past parsing",
-        );
+        boxes
+            .unreadable_mail(
+                &MailboxName("gamma".into()),
+                &MessageId("4212".into()),
+                "its row cannot be read — a state or a sender has been edited past parsing",
+            )
+            .await;
         let dirty = boot(&jojobot, "gamma").await;
         let mine = bot_entry(&dirty, "gamma");
         assert_eq!(mine["mail"]["quarantined"]["count"], 1, "{mine}");
@@ -3741,7 +3743,7 @@ mod tests {
         let healthy = Jojobot::new(
             crate::harness::Served::bare().ports(),
             Arc::new(SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            world.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),

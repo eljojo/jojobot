@@ -8,27 +8,25 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::SpySearch;
-pub(crate) use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::session::testing::InMemorySessions;
 
 pub(crate) fn mailbox_handler() -> Jojobot {
-    with_mailboxes(Arc::new(InMemoryMailboxes::knowing_any_owner()))
+    mailbox_world().0
 }
 
-/// A handler over a mailbox store the test still holds a typed handle to —
-/// for the states only the store can put itself into.
-pub(crate) fn with_mailboxes(mailboxes: Arc<InMemoryMailboxes>) -> Jojobot {
+pub(crate) fn mailbox_world() -> (Jojobot, Served) {
     let served = Served::bare();
-    Jojobot::new(
-        crate::harness::Served::bare().ports(),
+    let handler = Jojobot::new(
+        served.ports(),
         Arc::new(SpySearch::default()),
-        mailboxes,
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
     )
-    .with_reads(served.reads)
-    .with_writes(served.writes)
+    .with_reads(served.reads.clone())
+    .with_writes(served.writes.clone());
+    (handler, served)
 }
 
 /// What is waiting in this bot's own box, without taking delivery of any of
@@ -212,301 +210,224 @@ pub(crate) async fn store_counts(jojobot: &Jojobot, name: &MailboxName) -> (usiz
     (held.counts.new, held.counts.read, held.counts.processed)
 }
 
-/// A mailbox world that answers nothing. Shared by both orientation doors:
-/// they make the same promise, so they are held to it by the same double.
-pub(crate) struct DownMailboxes;
+/// Faults and read counts on the shared family port, over the real writer State.
+/// No mailbox implementation or second projection stands behind this probe.
+pub(crate) struct MailFaults {
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    reads: std::sync::atomic::AtomicUsize,
+    fail_at: std::sync::atomic::AtomicUsize,
+    down: std::sync::atomic::AtomicBool,
+    refuse_writes: std::sync::atomic::AtomicBool,
+    after_at: std::sync::atomic::AtomicUsize,
+    after: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl MailFaults {
+    pub(crate) fn over(served: &Served) -> Arc<Self> {
+        Arc::new(Self {
+            inner: served.writer().family_port(),
+            reads: Default::default(),
+            fail_at: Default::default(),
+            down: Default::default(),
+            refuse_writes: Default::default(),
+            after_at: Default::default(),
+            after: Default::default(),
+        })
+    }
+    pub(crate) fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    pub(crate) fn fail_after_reads(&self, n: usize) {
+        self.fail_at
+            .store(self.reads() + n, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub(crate) fn read_down(&self, on: bool) {
+        self.down.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub(crate) fn refuse_writes(&self, on: bool) {
+        self.refuse_writes
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub(crate) fn failure_pending(&self) -> bool {
+        self.fail_at.load(std::sync::atomic::Ordering::SeqCst) != 0
+    }
+    fn after_reads(&self, n: usize, after: impl FnOnce() + Send + 'static) {
+        *self.after.lock().expect("the read hook") = Some(Box::new(after));
+        self.after_at
+            .store(self.reads() + n, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for MailFaults {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        let n = self.reads.fetch_add(1, SeqCst) + 1;
+        if self.down.load(SeqCst) || self.fail_at.compare_exchange(n, 0, SeqCst, SeqCst).is_ok() {
+            return false;
+        }
+        let lent = self.inner.lend(read);
+        if lent && self.after_at.compare_exchange(n, 0, SeqCst, SeqCst).is_ok() {
+            let after = self.after.lock().expect("the read hook").take();
+            if let Some(after) = after {
+                after();
+            }
+        }
+        lent
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::projection::FamilyPort for MailFaults {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.settle().await
+    }
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        members: Vec<jojobot_domain::log::projection::Member>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        if self.refuse_writes.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Some((held, _)) = receipt {
+                held.failed();
+            }
+            return Err(jojobot_domain::log::LogError::Store(
+                "the board refuses writes".into(),
+            ));
+        }
+        self.inner.submit(receipt, members, at).await
+    }
+}
+
+pub(crate) fn mail_with_faults(
+    served: &Served,
+    faults: Arc<MailFaults>,
+) -> Arc<jojobot_domain::log::mail::Mail> {
+    Arc::new(
+        jojobot_domain::log::mail::Mail::over_log(faults, jojobot_domain::clock::Clock::Real)
+            .serialised_by(served.writer().serial()),
+    )
+}
+
+fn handler_over_mail(served: &Served, mail: Arc<jojobot_domain::log::mail::Mail>) -> Jojobot {
+    Jojobot::new(
+        served.ports(),
+        Arc::new(SpySearch::default()),
+        mail,
+        Arc::new(InMemorySessions::new()),
+        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        crate::harness::seeded_registry(),
+    )
+    .with_reads(served.reads.clone())
+    .with_writes(served.writes.clone())
+}
 
 pub(crate) fn handler_with_mailboxes_down(served: Served) -> Jojobot {
-    Jojobot::new(
-        crate::harness::Served::bare().ports(),
-        Arc::new(SpySearch::default()),
-        Arc::new(DownMailboxes),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        crate::harness::seeded_registry(),
-    )
-    .with_reads(served.reads)
-    .with_writes(served.writes)
+    let faults = MailFaults::over(&served);
+    faults.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    handler_over_mail(&served, mail_with_faults(&served, faults))
 }
 
-/// A store that reads fine and refuses every creation — the shape the crash
-/// window takes when the heal itself cannot land.
-pub(crate) struct UnopenableMailboxes(pub(crate) InMemoryMailboxes);
-
-/// **Failures that begin once a post has landed**, so a case can fail what the
-/// verb reads AFTER its write: the closes a reply makes. Armed before the post;
-/// the Nth read of the kind after the post lands fails, once.
-#[derive(Default)]
-pub(crate) struct AfterPost {
-    /// Whether a post that lands starts the counting.
-    armed: std::sync::atomic::AtomicBool,
-    /// Whether a post has landed since it was armed.
-    landed: std::sync::atomic::AtomicBool,
-    /// Which listing of the board after the post fails (1 is the first), 0 none.
-    listing_at: std::sync::atomic::AtomicUsize,
-    listings: std::sync::atomic::AtomicUsize,
-    /// Which read of one message by id after the post fails, 0 none.
-    by_id_at: std::sync::atomic::AtomicUsize,
-    by_ids: std::sync::atomic::AtomicUsize,
-    /// Whether the read of a sender's mail after the post fails.
-    sent_by: std::sync::atomic::AtomicBool,
+pub(crate) fn handler_with_mail_writes_refused(served: Served) -> Jojobot {
+    let faults = MailFaults::over(&served);
+    faults
+        .refuse_writes
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    handler_over_mail(&served, mail_with_faults(&served, faults))
 }
 
-impl AfterPost {
-    /// Whether this is the read that fails: `count` is how many of its kind have
-    /// run since the post, and `at` which one is to fail.
-    fn fails(
-        &self,
-        count: &std::sync::atomic::AtomicUsize,
-        at: &std::sync::atomic::AtomicUsize,
-    ) -> bool {
-        use std::sync::atomic::Ordering::{AcqRel, Acquire};
-        let at = at.load(Acquire);
-        self.landed.load(Acquire) && at > 0 && count.fetch_add(1, AcqRel) + 1 == at
-    }
-}
-
-/// **A store that says how often the board was read.** `list_mailboxes` hands
-/// back the whole table, so how many times one answer reaches for it is the
-/// difference between deriving several facts from one read and asking the
-/// store the same question twice.
-pub(crate) struct CountingMailboxes {
-    inner: InMemoryMailboxes,
-    listings: std::sync::atomic::AtomicUsize,
-    /// Reads of messages by id, one for each call that reaches the store.
-    message_queries: std::sync::atomic::AtomicUsize,
-    /// Set by [`Self::fail_the_next_read_by_id`]; the next read of messages by id
-    /// fails with a store error and clears it.
-    fail_by_id: std::sync::atomic::AtomicBool,
-    /// Set by [`Self::fail_the_next_history`]; the next read of a message's
-    /// history fails with a store error and clears it.
-    fail_history: std::sync::atomic::AtomicBool,
-    /// Set by [`Self::fail_the_next_mark_processed`]; the next retirement fails
-    /// with a store error and clears it.
-    fail_mark: std::sync::atomic::AtomicBool,
-    after_post: AfterPost,
-}
-
-impl CountingMailboxes {
-    /// **Fail the Nth listing of the board after the next post lands**, once.
-    pub(crate) fn fail_the_nth_listing_after_the_post(&self, n: usize) {
-        use std::sync::atomic::Ordering::Release;
-        self.after_post.armed.store(true, Release);
-        self.after_post.listing_at.store(n, Release);
-    }
-
-    /// **Fail the Nth read of one message by id after the next post lands**, once.
-    pub(crate) fn fail_the_nth_read_of_a_message_after_the_post(&self, n: usize) {
-        use std::sync::atomic::Ordering::Release;
-        self.after_post.armed.store(true, Release);
-        self.after_post.by_id_at.store(n, Release);
-    }
-
-    /// **Fail the read of a sender's mail after the next post lands**, once.
-    pub(crate) fn fail_the_read_of_a_senders_mail_after_the_post(&self) {
-        use std::sync::atomic::Ordering::Release;
-        self.after_post.armed.store(true, Release);
-        self.after_post.sent_by.store(true, Release);
-    }
-
-    /// **Fail the next retirement of a message, once.**
-    pub(crate) fn fail_the_next_mark_processed(&self) {
-        self.fail_mark
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// How many times the board has been read so far. A test takes it either
-    /// side of the call it is measuring, because the fixtures that stage the
-    /// world read the board too.
-    pub(crate) fn listings(&self) -> usize {
-        self.listings.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// **Fail the next read of messages by id, once.** Whether the failure
-    /// happened is what [`Self::failure_pending`] answers `false` to.
-    pub(crate) fn fail_the_next_read_by_id(&self) {
-        self.fail_by_id
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// **Fail the next read of a message's history, once.**
-    pub(crate) fn fail_the_next_history(&self) {
-        self.fail_history
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Whether an armed failure has not happened yet: a case that arms one and
-    /// finds this `false` has seen the read fail.
-    pub(crate) fn failure_pending(&self) -> bool {
-        self.fail_by_id.load(std::sync::atomic::Ordering::Acquire)
-            || self.fail_history.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// How many calls asking for messages by id have reached the store so far:
-    /// a call for one id and a call for many each count once.
-    pub(crate) fn message_queries(&self) -> usize {
-        self.message_queries
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-}
-
-/// A handler over a board that counts its own reads, and the handle the test
-/// asks for the count.
-pub(crate) fn counting_handler() -> (Jojobot, Arc<CountingMailboxes>) {
-    let mailboxes = Arc::new(CountingMailboxes {
-        inner: InMemoryMailboxes::knowing_any_owner(),
-        listings: std::sync::atomic::AtomicUsize::new(0),
-        message_queries: std::sync::atomic::AtomicUsize::new(0),
-        fail_by_id: std::sync::atomic::AtomicBool::new(false),
-        fail_history: std::sync::atomic::AtomicBool::new(false),
-        fail_mark: std::sync::atomic::AtomicBool::new(false),
-        after_post: AfterPost::default(),
-    });
+pub(crate) fn counting_handler() -> (Jojobot, Arc<MailFaults>) {
     let served = Served::bare();
-    let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
-        Arc::new(SpySearch::default()),
-        mailboxes.clone(),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        crate::harness::seeded_registry(),
+    let faults = MailFaults::over(&served);
+    (
+        handler_over_mail(&served, mail_with_faults(&served, faults.clone())),
+        faults,
     )
-    .with_reads(served.reads)
-    .with_writes(served.writes);
-    (jojobot, mailboxes)
 }
 
-/// **A store whose box is renamed between the two reads a guard makes.** A
-/// guard locates a message, then reads the board to learn whose box it sits in;
-/// a rename of the owner lands in between and moves the box to a new name. The
-/// double runs that rename right after the first lookup of a message or of a
-/// sender's mail returns, once, so the lookup holds the old name and the board
-/// only the new one.
-pub(crate) struct RenamingMailboxes {
-    inner: InMemoryMailboxes,
-    rename: std::sync::Mutex<Option<(EntityId, EntityId)>>,
+pub(crate) struct Repointing {
+    faults: Arc<MailFaults>,
+    mail: Arc<jojobot_domain::log::mail::Mail>,
 }
-
-impl RenamingMailboxes {
-    /// Rename `from` to `to` after the next lookup of a message or of a
-    /// sender's mail. Armed after the fixtures, which look messages up too.
+impl Repointing {
     pub(crate) fn arm(&self, from: &str, to: &str) {
-        *self.rename.lock().expect("rename lock") =
-            Some((EntityId(from.into()), EntityId(to.into())));
-    }
-
-    async fn rename_now(&self) {
-        let due = self.rename.lock().expect("rename lock").take();
-        if let Some((from, to)) = due {
-            self.inner
-                .repoint_owner(&from, &to)
-                .await
-                .expect("the rename lands")
-                .expect("the renamed owner had a box");
-        }
+        let (from, to, mail) = (
+            EntityId(from.into()),
+            EntityId(to.into()),
+            self.mail.clone(),
+        );
+        self.faults.after_reads(1, move || {
+            crate::harness::on_a_runtime(async move {
+                mail.repoint_owner(&from, &to)
+                    .await
+                    .expect("the repoint commits")
+                    .expect("the owner has a box");
+            });
+        });
     }
 }
 
-/// A handler over a board that renames a box mid-call, and the handle the test
-/// arms it with.
-pub(crate) fn renaming_handler() -> (Jojobot, Arc<RenamingMailboxes>) {
-    let mailboxes = Arc::new(RenamingMailboxes {
-        inner: InMemoryMailboxes::knowing_any_owner(),
-        rename: std::sync::Mutex::new(None),
-    });
+pub(crate) fn renaming_handler() -> (Jojobot, Arc<Repointing>) {
     let served = Served::bare();
-    let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
-        Arc::new(SpySearch::default()),
-        mailboxes.clone(),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        crate::harness::seeded_registry(),
+    let faults = MailFaults::over(&served);
+    let hook = Arc::new(Repointing {
+        faults: faults.clone(),
+        mail: served.mail.clone(),
+    });
+    (
+        handler_over_mail(&served, mail_with_faults(&served, faults)),
+        hook,
     )
-    .with_reads(served.reads)
-    .with_writes(served.writes);
-    (jojobot, mailboxes)
 }
 
-/// **A store whose message is replaced between a close's preflight and the
-/// close itself.** The sender's replacement lands right before the store is
-/// asked to close the armed message, once, so the preflight saw it open and the
-/// store leaves it as it is and says it is superseded, as the real stores do.
-pub(crate) struct SupersedingMailboxes {
-    inner: InMemoryMailboxes,
-    replace: std::sync::Mutex<Option<mailbox::MessageId>>,
+pub(crate) struct Replacing {
+    faults: Arc<MailFaults>,
+    mail: Arc<jojobot_domain::log::mail::Mail>,
 }
-
-impl SupersedingMailboxes {
-    /// Replace `id`, from its own sender into its own box, right before the
-    /// next close of it. Armed after the fixtures, which close mail too.
+impl Replacing {
     pub(crate) fn arm(&self, id: &str) {
-        *self.replace.lock().expect("replace lock") = Some(mailbox::MessageId(id.into()));
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_mailboxes, via = inner)]
-impl mailbox::Mailboxes for SupersedingMailboxes {
-    async fn mark_processed(
-        &self,
-        id: &mailbox::MessageId,
-        by: &mailbox::MailboxName,
-        notes: Option<&str>,
-        acting: mailbox::Acting<'_>,
-    ) -> Result<mailbox::Message, mailbox::MailboxError> {
-        let due = {
-            let mut armed = self.replace.lock().expect("replace lock");
-            if armed.as_ref() == Some(id) {
-                armed.take()
-            } else {
-                None
-            }
-        };
-        if due.is_some() {
-            let original = self
-                .inner
-                .message_by_id(id)
-                .await
-                .expect("the store reads")
-                .expect("the armed message exists");
-            self.inner
-                .post_message(mailbox::NewMessage {
-                    mailbox: original.mailbox.clone(),
+        let (id, mail) = (MessageId(id.into()), self.mail.clone());
+        self.faults.after_reads(2, move || {
+            crate::harness::on_a_runtime(async move {
+                let original = mail
+                    .message_by_id(&id)
+                    .await
+                    .unwrap()
+                    .expect("the original is held");
+                mail.post_message(NewMessage {
+                    mailbox: original.mailbox,
                     body: "the sender replaced it".into(),
                     subject: None,
-                    sender: original.sender.clone(),
+                    sender: original.sender,
                     sent_at: original.sent_at,
                     in_reply_to: None,
-                    supersedes: Some(original.id.clone()),
+                    supersedes: Some(id),
                     sender_mail_waiting_at_send: None,
                     posted_by_session: None,
                 })
                 .await
-                .expect("the replacement lands");
-        }
-        self.inner.mark_processed(id, by, notes, acting).await
+                .unwrap()
+                .written()
+                .expect("the replacement commits");
+            });
+        });
     }
 }
 
-/// A handler over a board whose message is replaced mid-close, and the handle
-/// the test arms it with.
-pub(crate) fn superseding_handler() -> (Jojobot, Arc<SupersedingMailboxes>) {
-    let mailboxes = Arc::new(SupersedingMailboxes {
-        inner: InMemoryMailboxes::knowing_any_owner(),
-        replace: std::sync::Mutex::new(None),
-    });
+pub(crate) fn superseding_handler() -> (Jojobot, Arc<Replacing>) {
     let served = Served::bare();
-    let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
-        Arc::new(SpySearch::default()),
-        mailboxes.clone(),
-        Arc::new(InMemorySessions::new()),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        crate::harness::seeded_registry(),
+    let faults = MailFaults::over(&served);
+    let hook = Arc::new(Replacing {
+        faults: faults.clone(),
+        mail: served.mail.clone(),
+    });
+    (
+        handler_over_mail(&served, mail_with_faults(&served, faults)),
+        hook,
     )
-    .with_reads(served.reads)
-    .with_writes(served.writes);
-    (jojobot, mailboxes)
 }
 
 /// Write a bot straight to Memory, with no box — the damage the heal exists
@@ -528,175 +449,4 @@ pub(crate) async fn broken_bot(jojobot: &Jojobot, slug: &str) {
         })
         .await
         .expect("the store writes it");
-}
-
-#[jojobot_domain::forward(
-    jojobot_domain::forward_mailboxes,
-    down = MailboxError::Store("the mailbox world is down".into())
-)]
-impl mailbox::Mailboxes for DownMailboxes {
-    /// A mailbox world that answers nothing keeps no count, which is the trait's
-    /// default said out loud.
-    fn changes(&self) -> Option<u64> {
-        None
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_mailboxes, via = 0)]
-impl mailbox::Mailboxes for UnopenableMailboxes {
-    async fn create_mailbox(
-        &self,
-        _: &mailbox::MailboxName,
-        _: &EntityId,
-        _: Option<&str>,
-    ) -> Result<mailbox::Guarded<mailbox::Mailbox>, mailbox::MailboxError> {
-        Err(mailbox::MailboxError::Store(
-            "the board refuses writes".into(),
-        ))
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_mailboxes, via = inner)]
-impl mailbox::Mailboxes for CountingMailboxes {
-    async fn list_mailboxes(&self) -> Result<Vec<mailbox::Mailbox>, mailbox::MailboxError> {
-        self.listings
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        if self
-            .after_post
-            .fails(&self.after_post.listings, &self.after_post.listing_at)
-        {
-            return Err(mailbox::MailboxError::Store(
-                "the board cannot be read".into(),
-            ));
-        }
-        self.inner.list_mailboxes().await
-    }
-    async fn post_message(
-        &self,
-        new: mailbox::NewMessage,
-    ) -> Result<mailbox::Guarded<mailbox::Message>, mailbox::MailboxError> {
-        let posted = self.inner.post_message(new).await;
-        if posted.is_ok()
-            && self
-                .after_post
-                .armed
-                .load(std::sync::atomic::Ordering::Acquire)
-        {
-            self.after_post
-                .landed
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
-        posted
-    }
-    async fn message_by_id(
-        &self,
-        id: &mailbox::MessageId,
-    ) -> Result<Option<mailbox::Message>, mailbox::MailboxError> {
-        self.message_queries
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        if self
-            .after_post
-            .fails(&self.after_post.by_ids, &self.after_post.by_id_at)
-        {
-            return Err(mailbox::MailboxError::Store(
-                "the message cannot be read".into(),
-            ));
-        }
-        self.inner.message_by_id(id).await
-    }
-    async fn messages_by_id(
-        &self,
-        ids: &[mailbox::MessageId],
-    ) -> Result<Vec<mailbox::Message>, mailbox::MailboxError> {
-        self.message_queries
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        if self
-            .fail_by_id
-            .swap(false, std::sync::atomic::Ordering::AcqRel)
-        {
-            return Err(mailbox::MailboxError::Store(
-                "messages cannot be read by id".into(),
-            ));
-        }
-        self.inner.messages_by_id(ids).await
-    }
-    async fn sent_by(
-        &self,
-        senders: &[&str],
-    ) -> Result<Vec<mailbox::Message>, mailbox::MailboxError> {
-        if self
-            .after_post
-            .landed
-            .load(std::sync::atomic::Ordering::Acquire)
-            && self
-                .after_post
-                .sent_by
-                .swap(false, std::sync::atomic::Ordering::AcqRel)
-        {
-            return Err(mailbox::MailboxError::Store(
-                "the sender's mail cannot be read".into(),
-            ));
-        }
-        self.inner.sent_by(senders).await
-    }
-    async fn mark_processed(
-        &self,
-        id: &mailbox::MessageId,
-        by: &jojobot_domain::mailbox::MailboxName,
-        notes: Option<&str>,
-        acting: jojobot_domain::mailbox::Acting<'_>,
-    ) -> Result<mailbox::Message, mailbox::MailboxError> {
-        if self
-            .fail_mark
-            .swap(false, std::sync::atomic::Ordering::AcqRel)
-        {
-            return Err(mailbox::MailboxError::Store(
-                "messages cannot be retired".into(),
-            ));
-        }
-        self.inner.mark_processed(id, by, notes, acting).await
-    }
-    async fn message_history(
-        &self,
-        id: &jojobot_domain::mailbox::MessageId,
-    ) -> Result<Vec<jojobot_domain::mailbox::MessageEvent>, jojobot_domain::mailbox::MailboxError>
-    {
-        if self
-            .fail_history
-            .swap(false, std::sync::atomic::Ordering::AcqRel)
-        {
-            return Err(jojobot_domain::mailbox::MailboxError::Store(
-                "a message's history cannot be read".into(),
-            ));
-        }
-        self.inner.message_history(id).await
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_mailboxes, via = inner)]
-impl mailbox::Mailboxes for RenamingMailboxes {
-    async fn message_by_id(
-        &self,
-        id: &mailbox::MessageId,
-    ) -> Result<Option<mailbox::Message>, mailbox::MailboxError> {
-        let found = self.inner.message_by_id(id).await;
-        self.rename_now().await;
-        found
-    }
-    async fn messages_by_id(
-        &self,
-        ids: &[mailbox::MessageId],
-    ) -> Result<Vec<mailbox::Message>, mailbox::MailboxError> {
-        let found = self.inner.messages_by_id(ids).await;
-        self.rename_now().await;
-        found
-    }
-    async fn sent_by(
-        &self,
-        senders: &[&str],
-    ) -> Result<Vec<mailbox::Message>, mailbox::MailboxError> {
-        let found = self.inner.sent_by(senders).await;
-        self.rename_now().await;
-        found
-    }
 }

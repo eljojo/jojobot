@@ -11,7 +11,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use jojobot::AppState;
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+use jojobot_domain::log::mail::Mail;
 use jojobot_domain::session::testing::InMemorySessions;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation};
@@ -46,13 +46,10 @@ pub struct Story {
     /// stores, raw: the index, the decorators and the registry are what a
     /// restart rebuilds, and rebuilding them is the point.
     world: World,
-    mail: Arc<InMemoryMailboxes>,
+    mail: Arc<Mail>,
     runs: Arc<InMemorySessions>,
-    /// **The images of the board, of the runs and of memory this server
-    /// answers from** (decision log 292). A change made to `store`, `mail` or
-    /// `runs` past them is not seen until [`Story::the_store_changed_underneath`],
-    /// as a restart would.
-    mail_image: Arc<jojobot_adapters::fold::mail::FoldedMailboxes>,
+    /// The session image, rebuilt when its store changes beneath the server.
+    /// Claims and mail read the shared log State directly.
     runs_image: Arc<jojobot_adapters::fold::sessions::FoldedSessions>,
     /// **The commit faults a story arms** on the writes the server serves over the log.
     faults: Arc<commit_faults::CommitFaults>,
@@ -321,7 +318,6 @@ impl Story {
         notifier: Arc<dyn jojobot_domain::push::Notifier>,
         policy: jojobot_domain::push::Policy,
     ) -> Self {
-        let mail = Arc::new(InMemoryMailboxes::knowing_any_owner().pushing());
         let runs = Arc::new(InMemorySessions::new());
         let bare = bot
             .strip_prefix("bot:")
@@ -329,7 +325,6 @@ impl Story {
         let story = Self::spawn(
             bare,
             World::fresh(),
-            mail,
             runs,
             jojobot_domain::clock::Clock::default(),
             Some((notifier, policy)),
@@ -359,7 +354,6 @@ impl Story {
         Self::spawn(
             &self.bot,
             self.world.clone(),
-            self.mail.clone(),
             self.runs.clone(),
             jojobot_domain::clock::Clock::default(),
             Some((notifier, policy)),
@@ -373,7 +367,6 @@ impl Story {
     /// one skips the stand-up, and a boot writes no run until the first write,
     /// so the index holds no session at all.
     pub async fn begin_with_nothing_written() -> Self {
-        let mail = Arc::new(InMemoryMailboxes::knowing_any_owner());
         let runs = Arc::new(InMemorySessions::new());
         let bot = jojobot_mcp::seed::DEFAULT_BOT
             .strip_prefix("bot:")
@@ -381,7 +374,6 @@ impl Story {
         Self::spawn(
             bot,
             World::fresh(),
-            mail,
             runs,
             jojobot_domain::clock::Clock::default(),
             None,
@@ -615,7 +607,7 @@ impl Story {
     }
 
     /// The mailbox store under this story's server, for the same reason.
-    pub fn mail_store(&self) -> Arc<InMemoryMailboxes> {
+    pub fn mail_store(&self) -> Arc<Mail> {
         self.mail.clone()
     }
 
@@ -626,7 +618,6 @@ impl Story {
         Self::spawn(
             &self.bot,
             self.world.clone(),
-            self.mail.clone(),
             self.runs.clone(),
             jojobot_domain::clock::Clock::default(),
             None,
@@ -648,7 +639,6 @@ impl Story {
         Self::spawn(
             &self.bot,
             self.world.clone(),
-            self.mail.clone(),
             self.runs.clone(),
             clock,
             None,
@@ -672,7 +662,6 @@ impl Story {
         Self::spawn(
             &self.bot,
             self.world.clone(),
-            self.mail.clone(),
             self.runs.clone(),
             clock,
             None,
@@ -689,7 +678,6 @@ impl Story {
         Self::spawn_with(
             &self.bot,
             self.world.clone(),
-            self.mail.clone(),
             self.runs.clone(),
             Timing {
                 after: None,
@@ -733,10 +721,8 @@ impl Story {
         let bot = bot
             .strip_prefix("bot:")
             .expect("a bot handle carries its kind prefix");
-        // **Mail and runs are made here rather than inside the server**, so a
-        // restart can be served over the same three stores.
-        let mail = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let story = Self::spawn(bot, world, mail, runs, clock, None).await;
+        // Sessions keep their current store; mail restarts from the shared log.
+        let story = Self::spawn(bot, world, runs, clock, None).await;
         story.stand_up_the_bot().await;
         story
     }
@@ -750,7 +736,6 @@ impl Story {
     async fn spawn(
         bot: &str,
         world: World,
-        mail_store: Arc<InMemoryMailboxes>,
         runs: Arc<InMemorySessions>,
         clock: jojobot_domain::clock::Clock,
         push: Option<(
@@ -761,7 +746,6 @@ impl Story {
         Self::spawn_with(
             bot,
             world,
-            mail_store,
             runs,
             Timing {
                 after: None,
@@ -779,7 +763,6 @@ impl Story {
     async fn spawn_with(
         bot: &str,
         world: World,
-        mail_store: Arc<InMemoryMailboxes>,
         runs: Arc<InMemorySessions>,
         timing: Timing,
         // **Where pushes to the operator go**, when this server is set up to
@@ -792,7 +775,6 @@ impl Story {
         Self::spawn_serving(
             bot,
             world,
-            mail_store,
             runs,
             timing,
             push,
@@ -813,7 +795,6 @@ impl Story {
     async fn spawn_serving(
         bot: &str,
         world: World,
-        mail_store: Arc<InMemoryMailboxes>,
         runs: Arc<InMemorySessions>,
         timing: Timing,
         push: Option<(
@@ -834,6 +815,17 @@ impl Story {
         let world_for_restart = world.clone();
         let World::Log(log) = world;
         let opened = crate::support::log_stack::LogStack::open(clock, Some(log)).await;
+        let faults = Arc::new(commit_faults::CommitFaults::default());
+        let raw_mail = Mail::over_log(
+            faults.over_families(opened.harness.writer().family_port()),
+            clock,
+        )
+        .serialised_by(opened.harness.writer().serial());
+        let mail_store = Arc::new(if push.is_some() {
+            raw_mail.pushing()
+        } else {
+            raw_mail
+        });
         let indexed = opened.indexed.clone();
         let names = opened.harness.reads.clone();
         let index = indexed.index();
@@ -852,11 +844,10 @@ impl Story {
         // them**, filled before anything is served, so a story reads through the
         // image and not past it.
         wired.sessions_image.rebuild().await.expect("the runs load");
-        wired.mail_image.rebuild().await.expect("the board loads");
-        let (mail_image, runs_image) = (wired.mail_image.clone(), wired.sessions_image.clone());
+        let runs_image = wired.sessions_image.clone();
         let sessions_mentioned = wired.sessions.clone();
         let search = wired.search;
-        let boxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> = wired.mailboxes;
+        let boxes: Arc<Mail> = wired.mailboxes;
         let boxes_for_seed = boxes.clone();
         // **The startup passes the binary runs, by the same function** —
         // the handle registry filled from the board, and the default identity,
@@ -901,20 +892,17 @@ impl Story {
         let writer = served_stack.harness.writer();
         let runner = push.map(|(notifier, policy)| {
             Arc::new(jojobot::push::Runner::start(
-                mail_store.outbox(),
                 boxes.clone(),
                 notifier,
                 policy,
             ))
         });
-        let nudge = runner.clone().map(|runner| {
-            jojobot_adapters::nudge::NudgeOnPost::subscribe(&writer, boxes.clone(), runner)
-        });
-        let faults = Arc::new(commit_faults::CommitFaults::default());
+        let nudge = runner
+            .clone()
+            .map(|runner| jojobot_adapters::nudge::NudgeOnPost::subscribe(&writer, runner));
         let log_requests = stack
             .harness
             .requests_over(faults.over(stack.harness.port()));
-        mail_store.attach_requests(log_requests.clone());
         runs.attach_requests(log_requests.clone());
         let (reads, writes, search, ledger): (_, _, _, Arc<dyn jojobot_domain::request::Requests>) = {
             let stack = served_stack;
@@ -982,7 +970,6 @@ impl Story {
             world: world_for_restart,
             mail: mail_store,
             runs,
-            mail_image,
             runs_image,
             faults,
             log_ledger: Some(log_requests),
@@ -1067,7 +1054,6 @@ impl Story {
     /// A story uses it for the claim a verb cannot make about itself, that a
     /// refusal moved nothing and that a post landed.
     pub async fn mail_held_by(&self, owner: &str) -> (usize, usize, usize) {
-        use jojobot_domain::mailbox::Mailboxes;
         let boxes = self.mail.list_mailboxes().await.expect("the board reads");
         boxes
             .iter()
@@ -1119,7 +1105,6 @@ impl Story {
     /// bot has a verb that does this, so the story reaches past the surface, as
     /// the operator does.
     pub async fn operators_mail(&self, owner: &str) -> Vec<(String, String)> {
-        use jojobot_domain::mailbox::Mailboxes;
         let boxes: Vec<_> = self
             .mail
             .list_mailboxes()
@@ -1148,9 +1133,8 @@ impl Story {
     /// every read of a box is entitled to refuse over, planted the only way it
     /// can arrive.
     pub async fn plant_a_second_box(&self, bot: &str, name: &str) {
-        use jojobot_domain::mailbox::Mailboxes;
         let written = self
-            .mail_image
+            .mail
             .create_mailbox(
                 &jojobot_domain::mailbox::MailboxName(name.to_string()),
                 &jojobot_domain::memory::EntityId(bot.to_string()),
@@ -1211,16 +1195,15 @@ impl Story {
     /// whose subject is the mail rail and not the operator's act. A story about
     /// what the operator does uses [`Story::mark_processed_on_the_page`].
     pub async fn retire_in_the_store(&self, id: &str) {
-        use jojobot_domain::mailbox::Mailboxes;
         let id = jojobot_domain::mailbox::MessageId(id.to_string());
         let filed_in = self
-            .mail_image
+            .mail
             .message_by_id(&id)
             .await
             .expect("the store reads the message")
             .expect("the message is filed")
             .mailbox;
-        self.mail_image
+        self.mail
             .mark_processed(
                 &id,
                 &filed_in,

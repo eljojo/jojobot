@@ -623,7 +623,7 @@ fn pair_over(
     first: &crate::harness::Served,
     second: &crate::harness::Served,
 ) -> (Jojobot, Jojobot) {
-    let boxes = Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
+    let boxes = first.mail.clone();
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
     let registry = seeded_registry();

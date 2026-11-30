@@ -1075,6 +1075,19 @@ impl Seam {
         self.lock().behind
     }
 
+    pub(crate) async fn appended(
+        &self,
+        range: jojobot_domain::log::Range,
+    ) -> Result<SealedBatch, jojobot_domain::log::LogError> {
+        let batches = self.store.read_from(Position(range.first.0 - 1), 1).await?;
+        batches
+            .into_iter()
+            .find(|batch| batch.range() == range)
+            .ok_or_else(|| {
+                jojobot_domain::log::LogError::Store("the published batch could not be read".into())
+            })
+    }
+
     /// **Whether the claims state is behind the log** because a claims member could
     /// not be read. The capture job asks before it reads the state it prepares
     /// against, and it is the next commit; until then the cases read it.

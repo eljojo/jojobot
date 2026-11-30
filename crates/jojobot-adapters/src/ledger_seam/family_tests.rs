@@ -155,6 +155,56 @@ fn message(to: &str, from: &str) -> jojobot_domain::mailbox::NewMessage {
     }
 }
 
+#[tokio::test]
+async fn the_mail_handle_queues_pushes_only_with_a_configured_notifier() {
+    use crate::testing::log_harness::LogHarness;
+    use jojobot_domain::memory::{EntityId, NewEntity};
+    for pushing in [true, false] {
+        let world = LogHarness::boot(
+            &jojobot_domain::memory::owned::Provisions::default(),
+            &jojobot_domain::memory::kinds::shipped_declarations(),
+        )
+        .await;
+        let owner = EntityId("person:homer".into());
+        world
+            .writes
+            .add_entity(NewEntity::new(owner.clone(), "Homer", "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let handle = if pushing {
+            (*world.mail).clone().pushing()
+        } else {
+            (*world.mail).clone()
+        };
+        handle
+            .create_mailbox(&MailboxName("homer".into()), &owner, None)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let mut new = message("homer", "jojobot");
+        new.body = "pushneedle".into();
+        let posted = handle.post_message(new).await.unwrap().written().unwrap();
+        let port = world.writer().family_port();
+        assert!(port.lend(&mut |view| {
+            assert_eq!(view.mail.push_of(&posted.id).is_some(), pushing);
+        }));
+        let events = world.log().read_from(Position(0), 256).await.unwrap();
+        let queued = events
+            .iter()
+            .flat_map(|batch| batch.members())
+            .filter_map(|bytes| crate::family_codec::decode_own::<MailEvent>(bytes).unwrap())
+            .any(|event| {
+                matches!(event.payload,
+                    MailEvent::PushQueued { message, .. } if message == posted.id
+                )
+            });
+        assert_eq!(queued, pushing);
+    }
+}
+
 async fn mail_handle(log: &InMemoryLog) -> (Arc<Seam>, jojobot_domain::log::mail::Mail) {
     let seam = booted(log).await;
     for handle in ["bot:alpha", "bot:beta"] {

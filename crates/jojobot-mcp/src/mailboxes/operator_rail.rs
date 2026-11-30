@@ -5,13 +5,14 @@
 //! operator is one person with one box and that the message is in it, which is
 //! the same reading the verbs make of the record (rule 598).
 
+use jojobot_domain::log::mail::Mail;
 use std::sync::Arc;
 
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::mailbox::visibility::{MessageVisibility, VisibleBoxes, visible_boxes};
-use jojobot_domain::mailbox::{Acting, Mailbox, MailboxError, Mailboxes, MessageId};
+use jojobot_domain::mailbox::{Acting, Mailbox, MailboxError, MessageId};
 use jojobot_domain::memory::{EntityId, MemoryError};
 use jojobot_query_api::{
     MailHandle, MailRail, OperatorIs, OperatorMail, OperatorMailCommands, RailMessages, Refused,
@@ -21,7 +22,7 @@ use crate::orientation::instance_zone::operator_of;
 
 struct Rail {
     reads: Reads,
-    mailboxes: Arc<dyn Mailboxes>,
+    mailboxes: Arc<Mail>,
 }
 
 #[async_trait::async_trait]
@@ -88,13 +89,13 @@ impl Rail {
 }
 
 /// The read handle for the mail rail.
-pub fn rail(reads: Reads, mailboxes: Arc<dyn Mailboxes>) -> MailHandle {
+pub fn rail(reads: Reads, mailboxes: Arc<Mail>) -> MailHandle {
     MailHandle::from(Arc::new(Rail { reads, mailboxes }) as Arc<dyn MailRail>)
 }
 
 struct Commands {
     reads: Reads,
-    mailboxes: Arc<dyn Mailboxes>,
+    mailboxes: Arc<Mail>,
     clock: Clock,
 }
 
@@ -141,14 +142,26 @@ impl Commands {
     }
 }
 
+fn operator_job() -> jojobot_domain::log::claims::job::CaptureJob {
+    jojobot_domain::log::claims::job::CaptureJob::new(
+        &jojobot_domain::actor::Actor::Operator,
+        None,
+        Arc::new(|_, _| None),
+        None,
+    )
+}
+
 #[async_trait::async_trait]
 impl OperatorMail for Commands {
     async fn open(&self, id: &MessageId) -> Result<EntityId, Refused> {
         let (operator, _) = self.guard(id).await?;
-        self.mailboxes
-            .read_message(id, Acting::unnamed(self.clock.now()))
-            .await
-            .map_err(|err| Refused::Failed(err.to_string()))?;
+        jojobot_domain::log::claims::job::within(
+            operator_job(),
+            self.mailboxes
+                .read_message(id, Acting::unnamed(self.clock.now())),
+        )
+        .await
+        .map_err(|err| Refused::Failed(err.to_string()))?;
         Ok(operator)
     }
 
@@ -158,16 +171,23 @@ impl OperatorMail for Commands {
         note: Option<&str>,
     ) -> Result<EntityId, Refused> {
         let (operator, own_box) = self.guard(id).await?;
-        self.mailboxes
-            .mark_processed(id, &own_box.name, note, Acting::unnamed(self.clock.now()))
-            .await
-            .map_err(|err| Refused::Failed(err.to_string()))?;
+        jojobot_domain::log::claims::job::within(
+            operator_job(),
+            self.mailboxes.mark_processed(
+                id,
+                &own_box.name,
+                note,
+                Acting::unnamed(self.clock.now()),
+            ),
+        )
+        .await
+        .map_err(|err| Refused::Failed(err.to_string()))?;
         Ok(operator)
     }
 }
 
 /// The handle for the operator's two actions.
-pub fn commands(reads: Reads, mailboxes: Arc<dyn Mailboxes>, clock: Clock) -> OperatorMailCommands {
+pub fn commands(reads: Reads, mailboxes: Arc<Mail>, clock: Clock) -> OperatorMailCommands {
     OperatorMailCommands::from(Arc::new(Commands {
         reads,
         mailboxes,

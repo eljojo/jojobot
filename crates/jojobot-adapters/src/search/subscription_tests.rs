@@ -71,9 +71,21 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
     )
     .await;
     let store = world.indexed().await;
-    let inner = jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner();
+    let state = Arc::new((*world.mail).clone().pushing());
+    for (handle, name) in [
+        ("person:ned-flanders", "Ned Flanders"),
+        ("bot:alpha", "Alpha"),
+    ] {
+        world
+            .writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
     let person = jojobot_domain::mailbox::MailboxName("person-ned-flanders".into());
-    inner
+    state
         .create_mailbox(
             &person,
             &jojobot_domain::memory::EntityId("person:ned-flanders".into()),
@@ -82,7 +94,7 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
         .await
         .expect("a box");
     let bots = jojobot_domain::mailbox::MailboxName("alpha".into());
-    inner
+    state
         .create_mailbox(
             &bots,
             &jojobot_domain::memory::EntityId("bot:alpha".into()),
@@ -90,16 +102,17 @@ async fn a_dropped_mail_and_nudge_stack_releases_its_writer_and_a_live_one_still
         )
         .await
         .expect("a bot's box");
-    let (state, mail) = mail_over(Arc::new(inner), store.index());
+    let mail = Arc::new(IndexedMailboxes::new(state.clone(), store.index()));
+    mail.subscribe();
     let woken = Arc::new(Woken::default());
-    let nudge = crate::nudge::NudgeOnPost::subscribe(&store.writer(), state.clone(), woken.clone());
+    let nudge = crate::nudge::NudgeOnPost::subscribe(&store.writer(), woken.clone());
 
     let new = |to: jojobot_domain::mailbox::MailboxName, body: &str| {
         jojobot_domain::mailbox::NewMessage {
             mailbox: to,
             body: body.into(),
             subject: None,
-            sender: "gamma".into(),
+            sender: "jojobot".into(),
             sent_at: jiff::Timestamp::UNIX_EPOCH,
             in_reply_to: None,
             supersedes: None,

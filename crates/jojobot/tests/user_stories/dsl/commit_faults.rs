@@ -65,6 +65,16 @@ impl CommitFaults {
         })
     }
 
+    pub fn over_families(
+        self: &Arc<Self>,
+        inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
+        Arc::new(FaultingFamilyPort {
+            inner,
+            faults: self.clone(),
+        })
+    }
+
     /// The error the commit of a reservation meets, if a fault is armed for it.
     fn meets(&self, reservation: &Reservation) -> Option<MemoryError> {
         match reservation.part() {
@@ -146,5 +156,43 @@ impl WritePort for FaultingPort {
         jojobot_domain::memory::MemoryError,
     > {
         self.inner.app_attempt(key)
+    }
+}
+
+struct FaultingFamilyPort {
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    faults: Arc<CommitFaults>,
+}
+
+impl jojobot_domain::log::projection::FamilyLender for FaultingFamilyPort {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::projection::FamilyPort for FaultingFamilyPort {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.settle().await
+    }
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+    async fn submit(
+        &self,
+        receipt: Option<(Reservation, String)>,
+        members: Vec<jojobot_domain::log::projection::Member>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        if let Some(error) = receipt
+            .as_ref()
+            .and_then(|(held, _)| self.faults.meets(held))
+        {
+            if let Some((held, _)) = receipt {
+                held.failed();
+            }
+            return Err(jojobot_domain::log::LogError::Store(error.to_string()));
+        }
+        self.inner.submit(receipt, members, at).await
     }
 }

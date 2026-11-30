@@ -57,3 +57,15 @@ pub(crate) fn router() -> ToolRouter<Jojobot> {
         + Jojobot::read_mailbox_router()
         + Jojobot::read_message_router()
 }
+
+impl Jojobot {
+    fn mail_job(&self, sid: Option<&str>) -> jojobot_domain::log::claims::job::CaptureJob {
+        let actor = self
+            .caller(sid)
+            .ok()
+            .flatten()
+            .map(|caller| jojobot_domain::actor::Actor::Bot(caller.bot))
+            .unwrap_or_else(|| jojobot_domain::actor::Actor::System("jojobot".into()));
+        self.capture_job(&actor, Arc::default())
+    }
+}

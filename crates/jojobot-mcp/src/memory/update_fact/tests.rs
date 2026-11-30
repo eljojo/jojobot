@@ -3539,10 +3539,11 @@ async fn an_over_capacity_refusal_says_how_many_to_archive_and_that_many_is_enou
 #[tokio::test]
 async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let mail_world = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        mail_world.ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+        mail_world.mail.clone(),
         sessions.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
@@ -3596,10 +3597,11 @@ async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does
 #[tokio::test]
 async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let mail_world = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        mail_world.ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+        mail_world.mail.clone(),
         sessions.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),

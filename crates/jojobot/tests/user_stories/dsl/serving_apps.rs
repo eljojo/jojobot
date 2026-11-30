@@ -5,7 +5,7 @@
 use jojobot_domain::app::operations::OperationSpec;
 use serde_json::Value;
 
-use super::{Arc, InMemoryMailboxes, InMemorySessions, Story, Timing, World};
+use super::{Arc, InMemorySessions, Story, Timing, World};
 
 impl Story {
     /// **Serve a jojobot with one unstable-tier app registered**, wired as the
@@ -61,7 +61,6 @@ impl Story {
         let story = Self::spawn_serving(
             bare,
             World::fresh(),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
                 after: None,

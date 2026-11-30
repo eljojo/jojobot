@@ -36,7 +36,7 @@ async fn a_cycle_is_blocked_on_both_sides() {
             writes: world.writes.clone(),
         },
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        world.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),

@@ -10,7 +10,6 @@
 
 use std::sync::Arc;
 
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 use jojobot_domain::session::testing::InMemorySessions;
@@ -257,7 +256,7 @@ fn reference(store: &Served) -> Jojobot {
     Jojobot::new(
         store.ports(),
         Arc::new(SpySearch::over_memory(Coverage::Unread, Vec::new())),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        store.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),

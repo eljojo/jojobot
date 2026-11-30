@@ -266,6 +266,8 @@ fn post_as(
             sender: &sender,
             handles: &TestHandles,
             at: at(1_000),
+            pushing: true,
+            open_for: None,
         },
     )
 }
@@ -499,6 +501,77 @@ fn a_post_to_a_persons_box_queues_a_push_and_closes_nothing_on_the_thread() {
             .iter()
             .any(|event| matches!(event, MailEvent::PushQueued { .. }))
     );
+}
+
+#[test]
+fn a_post_opens_the_first_person_box_in_its_own_batch() {
+    let prefix = world();
+    let state = state_after(&prefix);
+    let owner = party("person:milhouse");
+    let sent = new_message("person-milhouse", "bot:beta", 30);
+    let sender = Sender::Object(obj("bot:beta"));
+    let prepared = prepare_post(
+        &state,
+        Post {
+            message: &sent,
+            id: message("m1"),
+            caller_box: None,
+            sender: &sender,
+            handles: &TestHandles,
+            at: at(1_000),
+            pushing: false,
+            open_for: Some((&owner, box_id("person-milhouse"))),
+        },
+    )
+    .expect("the post is admitted");
+    assert!(
+        matches!(prepared.answer, Guarded::Written(_)),
+        "{:?}",
+        prepared.answer
+    );
+    assert!(
+        matches!(&prepared.events[0], MailEvent::MailboxCreated { owner: held, .. } if held == &owner.id)
+    );
+    assert!(
+        matches!(&prepared.events[1], MailEvent::MessagePosted(posted) if posted.box_id == box_id("person-milhouse"))
+    );
+    assert_eq!(prepared.events.len(), 2);
+    agrees(&prefix, &prepared);
+}
+
+#[test]
+fn a_post_queues_a_push_only_when_a_notifier_is_configured() {
+    let prefix = world();
+    let state = state_after(&prefix);
+    let sent = new_message("homer", "bot:beta", 30);
+    let sender = Sender::Object(obj("bot:beta"));
+    for pushing in [true, false] {
+        let prepared = prepare_post(
+            &state,
+            Post {
+                message: &sent,
+                id: message("m1"),
+                caller_box: None,
+                sender: &sender,
+                handles: &TestHandles,
+                at: at(1_000),
+                pushing,
+                open_for: None,
+            },
+        )
+        .expect("a person's box accepts the post");
+        assert_eq!(
+            prepared
+                .events
+                .iter()
+                .filter(|event| matches!(event, MailEvent::PushQueued { .. }))
+                .count(),
+            usize::from(pushing),
+            "configured notifier: {pushing}"
+        );
+        assert_eq!(written(&prepared).posted.body, "a body");
+        agrees(&prefix, &prepared);
+    }
 }
 
 #[test]

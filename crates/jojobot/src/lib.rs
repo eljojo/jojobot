@@ -1,6 +1,7 @@
 //! jojobot library surface — the app is assembled here so both the binary and
 //! the integration tests build the exact same router.
 
+use jojobot_domain::log::mail::Mail;
 pub mod app_api;
 pub mod auth;
 pub mod background;
@@ -23,7 +24,6 @@ use rmcp::transport::streamable_http_server::{
 };
 use tokio_util::sync::CancellationToken;
 
-use jojobot_domain::mailbox::Mailboxes;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::session::Sessions;
 use jojobot_mcp::Jojobot;
@@ -61,7 +61,7 @@ pub struct AppState {
     /// The Mailboxes port backing the mailbox tools. A **separate bounded
     /// context, kept in its own tables in the same SQL store** — always the
     /// real adapter, possibly unconfigured; no toy store ships.
-    pub mailboxes: Arc<dyn Mailboxes>,
+    pub mailboxes: Arc<Mail>,
     /// The Sessions port backing `journal`, `amend_journal`, `wrap_session` and
     /// the session half of `start_here`. A third bounded context, in **its own
     /// tables in the same SQL store** — never the mailbox ones.

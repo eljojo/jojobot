@@ -1634,7 +1634,7 @@ mod tests {
     async fn a_write_other_than_journal_renews_a_role_claim_past_the_old_five_minute_window() {
         let served = crate::harness::Served::bare();
         let search = Arc::new(SpySearch::default());
-        let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let mailboxes = served.mail.clone();
         let sessions = Arc::new(InMemorySessions::new());
         let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
         let registry = Arc::new(crate::sid::SessionRegistry::new());
@@ -1739,7 +1739,7 @@ mod tests {
         ] {
             let served = crate::harness::Served::bare();
             let search = Arc::new(SpySearch::default());
-            let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+            let mailboxes = served.mail.clone();
             let sessions = Arc::new(InMemorySessions::new());
             let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
             let registry = Arc::new(crate::sid::SessionRegistry::new());
@@ -1869,17 +1869,18 @@ mod tests {
         struct World {
             served: crate::harness::Served,
             search: Arc<SpySearch>,
-            mailboxes: Arc<InMemoryMailboxes>,
+            mailboxes: Arc<jojobot_domain::log::mail::Mail>,
             sessions: Arc<InMemorySessions>,
             teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
             registry: Arc<crate::sid::SessionRegistry>,
         }
         impl World {
             fn new() -> Self {
+                let served = crate::harness::Served::bare();
                 Self {
-                    served: crate::harness::Served::bare(),
+                    mailboxes: served.mail.clone(),
+                    served,
                     search: Arc::new(SpySearch::default()),
-                    mailboxes: Arc::new(InMemoryMailboxes::knowing_any_owner()),
                     sessions: Arc::new(InMemorySessions::new()),
                     teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                     registry: Arc::new(crate::sid::SessionRegistry::new()),
@@ -1888,7 +1889,7 @@ mod tests {
             /// The server `elapsed_secs` after the claim was taken.
             fn at(&self, elapsed_secs: i64) -> Jojobot {
                 Jojobot::new(
-                    crate::harness::Served::bare().ports(),
+                    self.served.ports(),
                     self.search.clone(),
                     self.mailboxes.clone(),
                     self.sessions.clone(),
@@ -2035,17 +2036,18 @@ mod tests {
         struct World {
             served: crate::harness::Served,
             search: Arc<SpySearch>,
-            mailboxes: Arc<InMemoryMailboxes>,
+            mailboxes: Arc<jojobot_domain::log::mail::Mail>,
             sessions: Arc<InMemorySessions>,
             teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
             registry: Arc<crate::sid::SessionRegistry>,
         }
         impl World {
             fn new() -> Self {
+                let served = crate::harness::Served::bare();
                 Self {
-                    served: crate::harness::Served::bare(),
+                    mailboxes: served.mail.clone(),
+                    served,
                     search: Arc::new(SpySearch::default()),
-                    mailboxes: Arc::new(InMemoryMailboxes::knowing_any_owner()),
                     sessions: Arc::new(InMemorySessions::new()),
                     teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                     registry: Arc::new(crate::sid::SessionRegistry::new()),
@@ -2054,7 +2056,7 @@ mod tests {
             /// The server `elapsed_secs` after the claim was taken.
             fn at(&self, elapsed_secs: i64) -> Jojobot {
                 Jojobot::new(
-                    crate::harness::Served::bare().ports(),
+                    self.served.ports(),
                     self.search.clone(),
                     self.mailboxes.clone(),
                     self.sessions.clone(),

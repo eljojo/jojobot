@@ -34,7 +34,7 @@ use tantivy::schema::{FAST, Field, IndexRecordOption, STORED, STRING, Schema, Va
 use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term, doc};
 
 use jojobot_domain::mailbox::visibility::MailScope;
-use jojobot_domain::mailbox::{MailboxError, Mailboxes, Message};
+use jojobot_domain::mailbox::{MailboxError, Message};
 use std::collections::{BTreeMap, HashSet};
 
 use jojobot_domain::memory::{
@@ -2475,8 +2475,6 @@ impl SearchViaPort for Arc<IndexedMemory> {
 mod mail_fixtures;
 #[cfg(test)]
 mod mail_state;
-#[cfg(test)]
-use mail_state::{FoldedMailboxes, mail_over, subscribed};
 #[cfg(test)]
 mod reload_tests;
 #[cfg(test)]

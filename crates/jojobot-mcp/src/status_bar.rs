@@ -267,7 +267,7 @@ mod tests {
         owning(&jojobot, "gamma").await;
         send(&jojobot, "otto", "gamma", "your turn on the damper").await;
 
-        let before = board.listings();
+        let before = board.reads();
         let mut answered: CallToolResponse = CallToolResult::success(vec![ContentBlock::text(
             serde_json::json!({ "status": "ok" }).to_string(),
         )])
@@ -290,7 +290,7 @@ mod tests {
             "the block reports the one message waiting: {body}"
         );
         assert_eq!(
-            board.listings() - before,
+            board.reads() - before,
             1,
             "the block asks the board for the whole table once and derives both facts from it"
         );

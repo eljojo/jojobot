@@ -353,21 +353,27 @@ async fn writer_recovery_an_unresolved_teaching_refuses_beside_a_known_pair_on_t
 /// fast path while a different rail's write is still awaiting its commit reply.
 #[tokio::test]
 async fn writer_recovery_a_known_mailbox_read_passes_a_pending_write() {
-    use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-    use jojobot_domain::mailbox::{Acting, Guarded, MailboxName, Mailboxes, TakenBy};
-    let writer = crate::writer::Writer::default();
-    let mail_store = Arc::new(InMemoryMailboxes::knowing_any_owner());
-    let box_name = MailboxName("beta".into());
-    mail_store
-        .create_mailbox(&box_name, &EntityId("bot:alpha".into()), None)
+    use jojobot_domain::mailbox::{Acting, Guarded, MailboxName, TakenBy};
+    use jojobot_domain::memory::NewEntity;
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let owner = EntityId("bot:alpha".into());
+    world
+        .writes
+        .add_entity(NewEntity::new(owner.clone(), "Alpha", "fixture"))
         .await
-        .expect("seed box");
-    let mail = crate::fold::mail::FoldedMailboxes::new(mail_store).with_writer(writer.clone());
-    mail.rebuild().await.expect("load board");
-    let mail = jojobot_domain::mailbox::mention::Mentioning::new(
-        Arc::new(mail),
-        Arc::new(empty_claims_reads()),
-    );
+        .unwrap()
+        .written()
+        .unwrap();
+    let box_name = MailboxName("alpha".into());
+    world
+        .mail
+        .create_mailbox(&box_name, &owner, None)
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let writer = world.writer();
+    let mail = world.mail.clone();
     let reloads = writer.submitted_jobs();
     let store = Arc::new(AfterCommit::default());
     let teachings = after_commit_ledger(store.clone())

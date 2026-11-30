@@ -767,23 +767,23 @@ mod tests {
             sid: Some(as_bot(&jojobot, "otto")),
         };
 
-        let before = board.listings();
+        let before = board.reads();
         let everywhere = json_of(
             &jojobot
                 .list_sent(Parameters(asking(None)))
                 .await
                 .expect("list_sent ok"),
         );
-        let unscoped = board.listings() - before;
+        let unscoped = board.reads() - before;
 
-        let before = board.listings();
+        let before = board.reads();
         let narrowed = json_of(
             &jojobot
                 .list_sent(Parameters(asking(Some("epsilon".into()))))
                 .await
                 .expect("list_sent ok"),
         );
-        let scoped = board.listings() - before;
+        let scoped = board.reads() - before;
 
         assert_eq!(everywhere["count"], 1, "the message is there: {everywhere}");
         assert_eq!(
@@ -804,14 +804,13 @@ mod tests {
     /// sits right there, unreadable.
     #[tokio::test]
     async fn list_sent_surfaces_what_it_cannot_read_rather_than_answering_no() {
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(boxes.clone());
+        let (jojobot, boxes) = mailbox_world();
         make_box(&jojobot, "pm").await;
-        boxes.quarantine_by_damage(
+        boxes.unreadable_mail(
             &MailboxName("pm".into()),
             &MessageId("4212".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
-        );
+        ).await;
 
         let body = json_of(
             &jojobot
@@ -846,16 +845,15 @@ mod tests {
     /// box is listed in the same read.
     #[tokio::test]
     async fn list_sent_lists_no_damage_in_a_box_the_caller_cannot_see() {
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(boxes.clone());
+        let (jojobot, boxes) = mailbox_world();
         make_box(&jojobot, "pm").await;
         make_box(&jojobot, "marge").await;
         for (name, id) in [("pm", "4212"), ("marge", "4213")] {
-            boxes.quarantine_by_damage(
+            boxes.unreadable_mail(
                 &MailboxName(name.into()),
                 &MessageId(id.into()),
                 "its row on the page cannot be read — a state or a sender has been edited past parsing",
-            );
+            ).await;
         }
 
         let body = json_of(
@@ -899,15 +897,14 @@ mod tests {
     /// only when something is wrong.
     #[tokio::test]
     async fn list_sent_counts_no_damage_out_of_sight_when_there_is_none() {
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(boxes.clone());
+        let (jojobot, boxes) = mailbox_world();
         make_box(&jojobot, "pm").await;
         make_box(&jojobot, "marge").await;
-        boxes.quarantine_by_damage(
+        boxes.unreadable_mail(
             &MailboxName("pm".into()),
             &MessageId("4212".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
-        );
+        ).await;
         let body = json_of(
             &jojobot
                 .list_sent(Parameters(ListSentArgs {
@@ -933,16 +930,15 @@ mod tests {
     /// everywhere cannot pass.
     #[tokio::test]
     async fn naming_a_box_never_says_that_box_is_damaged() {
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(boxes.clone());
+        let (jojobot, boxes) = mailbox_world();
         for name in ["pm", "marge", "bart"] {
             make_box(&jojobot, name).await;
         }
-        boxes.quarantine_by_damage(
+        boxes.unreadable_mail(
             &MailboxName("marge".into()),
             &MessageId("4213".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
-        );
+        ).await;
         let count_naming = async |to: Option<&str>| {
             let body = json_of(
                 &jojobot
@@ -977,25 +973,28 @@ mod tests {
         );
     }
 
-    /// Ids are minted as decimal counters, so ordering them as text puts `9`
-    /// after `10`. Both other sort sites in this subsystem compare them as
-    /// numbers on purpose; this one did not.
+    /// Equal send times use filing order, regardless of the ids a writer draws.
     #[tokio::test]
-    async fn list_sent_breaks_a_tie_on_the_id_as_a_number() {
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(boxes.clone());
+    async fn list_sent_breaks_a_tie_on_the_board_order_in_reverse() {
+        let jojobot = mailbox_handler();
         make_box(&jojobot, "pm").await;
-        // **Seeded through the store, with ONE instant across all ten.** The
-        // handler stamps `now()` per call, so posting through it never produces
-        // the tie this sorts on and the tie-break would go unexercised.
-        let at = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
-        for n in 1..=10 {
+        owning(&jojobot, "gamma").await;
+        let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let boxes = (*jojobot.mailboxes).clone().drawing(Arc::new(move || {
+            if next.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                "99".into()
+            } else {
+                "1".into()
+            }
+        }));
+        let at = jiff::Timestamp::from_second(1_780_000_000).unwrap();
+        for n in 1..=2 {
             boxes
                 .post_message(NewMessage {
                     mailbox: MailboxName("pm".into()),
                     body: format!("report {n}"),
                     subject: None,
-                    sender: "dev (implementer)".into(),
+                    sender: "bot:gamma".into(),
                     sent_at: at,
                     in_reply_to: None,
                     sender_mail_waiting_at_send: None,
@@ -1003,24 +1002,28 @@ mod tests {
                     supersedes: None,
                 })
                 .await
-                .expect("post ok");
+                .unwrap()
+                .written()
+                .unwrap();
         }
-
         let sent = json_of(
             &jojobot
                 .list_sent(Parameters(ListSentArgs {
                     limit: None,
                     offset: None,
-                    sender: Some("dev (implementer)".into()),
+                    sender: Some("bot:gamma".into()),
                     to: None,
                     include_bodies: None,
                     sid: Some(as_bot(&jojobot, "pm")),
                 }))
                 .await
-                .expect("list_sent ok"),
+                .unwrap(),
         );
-        let first = sent["messages"][0]["id"].as_str().expect("an id");
-        assert_eq!(first, "10", "the newest is id 10, not id 9: {sent}");
+        assert_eq!(
+            sent["messages"][0]["id"], "1",
+            "the later filing comes first: {sent}"
+        );
+        assert_eq!(sent["messages"][1]["id"], "99", "{sent}");
     }
 
     /// Asking for the bodies gets them — the elision is a default, not a rule.
@@ -1375,7 +1378,7 @@ mod tests {
     /// not list is shown as nothing but its id and time, with the withholding
     /// said, and the message to a bot's box beside it is rendered as always.
     /// Listed again, the box wears its new name and is listed as a person's.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_person_renamed_while_mail_is_listed_does_not_put_its_text_on_the_list() {
         let (jojobot, store) = renaming_handler();
         a_persons_box(&jojobot, "milhouse").await;
@@ -1406,6 +1409,7 @@ mod tests {
             )
         };
 
+        crate::memory::testing::ensure(&jojobot, "person:lisa").await;
         store.arm("person:milhouse", "person:lisa");
         let midway = list().await;
         let messages = midway["messages"].as_array().expect("messages");

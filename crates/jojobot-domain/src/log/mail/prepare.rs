@@ -171,6 +171,9 @@ pub struct Post<'a> {
     pub handles: &'a dyn Handles,
     /// The moment of the call: when a push is owed from.
     pub at: Timestamp,
+    /// Whether this instance has a notifier to drain its push intents.
+    pub pushing: bool,
+    pub open_for: Option<(&'a Party, BoxId)>,
 }
 
 /// What a post made, besides the message.
@@ -183,6 +186,8 @@ pub struct Posting {
     pub older: Vec<MessageId>,
     /// The mail the same call took delivery of, in the order a delivery hands it over.
     pub delivered: Vec<MessageId>,
+    pub transitions: Vec<Transition>,
+    pub delivery: Option<Delivery>,
 }
 
 /// The refusal every verb that addresses a message by id owes: a message set aside, or an
@@ -224,17 +229,92 @@ pub fn prepare_post(
     validate_body(&message.body)?;
     validate_subject(message.subject.as_deref())?;
 
-    let existing: Vec<MailboxName> = state.boxes().map(|(_, name, ..)| name.clone()).collect();
-    if let Decision::Block(candidates) = guard::decide_existing(&message.mailbox, &existing) {
-        return Ok(Prepared::nothing(Guarded::Blocked {
-            attempted: message.mailbox.clone(),
-            candidates,
-        }));
-    }
-    let box_id = state
-        .box_named(&message.mailbox)
-        .expect("a name that exists names a box")
-        .clone();
+    let mut opening = Vec::new();
+    let (box_id, recipient, destination) = if let Some((owner, new_id)) = &post.open_for {
+        let held: Vec<_> = state
+            .boxes()
+            .filter(|(_, _, id, _)| **id == owner.id)
+            .collect();
+        match held.as_slice() {
+            [(id, name, recipient, _)] => ((*id).clone(), (*recipient).clone(), (*name).clone()),
+            [] => {
+                let name = MailboxName::named_for(&owner.handle);
+                let mut created = prepare_create(
+                    state,
+                    &name,
+                    owner,
+                    &OwnerLookup::Known,
+                    None,
+                    new_id.clone(),
+                )?;
+                if let Guarded::Blocked {
+                    attempted,
+                    candidates,
+                } = &created.answer
+                    && candidates
+                        .iter()
+                        .all(|candidate| candidate.reason != guard::MatchReason::Exact)
+                {
+                    let token = guard::override_token(attempted, candidates);
+                    created = prepare_create(
+                        state,
+                        &name,
+                        owner,
+                        &OwnerLookup::Known,
+                        Some(&token),
+                        new_id.clone(),
+                    )?;
+                }
+                match created.answer {
+                    Guarded::Written(_) => {
+                        opening = created.events;
+                        (new_id.clone(), owner.id.clone(), name)
+                    }
+                    Guarded::Blocked {
+                        attempted,
+                        candidates,
+                    } => {
+                        return Ok(Prepared::nothing(Guarded::Blocked {
+                            attempted,
+                            candidates,
+                        }));
+                    }
+                    Guarded::UnknownOwner {
+                        attempted,
+                        candidates,
+                    } => {
+                        return Ok(Prepared::nothing(Guarded::UnknownOwner {
+                            attempted,
+                            candidates,
+                        }));
+                    }
+                }
+            }
+            many => {
+                return Err(MailboxError::OwnerHasMultipleBoxes {
+                    owner: owner.handle.to_string(),
+                    names: many
+                        .iter()
+                        .map(|(_, name, ..)| name.as_str().to_string())
+                        .collect(),
+                });
+            }
+        }
+    } else {
+        let existing: Vec<MailboxName> = state.boxes().map(|(_, name, ..)| name.clone()).collect();
+        if let Decision::Block(candidates) = guard::decide_existing(&message.mailbox, &existing) {
+            return Ok(Prepared::nothing(Guarded::Blocked {
+                attempted: message.mailbox.clone(),
+                candidates,
+            }));
+        }
+        let id = state
+            .box_named(&message.mailbox)
+            .expect("an existing name has a box")
+            .clone();
+        let recipient = state.box_of(&id).expect("the box is held").1.clone();
+        (id, recipient, message.mailbox.clone())
+    };
     let sender = message.sender.trim().to_string();
 
     if let Some(answered) = &message.in_reply_to {
@@ -280,11 +360,6 @@ pub fn prepare_post(
         }
     }
 
-    let (_, recipient) = state.box_of(&box_id).expect("a held box");
-    let to_a_person = post
-        .handles
-        .handle_of(recipient)
-        .is_some_and(|handle| handle.kind() == Some(crate::memory::EntityKind::PERSON));
     let thread_root = message
         .in_reply_to
         .as_ref()
@@ -306,7 +381,7 @@ pub fn prepare_post(
     };
     let view = Message {
         id: post.id.clone(),
-        mailbox: message.mailbox.clone(),
+        mailbox: destination,
         body: posted.body.clone(),
         subject: posted.subject.clone(),
         sender: sender.clone(),
@@ -320,7 +395,83 @@ pub fn prepare_post(
         sender_mail_waiting_at_send: message.sender_mail_waiting_at_send,
         posted_by_session: message.posted_by_session.clone(),
     };
-    let mut events = vec![MailEvent::MessagePosted(Box::new(posted))];
+    opening.push(MailEvent::MessagePosted(Box::new(posted.clone())));
+    let mut prepared = post_effects(
+        state,
+        &posted,
+        post.handles,
+        post.caller_box,
+        post.at,
+        view,
+        opening,
+    );
+    if !post.pushing {
+        prepared
+            .events
+            .retain(|event| !matches!(event, MailEvent::PushQueued { .. }));
+    }
+    Ok(Prepared {
+        events: prepared.events,
+        answer: Guarded::Written(prepared.answer),
+    })
+}
+
+/// Finish a post committed by the previous implementation, without admitting or posting it again.
+pub fn prepare_finish_post(
+    state: &State,
+    handles: &dyn Handles,
+    id: &MessageId,
+    caller_box: Option<&BoxId>,
+    already_delivered: Option<&[MessageId]>,
+    at: Timestamp,
+) -> Result<Prepared<Posting>, MailboxError> {
+    validate_message_id(id)?;
+    refuse_if_set_aside(state, id)?;
+    let view = message_view(state, handles, id).ok_or_else(|| MailboxError::UnknownMessage {
+        attempted: id.to_string(),
+    })?;
+    let posted = state.posted(id).expect("the viewed message is held");
+    let mut prepared = post_effects(state, posted, handles, caller_box, at, view, Vec::new());
+    if let Some(delivered) = already_delivered {
+        prepared.events.retain(|event| !matches!(event,
+            MailEvent::MessageTransitioned(step) if step.to == To::Read && step.taker == Some(TakenBy::Posting)
+        ));
+        prepared.answer.delivered = delivered.to_vec();
+        prepared
+            .answer
+            .transitions
+            .retain(|step| step.to != To::Read);
+        prepared.answer.delivery = caller_box.and_then(|mine| {
+            let mailbox = state.box_of(mine)?.0.clone();
+            let messages = delivered
+                .iter()
+                .filter_map(|id| message_view(state, handles, id))
+                .map(|message| Delivered {
+                    message,
+                    seen_before: false,
+                })
+                .collect();
+            Some(Delivery { mailbox, messages })
+        });
+    }
+    Ok(prepared)
+}
+
+fn post_effects(
+    state: &State,
+    posted: &Posted,
+    handles: &dyn Handles,
+    caller_box: Option<&BoxId>,
+    at: Timestamp,
+    view: Message,
+    mut events: Vec<MailEvent>,
+) -> Prepared<Posting> {
+    let box_id = posted.box_id.clone();
+    let thread_root = posted.thread_root.clone();
+    let to_a_person = handles
+        .handle_of(&posted.recipient)
+        .is_some_and(|handle| handle.kind() == Some(crate::memory::EntityKind::PERSON));
+    let new_post = !events.is_empty();
     let mut closed: Vec<MessageId> = Vec::new();
     let mut answered_closed = None;
     let mut older_closed = Vec::new();
@@ -338,13 +489,13 @@ pub fn prepare_post(
                 taker: None,
                 notes: Some(note),
                 reason: None,
-                at: post.at,
+                at,
                 cause,
             }));
         };
 
     // A reply closes what it answers, when that sits in the poster's own box.
-    if let (Some(answered), Some(mine)) = (&message.in_reply_to, post.caller_box)
+    if let (Some(answered), Some(mine)) = (&view.in_reply_to, caller_box)
         && let Some(held) = state.posted(answered)
         && &held.box_id == mine
         && matches!(
@@ -356,7 +507,7 @@ pub fn prepare_post(
             &mut events,
             answered,
             mine,
-            format!("answered by {}", post.id),
+            format!("answered by {}", posted.message),
             Cause::ClosedByReply,
         );
         closed.push(answered.clone());
@@ -364,16 +515,16 @@ pub fn prepare_post(
     }
     // A sender's newer word on a thread closes its older read ones: never in a person's
     // box, which only that person moves.
-    if message.in_reply_to.is_some() && !to_a_person {
+    if view.in_reply_to.is_some() && !to_a_person {
         let older: Vec<MessageId> = state
-            .sent_by(post.sender)
+            .sent_by(&posted.sender)
             .filter(|id| {
                 let Some(held) = state.posted(id) else {
                     return false;
                 };
                 held.box_id == box_id
-                    && **id != post.id
-                    && held.sent_at <= message.sent_at
+                    && **id != posted.message
+                    && held.sent_at <= view.sent_at
                     && held.thread_root == thread_root
                     && state.served_state(id) == Some(MessageState::Read)
                     && !closed.contains(id)
@@ -387,7 +538,7 @@ pub fn prepare_post(
                 &box_id,
                 format!(
                     "closed by a newer message from the same sender on this thread: {}",
-                    post.id
+                    posted.message
                 ),
                 Cause::ClosedByThread,
             );
@@ -396,48 +547,74 @@ pub fn prepare_post(
         }
     }
     // The intent to push is written with the message, for a box a person owns.
-    if to_a_person {
+    if to_a_person && new_post {
         events.push(MailEvent::PushQueued {
-            message: post.id.clone(),
-            due_at: post.at,
+            message: posted.message.clone(),
+            due_at: at,
         });
     }
     // Posting takes delivery of the poster's own waiting mail: what was never handed over,
     // less what this call closed, the message it replaces and the message itself.
     let mut delivered = Vec::new();
-    if let Some(mine) = post.caller_box
+    let mut delivery = None;
+    if let Some(mine) = caller_box
         && mine != &box_id
     {
+        let mut messages = Vec::new();
         for id in state.unprocessed(mine) {
-            if state.served_state(id) != Some(MessageState::New)
-                || closed.contains(id)
-                || message.supersedes.as_ref() == Some(id)
-            {
+            if closed.contains(id) || view.supersedes.as_ref() == Some(id) {
                 continue;
             }
-            events.push(MailEvent::MessageTransitioned(Transition {
-                message: id.clone(),
-                from: MessageState::New,
-                to: To::Read,
-                by_box: Some(mine.clone()),
-                taker: Some(TakenBy::Posting),
-                notes: None,
-                reason: None,
-                at: post.at,
-                cause: Cause::Explicit,
-            }));
-            delivered.push(id.clone());
+            let Some(mut message) = message_view(state, handles, id) else {
+                continue;
+            };
+            let seen_before = message.state == MessageState::Read;
+            if message.state == MessageState::New {
+                events.push(MailEvent::MessageTransitioned(Transition {
+                    message: id.clone(),
+                    from: MessageState::New,
+                    to: To::Read,
+                    by_box: Some(mine.clone()),
+                    taker: Some(TakenBy::Posting),
+                    notes: None,
+                    reason: None,
+                    at,
+                    cause: Cause::Explicit,
+                }));
+                delivered.push(id.clone());
+                message.state = MessageState::Read;
+                message.taken_by = Some(TakenBy::Posting);
+            }
+            messages.push(Delivered {
+                message,
+                seen_before,
+            });
         }
+        let mailbox = state
+            .box_of(mine)
+            .expect("the caller's box is held")
+            .0
+            .clone();
+        delivery = Some(Delivery { mailbox, messages });
     }
-    Ok(Prepared {
+    let transitions = events
+        .iter()
+        .filter_map(|event| match event {
+            MailEvent::MessageTransitioned(step) => Some(step.clone()),
+            _ => None,
+        })
+        .collect();
+    Prepared {
         events,
-        answer: Guarded::Written(Posting {
+        answer: Posting {
             posted: view,
             answered: answered_closed,
             older: older_closed,
             delivered,
-        }),
-    })
+            transitions,
+            delivery,
+        },
+    }
 }
 
 // ── reading, closing, setting aside ───────────────────────────────────────────────

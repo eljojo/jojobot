@@ -392,17 +392,18 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
         fn nudge(&self) {}
     }
     let mail = Arc::new(
-        crate::fold::mail::FoldedMailboxes::new(Arc::new(
-            jojobot_domain::mailbox::testing::InMemoryMailboxes::new(),
-        ))
-        .with_writer(first.clone()),
+        jojobot_domain::log::mail::Mail::over_log(
+            first.family_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(first.serial()),
     );
     let mail_index = Arc::new(crate::search::IndexedMailboxes::new(
         mail.clone(),
         indexed.index(),
     ));
     mail_index.subscribe();
-    let nudge = crate::nudge::NudgeOnPost::subscribe(&first, mail.clone(), Arc::new(Quiet));
+    let nudge = crate::nudge::NudgeOnPost::subscribe(&first, Arc::new(Quiet));
     let writes = jojobot_domain::log::claims::Writes::over_log(
         first.write_port(),
         jojobot_domain::clock::Clock::Real,

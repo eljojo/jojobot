@@ -1329,7 +1329,13 @@ mod tests {
                 writes: world.writes.clone(),
             },
             Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            Arc::new(
+                jojobot_domain::log::mail::Mail::over_log(
+                    world.writer().family_port(),
+                    jojobot_domain::clock::Clock::Real,
+                )
+                .serialised_by(world.writer().serial()),
+            ),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),

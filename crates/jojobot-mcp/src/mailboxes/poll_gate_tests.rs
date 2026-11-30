@@ -58,7 +58,6 @@ use crate::mailboxes::read_mailbox::ReadMailboxArgs;
 use crate::memory::testing::SpySearch;
 use crate::orientation::OrientArgs;
 use crate::session::testing::{Fault, FaultsAppendsNaming, served_over_store};
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::session::testing::InMemorySessions;
 use rmcp::handler::server::wrapper::Parameters;
 
@@ -70,7 +69,6 @@ struct World {
     gate: Arc<Gate>,
     entered: Arc<AtomicUsize>,
     blocker: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    mailboxes: Arc<InMemoryMailboxes>,
     sessions: Arc<InMemorySessions>,
     teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
     registry: Arc<crate::sid::SessionRegistry>,
@@ -85,7 +83,6 @@ impl World {
             gate: Arc::default(),
             entered: Arc::default(),
             blocker: Default::default(),
-            mailboxes: Arc::new(InMemoryMailboxes::knowing_any_owner()),
             sessions: Arc::new(InMemorySessions::new()),
             teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             registry: Arc::new(crate::sid::SessionRegistry::new()),
@@ -95,9 +92,9 @@ impl World {
     /// The server `elapsed_secs` after the claim was taken.
     fn at(&self, elapsed_secs: i64) -> Jojobot {
         Jojobot::new(
-            crate::harness::Served::bare().ports(),
+            self.served.ports(),
             Arc::new(SpySearch::default()),
-            self.mailboxes.clone(),
+            self.served.mail.clone(),
             self.sessions.clone(),
             self.teachings.clone(),
             self.registry.clone(),

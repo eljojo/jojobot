@@ -16,23 +16,19 @@
 //! indexes. Bootstrap reads retained SQL declarations before the State is available;
 //! serving reads use the State after the boot publishes it.
 
+use jojobot_domain::log::mail::Mail;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
 use jojobot_adapters::deferred_counts::DeferredCounts;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::sessions::DoltSessions;
-use jojobot_adapters::fold::mail::FoldedMailboxes;
 use jojobot_adapters::fold::sessions::FoldedSessions;
-use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedSessions, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::mailbox::mention as mailbox_mention;
-use jojobot_domain::mailbox::{Mailboxes, OwnerIndex};
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::mention::roster::NameSource;
 use jojobot_domain::memory::owned::Provisions;
@@ -154,7 +150,7 @@ pub fn assemble_index(served: &ServedState) -> anyhow::Result<Arc<IndexedMemory>
 /// through, once memory is already open.
 pub struct Wired {
     /// Mention-resolving — what `AppState.mailboxes` is.
-    pub mailboxes: Arc<dyn Mailboxes>,
+    pub mailboxes: Arc<Mail>,
     /// The mail half of the search index, which reads the changes the writer
     /// publishes. Concrete, so a caller can call its own `rebuild` on it.
     pub mail_index: Arc<IndexedMailboxes>,
@@ -172,9 +168,6 @@ pub struct Wired {
     /// The one port over all three halves, refreshed from its own store on
     /// every answer.
     pub search: Arc<dyn Search>,
-    /// The image of the board that `mailboxes` reads from, under the change
-    /// count. A caller fills it with `rebuild` before anything reads.
-    pub mail_image: Arc<FoldedMailboxes>,
     /// The image of the runs that `sessions` reads from, under the change
     /// count. A caller fills it with `rebuild` before anything reads.
     pub sessions_image: Arc<FoldedSessions>,
@@ -188,7 +181,7 @@ pub struct Wired {
 pub fn assemble_ports(
     indexed: Arc<IndexedMemory>,
     names: Arc<dyn NameSource + Send + Sync>,
-    bare_mail: Arc<dyn Mailboxes>,
+    bare_mail: Arc<Mail>,
     bare_sessions: Arc<dyn Sessions>,
     stamp: WriteStamp,
     clock: Clock,
@@ -204,15 +197,10 @@ pub fn assemble_ports(
     // **And both are held in memory underneath that, closest to the store**
     // (decision log 292): the image answers every read once its `rebuild` has
     // run, and each image counts every write it takes on its way to the store.
-    let mail_image = Arc::new(FoldedMailboxes::new(bare_mail).with_writer(writer.clone()));
-    // **The run image and the store beneath it share one stamp**, so the records
-    // of a change are one record rather than two with different times.
     let sessions_image =
         Arc::new(FoldedSessions::new(bare_sessions, stamp, clock).with_writer(writer));
-    let bare_mail: Arc<dyn Mailboxes> = mail_image.clone();
     let bare_sessions: Arc<dyn Sessions> = sessions_image.clone();
-    let mail_mentioned: Arc<dyn Mailboxes> =
-        Arc::new(mailbox_mention::Mentioning::new(bare_mail, names.clone()));
+    let mail_mentioned = bare_mail;
     let sessions_mentioned: Arc<dyn Sessions> =
         Arc::new(session_mention::Mentioning::new(bare_sessions, names));
 
@@ -251,7 +239,6 @@ pub fn assemble_ports(
         counts,
         sessions_indexed,
         search,
-        mail_image,
         sessions_image,
     }
 }
@@ -302,10 +289,7 @@ pub struct Booted {
     /// What `AppState.search` is.
     pub search: Arc<dyn Search>,
     /// What `AppState.mailboxes` is.
-    pub mailboxes: Arc<dyn Mailboxes>,
-    /// The pushes waiting to go out, read from the same rows the mail store
-    /// writes them into.
-    pub outbox: Arc<dyn jojobot_domain::push::Outbox>,
+    pub mailboxes: Arc<Mail>,
     /// What `AppState.sessions` is.
     pub sessions: Arc<dyn Sessions>,
     /// The same port, concrete, to settle the queued counts before the store stops.
@@ -701,15 +685,23 @@ pub async fn boot_store_observed(
     // created FOR somebody, the entity world is somewhere else now, and "does
     // this handle resolve" is the whole of what crosses. It reads through the
     // projection so a bot created this session is an owner this session.
-    let owners: Arc<dyn OwnerIndex> = Arc::new(MemoryOwners::new(served.reads()));
-    let bare_mail_store = match pushing {
-        true => DoltMailboxes::open(store.pool().clone(), owners)
-            .pushing()
-            .on_clock(clock),
-        false => DoltMailboxes::open(store.pool().clone(), owners).on_clock(clock),
-    };
-    let bare_mail_store = Arc::new(bare_mail_store.with_writer(served.writer()));
-    let outbox: Arc<dyn jojobot_domain::push::Outbox> = bare_mail_store.clone();
+    let known = served.reads().list_entities(None).await?;
+    let former = served.reads().former_handles().await?;
+    timed(
+        "mail-import",
+        jojobot_adapters::mail_import::import_mail_once(
+            &served.writer(),
+            store.pool(),
+            &known,
+            &former,
+            clock.now(),
+        ),
+    )
+    .await
+    .map_err(|error| anyhow::anyhow!("MAIL IMPORT UNAVAILABLE — {error}"))?;
+    let mail = Mail::over_log(served.writer().family_port(), clock)
+        .serialised_by(served.writer().serial());
+    let bare_mail_store = Arc::new(if pushing { mail.pushing() } else { mail });
     let session_stamp = WriteStamp::new();
     let bare_sessions = Arc::new(
         DoltSessions::open(store.pool().clone())
@@ -741,7 +733,6 @@ pub async fn boot_store_observed(
         jojobot_adapters::dolt::migrate_permanent_ids(
             store.pool(),
             &served.reads(),
-            &bare_mail_store,
             &bare_sessions,
         ),
     )
@@ -789,7 +780,7 @@ pub async fn boot_store_observed(
     let wired = assemble_ports(
         indexed.clone(),
         Arc::new(served.reads()),
-        observation.mailboxes(bare_mail_store),
+        bare_mail_store,
         observation.sessions(bare_sessions),
         session_stamp,
         clock,
@@ -814,23 +805,9 @@ pub async fn boot_store_observed(
              every read stays correct and only slower until then."
         ),
     }
-    let filling = std::time::Instant::now();
-    match wired.mail_image.rebuild().await {
-        Ok(messages) => tracing::info!(
-            messages,
-            elapsed_ms = filling.elapsed().as_millis() as u64,
-            "fold: every box and message is held in memory, from a full read"
-        ),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "MAIL NOT HELD IN MEMORY — the boot read failed, so every read of the board goes \
-             to the store until a write through this process fills the image again. Nothing is \
-             wrong; every read stays correct and only slower until then."
-        ),
-    }
     // Mail goes into the SAME index — one front door, one ranked list. The board is
     // read once at boot, after the supply reconcile (see `fill_mail_search`).
-    let mailboxes: Arc<dyn Mailboxes> = wired.mailboxes;
+    let mailboxes: Arc<Mail> = wired.mailboxes;
     // **The retrieval port holds both halves, because an answer spans both.**
     // Each half refreshes itself from its own store before a search answers, so
     // a record removed outside jojobot — the only way one leaves at all — stops
@@ -908,7 +885,6 @@ pub async fn boot_store_observed(
         reads: served.reads(),
         search,
         mailboxes,
-        outbox,
         sessions,
         counts: wired.counts.clone(),
         teachings,
@@ -948,7 +924,7 @@ pub async fn run_startup_passes(
     sessions: &Arc<dyn Sessions>,
     writes: &jojobot_domain::log::claims::Writes,
     reads: &jojobot_domain::log::claims::Reads,
-    mailboxes: &Arc<dyn Mailboxes>,
+    mailboxes: &Arc<Mail>,
     clock: &Clock,
 ) -> Arc<jojobot_mcp::sid::SessionRegistry> {
     // **The handle registry, filled from the board before anything is served.**

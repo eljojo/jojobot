@@ -170,7 +170,12 @@ impl Jojobot {
             session: run.as_deref(),
             at: self.clock().now(),
         };
-        match self.mailboxes.read_message(&id, acting).await {
+        match jojobot_domain::log::claims::job::within(
+            self.mail_job(args.sid.as_deref()),
+            self.mailboxes.read_message(&id, acting),
+        )
+        .await
+        {
             Ok(delivered) => {
                 let mut rendered = delivered_json(&delivered);
                 let viewer = self
@@ -579,16 +584,14 @@ mod tests {
     /// drawn by every verb that addresses a card by id.
     #[tokio::test]
     async fn reading_a_quarantined_card_is_blocked_without_the_stores_words() {
-        let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(store.clone());
+        let (jojobot, store) = mailbox_world();
         make_box(&jojobot, "inbox").await;
-        let posted = send(&jojobot, "inbox", "epsilon", "the shipment landed").await;
-        let id = posted["id"].as_str().expect("an id").to_string();
-        store.quarantine_by_damage(
+        let id = "4212".to_string();
+        store.unreadable_mail(
             &MailboxName("inbox".into()),
             &MessageId(id.clone()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
-        );
+        ).await;
 
         let result = jojobot
             .read_message(Parameters(ReadMessageArgs {
@@ -711,31 +714,26 @@ mod tests {
     #[tokio::test]
     async fn an_unreadable_message_in_a_persons_box_is_the_persons_and_not_reported() {
         use crate::mailboxes::testing::*;
-        let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(store.clone());
+        let (jojobot, store) = mailbox_world();
         let held = a_persons_box(&jojobot, "milhouse").await;
         let writer = owning(&jojobot, "epsilon").await;
         let other = owning(&jojobot, "sigma").await;
-        let private = send(
-            &jojobot,
-            "person:milhouse",
-            "epsilon",
-            "the secret figure is upsilon",
-        )
-        .await;
-        let ordinary = send(&jojobot, "sigma", "epsilon", "an ordinary note").await;
-        let private_id = private["id"].as_str().expect("an id").to_string();
-        let ordinary_id = ordinary["id"].as_str().expect("an id").to_string();
-        store.quarantine_by_damage(
-            &held,
-            &mailbox::MessageId(private_id.clone()),
-            "torn by hand",
-        );
-        store.quarantine_by_damage(
-            &mailbox::MailboxName("sigma".into()),
-            &mailbox::MessageId(ordinary_id.clone()),
-            "torn by hand",
-        );
+        let private_id = "4212".to_string();
+        let ordinary_id = "4213".to_string();
+        store
+            .unreadable_mail(
+                &held,
+                &mailbox::MessageId(private_id.clone()),
+                "torn by hand",
+            )
+            .await;
+        store
+            .unreadable_mail(
+                &mailbox::MailboxName("sigma".into()),
+                &mailbox::MessageId(ordinary_id.clone()),
+                "torn by hand",
+            )
+            .await;
 
         // ── the person's: the same refusal as any message in that box ───────
         for reader in [&writer, &other] {
@@ -803,7 +801,7 @@ mod tests {
     /// board does not list is judged by nothing, the call is refused with the
     /// word that says to send it again, and nothing moves. Sent again, the board
     /// lists the box under its new name and refuses it as a person's.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_person_renamed_while_a_message_is_read_does_not_open_their_box() {
         let (jojobot, store) = renaming_handler();
         let held = a_persons_box(&jojobot, "milhouse").await;
@@ -846,6 +844,7 @@ mod tests {
             }
         };
 
+        crate::memory::testing::ensure(&jojobot, "person:lisa").await;
         store.arm("person:milhouse", "person:lisa");
         let midway = read(reader.clone()).await;
         assert_eq!(midway["status"], "blocked", "{midway}");

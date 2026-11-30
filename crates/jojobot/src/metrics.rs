@@ -15,6 +15,7 @@
 //! nothing to the store; a gauge that needs a store read reads it once, with a
 //! timeout, and a read that fails or runs out of time is a metric saying so.
 
+use jojobot_domain::log::mail::Mail;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
@@ -34,7 +35,7 @@ use prometheus_client::metrics::info::Info;
 use prometheus_client::registry::Registry;
 
 use jojobot_domain::app::AppPrincipal;
-use jojobot_domain::mailbox::{Mailbox, MailboxName, Mailboxes};
+use jojobot_domain::mailbox::{Mailbox, MailboxName};
 use jojobot_domain::memory::{EntityId, kinds};
 use jojobot_domain::session::{SessionState, Sessions};
 use jojobot_mcp::observe::{CallEnd, CallObserver};
@@ -704,7 +705,7 @@ pub async fn track_app_write(
 #[derive(Clone)]
 pub struct Ports {
     pub sessions: Arc<dyn Sessions>,
-    pub mailboxes: Arc<dyn Mailboxes>,
+    pub mailboxes: Arc<Mail>,
 }
 
 #[derive(Clone)]

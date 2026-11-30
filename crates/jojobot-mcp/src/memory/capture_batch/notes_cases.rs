@@ -119,12 +119,11 @@ impl jojobot_domain::teaching::Teachings for AnotherCallWinsTheFirstNote {
 /// second person alone and the batch spends nothing it did not ship.
 #[tokio::test]
 async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
+    let served = crate::harness::Served::plain();
     let jojobot = crate::Jojobot::new(
-        crate::harness::Served::plain().ports(),
+        served.ports(),
         std::sync::Arc::new(crate::memory::testing::SpySearch::default()),
-        std::sync::Arc::new(
-            jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-        ),
+        served.mail.clone(),
         std::sync::Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         std::sync::Arc::new(AnotherCallWinsTheFirstNote::winning(0)),
         seeded_registry(),

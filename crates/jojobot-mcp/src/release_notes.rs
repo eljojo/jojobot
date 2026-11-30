@@ -16,12 +16,13 @@
 //! The pass never stops a boot: a read or a post that fails warns, and the next
 //! start sends what is still unsent.
 
+use jojobot_domain::log::mail::Mail;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::mailbox::{Guarded, Mailboxes, NewMessage};
+use jojobot_domain::mailbox::{Guarded, NewMessage};
 use jojobot_domain::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
 use jojobot_domain::memory::review;
 use jojobot_domain::memory::{
@@ -641,7 +642,7 @@ pub(crate) fn ledger_record(
 pub async fn send_unsent_notes(
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<dyn Mailboxes>,
+    mailboxes: &Arc<Mail>,
     clock: &Clock,
 ) {
     send_from(SHIPPED, writes, reads, mailboxes, clock).await;
@@ -658,7 +659,7 @@ pub(crate) async fn send_from(
     source: &[(&str, &str)],
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<dyn Mailboxes>,
+    mailboxes: &Arc<Mail>,
     clock: &Clock,
 ) {
     jojobot_domain::log::claims::job::within(
@@ -672,7 +673,7 @@ async fn send_each(
     source: &[(&str, &str)],
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<dyn Mailboxes>,
+    mailboxes: &Arc<Mail>,
     clock: &Clock,
 ) {
     let notes = read_all(source);
@@ -828,7 +829,7 @@ async fn keep_ledger(
 mod tests {
     use super::*;
     use crate::harness::Served;
-    use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+
     use jojobot_domain::mailbox::{MailboxName, Message};
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
@@ -846,15 +847,14 @@ mod tests {
         memory.reads.clone()
     }
 
-    fn ports() -> (Served, Arc<InMemoryMailboxes>) {
-        (
-            Served::bare(),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        )
+    fn ports() -> (Served, Arc<Mail>) {
+        let memory = Served::bare();
+        let mail = memory.mail.clone();
+        (memory, mail)
     }
 
     /// A bot with its box, the two made together as the software makes them.
-    async fn a_bot(memory: &Served, mailboxes: &Arc<dyn Mailboxes>, slug: &str) -> EntityId {
+    async fn a_bot(memory: &Served, mailboxes: &Arc<Mail>, slug: &str) -> EntityId {
         let id = EntityId(format!("bot:{slug}"));
         memory
             .writes
@@ -881,7 +881,7 @@ mod tests {
         memory.writes.capture(fact).await.expect("capture ok");
     }
 
-    async fn pass(notes: &[(&str, &str)], memory: &Served, mailboxes: &Arc<dyn Mailboxes>) {
+    async fn pass(notes: &[(&str, &str)], memory: &Served, mailboxes: &Arc<Mail>) {
         send_from(
             notes,
             &writes_for(memory),
@@ -893,7 +893,7 @@ mod tests {
     }
 
     /// The messages the system sender left in one box, oldest first.
-    async fn from_the_system(mailboxes: &Arc<dyn Mailboxes>, box_name: &str) -> Vec<Message> {
+    async fn from_the_system(mailboxes: &Arc<Mail>, box_name: &str) -> Vec<Message> {
         mailboxes
             .sent_by(&[SYSTEM_SENDER])
             .await
@@ -909,7 +909,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_told_a_note_is_sent_only_the_notes_shipped_after_it() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
         record_told(
@@ -946,7 +946,7 @@ mod tests {
         use crate::session::testing::{Fault, FaultsAppendsNaming, served_over_store};
         let store = FaultsAppendsNaming::new();
         let memory = served_over_store(store.clone());
-        let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let mailboxes: Arc<Mail> = memory.mail.clone();
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
         record_told(
@@ -992,7 +992,7 @@ mod tests {
     #[tokio::test]
     async fn each_bot_is_sent_the_notes_it_has_not_been_sent_once() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let marge = a_bot(&memory, &mailboxes, "marge").await;
         let bart = a_bot(&memory, &mailboxes, "bart").await;
@@ -1058,7 +1058,7 @@ mod tests {
     #[tokio::test]
     async fn a_start_sends_every_unsent_note_in_as_many_messages_as_it_takes() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let long = |title: &str| {
             format!(
@@ -1133,7 +1133,7 @@ mod tests {
     #[tokio::test]
     async fn a_batch_filled_to_the_room_still_fits_with_the_part_in_its_subject() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
         let note = |filler: &str, title: &str| {
             format!(
@@ -1259,44 +1259,106 @@ mod tests {
         PostsBlocked,
     }
 
-    /// A mailbox store that refuses the first post to one box, as a store that
-    /// went away between two bots would, and that can refuse to read what was sent.
+    /// Faults on reads and sealed appends over the same State the pass serves.
     struct FailsOnce {
-        inner: Arc<InMemoryMailboxes>,
+        inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+        mail: Arc<Mail>,
+        writes: Writes,
         box_name: &'static str,
         failed: std::sync::atomic::AtomicBool,
+        reads: std::sync::atomic::AtomicUsize,
         fault: Fault,
     }
-
-    #[jojobot_domain::forward(jojobot_domain::forward_mailboxes, via = inner)]
-    impl Mailboxes for FailsOnce {
-        async fn list_mailboxes(
-            &self,
-        ) -> Result<Vec<jojobot_domain::mailbox::Mailbox>, MailboxError> {
-            if self.fault == Fault::TheBoxes {
-                return Err(MailboxError::InvalidMessage("the store went away".into()));
-            }
-            self.inner.list_mailboxes().await
+    impl FailsOnce {
+        fn over(memory: &Served, box_name: &'static str, fault: Fault) -> Arc<Mail> {
+            Arc::new(
+                Mail::over_log(
+                    Arc::new(Self {
+                        inner: memory.writer().family_port(),
+                        mail: memory.mail.clone(),
+                        writes: memory.writes.clone(),
+                        box_name,
+                        failed: Default::default(),
+                        reads: Default::default(),
+                        fault,
+                    }),
+                    Clock::default(),
+                )
+                .serialised_by(memory.writer().serial()),
+            )
         }
-        async fn post_message(&self, new: NewMessage) -> Result<Guarded<Message>, MailboxError> {
-            if self.fault == Fault::PostsBlocked {
-                return Ok(Guarded::Blocked {
-                    attempted: new.mailbox,
-                    candidates: Vec::new(),
+    }
+    impl jojobot_domain::log::projection::FamilyLender for FailsOnce {
+        fn lend(
+            &self,
+            read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
+        ) -> bool {
+            use std::sync::atomic::Ordering::SeqCst;
+            let n = self.reads.fetch_add(1, SeqCst) + 1;
+            if self.fault == Fault::TheBoxes || (self.fault == Fault::WhatWasSent && n == 2) {
+                return false;
+            }
+            let lent = self.inner.lend(read);
+            if lent && self.fault == Fault::PostsBlocked && n == 2 {
+                crate::harness::on_a_runtime(async {
+                    for (old, new) in [("bot:homer", "bot:gamma"), ("bot:marge", "bot:delta")] {
+                        self.writes
+                            .add_entity(NewEntity::new(EntityId(new.into()), new, "fixture"))
+                            .await
+                            .unwrap()
+                            .written()
+                            .unwrap();
+                        self.mail
+                            .repoint_owner(&EntityId(old.into()), &EntityId(new.into()))
+                            .await
+                            .unwrap()
+                            .expect("the box moves after the pass read it");
+                    }
                 });
             }
-            if new.mailbox.as_str() == self.box_name
+            lent
+        }
+    }
+    #[async_trait::async_trait]
+    impl jojobot_domain::log::projection::FamilyPort for FailsOnce {
+        async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
+            self.inner.settle().await
+        }
+        fn needs_the_writer(&self) -> bool {
+            self.inner.needs_the_writer()
+        }
+        async fn submit(
+            &self,
+            receipt: Option<(jojobot_domain::request::Reservation, String)>,
+            members: Vec<jojobot_domain::log::projection::Member>,
+            at: jiff::Timestamp,
+        ) -> Result<(), jojobot_domain::log::LogError> {
+            let mut selected = false;
+            for member in &members {
+                if let jojobot_domain::log::projection::Member::Mail(event) = member
+                    && let jojobot_domain::log::mail::MailEvent::MessagePosted(posted) =
+                        &event.payload
+                {
+                    assert!(self.inner.lend(&mut |view| {
+                        selected |= view
+                            .mail
+                            .box_of(&posted.box_id)
+                            .is_some_and(|(name, _)| name.as_str() == self.box_name);
+                    }));
+                }
+            }
+            if self.fault == Fault::Nothing
+                && selected
                 && !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst)
             {
-                return Err(MailboxError::InvalidMessage("the store went away".into()));
+                if let Some((held, _)) = receipt {
+                    held.failed();
+                }
+                return Err(jojobot_domain::log::LogError::Store(
+                    "the store went away".into(),
+                ));
             }
-            self.inner.post_message(new).await
-        }
-        async fn sent_by(&self, senders: &[&str]) -> Result<Vec<Message>, MailboxError> {
-            if self.fault == Fault::WhatWasSent {
-                return Err(MailboxError::InvalidMessage("the store went away".into()));
-            }
-            self.inner.sent_by(senders).await
+            self.inner.submit(receipt, members, at).await
         }
     }
 
@@ -1305,15 +1367,10 @@ mod tests {
     #[tokio::test]
     async fn a_post_that_fails_between_two_bots_is_made_up_by_the_next_start() {
         let (memory, concrete) = ports();
-        let unfailing: Arc<dyn Mailboxes> = concrete.clone();
+        let unfailing: Arc<Mail> = concrete.clone();
         a_bot(&memory, &unfailing, "homer").await;
         a_bot(&memory, &unfailing, "marge").await;
-        let mailboxes: Arc<dyn Mailboxes> = Arc::new(FailsOnce {
-            inner: concrete,
-            box_name: "homer",
-            failed: std::sync::atomic::AtomicBool::new(false),
-            fault: Fault::Nothing,
-        });
+        let mailboxes: Arc<Mail> = FailsOnce::over(&memory, "homer", Fault::Nothing);
 
         let logged = logged_during(pass(&[("tick", ONE)], &memory, &mailboxes)).await;
         assert!(
@@ -1353,7 +1410,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_with_no_box_is_skipped_and_the_rest_are_sent() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         memory
             .writes
             .add_entity(NewEntity::new(
@@ -1385,7 +1442,7 @@ mod tests {
     #[tokio::test]
     async fn a_note_longer_than_a_message_is_sent_to_no_one() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
         a_bot(&memory, &mailboxes, "marge").await;
         let huge = format!(
@@ -1409,14 +1466,9 @@ mod tests {
     #[tokio::test]
     async fn a_pass_that_cannot_read_what_was_sent_sends_nothing() {
         let (memory, concrete) = ports();
-        let unfailing: Arc<dyn Mailboxes> = concrete.clone();
+        let unfailing: Arc<Mail> = concrete.clone();
         a_bot(&memory, &unfailing, "homer").await;
-        let failing: Arc<dyn Mailboxes> = Arc::new(FailsOnce {
-            inner: concrete,
-            box_name: "nobody",
-            failed: std::sync::atomic::AtomicBool::new(false),
-            fault: Fault::WhatWasSent,
-        });
+        let failing: Arc<Mail> = FailsOnce::over(&memory, "nobody", Fault::WhatWasSent);
 
         pass(&[("tick", ONE)], &memory, &failing).await;
         assert!(
@@ -1432,7 +1484,7 @@ mod tests {
         notes: &[(&str, &str)],
         memory: &Served,
         reads: &Reads,
-        mailboxes: &Arc<dyn Mailboxes>,
+        mailboxes: &Arc<Mail>,
     ) {
         send_from(
             notes,
@@ -1478,7 +1530,7 @@ mod tests {
         }
 
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
         mailboxes
             .post_message(NewMessage {
@@ -1509,7 +1561,7 @@ mod tests {
     #[tokio::test]
     async fn a_pass_that_cannot_list_the_bots_sends_nothing() {
         let memory = Served::bare();
-        let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let mailboxes: Arc<Mail> = memory.mail.clone();
         a_bot(&memory, &mailboxes, "homer").await;
         a_bot(&memory, &mailboxes, "marge").await;
 
@@ -1537,14 +1589,9 @@ mod tests {
     #[tokio::test]
     async fn a_pass_that_cannot_list_the_boxes_sends_nothing() {
         let (memory, concrete) = ports();
-        let unfailing: Arc<dyn Mailboxes> = concrete.clone();
+        let unfailing: Arc<Mail> = concrete.clone();
         a_bot(&memory, &unfailing, "homer").await;
-        let failing: Arc<dyn Mailboxes> = Arc::new(FailsOnce {
-            inner: concrete,
-            box_name: "nobody",
-            failed: std::sync::atomic::AtomicBool::new(false),
-            fault: Fault::TheBoxes,
-        });
+        let failing: Arc<Mail> = FailsOnce::over(&memory, "nobody", Fault::TheBoxes);
 
         pass(&[("tick", ONE)], &memory, &failing).await;
         assert!(
@@ -1561,7 +1608,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_whose_fields_cannot_be_read_is_skipped_and_the_rest_are_sent() {
         let memory = Served::bare();
-        let mailboxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let mailboxes: Arc<Mail> = memory.mail.clone();
         a_bot(&memory, &mailboxes, "gamma").await;
         a_bot(&memory, &mailboxes, "marge").await;
 
@@ -1589,18 +1636,13 @@ mod tests {
 
     /// **A post the guard blocks sends nothing and stops nothing**, and the next
     /// start sends.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_blocked_post_sends_nothing_and_the_next_start_sends() {
         let (memory, concrete) = ports();
-        let unfailing: Arc<dyn Mailboxes> = concrete.clone();
+        let unfailing: Arc<Mail> = concrete.clone();
         a_bot(&memory, &unfailing, "homer").await;
         a_bot(&memory, &unfailing, "marge").await;
-        let blocking: Arc<dyn Mailboxes> = Arc::new(FailsOnce {
-            inner: concrete,
-            box_name: "nobody",
-            failed: std::sync::atomic::AtomicBool::new(false),
-            fault: Fault::PostsBlocked,
-        });
+        let blocking: Arc<Mail> = FailsOnce::over(&memory, "nobody", Fault::PostsBlocked);
 
         pass(&[("tick", ONE)], &memory, &blocking).await;
         for bot in ["homer", "marge"] {
@@ -1608,6 +1650,13 @@ mod tests {
                 from_the_system(&unfailing, bot).await.is_empty(),
                 "{bot} was sent nothing by a post that was blocked"
             );
+        }
+        for (from, to) in [("bot:gamma", "bot:homer"), ("bot:delta", "bot:marge")] {
+            unfailing
+                .repoint_owner(&EntityId(from.into()), &EntityId(to.into()))
+                .await
+                .unwrap()
+                .expect("the next start sees the restored box");
         }
         pass(&[("tick", ONE)], &memory, &unfailing).await;
         for bot in ["homer", "marge"] {
@@ -1620,7 +1669,7 @@ mod tests {
     #[tokio::test]
     async fn one_bad_note_is_dropped_and_the_rest_are_sent() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
 
         pass(
@@ -1661,7 +1710,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_healed_of_a_missing_box_is_sent_its_notes() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         let moe = EntityId("bot:moe".into());
         memory
             .writes
@@ -1953,7 +2002,7 @@ mod tests {
     #[tokio::test]
     async fn a_note_that_narrows_a_call_is_delivered_first_and_says_so() {
         let (memory, concrete) = ports();
-        let mailboxes: Arc<dyn Mailboxes> = concrete;
+        let mailboxes: Arc<Mail> = concrete;
         a_bot(&memory, &mailboxes, "homer").await;
         let narrowing = REACH
             .replace("miss:", "narrows: true\nmiss:")

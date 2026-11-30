@@ -4,7 +4,7 @@ use crate::memory::RenameEntityArgs;
 use crate::memory::archive_entity::ArchiveEntityArgs;
 use crate::memory::testing::*;
 use crate::session::testing::journal_entry;
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+
 use jojobot_domain::memory::Boot;
 use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
@@ -5412,10 +5412,11 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
         store.pool().clone(),
     ));
 
+    let mail_world = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        mail_world.ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        mail_world.mail.clone(),
         sessions.clone() as Arc<dyn jojobot_domain::session::Sessions>,
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
@@ -5480,10 +5481,11 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
 #[tokio::test]
 async fn a_bots_room_read_says_what_aged_out_without_a_write() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let mail_world = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        mail_world.ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+        mail_world.mail.clone(),
         sessions.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
@@ -5954,10 +5956,11 @@ async fn a_fits_type_that_reached_nothing_names_the_types_keys() {
 #[tokio::test]
 async fn a_room_read_ages_on_the_bots_own_setting_and_names_where_it_came_from() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let mail_world = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        mail_world.ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+        mail_world.mail.clone(),
         sessions.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
@@ -6837,6 +6840,13 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
     use jojobot_adapters::search::{IndexedMemory, Retrieval};
     use jojobot_domain::memory::{NewEntity, NewFact};
 
+    let mailboxes = Arc::new(
+        jojobot_domain::log::mail::Mail::over_log(
+            writer.family_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial()),
+    );
     let indexed = Arc::new(IndexedMemory::over_reads(reads.clone(), writer).expect("index opens"));
     indexed.rebuild().await.expect("index fills");
     let port = Arc::new(RecordingSearch {
@@ -6849,7 +6859,7 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
             writes: writes.clone(),
         },
         port.clone(),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        mailboxes,
         Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),

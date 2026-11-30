@@ -51,18 +51,6 @@ impl Jojobot {
                 }
             }))
     }
-
-    /// Whether the box named is a person's. An error when the board cannot say,
-    /// so the caller refuses rather than reading on.
-    pub(crate) async fn box_is_private(
-        &self,
-        name: &mailbox::MailboxName,
-    ) -> Result<bool, mailbox::MailboxError> {
-        Ok(matches!(
-            self.box_standing(name).await?,
-            BoxStanding::Person
-        ))
-    }
 }
 
 impl Jojobot {
@@ -186,15 +174,12 @@ impl Jojobot {
 }
 
 impl Jojobot {
-    /// **The box a post to `addressee` goes into**, opening it when this is the
-    /// first post or code request for the operator. A refusal as the answer when the addressee is
-    /// a person who is not the operator, when nobody is, or when the box cannot
-    /// be found or opened.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, operator-dependent mail tools.
-    pub(crate) async fn operators_box(
+    /// Locate the operator's box without writing. The post opens a missing box
+    /// in its own batch; a code request can still open one through `operators_box`.
+    pub(crate) async fn operator_box_destination(
         &self,
         addressee: &EntityId,
-    ) -> Result<mailbox::MailboxName, CallToolResult> {
+    ) -> Result<(mailbox::MailboxName, bool), CallToolResult> {
         let operator = match crate::orientation::instance_zone::operator_of(&self.reads).await {
             Ok(operator) => operator,
             Err(e) => {
@@ -247,7 +232,7 @@ impl Jojobot {
             ));
         }
         match self.own_box(addressee).await {
-            OwnBox::The(name) => return Ok(name),
+            OwnBox::The(name) => return Ok((name, false)),
             OwnBox::Several(boxes) => {
                 return Err(blocked_body(
                     "OperatorsBox",
@@ -278,12 +263,25 @@ impl Jojobot {
             }
             OwnBox::None => {}
         }
-        // The first post to the operator: open their box now.
-        let name = mailbox::MailboxName::named_for(addressee);
+        Ok((mailbox::MailboxName::named_for(addressee), true))
+    }
+
+    /// **The box a post to `addressee` goes into**, opening it when this is the
+    /// first post or code request for the operator. A refusal as the answer when the addressee is
+    /// a person who is not the operator, when nobody is, or when the box cannot
+    /// be found or opened.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, operator-dependent mail tools.
+    pub(crate) async fn operators_box(
+        &self,
+        addressee: &EntityId,
+    ) -> Result<mailbox::MailboxName, CallToolResult> {
+        let (name, missing) = self.operator_box_destination(addressee).await?;
+        if !missing {
+            return Ok(name);
+        }
         let mut token: Option<String> = None;
         for _ in 0..2 {
-            // **The box is the first of the parts of a first post to the
-            // operator**, written once under a `request_id`.
+            // Code requests keep their existing box part. Posts use the Mail batch.
             match jojobot_domain::request::armed_part(
                 "box",
                 None,

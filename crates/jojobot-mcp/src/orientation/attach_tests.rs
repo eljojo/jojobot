@@ -3073,10 +3073,11 @@ mod tests {
     /// for it would open nothing.
     #[tokio::test]
     async fn rekey_refuses_a_name_the_registry_does_not_hold() {
+        let mail_world = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
-            crate::harness::Served::plain().ports(),
+            mail_world.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            mail_world.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
@@ -3105,10 +3106,11 @@ mod tests {
         }
 
         let store = Arc::new(InMemorySessions::new());
+        let mail_world = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
-            crate::harness::Served::plain().ports(),
+            mail_world.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            mail_world.mail.clone(),
             store.clone(),
             Arc::new(CannotForget(
                 jojobot_domain::teaching::testing::InMemoryTeachings::new(),
@@ -3260,10 +3262,11 @@ mod tests {
             }
         }
 
+        let mail_world = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
-            crate::harness::Served::plain().ports(),
+            mail_world.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            mail_world.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(CannotForget(
                 jojobot_domain::teaching::testing::InMemoryTeachings::new(),
@@ -3318,10 +3321,11 @@ mod tests {
                 self.0.forget(sid).await
             }
         }
+        let mail_world = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
-            crate::harness::Served::plain().ports(),
+            mail_world.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            mail_world.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(HoldsForget(
                 jojobot_domain::teaching::testing::InMemoryTeachings::new(),

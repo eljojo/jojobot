@@ -971,7 +971,7 @@ mod tests {
         let jojobot = Jojobot::new(
             crate::harness::Served::bare().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            served.mail.clone(),
             store.clone(),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
@@ -1102,7 +1102,7 @@ mod tests {
         let jojobot = Jojobot::new(
             crate::harness::Served::bare().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            served.mail.clone(),
             store.clone(),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),

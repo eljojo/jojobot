@@ -22,6 +22,7 @@ pub(crate) struct Recipient {
 pub(crate) struct MessageAudit {
     pub(super) sender_mail_waiting_at_send: Option<usize>,
     pub(super) posted_by_session: Option<String>,
+    pub(super) run: Option<String>,
 }
 
 impl Jojobot {
@@ -87,8 +88,8 @@ impl Jojobot {
     ) -> Result<Result<MailboxName, CallToolResult>, McpError> {
         let addressee = &recipient.addressee;
         let destination = match addressee.kind() {
-            Some(EntityKind::PERSON) => match self.operators_box(addressee).await {
-                Ok(name) => name,
+            Some(EntityKind::PERSON) => match self.operator_box_destination(addressee).await {
+                Ok((name, _)) => name,
                 Err(refused) => return Ok(Err(refused)),
             },
             _ => match self.own_box(addressee).await {
@@ -107,7 +108,7 @@ impl Jojobot {
         recipient: &Recipient,
         destination: MailboxName,
         audit: MessageAudit,
-    ) -> Result<Result<Message, CallToolResult>, McpError> {
+    ) -> Result<Result<jojobot_domain::log::mail::Posting, CallToolResult>, McpError> {
         // **Only a bot and an app send mail yet.** The operator and the system
         // have no spelling to send under, so the write fails closed.
         let Some(sender) = actor.sender() else {
@@ -171,13 +172,21 @@ impl Jojobot {
         // Declined rather than errored: a reply naming a message jojobot does
         // not hold is a bad reference, and every other bad reference on this
         // surface comes back as the blocked shape.
-        let posted = match jojobot_domain::request::armed_part(
-            "post",
-            None,
-            self.mailboxes.post_message(new),
-        )
-        .await
-        {
+        let job = self.capture_job(actor, Arc::default());
+        let writing = jojobot_domain::log::claims::job::within(job, async {
+            let acting = mailbox::Acting {
+                session: audit.run.as_deref(),
+                at: self.clock().now(),
+            };
+            if to_the_operator {
+                self.mailboxes
+                    .post_opening_box(new, &recipient.addressee, acting)
+                    .await
+            } else {
+                self.mailboxes.post(new, acting).await
+            }
+        });
+        let posted = match jojobot_domain::request::armed(writing).await {
             Ok(posted) => posted,
             Err(e) => return mailbox_declined(e).map(Err),
         };

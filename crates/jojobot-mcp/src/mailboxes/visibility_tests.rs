@@ -5,21 +5,22 @@ use crate::harness::*;
 use crate::mailboxes::testing::*;
 use crate::memory::search::SearchArgs;
 use crate::memory::testing::{capture_args, capture_as, search_args};
-use jojobot_adapters::search::{FullTextIndex, IndexedMailboxes, Refresh, Retrieval};
+use jojobot_adapters::search::{IndexedMailboxes, Refresh, Retrieval};
 use jojobot_domain::session::testing::InMemorySessions;
 use std::collections::BTreeSet;
 
 async fn chart() -> (Jojobot, [String; 4]) {
-    let index = Arc::new(FullTextIndex::open().expect("index opens"));
-    let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+    let served = Served::bare();
+    let index = served.indexed().await.index();
+    let boxes = served.mail.clone();
     let indexed = Arc::new(IndexedMailboxes::new(boxes.clone(), index.clone()));
+    indexed.subscribe();
     let retrieval = Arc::new(Retrieval::new(
         index,
         vec![indexed.clone() as Arc<dyn Refresh>],
     ));
-    let served = Served::bare();
     let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        served.ports(),
         retrieval,
         boxes,
         Arc::new(InMemorySessions::new()),

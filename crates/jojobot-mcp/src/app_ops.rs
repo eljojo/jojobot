@@ -518,10 +518,10 @@ async fn post_message(call: Call) -> Answer {
         )
         .await
     {
-        Ok(Ok(message)) => done(&PostedView {
-            id: message.id.0.clone(),
-            mailbox: message.mailbox.as_str().to_string(),
-            sent_at: message.sent_at.to_string(),
+        Ok(Ok(posting)) => done(&PostedView {
+            id: posting.posted.id.0.clone(),
+            mailbox: posting.posted.mailbox.as_str().to_string(),
+            sent_at: posting.posted.sent_at.to_string(),
         }),
         Ok(Err(refused)) => refusal(&refused),
         Err(e) => mistaken(e),

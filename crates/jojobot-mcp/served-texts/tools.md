@@ -1536,7 +1536,7 @@ Mark first and then fail, and the message is gone from every future delivery wit
 A FAILURE IS DATA, NOT A STATE: record it in notes (and reply with a new message if someone needs to know); there is no failed status, because a message whose handling failed has still been handled.
 When a message asks nothing of you, READING IT IS THE ACTING: process it with a note and move on.
 A message can be processed straight from `new`.
-TO CLOSE MANY AT ONCE send `message_ids` instead of `message_id`; its description says how a refusal and a failure part-way read.
+TO CLOSE MANY AT ONCE send `message_ids` instead of `message_id`; its description says how a refusal and a store failure read.
 A reply you post with in_reply_to closes the message it answers only in your own box.
 The answer confirms the move (for many: processed, ids, already_processed, notes) without echoing the body, which read_message returns unchanged for a processed message.
 A superseded message is final: nothing is written, none is counted processed, and `message_ids` names it under `superseded`.
@@ -1572,9 +1572,9 @@ The message's id, exactly as `read_mailbox` returned it. Send this or
 **Many messages closed in one call**, each id exactly as `read_mailbox`
 returned it, up to 200. **All or nothing for a refusal**: an id that names
 nothing, that is in another box or that cannot be read refuses the whole
-call, names that id and closes none. **A store failure part-way is not a
-refusal**: the messages already closed stay closed, and the same call sent
-again closes the rest. A message already processed is not an error and is
+call, names that id and closes none. **All chosen messages close together.**
+If the store cannot finish the call, send the same call again.
+A message already processed is not an error and is
 left as it is, counted under `already_processed`. `notes` is recorded on
 every message the call closes. Not beside `quarantine`.
 ```

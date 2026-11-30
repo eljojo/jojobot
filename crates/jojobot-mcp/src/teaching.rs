@@ -927,7 +927,7 @@ mod tests {
     use crate::harness::*;
     use crate::memory::testing::*;
     use crate::session::testing::resumed;
-    use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+
     use jojobot_domain::session::testing::InMemorySessions;
     use jojobot_domain::teaching::testing::InMemoryTeachings;
     use rmcp::handler::server::wrapper::Parameters;
@@ -2061,7 +2061,7 @@ mod tests {
         let jojobot = Jojobot::new(
             memory.ports(),
             Arc::new(SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            memory.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
@@ -2143,7 +2143,7 @@ mod tests {
         let jojobot = Jojobot::new(
             memory.ports(),
             Arc::new(SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            memory.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
@@ -2235,7 +2235,7 @@ mod tests {
         let jojobot = Jojobot::new(
             memory.ports(),
             Arc::new(SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            memory.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
@@ -2326,7 +2326,7 @@ mod tests {
         let jojobot = Jojobot::new(
             memory.ports(),
             Arc::new(SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            memory.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
@@ -2406,7 +2406,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_picked_up_by_its_name_is_taught_again_and_once() {
         let memory = crate::harness::Served::plain();
-        let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let mailboxes = memory.mail.clone();
         let sessions = Arc::new(InMemorySessions::new());
         let teachings = Arc::new(InMemoryTeachings::new());
         let registry = Arc::new(sid::SessionRegistry::new());
@@ -2676,7 +2676,7 @@ mod tests {
         let jojobot = Jojobot::new(
             memory.ports(),
             Arc::new(SpySearch::default()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            memory.mail.clone(),
             Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),

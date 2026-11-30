@@ -16,12 +16,25 @@ use crate::request::json_text;
 
 use super::{BoxId, Handles, Party, Posting, Prepared, Sender};
 
+#[derive(Debug)]
+pub struct Processing {
+    pub messages: Vec<Message>,
+    pub transitions: Vec<super::Transition>,
+}
+
+#[derive(Debug)]
+pub enum PushStart {
+    Send(Box<Message>),
+    Over(super::PushEnd),
+}
+
 #[derive(Clone)]
 pub struct Mail {
     port: Arc<dyn FamilyPort>,
     serial: Option<Serial>,
     clock: Clock,
     draw: Arc<dyn Fn() -> String + Send + Sync>,
+    pushing: bool,
 }
 
 impl Mail {
@@ -31,6 +44,7 @@ impl Mail {
             serial: None,
             clock,
             draw: Arc::new(|| crate::handle::draw(16)),
+            pushing: false,
         }
     }
 
@@ -41,6 +55,11 @@ impl Mail {
 
     pub fn on_clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
+        self
+    }
+
+    pub fn pushing(mut self) -> Self {
+        self.pushing = true;
         self
     }
 
@@ -219,13 +238,57 @@ impl Mail {
     /// The posted message, closures and sender delivery share one append.
     pub async fn post(
         &self,
+        message: NewMessage,
+        acting: Acting<'_>,
+    ) -> Result<Guarded<Posting>, MailboxError> {
+        self.post_inner(message, None, acting).await
+    }
+
+    /// Open an owner's first box in the post's own batch.
+    pub async fn post_opening_box(
+        &self,
+        message: NewMessage,
+        owner: &EntityId,
+        acting: Acting<'_>,
+    ) -> Result<Guarded<Posting>, MailboxError> {
+        self.post_inner(message, Some(owner.clone()), acting).await
+    }
+
+    async fn post_inner(
+        &self,
         mut message: NewMessage,
+        owner: Option<EntityId>,
         acting: Acting<'_>,
     ) -> Result<Guarded<Posting>, MailboxError> {
         let id = MessageId((self.draw)());
+        let new_box = owner.as_ref().map(|_| BoxId((self.draw)()));
         let run = acting.session.map(str::to_string);
+        let pushing = self.pushing;
         self.execute(run, acting.at, move |view| {
             let sender = sender(view.claims, message.sender.trim())?;
+            let opening = match owner.as_ref() {
+                Some(owner) => match party(view.claims, owner) {
+                    Some(party) => Some(party),
+                    None => {
+                        let crate::memory::MemoryError::UnknownEntity { nearest, .. } =
+                            view.claims.unknown_entity(owner)
+                        else {
+                            unreachable!()
+                        };
+                        return Ok(Prepared {
+                            events: Vec::new(),
+                            answer: (
+                                Guarded::UnknownOwner {
+                                    attempted: owner.clone(),
+                                    candidates: nearest,
+                                },
+                                String::new(),
+                            ),
+                        });
+                    }
+                },
+                None => None,
+            };
             let mine = match &sender {
                 Sender::Object(id) => {
                     let mut held = view.mail.boxes().filter(|(_, _, owner, _)| *owner == id);
@@ -255,11 +318,21 @@ impl Mail {
                     sender: &sender,
                     handles: &Names(view.claims),
                     at: acting.at,
+                    pushing,
+                    open_for: opening
+                        .as_ref()
+                        .map(|owner| (owner, new_box.expect("an opening has a drawn box id"))),
                 },
             )?;
             let landed = match &mut prepared.answer {
                 Guarded::Written(posting) => {
                     render_messages(view.claims, std::iter::once(&mut posting.posted));
+                    if let Some(delivery) = &mut posting.delivery {
+                        render_messages(
+                            view.claims,
+                            delivery.messages.iter_mut().map(|taken| &mut taken.message),
+                        );
+                    }
                     format!(
                         "{{\"id\":{},\"answered\":{},\"older\":{},\"delivered\":{}}}",
                         json_text(posting.posted.id.as_str()),
@@ -312,6 +385,45 @@ impl Mail {
                 },
             },
         )
+    }
+
+    pub async fn finish_post(
+        &self,
+        id: &MessageId,
+        caller: &EntityId,
+        already_delivered: Option<Vec<MessageId>>,
+        acting: Acting<'_>,
+    ) -> Result<Posting, MailboxError> {
+        let id = id.clone();
+        let caller = caller.clone();
+        self.execute(acting.session.map(str::to_string), acting.at, move |view| {
+            let mine = party(view.claims, &caller).and_then(|party| {
+                let mut boxes = view
+                    .mail
+                    .boxes()
+                    .filter(|(_, _, owner, _)| **owner == party.id);
+                let mine = boxes.next().map(|(id, ..)| id);
+                if boxes.next().is_none() { mine } else { None }
+            });
+            let mut prepared = super::prepare_finish_post(
+                view.mail,
+                &Names(view.claims),
+                &id,
+                mine,
+                already_delivered.as_deref(),
+                acting.at,
+            )?;
+            render_messages(view.claims, std::iter::once(&mut prepared.answer.posted));
+            if let Some(delivery) = &mut prepared.answer.delivery {
+                render_messages(
+                    view.claims,
+                    delivery.messages.iter_mut().map(|taken| &mut taken.message),
+                );
+            }
+            let landed = format!("{{\"id\":{}}}", json_text(id.as_str()));
+            Ok(with_landed(prepared, landed))
+        })
+        .await
     }
 
     pub async fn read_mailbox(
@@ -374,7 +486,7 @@ impl Mail {
         by: &MailboxName,
         notes: Option<&str>,
         acting: Acting<'_>,
-    ) -> Result<Vec<Message>, MailboxError> {
+    ) -> Result<Processing, MailboxError> {
         if ids.len() > 200 {
             return Err(MailboxError::InvalidMessage(
                 "at most 200 messages can be processed in one call".into(),
@@ -401,10 +513,24 @@ impl Mail {
                 at,
             )?;
             render_messages(view.claims, prepared.answer.iter_mut());
-            Ok(with_landed(
-                prepared,
-                format!("{{\"processed\":{}}}", ids_json(ids.iter())),
-            ))
+            let transitions = prepared
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    super::MailEvent::MessageTransitioned(step) => Some(step.clone()),
+                    _ => None,
+                })
+                .collect();
+            Ok(Prepared {
+                events: prepared.events,
+                answer: (
+                    Processing {
+                        messages: prepared.answer,
+                        transitions,
+                    },
+                    format!("{{\"processed\":{}}}", ids_json(ids.iter())),
+                ),
+            })
         })
         .await
     }
@@ -419,6 +545,7 @@ impl Mail {
         Ok(self
             .process(std::slice::from_ref(id), by, notes, acting)
             .await?
+            .messages
             .remove(0))
     }
 
@@ -453,21 +580,45 @@ impl Mail {
         self.read(|view| Ok(view.mail.due_pushes(at).map(|(_, id)| id.clone()).collect()))
     }
 
+    pub fn next_push_due(&self) -> Result<Option<jiff::Timestamp>, MailboxError> {
+        self.read(|view| {
+            Ok(view
+                .mail
+                .due_pushes(jiff::Timestamp::MAX)
+                .next()
+                .map(|(at, _)| *at))
+        })
+    }
+
     pub async fn push_start(
         &self,
         id: &MessageId,
         at: jiff::Timestamp,
         policy: &crate::push::Policy,
-    ) -> Result<Option<super::Due>, MailboxError> {
+    ) -> Result<Option<PushStart>, MailboxError> {
         let id = id.clone();
         let policy = *policy;
         self.execute(None, at, move |view| {
             let prepared = super::prepare_push_start(view.mail, &id, at, &policy);
             Ok(match prepared {
-                Some(prepared) => Prepared {
-                    events: prepared.events,
-                    answer: (Some(prepared.answer), String::new()),
-                },
+                Some(prepared) => {
+                    let answer = match prepared.answer {
+                        super::Due::Over(end) => PushStart::Over(end),
+                        super::Due::Send => {
+                            let mut message =
+                                super::message_view(view.mail, &Names(view.claims), &id)
+                                    .ok_or_else(|| MailboxError::UnknownMessage {
+                                        attempted: id.to_string(),
+                                    })?;
+                            render_messages(view.claims, std::iter::once(&mut message));
+                            PushStart::Send(Box::new(message))
+                        }
+                    };
+                    Prepared {
+                        events: prepared.events,
+                        answer: (Some(answer), String::new()),
+                    }
+                }
                 None => Prepared {
                     events: Vec::new(),
                     answer: (None, String::new()),
@@ -526,13 +677,16 @@ impl Mail {
                 return Ok(answer);
             }
             let reservation = crate::request::take();
-            let actor = crate::log::claims::job::current()
-                .map(|job| job.actor)
-                .or_else(|| {
-                    reservation
-                        .as_ref()
-                        .map(|held| crate::actor::Actor::Bot(held.request().bot.clone()))
-                });
+            let actor = Some(
+                crate::log::claims::job::current()
+                    .map(|job| job.actor)
+                    .or_else(|| {
+                        reservation
+                            .as_ref()
+                            .map(|held| crate::actor::Actor::Bot(held.request().bot.clone()))
+                    })
+                    .unwrap_or_else(|| crate::actor::Actor::System("jojobot".into())),
+            );
             let request = reservation
                 .as_ref()
                 .map(|held| RequestId(held.request().id.as_str().to_string()));

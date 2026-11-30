@@ -9,7 +9,7 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::SpySearch;
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+
 use jojobot_domain::session::Sid;
 use std::sync::Mutex;
 
@@ -92,7 +92,7 @@ pub(crate) fn with_sessions_port_and_memory(
     let jojobot = Jojobot::new(
         crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         sessions,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
@@ -128,7 +128,7 @@ pub(crate) fn connection_sharing(
     Jojobot::new(
         crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         sessions,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         registry,
@@ -152,7 +152,7 @@ pub(crate) fn connection_sharing(
 pub(crate) struct NoAffinity {
     pub(crate) served: crate::harness::Served,
     pub(crate) sessions: Arc<InMemorySessions>,
-    pub(crate) mailboxes: Arc<InMemoryMailboxes>,
+    pub(crate) mailboxes: Arc<jojobot_domain::log::mail::Mail>,
     pub(crate) teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
     /// Process-wide, exactly as it is in production: the connections come
     /// and go, the handles this process issued do not.
@@ -229,7 +229,7 @@ pub(crate) async fn refusing_close() -> (Jojobot, Arc<RefusingClose>, crate::har
     let jojobot = Jojobot::new(
         crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         store.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
@@ -260,7 +260,7 @@ pub(crate) async fn refusing_close_mentioned()
     let jojobot = Jojobot::new(
         crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         mentioned,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
@@ -636,7 +636,7 @@ pub(crate) fn racing(store: Arc<InMemorySessions>) -> Jojobot {
     Jojobot::new(
         crate::harness::Served::bare().ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(Yielding(store)),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
@@ -652,10 +652,11 @@ pub(crate) fn mailbox_state_abandoned() -> SessionState {
 
 impl NoAffinity {
     pub(crate) fn new() -> Self {
+        let served = crate::harness::Served::bare();
         NoAffinity {
-            served: crate::harness::Served::bare(),
+            mailboxes: served.mail.clone(),
+            served,
             sessions: Arc::new(InMemorySessions::new()),
-            mailboxes: Arc::new(InMemoryMailboxes::knowing_any_owner()),
             teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             registry: crate::harness::seeded_registry(),
         }
@@ -664,7 +665,7 @@ impl NoAffinity {
     /// One tool call, on a connection that has never seen another.
     pub(crate) fn call(&self) -> Jojobot {
         Jojobot::new(
-            crate::harness::Served::bare().ports(),
+            self.served.ports(),
             Arc::new(SpySearch::default()),
             self.mailboxes.clone(),
             self.sessions.clone(),
@@ -1011,7 +1012,7 @@ pub(crate) fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) 
     Jojobot::new(
         crate::harness::Served::plain().ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
+        served.mail.clone(),
         Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),

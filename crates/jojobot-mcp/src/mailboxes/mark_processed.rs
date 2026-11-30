@@ -19,9 +19,9 @@ pub struct MarkProcessedArgs {
     /// **Many messages closed in one call**, each id exactly as `read_mailbox`
     /// returned it, up to 200. **All or nothing for a refusal**: an id that names
     /// nothing, that is in another box or that cannot be read refuses the whole
-    /// call, names that id and closes none. **A store failure part-way is not a
-    /// refusal**: the messages already closed stay closed, and the same call sent
-    /// again closes the rest. A message already processed is not an error and is
+    /// call, names that id and closes none. **All chosen messages close together.**
+    /// If the store cannot finish the call, send the same call again.
+    /// A message already processed is not an error and is
     /// left as it is, counted under `already_processed`. `notes` is recorded on
     /// every message the call closes. Not beside `quarantine`.
     #[serde(default)]
@@ -162,9 +162,10 @@ impl Jojobot {
                 Ok(mine) => mine,
                 Err(refused) => return Ok(refused),
             };
-            return match jojobot_domain::request::armed(
+            return match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
+                self.mail_job(args.sid.as_deref()),
                 self.mailboxes.quarantine(&id, &mine.name, reason, acting),
-            )
+            ))
             .await
             {
                 Ok(quarantined) => {
@@ -200,11 +201,10 @@ impl Jojobot {
             Ok(mine) => mine,
             Err(refused) => return Ok(refused),
         };
-        match jojobot_domain::request::armed(self.mailboxes.mark_processed(
-            &id,
-            &mine.name,
-            args.notes.as_deref(),
-            acting,
+        match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
+            self.mail_job(args.sid.as_deref()),
+            self.mailboxes
+                .mark_processed(&id, &mine.name, args.notes.as_deref(), acting),
         ))
         .await
         {
@@ -892,14 +892,13 @@ mod tests {
     /// branch handles every "declined, here is what to do" in this context.
     #[tokio::test]
     async fn processing_a_quarantined_card_is_blocked_without_the_stores_words() {
-        let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(store.clone());
+        let (jojobot, store) = mailbox_world();
         make_box(&jojobot, "inbox").await;
-        store.quarantine_by_damage(
+        store.unreadable_mail(
             &MailboxName("inbox".into()),
             &MessageId("4212".into()),
             "its row on the page cannot be read — a state or a sender has been edited past parsing",
-        );
+        ).await;
 
         let result = jojobot
             .mark_processed(Parameters(MarkProcessedArgs {
@@ -1186,7 +1185,7 @@ mod tests {
     /// judged by nothing: the call is refused with the word that says to send it
     /// again, and the message stays where it was. Sent again, the box is refused
     /// as a person's.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_person_renamed_while_a_message_is_retired_does_not_hand_it_to_a_bot() {
         let (jojobot, store) = renaming_handler();
         a_persons_box(&jojobot, "milhouse").await;
@@ -1217,6 +1216,7 @@ mod tests {
             )
         };
 
+        crate::memory::testing::ensure(&jojobot, "person:lisa").await;
         store.arm("person:milhouse", "person:lisa");
         let midway = retire().await;
         assert_eq!(midway["status"], "blocked", "{midway}");

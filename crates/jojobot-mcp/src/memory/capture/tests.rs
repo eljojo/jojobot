@@ -2807,10 +2807,11 @@ async fn a_multi_line_claim_is_told_where_the_rest_goes() {
 #[tokio::test]
 async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let mail_world = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        mail_world.ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+        mail_world.mail.clone(),
         sessions.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
@@ -2949,10 +2950,11 @@ async fn a_full_room_of_one_old_thought(
     String,
 ) {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    let mail_world = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        mail_world.ports(),
         Arc::new(SpySearch::default()),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+        mail_world.mail.clone(),
         sessions.clone(),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),

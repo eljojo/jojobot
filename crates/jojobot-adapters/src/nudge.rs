@@ -11,42 +11,25 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use jojobot_domain::mailbox::{MailboxName, Mailboxes};
-use jojobot_domain::push::Nudge;
-
 use crate::writer::Writer;
 use crate::writer::publish::{Change, Subscriber};
+use async_trait::async_trait;
+use jojobot_domain::push::Nudge;
 
 pub struct NudgeOnPost {
-    mailboxes: Arc<dyn Mailboxes>,
+    writer: Writer,
     push: Arc<dyn Nudge>,
 }
 
 impl NudgeOnPost {
-    /// Read `writer`'s posts, and tell `push` about each one into a person's box.
-    ///
-    /// **The `mailboxes` hold the writer, so the writer must not hold the
-    /// nudge:** the publication gets a weak handle and the caller owns the
-    /// returned nudge. Posts are read for as long as the caller keeps it.
     #[must_use = "the nudge reads posts only while its owner is kept"]
-    pub fn subscribe(
-        writer: &Writer,
-        mailboxes: Arc<dyn Mailboxes>,
-        push: Arc<dyn Nudge>,
-    ) -> Arc<NudgeOnPost> {
-        let nudge = Arc::new(NudgeOnPost { mailboxes, push });
+    pub fn subscribe(writer: &Writer, push: Arc<dyn Nudge>) -> Arc<Self> {
+        let nudge = Arc::new(Self {
+            writer: writer.clone(),
+            push,
+        });
         writer.subscribe_borrowed(Arc::downgrade(&nudge) as _);
         nudge
-    }
-
-    async fn is_a_persons(&self, name: &MailboxName) -> bool {
-        match self.mailboxes.list_mailboxes().await {
-            Ok(boxes) => boxes
-                .iter()
-                .any(|held| &held.name == name && held.is_private()),
-            Err(_) => true,
-        }
     }
 }
 
@@ -54,8 +37,39 @@ impl NudgeOnPost {
 impl Subscriber for NudgeOnPost {
     async fn changed(&self, changes: &[Change]) {
         for change in changes {
-            let Change::Posted(to) = change else { continue };
-            if self.is_a_persons(to).await {
+            let Change::Appended(range) = change else {
+                continue;
+            };
+            let queued = match self.writer.appended(*range).await {
+                Ok(batch) => {
+                    let mut queued = false;
+                    for bytes in batch.members() {
+                        match crate::family_codec::decode_own::<jojobot_domain::log::mail::MailEvent>(
+                            bytes,
+                        ) {
+                            Ok(Some(event))
+                                if matches!(
+                                    event.payload,
+                                    jojobot_domain::log::mail::MailEvent::PushQueued { .. }
+                                ) =>
+                            {
+                                queued = true
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                tracing::warn!(%error, "the push wake could not decode a published batch");
+                                queued = true;
+                            }
+                        }
+                    }
+                    queued
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the push wake could not read a published batch");
+                    true
+                }
+            };
+            if queued {
                 self.push.nudge();
             }
         }
@@ -67,12 +81,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use jiff::Timestamp;
-    use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-    use jojobot_domain::mailbox::{Guarded, NewMessage};
+    use jojobot_domain::mailbox::{Guarded, MailboxName, NewMessage};
     use jojobot_domain::memory::EntityId;
+    use jojobot_domain::memory::NewEntity;
 
     use super::*;
-    use crate::fold::mail::FoldedMailboxes;
+    use crate::testing::log_harness::LogHarness;
 
     #[derive(Default)]
     struct Counted(AtomicUsize);
@@ -88,7 +102,7 @@ mod tests {
             mailbox: MailboxName(to.into()),
             body: "a body".into(),
             subject: None,
-            sender: "gamma".into(),
+            sender: "jojobot".into(),
             sent_at: Timestamp::UNIX_EPOCH,
             in_reply_to: None,
             supersedes: None,
@@ -103,20 +117,27 @@ mod tests {
     /// that always nudges are each told apart.
     #[tokio::test]
     async fn only_a_post_that_lands_in_a_persons_box_nudges_the_push() {
-        let store = InMemoryMailboxes::knowing_any_owner().pushing();
+        let world = LogHarness::boot(&Default::default(), &[]).await;
+        let boxes = Arc::new((*world.mail).clone().pushing());
         for (name, owner) in [
             ("person-ned-flanders", "person:ned-flanders"),
             ("epsilon", "bot:epsilon"),
         ] {
-            store
+            world
+                .writes
+                .add_entity(NewEntity::new(EntityId(owner.into()), name, "fixture"))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            boxes
                 .create_mailbox(&MailboxName(name.into()), &EntityId(owner.into()), None)
                 .await
                 .expect("a box");
         }
-        let writer = Writer::default();
-        let boxes = Arc::new(FoldedMailboxes::new(Arc::new(store)).with_writer(writer.clone()));
+        let writer = world.writer();
         let nudges = Arc::new(Counted::default());
-        let _nudge = NudgeOnPost::subscribe(&writer, boxes.clone(), nudges.clone());
+        let _nudge = NudgeOnPost::subscribe(&writer, nudges.clone());
 
         let landed = boxes
             .post_message(new("person-ned-flanders"))

@@ -814,7 +814,7 @@ mod tests {
         let jojobot = Jojobot::new(
             crate::harness::Served::plain().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            served.mail.clone(),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
@@ -828,37 +828,61 @@ mod tests {
     }
 
     struct UndeliveredCode {
-        inner: jojobot_domain::mailbox::testing::InMemoryMailboxes,
+        inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
         posted: Arc<std::sync::atomic::AtomicBool>,
         fault: Arc<crate::session::testing::FaultsAppendsNaming>,
         fail_write: bool,
     }
 
-    #[jojobot_domain::forward(jojobot_domain::forward_mailboxes, via = inner)]
-    impl jojobot_domain::mailbox::Mailboxes for UndeliveredCode {
-        async fn post_message(
+    impl jojobot_domain::log::projection::FamilyLender for UndeliveredCode {
+        fn lend(
             &self,
-            message: jojobot_domain::mailbox::NewMessage,
-        ) -> Result<
-            jojobot_domain::mailbox::Guarded<jojobot_domain::mailbox::Message>,
-            jojobot_domain::mailbox::MailboxError,
-        > {
-            self.posted.store(true, std::sync::atomic::Ordering::SeqCst);
-            if self.fail_write {
-                let handle = message
-                    .body
-                    .split("challenge ")
-                    .nth(1)
-                    .unwrap()
-                    .split('.')
-                    .next()
-                    .unwrap();
-                self.fault
-                    .arm(handle, crate::session::testing::Fault::Refuse);
+            read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
+        ) -> bool {
+            self.inner.lend(read)
+        }
+    }
+    #[async_trait::async_trait]
+    impl jojobot_domain::log::projection::FamilyPort for UndeliveredCode {
+        async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
+            self.inner.settle().await
+        }
+        fn needs_the_writer(&self) -> bool {
+            self.inner.needs_the_writer()
+        }
+        async fn submit(
+            &self,
+            receipt: Option<(jojobot_domain::request::Reservation, String)>,
+            members: Vec<jojobot_domain::log::projection::Member>,
+            at: jiff::Timestamp,
+        ) -> Result<(), jojobot_domain::log::LogError> {
+            for member in &members {
+                if let jojobot_domain::log::projection::Member::Mail(event) = member
+                    && let jojobot_domain::log::mail::MailEvent::MessagePosted(message) =
+                        &event.payload
+                {
+                    self.posted.store(true, std::sync::atomic::Ordering::SeqCst);
+                    if self.fail_write {
+                        let handle = message
+                            .body
+                            .split("challenge ")
+                            .nth(1)
+                            .unwrap()
+                            .split('.')
+                            .next()
+                            .unwrap();
+                        self.fault
+                            .arm(handle, crate::session::testing::Fault::Refuse);
+                    }
+                    if let Some((held, _)) = receipt {
+                        held.failed();
+                    }
+                    return Err(jojobot_domain::log::LogError::Store(
+                        "delivery failed".into(),
+                    ));
+                }
             }
-            Err(jojobot_domain::mailbox::MailboxError::Store(
-                "delivery failed".into(),
-            ))
+            self.inner.submit(receipt, members, at).await
         }
     }
 
@@ -867,17 +891,25 @@ mod tests {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         for fail_write in [false, true] {
             let fault = crate::session::testing::FaultsAppendsNaming::new();
-            let mut jojobot =
-                instance_over(crate::session::testing::served_over_store(fault.clone())).await;
+            let served = crate::session::testing::served_over_store(fault.clone());
+            let port = served.writer().family_port();
+            let serial = served.writer().serial();
+            let mut jojobot = instance_over(served).await;
             let posted = Arc::new(AtomicBool::new(false));
             let failures = Arc::new(AtomicUsize::new(0));
             let delivered = jojobot.mailboxes.clone();
-            jojobot.mailboxes = Arc::new(UndeliveredCode {
-                inner: jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-                posted: posted.clone(),
-                fault: fault.clone(),
-                fail_write,
-            });
+            jojobot.mailboxes = Arc::new(
+                jojobot_domain::log::mail::Mail::over_log(
+                    Arc::new(UndeliveredCode {
+                        inner: port,
+                        posted: posted.clone(),
+                        fault: fault.clone(),
+                        fail_write,
+                    }),
+                    *jojobot.clock(),
+                )
+                .serialised_by(serial),
+            );
             let healthy = jojobot.reads.clone();
             let count = failures.clone();
             jojobot = jojobot
@@ -1514,7 +1546,7 @@ mod tests {
         let jojobot = Jojobot::new(
             crate::harness::Served::plain().ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            served.mail.clone(),
             Arc::new(UnreachableRuns(
                 jojobot_domain::session::testing::InMemorySessions::new(),
             )),

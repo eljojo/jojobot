@@ -31,11 +31,12 @@
 //! one. A vocabulary is what a writer fills in; what to do about a rhythm that
 //! has gone quiet is a separate capability.
 
+use jojobot_domain::log::mail::Mail;
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::mailbox::{MailboxName, Mailboxes};
+use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{
     EntityId, EntityKind, Guarded, INSTANCE_RECORD, MemoryError, NewEntity, NewFact,
@@ -253,7 +254,7 @@ pub struct StartupSeeds {
 pub async fn startup_seeds(
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<dyn Mailboxes>,
+    mailboxes: &Arc<Mail>,
     clock: &Clock,
 ) -> StartupSeeds {
     StartupSeeds {
@@ -268,7 +269,7 @@ pub async fn startup_seeds(
 pub async fn ensure_shipped_identities(
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<dyn Mailboxes>,
+    mailboxes: &Arc<Mail>,
     clock: &Clock,
 ) -> Vec<(&'static str, Seeded)> {
     let mut seeded = Vec::new();
@@ -285,7 +286,7 @@ pub async fn ensure_shipped_identities(
 pub async fn ensure_default_identity(
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<dyn Mailboxes>,
+    mailboxes: &Arc<Mail>,
 ) -> Seeded {
     ensure_identity(
         writes,
@@ -311,7 +312,7 @@ pub async fn ensure_default_identity(
 async fn ensure_identity(
     writes: &Writes,
     reads: &Reads,
-    mailboxes: &Arc<dyn Mailboxes>,
+    mailboxes: &Arc<Mail>,
     clock: &Clock,
     handle: &str,
     name: &str,
@@ -394,7 +395,7 @@ async fn create_past_the_screen(
 /// Open a bot's box. The bot may have landed without its box; the next boot
 /// finds that and comes here again.
 async fn open_box(
-    mailboxes: &Arc<dyn Mailboxes>,
+    mailboxes: &Arc<Mail>,
     box_name: &MailboxName,
     owner: &EntityId,
     done: Seeded,
@@ -448,7 +449,7 @@ pub async fn ensure_instance_record(writes: &Writes, reads: &Reads) -> Seeded {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+
     use jojobot_domain::memory::types::Origin;
 
     /// The reads a seed makes, over the State the store lends.
@@ -461,11 +462,10 @@ mod tests {
         memory.reads.clone()
     }
 
-    fn ports() -> (crate::harness::Served, Arc<dyn Mailboxes>) {
-        (
-            crate::harness::Served::bare(),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        )
+    fn ports() -> (crate::harness::Served, Arc<Mail>) {
+        let memory = crate::harness::Served::bare();
+        let mail = memory.mail.clone();
+        (memory, mail)
     }
 
     /// One type out of the store, by name.
@@ -845,16 +845,21 @@ mod tests {
     /// box for a bot that has one.
     #[tokio::test]
     async fn a_failed_box_listing_leaves_a_bot_without_a_box_and_a_healthy_one_opens_it() {
-        let (memory, mailboxes) = ports();
-        assert_eq!(
-            ensure_default_identity(&writes_for(&memory), &reads_for(&memory), &mailboxes).await,
-            Seeded::Created
-        );
-        // **One store whose listing fails and whose create lands**, so a box
-        // opened over the failed listing is a box this store holds.
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let port: Arc<dyn Mailboxes> = boxes.clone();
-        boxes.listing_down(true);
+        let memory = crate::harness::Served::bare();
+        memory
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId(DEFAULT_BOT.into()),
+                "Assistant",
+                "jojobot",
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let faults = crate::mailboxes::testing::MailFaults::over(&memory);
+        let port = crate::mailboxes::testing::mail_with_faults(&memory, faults.clone());
+        faults.read_down(true);
 
         let Seeded::Unreachable(why) =
             ensure_default_identity(&writes_for(&memory), &reads_for(&memory), &port).await
@@ -862,9 +867,9 @@ mod tests {
             panic!("a listing that fails is not an answer about the box");
         };
         assert!(!why.is_empty(), "the failure is named");
-        boxes.listing_down(false);
+        faults.read_down(false);
         assert!(
-            boxes.list_mailboxes().await.expect("list ok").is_empty(),
+            port.list_mailboxes().await.expect("list ok").is_empty(),
             "no box was opened over the failed listing"
         );
 
@@ -1347,7 +1352,7 @@ mod tests {
             }),
             Clock::default(),
         );
-        let boxes: Arc<dyn Mailboxes> = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let boxes = harness.mail.clone();
         let seeded =
             ensure_shipped_identities(&writes, &harness.reads, &boxes, &Clock::default()).await;
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);

@@ -1036,7 +1036,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
-    use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+
     use jojobot_domain::memory::{Boot, FactId};
     use jojobot_domain::teaching::testing::InMemoryTeachings;
 
@@ -3161,10 +3161,11 @@ mod tests {
             vec![indexed_sessions as Arc<dyn jojobot_adapters::search::Refresh>],
         ));
 
+        let mail_world = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            crate::harness::Served::bare().ports(),
+            mail_world.ports(),
             retrieval,
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            mail_world.mail.clone(),
             sessions as Arc<dyn jojobot_domain::session::Sessions>,
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),

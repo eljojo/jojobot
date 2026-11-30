@@ -706,7 +706,7 @@ mod tests {
     #[tokio::test]
     async fn a_renamed_bots_session_survives_a_restart() {
         use crate::session::testing::journal_entry;
-        use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+
         use jojobot_domain::session::Sessions;
         use jojobot_domain::session::mention::Mentioning;
         use jojobot_domain::session::testing::InMemorySessions;
@@ -722,7 +722,7 @@ mod tests {
         let jojobot = Jojobot::new(
             memory.ports(),
             std::sync::Arc::new(SpySearch::default()),
-            std::sync::Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            memory.mail.clone(),
             sessions.clone(),
             std::sync::Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             registry,
@@ -752,7 +752,7 @@ mod tests {
         let restarted = Jojobot::new(
             memory.ports(),
             std::sync::Arc::new(SpySearch::default()),
-            std::sync::Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            memory.mail.clone(),
             sessions,
             std::sync::Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             rebuilt,
@@ -1072,14 +1072,14 @@ mod tests {
     /// views beside it.
     #[tokio::test]
     async fn a_supplied_handles_rename_is_blocked_rather_than_a_client_error() {
-        use jojobot_domain::mailbox::testing::InMemoryMailboxes;
         use jojobot_domain::session::testing::InMemorySessions;
         use jojobot_domain::teaching::testing::InMemoryTeachings;
 
+        let mail_world = crate::harness::Served::bare_supplying(&crate::provisions());
         let jojobot = Jojobot::new(
-            crate::harness::Served::bare_supplying(&crate::provisions()).ports(),
+            mail_world.ports(),
             std::sync::Arc::new(SpySearch::default()),
-            std::sync::Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            mail_world.mail.clone(),
             std::sync::Arc::new(InMemorySessions::new()),
             std::sync::Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
@@ -1186,16 +1186,9 @@ mod tests {
     async fn a_renamed_bots_sent_mail_still_counts_as_theirs() {
         use crate::mailboxes::list_sent::ListSentArgs;
         use crate::mailboxes::post_message::PostMessageArgs;
-        use jojobot_domain::mailbox::Mailboxes;
-        use jojobot_domain::mailbox::mention::Mentioning as MailboxMentioning;
-        use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 
         let memory = crate::harness::Served::bare();
-        let bare_mail = std::sync::Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let mailboxes: std::sync::Arc<dyn Mailboxes> = std::sync::Arc::new(MailboxMentioning::new(
-            bare_mail.clone(),
-            std::sync::Arc::new(memory.reads.clone()),
-        ));
+        let mailboxes = memory.mail.clone();
         let jojobot = Jojobot::new(
             memory.ports(),
             std::sync::Arc::new(SpySearch::default()),

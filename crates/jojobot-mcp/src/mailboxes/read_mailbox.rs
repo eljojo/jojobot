@@ -270,12 +270,14 @@ impl Jojobot {
             session: run.as_deref(),
             at: self.clock().now(),
         };
-        match self
-            .mailboxes
-            // Somebody opened their box: they were looking.
-            .read_mailbox(&name, mailbox::TakenBy::Reading, acting)
-            .await
-            .map_err(mailbox_error)?
+        // Somebody opened their box: they were looking.
+        match jojobot_domain::log::claims::job::within(
+            self.mail_job(args.sid.as_deref()),
+            self.mailboxes
+                .read_mailbox(&name, mailbox::TakenBy::Reading, acting),
+        )
+        .await
+        .map_err(mailbox_error)?
         {
             mailbox::Guarded::Written(delivery) => {
                 let (delivery, leftovers) = split_leftovers(delivery, new_only);
@@ -399,15 +401,16 @@ mod tests {
     /// would have made a fault on somebody's own box silently invisible.
     #[tokio::test]
     async fn counting_reports_what_jojobot_cannot_read_on_your_own_box() {
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let jojobot = with_mailboxes(boxes.clone());
+        let (jojobot, boxes) = mailbox_world();
         let reader = owning(&jojobot, "dev").await;
         send(&jojobot, "dev", "epsilon", "the shipment landed").await;
-        boxes.quarantine_by_damage(
-            &MailboxName("dev".into()),
-            &MessageId("4212".into()),
-            "its row cannot be read — a state or a sender has been edited past parsing",
-        );
+        boxes
+            .unreadable_mail(
+                &MailboxName("dev".into()),
+                &MessageId("4212".into()),
+                "its row cannot be read — a state or a sender has been edited past parsing",
+            )
+            .await;
 
         let counted = json_of(
             &jojobot

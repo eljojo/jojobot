@@ -1199,10 +1199,10 @@ mod tests {
                 .map(|id| serde_json::json!({"id": id, "mailbox": "otto", "state": "new"}))
                 .collect::<Vec<_>>(),
         }));
-        let before = board.message_queries();
+        let before = board.reads();
         jojobot.add_held_changed(&mut served, Some(&otto)).await;
         assert_eq!(
-            board.message_queries() - before,
+            board.reads() - before,
             1,
             "four served messages are read with one query"
         );
@@ -1223,12 +1223,12 @@ mod tests {
         // ── an answer that serves none of them checks the four in one query,
         //    and finds that all four moved ───────────────────────────────────
         let mut quiet = answer(serde_json::json!({"status": "ok"}));
-        let before = board.message_queries();
+        let before = board.reads();
         jojobot.add_held_changed(&mut quiet, Some(&otto)).await;
         assert_eq!(
-            board.message_queries() - before,
-            1,
-            "four held messages are checked with one query"
+            board.reads() - before,
+            ids.len() + 1,
+            "one batch read and one history read for each changed message"
         );
         let told = body_of(&quiet);
         assert_eq!(
@@ -2411,7 +2411,7 @@ mod tests {
     /// the state `read`. The board says the failure was spent, so the case cannot
     /// pass on a read that never failed.
     async fn a_failed_message_read_is_told_after_it_recovers(
-        arm: impl Fn(&crate::mailboxes::testing::CountingMailboxes),
+        arm: impl Fn(&crate::mailboxes::testing::MailFaults),
     ) {
         use crate::mailboxes::testing::{counting_handler, owning, send};
         let (jojobot, board) = counting_handler();
@@ -2457,15 +2457,13 @@ mod tests {
     /// The read of the held message's history fails.
     #[tokio::test]
     async fn a_message_history_read_that_fails_once_keeps_the_held_version_for_the_next_answer() {
-        a_failed_message_read_is_told_after_it_recovers(|board| board.fail_the_next_history())
-            .await;
+        a_failed_message_read_is_told_after_it_recovers(|board| board.fail_after_reads(2)).await;
     }
 
     /// The read of the held messages by id fails.
     #[tokio::test]
     async fn a_read_of_held_messages_that_fails_once_keeps_their_versions_for_the_next_answer() {
-        a_failed_message_read_is_told_after_it_recovers(|board| board.fail_the_next_read_by_id())
-            .await;
+        a_failed_message_read_is_told_after_it_recovers(|board| board.fail_after_reads(1)).await;
     }
 
     fn event(ordinal: usize, kind: MessageEventKind, by: &str) -> MessageEvent {

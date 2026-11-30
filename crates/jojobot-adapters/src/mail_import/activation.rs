@@ -157,6 +157,9 @@ pub async fn import_mail_once(
                     for batch in staged {
                         batch.committed();
                     }
+                    if let Some(seam) = owner.seam() {
+                        seam.catch_up().await.map_err(failed)?;
+                    }
                     Ok(ImportOutcome::Done {
                         events: events.len(),
                     })

@@ -1,10 +1,6 @@
 //! **Closing many messages in one call**, so closing mail costs what reading it
-//! does. The transition itself is the domain's `mark_processed`, called once per
-//! message; this file decides which messages a call may close, refuses the whole
-//! call when any one may not be, and answers with the ids and a count. **The
-//! refusal is all or nothing and a failure is not**: a store error part-way
-//! leaves the messages already closed closed, and the same call sent again
-//! closes the rest.
+//! does. One shared-State decision validates all IDs and one append closes them.
+//! A refusal or failed commit leaves every message as it was.
 
 use super::*;
 
@@ -48,25 +44,25 @@ impl Jojobot {
             Ok(mine) => mine,
             Err(refused) => return Ok(refused),
         };
-        let mut open: Vec<Message> = Vec::new();
-        let mut already: Vec<MessageId> = Vec::new();
-        let mut superseded: Vec<MessageId> = Vec::new();
+        let held = match self.mailboxes.messages_by_id(&wanted).await {
+            Ok(messages) => messages
+                .into_iter()
+                .map(|message| (message.id.clone(), message))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+            Err(error) => return mailbox_declined(error),
+        };
         for id in &wanted {
-            let located = match self.mailboxes.message_by_id(id).await {
-                Ok(located) => located,
-                Err(e) => return mailbox_declined(e),
-            };
+            let located = held.get(id);
             if let Some(refused) = self
-                .privacy_refusal(id, located.as_ref())
+                .privacy_refusal(id, located)
                 .await
                 .map_err(mailbox_error)?
             {
                 return Ok(refused);
             }
             let Some(message) = located else {
-                return mailbox_declined(MailboxError::UnknownMessage {
-                    attempted: id.to_string(),
-                });
+                // Prepare distinguishes an unknown id from a quarantined card before any append.
+                continue;
             };
             if message.mailbox != mine.name {
                 return mailbox_declined(MailboxError::NotYourMessage {
@@ -75,55 +71,41 @@ impl Jojobot {
                     by: mine.name.as_str().to_string(),
                 });
             }
-            // **Open is what `is_unprocessed` says it is.** A processed message is
-            // closed already. Any other final state, superseded today, is left as
-            // it is by the store, so a close would count a message that stays as
-            // it was.
-            if message.state == mailbox::MessageState::Processed {
-                already.push(id.clone());
-            } else if !message.state.is_unprocessed() {
-                superseded.push(id.clone());
-            } else {
-                open.push(message);
-            }
         }
-        let mut changed = crate::changed::Changed::default();
-        let mut closed: Vec<&str> = Vec::new();
-        // The notes the store kept on the first message this call closed: every
-        // message in the call was given the same text, so they are the same.
-        let mut stored: Option<String> = None;
-        for message in &open {
-            let part = format!("close-{}", message.id);
-            match jojobot_domain::request::armed_part(
-                &part,
-                None,
-                self.mailboxes.mark_processed(
-                    &message.id,
-                    &mine.name,
-                    args.notes.as_deref(),
-                    acting,
-                ),
-            )
+        let processed =
+            match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
+                self.mail_job(args.sid.as_deref()),
+                self.mailboxes
+                    .process(&wanted, &mine.name, args.notes.as_deref(), acting),
+            ))
             .await
             {
-                // **A message replaced after the preflight is left as it is by the
-                // store**, so it is named apart and never counted.
-                Ok(processed) if processed.state != mailbox::MessageState::Processed => {
-                    superseded.push(message.id.clone());
+                Ok(processed) => processed,
+                Err(error) => return mailbox_declined(error),
+            };
+        let mut changed = crate::changed::Changed::default();
+        let mut closed = Vec::new();
+        for step in &processed.transitions {
+            changed = changed.and(crate::changed::Changed::value(
+                step.message.as_str(),
+                crate::changed::STATE,
+                Some(step.from.as_token()),
+                Some(mailbox::MessageState::Processed.as_token()),
+            ));
+            closed.push(step.message.as_str());
+        }
+        let mut already = Vec::new();
+        let mut superseded = Vec::new();
+        let mut stored = None;
+        for message in &processed.messages {
+            if closed.contains(&message.id.as_str()) {
+                if stored.is_none() {
+                    stored = message.notes.clone();
                 }
-                Ok(processed) => {
-                    changed = changed.and(crate::changed::Changed::value(
-                        processed.id.as_str(),
-                        crate::changed::STATE,
-                        Some(message.state.as_token()),
-                        Some(processed.state.as_token()),
-                    ));
-                    closed.push(message.id.as_str());
-                    if stored.is_none() {
-                        stored = processed.notes;
-                    }
-                }
-                Err(e) => return mailbox_declined(e),
+            } else if message.state == mailbox::MessageState::Processed {
+                already.push(message.id.clone());
+            } else {
+                superseded.push(message.id.clone());
             }
         }
         // **With an id the call is finished when every message is closed**, which

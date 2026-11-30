@@ -128,6 +128,8 @@ impl Scene {
                 sender: &Sender::Object(obj(from)),
                 handles: &TestHandles,
                 at: at_call,
+                pushing: true,
+                open_for: None,
             },
         )
         .expect("a post");

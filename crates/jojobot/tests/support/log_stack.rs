@@ -17,8 +17,8 @@ use jojobot::AppState;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::log_harness::LogHarness;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::mail::Mail;
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::mailbox::Mailboxes;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::session::Sessions;
 
@@ -46,7 +46,7 @@ impl Opened {
         self,
         clock: Clock,
         sessions: &Arc<dyn Sessions>,
-        mailboxes: &Arc<dyn Mailboxes>,
+        mailboxes: &Arc<Mail>,
     ) -> LogStack {
         let registry = jojobot::wiring::run_startup_passes(
             sessions,
@@ -72,7 +72,7 @@ impl LogStack {
     pub async fn boot(
         clock: Clock,
         sessions: &Arc<dyn Sessions>,
-        mailboxes: &Arc<dyn Mailboxes>,
+        mailboxes: &Arc<Mail>,
     ) -> LogStack {
         Self::open(clock, None)
             .await
@@ -119,7 +119,7 @@ impl LogStack {
     pub fn app_state(
         &self,
         addr: SocketAddr,
-        mailboxes: Arc<dyn Mailboxes>,
+        mailboxes: Arc<Mail>,
         sessions: Arc<dyn Sessions>,
         clock: Clock,
     ) -> AppState {

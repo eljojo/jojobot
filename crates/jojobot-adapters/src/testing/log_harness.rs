@@ -139,6 +139,7 @@ pub struct LogHarness {
     pub writes: Writes,
     /// The read verbs, answered from the State the seam holds.
     pub reads: Reads,
+    pub mail: Arc<jojobot_domain::log::mail::Mail>,
 }
 
 impl LogHarness {
@@ -235,6 +236,31 @@ impl LogHarness {
         commit(&seam, records, at).await;
 
         let writer = Writer::default();
+        writer.hold_seam(seam.clone());
+        let mut imported = false;
+        assert!(seam.lend_families(&mut |state, _| imported = state.mail.import_completed()));
+        if !imported {
+            let marker = jojobot_domain::log::projection::Member::Mail(Event {
+                event_kind: String::new(),
+                meaning_version: 0,
+                actor: None,
+                run: None,
+                session_card: None,
+                request: None,
+                part: None,
+                occurred_at: None,
+                written_at: Some(at),
+                imported_source_time: None,
+                payload: jojobot_domain::log::mail::MailEvent::MailImportCompleted,
+            });
+            seam.submit_members(None, Vec::new(), Vec::new(), vec![marker], at)
+                .await
+                .expect("the empty mail import commits");
+        }
+        let mail = Arc::new(
+            jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
+                .serialised_by(writer.serial()),
+        );
         // **The layer that follows the log is the follower the served stack uses**: a landed
         // write is counted and published to the writer the index subscribes to.
         let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn ClaimsLender>);
@@ -253,6 +279,7 @@ impl LogHarness {
             follower,
             writes,
             reads,
+            mail,
         }
     }
 
@@ -276,6 +303,85 @@ impl LogHarness {
     /// The writer the write verbs run in and publish into.
     pub fn writer(&self) -> Writer {
         self.writer.clone()
+    }
+
+    /// Import a damaged legacy row into this log world. The card has the mapper's
+    /// output shape; it is not a message a live write can produce.
+    pub async fn unreadable_mail(
+        &self,
+        name: &jojobot_domain::mailbox::MailboxName,
+        id: &jojobot_domain::mailbox::MessageId,
+        why: &str,
+    ) {
+        use jojobot_domain::log::mail::{MailEvent, RawCell, Unreadable};
+        let mut box_id = None;
+        assert!(self.writer.family_port().lend(&mut |view| {
+            box_id = view.mail.box_named(name).cloned();
+        }));
+        let box_id = box_id.expect("the damaged row sits in a held box");
+        let raw = [
+            ("id", Some(id.as_str())),
+            ("mailbox", Some(name.as_str())),
+            ("ordinal", Some("1")),
+            ("body", Some("damaged row")),
+            ("subject", None),
+            ("sender", Some("jojobot")),
+            ("sent_at", Some("2026-01-01T00:00:00Z")),
+            ("state", Some("invalid")),
+            ("notes", None),
+            ("in_reply_to", None),
+            ("supersedes", None),
+            ("sender_mail_waiting_at_send", None),
+            ("posted_by_session", None),
+            ("quarantined_by", None),
+            ("quarantined_at", None),
+            ("quarantine_reason", None),
+            ("taken_by", None),
+        ]
+        .into_iter()
+        .map(|(column, value)| RawCell {
+            column: column.into(),
+            value: value.map(str::to_string),
+        })
+        .collect();
+        self.submit_mail(vec![MailEvent::UnreadableImported(Box::new(Unreadable {
+            card: id.clone(),
+            box_id: Some(box_id),
+            raw,
+            why: why.into(),
+        }))])
+        .await;
+    }
+
+    /// Append decided mail fixtures through the real seam and its publication.
+    pub async fn submit_mail(&self, events: Vec<jojobot_domain::log::mail::MailEvent>) {
+        let at = self.clock.now();
+        let members = events
+            .into_iter()
+            .map(|payload| {
+                jojobot_domain::log::projection::Member::Mail(Event {
+                    event_kind: String::new(),
+                    meaning_version: 0,
+                    actor: Some(jojobot_domain::actor::Actor::System("jojobot".into())),
+                    run: None,
+                    session_card: None,
+                    request: None,
+                    part: None,
+                    occurred_at: None,
+                    written_at: Some(at),
+                    imported_source_time: None,
+                    payload,
+                })
+            })
+            .collect();
+        let seam = self.seam.clone();
+        self.writer
+            .run(async move {
+                seam.submit_members(None, Vec::new(), Vec::new(), members, at)
+                    .await
+                    .expect("the mail fixtures commit");
+            })
+            .await;
     }
 
     /// **Append events the verbs would not write**, as one batch at the head of the log,

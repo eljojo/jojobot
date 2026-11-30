@@ -186,10 +186,8 @@ async fn a_batch_with_one_id_that_is_not_the_callers_closes_nothing() {
 /// `repeat`, so this case fails for it.
 #[tokio::test]
 async fn a_batch_sent_again_under_its_request_id_is_answered_with_its_first_receipt() {
-    let ledger = jojobot_domain::request::testing::InMemoryRequests::new();
-    let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
-    mailboxes.attach_requests(ledger.clone());
-    let jojobot = with_mailboxes(mailboxes).with_requests(ledger);
+    let (jojobot, served) = mailbox_world();
+    let jojobot = jojobot.with_requests(served.requests());
     owning(&jojobot, "otto").await;
     owning(&jojobot, "gamma").await;
     let first = post(&jojobot, "otto", "gamma", None).await;
@@ -465,149 +463,43 @@ async fn the_pile_says_whom_to_tell() {
     );
 }
 
-// ── a close a post could not make is said, not passed over ──────────────────
-
-/// **A reply whose close fails still lands, and the receipt names what stayed
-/// open.** The store fails the retirement of the message the reply answers; the
-/// post is posted, the answered message is still read, and `closed.failed` names it.
-/// **Paired**: the same reply with no fault closes it and names no failure.
+/// A reply, its closure and the sender's delivery either all commit or all stay open.
 #[tokio::test]
-async fn a_reply_whose_close_failed_says_so_in_its_receipt() {
-    let (jojobot, board) = counting_handler();
+async fn a_reply_that_cannot_commit_leaves_its_closure_and_delivery_unwritten() {
+    let (jojobot, faults) = counting_handler();
     owning(&jojobot, "otto").await;
     owning(&jojobot, "gamma").await;
     let asked = post(&jojobot, "otto", "gamma", None).await;
     read_everything(&jojobot, "otto").await;
-    board.fail_the_next_mark_processed();
-    let answer = json_of(
-        &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "gamma".into(),
-                sid: as_bot(&jojobot, "otto"),
-                subject: None,
-                body: "otto to gamma".into(),
-                in_reply_to: Some(asked.clone()),
-                supersedes: None,
-            }))
-            .await
-            .expect("post_message ok"),
-    );
-    assert!(answer["id"].is_string(), "the reply landed: {answer}");
+    let waiting = post(&jojobot, "otto", "gamma", None).await;
+    let before = jojobot.mailboxes.scan_messages().await.unwrap();
+    faults.refuse_writes(true);
+    let error = jojobot
+        .post_message(Parameters(PostMessageArgs {
+            request_id: None,
+            to: "gamma".into(),
+            sid: as_bot(&jojobot, "otto"),
+            subject: None,
+            body: "the reply".into(),
+            in_reply_to: Some(asked.clone()),
+            supersedes: None,
+        }))
+        .await
+        .unwrap_err();
     assert_eq!(
-        answer["closed"]["failed"],
-        serde_json::json!([asked]),
-        "{answer}"
+        error.data.as_ref().unwrap()["refusal_code"],
+        "Store",
+        "{error:?}"
     );
+    assert_eq!(jojobot.mailboxes.scan_messages().await.unwrap(), before);
     assert_eq!(held(&jojobot, &asked).await.state, MessageState::Read);
+    assert_eq!(held(&jojobot, &waiting).await.state, MessageState::New);
 
-    // The same reply once the store is whole closes it and names no failure.
-    let again = post(&jojobot, "gamma", "otto", Some(&asked)).await;
+    faults.refuse_writes(false);
+    let reply = post_receipt(&jojobot, "gamma", "otto", Some(&asked)).await;
+    assert_eq!(reply["closed"]["answered"], asked);
     assert_eq!(held(&jojobot, &asked).await.state, MessageState::Processed);
-    let _ = again;
-}
-
-// ── a lookup that fails after the post landed is said, not read as "nothing" ─
-
-/// A reply from `otto` to `gamma` answering `asked` (a message in otto own box),
-/// sent after `arm` has set the fault on the store. The receipt comes back.
-async fn a_reply_with_a_fault(
-    arm: impl FnOnce(&crate::mailboxes::testing::CountingMailboxes),
-) -> (Jojobot, String, serde_json::Value) {
-    let (jojobot, board) = counting_handler();
-    owning(&jojobot, "otto").await;
-    owning(&jojobot, "gamma").await;
-    let asked = post(&jojobot, "otto", "gamma", None).await;
-    read_everything(&jojobot, "otto").await;
-    arm(&board);
-    let answer = json_of(
-        &jojobot
-            .post_message(Parameters(PostMessageArgs {
-                request_id: None,
-                to: "gamma".into(),
-                sid: as_bot(&jojobot, "otto"),
-                subject: None,
-                body: "otto to gamma".into(),
-                in_reply_to: Some(asked.clone()),
-                supersedes: None,
-            }))
-            .await
-            .expect("post_message ok"),
-    );
-    assert!(answer["id"].is_string(), "the reply landed: {answer}");
-    (jojobot, asked, answer)
-}
-
-/// **A board that cannot be read after the reply landed leaves the answered
-/// message open, and the receipt names it.** The first listing after the post is
-/// the one that finds the replier own box. Paired with the case above in which the
-/// same reply closes it.
-#[tokio::test]
-async fn a_reply_that_cannot_find_its_own_box_names_the_answered_message_as_still_open() {
-    let (jojobot, asked, answer) =
-        a_reply_with_a_fault(|board| board.fail_the_nth_listing_after_the_post(1)).await;
-    assert_eq!(
-        answer["closed"]["failed"],
-        serde_json::json!([asked]),
-        "{answer}"
-    );
-    assert_eq!(held(&jojobot, &asked).await.state, MessageState::Read);
-}
-
-/// **A close that was made is never also said to have failed**, and the older
-/// messages that could not be looked up are said to be unchecked. The answered
-/// message closes; the next read of the board, which says whether the box is a
-/// person, fails: the receipt holds the answered id once, under `answered`, and
-/// says the thread was not checked.
-#[tokio::test]
-async fn a_reply_that_closed_its_answer_and_could_not_check_the_thread_says_only_that() {
-    for arm in [
-        (|board: &crate::mailboxes::testing::CountingMailboxes| {
-            board.fail_the_nth_listing_after_the_post(2)
-        }) as fn(&crate::mailboxes::testing::CountingMailboxes),
-        |board| board.fail_the_nth_read_of_a_message_after_the_post(2),
-        |board| board.fail_the_read_of_a_senders_mail_after_the_post(),
-    ] {
-        let (jojobot, asked, answer) = a_reply_with_a_fault(arm).await;
-        assert_eq!(
-            answer["closed"]["answered"],
-            serde_json::json!(asked),
-            "{answer}"
-        );
-        assert!(
-            answer["closed"].get("failed").is_none(),
-            "the id is not claimed open: {answer}"
-        );
-        assert_eq!(answer["closed"]["older_unchecked"], true, "{answer}");
-        assert_eq!(held(&jojobot, &asked).await.state, MessageState::Processed);
-    }
-}
-
-/// **An older message whose thread cannot be traced is named as still open.**
-/// gamma sends otto a message `root` and a read reply `older`, then a newer reply;
-/// the trace of `older` fails. `root` closes, and `older` is named under `failed`.
-#[tokio::test]
-async fn an_older_message_whose_thread_could_not_be_traced_is_named_as_still_open() {
-    let (jojobot, board) = counting_handler();
-    owning(&jojobot, "otto").await;
-    owning(&jojobot, "gamma").await;
-    let root = post(&jojobot, "otto", "gamma", None).await;
-    let older = post(&jojobot, "otto", "gamma", Some(&root)).await;
-    read_everything(&jojobot, "otto").await;
-    // After the post: 1 reads what it answers, 2 finds the root, 3 traces `older`.
-    board.fail_the_nth_read_of_a_message_after_the_post(3);
-    let newer = post_receipt(&jojobot, "otto", "gamma", Some(&root)).await;
-    assert_eq!(held(&jojobot, &older).await.state, MessageState::Read);
-    assert_eq!(
-        newer["closed"]["failed"],
-        serde_json::json!([older]),
-        "{newer}"
-    );
-    assert_eq!(
-        newer["closed"]["older_on_the_thread"],
-        serde_json::json!([root]),
-        "what could be closed was: {newer}"
-    );
+    assert_eq!(held(&jojobot, &waiting).await.state, MessageState::Read);
 }
 
 // ── a batch note is the note that was stored ────────────────────────────────
@@ -800,7 +692,7 @@ async fn a_reply_to_a_superseded_original_does_not_claim_to_close_it() {
 /// and the store left it as it is. It is named apart under `superseded`, and
 /// the ordinary message beside it is still closed and counted.
 /// `superseded` is a key nothing outside this process declares, so it is pinned.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn closing_many_that_loses_the_race_to_a_replacement_does_not_count_the_original() {
     let (jojobot, store) = superseding_handler();
     owning(&jojobot, "otto").await;
@@ -831,7 +723,7 @@ async fn closing_many_that_loses_the_race_to_a_replacement_does_not_count_the_or
 /// **A reply does not name as answered a message that was replaced after the
 /// reply looked at it.** The store left it as it is, so no close happened. The
 /// original is still new: only a new message can be replaced.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reply_that_loses_the_race_to_a_replacement_does_not_claim_to_close_it() {
     let (jojobot, store) = superseding_handler();
     owning(&jojobot, "otto").await;

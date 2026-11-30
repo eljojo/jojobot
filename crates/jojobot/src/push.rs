@@ -9,13 +9,13 @@
 //! earliest pending retry falls due, and goes back to sleep with nothing to
 //! wake for when the outbox holds nothing pending.
 
+use jojobot_domain::log::mail::Mail;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use jojobot_domain::mailbox::Mailboxes;
-use jojobot_domain::push::{Notification, Notifier, Nudge, Outbox, Policy, Pushing, Undelivered};
+use jojobot_domain::push::{Notification, Notifier, Nudge, Policy, Pushing, Undelivered};
 use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
@@ -215,24 +215,12 @@ pub struct Runner {
 impl Runner {
     /// Start the task. Its first pass is the drain of whatever an earlier run
     /// left pending.
-    pub fn start(
-        outbox: Arc<dyn Outbox>,
-        mailboxes: Arc<dyn Mailboxes>,
-        notifier: Arc<dyn Notifier>,
-        policy: Policy,
-    ) -> Self {
+    pub fn start(mailboxes: Arc<Mail>, notifier: Arc<dyn Notifier>, policy: Policy) -> Self {
         let wake = Arc::new(Notify::new());
         // A stored permit: the task's first wait ends at once.
         wake.notify_one();
         let stop = CancellationToken::new();
-        let task = tokio::spawn(run(
-            outbox,
-            mailboxes,
-            notifier,
-            policy,
-            wake.clone(),
-            stop.clone(),
-        ));
+        let task = tokio::spawn(run(mailboxes, notifier, policy, wake.clone(), stop.clone()));
         Runner {
             wake,
             stop: stop.clone(),
@@ -266,8 +254,7 @@ impl Nudge for Runner {
 }
 
 async fn run(
-    outbox: Arc<dyn Outbox>,
-    mailboxes: Arc<dyn Mailboxes>,
+    mailboxes: Arc<Mail>,
     notifier: Arc<dyn Notifier>,
     policy: Policy,
     wake: Arc<Notify>,
@@ -286,8 +273,7 @@ async fn run(
         let mut spoiled_passes = 0u32;
         loop {
             let pushing = Pushing {
-                outbox: outbox.as_ref(),
-                mailboxes: mailboxes.as_ref(),
+                mail: mailboxes.as_ref(),
                 notifier: notifier.as_ref(),
                 policy,
             };

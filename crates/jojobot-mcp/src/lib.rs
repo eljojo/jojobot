@@ -27,6 +27,7 @@
 //! **input** grammar is untouched — ids and kind tokens stay lowercase
 //! `kind:slug`, and a capitalized kind on input is still rejected.
 
+use jojobot_domain::log::mail::Mail;
 use std::sync::Arc;
 
 mod answer;
@@ -114,8 +115,8 @@ mod surface;
 mod switch;
 
 use jojobot_domain::mailbox::{
-    self, Delivered, Delivery, Mailbox, MailboxError, MailboxName, Mailboxes, Message, MessageId,
-    NewMessage, guard::MailboxMatch,
+    self, Delivered, Delivery, Mailbox, MailboxError, MailboxName, Message, MessageId, NewMessage,
+    guard::MailboxMatch,
 };
 use jojobot_domain::memory::{
     Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress, FactPatch,
@@ -187,7 +188,7 @@ pub struct Jojobot {
     /// The Mailboxes port — a **separate bounded context**, with its own store
     /// and its own vocabulary. It shares nothing with Memory but this
     /// handler.
-    mailboxes: Arc<dyn Mailboxes>,
+    mailboxes: Arc<Mail>,
     /// The Sessions port — a third context, on its own board.
     sessions: Arc<dyn Sessions>,
     /// The Teachings port — a fourth context: whether a session's handle has
@@ -373,7 +374,7 @@ impl Jojobot {
     pub fn new(
         memory: MemoryPorts,
         search: Arc<dyn Search>,
-        mailboxes: Arc<dyn Mailboxes>,
+        mailboxes: Arc<Mail>,
         sessions: Arc<dyn Sessions>,
         teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
         registry: Arc<sid::SessionRegistry>,
@@ -397,7 +398,7 @@ impl Jojobot {
     pub fn carrying(
         memory: MemoryPorts,
         search: Arc<dyn Search>,
-        mailboxes: Arc<dyn Mailboxes>,
+        mailboxes: Arc<Mail>,
         sessions: Arc<dyn Sessions>,
         teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
         registry: Arc<sid::SessionRegistry>,

@@ -3047,10 +3047,11 @@ pub(crate) mod tests {
     /// swallowing the error back into `Ok` is exactly the drift this pins.
     #[tokio::test]
     async fn a_store_that_cannot_list_types_is_a_failure_rather_than_the_callers_mistake() {
+        let mail_world = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            crate::harness::Served::bare().ports(),
+            mail_world.ports(),
             Arc::new(SpySearch::default()),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            mail_world.mail.clone(),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),

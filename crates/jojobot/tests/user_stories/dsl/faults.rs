@@ -86,23 +86,26 @@ impl Story {
     }
 
     /// **Read the stores again, as a restart would.** A story that wrote to the
-    /// raw stores past the server (`memory_store`, `sessions_store`, `mail_store`) changed
-    /// something this server holds in memory and did not see; this is the one
-    /// way to say that happened.
+    /// session store past the server changed something its session image did
+    /// not see. Claims and mail writes already update the shared State.
     pub async fn the_store_changed_underneath(&self) {
         self.runs_image.rebuild().await.expect("the runs load");
-        self.mail_image.rebuild().await.expect("the board loads");
     }
 
     /// **A message in a box the store cannot read**, planted past the served
     /// surface and then seen by the server, as a restart would see it: the card
     /// is quarantined, so no verb lists it and a count reports it.
     pub async fn mail_is_unreadable_in(&self, mailbox: &str, id: &str) {
-        self.mail.quarantine_by_damage(
-            &jojobot_domain::mailbox::MailboxName(mailbox.to_string()),
-            &jojobot_domain::mailbox::MessageId(id.to_string()),
-            "its row on the page cannot be read",
-        );
+        self.stack
+            .as_ref()
+            .expect("the shared log stack")
+            .harness
+            .unreadable_mail(
+                &jojobot_domain::mailbox::MailboxName(mailbox.to_string()),
+                &jojobot_domain::mailbox::MessageId(id.to_string()),
+                "its row on the page cannot be read",
+            )
+            .await;
         self.the_store_changed_underneath().await;
     }
 
