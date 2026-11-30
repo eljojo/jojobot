@@ -13,6 +13,8 @@ pub(crate) mod compose;
 #[cfg(test)]
 mod compose_tests;
 #[cfg(test)]
+mod read_tests;
+#[cfg(test)]
 #[path = "answer/refusal_tests.rs"]
 mod refusal_tests;
 
@@ -35,6 +37,17 @@ pub(crate) fn refuse(
     }
     way.into().write_into(&mut extra);
     CallToolResult::success(vec![ContentBlock::text(extra.to_string())])
+}
+
+/// Compose a read's answer under the ceiling less the status bar.
+///
+/// TEMPORARY(9.3.6) `q-936-answer-path` the status bar still joins after the
+/// verb returns, so a read keeps its room here; A6 makes the bar a layer and
+/// deletes this subtraction.
+pub(crate) fn compose_read(answer: &compose::Answer) -> compose::Composed {
+    let mut budget = budget();
+    budget.ceiling = budget.ceiling.saturating_sub(STATUS_BAR_ROOM);
+    compose::compose(answer, budget, &std::collections::BTreeSet::new())
 }
 
 tokio::task_local! {

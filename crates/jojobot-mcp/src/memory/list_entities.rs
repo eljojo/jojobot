@@ -4,6 +4,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
+use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
 
 /// Arguments to `list_entities`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -60,7 +61,6 @@ impl Jojobot {
                        still answers, and says where it went. An empty answer carries `searched`: \
                        one line naming what it looked through and what it left out."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, list_entities.
     pub(crate) async fn list_entities(
         &self,
         Parameters(args): Parameters<ListEntitiesArgs>,
@@ -115,20 +115,15 @@ impl Jojobot {
         entities.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         let held = entities.len();
         let offset = args.offset.map_or(0, |o| o as usize);
-        // **The ceiling is spent in this order, whole entities only.** Rendered
-        // first so the page can be filled once the rest of the answer is counted.
-        let rendered: Vec<(serde_json::Value, usize)> = entities
+        // **The ceiling is spent in this order, whole entities only**, by the one
+        // pager. It counts the answer's own core and its pointer, and the
+        // composer keeps the status bar's room.
+        let rendered: Vec<PageItem> = entities
             .iter()
             .skip(offset)
-            .map(|entity| {
-                let json = entity_json(entity);
-                let size = answer::served_len(&json) + 1;
-                (json, size)
-            })
+            .map(|entity| PageItem::new(entity_json(entity)))
             .collect();
-        // The envelope, with the block that names what was left out at its
-        // widest, so what ships is under the ceiling.
-        let envelope = serde_json::json!({
+        let mut core = serde_json::json!({
             "count": rendered.len(),
             // 🚨 **How many this read excluded as archived** — a total, the
             // same shape `recall`'s `withheld` uses: an empty inventory and a
@@ -138,35 +133,7 @@ impl Jojobot {
             // thing**, counted apart: an archived thing was put away, a folded
             // one went into the survivor, and the handle of each still answers.
             "merged_excluded": folded,
-            "entities": [],
         });
-        let rest = envelope.to_string().chars().count()
-            + answer::widest_not_shown("entities")
-            + answer::STATUS_BAR_ROOM;
-        let kept = jojobot_domain::text::Capped::beside(rest).head(&rendered, |(_, size)| *size);
-        let shown = kept.kept().len();
-        let mut body = envelope;
-        body["count"] = shown.into();
-        body["entities"] = kept
-            .kept()
-            .iter()
-            .map(|(json, _)| json.clone())
-            .collect::<Vec<_>>()
-            .into();
-        // **Eliding is never silent.** This says how many there are after the
-        // ones above and which call reads them, and it is absent when nothing
-        // was cut rather than saying "0 left out".
-        if held > offset + shown {
-            body["not_shown"] =
-                answer::not_shown(held - offset - shown, offset + shown, "entities");
-        }
-        if shown == 0 && offset > 0 && held > 0 {
-            body["past_the_end"] = format!(
-                "offset {offset} is past the last of the {held} entities this read lists, so \
-                 nothing is left to read"
-            )
-            .into();
-        }
         if held == 0 {
             let looked = match (args.kind.as_deref(), args.parent.as_deref()) {
                 (Some(kind), Some(parent)) => {
@@ -176,7 +143,7 @@ impl Jojobot {
                 (None, Some(parent)) => format!("the direct children of {parent}"),
                 (None, None) => "every kind of entity".to_string(),
             };
-            body["searched"] = answer::population_line(
+            core["searched"] = answer::population_line(
                 &looked,
                 &[
                     "archived entities".to_string(),
@@ -186,6 +153,25 @@ impl Jojobot {
             )
             .into();
         }
+        // **Eliding is never silent.** The page says how many there are after
+        // the ones it serves and which call reads them, and says nothing when
+        // nothing was cut.
+        let page = Layer::items(
+            "entities",
+            Kind::Core,
+            Tier::High,
+            "list_entities",
+            Page {
+                items: rendered,
+                what: "entities",
+                offset,
+                limit: usize::MAX,
+                total: held,
+                not_shown: "not_shown",
+            },
+        );
+        let mut body = answer::compose_read(&Answer::new(core, vec![page])).served;
+        body["count"] = body["entities"].as_array().map_or(0, Vec::len).into();
         if let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
             self.registry.note_shown(caller.sid.as_str(), &body);
         }
