@@ -5,8 +5,8 @@
 
 use super::documents::{live_sections, section_text};
 use super::*;
+use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
 use jojobot_domain::memory::document;
-use jojobot_domain::text::ANSWER_CEILING;
 
 /// Arguments to `read_document`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -52,7 +52,6 @@ impl Jojobot {
                        used. A document that does not exist is a blocked result with \
                        candidates."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, read_document.
     pub(crate) async fn read_document(
         &self,
         Parameters(args): Parameters<ReadDocumentArgs>,
@@ -154,47 +153,61 @@ impl Jojobot {
             }
         }
 
-        // What is spent before any text: the answer without it, the pointer to
-        // what follows, and the status bar that joins the answer after the verb
-        // returns.
-        let mut bare = body.clone();
-        bare["markdown"] = "".into();
-        bare["addresses"] = serde_json::Value::Array(Vec::new());
-        bare["next_offset"] = usize::MAX.into();
-        let spent = crate::answer::served_len(&bare)
-            + crate::answer::widest_not_shown("sections")
-            + crate::answer::STATUS_BAR_ROOM;
-        let mut room = ANSWER_CEILING.saturating_sub(spent);
-        let mut page = String::new();
-        let mut shown: Vec<String> = Vec::new();
-        let mut taken = 0;
-        for held in &live[offset..] {
-            let text = section_text(held);
-            // Counted as the JSON string it rides in, with its escapes.
-            let cost = serde_json::Value::from(text.as_str())
-                .to_string()
-                .chars()
-                .count()
-                - 2
-                // The section's address rides beside the text, so it is paid for too.
-                + held.fact.address().to_string().len()
-                + 4;
-            // One section always ships: a read that returned nothing would never
-            // advance.
-            if taken > 0 && cost > room {
-                break;
-            }
-            room = room.saturating_sub(cost);
-            page.push_str(&text);
-            shown.push(held.fact.address().to_string());
-            taken += 1;
-        }
-        body["markdown"] = page.into();
-        body["addresses"] = shown.into();
-        let end = offset + taken;
+        // Each section is charged what it adds to the served `markdown` and
+        // `addresses`: its text as the JSON string it rides in, and its address.
+        // The page serves the addresses; the text is read back from the kept ones.
+        let texts: std::collections::HashMap<String, String> = live[offset..]
+            .iter()
+            .map(|held| (held.fact.address().to_string(), section_text(held)))
+            .collect();
+        let items: Vec<PageItem> = live[offset..]
+            .iter()
+            .map(|held| {
+                let address = held.fact.address().to_string();
+                let text = &texts[&address];
+                let cost = serde_json::Value::from(text.as_str())
+                    .to_string()
+                    .chars()
+                    .count()
+                    - 2
+                    + answer::served_len(&serde_json::Value::from(address.as_str()));
+                PageItem::new(serde_json::Value::from(address)).served_as(cost)
+            })
+            .collect();
+        body["markdown"] = "".into();
+        // The pointer to the next part is reserved at its widest.
+        body["next_offset"] = usize::MAX.into();
+        let page = Layer::items(
+            "addresses",
+            Kind::Core,
+            Tier::High,
+            "read_document",
+            Page {
+                items,
+                what: "sections",
+                offset,
+                limit: usize::MAX,
+                total: live.len(),
+                not_shown: "not_shown",
+            },
+        );
+        let mut body = answer::compose_read(&Answer::new(body, vec![page])).served;
+        let shown: Vec<String> = body["addresses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|address| address.as_str().map(str::to_string))
+            .collect();
+        body["markdown"] = shown
+            .iter()
+            .map(|address| texts[address].as_str())
+            .collect::<String>()
+            .into();
+        let end = offset + shown.len();
         if end < live.len() {
             body["next_offset"] = end.into();
-            body["not_shown"] = crate::answer::not_shown(live.len() - end, end, "sections");
+        } else if let Some(served) = body.as_object_mut() {
+            served.remove("next_offset");
         }
         json_result(&body)
     }

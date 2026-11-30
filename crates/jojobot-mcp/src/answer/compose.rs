@@ -222,6 +222,13 @@ impl PageItem {
         }
     }
 
+    /// Charge the item what it adds to the answer when a verb serves it in a
+    /// different form from `body`.
+    pub(crate) fn served_as(mut self, cost: usize) -> Self {
+        self.cost = cost;
+        self
+    }
+
     pub(crate) fn degrade(mut self, body: Value) -> Self {
         self.degrade = Some(body);
         self
