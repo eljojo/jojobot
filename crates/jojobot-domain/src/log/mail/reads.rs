@@ -22,9 +22,20 @@ pub fn list_mailboxes(state: &State, handles: &dyn Handles) -> Vec<Mailbox> {
 /// **Every readable message**, oldest first by the instant its sender declared, the order
 /// the messages were filed in breaking a tie. A message set aside is not on the board.
 pub fn scan_messages(state: &State, handles: &dyn Handles) -> Vec<Message> {
+    board_where(state, handles, |_| true)
+}
+
+/// **The board's order, rendering only the messages `keep` names.** The order comes from
+/// the ids alone, so a read that wants a few messages renders a few.
+fn board_where(
+    state: &State,
+    handles: &dyn Handles,
+    keep: impl Fn(&MessageId) -> bool,
+) -> Vec<Message> {
     state
         .filed_in_order()
         .into_iter()
+        .filter(|id| keep(id))
         .filter_map(|id| message_view(state, handles, id))
         .collect()
 }
@@ -36,10 +47,7 @@ pub fn message_by_id(state: &State, handles: &dyn Handles, id: &MessageId) -> Op
 
 /// The readable messages among these ids, in board order.
 pub fn messages_by_id(state: &State, handles: &dyn Handles, ids: &[MessageId]) -> Vec<Message> {
-    scan_messages(state, handles)
-        .into_iter()
-        .filter(|message| ids.contains(&message.id))
-        .collect()
+    board_where(state, handles, |id| ids.contains(id))
 }
 
 /// **What these senders sent**, in board order. Nobody asked for is nobody found.
@@ -61,10 +69,7 @@ pub fn sent_by(state: &State, handles: &dyn Handles, senders: &[&str]) -> Vec<Me
         })
         .flat_map(|sender| state.sent_by(&sender).collect::<Vec<_>>())
         .collect();
-    scan_messages(state, handles)
-        .into_iter()
-        .filter(|message| wanted.contains(&message.id))
-        .collect()
+    board_where(state, handles, |id| wanted.contains(id))
 }
 
 fn event_of(step: &super::Step) -> MessageEvent {

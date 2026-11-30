@@ -3,7 +3,9 @@
 
 use super::tests::{TestHandles, at, created, message, moved, post, state_after};
 use super::*;
+use crate::log::ObjectId;
 use crate::mailbox::{MailboxName, MessageEventKind, MessageState};
+use crate::memory::EntityId;
 
 fn ids(messages: &[crate::mailbox::Message]) -> Vec<&str> {
     messages.iter().map(|held| held.id.as_str()).collect()
@@ -273,4 +275,52 @@ fn the_history_of_a_set_aside_message_reads_and_the_scan_names_only_messages_wit
         ["m1", "m3"],
         "m2 has no history, and the ids are in order"
     );
+}
+
+/// Counts the senders it names: a message is rendered once per name it asks for,
+/// so the count is the number of messages a read rendered.
+struct Counting(std::sync::atomic::AtomicUsize);
+
+impl Handles for Counting {
+    fn handle_of(&self, id: &ObjectId) -> Option<EntityId> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        TestHandles.handle_of(id)
+    }
+
+    fn id_of(&self, handle: &str) -> Option<ObjectId> {
+        TestHandles.id_of(handle)
+    }
+}
+
+impl Counting {
+    fn rendered(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+fn a_board_of_fifty() -> State {
+    let mut events = vec![created("alpha")];
+    events.extend((0..50).map(|n| post(&format!("m{n}"), "alpha", n)));
+    let mut gamma = super::tests::posted("g1", "alpha", 60);
+    gamma.sender = Sender::Object(super::tests::obj("bot:gamma"));
+    events.push(MailEvent::MessagePosted(Box::new(gamma)));
+    state_after(&events)
+}
+
+#[test]
+fn asking_for_two_ids_on_a_board_of_fifty_renders_two_messages() {
+    let state = a_board_of_fifty();
+    let names = Counting(Default::default());
+    let found = messages_by_id(&state, &names, &[message("m40"), message("m3")]);
+    assert_eq!(ids(&found), ["m3", "m40"], "board order, only those two");
+    assert_eq!(names.rendered(), 2, "the whole board was rendered");
+}
+
+#[test]
+fn a_sender_of_one_message_renders_one_message() {
+    let state = a_board_of_fifty();
+    let names = Counting(Default::default());
+    let found = sent_by(&state, &names, &["bot:gamma"]);
+    assert_eq!(ids(&found), ["g1"]);
+    assert_eq!(names.rendered(), 1, "the whole board was rendered");
 }
