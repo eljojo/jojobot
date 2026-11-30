@@ -131,4 +131,28 @@ mod tests {
         let err = parse_receipt(&confirmed("", "message q7w2ke")).expect_err("no day at all");
         assert_eq!(err.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     }
+
+    /// **A receipt core ships whole, and one above the ceiling says it is over.**
+    /// The small core comes back as it went in, so a composer that rewrote
+    /// every receipt would fail here too.
+    #[test]
+    fn a_receipt_core_above_the_ceiling_is_served_whole_and_says_so() {
+        use crate::answer::compose::OVER_BUDGET_KEY;
+        let small = serde_json::json!({"id": "thing:kettle", "success": true});
+        assert_eq!(composed_receipt(small.clone()), small);
+
+        let words = "k".repeat(jojobot_domain::text::ANSWER_CEILING + 100);
+        let large = serde_json::json!({"id": "thing:kettle", "note": words});
+        let served = composed_receipt(large.clone());
+        assert_eq!(served["note"], large["note"], "the core is not cut");
+        assert!(
+            served[OVER_BUDGET_KEY]
+                .as_u64()
+                .is_some_and(|over| over > 0),
+            "an oversize core says so: {}",
+            served
+                .get(OVER_BUDGET_KEY)
+                .unwrap_or(&serde_json::Value::Null)
+        );
+    }
 }
