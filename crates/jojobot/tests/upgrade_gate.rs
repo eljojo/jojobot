@@ -1030,66 +1030,6 @@ fn degradations<'a>(
         .collect()
 }
 
-/// **The words of the warning a boot logs when it uses no snapshot.** Written out
-/// here, and not taken from the code that logs them, so a change to those words
-/// makes the gate fail and is not followed silently.
-const NO_SNAPSHOT_WARNING: &str = "SNAPSHOT NOT USED";
-
-/// **The warnings a boot may log**: the caller's, and, over a store that holds no
-/// snapshot, the one that says none was used. A store the last deployed build
-/// recorded holds none, so its first boot may log that warning (a log with history
-/// does, a log with none logs at info); a boot over a store that holds one may not,
-/// and the warning is then a degradation like any other.
-///
-/// TEMPORARY(9.3.6) `q-936-tail-baseline-schema`: this allowance holds only while the gate's recording predates
-/// snapshots. Once the recording is 9.3.3's, whose first boot writes a snapshot,
-/// it never applies, and it goes with `check_the_no_snapshot_warning`'s `none_held` arm.
-fn warnings_a_boot_may_log<'a>(
-    tolerated_warnings: &[&'a str],
-    snapshot_held_before: bool,
-) -> Vec<&'a str> {
-    let mut may = tolerated_warnings.to_vec();
-    if !snapshot_held_before {
-        may.push(NO_SNAPSHOT_WARNING);
-    }
-    may
-}
-
-/// **A boot over a store with no snapshot warns at most once, naming the reason
-/// `none_held`; a boot over a store that holds one does not warn at all.** The
-/// warning is tolerated above and is counted here. A boot over a log with no
-/// history logs at info that it held no snapshot, so it warns zero times; a boot
-/// over a log with history warns once. The gate cannot tell the two apart from
-/// outside, so it allows either and fails a second warning, another reason, and
-/// any warning over a store that holds a snapshot.
-fn check_the_no_snapshot_warning(
-    seen: &[String],
-    snapshot_held_before: bool,
-) -> Result<(), String> {
-    let said: Vec<&String> = seen
-        .iter()
-        .filter(|line| line.contains("WARN") && line.contains(NO_SNAPSHOT_WARNING))
-        .collect();
-    match (snapshot_held_before, said.as_slice()) {
-        (_, []) => Ok(()),
-        (false, [line]) if line.contains("none_held") => Ok(()),
-        (false, [line]) => Err(format!(
-            "the boot said no snapshot was used for a reason other than none_held: {line}"
-        )),
-        (held, said) => Err(format!(
-            "a boot over a store that {} may warn {} that no snapshot was used, \
-             and warned {} time(s): {said:?}",
-            if held {
-                "holds a snapshot"
-            } else {
-                "holds no snapshot"
-            },
-            if held { "never" } else { "at most once" },
-            said.len()
-        )),
-    }
-}
-
 /// **The wait for the store's lock lasts as long as something holds the lock and
 /// no longer.** A lock file held by an open handle keeps the wait going; the wait
 /// ends once the handle is gone, and it ends at once where there is no lock file.
@@ -1256,7 +1196,7 @@ async fn boot_current_with(
     let mut preparing = open_the_store(state_dir, store_port).await;
     import_what_is_owed(preparing.pool()).await;
     preparing.stop().await;
-    let (marked_before, expected_r1, snapshot_held_before) =
+    let (marked_before, expected_r1) =
         recorded_r1::recorded_r1_before_boot(state_dir, store_port).await;
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");
     let mut child = tokio::process::Command::new(&binary)
@@ -1323,16 +1263,12 @@ async fn boot_current_with(
     // are allowed only at the counts the restored store predicts; missing,
     // duplicate and repeated reports fail too. Other exceptions are explicit in
     // degradations, including the gate's auth warning and busy-host alerts.
-    let may_warn = warnings_a_boot_may_log(tolerated_warnings, snapshot_held_before);
-    let warned = degradations(&seen, stored_over_the_ceiling, &may_warn);
+    let warned = degradations(&seen, stored_over_the_ceiling, tolerated_warnings);
     assert!(
         warned.is_empty(),
         "the current binary booted on a store recorded at {git_ref} and said part of its own \
          boot failed: {warned:?}"
     );
-    if let Err(wrong) = check_the_no_snapshot_warning(&seen, snapshot_held_before) {
-        panic!("the boot of a store recorded at {git_ref}: {wrong}: {seen:?}");
-    }
     assert!(
         recorded_r1::recorded_r1_counts_match(&seen, &expected_r1),
         "recorded at {git_ref}: expected R1 reports {expected_r1:?}: {seen:?}"
@@ -2921,52 +2857,15 @@ fn a_dump_without_the_log_keeps_every_table_but_the_log_and_its_snapshot() {
 
 const THE_NO_SNAPSHOT_LINE: &str = "2026-11-10T12:57:34.178514Z  WARN jojobot_adapters::log_snapshot: SNAPSHOT NOT USED — the boot replays the whole log, not a fast boot reason=\"none_held\"";
 
-/// **The first boot over a recording that holds no snapshot may warn that none was
-/// used, at most once, naming `none_held`.** The recording the last deployed build
-/// made holds none. A log with history replays the whole of it and warns; a log with
-/// none logs at info and does not. The gate lets the one warning through, accepts a
-/// boot that did not warn, and fails a boot that warned twice or named another
-/// reason.
 #[test]
-fn a_boot_over_a_store_with_no_snapshot_may_warn_once_naming_none_held() {
+fn an_upgrade_rejects_a_missing_snapshot_warning_without_a_legacy_allowance() {
     let said = vec![THE_NO_SNAPSHOT_LINE.to_string()];
-    let may = warnings_a_boot_may_log(&[], false);
-    assert!(
-        degradations(&said, false, &may).is_empty(),
-        "the warning that no snapshot was used counted as a degraded boot"
-    );
-    assert_eq!(check_the_no_snapshot_warning(&said, false), Ok(()));
     assert_eq!(
-        check_the_no_snapshot_warning(&[], false),
-        Ok(()),
-        "a boot over an empty history, which does not warn, failed"
-    );
-    let twice = vec![said[0].clone(), said[0].clone()];
-    assert!(
-        check_the_no_snapshot_warning(&twice, false).is_err(),
-        "a boot that said it twice passed"
-    );
-    let other = vec![THE_NO_SNAPSHOT_LINE.replace("none_held", "fingerprint")];
-    assert!(
-        check_the_no_snapshot_warning(&other, false).is_err(),
-        "a boot that named another reason passed"
-    );
-}
-
-/// **A boot over a store that holds a snapshot may not warn that none was used.**
-/// The warning is then a degradation like any other, so a second boot that lost the
-/// snapshot the first one published fails the gate.
-#[test]
-fn a_boot_over_a_store_with_a_snapshot_may_not_warn_that_none_was_used() {
-    let said = vec![THE_NO_SNAPSHOT_LINE.to_string()];
-    let may = warnings_a_boot_may_log(&[], true);
-    assert_eq!(
-        degradations(&said, false, &may).len(),
+        degradations(&said, false, &[]).len(),
         1,
-        "the warning was let through over a store that holds a snapshot"
+        "a missing snapshot warning must fail the upgrade gate"
     );
-    assert!(check_the_no_snapshot_warning(&said, true).is_err());
-    assert_eq!(check_the_no_snapshot_warning(&[], true), Ok(()));
+    assert!(degradations(&[], false, &[]).is_empty());
 }
 
 /// **The slow-statement alert is not a failed boot, and every other warning and
@@ -3193,9 +3092,6 @@ async fn a_reference_field_naming_a_supplied_record_boots_quiet_and_reads_back()
 /// the passes that already ran take their settled branch, and the passes this
 /// build adds run once. `boot_current` holds every boot to no warning and no error
 /// line; this case names the property and boots until it has seen it three times.
-/// **The one warning the first boot may log is that it used no snapshot**: the
-/// store holds history and no snapshot, so that boot replays the whole log and says
-/// so. It publishes a snapshot, so the second and third boots may not log even that.
 #[tokio::test]
 async fn the_boots_over_a_store_the_deployed_build_filled_log_no_warning_and_no_error() {
     let Restored {
@@ -3210,12 +3106,7 @@ async fn the_boots_over_a_store_the_deployed_build_filled_log_no_warning_and_no_
         let booted = boot_current(&state_dir, store_port, &git_ref).await;
         let log = booted.log.clone();
         booted.stop().await;
-        let allowed: &[&str] = if boot == 1 {
-            &[NO_SNAPSHOT_WARNING]
-        } else {
-            &[]
-        };
-        let noisy = degradations(&log, false, allowed);
+        let noisy = degradations(&log, false, &[]);
         assert!(
             noisy.is_empty(),
             "boot {boot} over the store recorded at {git_ref} logged: {noisy:?}"
