@@ -739,9 +739,35 @@ impl Jojobot {
         let mut owned: Vec<Mailbox> = boxes.into_iter().filter(|b| &b.owner == bot).collect();
         match owned.len() {
             1 => {
-                let mut body = mailbox_json(&owned.remove(0));
+                let mut mailbox = owned.remove(0);
+                // Mail owns the stable object, so a claims rename changes the owner
+                // it reports before the follow-up changes the box's stored name.
+                let unfinished = repair == Repair::Yes
+                    && mailbox.name != MailboxName::named_for(bot)
+                    && self
+                        .reads
+                        .former_handles()
+                        .await
+                        .map_err(memory_error)?
+                        .iter()
+                        .any(|former| {
+                            Some(&former.badge) == entity.badge.as_ref()
+                                && MailboxName::named_for(&former.former) == mailbox.name
+                        });
+                if unfinished {
+                    mailbox = self
+                        .mailboxes
+                        .repoint_owner(bot, bot)
+                        .await
+                        .map_err(crate::mailboxes::mailbox_error)?
+                        .unwrap_or(mailbox);
+                }
+                let mut body = mailbox_json(&mailbox);
                 if let Some(obj) = body.as_object_mut() {
                     obj.insert("available".into(), true.into());
+                    if unfinished {
+                        obj.insert("healed".into(), true.into());
+                    }
                 }
                 crate::mailboxes::wire::note_owed_read(&mut body);
                 Ok(body)
@@ -1782,6 +1808,19 @@ mod tests {
             .expect("rename ok")
             .written()
             .expect("not blocked");
+
+        let entity = jojobot
+            .reads
+            .list_entities(Some(EntityKind::BOT))
+            .await
+            .expect("the renamed identity reads")
+            .into_iter()
+            .find(|entity| entity.id.as_str() == "bot:sigma")
+            .expect("the renamed identity exists");
+        let before_read = jojobot.mailboxes.changes();
+        let unhealed = jojobot.owned_mailbox_read(&entity).await.expect("read ok");
+        assert_eq!(unhealed["name"], "gamma", "{unhealed}");
+        assert_eq!(jojobot.mailboxes.changes(), before_read);
 
         let owned = boot(&jojobot, "sigma").await["identity"]["owned_mailbox"].clone();
         assert_eq!(owned["available"], true, "{owned}");

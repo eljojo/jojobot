@@ -85,10 +85,10 @@ mod tests {
                     .await
                     .unwrap(),
             );
-            let owner = if finishes {
+            let name = if finishes {
                 assert_ne!(body["status"], "blocked", "{source}, {note:?}: {body}");
                 assert_eq!(body["mailbox"], "epsilon", "{body}");
-                "bot:epsilon"
+                "epsilon"
             } else {
                 assert_eq!(body["status"], "blocked", "{body}");
                 assert_eq!(body["fix_by"], "person", "{body}");
@@ -97,12 +97,13 @@ mod tests {
                 for word in ["operator", "identity", "request", "numbered"] {
                     assert!(way.contains(word), "missing {word}: {way}");
                 }
-                "bot:delta"
+                "delta"
             };
             assert_eq!(scope.was_finished(), finishes, "{body}");
             let boxes = jojobot.mailboxes.list_mailboxes().await.unwrap();
             assert_eq!(boxes.len(), 1, "{boxes:?}");
-            assert_eq!(boxes[0].owner.as_str(), owner, "{boxes:?}");
+            assert_eq!(boxes[0].owner.as_str(), "bot:epsilon", "{boxes:?}");
+            assert_eq!(boxes[0].name.as_str(), name, "{boxes:?}");
         }
     }
 }

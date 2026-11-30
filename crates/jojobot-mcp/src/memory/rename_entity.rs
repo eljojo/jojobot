@@ -19,20 +19,21 @@ impl Jojobot {
     /// world's own write has already landed.
     ///
     /// Not gated on the entity's new kind: what decides whether there is
-    /// anything to do is whether the OLD handle owned a box, which
+    /// anything to do is whether the renamed object owns a box, which
     /// `repoint_owner` itself answers — a bot renamed, reslugged or even
     /// retyped away from `bot` all reach here the same way, and only the
     /// first two have a box to find.
     async fn repoint_mailbox(
         &self,
-        from: &EntityId,
         to: &EntityId,
     ) -> (
         Vec<(&'static str, serde_json::Value)>,
         Option<crate::stopped::Stopped>,
     ) {
         use jojobot_domain::request::{Part, part};
-        match part("box", None, self.mailboxes.repoint_owner(from, to)).await {
+        // Mail keeps the owner's object identity through the claims rename. The old
+        // spelling no longer resolves; the remaining write changes the box's name.
+        match part("box", None, self.mailboxes.repoint_owner(to, to)).await {
             Part::Ran(Ok(Some(mailbox))) => (vec![("mailbox", mailbox.name.as_str().into())], None),
             Part::Ran(Ok(None)) => (Vec::new(), None),
             // An earlier call moved the box, and said where in `landed`.
@@ -267,7 +268,7 @@ impl Jojobot {
         // done for us.
         self.registry.rebind_bot(from, &entity.id);
         let mut body = entity_json(&entity);
-        let (box_answer, box_stopped) = self.repoint_mailbox(from, &entity.id).await;
+        let (box_answer, box_stopped) = self.repoint_mailbox(&entity.id).await;
         if let Some(cause) = &box_stopped
             && jojobot_domain::request::carries_an_id()
         {
@@ -655,8 +656,9 @@ mod tests {
         assert_eq!(renamed["id"], "bot:sigma", "{renamed}");
 
         // Somebody else posts to the NEW handle, after the rename.
+        crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
         let other = writing_as(&jojobot);
-        jojobot
+        let posted = jojobot
             .post_message(Parameters(PostMessageArgs {
                 request_id: None,
                 to: "sigma".into(),
@@ -668,6 +670,12 @@ mod tests {
             }))
             .await
             .expect("post ok");
+        assert_ne!(
+            json_of(&posted)["status"],
+            "blocked",
+            "{}",
+            text_of(&posted)
+        );
 
         // The SAME handle the door gave out before the rename reads it —
         // proof that this process now attributes it to sigma, not gamma.
