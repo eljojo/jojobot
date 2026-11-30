@@ -71,17 +71,19 @@ async fn folded_contract_part(part: usize) {
     .await;
 }
 
-jojobot_domain::contract_parts!(tokio::test(flavor = "multi_thread", worker_threads = 4), folded_contract_part:
+jojobot_domain::contract_parts!(complete tokio::test(flavor = "multi_thread", worker_threads = 4), folded_contract_part:
     dolt_satisfies_the_memory_contract_when_folded_part_00 = 0,
     dolt_satisfies_the_memory_contract_when_folded_part_01 = 1,
     dolt_satisfies_the_memory_contract_when_folded_part_02 = 2,
     dolt_satisfies_the_memory_contract_when_folded_part_03 = 3,
+    dolt_satisfies_the_memory_contract_when_folded_part_04 = 4,
     dolt_satisfies_the_memory_contract_when_folded_part_05 = 5,
     dolt_satisfies_the_memory_contract_when_folded_part_06 = 6,
     dolt_satisfies_the_memory_contract_when_folded_part_07 = 7,
     dolt_satisfies_the_memory_contract_when_folded_part_08 = 8,
     dolt_satisfies_the_memory_contract_when_folded_part_09 = 9,
     dolt_satisfies_the_memory_contract_when_folded_part_10 = 10,
+    dolt_satisfies_the_memory_contract_when_folded_part_11 = 11,
     dolt_satisfies_the_memory_contract_when_folded_part_12 = 12,
     dolt_satisfies_the_memory_contract_when_folded_part_13 = 13,
     dolt_satisfies_the_memory_contract_when_folded_part_14 = 14,
@@ -104,12 +106,6 @@ async fn alone_contract_part(part: usize) {
     let mut failing = Vec::new();
     let names = memory::case_names();
     for (case, name) in names.iter().enumerate().take(to).skip(from) {
-        // **One case is not run.** A store below the mention layer refusing an unapplied text
-        // edit has no premise on the log path, and the part that held it stops there, so each
-        // case of that part runs here alone.
-        if name.starts_with("a_store_refuses_a_text_edit_nothing_applied") {
-            continue;
-        }
         let pool = migrated_database(&store, &format!("alone{case}"))
             .await
             .expect("a database of this case's own");
@@ -135,7 +131,7 @@ async fn alone_contract_part(part: usize) {
     );
 }
 
-jojobot_domain::contract_parts!(tokio::test(flavor = "multi_thread", worker_threads = 4), alone_contract_part:
+jojobot_domain::contract_parts!(complete tokio::test(flavor = "multi_thread", worker_threads = 4), alone_contract_part:
     dolt_holds_each_contract_case_alone_part_00 = 0,
     dolt_holds_each_contract_case_alone_part_01 = 1,
     dolt_holds_each_contract_case_alone_part_02 = 2,
@@ -224,17 +220,19 @@ async fn scan_entity_part(part: usize) {
 /// to its share of it.
 const SCAN_ENTITY_DOCUMENTS: usize = 50;
 
-jojobot_domain::contract_parts!(tokio::test(flavor = "multi_thread", worker_threads = 4), scan_entity_part:
+jojobot_domain::contract_parts!(complete tokio::test(flavor = "multi_thread", worker_threads = 4), scan_entity_part:
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_00 = 0,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_01 = 1,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_02 = 2,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_03 = 3,
+    scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_04 = 4,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_05 = 5,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_06 = 6,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_07 = 7,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_08 = 8,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_09 = 9,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_10 = 10,
+    scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_11 = 11,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_12 = 12,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_13 = 13,
     scan_entity_agrees_with_scan_for_every_document_the_real_store_holds_part_14 = 14,
@@ -271,17 +269,19 @@ async fn indexed_contract_part(part: usize) {
     .await;
 }
 
-jojobot_domain::contract_parts!(tokio::test(flavor = "multi_thread", worker_threads = 4), indexed_contract_part:
+jojobot_domain::contract_parts!(complete tokio::test(flavor = "multi_thread", worker_threads = 4), indexed_contract_part:
     the_indexed_dolt_store_satisfies_the_whole_contract_part_00 = 0,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_01 = 1,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_02 = 2,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_03 = 3,
+    the_indexed_dolt_store_satisfies_the_whole_contract_part_04 = 4,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_05 = 5,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_06 = 6,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_07 = 7,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_08 = 8,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_09 = 9,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_10 = 10,
+    the_indexed_dolt_store_satisfies_the_whole_contract_part_11 = 11,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_12 = 12,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_13 = 13,
     the_indexed_dolt_store_satisfies_the_whole_contract_part_14 = 14,

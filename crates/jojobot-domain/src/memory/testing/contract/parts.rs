@@ -26,6 +26,20 @@ pub fn assert_part_ran(what: &str, part: usize, ran: usize, expected: usize) {
 /// that needs a multi-threaded runtime says so.
 #[macro_export]
 macro_rules! contract_parts {
+    (complete $attr:meta, $run:path: $($name:ident = $part:literal),+ $(,)?) => {
+        const _: () = {
+            const REGISTERED: &[usize] = &[$($part),+];
+            const _: () = {
+                assert!(REGISTERED.len() == $crate::memory::testing::contract::PARTS);
+                let mut i = 0;
+                while i < REGISTERED.len() {
+                    assert!(REGISTERED[i] == i);
+                    i += 1;
+                }
+            };
+        };
+        $crate::contract_parts!($attr, $run: $($name = $part),+);
+    };
     ($attr:meta, $run:path: $($name:ident = $part:literal),+ $(,)?) => {
         $(
             #[$attr]

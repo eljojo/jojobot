@@ -686,3 +686,25 @@ fn an_edit_that_clears_a_key_its_kind_requires_is_refused_and_one_that_clears_a_
         "a thing nothing requires a price of has nothing to protect"
     );
 }
+
+#[test]
+fn an_unapplied_edit_is_refused_before_a_patch_can_be_prepared() {
+    use crate::memory::text_edit::{TextEdit, TextField};
+    let state = world();
+    let patch = FactPatch {
+        text_edit: Some(TextEdit {
+            field: TextField::Details,
+            find: "typo".into(),
+            replace: "fix".into(),
+        }),
+        ..FactPatch::default()
+    };
+    let refused = prepare_patch(&state, &[], &request("thing:alpha#f3", patch));
+    assert!(
+        matches!(refused, Err(Refusal::Invalid(MemoryError::InvalidFact(ref reason)))
+        if reason == "a find and replace of the details reached a store that does not apply it: it is applied by the layer that holds both spellings of a mention, so send the edit through that layer"),
+        "{refused:?}"
+    );
+    let admitted = prepare_patch(&state, &[], &request("thing:alpha#f3", reworded("fixed")));
+    assert!(admitted.is_ok(), "{admitted:?}");
+}

@@ -273,17 +273,19 @@ mod tests {
         );
     }
 
-    jojobot_domain::contract_parts!(tokio::test, log_contract_part:
+    jojobot_domain::contract_parts!(complete tokio::test, log_contract_part:
         the_contract_holds_over_the_log_part_00 = 0,
         the_contract_holds_over_the_log_part_01 = 1,
         the_contract_holds_over_the_log_part_02 = 2,
         the_contract_holds_over_the_log_part_03 = 3,
+        the_contract_holds_over_the_log_part_04 = 4,
         the_contract_holds_over_the_log_part_05 = 5,
         the_contract_holds_over_the_log_part_06 = 6,
         the_contract_holds_over_the_log_part_07 = 7,
         the_contract_holds_over_the_log_part_08 = 8,
         the_contract_holds_over_the_log_part_09 = 9,
         the_contract_holds_over_the_log_part_10 = 10,
+        the_contract_holds_over_the_log_part_11 = 11,
         the_contract_holds_over_the_log_part_12 = 12,
         the_contract_holds_over_the_log_part_13 = 13,
         the_contract_holds_over_the_log_part_14 = 14,
@@ -397,13 +399,6 @@ mod tests {
         );
     }
 
-    /// Part 4 held a case of an archive with a companion claim that the write handle has no
-    /// verb for, and that case is gone; the rest of the part runs over the log.
-    #[tokio::test]
-    async fn the_contract_holds_over_the_log_part_04() {
-        log_contract_part(4).await;
-    }
-
     /// **The families of the contract that are not dealt into its parts**, each over a world of
     /// its own: numbering, typed kinds and addresses, links at write, receipts, record capacity,
     /// what a claim stands for, apps and role claims. They ran against the real store alone.
@@ -476,14 +471,9 @@ mod tests {
             jojobot_domain::memory::testing::contract::holders::ordered_first_k_places_things_by_value_and_never_cuts_a_tie,
     );
 
-    /// **Every case of the memory contract, alone on a log world of its own.** A part of the
-    /// contract stops at its first failing case, and parts 04 and 11 each stop at a case whose
-    /// premise the log path does not have (the two ignored tests below). The cases after a stop
-    /// never ran in their parts, so each case runs here by itself, and the two that cannot hold
-    /// over the log are the only ones that fail. A third failure, or one of the two holding,
-    /// fails this case.
+    /// Every memory contract case holds alone; any panic is a failure.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn every_case_of_the_contract_holds_alone_over_the_log_but_one() {
+    async fn every_case_of_the_contract_holds_alone_over_the_log() {
         use jojobot_domain::memory::testing::contract;
         let total = contract::case_count();
         let names = contract::case_names();
@@ -498,14 +488,10 @@ mod tests {
             match handle.await {
                 Ok(1) => {}
                 Ok(n) => failed.push(format!("{name}: ran {n} cases")),
-                Err(_) => failed.push(name.trim_end_matches("(nothing)").to_string()),
+                Err(error) => failed.push(format!("{name}: {error}")),
             }
         }
-        assert_eq!(
-            failed,
-            ["a_store_refuses_a_text_edit_nothing_applied"],
-            "the case that fails alone over the log"
-        );
+        assert!(failed.is_empty(), "cases failing alone: {failed:?}");
     }
 
     /// **A rename and a merge reach the next listing.** The listing, the rename history and

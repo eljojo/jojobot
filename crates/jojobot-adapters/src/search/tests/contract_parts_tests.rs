@@ -27,53 +27,33 @@ async fn log_searchable_contract_part(part: usize) {
     );
 }
 
-jojobot_domain::contract_parts!(tokio::test, log_searchable_contract_part:
+jojobot_domain::contract_parts!(complete tokio::test, log_searchable_contract_part:
     the_contract_holds_over_the_log_index_part_00 = 0,
     the_contract_holds_over_the_log_index_part_01 = 1,
     the_contract_holds_over_the_log_index_part_02 = 2,
     the_contract_holds_over_the_log_index_part_03 = 3,
+    the_contract_holds_over_the_log_index_part_04 = 4,
     the_contract_holds_over_the_log_index_part_05 = 5,
     the_contract_holds_over_the_log_index_part_06 = 6,
     the_contract_holds_over_the_log_index_part_07 = 7,
     the_contract_holds_over_the_log_index_part_08 = 8,
     the_contract_holds_over_the_log_index_part_09 = 9,
     the_contract_holds_over_the_log_index_part_10 = 10,
+    the_contract_holds_over_the_log_index_part_11 = 11,
     the_contract_holds_over_the_log_index_part_12 = 12,
     the_contract_holds_over_the_log_index_part_13 = 13,
     the_contract_holds_over_the_log_index_part_14 = 14,
     the_contract_holds_over_the_log_index_part_15 = 15,
 );
 
-/// Part 4 held an archive with a companion claim the caller sends, which the write handle has
-/// no verb for; that case is gone, and the rest of the part runs over the log index.
-#[tokio::test]
-async fn the_contract_holds_over_the_log_index_part_04() {
-    log_searchable_contract_part(4).await;
-}
-
-/// **Every case of the searchable contract, alone on a log world and its index.** A part stops
-/// at its first failing memory case, so the retrieval cases of parts 04 and 11 never ran over
-/// the log index. Each position runs by itself on a world of its own, but the two memory cases
-/// that cannot hold over the log (a text edit nothing applied, named in the log partitions
-/// above), and every other case holds.
+/// Every searchable contract case holds on an independent log and index.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn every_searchable_case_holds_alone_over_the_log_but_one() {
+async fn every_searchable_case_holds_alone_over_the_log() {
     use crate::testing::{log_harness::LogHarness, log_memory::LogMemory};
     let total = contract::case_count();
     let names = contract::case_names();
-    let skipped: Vec<usize> = names
-        .iter()
-        .enumerate()
-        .filter(|(_, name)| name.starts_with("a_store_refuses_a_text_edit_nothing_applied"))
-        .map(|(i, _)| i)
-        .collect();
-    assert_eq!(
-        skipped.len(),
-        1,
-        "the one case that cannot hold over the log"
-    );
     let mut ran = 0usize;
-    for i in (0..total).filter(|i| !skipped.contains(i)) {
+    for i in 0..total {
         ran += tokio::spawn(async move {
             let world =
                 LogHarness::boot(&jojobot_domain::memory::owned::Provisions::default(), &[]).await;
@@ -91,8 +71,8 @@ async fn every_searchable_case_holds_alone_over_the_log_but_one() {
     }
     assert_eq!(
         ran,
-        contract::searchable_case_count() - 1,
-        "every searchable case but the one ran, once"
+        contract::searchable_case_count(),
+        "every searchable case ran once"
     );
 }
 
