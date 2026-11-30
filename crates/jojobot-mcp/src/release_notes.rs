@@ -66,6 +66,10 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "token-saving-tightens-the-layer-budget",
+        include_str!("../release-notes/deploy-9.3.6/token-saving-tightens-the-layer-budget.md"),
+    ),
+    (
         "the-instance-unread-block-is-gone-from-write-receipts",
         include_str!(
             "../release-notes/deploy-9.3.5/the-instance-unread-block-is-gone-from-write-receipts.md"
