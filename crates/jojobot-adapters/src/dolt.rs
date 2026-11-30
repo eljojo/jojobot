@@ -3034,7 +3034,7 @@ pub(crate) mod tests {
     async fn a_pass_that_failed_leaves_no_marker() {
         let mut world = legacy_world("store-pass-failed").await;
         plant_legacy_rows(&world, "sp03").await;
-        sqlx::query("DROP TABLE session_entry")
+        sqlx::query("DROP TABLE journal_entry")
             .execute(world.store.pool())
             .await
             .expect("the table drops");
@@ -3044,7 +3044,7 @@ pub(crate) mod tests {
         for (name, outcome) in &results {
             match *name {
                 "session mentions" => assert!(
-                    matches!(outcome, Migrated::Failed(_)),
+                    matches!(outcome, Migrated::Failed(reason) if reason.contains("journal_entry")),
                     "{name}: {outcome:?}"
                 ),
                 _ => assert!(matches!(outcome, Migrated::Ran(_)), "{name}: {outcome:?}"),
