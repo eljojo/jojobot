@@ -184,12 +184,16 @@ root, phase = pathlib.Path(sys.argv[1]), sys.argv[2]
 if phase == 'probe' and 'panic!' not in (root/'alpha.rs').read_text():
     print('test result: ok. 1 passed; 0 failed;')
     sys.exit(0)
-(root/'ready.partial').write_text(str(os.getpid()))
+if phase == 'pipe':
+    if os.fork():
+        os._exit(0)
+    os.close(1)
+(root/'ready.partial').write_text(str(os.getpgrp() if phase == 'pipe' else os.getpid()))
 (root/'ready.partial').replace(root/'ready')
 if phase == 'waiting':
     with (root/'slot').open() as slot:
         fcntl.flock(slot, fcntl.LOCK_EX)
-else:
+elif phase != 'pipe':
     print('running 1 test', flush=True)
 time.sleep(30)
 '''
@@ -201,6 +205,29 @@ with (root/'output').open('w') as output:
     print(child.pid, flush=True)
     while not (root/'exit-parent').exists():
         time.sleep(0.005)
+'''
+cleanup = '''
+import pathlib, runpy, shutil, signal, sys, time
+root = pathlib.Path(sys.argv[1])
+copy = shutil.copyfile
+def copying(source, target, *args, **kwargs):
+    # Keep cleanup open until the controller observes the second handler return.
+    if pathlib.Path(target) == root/'alpha.rs':
+        (root/'restoring').touch()
+        while not (root/'continue-restore').exists():
+            time.sleep(0.005)
+    return copy(source, target, *args, **kwargs)
+shutil.copyfile = copying
+install = signal.signal
+def installing(number, handler):
+    def asked(number, frame):
+        handler(number, frame)
+        if number == signal.SIGINT:
+            (root/'repeat-handled').touch()
+    return install(number, asked)
+signal.signal = installing
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name='__main__')
 '''
 def wait_for(check):
     until = time.monotonic() + 5
@@ -215,24 +242,29 @@ elif case in ('parent', 'timeout'):
     rows = [(phase, signal.SIGTERM, False) for phase in ('waiting', 'running', 'probe')]
 elif case == 'repeat':
     rows = [('running', signal.SIGTERM, False)]
+elif case == 'pipes':
+    rows = [('pipe', number, group) for number in (signal.SIGTERM, signal.SIGINT)
+            for group in (False, True)]
+elif case == 'pipe_parent':
+    rows = [('pipe', signal.SIGTERM, False)]
 for attempt, (phase, number, group) in enumerate(rows):
     with tempfile.TemporaryDirectory() as folder:
         root = pathlib.Path(folder)
         target, ready, state = root/'alpha.rs', root/'ready', root/'state'
-        # The larger copy leaves time to signal the observed restore phase.
-        lines = 4_000_000 if case == 'repeat' else 100_000
-        before = b'let alpha = 41;\r\n' + b'// alpha\r\n' * lines
+        before = b'let alpha = 41;\r\n' + b'// alpha\r\n' * 100_000
         target.write_bytes(before)
         env = dict(os.environ, SABOTAGE_STATE_DIR=str(state), TMPDIR=folder)
         slot = (root/'slot').open('w')
         fcntl.flock(slot, fcntl.LOCK_EX)
         command = [tool, str(target), '41', '42', '--', sys.executable, '-c', runner, folder, phase]
-        if case == 'parent':
+        if case in ('parent', 'pipe_parent'):
             command = [sys.executable, '-c', parent, folder] + command
         elif case == 'timeout':
             command = ['timeout', '5'] + command
         elif case == 'timeout_group':
             command = ['timeout', '30'] + command
+        elif case == 'repeat':
+            command = [sys.executable, '-c', cleanup, folder] + command
         child = subprocess.Popen(
             command,
             cwd=root, env=env, start_new_session=True,
@@ -241,9 +273,12 @@ for attempt, (phase, number, group) in enumerate(rows):
         try:
             wait_for(ready.exists)
             groups.add(int(ready.read_text()))
+            if phase == 'pipe':
+                # Absence proves wait() reaped the leader before cancellation.
+                wait_for(lambda: not pathlib.Path('/proc', ready.read_text()).exists())
             applied = b'panic!' if phase == 'probe' else b'42'
             assert applied in target.read_bytes(), 'the mutation must really be applied'
-            if case == 'parent':
+            if case in ('parent', 'pipe_parent'):
                 groups.add(int(child.stdout.readline()))
                 (root/'exit-parent').touch()
                 child.communicate(timeout=5)
@@ -258,18 +293,16 @@ for attempt, (phase, number, group) in enumerate(rows):
                 if case != 'timeout':
                     (os.killpg if group else os.kill)(child.pid, number)
                 if case == 'repeat':
-                    def restoring():
-                        with target.open('rb') as source:
-                            # CRLF comes from the kept bytes, not the mutation.
-                            return source.read(17) == before[:17]
-                    wait_for(restoring)
+                    wait_for((root/'restoring').exists)
                     os.kill(child.pid, signal.SIGINT)
+                    wait_for(lambda: (root/'repeat-handled').exists() or child.poll() is not None)
+                    (root/'continue-restore').touch()
                 out, err = child.communicate(timeout=8)
                 expected = 124 if case == 'timeout' else 128 + number
             assert target.read_bytes() == before, f'{case} {phase} attempt {attempt}: source stayed mutated\n{out}\n{err}'
             assert not list(state.glob('run-*')), f'own in-flight record survived\n{out}\n{err}'
             assert 'SABOTAGE RESTORED' in out, f'restore receipt missing\n{out}\n{err}'
-            if case != 'parent':
+            if case not in ('parent', 'pipe_parent'):
                 assert child.returncode == expected, f'exit {child.returncode}, expected {expected}\n{out}\n{err}'
         finally:
             for pgid in groups:
@@ -314,4 +347,66 @@ fn a_stopped_sabotage_restores_when_its_parent_exits() {
 #[test]
 fn a_stopped_sabotage_restores_when_another_signal_arrives_during_cleanup() {
     stopped_sabotage("repeat");
+}
+
+#[test]
+fn a_stopped_sabotage_restores_with_a_descendant_holding_stderr() {
+    stopped_sabotage("pipes");
+}
+
+#[test]
+fn a_stopped_sabotage_restores_after_parent_exit_with_a_descendant_holding_stderr() {
+    stopped_sabotage("pipe_parent");
+}
+
+#[test]
+fn a_sabotage_keeps_its_copy_and_record_if_restored_bytes_differ() {
+    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/sabotage");
+    let ran = support::output_fenced(
+        Command::new("python3").arg("-c").arg(r#"
+import os, pathlib, subprocess, sys, tempfile
+tool = str(pathlib.Path(sys.argv[1]).resolve())
+corrupt_restore = '''
+import pathlib, runpy, shutil, sys
+copy = shutil.copyfile
+target = pathlib.Path(sys.argv[2])
+def copying(source, destination, *args, **kwargs):
+    result = copy(source, destination, *args, **kwargs)
+    if pathlib.Path(destination) == target:
+        target.write_bytes(b'wrong bytes')
+    return result
+shutil.copyfile = copying
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
+with tempfile.TemporaryDirectory() as folder:
+    root = pathlib.Path(folder)
+    target, state = root/'alpha.rs', root/'state'
+    before = b'let alpha = 41;\r\n'
+    target.write_bytes(before)
+    env = dict(os.environ, SABOTAGE_STATE_DIR=str(state), TMPDIR=folder)
+    ran = subprocess.run(
+        [sys.executable, '-c', corrupt_restore, tool, str(target), '41', '42', '--',
+         sys.executable, '-c', 'print("test result: ok. 1 passed; 0 failed;")'],
+        cwd=root, env=env, capture_output=True, text=True, timeout=5)
+    assert ran.returncode != 0, f'a corrupt restore was called successful: output={ran.stdout!r}, error={ran.stderr!r}'
+    assert 'SABOTAGE RESTORED' not in ran.stdout
+    assert target.read_bytes() == b'wrong bytes'
+    records = list(state.glob('run-*'))
+    assert len(records) == 1, f'the recovery record disappeared: {ran.stdout}'
+    kept = pathlib.Path(records[0].read_text().split('\t')[3])
+    assert kept.read_bytes() == before, 'the original bytes must remain recoverable'
+    gate = subprocess.run([tool, '--gate'], cwd=root, env=env,
+                          capture_output=True, text=True, timeout=5)
+    assert gate.returncode == 1, f'the gate lost the failed restore: {gate.stdout}'
+    assert str(target) in gate.stdout and str(kept) in gate.stdout
+"#).arg(tool),
+    )
+    .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }

@@ -322,7 +322,8 @@ class Stop:
         self.kill_child()
 
     def kill_child(self):
-        if self.child is not None and self.child.returncode is None:
+        # A reaped leader can leave descendants holding the runner's pipes.
+        if self.child is not None:
             try:
                 os.killpg(self.child.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -591,6 +592,8 @@ def main(argv):
     finally:
         finished.set()
         shutil.copyfile(kept, path)
+        if not _same_bytes(path, kept):
+            raise RuntimeError(f"restoring {path} did not match its kept bytes at {kept}")
         os.unlink(kept)
         clear_in_flight(os.path.abspath(path), kept)
         print(f"SABOTAGE RESTORED {path}", flush=True)
