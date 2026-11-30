@@ -504,34 +504,6 @@ pub async fn boot_store_observed(
         tracing::info!(dir = %dir.display(), applied = ?applied, "store: up, schema moved");
     }
 
-    // **A clock that states a day continues after the newest stamp the store
-    // already holds, on that day or after it.** It counts from midnight in every
-    // process, so a process started over a store another process filled would
-    // stamp its first writes before that process's last. The clock is made once
-    // here and every stamp below, in the memory store and above it, comes from
-    // this one.
-    //
-    // **Fatal on a stated clock.** A store that cannot answer here would leave a
-    // clock that stamps from the day's midnight, and a new record may then sort
-    // before an older one with nothing to say so afterwards. Refusing is the same
-    // fact said where somebody can act on it. The real clock reads nothing here.
-    let clock = match clock.stated() {
-        None => clock,
-        Some(day) => {
-            let newest = jojobot_adapters::dolt::newest_stamp_from(store.pool(), day)
-                .await
-                .with_context(|| {
-                    format!(
-                        "STATED CLOCK NOT CONTINUED — the newest stamp from the stated day {day} \
-                         on could not be read, so the server would stamp from the day's midnight \
-                         and a new record could sort before an older one. Nothing stored was \
-                         changed; start again once the store is reachable."
-                    )
-                })?;
-            clock.continuing_after(newest)
-        }
-    };
-
     // **Memory is served from the store**, over the same pool as mail and
     // sessions. There is no second store to reach and nothing to carry: the
     // records moved, and the documents they came from are a person's copy now.
@@ -598,28 +570,13 @@ pub async fn boot_store_observed(
     // when its guard decides whether a handle names anything, or a claim
     // pointing at a supplied record is refused as naming nothing.
     let supplied = jojobot_mcp::provisions();
-    let bare_memory = DoltMemory::open(store.pool().clone())
-        .knowing(supplied.clone())
-        .on_clock(clock);
     // **The kind table is read once at boot**, here, as the source of the kinds a caller
     // declared: the first read of a stored row and the reconcile below are both given this
     // answer, and nothing writes the table.
     let held_kinds = jojobot_adapters::dolt::memory::kind_table_rows(store.pool()).await;
     open_provisioned(store.pool(), supplied.clone(), &held_kinds).await?;
-
-    // **Wrapped in the decorators the story harness shares too** — see this
-    // module's own doc for why this is two stages rather than one. The search
-    // projection sits in FRONT of the store, so every write through the port
-    // keeps the index current. Boot is a plain full re-scan — and a failed
-    // scan is not fatal: the store is the truth, and refusing to start
-    // because a projection couldn't be built is worse than a thin `search`.
-    // It says so loudly instead.
-    let served = ServedState::new(
-        jojobot_adapters::writer::Writer::default(),
-        Arc::new(bare_memory.heartbeat_home()),
-    );
-    let indexed = assemble_index(&served)?;
-    served.writer().set_boot_migrations(&applied);
+    let writer = jojobot_adapters::writer::Writer::default();
+    writer.set_boot_migrations(&applied);
     // **A fresh store's claims log begins here**, before the ledgers open and before the
     // entity-creating startup passes: it holds the supply identity of each supplied record
     // and the event that ends an import. Entity creation is admitted over this State, so it
@@ -629,7 +586,7 @@ pub async fn boot_store_observed(
     let began_a_log = match timed(
         "claims-import",
         Box::pin(jojobot_adapters::claims_import::begin_a_fresh_log(
-            &served.writer(),
+            &writer,
             store.pool(),
             &supplied,
             clock.now(),
@@ -659,16 +616,54 @@ pub async fn boot_store_observed(
     // **The ledgers open before anything fills**: the State answers nothing until they are
     // open, and a fill that ran first would read the store thing by thing for every document
     // of the index.
-    Box::pin(timed(
-        "open-ledgers",
-        served.writer().open_ledgers(store.pool()),
-    ))
-    .await
-    .map_err(|why| {
-        let line = format!("the ledgers could not be opened at startup: {why}");
-        tracing::error!("{line}");
-        anyhow::anyhow!("{line}")
-    })?;
+    Box::pin(timed("open-ledgers", writer.open_ledgers(store.pool())))
+        .await
+        .map_err(|why| {
+            let line = format!("the ledgers could not be opened at startup: {why}");
+            tracing::error!("{line}");
+            anyhow::anyhow!("{line}")
+        })?;
+    // **A clock that states a day continues after the newest stamp the store
+    // already holds, on that day or after it.** It counts from midnight in every
+    // process, so a process started over a store another process filled would
+    // stamp its first writes before that process's last. The clock is made once
+    // here and every stamp below, in the memory store and above it, comes from
+    // this one.
+    //
+    // **Fatal on a stated clock.** A store that cannot answer here would leave a
+    // clock that stamps from the day's midnight, and a new record may then sort
+    // before an older one with nothing to say so afterwards. Refusing is the same
+    // fact said where somebody can act on it. The real clock reads nothing here.
+    let clock = match clock.stated() {
+        None => clock,
+        Some(day) => {
+            let newest = jojobot_adapters::dolt::newest_stamp_from(store.pool(), &writer, day)
+                .await
+                .with_context(|| {
+                    format!(
+                        "STATED CLOCK NOT CONTINUED — the newest stamp from the stated day {day} \
+                         on could not be read, so the server would stamp from the day's midnight \
+                         and a new record could sort before an older one. Nothing stored was \
+                         changed; start again once the store is reachable."
+                    )
+                })?;
+            clock.continuing_after(newest)
+        }
+    };
+
+    let bare_memory = DoltMemory::open(store.pool().clone())
+        .knowing(supplied.clone())
+        .on_clock(clock);
+
+    // **Wrapped in the decorators the story harness shares too** — see this
+    // module's own doc for why this is two stages rather than one. The search
+    // projection sits in FRONT of the store, so every write through the port
+    // keeps the index current. Boot is a plain full re-scan — and a failed
+    // scan is not fatal: the store is the truth, and refusing to start
+    // because a projection couldn't be built is worse than a thin `search`.
+    // It says so loudly instead.
+    let served = ServedState::new(writer, Arc::new(bare_memory.heartbeat_home()));
+    let indexed = assemble_index(&served)?;
     // **The kinds are declared in the log before any pass reads the State for them**: the
     // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
     // a log written before the State held kind objects holds none until this runs.

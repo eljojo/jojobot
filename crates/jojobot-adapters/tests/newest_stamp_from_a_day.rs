@@ -20,6 +20,31 @@ fn at(raw: &str) -> Timestamp {
     raw.parse().expect("a moment")
 }
 
+async fn clock_writer(pool: &sqlx::MySqlPool) -> jojobot_adapters::writer::Writer {
+    let writer = jojobot_adapters::writer::Writer::default();
+    jojobot_adapters::claims_import::begin_a_fresh_log(
+        &writer,
+        pool,
+        &Default::default(),
+        Timestamp::UNIX_EPOCH,
+    )
+    .await
+    .expect("the claims log begins");
+    writer.open_ledgers(pool).await.expect("the State replays");
+    jojobot_adapters::claims_import::declare_the_kinds_once(
+        &writer,
+        pool,
+        Some(&[]),
+        Timestamp::UNIX_EPOCH,
+    )
+    .await
+    .expect("the shipped kinds");
+    jojobot_adapters::mail_import::import_mail_once(&writer, pool, &[], &[], Timestamp::UNIX_EPOCH)
+        .await
+        .expect("the empty mail import");
+    writer
+}
+
 fn run(sid: &str, started_at: Timestamp) -> NewSession {
     NewSession {
         bot: EntityId("bot:marge".into()),
@@ -45,9 +70,12 @@ async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_da
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
+    let writer = clock_writer(&pool).await;
     // **The store is clocked on the day the case writes on**, as a server acting
     // out that day is: the moment it stamps a record with is part of the answer.
-    let sessions = DoltSessions::open(pool.clone()).on_clock(Clock::stating(date(2026, 6, 1)));
+    let sessions = DoltSessions::open(pool.clone())
+        .with_writer(writer.clone())
+        .on_clock(Clock::stating(date(2026, 6, 1)));
 
     let first = sessions
         .begin(run("nss1", at("2026-06-01T10:00:00Z")))
@@ -104,7 +132,7 @@ async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_da
     .await
     .expect("a pass record row");
 
-    let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, date(2026, 6, 1))
+    let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
 
@@ -121,12 +149,15 @@ async fn a_stamp_on_a_later_day_is_the_newest_and_a_store_with_only_the_day_answ
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let sessions = DoltSessions::open(pool.clone()).on_clock(Clock::stating(date(2026, 6, 1)));
+    let writer = clock_writer(&pool).await;
+    let sessions = DoltSessions::open(pool.clone())
+        .with_writer(writer.clone())
+        .on_clock(Clock::stating(date(2026, 6, 1)));
     sessions
         .begin(run("nss5", at("2026-06-01T10:00:00Z")))
         .await
         .expect("begin ok");
-    let only_the_day = jojobot_adapters::dolt::newest_stamp_from(&pool, date(2026, 6, 1))
+    let only_the_day = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
     sessions
@@ -134,9 +165,10 @@ async fn a_stamp_on_a_later_day_is_the_newest_and_a_store_with_only_the_day_answ
         .await
         .expect("begin ok");
 
-    let with_a_later_day = jojobot_adapters::dolt::newest_stamp_from(&pool, date(2026, 6, 1))
-        .await
-        .expect("the store answers");
+    let with_a_later_day =
+        jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
+            .await
+            .expect("the store answers");
 
     assert_eq!(only_the_day, Some(at("2026-06-01T10:00:00Z")));
     assert_eq!(with_a_later_day, Some(at("2026-06-02T01:00:00Z")));
@@ -150,13 +182,15 @@ async fn a_store_stamped_only_before_the_day_has_no_newest_stamp() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
+    let writer = clock_writer(&pool).await;
     DoltSessions::open(pool.clone())
+        .with_writer(writer.clone())
         .on_clock(Clock::stating(date(2026, 5, 31)))
         .begin(run("nss4", at("2026-05-31T23:00:00Z")))
         .await
         .expect("begin ok");
 
-    let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, date(2026, 6, 1))
+    let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
 
@@ -176,12 +210,16 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
+    let writer = clock_writer(&pool).await;
     // The rest of a boot: without it this process cannot read a handle.
-    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let mail = (*world.mail).clone().pushing();
+    let clock = Clock::stating(date(2026, 6, 1));
+    let writes = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+        .serialised_by(writer.serial());
+    let mail = jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
+        .serialised_by(writer.serial())
+        .pushing();
     let person = EntityId("person:ned-flanders".into());
-    world
-        .writes
+    writes
         .add_entity(jojobot_domain::memory::NewEntity::new(
             person.clone(),
             "Ned Flanders",
@@ -226,7 +264,7 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
     mail.push_result(&posted, true, retry, &policy)
         .await
         .expect("the landing is kept");
-    let port = world.writer().family_port();
+    let port = writer.family_port();
     assert!(port.lend(&mut |view| {
         let push = view.mail.push_of(&posted).expect("the push intent is held");
         assert_eq!(push.attempts, 2);
@@ -236,7 +274,7 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         );
     }));
 
-    let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, date(2026, 6, 1))
+    let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
 

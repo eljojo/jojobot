@@ -698,6 +698,40 @@ fn serialize_entries<K: serde::Serialize, V: serde::Serialize, S: serde::Seriali
 }
 
 impl State {
+    /// The latest stored activity on or after the stated day, including old revisions.
+    pub fn newest_stamp_from(&self, day: Date) -> Option<Timestamp> {
+        self.records
+            .values()
+            .flat_map(|record| {
+                record.history.iter().flat_map(|revision| {
+                    [revision.written_at, revision.claim.inserted_at]
+                        .into_iter()
+                        .flatten()
+                })
+            })
+            .chain(
+                self.versions
+                    .values()
+                    .flatten()
+                    .filter_map(|row| row.written_at),
+            )
+            .chain(
+                self.observed
+                    .values()
+                    .flatten()
+                    .filter_map(|row| row.source_time),
+            )
+            .chain(
+                self.streams
+                    .values()
+                    .flatten()
+                    .filter_map(|write| write.written_at),
+            )
+            .chain(self.merge_log.iter().filter_map(|entry| entry.at))
+            .filter(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date() >= day)
+            .max()
+    }
+
     /// **A State read back from its serialized form, finished.** Everything the events built is
     /// in the bytes except the shared declarations, which are a copy of the declarations in
     /// force and are made again here, so this is the one door a loaded State comes through.
