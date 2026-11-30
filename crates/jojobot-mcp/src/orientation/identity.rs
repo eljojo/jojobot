@@ -754,27 +754,40 @@ impl Jojobot {
                             Some(&former.badge) == entity.badge.as_ref()
                                 && MailboxName::named_for(&former.former) == mailbox.name
                         });
-                let mut repair_note = None;
+                let mut repair_error = None;
                 if unfinished {
                     match self.mailboxes.repoint_owner(bot, bot).await {
                         Ok(repointed) => mailbox = repointed.unwrap_or(mailbox),
                         // The existing box still reads. A failed name repair must
                         // not withhold the charter and rules needed to use it.
-                        Err(err) => {
-                            repair_note = Some(crate::boundary::store_failed(
-                                "repairing the mailbox name",
-                                &err.to_string(),
-                            ));
-                        }
+                        Err(err) => repair_error = Some(err),
                     }
                 }
                 let mut body = mailbox_json(&mailbox);
                 if let Some(obj) = body.as_object_mut() {
                     obj.insert("available".into(), true.into());
                     if unfinished {
-                        obj.insert("healed".into(), repair_note.is_none().into());
+                        obj.insert("healed".into(), repair_error.is_none().into());
                     }
-                    if let Some(note) = repair_note {
+                    if let Some(err) = repair_error {
+                        let note = if matches!(&err, mailbox::MailboxError::NameTaken { .. }) {
+                            obj.insert(
+                                "refusal_code".into(),
+                                crate::mailboxes::mailbox_refusal_code(&err).into(),
+                            );
+                            if let Some(word) = crate::mailboxes::mailbox_fix_by(&err) {
+                                obj.insert(
+                                    crate::answer::FixBy::KEY.into(),
+                                    word.as_token().into(),
+                                );
+                            }
+                            err.to_string()
+                        } else {
+                            crate::boundary::store_failed(
+                                "repairing the mailbox name",
+                                &err.to_string(),
+                            )
+                        };
                         obj.insert("note".into(), note.into());
                     }
                 }
@@ -1844,6 +1857,96 @@ mod tests {
             1,
             "no fresh, empty box was opened beside the one that was repointed: {boxes:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_taken_name_rename_repair_reports_the_conflicting_owner_without_blocking_boot() {
+        use jojobot_domain::memory::{Guarded, Override, guard};
+
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        make_bot(&jojobot, "delta").await;
+        let day = jiff::civil::date(2026, 9, 1);
+        jojobot
+            .writes
+            .rename_entity(
+                &EntityId("bot:gamma".into()),
+                &EntityId("bot:sigma".into()),
+                None,
+                day,
+                Override::none(),
+                None,
+            )
+            .await
+            .unwrap()
+            .written()
+            .expect("the first rename leaves its box repair unfinished");
+        let from = EntityId("bot:delta".into());
+        let to = EntityId("thing:sigma".into());
+        let renamed = jojobot
+            .writes
+            .rename_entity(&from, &to, None, day, Override::none(), None)
+            .await
+            .unwrap();
+        let renamed = match renamed {
+            Guarded::Blocked {
+                attempted,
+                candidates,
+            } => {
+                assert_eq!(attempted, to);
+                assert!(
+                    candidates
+                        .iter()
+                        .any(|candidate| candidate.handle.as_str() == "bot:sigma"),
+                    "{candidates:?}"
+                );
+                let token = guard::override_token(&attempted, &candidates);
+                jojobot
+                    .writes
+                    .rename_entity(
+                        &from,
+                        &to,
+                        None,
+                        day,
+                        Override::new(Some(&token), Some("a distinct non-person mailbox owner")),
+                        None,
+                    )
+                    .await
+                    .unwrap()
+            }
+            written => written,
+        };
+        renamed.written().expect("the distinct owner rename lands");
+        let taken = jojobot
+            .mailboxes
+            .repoint_owner(&to, &to)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(taken.name.as_str(), "sigma");
+        assert_eq!(taken.owner, to);
+        let owner = EntityId("bot:sigma".into());
+        let collision = jojobot.mailboxes.repoint_owner(&owner, &owner).await;
+        assert!(
+            matches!(collision, Err(mailbox::MailboxError::NameTaken { ref attempted, ref held_by })
+                if attempted == "sigma" && held_by == "thing:sigma"),
+            "{collision:?}"
+        );
+
+        let body = boot(&jojobot, "sigma").await;
+        assert_eq!(body["identity"]["bot"]["id"], "bot:sigma", "{body}");
+        assert!(body["session"]["sid"].is_string(), "{body}");
+        let owned = &body["identity"]["owned_mailbox"];
+        assert_eq!(owned["available"], true, "{body}");
+        assert_eq!(owned["name"], "gamma", "{body}");
+        assert_eq!(owned["healed"], false, "{body}");
+        assert_eq!(owned["refusal_code"], "NameTaken", "{body}");
+        assert_eq!(owned["fix_by"], "change", "{body}");
+        let note = owned["note"].as_str().unwrap();
+        assert!(note.contains("thing:sigma"), "{body}");
+        assert_eq!(note.lines().count(), 1, "{body}");
+        assert!(!note.contains("  "), "{body}");
+        assert_eq!(jojobot.mailboxes.list_mailboxes().await.unwrap().len(), 2);
     }
 
     #[tokio::test]
