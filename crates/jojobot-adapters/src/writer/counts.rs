@@ -123,8 +123,9 @@ impl Handle {
 
     /// The serving assembly supplies the one-seam seal operation. Tick and
     /// final flush run as jobs of this writer. Close request admission before
-    /// ending stop. Finish the writer only after a successful drain; an error
-    /// leaves pending counts available for retry.
+    /// ending stop. The final flush closes writer admission when queued. Finish
+    /// the writer only after a successful drain; an error leaves pending counts
+    /// available for retry while normal admission stays closed.
     pub async fn run<F, Fut>(
         &self,
         stop: impl Future<Output = ()>,
@@ -140,29 +141,32 @@ impl Handle {
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
-                () = &mut stop => return self.flush(seal).await,
+                () = &mut stop => return self.flush(seal, true).await,
                 _ = ticks.tick() => {
-                    if let Err(error) = self.flush(seal.clone()).await {
+                    if let Err(error) = self.flush(seal.clone(), false).await {
                         tracing::warn!(%error, "pending session counts could not be sealed");
                     }
                 },
             }
         }
     }
-    async fn flush<F, Fut>(&self, seal: Arc<F>) -> Result<(), SessionError>
+    async fn flush<F, Fut>(&self, seal: Arc<F>, final_drain: bool) -> Result<(), SessionError>
     where
         F: Fn(Handle) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<(), SessionError>> + Send + 'static,
     {
         let handle = self.clone();
-        self.writer
-            .run(async move {
-                if !handle.has_pending() {
-                    return Ok(());
-                }
-                seal(handle).await
-            })
-            .await
+        let work = async move {
+            if !handle.has_pending() {
+                return Ok(());
+            }
+            seal(handle).await
+        };
+        if final_drain {
+            self.writer.close_and_run(work).await
+        } else {
+            self.writer.run(work).await
+        }
     }
 }
 

@@ -42,6 +42,18 @@ pub struct RecoveryCounts {
 
 type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
 
+struct Admission {
+    sender: Option<mpsc::UnboundedSender<Job>>,
+    closed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Submission {
+    Write,
+    FinalCounts,
+    Finish,
+}
+
 // Ports borrow their arguments; an accepted write must own them after the caller
 // stops waiting. A nested rail already runs in this same owner.
 macro_rules! owned {
@@ -63,7 +75,7 @@ tokio::task_local! {
 struct Driver {
     counts: counts::Buffer,
     id: u64,
-    sender: OnceLock<Mutex<Option<mpsc::UnboundedSender<Job>>>>,
+    sender: OnceLock<Mutex<Admission>>,
     sql: OnceLock<fence::Session>,
     /// The store's event log, one head for every family that appends to it.
     log: OnceLock<crate::dolt_log::DoltLog>,
@@ -299,13 +311,22 @@ impl Writer {
         // the work of a write is a large future, and the job built below would hold
         // a second copy of it on the stack of the thread that polls the caller. The
         // box leaves the job holding a pointer.
-        self.submit(Box::pin(work), false).await
+        self.submit(Box::pin(work), Submission::Write).await
+    }
+
+    /// Close normal admission when the final counts job is queued. Keep the
+    /// queue for a failed seal's retry and the store's final operation.
+    async fn close_and_run<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> T {
+        self.submit(Box::pin(work), Submission::FinalCounts).await
     }
 
     async fn submit<T: Send + 'static>(
         &self,
         work: Pin<Box<impl Future<Output = T> + Send + 'static>>,
-        last: bool,
+        kind: Submission,
     ) -> T {
         if self.inside() {
             return work.await;
@@ -327,7 +348,10 @@ impl Writer {
                     }
                 }),
             ));
-            Mutex::new(Some(sender))
+            Mutex::new(Admission {
+                sender: Some(sender),
+                closed: false,
+            })
         });
         let context = Context::capture();
         let span = tracing::Span::current();
@@ -348,13 +372,19 @@ impl Writer {
             let _ = answer.send(result);
         });
         let accepted = {
-            let mut sender = sender.lock().expect("writer admission lock");
-            let accepted = sender.as_ref().map(|sender| sender.send(job));
-            // Admission and the final enqueue share this lock: no clone can put
-            // a write behind the snapshot. Dropping the sender also ends the
-            // queue once the final job has run.
-            if last {
-                sender.take();
+            let mut admission = sender.lock().expect("writer admission lock");
+            let accepted = if admission.closed && kind == Submission::Write {
+                None
+            } else {
+                admission.sender.as_ref().map(|sender| sender.send(job))
+            };
+            // Closing admission and enqueueing the drain share this lock, so
+            // no normal write can land behind the counts or the snapshot.
+            if kind != Submission::Write {
+                admission.closed = true;
+            }
+            if kind == Submission::Finish {
+                admission.sender.take();
             }
             accepted
         };
@@ -376,7 +406,7 @@ impl Writer {
         &self,
         work: impl Future<Output = T> + Send + 'static,
     ) -> T {
-        self.submit(Box::pin(work), true).await
+        self.submit(Box::pin(work), Submission::Finish).await
     }
 
     /// Run one operation as the writer's job, as the served surface runs a verb, for

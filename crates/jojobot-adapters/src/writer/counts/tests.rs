@@ -363,6 +363,66 @@ async fn session_counts_final_drain_waits_for_accepted_jobs_with_an_empty_buffer
 }
 
 #[tokio::test(start_paused = true)]
+async fn session_counts_final_drain_closes_admission_before_its_flush() {
+    use futures_util::FutureExt;
+    use std::panic::AssertUnwindSafe;
+
+    let writer = Writer::default();
+    let handle = writer.counts();
+    let held = Arc::new(Mutex::new(state()));
+    handle.served(run(), day(), 7).unwrap();
+    let (entered, entered_seal) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let barriers = Arc::new(Mutex::new(Some((entered, released))));
+    let drain = handle.run(async {}, {
+        let (held, barriers) = (held.clone(), barriers.clone());
+        move |handle| {
+            let (held, barriers) = (held.clone(), barriers.clone());
+            async move {
+                let (entered, released) = barriers.lock().unwrap().take().unwrap();
+                let plan = handle.prepare(&held.lock().unwrap(), read)?;
+                entered.send(()).unwrap();
+                released.await.unwrap();
+                apply(&mut held.lock().unwrap(), &plan.events)?;
+                plan.committed();
+                Ok(())
+            }
+        }
+    });
+    tokio::pin!(drain);
+    assert!(futures_util::poll!(&mut drain).is_pending());
+    entered_seal.await.unwrap();
+
+    let late = AssertUnwindSafe(writer.run({
+        let handle = handle.clone();
+        async move { handle.served(run(), day(), 3).unwrap() }
+    }))
+    .catch_unwind();
+    tokio::pin!(late);
+    let first = futures_util::poll!(&mut late);
+    release.send(()).unwrap();
+    drain.await.unwrap();
+    let late = match first {
+        std::task::Poll::Ready(result) => result,
+        std::task::Poll::Pending => late.await,
+    };
+    let observed = handle.clone();
+    let (pending, total) = writer
+        .finish(async move {
+            (
+                observed.has_pending(),
+                sessions::session(&held.lock().unwrap(), &run())
+                    .unwrap()
+                    .served_chars,
+            )
+        })
+        .await;
+    assert!(!pending, "finish must not leave accepted counts unsealed");
+    assert_eq!(total, if late.is_ok() { 10 } else { 7 });
+    assert!(late.is_err(), "final drain must close writer admission");
+}
+
+#[tokio::test(start_paused = true)]
 async fn session_counts_failed_final_seal_is_reported_and_can_be_retried() {
     let writer = Writer::default();
     let handle = writer.counts();
