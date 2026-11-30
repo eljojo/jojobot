@@ -213,7 +213,11 @@ pub fn prepare_start(state: &State, mut started: Started) -> Result<Prepared<Run
     let mut events: Vec<_> = state
         .runs
         .iter()
-        .filter(|(_, row)| row.started.bot == started.bot && row.state == SessionState::Wrapped)
+        .filter(|(_, row)| {
+            row.started.bot == started.bot
+                && row.state == SessionState::Wrapped
+                && row.window != Window::Closed
+        })
         .map(|(run, _)| SessionEvent::SessionChanged {
             run: run.clone(),
             change: Change::WrapWindow(Window::Closed),

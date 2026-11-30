@@ -27,6 +27,82 @@ fn sessions_family_a_new_run_closes_the_old_window_permanently() {
 }
 
 #[test]
+fn sessions_family_sequential_wraps_close_each_window_only_once() {
+    let (mut state, mut events) = ready();
+    let cards = [
+        "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
+    ];
+    let mut runs = Vec::new();
+    for (index, card) in cards.iter().enumerate() {
+        let mut next = started();
+        let run = RunId(format!("abc{index:03}"));
+        next.run = run.clone();
+        next.card = SessionCardId((*card).into());
+        next.started_at = at(index as i64 * 4);
+        let plan = prepare_start(&state, next).unwrap();
+        keep(&mut state, &mut events, plan);
+        let plan = prepare_close(
+            &state,
+            &run,
+            SessionState::Wrapped,
+            None,
+            at(index as i64 * 4 + 1),
+        )
+        .unwrap();
+        keep(&mut state, &mut events, plan);
+        let plan = prepare_wrap_window(
+            &state,
+            &run,
+            Window::Offered(hash('a')),
+            at(index as i64 * 4 + 2),
+        )
+        .unwrap();
+        keep(&mut state, &mut events, plan);
+        if index % 2 == 1 {
+            let plan = prepare_wrap_window(
+                &state,
+                &run,
+                Window::Open(hash('a')),
+                at(index as i64 * 4 + 3),
+            )
+            .unwrap();
+            keep(&mut state, &mut events, plan);
+        }
+        runs.push(run);
+    }
+    let closures: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::SessionChanged {
+                run,
+                change: Change::WrapWindow(Window::Closed),
+                ..
+            } => Some(run),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        closures.len(),
+        cards.len() - 1,
+        "each successor closes only its predecessor's window"
+    );
+    for (index, run) in runs.iter().enumerate() {
+        let closed = index + 1 < cards.len();
+        assert_eq!(
+            closures.iter().filter(|held| **held == run).count(),
+            usize::from(closed)
+        );
+        assert_eq!(
+            session_history(&state, run).unwrap().len(),
+            3 + index % 2 + usize::from(closed)
+        );
+        if closed {
+            assert_eq!(session(&state, run).unwrap().window, Window::Closed);
+        }
+    }
+}
+
+#[test]
 fn sessions_family_start_guards_identity_focus_and_import() {
     let empty = State::default();
     assert!(prepare_start(&empty, started()).is_err());
