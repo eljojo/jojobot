@@ -1,11 +1,12 @@
-//! The configured binary delivers operator mail through the real Dolt outbox.
+//! The configured binary delivers operator mail through the durable mail log.
 //! The stand-in records the publish before answering late, so seeing the HTTP
-//! request alone cannot stand in for the outbox row reaching its final state.
+//! request alone cannot stand in for the push reaching its final state.
 
 use std::process::Stdio;
 use std::time::Duration;
 
 use jojobot_adapters::testing::{Scratch, free_port, wait_for_serving_line};
+use jojobot_domain::log::mail::{MailEvent, PushEnd};
 use jojobot_exercise::surface::Surface;
 use serde_json::json;
 
@@ -85,27 +86,51 @@ async fn the_real_binary_pushes_operator_mail_and_marks_its_outbox_sent_after_a_
         .max_connections(1)
         .connect_lazy(&format!("mysql://root@127.0.0.1:{store_port}/jojobot"))
         .expect("a pool on the binary's store");
-    // The runner writes `sent` after the late answer. Stopping at the first
-    // publish would race that write and leave a pending row behind.
+    // The runner appends PushFinished after the late answer. Stopping at the
+    // first publish would race that write and leave the push pending.
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            let rows: Vec<(String, String)> =
-                sqlx::query_as("SELECT message_id, state FROM push_outbox")
-                    .fetch_all(&live)
-                    .await
-                    .expect("the live outbox reads");
-            if rows == [(id.to_string(), "sent".to_string())] {
+            let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
+                "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
+            )
+            .fetch_all(&live)
+            .await
+            .expect("the live log reads");
+            let mut queued = Vec::new();
+            let mut finished = Vec::new();
+            for payload in payloads {
+                for bytes in jojobot_adapters::testing::stored_members(&payload) {
+                    let Some(event) = jojobot_adapters::family_codec::decode_own::<MailEvent>(&bytes)
+                        .expect("the mail member reads")
+                    else {
+                        continue;
+                    };
+                    match event.payload {
+                        MailEvent::PushQueued { message, .. } => queued.push(message.to_string()),
+                        MailEvent::PushFinished { message, outcome, .. } => {
+                            finished.push((message.to_string(), outcome));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            assert!(
+                queued.is_empty() || queued == [id],
+                "only this post can owe a push: {queued:?}"
+            );
+            if finished == [(id.to_string(), PushEnd::Sent)] {
+                assert_eq!(queued, [id], "the sent push was queued");
                 break;
             }
             assert!(
-                rows.is_empty() || rows == [(id.to_string(), "pending".to_string())],
-                "only this post can be pending before it is sent: {rows:?}"
+                finished.is_empty(),
+                "the push must end sent: {finished:?}"
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .expect("the post's Dolt outbox row never ended sent after the late answer");
+    .expect("the post's durable push never ended sent after the late answer");
     let published = ntfy.published();
     assert_eq!(published.len(), 1, "one push for the post: {published:?}");
     assert_eq!(published[0].body["topic"], "phone");
