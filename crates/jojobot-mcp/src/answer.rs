@@ -916,14 +916,25 @@ impl Difference {
 /// nothing withheld to tell them about.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, memory writes/mark_processed.
 pub(crate) fn note_delta(body: &mut serde_json::Value, differences: Vec<Difference>) {
+    write_legacy_layers(
+        body,
+        delta_layers(differences, compose::Tier::Medium, "recall"),
+    );
+}
+
+pub(crate) fn delta_layers(
+    differences: Vec<Difference>,
+    tier: compose::Tier,
+    returned_by: &'static str,
+) -> Vec<compose::Layer> {
     if differences.is_empty() {
-        return;
+        return Vec::new();
     }
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
-    fields.insert(
-        "delta".into(),
+    let layer_delta = compose::Layer::new(
+        "delta",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
         differences
             .iter()
             .map(|d| {
@@ -940,8 +951,11 @@ pub(crate) fn note_delta(body: &mut serde_json::Value, differences: Vec<Differen
     // **The fields only.** `delta` already holds what was sent, what was kept
     // and why, whole, so a line that printed them again would put the caller's
     // own text in the answer twice.
-    fields.insert(
-        "delta_note".into(),
+    let layer_delta_note = compose::Layer::new(
+        "delta_note",
+        compose::Kind::Note,
+        tier,
+        returned_by,
         format!(
             "stored differs from sent on: {}; see delta",
             differences
@@ -952,6 +966,7 @@ pub(crate) fn note_delta(body: &mut serde_json::Value, differences: Vec<Differen
         )
         .into(),
     );
+    vec![layer_delta, layer_delta_note]
 }
 
 /// How many bytes of the removed or inserted words a receipt shows. Over this
@@ -970,9 +985,12 @@ pub(crate) fn note_text_edit(
     body: &mut serde_json::Value,
     edited: &jojobot_domain::memory::text_edit::TextEdited,
 ) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
+    write_legacy_layers(body, text_edit_layers(edited));
+}
+
+pub(crate) fn text_edit_layers(
+    edited: &jojobot_domain::memory::text_edit::TextEdited,
+) -> Vec<compose::Layer> {
     let mut shown = serde_json::json!({
         "field": edited.field.as_str(),
         "bytes_before": edited.bytes_before,
@@ -990,7 +1008,14 @@ pub(crate) fn note_text_edit(
             shown[format!("{key}_bytes")] = words.len().into();
         }
     }
-    fields.insert("text_edit".into(), shown);
+    let layer_text_edit = compose::Layer::new(
+        "text_edit",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
+        shown,
+    );
+    vec![layer_text_edit]
 }
 
 /// **Say when an explicit `recorded_at` differs from the day this run is
@@ -1006,17 +1031,30 @@ pub(crate) fn note_recorded_at_mismatch(
     run_day: jiff::civil::Date,
     recorded_at: jiff::civil::Date,
 ) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
-    fields.insert(
-        "recorded_at_note".into(),
+    write_legacy_layers(
+        body,
+        recorded_at_mismatch_layers(run_day, recorded_at, compose::Tier::Medium, "recall"),
+    );
+}
+
+pub(crate) fn recorded_at_mismatch_layers(
+    run_day: jiff::civil::Date,
+    recorded_at: jiff::civil::Date,
+    tier: compose::Tier,
+    returned_by: &'static str,
+) -> Vec<compose::Layer> {
+    let layer_recorded_at_note = compose::Layer::new(
+        "recorded_at_note",
+        compose::Kind::Note,
+        tier,
+        returned_by,
         format!(
             "recorded_at names {recorded_at}, which differs from the day this run is in, \
              {run_day}. Leaving recorded_at off would record this under {run_day}."
         )
         .into(),
     );
+    vec![layer_recorded_at_note]
 }
 
 /// **Say which written fields equal what this build ships as their default
@@ -1027,12 +1065,20 @@ pub(crate) fn note_recorded_at_mismatch(
 /// callers are not sending one back.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact.
 pub(crate) fn note_echoes_defaults(body: &mut serde_json::Value, keys: &[String]) {
+    write_legacy_layers(
+        body,
+        echoes_defaults_layers(keys, compose::Tier::Medium, "recall"),
+    );
+}
+
+pub(crate) fn echoes_defaults_layers(
+    keys: &[String],
+    tier: compose::Tier,
+    returned_by: &'static str,
+) -> Vec<compose::Layer> {
     if keys.is_empty() {
-        return;
+        return Vec::new();
     }
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
     let notes: Vec<serde_json::Value> = keys
         .iter()
         .map(|key| {
@@ -1044,7 +1090,14 @@ pub(crate) fn note_echoes_defaults(body: &mut serde_json::Value, keys: &[String]
             .into()
         })
         .collect();
-    fields.insert("echoes_defaults".into(), notes.into());
+    let layer_echoes_defaults = compose::Layer::new(
+        "echoes_defaults",
+        compose::Kind::Note,
+        tier,
+        returned_by,
+        notes.into(),
+    );
+    vec![layer_echoes_defaults]
 }
 
 /// **State what now stands, and what this write left alone.**
@@ -1059,31 +1112,61 @@ pub(crate) fn note_echoes_defaults(body: &mut serde_json::Value, keys: &[String]
 /// something is a false promise in the one place a caller has been taught to
 /// trust, which is worse than saying nothing at all.
 pub(crate) fn note_postcondition(body: &mut serde_json::Value, line: String) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
-    fields.insert("postcondition".into(), line.into());
+    write_legacy_layers(body, postcondition_layers(line));
+}
+
+pub(crate) fn postcondition_layers(line: String) -> Vec<compose::Layer> {
+    let layer_postcondition = compose::Layer::new(
+        "postcondition",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
+        line.into(),
+    );
+    vec![layer_postcondition]
 }
 
 /// **Say that the keys a write set landed on its subject and a thing it names
 /// received none of them.** One sentence, beside the `reached_the_thing` list it
 /// qualifies, which is a list of keys and cannot hold a sentence.
 pub(crate) fn note_keys_missed_a_named_thing(body: &mut serde_json::Value, said: String) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
-    fields.insert("a_named_thing_did_not_receive_them".into(), said.into());
+    write_legacy_layers(body, keys_missed_a_named_thing_layers(said));
+}
+
+pub(crate) fn keys_missed_a_named_thing_layers(said: String) -> Vec<compose::Layer> {
+    let layer_a_named_thing_did_not_receive_them = compose::Layer::new(
+        "a_named_thing_did_not_receive_them",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
+        said.into(),
+    );
+    vec![layer_a_named_thing_did_not_receive_them]
 }
 
 /// **Which keys of a claim reached the thing it is about, and which stayed on
 /// the record.** Two lists, always both when a claim carries keys, so a reader
 /// never has to infer the second from the first.
 pub(crate) fn note_reach(body: &mut serde_json::Value, reached: Vec<String>, stayed: Vec<String>) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
-    fields.insert("reached_the_thing".into(), reached.into());
-    fields.insert("stayed_on_the_record".into(), stayed.into());
+    write_legacy_layers(body, reach_layers(reached, stayed));
+}
+
+pub(crate) fn reach_layers(reached: Vec<String>, stayed: Vec<String>) -> Vec<compose::Layer> {
+    let layer_reached_the_thing = compose::Layer::new(
+        "reached_the_thing",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
+        reached.into(),
+    );
+    let layer_stayed_on_the_record = compose::Layer::new(
+        "stayed_on_the_record",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
+        stayed.into(),
+    );
+    vec![layer_reached_the_thing, layer_stayed_on_the_record]
 }
 
 /// **Tell a caller, first, that a key it sent as one of a claim's own fields did
@@ -1098,12 +1181,16 @@ pub(crate) fn note_keys_stayed_off_the_thing(
     thing: &jojobot_domain::memory::EntityId,
     keys: &[&String],
 ) {
+    write_legacy_layers(body, keys_stayed_off_the_thing_layers(thing, keys));
+}
+
+pub(crate) fn keys_stayed_off_the_thing_layers(
+    thing: &jojobot_domain::memory::EntityId,
+    keys: &[&String],
+) -> Vec<compose::Layer> {
     if keys.is_empty() {
-        return;
+        return Vec::new();
     }
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
     let said = keys
         .iter()
         .map(|key| {
@@ -1114,7 +1201,14 @@ pub(crate) fn note_keys_stayed_off_the_thing(
         })
         .collect::<Vec<_>>()
         .join(" ");
-    fields.insert("a_key_stayed_off_the_thing".into(), said.into());
+    let layer_a_key_stayed_off_the_thing = compose::Layer::new(
+        "a_key_stayed_off_the_thing",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
+        said.into(),
+    );
+    vec![layer_a_key_stayed_off_the_thing]
 }
 
 /// **The sentence that ends a write's line when the write gave the thing a day to
@@ -1140,19 +1234,39 @@ pub(crate) fn falls_due_sentence(
 /// the receipt of an archive or a retraction, empty included, so a caller reads
 /// "no key left" rather than inferring it from a missing field.
 pub(crate) fn note_left_the_thing(body: &mut serde_json::Value, left: Vec<String>) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
-    fields.insert("left_the_thing".into(), left.into());
+    write_legacy_layers(body, left_the_thing_layers(left));
+}
+
+pub(crate) fn left_the_thing_layers(left: Vec<String>) -> Vec<compose::Layer> {
+    let layer_left_the_thing = compose::Layer::new(
+        "left_the_thing",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
+        left.into(),
+    );
+    vec![layer_left_the_thing]
 }
 
 /// **A hint, for the release in which it is useful.** One sentence on the receipt
 /// of the write that earned it, and absent from every other.
 pub(crate) fn note_hint(body: &mut serde_json::Value, hint: String) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
-    fields.insert("hint".into(), hint.into());
+    write_legacy_layers(body, hint_layers(hint, compose::Tier::Medium, "recall"));
+}
+
+pub(crate) fn hint_layers(
+    hint: String,
+    tier: compose::Tier,
+    returned_by: &'static str,
+) -> Vec<compose::Layer> {
+    let layer_hint = compose::Layer::new(
+        "hint",
+        compose::Kind::Suggestion,
+        tier,
+        returned_by,
+        hint.into(),
+    );
+    vec![layer_hint]
 }
 
 /// **State that a write landed even though the in-process fold behind it
@@ -1165,9 +1279,10 @@ pub(crate) fn note_hint(body: &mut serde_json::Value, hint: String) {
 /// route into [`Behind::Stale`] alone — that type's own doc names it.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, memory writes.
 pub(crate) fn note_fold_behind(body: &mut serde_json::Value, behind: Behind) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
+    write_legacy_layers(body, fold_behind_layers(behind));
+}
+
+pub(crate) fn fold_behind_layers(behind: Behind) -> Vec<compose::Layer> {
     let note = match behind {
         Behind::Stale => {
             "This write landed and is in the store. The in-process fold that backs \
@@ -1180,10 +1295,14 @@ pub(crate) fn note_fold_behind(body: &mut serde_json::Value, behind: Behind) {
             "unreachable: a write-path fold gap is always reported as stale, never unscanned"
         }
     };
-    fields.insert(
-        "fold".into(),
+    let layer_fold = compose::Layer::new(
+        "fold",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
         serde_json::json!({ "behind": behind.as_token(), "note": note }),
     );
+    vec![layer_fold]
 }
 
 /// **Say what day a resumed run is in, when the resuming call named none of
@@ -1195,14 +1314,22 @@ pub(crate) fn note_resumed_day(
     body: &mut serde_json::Value,
     started_on: Option<jiff::civil::Date>,
 ) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
+    write_legacy_layers(body, resumed_day_layers(started_on));
+}
+
+pub(crate) fn resumed_day_layers(started_on: Option<jiff::civil::Date>) -> Vec<compose::Layer> {
     let note = match started_on {
         Some(day) => format!("This run is in {day}, set by an earlier call."),
         None => "This run has no stated day. The server's clock is used.".to_string(),
     };
-    fields.insert("day_note".into(), note.into());
+    let layer_day_note = compose::Layer::new(
+        "day_note",
+        compose::Kind::Core,
+        compose::Tier::High,
+        "recall",
+        note.into(),
+    );
+    vec![layer_day_note]
 }
 
 /// **Ride a teaching on the answer that triggered it**, rather than a

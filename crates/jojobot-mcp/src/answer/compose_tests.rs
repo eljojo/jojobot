@@ -1218,3 +1218,89 @@ fn a7c_type_displaced_layers_preserve_both_arguments() {
         assert!(!text.contains('\n') && !text.contains("  "), "{text}");
     }
 }
+
+#[test]
+fn a7c_helper_facts_survive_a_zero_layer_budget() {
+    use jiff::civil::date;
+    let mut layers = super::delta_layers(
+        vec![super::Difference::between("provenance", Some("inference"), "testimony").unwrap()],
+        Tier::Medium,
+        "capture",
+    );
+    layers.extend(super::recorded_at_mismatch_layers(
+        date(2026, 3, 15),
+        date(2026, 3, 1),
+        Tier::Medium,
+        "capture",
+    ));
+    layers.extend(super::reach_layers(
+        vec!["status".into()],
+        vec!["purpose".into()],
+    ));
+    layers.extend(super::postcondition_layers("alpha".into()));
+    layers.extend(super::left_the_thing_layers(Vec::new()));
+    let answer = Answer::new(core(), layers);
+    let ceiling = jojobot_domain::text::ANSWER_CEILING;
+    let tight = compose(&answer, Budget { layers: 0, ceiling }, &BTreeSet::new());
+    assert_eq!(tight.served["delta"][0]["field"], "provenance");
+    assert_eq!(tight.served["delta"][0]["sent"], "inference");
+    assert_eq!(tight.served["delta"][0]["stored"], "testimony");
+    assert_eq!(tight.served["reached_the_thing"], json!(["status"]));
+    assert_eq!(tight.served["stayed_on_the_record"], json!(["purpose"]));
+    assert_eq!(tight.served["postcondition"], "alpha");
+    assert_eq!(tight.served["left_the_thing"], json!([]));
+    for key in ["delta_note", "recorded_at_note"] {
+        assert!(tight.served.get(key).is_none());
+        assert!(left(&tight).contains(&key));
+    }
+    let normal = within(&answer, ceiling, &BTreeSet::new());
+    assert_eq!(normal.served["delta"], tight.served["delta"]);
+    let note = normal.served["recorded_at_note"].as_str().unwrap();
+    assert!(note.contains("2026-03-15") && note.contains("2026-03-01"));
+    assert!(!note.contains('\n') && !note.contains("  "));
+    assert!(super::delta_layers(Vec::new(), Tier::Medium, "capture").is_empty());
+    assert!(super::echoes_defaults_layers(&[], Tier::Medium, "capture").is_empty());
+}
+
+#[test]
+fn a7c_text_edit_layers_use_the_real_edit_result_and_keep_cut_marks() {
+    use jojobot_domain::memory::text_edit::{TextEdit, TextField, apply_text_edit};
+    use jojobot_domain::memory::{EntityId, FactAddress, FactId};
+    let address = FactAddress::new(EntityId::person("person:alpha"), FactId("f1".into()));
+    let before = "α".repeat(150);
+    let after = "β".repeat(160);
+    let (_, edited) = apply_text_edit(
+        &address,
+        &before,
+        &TextEdit {
+            field: TextField::Details,
+            find: before.clone(),
+            replace: after.clone(),
+        },
+    )
+    .unwrap();
+    let answer = Answer::new(core(), super::text_edit_layers(&edited));
+    let served = compose(
+        &answer,
+        Budget {
+            layers: 0,
+            ceiling: 28000,
+        },
+        &BTreeSet::new(),
+    )
+    .served;
+    assert_eq!(served["text_edit"]["field"], "details");
+    assert_eq!(served["text_edit"]["bytes_before"], before.len());
+    assert_eq!(served["text_edit"]["bytes_after"], after.len());
+    assert_eq!(
+        served["text_edit"]["changed_span"],
+        json!({"start":0,"end":after.len()})
+    );
+    for (key, whole) in [("removed", before), ("inserted", after)] {
+        let shown = served["text_edit"][key].as_str().unwrap();
+        assert!(whole.starts_with(shown) && shown.len() < whole.len());
+        assert_eq!(shown.len(), 240);
+        assert_eq!(served["text_edit"][format!("{key}_cut")], true);
+        assert_eq!(served["text_edit"][format!("{key}_bytes")], whole.len());
+    }
+}

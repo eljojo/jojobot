@@ -110,7 +110,29 @@ jobs:
                       raise SystemExit(f"missing named executed red, exit {result.returncode}")
               elif result.returncode or "SABOTAGE VERDICT GREEN:" not in result.stdout:
                   raise SystemExit(f"missing green control, exit {result.returncode}")
-          print("A7c Layer controls and append guard measured; source restored")
+          source = pathlib.Path("crates/jojobot-mcp/src/answer.rs")
+          before = '        "delta",\n        compose::Kind::Core,'
+          after = '        "delta",\n        compose::Kind::Note,'
+          case = "a7c_helper_facts_survive_a_zero_layer_budget"
+          control = "a7c_helper_layers_append_and_filter_taught_domains"
+          for selected, red in [(case, True), (control, False)]:
+              original = source.read_bytes()
+              assert source.read_text().count(before) == 1
+              result = subprocess.run([
+                  "scripts/sabotage", str(source), before, after, "--",
+                  "make", "narrow", "CRATE=jojobot-mcp", "FILTER=" + selected,
+              ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+              print(result.stdout, end="", flush=True)
+              subprocess.run(["sh", "scripts/failed-test-tails", "target/bar/narrow-jojobot-mcp.log"], check=True)
+              assert source.read_bytes() == original, "source not restored"
+              if red:
+                  if (result.returncode != 2 or "SABOTAGE VERDICT RED:" not in result.stdout
+                          or "SABOTAGE REFUSED:" in result.stdout
+                          or not re.search(r"FAILED: [^\n]*::" + re.escape(selected) + r"(?:\s|$)", result.stdout)):
+                      raise SystemExit(f"missing named executed red, exit {result.returncode}")
+              elif result.returncode or "SABOTAGE VERDICT GREEN:" not in result.stdout:
+                  raise SystemExit(f"missing green control, exit {result.returncode}")
+          print("A7c Layer controls, append and core guards measured; source restored")
           PY
       - name: Return generated snapshots
         if: ${{ success() && forgejo.event.inputs.snapshot_update == 'true' }}
