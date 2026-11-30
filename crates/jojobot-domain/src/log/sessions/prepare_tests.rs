@@ -103,6 +103,26 @@ fn sessions_family_sequential_wraps_close_each_window_only_once() {
 }
 
 #[test]
+fn sessions_family_a_successor_refuses_the_first_late_wrap_offer() {
+    let (mut state, mut events) = began();
+    let run = RunId("abc123".into());
+    let plan = prepare_close(&state, &run, SessionState::Wrapped, None, at(1)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(session(&state, &run).unwrap().window, Window::Closed);
+    let mut next = started();
+    next.run = RunId("abc124".into());
+    next.card = SessionCardId("beta".into());
+    next.started_at = at(2);
+    let plan = prepare_start(&state, next).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert!(
+        prepare_wrap_window(&state, &run, Window::Offered(hash('a')), at(3)).is_err(),
+        "a successor must permanently close even a window never offered"
+    );
+    assert!(prepare_focus(&state, &run, "closed", at(4)).is_err());
+}
+
+#[test]
 fn sessions_family_start_guards_identity_focus_and_import() {
     let empty = State::default();
     assert!(prepare_start(&empty, started()).is_err());

@@ -216,7 +216,9 @@ pub fn prepare_start(state: &State, mut started: Started) -> Result<Prepared<Run
         .filter(|(_, row)| {
             row.started.bot == started.bot
                 && row.state == SessionState::Wrapped
-                && row.window != Window::Closed
+                && !row.history.iter().any(|history| {
+                    history.kind.as_deref() == Some("wrap_window") && history.value.is_none()
+                })
         })
         .map(|(run, _)| SessionEvent::SessionChanged {
             run: run.clone(),
