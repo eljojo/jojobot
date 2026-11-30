@@ -303,6 +303,66 @@ async fn session_counts_idle_tick_is_sixty_seconds_and_shutdown_flushes_the_rema
 }
 
 #[tokio::test(start_paused = true)]
+async fn session_counts_final_drain_waits_for_accepted_jobs_with_an_empty_buffer() {
+    let writer = Writer::default();
+    let handle = writer.counts();
+    let held = Arc::new(Mutex::new(state()));
+    let (entered, entered_job) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    let accepted = tokio::spawn({
+        let (writer, handle) = (writer.clone(), handle.clone());
+        async move {
+            writer
+                .run(async move {
+                    entered.send(()).unwrap();
+                    released.await.unwrap();
+                    handle.served(run(), day(), 7).unwrap();
+                })
+                .await;
+        }
+    });
+    entered_job.await.unwrap();
+    assert!(
+        !handle.has_pending(),
+        "the accepted job has not added its counts"
+    );
+
+    let drain = handle.run(async {}, {
+        let held = held.clone();
+        move |handle| {
+            let held = held.clone();
+            async move {
+                let mut held = held.lock().unwrap();
+                let plan = handle.prepare(&held, read)?;
+                apply(&mut held, &plan.events)?;
+                plan.committed();
+                Ok(())
+            }
+        }
+    });
+    tokio::pin!(drain);
+    assert!(
+        futures_util::poll!(&mut drain).is_pending(),
+        "a final drain must wait behind an accepted writer job"
+    );
+    release.send(()).unwrap();
+    accepted.await.unwrap();
+    drain.await.unwrap();
+    let observed = handle.clone();
+    writer
+        .finish(async move {
+            assert!(!observed.has_pending());
+            assert_eq!(
+                sessions::session(&held.lock().unwrap(), &run())
+                    .unwrap()
+                    .served_chars,
+                7
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn session_counts_failed_final_seal_is_reported_and_can_be_retried() {
     let writer = Writer::default();
     let handle = writer.counts();

@@ -154,11 +154,15 @@ impl Handle {
         F: Fn(Handle) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<(), SessionError>> + Send + 'static,
     {
-        if !self.has_pending() {
-            return Ok(());
-        }
         let handle = self.clone();
-        self.writer.run(async move { seal(handle).await }).await
+        self.writer
+            .run(async move {
+                if !handle.has_pending() {
+                    return Ok(());
+                }
+                seal(handle).await
+            })
+            .await
     }
 }
 
