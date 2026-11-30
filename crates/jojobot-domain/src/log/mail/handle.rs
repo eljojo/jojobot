@@ -432,6 +432,25 @@ impl Mail {
         taker: TakenBy,
         acting: Acting<'_>,
     ) -> Result<Guarded<Delivery>, MailboxError> {
+        if let Ok(Some(answer)) = self.read(|view| {
+            if !view.mail.import_completed() {
+                return Ok(None);
+            }
+            let mut prepared =
+                super::prepare_read_box(view.mail, &Names(view.claims), name, taker, acting.at)?;
+            if !prepared.events.is_empty() {
+                return Ok(None);
+            }
+            if let Guarded::Written(delivery) = &mut prepared.answer {
+                render_messages(
+                    view.claims,
+                    delivery.messages.iter_mut().map(|taken| &mut taken.message),
+                );
+            }
+            Ok(Some(prepared.answer))
+        }) {
+            return Ok(answer);
+        }
         let name = name.clone();
         let at = acting.at;
         self.execute(acting.session.map(str::to_string), at, move |view| {
