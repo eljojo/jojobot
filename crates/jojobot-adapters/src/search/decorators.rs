@@ -503,24 +503,15 @@ impl IndexedMailboxes {
         ids: &[jojobot_domain::mailbox::MessageId],
         range: jojobot_domain::log::Range,
     ) {
-        let began = self.index.reading_begins();
         let indexed = async {
             let public = self.public_boxes().await?;
             let changed = self.inner.messages_by_id(ids).await?;
-            let mut board = self
-                .index
-                .messages
-                .read()
-                .expect("mail mirror poisoned")
-                .clone();
-            board.retain(|message| !ids.contains(&message.id));
-            board.extend(
-                changed
-                    .into_iter()
-                    .filter(|message| public.contains(&message.mailbox)),
-            );
+            let messages: Vec<_> = changed
+                .into_iter()
+                .filter(|message| public.contains(&message.mailbox))
+                .collect();
             self.index
-                .ingest_mail_changes(&board, began)
+                .ingest_mail_batch(ids, &messages)
                 .map_err(indexing)?;
             Ok(())
         }

@@ -965,13 +965,27 @@ impl FullTextIndex {
     /// the postings by this path and not the mirror is one the board can lose
     /// without the index noticing.
     pub fn ingest_message(&self, message: &Message) -> Result<(), MemoryError> {
+        self.ingest_mail_batch(
+            std::slice::from_ref(&message.id),
+            std::slice::from_ref(message),
+        )
+    }
+
+    /// Replace the named messages in one index commit. A partial read cannot clear
+    /// a failure left by another batch; only a whole board read can do that.
+    fn ingest_mail_batch(
+        &self,
+        ids: &[jojobot_domain::mailbox::MessageId],
+        messages: &[Message],
+    ) -> Result<(), MemoryError> {
         let mut writer = self.writer.write().expect("index writer poisoned");
-        writer.delete_term(Term::from_field_text(
-            self.fields.message_id,
-            message.id.as_str(),
-        ));
-        let wrote = self.write_message(&writer, message);
-        Self::rollback_on_err(&mut writer, wrote)?;
+        for id in ids {
+            writer.delete_term(Term::from_field_text(self.fields.message_id, id.as_str()));
+        }
+        for message in messages {
+            let wrote = self.write_message(&writer, message);
+            Self::rollback_on_err(&mut writer, wrote)?;
+        }
         // Before the commit, for the reason `ingest_mail` sets its flag early.
         self.mail_touched
             .store(true, std::sync::atomic::Ordering::Release);
@@ -979,8 +993,8 @@ impl FullTextIndex {
         drop(writer);
 
         let mut mirror = self.messages.write().expect("mail mirror poisoned");
-        mirror.retain(|m| m.id != message.id);
-        mirror.push(message.clone());
+        mirror.retain(|m| !ids.contains(&m.id));
+        mirror.extend_from_slice(messages);
         drop(mirror);
         self.reload_reader()?;
         Ok(())
@@ -2135,10 +2149,8 @@ fn edges_of(mirror: &[DocMirror], id: &EntityId) -> Vec<Edge> {
 /// that a compile error rather than a convention: nothing can be wired to the
 /// bare projection and quietly serve whatever it last saw.
 impl FullTextIndex {
-    /// Two ways in reach [`Stale`](Behind::Stale) on the memory half and one
-    /// does here: a board read that could not reach the store. The mail path
-    /// indexes the record the store hands back rather than re-reading it, so
-    /// there is no write-path way to be behind and none is invented.
+    /// A failed board read or a failed re-read after publication leaves mail
+    /// stale. A later partial update cannot account for the missed messages.
     pub fn mail_coverage(&self) -> Coverage {
         use std::sync::atomic::Ordering::Acquire;
         match (
