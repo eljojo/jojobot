@@ -1001,7 +1001,7 @@ mod tests {
     /// window, so the length of a hit is swept in steps finer than the window.
     #[tokio::test]
     async fn a_search_counts_the_block_it_adds_when_it_cuts_at_every_size_of_hit() {
-        let hits_held = 400;
+        let hits_held = 1_000;
         for snippet_len in 20..=160 {
             let hits: Vec<Hit> = (0..hits_held)
                 .map(|i| Hit::Prose {

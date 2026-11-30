@@ -1089,15 +1089,14 @@ async fn a_walk_of_list_runs_returns_each_run_once_under_the_ceiling() {
 /// a page at a time, does a page ever run over the ceiling?"
 ///
 /// **The room the rest of the answer takes is what decides how many long notes
-/// a page carries, and this is the case that holds it.** A page carries one note
-/// and a second would bring the answer past the ceiling by exactly the room the
+/// a page carries, and this is the case that holds it.** The first page carries
+/// one note, and a second would bring the answer past the ceiling by the room the
 /// envelope takes: the notes are long enough that a fill which counted only the
 /// notes would carry two. They are written through the surface, one fact each
-/// with its detail, because the world above cannot show this. Its hits shrink
-/// after the fill, when the keys holding nothing are left out of the served
-/// answer, and the slack that leaves is wider than any envelope. The walk
-/// returns every note once, and it takes one part per note, which is what says
-/// the length is still the one that puts the envelope in the balance.
+/// with its detail, because the world above cannot show this. The returned hit
+/// supplies the note's actual shape for the envelope measurement. The walk
+/// returns every note once. A page that completes the collection can carry more
+/// because it needs no continuation.
 #[tokio::test]
 async fn a_page_of_long_pantry_notes_stays_under_the_ceiling_and_the_walk_returns_each_note_once() {
     /// Long enough that two notes together pass the ceiling by the room the
@@ -1135,15 +1134,25 @@ async fn a_page_of_long_pantry_notes_stays_under_the_ceiling_and_the_walk_return
         20,
     )
     .await;
-    let parts = bodies.len();
     for body in &bodies {
         for hit in body["results"].as_array().expect("a list of results") {
             seen.push(hit["address"].as_str().expect("an address").to_string());
         }
     }
-    assert_eq!(
-        parts, NOTES,
-        "one note a part: the length no longer puts the envelope in the balance"
+    let first = &bodies[0];
+    let hits = first["results"].as_array().expect("the first page's notes");
+    assert_eq!(hits.len(), 1, "the first envelope leaves room for one note");
+    let item_size = hits[0].to_string().chars().count();
+    assert!(
+        item_size * 2 < ANSWER_CEILING,
+        "the notes alone fit twice: {item_size} characters each"
+    );
+    let mut pair = first.clone();
+    pair["results"] = json!([hits[0].clone(), hits[0].clone()]);
+    let pair_size = pair.to_string().chars().count();
+    assert!(
+        pair_size > ANSWER_CEILING,
+        "two notes with the served envelope use {pair_size} characters"
     );
     let mut walked = seen.clone();
     walked.sort();
