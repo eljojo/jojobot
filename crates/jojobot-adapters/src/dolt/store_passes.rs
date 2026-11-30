@@ -23,7 +23,7 @@ pub(crate) async fn finished_passes_checked(
 ///
 /// Any other one-time pass over stored rows asks here by its own name and
 /// records its own end with [`finish_pass`]; the names in [`PASSES`] are only
-/// the four that [`migrate_permanent_ids`] runs.
+/// the two session passes that [`migrate_permanent_ids`] runs.
 pub(crate) async fn finished_passes(pool: &MySqlPool) -> std::collections::BTreeSet<String> {
     match finished_passes_checked(pool).await {
         Ok(names) => names,
