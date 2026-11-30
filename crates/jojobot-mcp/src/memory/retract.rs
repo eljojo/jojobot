@@ -103,7 +103,6 @@ impl Jojobot {
                        jojobot holds. An address that names no claim is refused with the \
                        addresses that do exist. The receipt's `changed` lists changes, or is `nothing` or `not_read`."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, retract.
     pub(crate) async fn retract(
         &self,
         Parameters(args): Parameters<RetractArgs>,
@@ -239,7 +238,7 @@ impl Jojobot {
         if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
             crate::answer::note_teaching(&mut body, CLAIMS_TEACHING);
         }
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body))
     }
 }
 
