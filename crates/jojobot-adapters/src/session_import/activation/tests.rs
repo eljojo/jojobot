@@ -84,7 +84,9 @@ async fn session_import_activation_bounds_batches_without_doubling_counts_on_ret
     let pool = crate::testing::shared_database("session_import_batches")
         .await
         .unwrap();
-    let legacy = crate::dolt::sessions::DoltSessions::open(pool.clone());
+    let writer = writer(&pool).await;
+    let legacy =
+        crate::dolt::sessions::DoltSessions::open(pool.clone()).with_writer(writer.clone());
     for index in 0..300 {
         legacy
             .count_call(&jojobot_domain::usage::CallKey {
@@ -97,7 +99,6 @@ async fn session_import_activation_bounds_batches_without_doubling_counts_on_ret
             .await
             .unwrap();
     }
-    let writer = writer(&pool).await;
     assert_eq!(
         import_sessions_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH)
             .await
