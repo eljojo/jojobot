@@ -110,19 +110,17 @@ fn the_automated_bar_is_the_same_command_the_house_rules_name() {
 ///
 /// Implementer sessions work on their own branches and the coordinator carries
 /// them across. A gate that only watches the mainline reports a break after the
-/// carry, which is the one moment the author is already gone. So `branch.yml`
-/// triggers on a push to the lines' working branches, and `pull-request.yml` on
-/// a pull request to `main`.
+/// carry, which is the one moment the author is already gone. So the EM dispatches
+/// `branch.yml` on a working head, and `pull-request.yml` runs on a pull request
+/// to `main`. Pushes do not schedule a competing branch run.
 ///
-/// **The positive is in the same case.** Asserting only that a trigger exists
-/// passes against one that never names a branch a line pushes.
+/// **The positive is in the same case.** A workflow with no trigger must fail.
 #[test]
-fn the_bar_runs_on_every_working_branch_and_on_every_pull_request_to_the_mainline() {
+fn the_bar_runs_by_dispatch_on_working_heads_and_on_pull_requests_to_main() {
     let branch = workflow("branch.yml");
     assert!(
-        branch.contains("push:") && branch.contains("'dev*-work'"),
-        "the branch workflow does not run on a push to the lines' working branches, so a line's \
-         break shows only after the carry:\n{branch}",
+        branch.contains("\n  workflow_dispatch:") && !branch.contains("\n  push:"),
+        "the branch workflow must run by dispatch without scheduling push runs:\n{branch}",
     );
     let pull_request = workflow("pull-request.yml");
     assert!(
@@ -677,8 +675,8 @@ fn each_branch_job_can_be_dispatched_alone() {
     );
 }
 
-/// **A newer push cancels the older run of the same branch or pull request, and
-/// nothing else.** Each workflow that runs on a push or a pull request names a
+/// **A newer run cancels the older run of the same branch or pull request, and
+/// nothing else.** Each dispatched branch or pull-request workflow names a
 /// concurrency group keyed on what the run is about, the ref for a working
 /// branch and the number for a pull request, and cancels in progress: a group
 /// keyed on anything wider cancels another line's run, and a group that does not
@@ -687,7 +685,7 @@ fn each_branch_job_can_be_dispatched_alone() {
 /// and release QA starts by dispatch only, so a push to either starts no run and
 /// cancels none. The positive is in the same case: every group is found.
 #[test]
-fn a_newer_push_cancels_the_same_branchs_older_run_and_no_protected_ref_is_pushed_to_run() {
+fn a_newer_run_cancels_the_same_branchs_older_run_and_no_protected_ref_is_pushed_to_run() {
     for (workflow, keyed_on) in [
         ("branch", "${{ forgejo.ref }}"),
         ("pull-request", "${{ forgejo.event.pull_request.number }}"),
@@ -736,13 +734,11 @@ fn a_newer_push_cancels_the_same_branchs_older_run_and_no_protected_ref_is_pushe
             .into_iter()
             .map(str::trim)
             .collect();
-        // **The positive beside the negative**: the branch workflow is the one that
-        // runs on a push, and it names the working branches it runs on. A file that
-        // lost its `push:` would pass the check below over an empty list.
+        // A dispatch trigger must exist even when no push trigger names a ref.
         if workflow == "branch" {
             assert!(
-                pushed.iter().any(|line| line.contains("dev")),
-                "branch runs on pushes to the working branches: {pushed:?}"
+                on.lines().any(|line| line.trim() == "workflow_dispatch:"),
+                "branch must accept an exact-head dispatch: {on}"
             );
         }
         for protected in ["main", "deploy-"] {
