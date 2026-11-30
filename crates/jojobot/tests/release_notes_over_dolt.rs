@@ -10,12 +10,10 @@
 use std::sync::Arc;
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::testing::{begin_fresh_log, free_port, migrated_database, start_unhurried};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::mailbox::{MailboxName, Mailboxes, Message, NewMessage};
+use jojobot_domain::mailbox::{MailboxName, Message, NewMessage};
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 use jojobot_mcp::release_notes::{SYSTEM_SENDER, send_unsent_notes};
 
@@ -41,32 +39,21 @@ async fn a_start(
 ) -> (
     jojobot_domain::log::claims::Writes,
     jojobot_domain::log::claims::Reads,
-    Arc<dyn Mailboxes>,
+    Arc<jojobot_domain::log::mail::Mail>,
 ) {
-    // **As a start wires it**: the store takes part in the log, and every rail
-    // shares the one writer that serves it, so its writes run in that writer's job
-    // and the mail ledger reaches the same log.
-    let writer = jojobot_adapters::writer::Writer::default();
-    // The ledger opens before the reads are built, as it does at boot.
-    jojobot_adapters::testing::open_seam(&writer, pool).await;
-    let reads = jojobot_domain::log::claims::Reads::new(
-        writer
-            .claims_lender()
-            .expect("the opened ledger lends its State"),
-        Arc::new(|| Ok(())),
-    );
-    let memory = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
-        .serialised_by(writer.serial());
-    let owners = Arc::new(MemoryOwners::new(reads.clone()));
-    let bare_mail: Arc<dyn Mailboxes> =
-        Arc::new(DoltMailboxes::open(pool.clone(), owners).with_writer(writer.clone()));
-    let mailboxes: Arc<dyn Mailboxes> =
-        Arc::new(jojobot_adapters::fold::mail::FoldedMailboxes::new(bare_mail).with_writer(writer));
-    (memory, reads, mailboxes)
+    let world = jojobot_adapters::testing::TestStore::open(pool).await;
+    (
+        world.writes.clone(),
+        world.reads.clone(),
+        world.mail.clone(),
+    )
 }
 
 /// The messages the system sender left in one box, oldest first.
-async fn from_the_system(mailboxes: &Arc<dyn Mailboxes>, box_name: &str) -> Vec<Message> {
+async fn from_the_system(
+    mailboxes: &Arc<jojobot_domain::log::mail::Mail>,
+    box_name: &str,
+) -> Vec<Message> {
     mailboxes
         .sent_by(&[SYSTEM_SENDER])
         .await

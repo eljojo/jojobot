@@ -1,13 +1,12 @@
 //! Pushes — a message that lands in a person's box reaches their phone.
 //!
-//! A **bounded context beside Mailboxes**, in a table of its own: the mail rail
-//! stores messages and this stores the intent to tell somebody about one. The two
-//! share exactly one thing, a [`MessageId`].
+//! A push intent belongs to the mail event family. The State holds its message
+//! id, retry window and outcome beside the message it delivers.
 //!
 //! Three rules shape the whole context:
 //!
-//! * **The intent is written with the message.** A store that accepts a post to a
-//!   person's box also writes one row here, in the same transaction, so a restart
+//! * **The intent is written with the message.** A post to a person's box
+//!   appends its push intent in the same batch, so a restart
 //!   between the two loses nothing and a crash cannot leave a message with no
 //!   intent beside it.
 //! * **Delivery never touches the post.** Posting writes a row and returns. The
@@ -17,8 +16,8 @@
 //!   is no poller. A row is looked at when a post arrives or when its own retry
 //!   falls due, and a row older than the window is abandoned and named.
 //!
-//! The row holds no text. What is pushed is read from the message when it is sent,
-//! through the same port every other reader uses, so a handle written into a body
+//! The intent holds no text. What is pushed is read from the message when it is sent,
+//! through the same Mail handle every other reader uses, so a handle written into a body
 //! reads as the handle it answers to now.
 //!
 //! **This is user-agnostic software: no user PII, fixtures included.**
@@ -33,19 +32,6 @@ use crate::mailbox::{Message, MessageId};
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-/// **One push waiting to go out.** The row the outbox keeps for a message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Push {
-    /// The message this tells somebody about.
-    pub message: MessageId,
-    /// When the intent was written. The window is counted from here.
-    pub enqueued_at: Timestamp,
-    /// How many deliveries have failed so far.
-    pub attempts: u32,
-    /// The first moment this may be tried again.
-    pub next_attempt_at: Timestamp,
-}
-
 /// Why the outbox could not be read or written.
 #[derive(Debug, thiserror::Error)]
 pub enum PushError {
@@ -55,36 +41,6 @@ pub enum PushError {
     /// The store behind the outbox failed.
     #[error("the push outbox could not be reached: {0}")]
     Store(String),
-}
-
-/// **The durable list of pushes not yet delivered.**
-///
-/// Written by the mailbox store itself, in the transaction that accepts the post;
-/// this port is only the reading side and the three ways a row ends.
-#[async_trait]
-pub trait Outbox: Send + Sync {
-    /// Every pending push whose `next_attempt_at` is at or before `now`, oldest
-    /// first.
-    async fn due(&self, now: Timestamp) -> Result<Vec<Push>, PushError>;
-
-    /// The earliest `next_attempt_at` among the pending pushes, or `None` when
-    /// nothing is pending. What a runner sleeps until.
-    async fn next_due(&self) -> Result<Option<Timestamp>, PushError>;
-
-    /// The push went out. The row stays, marked sent, and is never due again.
-    async fn sent(&self, message: &MessageId, at: Timestamp) -> Result<(), PushError>;
-
-    /// The delivery failed: this is the `attempts`-th failure, and the next try
-    /// is no sooner than `next_attempt_at`.
-    async fn failed(
-        &self,
-        message: &MessageId,
-        attempts: u32,
-        next_attempt_at: Timestamp,
-    ) -> Result<(), PushError>;
-
-    /// The push will not be tried again. The row stays, marked abandoned.
-    async fn abandoned(&self, message: &MessageId, at: Timestamp) -> Result<(), PushError>;
 }
 
 /// **The one thing a post does about a push once its row is written**: tell

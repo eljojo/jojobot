@@ -10,7 +10,7 @@ rust-version.workspace = true
 # reverse.
 [dependencies]
 # async-trait: a port is I/O in its real adapter (the Dolt store), so the
-# port method is async. async-trait keeps it dyn-compatible (Arc<dyn Mailboxes>
+# port method is async. async-trait keeps it dyn-compatible (Arc<dyn Sessions>
 # and its kin) — no wire types leak in; this is still pure vocabulary.
 async-trait = { workspace = true }
 # jojobot-forward: a port states its method list once, and a test double that

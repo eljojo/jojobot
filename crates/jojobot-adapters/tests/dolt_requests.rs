@@ -124,7 +124,6 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::requests::DoltRequests;
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::fold::mail::FoldedMailboxes;
 use jojobot_adapters::fold::sessions::FoldedSessions;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
@@ -158,6 +157,15 @@ impl Store {
     fn writer(&self) -> jojobot_adapters::writer::Writer {
         self.folded.writer()
     }
+}
+
+fn mail_over(memory: &Store) -> jojobot_domain::log::mail::Mail {
+    let writer = memory.writer();
+    jojobot_domain::log::mail::Mail::over_log(
+        writer.family_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial())
 }
 
 async fn thing(memory: &Store, handle: &str, name: &str) -> EntityId {
@@ -327,9 +335,7 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
 // ── every covered write, in the real store ──────────────────────────────────
 
 use jiff::Timestamp;
-use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
-use jojobot_adapters::testing::AnyOwner;
-use jojobot_domain::mailbox::{Acting, MailboxError, MailboxName, Mailboxes, NewMessage};
+use jojobot_domain::mailbox::{Acting, MailboxError, MailboxName, NewMessage};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityPatch, FactPatch};
 
@@ -362,10 +368,8 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
             .await
             .into_folded(),
     );
-    let mail = FoldedMailboxes::new(Arc::new(
-        DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
-    ))
-    .with_writer(memory.writer());
+    let mail = mail_over(&memory);
+    thing(&memory, "bot:omega", "Omega").await;
     let me = thing(&memory, "bot:sigma", "Sigma").await;
     let day = date(2026, 9, 1);
 
@@ -590,7 +594,7 @@ async fn every_covered_write_spends_its_id_with_its_own_commit() {
         mailbox: inbox.clone(),
         body: body.to_string(),
         subject: None,
-        sender: "omega".to_string(),
+        sender: "bot:omega".to_string(),
         sent_at: Timestamp::now(),
         in_reply_to: None,
         sender_mail_waiting_at_send: None,
@@ -1674,10 +1678,7 @@ async fn a_rename_and_the_move_of_its_box_are_two_parts_in_the_real_store() {
             .await
             .into_folded(),
     );
-    let mail = FoldedMailboxes::new(Arc::new(
-        DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
-    ))
-    .with_writer(memory.writer());
+    let mail = mail_over(&memory);
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     let delta = thing(&memory, "bot:delta", "Delta").await;
     thing(&memory, "bot:sigma", "Sigma").await;
@@ -1739,10 +1740,7 @@ async fn a_bot_and_its_box_are_two_parts_and_a_box_another_call_opened_is_not_op
             .await
             .into_folded(),
     );
-    let mail = FoldedMailboxes::new(Arc::new(
-        DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
-    ))
-    .with_writer(memory.writer());
+    let mail = mail_over(&memory);
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     thing(&memory, "bot:sigma", "Sigma").await;
     let delta = EntityId("bot:delta".into());
@@ -1813,10 +1811,7 @@ async fn the_mail_a_post_took_for_its_sender_is_kept_with_the_part_that_took_it(
             .await
             .into_folded(),
     );
-    let mail = FoldedMailboxes::new(Arc::new(
-        DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
-    ))
-    .with_writer(memory.writer());
+    let mail = mail_over(&memory);
     let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
     thing(&memory, "bot:sigma", "Sigma").await;
     let inbox = MailboxName("sigma".into());
@@ -1825,12 +1820,13 @@ async fn the_mail_a_post_took_for_its_sender_is_kept_with_the_part_that_took_it(
         .expect("a box")
         .written()
         .expect("not blocked");
+    thing(&memory, "bot:omega", "Omega").await;
     let waiting = mail
         .post_message(NewMessage {
             mailbox: inbox.clone(),
             body: "waiting".to_string(),
             subject: None,
-            sender: "omega".to_string(),
+            sender: "bot:omega".to_string(),
             sent_at: Timestamp::now(),
             in_reply_to: None,
             sender_mail_waiting_at_send: None,
@@ -2036,10 +2032,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
             .await
             .into_folded(),
         );
-        let mail = FoldedMailboxes::new(Arc::new(
-            DoltMailboxes::open(pool.clone(), Arc::new(AnyOwner)).with_writer(memory.writer()),
-        ))
-        .with_writer(memory.writer());
+        let mail = mail_over(&memory);
         let sessions = FoldedSessions::new(
             Arc::new(DoltSessions::open(pool.clone()).with_writer(memory.writer())),
             jojobot_domain::session::history::WriteStamp::new(),
@@ -2054,7 +2047,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
         mailbox: inbox.clone(),
         body: body.to_string(),
         subject: None,
-        sender: "omega".to_string(),
+        sender: "bot:omega".to_string(),
         sent_at: Timestamp::now(),
         in_reply_to: None,
         sender_mail_waiting_at_send: None,
@@ -2067,6 +2060,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
     {
         jojobot_adapters::testing::TestStore::open(&pool).await;
         let (memory, mail, sessions, ledger) = rails(pool.clone()).await;
+        thing(&memory, "bot:omega", "Omega").await;
         milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
         thing(&memory, "bot:sigma", "Sigma").await;
         mail.create_mailbox(&inbox, &EntityId("bot:sigma".into()), None)
@@ -2176,11 +2170,14 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
     let (refused, spent) =
         spending("post_message", "r-mail", mail.post_message(note("second"))).await;
     assert!(refused.is_err() && !spent, "the mail resend is refused");
-    let posted: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM message")
-        .fetch_one(&pool)
-        .await
-        .expect("readable");
-    assert_eq!(posted, 1, "the second post stored no message");
+    assert_eq!(
+        mail.scan_messages()
+            .await
+            .expect("the shared State reads")
+            .len(),
+        1,
+        "the second post stored no message"
+    );
     let again = Scope::new(request_on("journal", "r-session"));
     let refused = within(
         Arc::clone(&again),

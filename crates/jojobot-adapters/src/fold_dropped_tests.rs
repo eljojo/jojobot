@@ -1,4 +1,4 @@
-//! **Every write verb of the mail, run and teaching folds, dropped after the store committed,
+//! **Every write verb of the run and teaching folds, dropped after the store committed,
 //! leaves the next read correct (decision log 292, rule 498).** The memory verbs are held over
 //! the log in `testing/log_cancel_twins.rs`.
 //!
@@ -19,8 +19,6 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jiff::civil::date;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::mailbox::{Acting, MailboxName, Mailboxes, MessageId, NewMessage, TakenBy};
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::session::history::WriteStamp;
 use jojobot_domain::session::testing::InMemorySessions;
@@ -29,10 +27,9 @@ use jojobot_domain::session::{
 };
 use jojobot_domain::teaching::Teachings;
 
-use crate::counted_rails::{CountedMailboxes, CountedSessions};
-use crate::fold::mail::FoldedMailboxes;
+use crate::counted_rails::CountedSessions;
 use crate::fold::sessions::FoldedSessions;
-use crate::fold_rails_battery::{MailRails, SessionRails};
+use crate::fold_rails_battery::SessionRails;
 
 /// **Drops a call once it has committed and hung.** `hung` resolves when the
 /// wrapper in front of the store has let the store commit and stopped answering.
@@ -280,174 +277,6 @@ async fn every_run_write_dropped(
     .await;
 }
 
-// ── mail ─────────────────────────────────────────────────────────────────────
-
-/// Everything the mail store answers that a write can change.
-async fn board_holds(direct: &dyn Mailboxes) -> String {
-    format!(
-        "{:?}|{:?}|{:?}",
-        direct.list_mailboxes().await,
-        direct.scan_messages().await,
-        direct.scan_message_events().await,
-    )
-}
-
-struct BoardRow<'a> {
-    folded: &'a FoldedMailboxes,
-    counted: &'a CountedMailboxes,
-    rails: &'a MailRails<'a>,
-}
-
-impl BoardRow<'_> {
-    async fn dropped<T>(&self, verb: &'static str, call: impl Future<Output = T>) {
-        self.folded
-            .rebuild()
-            .await
-            .expect("the image is full before the write");
-        let before = board_holds(self.rails.direct).await;
-        self.counted.calls.hang_after_next(verb);
-        let cancelled = dropped_once_hung(self.counted.calls.hung(), call).await;
-        assert!(cancelled, "{verb}: the call is cancelled");
-        self.counted.calls.release_hung();
-        self.folded.wait_for_writes().await;
-        assert_ne!(
-            before,
-            board_holds(self.rails.direct).await,
-            "{verb}: the call did not commit in the store"
-        );
-        self.rails.agree(&format!("after a dropped {verb}")).await;
-    }
-
-    /// A setup post that is not under test: it is followed to its end.
-    async fn post(&self, to: &str, sender: &str, body: &str, second: i64) -> MessageId {
-        self.folded
-            .post_message(message(to, sender, body, second))
-            .await
-            .expect("post")
-            .written()
-            .expect("not blocked")
-            .id
-    }
-}
-
-fn name(n: &str) -> MailboxName {
-    MailboxName(n.into())
-}
-
-fn message(to: &str, sender: &str, body: &str, second: i64) -> NewMessage {
-    NewMessage {
-        mailbox: name(to),
-        body: body.into(),
-        subject: Some(format!("about {body}")),
-        sender: sender.into(),
-        sent_at: at(second),
-        in_reply_to: None,
-        supersedes: None,
-        sender_mail_waiting_at_send: Some(0),
-        posted_by_session: Some("h0m3".into()),
-    }
-}
-
-/// **Each of the seven write verbs of the mail image, dropped after the store
-/// committed.**
-#[tokio::test]
-async fn a_mail_write_dropped_after_the_store_committed_leaves_the_image_correct() {
-    every_mail_write_dropped(
-        Arc::new(InMemoryMailboxes::knowing_any_owner()),
-        crate::writer::Writer::default(),
-    )
-    .await;
-}
-
-/// The mail table over any store whose owners all resolve.
-async fn every_mail_write_dropped(store: Arc<dyn Mailboxes>, writer: crate::writer::Writer) {
-    let counted = Arc::new(CountedMailboxes::new(store.clone()));
-    let folded = FoldedMailboxes::new(counted.clone()).with_writer(writer);
-    folded.rebuild().await.expect("the image loads");
-    let rails = MailRails {
-        folded: &folded,
-        direct: &*store,
-        counted: &counted,
-        switched: &[],
-    };
-    let row = BoardRow {
-        folded: &folded,
-        counted: &counted,
-        rails: &rails,
-    };
-
-    for (n, owner) in [("gamma", "bot:gamma"), ("delta", "bot:delta")] {
-        folded
-            .create_mailbox(&name(n), &id(owner), None)
-            .await
-            .expect("create")
-            .written()
-            .expect("not blocked");
-    }
-    // The mail the rows act on, posted and followed in full.
-    row.post("gamma", "delta", "for the delivery", 10).await;
-    let taken = row.post("delta", "gamma", "to take by id", 20).await;
-    let processed = row.post("delta", "gamma", "to process", 30).await;
-    let doubtful = row.post("delta", "gamma", "to set aside", 40).await;
-
-    row.dropped(
-        "create_mailbox",
-        folded.create_mailbox(&name("epsilon"), &id("bot:epsilon"), None),
-    )
-    .await;
-
-    row.dropped(
-        "post_message",
-        folded.post_message(message(
-            "gamma",
-            "delta",
-            "written, then the caller left",
-            50,
-        )),
-    )
-    .await;
-
-    row.dropped(
-        "read_mailbox",
-        folded.read_mailbox(&name("gamma"), TakenBy::Reading, Acting::anyone_anytime()),
-    )
-    .await;
-
-    row.dropped(
-        "read_message",
-        folded.read_message(&taken, Acting::anyone_anytime()),
-    )
-    .await;
-
-    row.dropped(
-        "mark_processed",
-        folded.mark_processed(
-            &processed,
-            &name("delta"),
-            Some("done"),
-            Acting::anyone_anytime(),
-        ),
-    )
-    .await;
-
-    row.dropped(
-        "quarantine",
-        folded.quarantine(
-            &doubtful,
-            &name("delta"),
-            "not trusted",
-            Acting::unnamed(at(80)),
-        ),
-    )
-    .await;
-
-    row.dropped(
-        "repoint_owner",
-        folded.repoint_owner(&id("bot:gamma"), &id("bot:psi")),
-    )
-    .await;
-}
-
 // ── teachings ────────────────────────────────────────────────────────────────
 
 struct AfterTeachingAppend {
@@ -571,11 +400,10 @@ async fn every_teaching_write_dropped(
 /// answers rather than to a fake's.
 mod over_the_real_store {
     use super::*;
-    use crate::dolt::mailboxes::DoltMailboxes;
     use crate::dolt::sessions::DoltSessions;
     use crate::dolt::tests::free_port;
     use crate::dolt::{Dolt, migrate};
-    use crate::testing::{AnyOwner, Scratch, migrated_database};
+    use crate::testing::{Scratch, migrated_database};
 
     /// A store of its own, migrated and seeded with the shipped kinds.
     async fn database(server: &Dolt, what: &str) -> sqlx::MySqlPool {
@@ -602,22 +430,6 @@ mod over_the_real_store {
                     .with_writer(writer.clone()),
             ),
             stamp,
-            writer,
-        )
-        .await;
-        server.stop().await;
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_mail_write_dropped_after_the_real_store_committed_leaves_the_image_correct() {
-        let scratch = Scratch::new("dropped-mail");
-        let mut server = Dolt::start(&scratch.0, free_port())
-            .await
-            .expect("the store comes up");
-        let pool = database(&server, "dropped_mail").await;
-        let writer = crate::writer::Writer::default();
-        every_mail_write_dropped(
-            Arc::new(DoltMailboxes::open(pool, Arc::new(AnyOwner)).with_writer(writer.clone())),
             writer,
         )
         .await;

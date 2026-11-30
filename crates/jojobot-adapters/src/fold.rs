@@ -22,7 +22,6 @@
 //! this assumption breaks first.
 
 pub mod claims_view;
-pub mod mail;
 pub mod sessions;
 mod uncertain;
 

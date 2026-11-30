@@ -14,8 +14,8 @@ use jojobot::auth::IssuerEndpoints;
 use jojobot::config::UiConfig;
 use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
+use jojobot_domain::log::mail::Mail;
+use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
@@ -200,11 +200,7 @@ pub async fn seed_over_writes(store: &jojobot_domain::log::claims::Writes) {
 
 /// **The mail and the runs of the board's bot**: the box it owns, three messages waiting in
 /// `new`, one run of it and two beats in that run's chronology.
-async fn seed_mail_and_runs(
-    bot: &EntityId,
-    mailboxes: &InMemoryMailboxes,
-    sessions: &InMemorySessions,
-) {
+async fn seed_mail_and_runs(bot: &EntityId, mailboxes: &Mail, sessions: &InMemorySessions) {
     let box_name = MailboxName("otto".to_string());
     mailboxes
         .create_mailbox(&box_name, bot, None)
@@ -301,7 +297,7 @@ async fn seed_mail_and_runs(
 /// with the mail and the runs the pages read. No memory port stands anywhere in it.
 pub struct LogBoard {
     pub stack: support::log_stack::LogStack,
-    pub mailboxes: Arc<InMemoryMailboxes>,
+    pub mailboxes: Arc<Mail>,
     pub sessions: Arc<InMemorySessions>,
     /// **Set to make the State unable to answer**: the reads of [`LogBoard::reads`] are held
     /// behind a gate that is closed while this is set.
@@ -430,6 +426,19 @@ pub async fn seeded_log_board() -> LogBoard {
 /// [`seeded_log_board`] on a stated clock, for a case whose pages order by the day of a write.
 pub async fn seeded_log_board_at(clock: jojobot_domain::clock::Clock) -> LogBoard {
     let board = otto_without_mail_over_the_log_at(clock).await;
+    board
+        .stack
+        .harness
+        .writes
+        .add_entity(NewEntity::new(
+            EntityId("bot:gamma".into()),
+            "Gamma",
+            "the fixture roster",
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
     seed_mail_and_runs(
         &EntityId("bot:otto".into()),
         &board.mailboxes,
@@ -442,14 +451,10 @@ pub async fn seeded_log_board_at(clock: jojobot_domain::clock::Clock) -> LogBoar
 /// **Otto without a box**: the seeded roster and the bot, with no mailbox, no message and no
 /// run, for a case that builds the bot's box up from nothing.
 pub async fn otto_without_mail_over_the_log_at(clock: jojobot_domain::clock::Clock) -> LogBoard {
-    let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let sessions = Arc::new(InMemorySessions::new());
-    let stack = support::log_stack::LogStack::boot(
-        clock,
-        &(sessions.clone() as Arc<dyn Sessions>),
-        &(mailboxes.clone() as Arc<dyn Mailboxes>),
-    )
-    .await;
+    let stack =
+        support::log_stack::LogStack::boot(clock, &(sessions.clone() as Arc<dyn Sessions>)).await;
+    let mailboxes = stack.harness.mail.clone();
     seed_over_writes(&stack.harness.writes).await;
     let bot = EntityId("bot:otto".into());
     stack
@@ -514,7 +519,7 @@ pub async fn spawn_log_jojobot_searching(
     );
     let served = board.stack.app_state(
         addr,
-        board.mailboxes.clone() as Arc<dyn Mailboxes>,
+        board.mailboxes.clone(),
         board.sessions.clone() as Arc<dyn Sessions>,
         clock,
     );
@@ -603,7 +608,7 @@ pub const OPERATOR_BODY: &str = "the operator-only figure is 4242";
 pub const OPERATOR_SUBJECT: &str = "A report for the operator";
 
 /// **The operator's box and two messages**: one to the operator and one to a bot.
-async fn operator_mail(mailboxes: &InMemoryMailboxes, operator: &EntityId) -> OperatorMail {
+async fn operator_mail(mailboxes: &Mail, operator: &EntityId) -> OperatorMail {
     let box_name = MailboxName::named_for(operator);
     mailboxes
         .create_mailbox(&box_name, operator, None)

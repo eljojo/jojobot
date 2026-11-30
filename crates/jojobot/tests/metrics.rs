@@ -283,16 +283,12 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                     matches!(value.as_str(), "ok" | "refused" | "store_error")
                 }
                 "outcome" => ends.contains(value.as_str()),
-                "rail" => matches!(
-                    value.as_str(),
-                    "mailboxes" | "sessions" | "teachings" | "requests"
-                ),
+                "rail" => matches!(value.as_str(), "sessions" | "teachings" | "requests"),
                 "operation" => {
                     use jojobot_adapters::observe::{
-                        MailboxOperation, RequestOperation, SessionOperation, TeachingOperation,
+                        RequestOperation, SessionOperation, TeachingOperation,
                     };
-                    MailboxOperation::ALL.iter().any(|op| op.as_str() == value)
-                        || SessionOperation::ALL.iter().any(|op| op.as_str() == value)
+                    SessionOperation::ALL.iter().any(|op| op.as_str() == value)
                         || TeachingOperation::ALL.iter().any(|op| op.as_str() == value)
                         || RequestOperation::ALL.iter().any(|op| op.as_str() == value)
                 }

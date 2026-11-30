@@ -1,4 +1,4 @@
-//! **The in-memory image of sessions and mail (decision log 292),
+//! **The in-memory image of sessions (decision log 292),
 //! held to the store it mirrors.**
 //!
 //! The walks in [`crate::fold_rails_battery`] write every kind of write through
@@ -9,15 +9,11 @@
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::session::testing::InMemorySessions;
 
-use crate::counted_rails::{CountedMailboxes, CountedSessions};
-use crate::fold::mail::FoldedMailboxes;
+use crate::counted_rails::CountedSessions;
 use crate::fold::sessions::FoldedSessions;
-use crate::fold_rails_battery::{
-    MailRails, SessionRails, walk_every_kind_of_mail_write, walk_every_kind_of_session_write,
-};
+use crate::fold_rails_battery::{SessionRails, walk_every_kind_of_session_write};
 
 /// The session reads served from memory once the image has loaded. Each read is
 /// added here in the commit that switches it.
@@ -39,18 +35,6 @@ const SWITCHED_SESSIONS: &[&str] = &[
     "live_by_agent",
 ];
 
-/// The mail reads served from memory once the image has loaded.
-const SWITCHED_MAIL: &[&str] = &[
-    "list_mailboxes",
-    "scan_messages",
-    "message_by_id",
-    "messages_by_id",
-    "sent_by",
-    "read_mailbox",
-    "read_mailbox",
-    "message_history",
-];
-
 async fn session_walk(switched: &[&str]) {
     session_walk_over(Arc::new(InMemorySessions::new()), switched).await;
 }
@@ -68,31 +52,12 @@ async fn session_walk_over(store: Arc<InMemorySessions>, switched: &[&str]) {
     walk_every_kind_of_session_write(&rails).await;
 }
 
-async fn mail_walk(switched: &[&str]) {
-    let store = Arc::new(InMemoryMailboxes::new());
-    let counted = Arc::new(CountedMailboxes::new(store.clone()));
-    let folded = FoldedMailboxes::new(counted.clone());
-    folded.rebuild().await.expect("the image loads");
-    let rails = MailRails {
-        folded: &folded,
-        direct: &*store,
-        counted: &counted,
-        switched,
-    };
-    walk_every_kind_of_mail_write(&rails).await;
-}
-
 /// **The instrument first.** With nothing switched the walk compares an image
 /// that forwards every read with the store, so it can only pass; a failure here
 /// is the battery disagreeing with itself and says nothing about the image.
 #[tokio::test]
 async fn the_session_battery_agrees_with_an_image_that_serves_nothing_from_memory() {
     session_walk(&[]).await;
-}
-
-#[tokio::test]
-async fn the_mail_battery_agrees_with_an_image_that_serves_nothing_from_memory() {
-    mail_walk(&[]).await;
 }
 
 /// **A store that keeps no list of its charter changes still has its runs in
@@ -115,85 +80,6 @@ async fn a_store_with_no_charter_list_still_serves_the_other_session_reads_from_
 #[tokio::test]
 async fn switched_session_reads_answer_from_memory_exactly_as_the_store_does() {
     session_walk(SWITCHED_SESSIONS).await;
-}
-
-#[tokio::test]
-async fn switched_mail_reads_answer_from_memory_exactly_as_the_store_does() {
-    mail_walk(SWITCHED_MAIL).await;
-}
-
-/// **An event the image appends itself is numbered from one, in order, and says
-/// who made it.** The battery holds the image to the store, and both make their
-/// events with the same function, so this case pins the values by literal: a
-/// number that was wrong in both would pass the battery.
-#[tokio::test]
-async fn an_event_the_image_appends_is_numbered_and_attributed_as_written() {
-    use jojobot_domain::mailbox::{
-        Acting, MailboxName, Mailboxes, MessageEventKind, MessageState, NewMessage, TakenBy,
-    };
-    let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
-    let folded = FoldedMailboxes::new(store);
-    folded.rebuild().await.expect("the image loads");
-    let at = |second: i64| {
-        jiff::Timestamp::from_second(1_790_000_000 + second).expect("a valid instant")
-    };
-    let inbox = MailboxName("gamma".into());
-    folded
-        .create_mailbox(
-            &inbox,
-            &jojobot_domain::memory::EntityId("bot:gamma".into()),
-            None,
-        )
-        .await
-        .expect("create")
-        .written()
-        .expect("not blocked");
-    let posted = folded
-        .post_message(NewMessage {
-            mailbox: inbox.clone(),
-            body: "one".into(),
-            subject: None,
-            sender: "delta".into(),
-            sent_at: at(0),
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        })
-        .await
-        .expect("post")
-        .written()
-        .expect("not blocked");
-    folded
-        .read_mailbox(&inbox, TakenBy::Reading, Acting::by("run-a", at(5)))
-        .await
-        .expect("delivery");
-    folded
-        .mark_processed(
-            &posted.id,
-            &posted.mailbox,
-            Some("  done  "),
-            Acting::by("run-b", at(6)),
-        )
-        .await
-        .expect("processed");
-
-    let history = folded
-        .message_history(&posted.id)
-        .await
-        .expect("the image answers");
-
-    assert_eq!(
-        history.iter().map(|e| e.ordinal).collect::<Vec<_>>(),
-        vec![1, 2]
-    );
-    assert_eq!(history[0].kind, MessageEventKind::Read);
-    assert_eq!(history[0].by_session.as_deref(), Some("run-a"));
-    assert_eq!(history[0].prior_state, MessageState::New);
-    assert_eq!(history[1].kind, MessageEventKind::Processed);
-    assert_eq!(history[1].by_session.as_deref(), Some("run-b"));
-    assert_eq!(history[1].prior_state, MessageState::Read);
-    assert_eq!(history[1].notes.as_deref(), Some("done"));
 }
 
 /// **How the first begin's answer is lost after its commit landed.**
@@ -364,54 +250,6 @@ async fn a_sessions_image_that_failed_to_fill_is_filled_again_by_the_next_write(
     assert_eq!(read.focus, "reading the hand-off");
 }
 
-#[tokio::test]
-async fn a_mail_image_that_failed_to_fill_is_filled_again_by_the_next_write() {
-    use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
-    let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
-    let counted = Arc::new(CountedMailboxes::new(store.clone()));
-    let folded = FoldedMailboxes::new(counted.clone());
-    counted.calls.set_unreachable(true);
-    folded
-        .rebuild()
-        .await
-        .expect_err("the store cannot be reached");
-    counted.calls.set_unreachable(false);
-
-    folded
-        .create_mailbox(
-            &MailboxName("alpha".into()),
-            &jojobot_domain::memory::EntityId("bot:alpha".into()),
-            None,
-        )
-        .await
-        .expect("the box is made");
-    let posted = folded
-        .post_message(NewMessage {
-            mailbox: MailboxName("alpha".into()),
-            body: "written after the store came back".into(),
-            subject: None,
-            sender: "beta".into(),
-            sent_at: jiff::Timestamp::UNIX_EPOCH,
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
-        .await
-        .expect("the post lands")
-        .written()
-        .expect("nothing blocks it");
-
-    counted.calls.reset();
-    let read = folded
-        .message_by_id(&posted.id)
-        .await
-        .expect("the image answers")
-        .expect("the message is held");
-    assert_eq!(counted.calls.reads(), 0, "{:?}", counted.calls.seen());
-    assert_eq!(read.body, "written after the store came back");
-}
-
 /// **A write whose future is dropped after the store committed leaves the next
 /// read correct.** The runs image: an entry was appended in the store and the
 /// caller left before the image followed it.
@@ -469,52 +307,5 @@ async fn a_dropped_append_leaves_the_next_read_of_the_run_correct() {
     assert_eq!(
         in_image.entries, in_store.entries,
         "the image misses a committed append"
-    );
-}
-
-/// The mail image: a message was posted in the store and the caller left.
-#[tokio::test]
-async fn a_dropped_post_leaves_the_next_read_of_the_board_correct() {
-    use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
-    let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
-    let counted = Arc::new(CountedMailboxes::new(store.clone()));
-    let folded = FoldedMailboxes::new(counted.clone());
-    folded.rebuild().await.expect("the image loads");
-    folded
-        .create_mailbox(
-            &MailboxName("alpha".into()),
-            &jojobot_domain::memory::EntityId("bot:alpha".into()),
-            None,
-        )
-        .await
-        .expect("the box is made");
-
-    counted.calls.hang_after_next("post_message");
-    let waited = crate::fold_dropped_tests::cancelled_after_commit(
-        counted.calls.hung(),
-        folded.post_message(NewMessage {
-            mailbox: MailboxName("alpha".into()),
-            body: "written, then the caller left".into(),
-            subject: None,
-            sender: "beta".into(),
-            sent_at: jiff::Timestamp::UNIX_EPOCH,
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        }),
-    )
-    .await;
-    assert!(waited.is_err(), "the post is cancelled: {waited:?}");
-    counted.calls.release_hung();
-    folded.wait_for_writes().await;
-    let in_store = store.scan_messages().await.expect("the store answers");
-    assert_eq!(in_store.len(), 1, "the post committed in the store");
-
-    let in_image = folded.scan_messages().await.expect("the image answers");
-    assert_eq!(
-        in_image.len(),
-        in_store.len(),
-        "the image misses a committed post"
     );
 }

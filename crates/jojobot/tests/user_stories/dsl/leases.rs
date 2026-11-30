@@ -39,7 +39,6 @@ impl Story {
         Self::spawn_with(
             &self.bot,
             self.world.clone(),
-            self.mail.clone(),
             self.runs.clone(),
             Timing {
                 after: None,

@@ -185,9 +185,8 @@ pub struct Jojobot {
     /// separately because it is a different port, not a second store: in
     /// production both are the one indexed adapter.
     search: Arc<dyn Search>,
-    /// The Mailboxes port — a **separate bounded context**, with its own store
-    /// and its own vocabulary. It shares nothing with Memory but this
-    /// handler.
+    /// Mail has its own vocabulary and borrows its family from the same writer
+    /// State as claims.
     mailboxes: Arc<Mail>,
     /// The Sessions port — a third context, on its own board.
     sessions: Arc<dyn Sessions>,

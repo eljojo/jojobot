@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use jojobot::AppState;
 use jojobot_domain::log::claims::{Reads, Writes};
-use jojobot_domain::mailbox::Mailboxes;
+use jojobot_domain::log::mail::Mail;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::session::Sessions;
 
@@ -20,7 +20,7 @@ pub fn app_state(
     reads: Reads,
     writes: Writes,
     search: Arc<dyn Search>,
-    mailboxes: Arc<dyn Mailboxes>,
+    mailboxes: Arc<Mail>,
     sessions: Arc<dyn Sessions>,
 ) -> AppState {
     AppState {

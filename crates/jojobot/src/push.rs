@@ -336,12 +336,13 @@ async fn run(
 mod tests {
     use super::*;
 
-    use jojobot_domain::mailbox::testing::InMemoryMailboxes;
+    use jojobot_domain::log::LogError;
+    use jojobot_domain::log::mail::PushEnd;
+    use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
     use jojobot_domain::mailbox::{Guarded, MailboxName, NewMessage};
-    use jojobot_domain::memory::EntityId;
-    use jojobot_domain::push::testing::{
-        Call, FakeNotifier, FlakyOutbox, InMemoryOutbox, Standing,
-    };
+    use jojobot_domain::memory::{EntityId, NewEntity};
+    use jojobot_domain::push::testing::FakeNotifier;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     const QUICK: Policy = Policy {
         first_delay: Duration::from_millis(30),
@@ -349,37 +350,91 @@ mod tests {
         window: Duration::from_secs(60),
     };
 
-    /// A store that pushes, with one message already in the person's box and the
-    /// runner started over an outbox that fails as told. The runner is returned
-    /// so it lives for the case.
-    async fn running(
-        flaky: impl FnOnce(&FlakyOutbox),
-    ) -> (Runner, Arc<InMemoryOutbox>, Arc<FakeNotifier>) {
+    /// Faults on the generic State port leave the real queue and push policy in the path.
+    struct Failures {
+        inner: Arc<dyn FamilyPort>,
+        reads: AtomicU32,
+        writes: AtomicU32,
+    }
+    fn spend(left: &AtomicU32) -> bool {
+        left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+    }
+    impl FamilyLender for Failures {
+        fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
+            !spend(&self.reads) && self.inner.lend(read)
+        }
+    }
+    #[async_trait::async_trait]
+    impl FamilyPort for Failures {
+        async fn settle(&self) -> Result<(), LogError> {
+            self.inner.settle().await
+        }
+        async fn submit(
+            &self,
+            receipt: Option<(jojobot_domain::request::Reservation, String)>,
+            members: Vec<Member>,
+            at: Timestamp,
+        ) -> Result<(), LogError> {
+            if spend(&self.writes) {
+                if let Some((held, _)) = receipt {
+                    held.failed();
+                }
+                return Err(LogError::Store("the fixture refused the append".into()));
+            }
+            self.inner.submit(receipt, members, at).await
+        }
+        fn needs_the_writer(&self) -> bool {
+            self.inner.needs_the_writer()
+        }
+    }
+    struct Rows {
+        _world: jojobot_adapters::testing::log_harness::LogHarness,
+        port: Arc<dyn FamilyPort>,
+        message: jojobot_domain::mailbox::MessageId,
+    }
+    impl Rows {
+        fn outcome(&self) -> Option<PushEnd> {
+            let mut outcome = None;
+            assert!(self.port.lend(&mut |view| {
+                outcome = view
+                    .mail
+                    .push_of(&self.message)
+                    .and_then(|push| push.ended.as_ref().map(|(end, _)| *end));
+            }));
+            outcome
+        }
+    }
+    async fn running(reads: u32, writes: u32) -> (Runner, Rows, Arc<FakeNotifier>) {
         let notifier = Arc::new(FakeNotifier::new());
-        let (runner, rows) = running_with(flaky, notifier.clone()).await;
+        let (runner, rows) = running_with(reads, writes, notifier.clone()).await;
         (runner, rows, notifier)
     }
-
-    /// [`running`] over a notifier of the caller's.
-    async fn running_with(
-        flaky: impl FnOnce(&FlakyOutbox),
-        notifier: Arc<dyn Notifier>,
-    ) -> (Runner, Arc<InMemoryOutbox>) {
-        let boxes = Arc::new(InMemoryMailboxes::knowing_any_owner().pushing());
-        boxes
-            .create_mailbox(
-                &MailboxName("person-ned-flanders".into()),
-                &EntityId("person:ned-flanders".into()),
-                None,
-            )
+    async fn running_with(reads: u32, writes: u32, notifier: Arc<dyn Notifier>) -> (Runner, Rows) {
+        let world =
+            jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[])
+                .await;
+        let owner = EntityId("person:ned-flanders".into());
+        world
+            .writes
+            .add_entity(NewEntity::new(owner.clone(), "Ned Flanders", "fixture"))
             .await
-            .expect("a box");
+            .unwrap()
+            .written()
+            .unwrap();
+        let boxes = (*world.mail).clone().pushing();
+        boxes
+            .create_mailbox(&MailboxName("person-ned-flanders".into()), &owner, None)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
         let posted = boxes
             .post_message(NewMessage {
                 mailbox: MailboxName("person-ned-flanders".into()),
                 body: "a body".into(),
                 subject: Some("a subject".into()),
-                sender: "gamma".into(),
+                sender: "jojobot".into(),
                 sent_at: Timestamp::now(),
                 in_reply_to: None,
                 supersedes: None,
@@ -387,13 +442,31 @@ mod tests {
                 posted_by_session: None,
             })
             .await
-            .expect("the post lands");
-        assert!(matches!(posted, Guarded::Written(_)), "{posted:?}");
-        let rows = boxes.outbox();
-        let outbox = Arc::new(FlakyOutbox::over(rows.clone()));
-        flaky(&outbox);
-        let runner = Runner::start(outbox, boxes, notifier, QUICK);
-        (runner, rows)
+            .unwrap();
+        let Guarded::Written(posted) = posted else {
+            panic!("the post did not land: {posted:?}")
+        };
+        let port = world.writer().family_port();
+        let mail = Arc::new(
+            Mail::over_log(
+                Arc::new(Failures {
+                    inner: port.clone(),
+                    reads: AtomicU32::new(reads),
+                    writes: AtomicU32::new(writes),
+                }),
+                jojobot_domain::clock::Clock::Real,
+            )
+            .serialised_by(world.writer().serial()),
+        );
+        let runner = Runner::start(mail, notifier, QUICK);
+        (
+            runner,
+            Rows {
+                _world: world,
+                port,
+                message: posted.id,
+            },
+        )
     }
 
     /// **A notifier whose delivery is held until the case lets it go.** It says
@@ -427,7 +500,7 @@ mod tests {
             released: Arc::new(tokio::sync::Notify::new()),
             ended: std::sync::atomic::AtomicUsize::new(0),
         });
-        let (runner, _rows) = running_with(|_| {}, gate.clone()).await;
+        let (runner, _rows) = running_with(0, 0, gate.clone()).await;
         gate.entered.notified().await;
         let runner = Arc::new(runner);
         let stopping = runner.clone();
@@ -464,11 +537,11 @@ mod tests {
     /// own timer once the store answers.
     #[tokio::test]
     async fn a_store_error_on_a_pass_is_retried_on_the_runners_own_timer() {
-        let (_runner, rows, notifier) = running(|o| o.fail_next(Call::Due, 1)).await;
+        let (_runner, rows, notifier) = running(1, 0).await;
         assert!(
-            within_three_seconds(|| rows.rows()[0].standing == Standing::Sent).await,
+            within_three_seconds(|| rows.outcome() == Some(PushEnd::Sent)).await,
             "the push was never sent: {:?}",
-            rows.rows()
+            rows.outcome()
         );
         assert_eq!(notifier.delivered().len(), 1);
     }
@@ -477,11 +550,11 @@ mod tests {
     /// on the next unrelated nudge, and ends marked sent.
     #[tokio::test]
     async fn a_push_the_store_could_not_mark_sent_is_marked_on_the_next_timed_pass() {
-        let (_runner, rows, notifier) = running(|o| o.fail_next(Call::Sent, 1)).await;
+        let (_runner, rows, notifier) = running(0, 1).await;
         assert!(
-            within_three_seconds(|| rows.rows()[0].standing == Standing::Sent).await,
+            within_three_seconds(|| rows.outcome() == Some(PushEnd::Sent)).await,
             "the push was never marked sent: {:?}",
-            rows.rows()
+            rows.outcome()
         );
         assert_eq!(
             notifier.delivered().len(),
@@ -496,7 +569,7 @@ mod tests {
     /// tried again more than once.
     #[tokio::test]
     async fn a_store_that_keeps_failing_is_retried_at_the_policys_pace() {
-        let (_runner, _rows, notifier) = running(|o| o.fail_next(Call::Sent, u32::MAX)).await;
+        let (_runner, _rows, notifier) = running(0, u32::MAX).await;
         tokio::time::sleep(Duration::from_millis(500)).await;
         let tries = notifier.delivered().len();
         assert!(tries >= 2, "the push was not tried again: {tries}");

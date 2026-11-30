@@ -3,9 +3,8 @@
 //! writes through a verb finds the write through `recall` and `search`, because the follower
 //! tells the index and the reads answer from the State the writes landed in.
 //!
-//! **The memory port is still beside it.** `AppState.memory` and the mail and session
-//! decorators take one until their parts of step 6 land, so a caller hands one in; nothing
-//! the stack reads or writes goes through it.
+//! Mail and claims share the harness's writer State. Sessions remain a supplied port until
+//! their event-family switch.
 
 // A binary that includes this file reaches for one function of it.
 #![allow(dead_code)]
@@ -69,15 +68,10 @@ impl LogStack {
     /// **A stack booted the way the binary boots one**: the kinds and the declarations the
     /// build ships, the records it supplies, then the startup passes (the handle registry,
     /// the shipped identities with their boxes, the instance record, the shipped types).
-    pub async fn boot(
-        clock: Clock,
-        sessions: &Arc<dyn Sessions>,
-        mailboxes: &Arc<Mail>,
-    ) -> LogStack {
-        Self::open(clock, None)
-            .await
-            .start(clock, sessions, mailboxes)
-            .await
+    pub async fn boot(clock: Clock, sessions: &Arc<dyn Sessions>) -> LogStack {
+        let opened = Self::open(clock, None).await;
+        let mail = opened.harness.mail.clone();
+        opened.start(clock, sessions, &mail).await
     }
 
     /// **The harness, the index over its State and the search over that index**, with no

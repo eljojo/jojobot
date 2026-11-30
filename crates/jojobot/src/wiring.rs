@@ -678,16 +678,11 @@ pub async fn boot_store_observed(
     // by here, so the State exists, and every row the passes below write has an event.
     bare_memory.start_journaling();
 
-    // **The ports mail and sessions are served from.** Rows in the SQL store,
-    // both over the one pool.
-    //
-    // The owner index is the production one and it reads Memory: a box is
-    // created FOR somebody, the entity world is somewhere else now, and "does
-    // this handle resolve" is the whole of what crosses. It reads through the
-    // projection so a bot created this session is an owner this session.
+    // Activate mail before serving its shared State. Sessions retain their
+    // SQL-backed port until their family switch.
     let known = served.reads().list_entities(None).await?;
     let former = served.reads().former_handles().await?;
-    timed(
+    Box::pin(timed(
         "mail-import",
         jojobot_adapters::mail_import::import_mail_once(
             &served.writer(),
@@ -696,7 +691,7 @@ pub async fn boot_store_observed(
             &former,
             clock.now(),
         ),
-    )
+    ))
     .await
     .map_err(|error| anyhow::anyhow!("MAIL IMPORT UNAVAILABLE — {error}"))?;
     let mail = Mail::over_log(served.writer().family_port(), clock)
@@ -1665,7 +1660,6 @@ mod tests {
     #[tokio::test]
     async fn a_cancelled_session_append_stays_findable_through_the_assembled_stack() {
         use jojobot_adapters::counted_rails::CountedSessions;
-        use jojobot_domain::mailbox::testing::InMemoryMailboxes;
         use jojobot_domain::memory::search::{Hit, SearchQuery};
         use jojobot_domain::session::testing::InMemorySessions;
         use jojobot_domain::session::{NewEntry, NewSession, Sid};
@@ -1679,7 +1673,7 @@ mod tests {
         let wired = assemble_ports(
             indexed,
             Arc::new(world.reads.clone()),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
+            world.mail.clone(),
             counted.clone(),
             bare.write_stamp(),
             Clock::Real,
@@ -2060,22 +2054,17 @@ mod tests {
         store.stop().await;
     }
 
-    /// **The images of mail and runs sit inside the whole assembled stack.** A
-    /// filled image answers from memory, so a write made AROUND the stack,
-    /// straight to the bare store, is invisible to a read through the outermost
-    /// port; and a write made THROUGH it is visible. The first alone would pass
-    /// on a stack that dropped the image and the second alone on one that never
-    /// read the store, so the pair is the proof.
+    /// Mail reads share the writer State through every handle. Runs still read their
+    /// image until their event-family switch, so a direct run-store write stays outside it.
     #[tokio::test]
-    async fn mail_and_runs_are_held_in_memory_inside_the_assembled_stack() {
-        use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-        use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
+    async fn mail_uses_the_shared_state_and_runs_keep_their_image_inside_the_assembled_stack() {
+        use jojobot_domain::mailbox::{MailboxName, NewMessage};
         use jojobot_domain::session::testing::InMemorySessions;
         use jojobot_domain::session::{NewSession, Sessions, Sid};
 
         let world = LogHarness::boot(&Default::default(), &[]).await;
         let indexed = Arc::new(world.indexed().await);
-        let mail = Arc::new(InMemoryMailboxes::knowing_any_owner());
+        let mail = world.mail.clone();
         let runs = Arc::new(InMemorySessions::new());
         let wired = assemble_ports(
             indexed,
@@ -2085,8 +2074,21 @@ mod tests {
             runs.write_stamp(),
             Clock::Real,
         );
-        wired.mail_image.rebuild().await.expect("the board fills");
         wired.sessions_image.rebuild().await.expect("the runs fill");
+
+        for (handle, name) in [("bot:gamma", "Gamma"), ("bot:delta", "Delta")] {
+            world
+                .writes
+                .add_entity(jojobot_domain::memory::NewEntity::new(
+                    EntityId(handle.into()),
+                    name,
+                    "fixture",
+                ))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
 
         let new_run = |id: &str, sid: &str| NewSession {
             bot: EntityId("bot:gamma".into()),
@@ -2102,7 +2104,7 @@ mod tests {
             mailbox: MailboxName("gamma".into()),
             body: body.into(),
             subject: None,
-            sender: "delta".into(),
+            sender: "bot:delta".into(),
             sent_at: "2026-01-01T00:00:00Z".parse().expect("a fixed instant"),
             in_reply_to: None,
             supersedes: None,
@@ -2145,7 +2147,7 @@ mod tests {
             "a run begun through the outermost port is visible from it"
         );
 
-        // Around the stack, straight to the bare stores: the images answer.
+        // A second Mail handle still uses this State; the session store remains beneath its image.
         mail.post_message(post("around the stack"))
             .await
             .expect("post ok")
@@ -2156,8 +2158,8 @@ mod tests {
             .expect("begin ok");
         assert_eq!(
             wired.mailboxes.scan_messages().await.expect("scan").len(),
-            1,
-            "the board is answered from memory, so a write around the stack is not seen"
+            2,
+            "both Mail handles read the State their shared writer applied"
         );
         assert_eq!(
             wired.sessions.all_sessions().await.expect("list").len(),

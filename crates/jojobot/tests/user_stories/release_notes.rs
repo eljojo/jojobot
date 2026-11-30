@@ -226,7 +226,7 @@ fn delivered(answer: &Value) -> &Vec<Value> {
 /// **A bot an older build made**, with its box, written into the stores under the
 /// server: it holds no record of what it was told.
 async fn an_old_bot(story: &Story, slug: &str, name: &str) {
-    use jojobot_domain::mailbox::{MailboxName, Mailboxes};
+    use jojobot_domain::mailbox::MailboxName;
     use jojobot_domain::memory::{EntityId, NewEntity};
     let id = EntityId(format!("bot:{slug}"));
     story

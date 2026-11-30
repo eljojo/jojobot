@@ -77,7 +77,7 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
             indexed.index(),
             vec![indexed],
         )),
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+        harness.mail.clone(),
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
     );
     state.registry = jojobot::wiring::run_startup_passes(

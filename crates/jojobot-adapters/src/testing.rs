@@ -381,6 +381,8 @@ pub struct TestStore {
     /// calls, on the real clock. A case that acts out a day takes its own from
     /// [`at`](Self::at).
     pub writes: jojobot_domain::log::claims::Writes,
+    /// Mail borrows and writes the same projections and serial owner as the claims handles.
+    pub mail: std::sync::Arc<jojobot_domain::log::mail::Mail>,
 }
 
 impl TestStore {
@@ -470,11 +472,36 @@ impl TestStore {
             jojobot_domain::clock::Clock::Real,
             &store,
         );
+        let known = reads
+            .list_entities(None)
+            .await
+            .expect("the mail owners read");
+        let former = reads
+            .former_handles()
+            .await
+            .expect("former mail handles read");
+        crate::mail_import::import_mail_once(
+            &folded.writer(),
+            pool,
+            &known,
+            &former,
+            jiff::Timestamp::now(),
+        )
+        .await
+        .expect("the mail family activates");
+        let mail = std::sync::Arc::new(
+            jojobot_domain::log::mail::Mail::over_log(
+                folded.writer().family_port(),
+                jojobot_domain::clock::Clock::Real,
+            )
+            .serialised_by(folded.writer().serial()),
+        );
         TestStore {
             folded,
             store,
             reads,
             writes,
+            mail,
         }
     }
 
@@ -1032,20 +1059,6 @@ pub fn split_sql_statements(dump: &str) -> Vec<String> {
     }
     statements.retain(|statement| statement != ";");
     statements
-}
-
-/// **An owner index that answers for anybody.** A case about a box, a message or a
-/// store needs a box that exists, not the roster that decides who may own one.
-pub struct AnyOwner;
-
-#[async_trait::async_trait]
-impl jojobot_domain::mailbox::OwnerIndex for AnyOwner {
-    async fn look_up(
-        &self,
-        _: &jojobot_domain::memory::EntityId,
-    ) -> Result<jojobot_domain::mailbox::OwnerLookup, jojobot_domain::mailbox::MailboxError> {
-        Ok(jojobot_domain::mailbox::OwnerLookup::Known)
-    }
 }
 
 /// **The helpers of a case whose subject is the rows themselves**: it plants the

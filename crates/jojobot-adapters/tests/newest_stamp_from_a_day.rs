@@ -8,15 +8,12 @@
 
 use jiff::Timestamp;
 use jiff::civil::date;
-use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::sessions::DoltSessions;
-use jojobot_adapters::testing::AnyOwner;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
+use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::EntityId;
-use jojobot_domain::push::Outbox;
 use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
 
 fn at(raw: &str) -> Timestamp {
@@ -180,8 +177,20 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     // The rest of a boot: without it this process cannot read a handle.
-    let mail = DoltMailboxes::open(pool.clone(), std::sync::Arc::new(AnyOwner)).pushing();
+    let world = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let mail = (*world.mail).clone().pushing();
     let person = EntityId("person:ned-flanders".into());
+    world
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
+            person.clone(),
+            "Ned Flanders",
+            "fixture",
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
     mail.create_mailbox(&MailboxName::named_for(&person), &person, None)
         .await
         .expect("create ok")
@@ -192,7 +201,7 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
             mailbox: MailboxName("person-ned-flanders".into()),
             body: "a word for the person".into(),
             subject: None,
-            sender: "gamma".into(),
+            sender: "jojobot".into(),
             sent_at: at("2026-06-01T10:00:00Z"),
             in_reply_to: None,
             sender_mail_waiting_at_send: None,
@@ -210,23 +219,26 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
     let retry = wall
         .checked_add(std::time::Duration::from_secs(60))
         .unwrap();
-    mail.failed(&posted, 1, retry)
+    let policy = jojobot_domain::push::Policy::default();
+    mail.push_result(&posted, false, wall, &policy)
         .await
         .expect("a failure is kept");
-    mail.sent(&posted, retry)
+    mail.push_result(&posted, true, retry, &policy)
         .await
         .expect("the landing is kept");
-    let rows: (i64, i64) = sqlx::query_as(
-        "SELECT (SELECT COUNT(*) FROM push_outbox), (SELECT COUNT(*) FROM push_attempt)",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("the push rows read");
+    let port = world.writer().family_port();
+    assert!(port.lend(&mut |view| {
+        let push = view.mail.push_of(&posted).expect("the push intent is held");
+        assert_eq!(push.attempts, 2);
+        assert_eq!(
+            push.ended,
+            Some((jojobot_domain::log::mail::PushEnd::Sent, retry))
+        );
+    }));
 
     let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, date(2026, 6, 1))
         .await
         .expect("the store answers");
 
-    assert_eq!(rows, (1, 2), "the case wrote the rows it is about");
     assert_eq!(newest, Some(at("2026-06-01T10:00:00Z")));
 }

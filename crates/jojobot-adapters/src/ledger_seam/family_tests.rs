@@ -567,3 +567,440 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
         check(&restored);
     }
 }
+
+/// A stated run dates the message, while the push window follows the wall clock.
+#[tokio::test]
+async fn a_push_uses_wall_time_while_the_post_keeps_the_stated_day() {
+    use crate::testing::log_harness::LogHarness;
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::memory::{EntityId, NewEntity};
+    let day = jiff::civil::date(2026, 1, 1);
+    let clock = Clock::stating(day);
+    let world = LogHarness::boot_at(clock, &Default::default(), &[]).await;
+    let owner = EntityId("person:homer".into());
+    world
+        .writes
+        .add_entity(NewEntity::new(owner.clone(), "Homer", "fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let mail = (*world.mail).clone().pushing();
+    let name = MailboxName::named_for(&owner);
+    mail.create_mailbox(&name, &owner, None)
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let mut new = message(name.as_str(), "jojobot");
+    new.body = "clockneedle".into();
+    new.sent_at = clock.now();
+    let before = jiff::Timestamp::now();
+    let posted = mail.post_message(new).await.unwrap().written().unwrap();
+    let after = jiff::Timestamp::now();
+    assert_eq!(posted.sent_at.to_zoned(jiff::tz::TimeZone::UTC).date(), day);
+    let mut due = None;
+    assert!(world.writer().family_port().lend(&mut |view| {
+        due = view.mail.push_of(&posted.id).map(|push| push.first_due);
+    }));
+    let due = due.expect("a configured person's post queues a push");
+    assert!(
+        before <= due && due <= after,
+        "push due {due} is outside wall-time write interval {before}..{after}"
+    );
+}
+
+struct HeldMailReply {
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    armed: std::sync::atomic::AtomicBool,
+    committed: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+impl jojobot_domain::log::projection::FamilyLender for HeldMailReply {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        self.inner.lend(read)
+    }
+}
+#[async_trait::async_trait]
+impl jojobot_domain::log::projection::FamilyPort for HeldMailReply {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.settle().await
+    }
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        members: Vec<Member>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.submit(receipt, members, at).await?;
+        if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.committed.notify_one();
+            self.release.notified().await;
+        }
+        Ok(())
+    }
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+}
+#[derive(Default)]
+struct MailPublication(Mutex<Vec<Vec<Change>>>);
+#[async_trait::async_trait]
+impl Subscriber for MailPublication {
+    async fn changed(&self, changes: &[Change]) {
+        self.0.lock().unwrap().push(changes.to_vec());
+    }
+}
+
+#[tokio::test]
+async fn every_mail_command_publishes_its_committed_state_after_its_caller_is_cancelled() {
+    use jojobot_domain::log::mail::Mail;
+    use jojobot_domain::log::projection::FamilyLender;
+    use jojobot_domain::mailbox::{Acting, MessageState, TakenBy};
+    use jojobot_domain::memory::{EntityId, NewEntity};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    for command in [
+        "create",
+        "repoint",
+        "post",
+        "read_box",
+        "read_one",
+        "process",
+        "quarantine",
+    ] {
+        let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+        for name in ["alpha", "beta", "gamma", "delta"] {
+            let mut new = NewEntity::new(EntityId(format!("bot:{name}")), name, "fixture");
+            let answer = world.writes.add_entity(new.clone()).await.unwrap();
+            if let jojobot_domain::memory::Guarded::Blocked {
+                attempted,
+                candidates,
+            } = answer
+            {
+                assert_eq!(name, "delta");
+                assert_eq!(attempted, new.id);
+                assert!(!candidates.is_empty());
+                new.override_token = Some(jojobot_domain::memory::guard::override_token(
+                    &attempted,
+                    &candidates,
+                ));
+                new.override_reason = Some("Distinct actors for the mail command fixture".into());
+                world
+                    .writes
+                    .add_entity(new)
+                    .await
+                    .unwrap()
+                    .written()
+                    .unwrap();
+            }
+        }
+        for name in ["alpha", "beta"] {
+            world
+                .mail
+                .create_mailbox(
+                    &MailboxName(name.into()),
+                    &EntityId(format!("bot:{name}")),
+                    None,
+                )
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+        let first = world
+            .mail
+            .post_message(message("beta", "bot:alpha"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let writer = world.writer();
+        let port = Arc::new(HeldMailReply {
+            inner: writer.family_port(),
+            armed: AtomicBool::new(true),
+            committed: Default::default(),
+            release: Default::default(),
+        });
+        let mail = Mail::over_log(port.clone(), Default::default()).serialised_by(writer.serial());
+        let seen = Arc::new(MailPublication::default());
+        writer.subscribe_borrowed(Arc::downgrade(&seen) as _);
+        let id = first.id.clone();
+        let caller = tokio::spawn(async move {
+            let beta = MailboxName("beta".into());
+            match command {
+                "create" => {
+                    mail.create_mailbox(
+                        &MailboxName("gamma".into()),
+                        &EntityId("bot:gamma".into()),
+                        None,
+                    )
+                    .await?
+                    .written()
+                    .unwrap();
+                }
+                "repoint" => {
+                    mail.repoint_owner(&EntityId("bot:beta".into()), &EntityId("bot:delta".into()))
+                        .await?
+                        .unwrap();
+                }
+                "post" => {
+                    mail.post_message(message("beta", "bot:alpha"))
+                        .await?
+                        .written()
+                        .unwrap();
+                }
+                "read_box" => {
+                    mail.read_mailbox(&beta, TakenBy::Reading, Acting::anyone_anytime())
+                        .await?
+                        .written()
+                        .unwrap();
+                }
+                "read_one" => {
+                    mail.read_message(&id, Acting::anyone_anytime()).await?;
+                }
+                "process" => {
+                    mail.mark_processed(&id, &beta, Some("done"), Acting::anyone_anytime())
+                        .await?;
+                }
+                "quarantine" => {
+                    mail.quarantine(&id, &beta, "set aside", Acting::anyone_anytime())
+                        .await?;
+                }
+                _ => unreachable!(),
+            }
+            Ok::<(), jojobot_domain::mailbox::MailboxError>(())
+        });
+        tokio::time::timeout(Duration::from_secs(5), port.committed.notified())
+            .await
+            .expect(command);
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled(), "{command}");
+        port.release.notify_one();
+        tokio::time::timeout(Duration::from_secs(5), writer.drain())
+            .await
+            .expect(command);
+        let batches = seen.0.lock().unwrap();
+        assert!(
+            matches!(batches.as_slice(), [changes] if matches!(changes.as_slice(), [Change::Appended(_)])),
+            "{command}: {batches:?}"
+        );
+        assert!(!port.armed.load(Ordering::SeqCst));
+        assert!(port.lend(&mut |view| {
+            let beta = view.mail.box_named(&MailboxName("beta".into()));
+            match command {
+                "create" => assert!(view.mail.box_named(&MailboxName("gamma".into())).is_some()),
+                "repoint" => {
+                    assert!(beta.is_none());
+                    assert!(view.mail.box_named(&MailboxName("delta".into())).is_some());
+                }
+                "post" => assert_eq!(view.mail.counts(beta.unwrap()).unwrap().new, 2),
+                "read_box" | "read_one" => {
+                    assert_eq!(view.mail.served_state(&first.id), Some(MessageState::Read))
+                }
+                "process" => {
+                    assert_eq!(
+                        view.mail.served_state(&first.id),
+                        Some(MessageState::Processed)
+                    );
+                    assert_eq!(view.mail.notes(&first.id), Some("done"));
+                }
+                "quarantine" => assert!(view.mail.set_aside(&first.id).is_some()),
+                _ => unreachable!(),
+            }
+        }));
+    }
+}
+
+#[tokio::test]
+async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
+    use jojobot_domain::memory::{EntityId, NewEntity, Override, mention};
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let thing = world
+        .writes
+        .add_entity(NewEntity::new(
+            EntityId("thing:alpha".into()),
+            "Alpha",
+            "fixture",
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let owner = EntityId("bot:bart".into());
+    world
+        .writes
+        .add_entity(NewEntity::new(owner.clone(), "Bart", "fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let name = MailboxName("bart".into());
+    world
+        .mail
+        .create_mailbox(&name, &owner, None)
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let mut new = message("bart", "bot:bart");
+    new.body = "see @thing:alpha".into();
+    new.subject = Some("see @thing:alpha".into());
+    let first = world
+        .mail
+        .post_message(new.clone())
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let stored = format!("see {}{}", mention::MARK, thing.badge.unwrap());
+    let port = world.writer().family_port();
+    let mut emitted = None;
+    assert!(port.lend(&mut |view| {
+        let row = view.mail.posted(&first.id).unwrap();
+        assert_eq!(row.body, stored);
+        assert_eq!(row.subject.as_deref(), Some(stored.as_str()));
+        emitted = Some(row.body.clone());
+    }));
+    let emitted = emitted.unwrap();
+    let unchanged = world.mail.changes();
+    let mut forged = new.clone();
+    forged.body = emitted.clone();
+    assert!(matches!(
+        world.mail.post_message(forged).await,
+        Err(jojobot_domain::mailbox::MailboxError::InvalidMessage(_))
+    ));
+    let mut forged = new.clone();
+    forged.subject = Some(emitted.clone());
+    assert!(matches!(
+        world.mail.post_message(forged).await,
+        Err(jojobot_domain::mailbox::MailboxError::InvalidMessage(_))
+    ));
+    assert!(matches!(
+        world
+            .mail
+            .mark_processed(
+                &first.id,
+                &name,
+                Some(&emitted),
+                jojobot_domain::mailbox::Acting::anyone_anytime()
+            )
+            .await,
+        Err(jojobot_domain::mailbox::MailboxError::InvalidMessage(_))
+    ));
+    assert!(matches!(
+        world
+            .mail
+            .quarantine(
+                &first.id,
+                &name,
+                &emitted,
+                jojobot_domain::mailbox::Acting::anyone_anytime()
+            )
+            .await,
+        Err(jojobot_domain::mailbox::MailboxError::InvalidMessage(_))
+    ));
+    assert_eq!(world.mail.changes(), unchanged);
+    let mut bare = message("bart", "bot:bart");
+    bare.body = format!("a bare {} marker", mention::MARK);
+    let allowed = world
+        .mail
+        .post_message(bare.clone())
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(allowed.body, bare.body);
+    world
+        .mail
+        .mark_processed(
+            &first.id,
+            &name,
+            Some("see @thing:alpha"),
+            jojobot_domain::mailbox::Acting::anyone_anytime(),
+        )
+        .await
+        .unwrap();
+    assert!(port.lend(&mut |view| assert_eq!(view.mail.notes(&first.id), Some(stored.as_str()))));
+    world
+        .writes
+        .rename_entity(
+            &EntityId("thing:alpha".into()),
+            &EntityId("thing:beta".into()),
+            None,
+            jiff::civil::date(2026, 11, 1),
+            Override::none(),
+            None,
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(
+        world
+            .mail
+            .message_by_id(&first.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .body,
+        "see @thing:beta"
+    );
+    let delivered = world
+        .mail
+        .read_message(&first.id, jojobot_domain::mailbox::Acting::anyone_anytime())
+        .await
+        .unwrap();
+    assert_eq!(
+        delivered.message.subject.as_deref(),
+        Some("see @thing:beta")
+    );
+    assert_eq!(delivered.message.notes.as_deref(), Some("see @thing:beta"));
+    let old = world
+        .mail
+        .post_message(new.clone())
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(old.body, "see @thing:alpha (no such handle)");
+    assert!(
+        port.lend(&mut |view| assert_eq!(
+            view.mail.posted(&old.id).unwrap().body,
+            "see @thing:alpha"
+        ))
+    );
+    new.body = "see @thing:beta".into();
+    new.subject = Some("see @thing:beta".into());
+    let current = world
+        .mail
+        .post_message(new)
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(current.body, "see @thing:beta");
+    assert!(port.lend(&mut |view| assert_eq!(view.mail.posted(&current.id).unwrap().body, stored)));
+    world
+        .writes
+        .rename_entity(
+            &owner,
+            &EntityId("bot:milhouse".into()),
+            None,
+            jiff::civil::date(2026, 11, 1),
+            Override::none(),
+            None,
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let sent = world.mail.sent_by(&["bot:milhouse"]).await.unwrap();
+    assert_eq!(sent.len(), 4);
+    assert!(sent.iter().all(|message| message.sender == "bot:milhouse"));
+    assert!(sent.iter().any(|message| message.id == first.id));
+    assert!(port.lend(&mut |view| assert!(matches!(
+        view.mail.posted(&first.id).unwrap().sender,
+        Sender::Object(_)
+    ))));
+}

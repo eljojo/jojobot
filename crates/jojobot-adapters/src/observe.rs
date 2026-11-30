@@ -21,23 +21,6 @@ macro_rules! operations {
     };
 }
 
-operations!(MailboxOperation {
-    CreateMailbox => "create_mailbox",
-    RepointOwner => "repoint_owner",
-    ListMailboxes => "list_mailboxes",
-    ScanMessages => "scan_messages",
-    MessageById => "message_by_id",
-    MessagesById => "messages_by_id",
-    SentBy => "sent_by",
-    PostMessage => "post_message",
-    ReadMailbox => "read_mailbox",
-    ReadMessage => "read_message",
-    MarkProcessed => "mark_processed",
-    Quarantine => "quarantine",
-    MessageHistory => "message_history",
-    ScanMessageEvents => "scan_message_events",
-});
-
 operations!(SessionOperation {
     SessionsOf => "sessions_of",
     SummariesOf => "summaries_of",
@@ -97,7 +80,6 @@ operations!(RequestOperation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
-    Mailboxes(MailboxOperation),
     Sessions(SessionOperation),
     Teachings(TeachingOperation),
     Requests(RequestOperation),
@@ -106,7 +88,6 @@ pub enum Operation {
 impl Operation {
     pub fn rail(self) -> &'static str {
         match self {
-            Self::Mailboxes(_) => "mailboxes",
             Self::Sessions(_) => "sessions",
             Self::Teachings(_) => "teachings",
             Self::Requests(_) => "requests",
@@ -115,7 +96,6 @@ impl Operation {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Mailboxes(operation) => operation.as_str(),
             Self::Sessions(operation) => operation.as_str(),
             Self::Teachings(operation) => operation.as_str(),
             Self::Requests(operation) => operation.as_str(),
@@ -152,19 +132,6 @@ pub struct Observation(Option<Arc<dyn Observer>>);
 impl Observation {
     pub fn new(observer: Arc<dyn Observer>) -> Self {
         Self(Some(observer))
-    }
-
-    pub fn mailboxes(
-        &self,
-        inner: Arc<dyn jojobot_domain::mailbox::Mailboxes>,
-    ) -> Arc<dyn jojobot_domain::mailbox::Mailboxes> {
-        match &self.0 {
-            Some(observer) => Arc::new(Observed {
-                inner,
-                observer: observer.clone(),
-            }),
-            None => inner,
-        }
     }
 
     pub fn sessions(
@@ -207,7 +174,6 @@ impl Observation {
     }
 }
 
-mod mailboxes;
 mod requests;
 mod sessions;
 mod teachings;

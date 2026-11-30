@@ -780,9 +780,7 @@ mod tests {
             .expect("not blocked");
         let ports = Ports {
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            mailboxes: Arc::new(
-                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-            ),
+            mailboxes: memory.mail.clone(),
         };
         let closed = Metrics::new();
         closed.watch_reads(jojobot_domain::log::claims::Reads::new(
@@ -819,6 +817,7 @@ mod tests {
 
     #[tokio::test]
     async fn refusal_statistics_scrape_labels_the_reason_without_unbounded_values() {
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
         let metrics = Metrics::new();
         metrics.call_answered("capture", CallEnd::Change, "InvalidFact", Duration::ZERO);
         metrics.call_answered(
@@ -830,9 +829,7 @@ mod tests {
         metrics.call_answered("recall", CallEnd::Answered, "", Duration::ZERO);
         let ports = Ports {
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            mailboxes: Arc::new(
-                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-            ),
+            mailboxes: memory.mail.clone(),
         };
         let text = metrics.scrape(&ports).await;
         let lines: Vec<_> = text
@@ -873,12 +870,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_allocator_read_keeps_the_last_heap_and_says_so_on_the_read_gauge() {
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
         let metrics = Metrics::new().with_allocator(answers_once);
         let ports = Ports {
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            mailboxes: Arc::new(
-                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-            ),
+            mailboxes: memory.mail.clone(),
         };
         let line = |text: &str, name: &str| -> String {
             text.lines()
@@ -939,9 +935,7 @@ mod tests {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            mailboxes: Arc::new(
-                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-            ),
+            mailboxes: memory.mail.clone(),
         };
         let subject = EntityId("person:milhouse".into());
         memory
@@ -1028,9 +1022,7 @@ mod tests {
             .expect("not blocked");
         let ports = Ports {
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            mailboxes: Arc::new(
-                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-            ),
+            mailboxes: served.mail.clone(),
         };
         let count = |lender: Arc<dyn jojobot_domain::log::claims::ClaimsLender>| {
             let mut held = jojobot_domain::log::claims::Payload::default();
@@ -1088,9 +1080,7 @@ mod tests {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
-            mailboxes: Arc::new(
-                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-            ),
+            mailboxes: memory.mail.clone(),
         };
         let people = |text: &str| {
             text.lines()

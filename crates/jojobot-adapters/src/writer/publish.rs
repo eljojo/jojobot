@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use futures_util::FutureExt;
-use jojobot_domain::mailbox::{MailboxName, MessageId};
 use jojobot_domain::memory::{EntityId, WriteSummary};
 
 /// One change the State applied.
@@ -16,14 +15,6 @@ pub enum Change {
     /// The writer reached this range after applying its readable members. A family
     /// stopped by an unreadable member stays behind and refuses its reads.
     Appended(jojobot_domain::log::Range),
-    /// A message was written into this box.
-    Posted(MailboxName),
-    /// These messages were written or changed. The position that follows in the
-    /// same publication closes the write that changed them.
-    Messages(Vec<MessageId>),
-    /// The mail State's count of writes after one write finished. A write that
-    /// changes no message publishes it alone.
-    MailPosition(u64),
     /// The store's own change signal from before a write, published when the memory
     /// State held no image to count the write in.
     Began(WriteSummary),

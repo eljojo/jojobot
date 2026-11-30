@@ -6,10 +6,16 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use jojobot::metrics::{Metrics, Ports, router};
-use jojobot_domain::mailbox::{MailboxName, Mailboxes};
-use jojobot_domain::memory::EntityId;
+use jojobot_domain::mailbox::MailboxName;
+use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::session::{NewSession, Sessions, Sid};
 use tower::ServiceExt;
+
+async fn mail_fixture() -> Arc<jojobot_domain::log::mail::Mail> {
+    let world =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    world.mail.clone()
+}
 
 async fn scrape(metrics: Arc<Metrics>, ports: Ports) -> String {
     let response = router(metrics, ports)
@@ -34,9 +40,7 @@ async fn scrape(metrics: Arc<Metrics>, ports: Ports) -> String {
 async fn process_memory_is_on_each_metrics_scrape() {
     let metrics = Arc::new(Metrics::new());
     let ports = Ports {
-        mailboxes: Arc::new(
-            jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-        ),
+        mailboxes: mail_fixture().await,
         sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
     };
     for _ in 0..2 {
@@ -56,13 +60,25 @@ async fn process_memory_is_on_each_metrics_scrape() {
 
 #[tokio::test]
 async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name() {
-    let mailboxes =
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
+    let world =
+        jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let mailboxes = world.mail.clone();
     for (name, owner) in [
         ("quartzite", "bot:assistant"),
         ("defrag", "bot:defrag"),
         ("person-milhouse", "person:milhouse"),
     ] {
+        world
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId(owner.into()),
+                owner.split(':').next_back().unwrap(),
+                "fixture",
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
         mailboxes
             .create_mailbox(&MailboxName(name.into()), &EntityId(owner.into()), None)
             .await
@@ -99,7 +115,6 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
 }
 
 const STORE_CALLS: &[(&str, &str)] = &[
-    ("mailboxes", "list_mailboxes"),
     ("sessions", "all_summaries"),
     ("teachings", "has_contact"),
     ("requests", "lookup"),
@@ -108,9 +123,7 @@ const STORE_CALLS: &[(&str, &str)] = &[
 /// Both successful and failed calls pass through the assembly's observation
 /// boundary. The closed pool reproduces real adapter errors without a server.
 async fn observed_calls() -> String {
-    use jojobot_adapters::dolt::{
-        mailboxes::DoltMailboxes, requests::DoltRequests, sessions::DoltSessions,
-    };
+    use jojobot_adapters::dolt::{requests::DoltRequests, sessions::DoltSessions};
     use jojobot_adapters::observe::Observation;
     use jojobot_domain::request::RequestId;
 
@@ -119,8 +132,7 @@ async fn observed_calls() -> String {
     let memory =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let mailboxes =
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
+    let mailboxes = memory.mail.clone();
     let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
     let requests = jojobot_domain::request::testing::InMemoryRequests::new();
     let bot = EntityId("bot:marge".into());
@@ -131,13 +143,6 @@ async fn observed_calls() -> String {
         observation
             .sessions(sessions.clone())
             .all_summaries()
-            .await
-            .is_ok()
-    );
-    assert!(
-        observation
-            .mailboxes(mailboxes.clone())
-            .list_mailboxes()
             .await
             .is_ok()
     );
@@ -160,16 +165,6 @@ async fn observed_calls() -> String {
         .connect_lazy("mysql://localhost/jojobot")
         .unwrap();
     pool.close().await;
-    let owners = Arc::new(jojobot_adapters::owners::MemoryOwners::new(
-        memory.reads.clone(),
-    ));
-    assert!(
-        observation
-            .mailboxes(Arc::new(DoltMailboxes::open(pool.clone(), owners)))
-            .list_mailboxes()
-            .await
-            .is_err()
-    );
     assert!(
         observation
             .sessions(Arc::new(DoltSessions::open(pool.clone())))
@@ -222,8 +217,15 @@ fn sample(text: &str, name: &str, labels: &[(&str, &str)]) -> Option<f64> {
 }
 
 #[tokio::test]
-async fn metrics_store_observer_counts_store_errors_on_all_four_rails_only() {
+async fn metrics_store_observer_counts_errors_on_the_remaining_store_rails() {
     let text = observed_calls().await;
+    assert!(
+        !text
+            .lines()
+            .any(|line| line.starts_with("jojobot_store_operation_")
+                && line.contains("rail=\"mailboxes\"")),
+        "mail reads the State and records no store round trip: {text}"
+    );
     for (rail, operation) in STORE_CALLS {
         assert_eq!(
             sample(
@@ -300,9 +302,7 @@ async fn metrics_store_times_each_verb_the_mcp_layer_answers() {
     let text = scrape(
         metrics,
         Ports {
-            mailboxes: Arc::new(
-                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-            ),
+            mailboxes: mail_fixture().await,
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         },
     )
@@ -411,9 +411,7 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     pool.close().await;
     let ports = Ports {
         sessions,
-        mailboxes: Arc::new(
-            jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-        ),
+        mailboxes: mail_fixture().await,
     };
     let failed = Ports {
         sessions: Arc::new(jojobot_adapters::dolt::sessions::DoltSessions::open(pool)),
@@ -450,9 +448,7 @@ async fn every_reason_a_boot_skips_a_snapshot_is_on_the_scrape() {
     let text = scrape(
         Arc::new(Metrics::new()),
         Ports {
-            mailboxes: Arc::new(
-                jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-            ),
+            mailboxes: mail_fixture().await,
             sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         },
     )

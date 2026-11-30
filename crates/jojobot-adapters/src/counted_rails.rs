@@ -1,8 +1,8 @@
-//! [`CountedSessions`], [`CountedMailboxes`] and [`CountedTeachings`] — ports
+//! [`CountedSessions`] and [`CountedTeachings`] — ports
 //! that count every call reaching the store beneath them, and yield where the
 //! store yields.
 //!
-//! The in-memory image of sessions, mail and teachings (decision log 292)
+//! The in-memory image of sessions and teachings (decision log 292)
 //! promises that a read after startup issues no call to the store. A call is
 //! counted at the port, where the image sits above it. Each call is a **read**
 //! or a **write**, because a write goes to the store by design and a read must
@@ -16,10 +16,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use jiff::civil::Date;
-use jojobot_domain::mailbox::{
-    Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Mailboxes, Message,
-    MessageId, NewMessage, Quarantined, TakenBy,
-};
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::session::{
     CharterChange, EntryId, JournalEntry, NewEntry, NewSession, RunTotals, Session, SessionError,
@@ -45,7 +41,6 @@ pub struct Calls {
     /// Told when the selected call has paused.
     hung: tokio::sync::Notify,
     released: tokio::sync::Notify,
-    lose_post_reply: std::sync::atomic::AtomicBool,
     lose_begin_reply: std::sync::atomic::AtomicBool,
 }
 
@@ -53,12 +48,6 @@ impl Calls {
     /// Lose a successful begin's receipt after its real commit.
     pub fn lose_next_begin_reply(&self) {
         self.lose_begin_reply
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// Lose a successful post's reply after the real store has committed it.
-    pub fn lose_next_post_reply(&self) {
-        self.lose_post_reply
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -463,155 +452,6 @@ impl Sessions for CountedSessions {
     }
 }
 
-/// A mail store that counts the calls made to it.
-pub struct CountedMailboxes {
-    inner: Arc<dyn Mailboxes>,
-    pub calls: Calls,
-}
-
-impl CountedMailboxes {
-    pub fn new(inner: Arc<dyn Mailboxes>) -> Self {
-        CountedMailboxes {
-            inner,
-            calls: Calls::default(),
-        }
-    }
-}
-
-#[async_trait]
-impl Mailboxes for CountedMailboxes {
-    fn changes(&self) -> Option<u64> {
-        self.inner.changes()
-    }
-    async fn create_mailbox(
-        &self,
-        name: &MailboxName,
-        owner: &EntityId,
-        override_token: Option<&str>,
-    ) -> Result<Guarded<Mailbox>, MailboxError> {
-        self.calls.hit("create_mailbox", Kind::Write);
-        let landed = self.inner.create_mailbox(name, owner, override_token).await;
-        self.calls.hang_if_armed("create_mailbox").await;
-        landed
-    }
-    async fn repoint_owner(
-        &self,
-        from: &EntityId,
-        to: &EntityId,
-    ) -> Result<Option<Mailbox>, MailboxError> {
-        self.calls.hit("repoint_owner", Kind::Write);
-        let landed = self.inner.repoint_owner(from, to).await;
-        self.calls.hang_if_armed("repoint_owner").await;
-        landed
-    }
-    async fn list_mailboxes(&self) -> Result<Vec<Mailbox>, MailboxError> {
-        self.calls.hit("list_mailboxes", Kind::Read);
-        self.calls.outage().map_err(MailboxError::Store)?;
-        self.inner.list_mailboxes().await
-    }
-    async fn scan_messages(&self) -> Result<Vec<Message>, MailboxError> {
-        self.calls.hit("scan_messages", Kind::Read);
-        self.calls.outage().map_err(MailboxError::Store)?;
-        self.inner.scan_messages().await
-    }
-    async fn message_by_id(&self, id: &MessageId) -> Result<Option<Message>, MailboxError> {
-        self.calls.hit("message_by_id", Kind::Read);
-        self.inner.message_by_id(id).await
-    }
-    async fn messages_by_id(&self, ids: &[MessageId]) -> Result<Vec<Message>, MailboxError> {
-        self.calls.hit("messages_by_id", Kind::Read);
-        self.inner.messages_by_id(ids).await
-    }
-    async fn sent_by(&self, senders: &[&str]) -> Result<Vec<Message>, MailboxError> {
-        self.calls.hit("sent_by", Kind::Read);
-        self.inner.sent_by(senders).await
-    }
-    async fn post_message(&self, message: NewMessage) -> Result<Guarded<Message>, MailboxError> {
-        self.calls.hit("post_message", Kind::Write);
-        let landed = self.inner.post_message(message).await;
-        self.calls.hang_if_armed("post_message").await;
-        if matches!(&landed, Ok(Guarded::Written(_)))
-            && self
-                .calls
-                .lose_post_reply
-                .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            return Err(MailboxError::Store("the commit reply was lost".into()));
-        }
-        landed
-    }
-    async fn read_mailbox(
-        &self,
-        name: &MailboxName,
-        taken_by: TakenBy,
-        acting: jojobot_domain::mailbox::Acting<'_>,
-    ) -> Result<Guarded<Delivery>, MailboxError> {
-        self.calls.hit("read_mailbox", Kind::Write);
-        let landed = self.inner.read_mailbox(name, taken_by, acting).await;
-        self.calls.hang_if_armed("read_mailbox").await;
-        landed
-    }
-    async fn read_message(
-        &self,
-        id: &MessageId,
-        acting: jojobot_domain::mailbox::Acting<'_>,
-    ) -> Result<Delivered, MailboxError> {
-        self.calls.hit("read_message", Kind::Write);
-        let landed = self.inner.read_message(id, acting).await;
-        self.calls.hang_if_armed("read_message").await;
-        landed
-    }
-    async fn mark_processed(
-        &self,
-        id: &MessageId,
-        by: &MailboxName,
-        notes: Option<&str>,
-        acting: jojobot_domain::mailbox::Acting<'_>,
-    ) -> Result<Message, MailboxError> {
-        self.calls.hit("mark_processed", Kind::Write);
-        let landed = self.inner.mark_processed(id, by, notes, acting).await;
-        self.calls.hang_if_armed("mark_processed").await;
-        landed
-    }
-    async fn quarantine(
-        &self,
-        id: &MessageId,
-        by: &MailboxName,
-        reason: &str,
-        acting: jojobot_domain::mailbox::Acting<'_>,
-    ) -> Result<Quarantined, MailboxError> {
-        self.calls.hit("quarantine", Kind::Write);
-        let landed = self.inner.quarantine(id, by, reason, acting).await;
-        self.calls.hang_if_armed("quarantine").await;
-        landed
-    }
-
-    async fn message_history(
-        &self,
-        id: &jojobot_domain::mailbox::MessageId,
-    ) -> Result<Vec<jojobot_domain::mailbox::MessageEvent>, jojobot_domain::mailbox::MailboxError>
-    {
-        self.calls.hit("message_history", Kind::Read);
-        self.inner.message_history(id).await
-    }
-
-    async fn scan_message_events(
-        &self,
-    ) -> Result<
-        Vec<(
-            jojobot_domain::mailbox::MessageId,
-            Vec<jojobot_domain::mailbox::MessageEvent>,
-        )>,
-        jojobot_domain::mailbox::MailboxError,
-    > {
-        self.calls.hit("scan_message_events", Kind::Read);
-        self.calls
-            .outage()
-            .map_err(jojobot_domain::mailbox::MailboxError::Store)?;
-        self.inner.scan_message_events().await
-    }
-}
-
 /// A teaching ledger that counts the calls made to it.
 pub struct CountedTeachings {
     inner: Arc<dyn Teachings>,
@@ -655,70 +495,5 @@ impl Teachings for CountedTeachings {
         self.calls.hit("taught", Kind::Read);
         self.calls.outage().map_err(TeachingError::Store)?;
         self.inner.taught().await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use jojobot_domain::mailbox::NewMessage;
-    use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-
-    /// **A read of a message's history is counted as a read.** A counted store
-    /// that forwarded it unseen would let a case about reads pass over a call that
-    /// reached the store.
-    #[tokio::test]
-    async fn a_read_of_a_messages_history_is_counted_as_a_read() {
-        // A handle can be read only once the kind set is loaded, which a case in
-        // this process may have unloaded.
-        let store = Arc::new(InMemoryMailboxes::knowing_any_owner());
-        let counted = CountedMailboxes::new(store);
-        let owner = EntityId("bot:alpha".into());
-        counted
-            .create_mailbox(&MailboxName("alpha".into()), &owner, None)
-            .await
-            .expect("the box is made");
-        let posted = counted
-            .post_message(NewMessage {
-                mailbox: MailboxName("alpha".into()),
-                body: "a message".into(),
-                subject: None,
-                sender: "beta".into(),
-                sent_at: jiff::Timestamp::UNIX_EPOCH,
-                in_reply_to: None,
-                sender_mail_waiting_at_send: None,
-                posted_by_session: None,
-                supersedes: None,
-            })
-            .await
-            .expect("the post lands")
-            .written()
-            .expect("nothing blocks it");
-        counted.calls.reset();
-
-        counted
-            .message_history(&posted.id)
-            .await
-            .expect("the history reads");
-
-        assert_eq!(counted.calls.seen().get("message_history"), Some(&1));
-        assert_eq!(counted.calls.reads(), 1, "{:?}", counted.calls.seen());
-        assert_eq!(counted.calls.writes(), 0);
-    }
-
-    /// **The one read of every message's events is counted as a read**, for the
-    /// reason the history of one message is.
-    #[tokio::test]
-    async fn a_scan_of_every_messages_events_is_counted_as_a_read() {
-        let counted = CountedMailboxes::new(Arc::new(InMemoryMailboxes::knowing_any_owner()));
-
-        counted
-            .scan_message_events()
-            .await
-            .expect("the events scan");
-
-        assert_eq!(counted.calls.seen().get("scan_message_events"), Some(&1));
-        assert_eq!(counted.calls.reads(), 1, "{:?}", counted.calls.seen());
-        assert_eq!(counted.calls.writes(), 0);
     }
 }

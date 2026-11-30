@@ -31,12 +31,8 @@ use crate::text;
 
 pub mod event;
 pub mod guard;
-pub mod mention;
 pub mod quote;
 pub mod visibility;
-
-#[cfg(any(test, feature = "testing"))]
-pub mod testing;
 
 /// The name of a mailbox — the box a message is left in.
 ///
@@ -417,31 +413,7 @@ fn blank_is_absent(text: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// **Does this owner exist, and what is near it.** The whole surface, and
-/// deliberately the whole surface.
-///
-/// A box is created FOR somebody, so the mail context has to answer one
-/// question about the entity world: does this handle resolve. The two contexts
-/// sit in stores of their own, so no adapter can answer it by reading an index
-/// it already has. The question needs a name, and this is it.
-///
-/// **It is not the Memory port with a smaller name.** It cannot fetch a fact, a
-/// kind, an edge or a record; it answers existence and hands back what Memory's
-/// own screen found nearby, which is exactly what a [`Guarded::UnknownOwner`]
-/// carries and nothing more. The moment something wants more than that through
-/// here, that is a different design and it stops rather than widening this.
-#[async_trait::async_trait]
-pub trait OwnerIndex: Send + Sync {
-    /// Whether `owner` resolves, and the nearest handles if it does not.
-    ///
-    /// A store that cannot be reached is an error rather than "no": answering
-    /// "that owner does not exist" because the entity world is down would
-    /// refuse a legitimate creation and tell the caller a falsehood about their
-    /// own roster.
-    async fn look_up(&self, owner: &EntityId) -> Result<OwnerLookup, MailboxError>;
-}
-
-/// What [`OwnerIndex::look_up`] found.
+/// Whether the owner resolves, with the current name candidates when it does not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnerLookup {
     /// The handle resolves. Nothing else about the entity is reported, because
@@ -919,7 +891,7 @@ pub enum MailboxError {
     },
     /// **The destination name is already worn by a different box.** A
     /// mailbox's name is its owner's slug, and two different owners cannot
-    /// share one — the same rule [`Mailboxes::create_mailbox`] screens for,
+    /// share one — the same rule [`Mail::create_mailbox`](crate::log::mail::Mail::create_mailbox) screens for,
     /// reached here from the write a rename makes: a name already taken,
     /// discovered before anything moves rather than as a duplicate-key
     /// failure after it does.
@@ -1009,258 +981,6 @@ impl std::fmt::Display for SupersedeRefusal {
             ),
         }
     }
-}
-
-/// The Mailboxes port — five verbs over boxes and the messages in them. A
-/// store-backed adapter stands behind it in production; a fake stands behind it
-/// in tests. Three invariants bind every adapter:
-///
-/// * **a write is reported successful only once it has landed** — read back
-///   through the read path, or carried by a transaction that either commits or
-///   does not. Which of the two is the store's business; that a caller told
-///   `Written` can read it back is the port's.
-/// * **the guard is on the write path** — a write that names a mailbox screens
-///   against the live list first, so it cannot be skipped by a caller who forgot.
-/// * **never create on a miss** — an unknown mailbox comes back blocked with the
-///   nearest candidates. Only [`create_mailbox`](Mailboxes::create_mailbox)
-///   brings a box into existence, because a typo that mints a box is a message
-///   posted where nobody is listening.
-#[jojobot_forward::port(
-    callback = forward_mailboxes,
-    scope = "mailbox",
-    uses(
-        ::jiff::civil::Date,
-    )
-)]
-pub trait Mailboxes: Send + Sync {
-    /// **How many times this port has been written through, when it counts.**
-    /// A reader that keeps something current from the board asks it instead of
-    /// reading the board: the same number twice means nothing changed in
-    /// between. `None` — the default — says this port keeps no count, so a
-    /// reader must read the board to know. ⚠️ **A wrapper must forward it**:
-    /// one that leaves the default hides the count of the port beneath.
-    fn changes(&self) -> Option<u64> {
-        None
-    }
-
-    /// Create a mailbox. Screened against the existing names, so one that looks
-    /// like a box already there comes back [`Guarded::Blocked`] with candidates.
-    /// `override_token` is the token THIS refusal minted, handed back: it
-    /// lifts the near/containment screen (so `worker-2` is creatable beside
-    /// `worker-1`), and never an exact name — that box already exists. A token
-    /// from another refusal, or one nobody minted, lifts nothing.
-    /// **A mailbox is created FOR somebody.** The owner is an input, not
-    /// something discovered later: an owner that does not exist comes back
-    /// [`Guarded::UnknownOwner`], and there is no way to mint an unowned box —
-    /// no default, no `Option`, no claim added afterwards.
-    async fn create_mailbox(
-        &self,
-        name: &MailboxName,
-        owner: &EntityId,
-        override_token: Option<&str>,
-    ) -> Result<Guarded<Mailbox>, MailboxError>;
-
-    /// **Repoint an existing mailbox onto the handle its owner now answers
-    /// to** — the mail world's half of a rename, called after the entity
-    /// world's own rename has already landed.
-    ///
-    /// Nothing here shares a key with the entity world: `owner` holds the
-    /// bot's handle as plain text, and `name` holds its slug alone, so both
-    /// drift the moment a rename moves either — this is what keeps a
-    /// renamed bot finding its existing box on its next boot, rather than a
-    /// boot that finds no box owned by the new handle and heals a second,
-    /// empty one beside the first (see rule 236's own boot-repair path).
-    ///
-    /// **A guarded write, on a key of its own.** The entity side already
-    /// screened the destination HANDLE; the mailbox `name` is the slug
-    /// alone, a different key nothing else checks, and a rename onto a slug
-    /// a different box already wears is refused here —
-    /// [`MailboxError::NameTaken`] — rather than reaching the table's own
-    /// primary key as a duplicate-key failure after the entity has already
-    /// moved. If the SLUG changed, the box's own name moves with it, since a
-    /// mailbox's name IS its owner's slug and nothing else; every message
-    /// and quarantine card filed under the old name follows.
-    ///
-    /// **Also guarded against an owner holding more than one box** — nothing
-    /// makes `owner` unique, so more than one row can answer to it, and this
-    /// refuses ([`MailboxError::OwnerHasMultipleBoxes`]) rather than
-    /// repointing one silently and orphaning the rest.
-    ///
-    /// **`None` if the bot owned no box.** A mailbox is opened with the bot
-    /// that owns it (M4), so an owner with none is a boot that has not
-    /// healed it yet, not a condition this call should raise as an error.
-    async fn repoint_owner(
-        &self,
-        from: &EntityId,
-        to: &EntityId,
-    ) -> Result<Option<Mailbox>, MailboxError>;
-
-    /// Every mailbox jojobot manages, with per-state counts.
-    async fn list_mailboxes(&self) -> Result<Vec<Mailbox>, MailboxError>;
-
-    /// Every readable message in every box, whatever its state — what the search
-    /// projection is built from, and nothing else's business.
-    ///
-    /// **A read, not a delivery**: nothing moves, nothing is marked, and a
-    /// message returned here is not owed to anybody. That is what makes it safe
-    /// to run over the whole board at boot. Quarantined cards are absent for the
-    /// reason they are absent everywhere else — jojobot cannot read them, so it
-    /// has nothing to index.
-    async fn scan_messages(&self) -> Result<Vec<Message>, MailboxError>;
-
-    /// **One readable message by its id, from whatever box and in whatever
-    /// state**, or `None` when no readable message wears it. A read, not a
-    /// delivery, like [`Mailboxes::scan_messages`]: nothing moves.
-    ///
-    /// **Asked of the store by id.** A caller that wants one message must not
-    /// pay for every message ever sent.
-    async fn message_by_id(&self, id: &MessageId) -> Result<Option<Message>, MailboxError>;
-
-    /// **The readable messages among these ids, from whatever box and in whatever
-    /// state**, in the order [`Mailboxes::scan_messages`] returns them. An id that
-    /// names no readable message is absent from the answer. A read, not a
-    /// delivery: nothing moves.
-    ///
-    /// **Asked of the store once for all of them.** This is the one place a set
-    /// of held messages is read by id (rule 498): a caller that checks N messages
-    /// makes one call, never N calls of [`Mailboxes::message_by_id`].
-    async fn messages_by_id(&self, ids: &[MessageId]) -> Result<Vec<Message>, MailboxError>;
-
-    /// **Every readable message sent under any of these `senders`**, in any
-    /// box and any state, in the order [`Mailboxes::scan_messages`] returns
-    /// them. A read, not a delivery.
-    ///
-    /// **More than one spelling, because a sender is stored under the permanent
-    /// id of whoever wrote it, or as a plain handle when it was written before
-    /// that existed.** A caller that knows one person by several spellings asks
-    /// for all of them in one read.
-    ///
-    /// **Asked of the store by sender**, so a sender's own list does not read
-    /// everybody's mail.
-    async fn sent_by(&self, senders: &[&str]) -> Result<Vec<Message>, MailboxError>;
-
-    /// Leave a message in a box, filed in `new`. **The mailbox must already
-    /// exist** — an unknown name comes back [`Guarded::Blocked`], never a new box.
-    ///
-    /// The returned message carries **the state the store read back**, which is
-    /// not always `new`: somebody picking the message up off the board between
-    /// the write and its verification leaves it in `read`, and that is this
-    /// verb succeeding — the message exists and someone has it — not a failure
-    /// to file it. An adapter that serializes its own verbs narrows that
-    /// somebody down to a person editing the record underneath by hand.
-    ///
-    /// **`supersedes` is judged here, in the store's own write**, on the message
-    /// as it stands: it must exist ([`MailboxError::UnknownMessage`]), have the
-    /// same sender and sit in the same box, and nothing may have replaced it
-    /// already ([`MailboxError::CannotSupersede`]). Nothing is written on a
-    /// refusal.
-    async fn post_message(&self, message: NewMessage) -> Result<Guarded<Message>, MailboxError>;
-
-    /// Deliver everything unprocessed in a box — messages in `new` and messages
-    /// a previous read already handed over — and move `new → read`. There is no
-    /// peek/take split: reading IS taking delivery, and the state moves with it.
-    ///
-    /// **A message in `new` that a later message of the same sender replaced
-    /// is withheld.** It is not delivered, does not move to `read`, and comes
-    /// back under [`Delivery::superseded`] with the id that replaced it. A
-    /// replaced message that was already taken is delivered as any leftover is.
-    ///
-    /// **A message that reaches `processed` while the delivery is in flight is
-    /// dropped from it.** Somebody handled it; handing it over anyway would put
-    /// an already-processed message into a consumer's batch flagged as fresh
-    /// mail, which is the double-processing this context exists to prevent.
-    ///
-    /// `taken_by` says HOW the delivery happened, and it is an argument rather
-    /// than something this decides: the store cannot tell whether somebody
-    /// opened their box or posted and had their mail come back with the
-    /// answer, and that difference is the only pickup signal a sender has.
-    async fn read_mailbox(
-        &self,
-        name: &MailboxName,
-        taken_by: TakenBy,
-        acting: Acting<'_>,
-    ) -> Result<Guarded<Delivery>, MailboxError>;
-
-    /// A held delivery that changes no message. `None` needs the delivering path;
-    /// a cache can answer this without joining a pending write on another rail.
-    async fn unchanged_delivery(
-        &self,
-        _name: &MailboxName,
-        _taken_by: TakenBy,
-    ) -> Result<Option<Delivery>, MailboxError> {
-        Ok(None)
-    }
-
-    /// Take delivery of **one** message by id, moving that one `new → read` and
-    /// leaving the rest of its box exactly where it is.
-    ///
-    /// The selective half of [`read_mailbox`](Mailboxes::read_mailbox), with the
-    /// same envelope: a consumer that wants one filed message — the one a
-    /// `search` hit named — should not have to take delivery of, and thereby
-    /// own, everything else in the box.
-    ///
-    /// **A `processed` message comes back unchanged.** Processed is terminal, so
-    /// reading one is reading an archive, not taking delivery; it is handed over
-    /// in the state it is in, flagged `seen_before`. An id that names nothing is
-    /// [`MailboxError::UnknownMessage`] and an id naming an unreadable card is
-    /// [`MailboxError::Quarantined`] — the same two answers `mark_processed`
-    /// gives, because they are the same two conditions.
-    async fn read_message(
-        &self,
-        id: &MessageId,
-        acting: Acting<'_>,
-    ) -> Result<Delivered, MailboxError>;
-
-    /// Move a message to `processed`, optionally recording the outcome.
-    /// Terminal: nothing is deleted, and nothing moves out of `processed`.
-    /// Refused with [`MailboxError::NotYourMessage`] unless `by` is the box the
-    /// message is filed in: mail is finished from its own box only, as it is
-    /// quarantined.
-    async fn mark_processed(
-        &self,
-        id: &MessageId,
-        by: &MailboxName,
-        notes: Option<&str>,
-        acting: Acting<'_>,
-    ) -> Result<Message, MailboxError>;
-
-    /// **Quarantine a message ON PURPOSE — a decision, not damage.** Refused
-    /// with [`MailboxError::NotYourMessage`] unless `by` owns the box the
-    /// message is filed in: a bot may quarantine only its own mail. Refused
-    /// with [`MailboxError::UnknownMessage`] or
-    /// [`MailboxError::Quarantined`] exactly where `mark_processed` would be
-    /// — the same id has to mean the same thing to both verbs.
-    ///
-    /// Terminal, like `mark_processed`: nothing is deleted. Lifting a
-    /// quarantine is not a verb this trait has yet.
-    async fn quarantine(
-        &self,
-        id: &MessageId,
-        by: &MailboxName,
-        reason: &str,
-        acting: Acting<'_>,
-    ) -> Result<Quarantined, MailboxError>;
-
-    /// **Every change of state a message went through, in the order they
-    /// happened** — each naming the run that made it, when, and the state it
-    /// left. A read, not a delivery: nothing moves, and the message's own state
-    /// is read by the verbs above.
-    ///
-    /// **A message changed before the store kept events has none**, and an empty
-    /// answer says nothing was recorded, never that nothing happened. An id that
-    /// names no message is [`MailboxError::UnknownMessage`]. **A quarantined
-    /// message is answered**: its events are the account of why it left the
-    /// board, so this does not refuse it the way a delivery does.
-    async fn message_history(&self, id: &MessageId) -> Result<Vec<MessageEvent>, MailboxError>;
-
-    /// **Every message's events, in one read**, for the image that answers
-    /// [`Self::message_history`] from memory. One entry for each message that
-    /// has any, its events in the order they happened; a message with none is
-    /// not listed. A read, like the history of one message, and the events are
-    /// as the store holds them: nothing here renders a handle.
-    async fn scan_message_events(
-        &self,
-    ) -> Result<Vec<(MessageId, Vec<MessageEvent>)>, MailboxError>;
 }
 
 /// **Who made a change to a message, and when.**
@@ -1381,7 +1101,6 @@ pub struct Quarantined {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{InMemoryMailboxes, contract};
     use super::*;
 
     /// **A box is named for its owner, and the two kinds can never share a
@@ -1412,75 +1131,6 @@ mod tests {
         // An owner this process cannot read the kind of is not private by guess:
         // the answer is the kind's, and a hand-edited id has none.
         assert!(!held("nonsense").is_private());
-    }
-
-    /// The full behavioural contract holds for the fake — the same suite the
-    /// store's own adapter runs against, so the two answer alike.
-    #[tokio::test]
-    async fn the_fake_satisfies_the_contract() {
-        Box::pin(contract::run_all(|| async { InMemoryMailboxes::new() })).await;
-    }
-
-    /// **An empty list of senders finds nothing even when the board cannot be
-    /// read**, as the real store answers without reading it (the contract has no
-    /// blind store to ask). Paired: a sender asked for on the same blind store is
-    /// refused.
-    #[tokio::test]
-    async fn an_empty_sender_list_needs_no_read_of_the_board() {
-        let store = InMemoryMailboxes::new();
-        store.blind();
-        assert!(store.sent_by(&[]).await.expect("answered").is_empty());
-        store
-            .sent_by(&["alpha"])
-            .await
-            .expect_err("the board cannot be read");
-    }
-
-    /// **The double refuses an owner it cannot read**, exactly as the store
-    /// does.
-    ///
-    /// The real owner index answers from the entity rows, so a row whose kind
-    /// this process cannot read fails the read and the whole lookup fails with
-    /// it. The fake holds handles rather than rows and built its screening
-    /// candidates from them — inventing a kind for any handle it could not
-    /// read, which made a record the store refuses to serve into an ordinary
-    /// bot. **A fake that answers where the store refuses passes a test
-    /// production fails.**
-    #[tokio::test]
-    async fn the_fake_refuses_an_owner_it_cannot_read_rather_than_naming_a_kind_for_it() {
-        let asking = |boxes: InMemoryMailboxes| async move {
-            boxes
-                .create_mailbox(
-                    &MailboxName("epsilon".into()),
-                    &EntityId("bot:epsilon".into()),
-                    None,
-                )
-                .await
-        };
-
-        // **The control**: the same call against a roster it CAN read is an
-        // ordinary unknown-owner answer, not a failure. Without this half, an
-        // assertion that the call fails passes on a fake that fails at
-        // everything.
-        let known = asking(InMemoryMailboxes::new())
-            .await
-            .expect("an owner nobody knows is an answer, not a failure");
-        assert!(
-            matches!(known, Guarded::UnknownOwner { .. }),
-            "the fake stopped screening unknown owners: {known:?}",
-        );
-
-        let holding_an_unreadable_row = InMemoryMailboxes::new();
-        // A handle whose kind nobody declared — what a hand-edited row, or a
-        // kind that has since gone from the store, leaves behind.
-        holding_an_unreadable_row.know_owner(&EntityId("sofa:gamma".into()));
-        let refused = asking(holding_an_unreadable_row)
-            .await
-            .expect_err("a candidate this process cannot read is a failure, as it is in the store");
-        assert!(
-            refused.to_string().contains("sofa:gamma"),
-            "the failure does not name the record it could not read: {refused}",
-        );
     }
 
     #[test]

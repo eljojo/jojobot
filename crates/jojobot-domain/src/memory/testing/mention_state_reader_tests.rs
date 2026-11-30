@@ -1,5 +1,4 @@
 use crate::log::claims::{ClaimsLender, Reads, State, Writes};
-use crate::mailbox::{MailboxName, Mailboxes, NewMessage};
 use crate::memory::testing::state_log::{StateLog, state_log};
 use crate::memory::*;
 use crate::session::{NewEntry, NewSession, Sessions, Sid};
@@ -115,71 +114,6 @@ async fn mentions_reader_memory_keeps_the_id_and_reads_the_current_name() {
             .unwrap()
             .prose,
         "see @thing:beta"
-    );
-}
-
-#[tokio::test]
-async fn mentions_reader_mail_uses_the_same_state_binding_before_and_after_rename() {
-    let (writes, reads, _, thing) = fixture().await;
-    let rows = Arc::new(crate::mailbox::testing::InMemoryMailboxes::new());
-    let owner = EntityId("bot:bart".into());
-    rows.know_owner(&owner);
-    let mail = crate::mailbox::mention::Mentioning::new(rows.clone(), Arc::new(reads.clone()));
-    let mailbox = MailboxName("bart".into());
-    mail.create_mailbox(&mailbox, &owner, None)
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
-    let message = || NewMessage {
-        mailbox: mailbox.clone(),
-        body: "see @thing:alpha".into(),
-        subject: None,
-        sender: owner.0.clone(),
-        sent_at: at(),
-        in_reply_to: None,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: None,
-        supersedes: None,
-    };
-    let posted = mail
-        .post_message(message())
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
-    let expected = format!("see {}{}", mention::MARK, thing.badge.unwrap());
-    assert_eq!(
-        rows.message_by_id(&posted.id).await.unwrap().unwrap().body,
-        expected
-    );
-    rename(&writes, "thing:alpha", "thing:beta").await;
-    assert_eq!(
-        mail.message_by_id(&posted.id).await.unwrap().unwrap().body,
-        "see @thing:beta"
-    );
-    // A handle a rename gave up, typed afterwards, stays the words it was; the current handle
-    // is stored as the mark it was before the rename.
-    let typed_old = mail
-        .post_message(message())
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
-    assert_eq!(typed_old.body, "see @thing:alpha (no such handle)");
-    let after = mail
-        .post_message(NewMessage {
-            body: "see @thing:beta".into(),
-            ..message()
-        })
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
-    assert_eq!(after.body, "see @thing:beta");
-    assert_eq!(
-        rows.message_by_id(&after.id).await.unwrap().unwrap().body,
-        expected
     );
 }
 

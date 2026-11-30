@@ -223,7 +223,7 @@ async fn aged_hostile_world() -> World {
 }
 
 async fn world(aged: bool, handle_the_notes: bool) -> World {
-    use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
+    use jojobot_domain::mailbox::{MailboxName, NewMessage};
     use jojobot_domain::memory::{EntityId, EntityKind, NewEntity, NewFact};
 
     let (first, clock) = if aged {
@@ -425,7 +425,7 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
     // box, which is what the cases below read. A world built with
     // `handle_the_notes` false keeps the note `new`, as a fresh binary does.
     if handle_the_notes {
-        use jojobot_domain::mailbox::{Acting, Mailboxes};
+        use jojobot_domain::mailbox::Acting;
         let mail = story.mail_store();
         for note in mail
             .sent_by(&[jojobot_mcp::release_notes::SYSTEM_SENDER])
@@ -789,7 +789,6 @@ async fn a_box_past_the_ceiling_is_taken_whole_and_the_answer_stays_under_it() {
 /// named exactly once, and the box counts say all were taken.
 #[tokio::test]
 async fn a_box_holding_the_unhandled_release_note_is_taken_whole_under_the_ceiling() {
-    use jojobot_domain::mailbox::Mailboxes;
     let world = unhandled_notes_world().await;
     let notes = world
         ._story

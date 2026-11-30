@@ -58,9 +58,8 @@ pub struct AppState {
     /// A separate port, not a second store: in production both fields are the one
     /// indexed adapter, so every write keeps the index current.
     pub search: Arc<dyn Search>,
-    /// The Mailboxes port backing the mailbox tools. A **separate bounded
-    /// context, kept in its own tables in the same SQL store** — always the
-    /// real adapter, possibly unconfigured; no toy store ships.
+    /// The Mail handle backing the mailbox tools. It borrows the mail family
+    /// from the shared writer State and appends through that same writer.
     pub mailboxes: Arc<Mail>,
     /// The Sessions port backing `journal`, `amend_journal`, `wrap_session` and
     /// the session half of `start_here`. A third bounded context, in **its own

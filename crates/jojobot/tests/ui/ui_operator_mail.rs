@@ -12,8 +12,8 @@ use jiff::civil::Date;
 use jojobot::config::UiConfig;
 use jojobot::ui::Ui;
 use jojobot::{AppState, build_app};
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::mailbox::{MailboxName, Mailboxes, MessageId, NewMessage};
+use jojobot_domain::log::mail::Mail;
+use jojobot_domain::mailbox::{MailboxName, MessageId, NewMessage};
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
 use jojobot_domain::session::Sessions;
 use jojobot_domain::session::testing::InMemorySessions;
@@ -30,7 +30,7 @@ const FIXED_INSTANT: jiff::Timestamp = jiff::Timestamp::constant(1_780_000_000, 
 struct Served {
     addr: SocketAddr,
     ct: CancellationToken,
-    mailboxes: Arc<InMemoryMailboxes>,
+    mailboxes: Arc<Mail>,
     cookie: String,
     /// The message in the operator's box, and the one in the bot's.
     to_homer: MessageId,
@@ -40,10 +40,10 @@ struct Served {
 /// An instance whose record names `operator`, with a person and a bot that each
 /// own a box holding one message. `homer_boxes` is how many boxes the person owns.
 async fn serve(operator: &str, homer_boxes: usize) -> Served {
-    let mailboxes = Arc::new(InMemoryMailboxes::knowing_any_owner());
     let sessions: Arc<dyn Sessions> = Arc::new(InMemorySessions::new());
     let opened =
         support::log_stack::LogStack::open(jojobot_domain::clock::Clock::default(), None).await;
+    let mailboxes = opened.harness.mail.clone();
     let memory = opened.harness.writes.clone();
     let homer = EntityId("person:homer".into());
     let gamma = EntityId("bot:gamma".into());
@@ -89,7 +89,7 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         .start(
             jojobot_domain::clock::Clock::default(),
             &sessions,
-            &(mailboxes.clone() as Arc<dyn Mailboxes>),
+            &mailboxes,
         )
         .await;
 
@@ -98,17 +98,23 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
     mailboxes
         .create_mailbox(&homers, &homer, None)
         .await
-        .expect("the person's box opens");
+        .expect("the person's box opens")
+        .written()
+        .expect("the person's box is admitted");
     for extra in 1..homer_boxes {
         mailboxes
             .create_mailbox(&MailboxName(format!("homer-{extra}")), &homer, None)
             .await
-            .expect("another box of the person's opens");
+            .expect("another box of the person's opens")
+            .written()
+            .expect("the extra box is admitted");
     }
     mailboxes
         .create_mailbox(&gammas, &gamma, None)
         .await
-        .expect("the bot's box opens");
+        .expect("the bot's box opens")
+        .written()
+        .expect("the bot's box is admitted");
     let post = |mailbox: MailboxName, subject: &str| NewMessage {
         mailbox,
         body: format!("{subject}, in full"),
@@ -158,7 +164,7 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         reads: stack.harness.reads.clone(),
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
-        mailboxes: mailboxes.clone() as Arc<dyn Mailboxes>,
+        mailboxes: mailboxes.clone(),
         sessions,
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         requests: None,

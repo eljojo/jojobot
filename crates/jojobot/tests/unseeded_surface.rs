@@ -36,16 +36,10 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
     // write that parses a handle, so it needs the set — the state this case is
     // about is a process that LOST the set, not one that never had it while
     // its store was being filled.
-    let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> =
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
     let sessions: Arc<dyn jojobot_domain::session::Sessions> =
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let stack = log_stack::LogStack::boot(
-        jojobot_domain::clock::Clock::default(),
-        &sessions,
-        &mailboxes,
-    )
-    .await;
+    let stack = log_stack::LogStack::boot(jojobot_domain::clock::Clock::default(), &sessions).await;
+    let mailboxes = stack.harness.mail.clone();
     let state = app_state::app_state(
         addr,
         stack.harness.reads.clone(),

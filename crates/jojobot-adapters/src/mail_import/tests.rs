@@ -388,3 +388,39 @@ async fn mail_import_keeps_app_identity_and_retains_an_invalid_app_sender_raw() 
         }
     }
 }
+
+#[tokio::test]
+async fn mail_import_keeps_message_ids_that_differ_only_in_case_distinct() {
+    let mut source = rows();
+    source.messages[0].insert("id".into(), Some("M1".into()));
+    source.history[0].insert("message_id".into(), Some("M1".into()));
+    let state = State::replay(&map_rows(&source, &known().await, &[]).unwrap()).unwrap();
+    let lower = MessageId("m1".into());
+    let upper = MessageId("M1".into());
+    assert_eq!(state.posted(&lower).unwrap().body, "alpha");
+    assert_eq!(state.posted(&upper).unwrap().body, "beta");
+    assert_eq!(
+        state.served_state(&lower),
+        Some(jojobot_domain::mailbox::MessageState::New)
+    );
+    assert_eq!(
+        state.served_state(&upper),
+        Some(jojobot_domain::mailbox::MessageState::Read)
+    );
+    assert_eq!(state.history(&lower).len(), 0);
+    assert_eq!(state.history(&upper).len(), 1);
+}
+
+#[tokio::test]
+async fn mail_import_keeps_a_read_message_with_a_null_delivery_taker_unknown() {
+    let mut source = rows();
+    source.messages[0].insert("taken_by".into(), None);
+    let state = State::replay(&map_rows(&source, &known().await, &[]).unwrap()).unwrap();
+    let id = MessageId("m2".into());
+    assert_eq!(
+        state.served_state(&id),
+        Some(jojobot_domain::mailbox::MessageState::Read)
+    );
+    assert_eq!(state.taken_by(&id), None);
+    assert_eq!(state.counts(&BoxId("alpha".into())).unwrap().read, 1);
+}

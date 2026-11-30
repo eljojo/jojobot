@@ -135,7 +135,7 @@ mod tests {
                 index,
                 vec![memory],
             )),
-            Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner()),
+            world.mail.clone(),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             Arc::new(jojobot_mcp::sid::SessionRegistry::new()),

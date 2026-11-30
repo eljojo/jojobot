@@ -929,7 +929,6 @@ mod state_links;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::sessions::DoltSessions;
@@ -940,10 +939,6 @@ use jojobot_adapters::testing::TestStore;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_adapters::writer_log::WriterLog;
-use jojobot_domain::mailbox::testing::contract as mailboxes;
-use jojobot_domain::mailbox::{
-    MailboxError, MailboxName, Mailboxes, NewMessage, OwnerIndex, OwnerLookup,
-};
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 use jojobot_domain::memory::testing::contract as memory;
@@ -1863,72 +1858,6 @@ async fn a_refused_session_write_is_not_reported_as_an_unreachable_store() {
     let gone = sessions_store.sessions_of(&bot).await;
     assert!(
         matches!(gone, Err(SessionError::Store(_))),
-        "a store that cannot be reached did not read as one: {gone:?}"
-    );
-}
-
-/// 🚨 **The mailbox rail tells a write the store refused from a store that
-/// cannot be reached**: two posts of the same words against a unique index,
-/// and then a store that is gone.
-#[tokio::test]
-async fn a_refused_mailbox_write_is_not_reported_as_an_unreachable_store() {
-    // **A server of its own**: the case stops it before the last read, and a shared server
-    // cannot be stopped.
-    let scratch = Scratch::new("mailbox-refused-write");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-    let pool = migrated_database(&store, "mailbox_refused_write")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    let pool = gives_up_within(&pool, std::time::Duration::from_secs(5)).await;
-    booted(&pool).await;
-    let mailboxes_store = DoltMailboxes::open(pool.clone(), Arc::new(RosterOnly));
-    sqlx::query("ALTER TABLE message ADD UNIQUE INDEX one_telling (body(100))")
-        .execute(&pool)
-        .await
-        .expect("the store takes a unique index");
-
-    let owner = EntityId(mailboxes::OWNERS[0].to_string());
-    let name = MailboxName("refused-not-an-outage".into());
-    mailboxes_store
-        .create_mailbox(&name, &owner, None)
-        .await
-        .expect("create_mailbox ok")
-        .written()
-        .expect("nothing collides");
-    let post = || NewMessage {
-        mailbox: name.clone(),
-        body: "the same words".into(),
-        subject: None,
-        sender: owner.to_string(),
-        sent_at: mailboxes::epoch(),
-        in_reply_to: None,
-        sender_mail_waiting_at_send: None,
-        posted_by_session: None,
-        supersedes: None,
-    };
-    mailboxes_store
-        .post_message(post())
-        .await
-        .expect("the first post lands");
-
-    let refused = mailboxes_store.post_message(post()).await;
-    match &refused {
-        Err(MailboxError::Store(said)) => {
-            panic!("a write the store refused came back as the words for an outage: {said:?}")
-        }
-        other => assert!(
-            matches!(other, Err(MailboxError::Refused(_))),
-            "a write the store refused came back as something else: {other:?}"
-        ),
-    }
-
-    store.stop().await;
-    let gone = mailboxes_store.list_mailboxes().await;
-    assert!(
-        matches!(gone, Err(MailboxError::Store(_))),
         "a store that cannot be reached did not read as one: {gone:?}"
     );
 }
@@ -3486,178 +3415,6 @@ async fn dolt_names_the_survivor_for_an_address_stale_after_a_fold() {
     booted(&pool).await;
 
     memory::a_stale_address_after_a_fold_says_where_it_went(&folded_over(&pool).await).await;
-}
-
-/// **An owner index that answers for the contract's roster and nothing else.**
-///
-/// Strict on purpose. A resolver that says yes to everything makes
-/// `Guarded::UnknownOwner` unreachable, so the case that proves a box cannot be
-/// opened for a stranger would pass over a store that never checks — a green
-/// bar wearing a costume. This one holds exactly the handles the suite's
-/// precondition names.
-struct RosterOnly;
-
-#[async_trait::async_trait]
-impl OwnerIndex for RosterOnly {
-    async fn look_up(&self, owner: &EntityId) -> Result<OwnerLookup, MailboxError> {
-        if mailboxes::OWNERS.contains(&owner.as_str()) {
-            return Ok(OwnerLookup::Known);
-        }
-        // The near misses a real index would find, from the roster it does
-        // hold — so a typo comes back with the handle it probably meant rather
-        // than an empty list that says nothing.
-        let index: Vec<jojobot_domain::memory::Entity> = mailboxes::OWNERS
-            .iter()
-            .map(|handle| {
-                let id = EntityId((*handle).to_string());
-                jojobot_domain::memory::Entity {
-                    folded_names: Vec::new(),
-                    kind: id.kind().expect("the roster's handles are well-formed"),
-                    name: id.slug().to_string(),
-                    id,
-                    aliases: Vec::new(),
-                    source: "contract-fixture".into(),
-                    crm: None,
-                    parent: None,
-                    boot: Default::default(),
-                    merged_into: None,
-                    badge: None,
-                    archived: None,
-                }
-            })
-            .collect();
-        Ok(OwnerLookup::Unknown(jojobot_domain::memory::guard::screen(
-            owner,
-            &[],
-            &index,
-        )))
-    }
-}
-
-/// The mailbox contract's cases, each against a store of its own.
-#[tokio::test]
-async fn dolt_satisfies_the_mailbox_contract() {
-    let scratch = Scratch::new("mailboxes");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-
-    const ROOM: usize = 62;
-    let mut prepared = Vec::with_capacity(ROOM);
-    for n in 0..ROOM {
-        let pool = migrated_database(&store, &format!("mail{n}"))
-            .await
-            .expect("a database of this case's own");
-        migrate::run(&pool).await.expect("the schema");
-        booted(&pool).await;
-        booted(&pool).await;
-        prepared.push(DoltMailboxes::open(pool, Arc::new(RosterOnly)));
-    }
-
-    let handed = AtomicUsize::new(0);
-    mailboxes::run_all(|| {
-        let n = handed.fetch_add(1, Ordering::SeqCst);
-        let store = prepared.get(n).cloned().unwrap_or_else(|| {
-            panic!(
-                "the contract has more cases than this suite prepared stores for \
-                 ({ROOM}). Raise ROOM — never let two cases share one store, or one \
-                 case's rows start satisfying another's assertions."
-            )
-        });
-        async move { store }
-    })
-    .await;
-
-    store.stop().await;
-}
-
-/// TEMPORARY(9.3.6) kept witness: Mailbox race (nondeterministic: harden or drop).
-/// 🚨 **A conflict is not a store failure, and the caller must be told
-/// which one happened — the mailbox rail's own copy of the memory rail's
-/// case.** The operator's own example: two bots marking ONE message
-/// processed at the same moment. A batch of concurrent `mark_processed`
-/// calls on one message — the same row, every time. Dolt's own optimistic
-/// concurrency rejects every commit but the racers that do not overlap it,
-/// with SQLSTATE `40001`, and a rejected one must read back as
-/// [`MailboxError::Conflict`], never [`MailboxError::Store`].
-///
-/// **A batch, not a single pair, for the same reason the session rail's
-/// case is one** — `post_message` inserting distinct rows does not
-/// reproduce this reliably; `mark_processed` updating the one row every
-/// racer shares does.
-///
-/// **Against the real store on purpose** — see the memory rail's own case
-/// for why an in-memory double cannot exercise this branch.
-#[tokio::test]
-async fn a_mailbox_write_that_conflicts_with_another_is_told_apart_from_a_failed_store() {
-    let pool = shared_database("mailbox_conflict_not_a_failure")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let mailboxes_store = DoltMailboxes::open(pool, Arc::new(RosterOnly));
-
-    let owner = EntityId(mailboxes::OWNERS[0].to_string());
-    let name = MailboxName("conflict-not-a-failure".into());
-    mailboxes_store
-        .create_mailbox(&name, &owner, None)
-        .await
-        .expect("create_mailbox ok")
-        .written()
-        .expect("nothing collides");
-
-    let sent_at = mailboxes::epoch();
-    let posted = mailboxes_store
-        .post_message(NewMessage {
-            mailbox: name.clone(),
-            body: "the message every racer marks processed".into(),
-            subject: None,
-            sender: owner.to_string(),
-            sent_at,
-            in_reply_to: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-        })
-        .await
-        .expect("post_message ok")
-        .written()
-        .expect("nothing collides");
-
-    let mut handles = Vec::new();
-    for i in 0..8 {
-        let racer = mailboxes_store.clone();
-        let id = posted.id.clone();
-        let filed_in = posted.mailbox.clone();
-        handles.push(tokio::spawn(async move {
-            racer
-                .mark_processed(
-                    &id,
-                    &filed_in,
-                    Some(&format!("racer {i}")),
-                    jojobot_domain::mailbox::Acting::anyone_anytime(),
-                )
-                .await
-        }));
-    }
-    let mut landed = 0;
-    let mut conflicted = 0;
-    for handle in handles {
-        match handle.await.expect("a racer task must not panic") {
-            Ok(_) => landed += 1,
-            Err(MailboxError::Conflict) => conflicted += 1,
-            Err(other) => panic!(
-                "a racer failed with something other than Conflict, which is the one shape \
-                 this proves must not happen: {other:?}"
-            ),
-        }
-    }
-    assert!(landed >= 1, "at least one racer must land");
-    assert!(
-        conflicted >= 1,
-        "this case is supposed to exercise the real conflict, and without one there is \
-         nothing here for MailboxError::Conflict to be proven against"
-    );
 }
 
 /// The teaching contract's cases, each against a store of its own.

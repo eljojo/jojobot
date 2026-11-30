@@ -11,9 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use jiff::civil::date;
-use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::sessions::DoltSessions;
-use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
@@ -295,11 +293,10 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     let stamp = WriteStamp::new();
     let counted =
         Arc::new(DoltSessions::open(booted.store.pool().clone()).stamped_by(stamp.clone()));
-    let owners = Arc::new(MemoryOwners::new(booted.reads.clone()));
     let observed = jojobot::wiring::assemble_ports(
         jojobot::wiring::assemble_index(&claims).expect("the production index opens"),
         Arc::new(booted.reads.clone()),
-        Arc::new(DoltMailboxes::open(booted.store.pool().clone(), owners)),
+        booted.mailboxes.clone(),
         counted.clone(),
         stamp,
         Clock::Real,

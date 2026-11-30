@@ -63,11 +63,10 @@ async fn serve_counting(
 ) -> Served {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> =
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
     let sessions: Arc<dyn jojobot_domain::session::Sessions> =
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let stack = log_stack::LogStack::boot(Clock::default(), &sessions, &mailboxes).await;
+    let stack = log_stack::LogStack::boot(Clock::default(), &sessions).await;
+    let mailboxes = stack.harness.mail.clone();
     let validator = auth_on.then(|| {
         Arc::new(jojobot::auth::Validator::from_keys(
             "https://issuer.example",

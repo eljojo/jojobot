@@ -37,7 +37,7 @@
 //!
 //! **A journal beat and a mailbox message hold a handle in text on the same
 //! terms a claim's words do (rule 260)** — see
-//! [`crate::session::mention`] and [`crate::mailbox::mention`], which call
+//! [`crate::session::mention`] and [`crate::log::mail::Mail`], which call
 //! [`resolved`] and [`rendered`] directly rather than duplicating the
 //! spelling of the stored form.
 

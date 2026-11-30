@@ -20,7 +20,6 @@ use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
 
 mod ids;
 mod lifetime;
-pub mod mailboxes;
 pub mod memory;
 pub mod migrate;
 mod ordinal;

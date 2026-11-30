@@ -62,7 +62,7 @@ struct Served {
     addr: SocketAddr,
     memory: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
-    mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes>,
+    mailboxes: Arc<jojobot_domain::log::mail::Mail>,
     sessions: Arc<jojobot_domain::session::testing::InMemorySessions>,
     _stop: CancellationToken,
 }
@@ -89,14 +89,12 @@ async fn serve_over(
     // **The views the build ships are served by the store, as in the binary**, so
     // an app that asks the view `ready` meets the one a bot meets.
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> =
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
     let stack = support::log_stack::LogStack::boot(
         jojobot_domain::clock::Clock::default(),
         &(sessions.clone() as Arc<dyn Sessions>),
-        &mailboxes,
     )
     .await;
+    let mailboxes = stack.harness.mail.clone();
     let state = AppState {
         resource: format!("http://{addr}/mcp"),
         issuer: None,
@@ -1320,7 +1318,7 @@ async fn leave_replacing(
             mailbox: jojobot_domain::mailbox::MailboxName(bot.into()),
             body: "A body no counts read may carry.".into(),
             subject: Some("A subject no counts read may carry".into()),
-            sender: "gamma".into(),
+            sender: "jojobot".into(),
             sent_at: sent_at.parse().expect("a moment"),
             in_reply_to: None,
             supersedes,

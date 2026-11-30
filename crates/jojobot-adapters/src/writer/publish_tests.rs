@@ -7,14 +7,12 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
+use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::EntityId;
 use tokio::sync::Notify;
 
 use super::Writer;
 use super::publish::{Change, Subscriber};
-use crate::fold::mail::FoldedMailboxes;
 
 /// Keeps every batch it was handed, one entry per delivery.
 #[derive(Default)]
@@ -32,7 +30,7 @@ fn a_post(to: &str) -> NewMessage {
         mailbox: MailboxName(to.into()),
         body: "a body".into(),
         subject: None,
-        sender: "gamma".into(),
+        sender: "jojobot".into(),
         sent_at: Timestamp::UNIX_EPOCH,
         in_reply_to: None,
         supersedes: None,
@@ -41,67 +39,71 @@ fn a_post(to: &str) -> NewMessage {
     }
 }
 
-/// **A mail write reaches its subscriber once, with the messages before the
-/// position that closes them.** The index needs the position after the messages it
-/// counts. Two posts make two deliveries, so a delivery never repeats; a write that
-/// records nothing delivers nothing. Travels the real mail State, not a hand-made
-/// change.
+fn change(position: u64) -> Change {
+    Change::Appended(jojobot_domain::log::Range {
+        first: jojobot_domain::log::Position(position),
+        last: jojobot_domain::log::Position(position),
+    })
+}
+
+/// Each committed mail command publishes its applied range once. A command
+/// that changes no State publishes nothing.
 #[tokio::test]
-async fn a_mail_write_is_delivered_once_with_its_messages_before_its_position() {
-    let store = InMemoryMailboxes::knowing_any_owner();
-    store
-        .create_mailbox(
-            &MailboxName("epsilon".into()),
-            &EntityId("bot:epsilon".into()),
-            None,
-        )
+async fn a_mail_write_is_delivered_once_as_its_applied_range() {
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let owner = EntityId("bot:epsilon".into());
+    world
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
+            owner.clone(),
+            "Epsilon",
+            "fixture",
+        ))
         .await
-        .expect("a box");
-    let writer = Writer::default();
-    let boxes = FoldedMailboxes::new(Arc::new(store)).with_writer(writer.clone());
+        .unwrap()
+        .written()
+        .unwrap();
+    world
+        .mail
+        .create_mailbox(&MailboxName("epsilon".into()), &owner, None)
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let writer = world.writer();
     let seen = Arc::new(Batches::default());
     writer.subscribe_borrowed(Arc::downgrade(&seen) as _);
-
-    boxes
-        .post_message(a_post("epsilon"))
-        .await
-        .expect("first post");
-    writer.drain().await;
-    assert_eq!(
-        seen.0.lock().expect("batches").len(),
-        1,
-        "one delivery for one post"
-    );
-
-    boxes
-        .post_message(a_post("epsilon"))
-        .await
-        .expect("second post");
-    writer.drain().await;
-    let batches = seen.0.lock().expect("batches").clone();
-    assert_eq!(
-        batches.len(),
-        2,
-        "one delivery per post, none repeated: {batches:?}"
-    );
-    for batch in &batches {
-        let messages = batch
-            .iter()
-            .position(|change| matches!(change, Change::Messages(_)))
-            .expect("the post published its message");
-        let position = batch
-            .iter()
-            .position(|change| matches!(change, Change::MailPosition(_)))
-            .expect("the post published its position");
-        assert!(
-            messages < position,
-            "messages come before the position: {batch:?}"
-        );
+    for body in ["first", "second"] {
+        let mut message = a_post("epsilon");
+        message.body = body.into();
+        world
+            .mail
+            .post_message(message)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
     }
-    assert_ne!(
-        batches[0].last(),
-        batches[1].last(),
-        "the position moves with each write"
+    writer.drain().await;
+    let batches = seen.0.lock().unwrap();
+    assert_eq!(batches.len(), 2);
+    assert!(
+        batches
+            .iter()
+            .all(|batch| matches!(batch.as_slice(), [Change::Appended(_)]))
+    );
+    assert_ne!(batches[0], batches[1]);
+    drop(batches);
+    world
+        .mail
+        .create_mailbox(&MailboxName("epsilon".into()), &owner, None)
+        .await
+        .unwrap();
+    writer.drain().await;
+    assert_eq!(
+        seen.0.lock().unwrap().len(),
+        2,
+        "a blocked command publishes nothing"
     );
 }
 
@@ -124,7 +126,7 @@ async fn a_write_whose_caller_stopped_waiting_is_still_published() {
                 .run(async move {
                     reached.notify_one();
                     gate.notified().await;
-                    inner.publish(Change::MailPosition(7));
+                    inner.publish(change(7));
                 })
                 .await;
         }
@@ -142,7 +144,7 @@ async fn a_write_whose_caller_stopped_waiting_is_still_published() {
 
     assert_eq!(
         *seen.0.lock().expect("batches"),
-        vec![vec![Change::MailPosition(7)]],
+        vec![vec![change(7)]],
         "the write finished and was published without its caller"
     );
 }
@@ -180,7 +182,7 @@ async fn a_subscriber_panic_leaves_the_committed_write_answered_and_is_counted()
             writer
                 .run(async move {
                     committed.store(true, Ordering::SeqCst);
-                    inner.publish(Change::MailPosition(1));
+                    inner.publish(change(1));
                     "stored"
                 })
                 .await
@@ -199,12 +201,10 @@ async fn a_subscriber_panic_leaves_the_committed_write_answered_and_is_counted()
     assert_eq!(writer.subscriber_panics(), 1, "the panic is counted");
 
     let inner = writer.clone();
-    writer
-        .run(async move { inner.publish(Change::MailPosition(2)) })
-        .await;
+    writer.run(async move { inner.publish(change(2)) }).await;
     assert_eq!(
         *seen.0.lock().expect("batches"),
-        vec![vec![Change::MailPosition(1)], vec![Change::MailPosition(2)]],
+        vec![vec![change(1)], vec![change(2)]],
         "a subscriber after the panicking one was told both writes, and the writer served the next write"
     );
 }
@@ -223,7 +223,7 @@ async fn a_change_recorded_by_a_job_that_panicked_rides_out_with_the_next_delive
         async move {
             writer
                 .run(async move {
-                    inner.publish(Change::MailPosition(1));
+                    inner.publish(change(1));
                     panic!("the job failed after it recorded");
                 })
                 .await
@@ -237,12 +237,10 @@ async fn a_change_recorded_by_a_job_that_panicked_rides_out_with_the_next_delive
     );
 
     let inner = writer.clone();
-    writer
-        .run(async move { inner.publish(Change::MailPosition(2)) })
-        .await;
+    writer.run(async move { inner.publish(change(2)) }).await;
     assert_eq!(
         *seen.0.lock().expect("batches"),
-        vec![vec![Change::MailPosition(1), Change::MailPosition(2)]]
+        vec![vec![change(1), change(2)]]
     );
 }
 
@@ -305,9 +303,10 @@ struct Suspending(Arc<Mutex<Vec<String>>>);
 #[async_trait]
 impl Subscriber for Suspending {
     async fn changed(&self, changes: &[Change]) {
-        let Some(Change::MailPosition(n)) = changes.first() else {
+        let Some(Change::Appended(range)) = changes.first() else {
             return;
         };
+        let n = range.last.0;
         self.0.lock().expect("log").push(format!("start {n}"));
         for _ in 0..5 {
             tokio::task::yield_now().await;
@@ -333,9 +332,7 @@ async fn a_delivery_that_suspends_ends_before_the_caller_is_answered_and_the_nex
         let (writer, log) = (writer.clone(), log.clone());
         async move {
             let inner = writer.clone();
-            writer
-                .run(async move { inner.publish(Change::MailPosition(1)) })
-                .await;
+            writer.run(async move { inner.publish(change(1)) }).await;
             log.lock().expect("log").clone()
         }
     });
@@ -349,7 +346,7 @@ async fn a_delivery_that_suspends_ends_before_the_caller_is_answered_and_the_nex
             writer
                 .run(async move {
                     log.lock().expect("log").push("job 2".into());
-                    inner.publish(Change::MailPosition(2));
+                    inner.publish(change(2));
                 })
                 .await;
         }

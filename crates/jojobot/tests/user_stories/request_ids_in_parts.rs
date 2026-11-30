@@ -354,7 +354,6 @@ async fn a_rename_whose_commit_failed_shows_neither_half_and_is_finished_by_send
 
 /// Whether the board holds a box of this name.
 async fn has_a_box(story: &Story, name: &str) -> bool {
-    use jojobot_domain::mailbox::Mailboxes;
     story
         .mail_store()
         .list_mailboxes()

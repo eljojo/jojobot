@@ -12,13 +12,11 @@ use std::process::Stdio;
 
 use jiff::Timestamp;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt::sessions::DoltSessions;
-use jojobot_adapters::testing::AnyOwner;
 use jojobot_adapters::testing::{free_port, start_unhurried};
-use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
-use jojobot_domain::memory::EntityId;
+use jojobot_domain::mailbox::{MailboxName, NewMessage};
+use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::session::{NewSession, Sessions, Sid};
 
 const DAY: &str = "2026-06-01";
@@ -53,9 +51,16 @@ async fn stamp_of_a_beat_over(
         migrate::run(seeding.pool())
             .await
             .expect("the schema applies");
-        let mail =
-            DoltMailboxes::open(seeding.pool().clone(), std::sync::Arc::new(AnyOwner)).pushing();
+        let world = jojobot_adapters::testing::TestStore::open(seeding.pool()).await;
+        let mail = (*world.mail).clone().pushing();
         let person = EntityId("person:ned-flanders".into());
+        world
+            .writes
+            .add_entity(NewEntity::new(person.clone(), "Ned Flanders", "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
         mail.create_mailbox(&MailboxName::named_for(&person), &person, None)
             .await
             .expect("the operator's box opens")
@@ -67,7 +72,7 @@ async fn stamp_of_a_beat_over(
             mailbox: MailboxName::named_for(&person),
             body: "a word for the person".into(),
             subject: None,
-            sender: "gamma".into(),
+            sender: "jojobot".into(),
             sent_at: format!("{DAY}T00:00:01Z").parse().expect("a moment"),
             in_reply_to: None,
             sender_mail_waiting_at_send: None,
@@ -78,6 +83,7 @@ async fn stamp_of_a_beat_over(
         .expect("the post lands")
         .written()
         .expect("not blocked");
+        drop((mail, world));
         seeding.stop().await;
     }
     if let Some(started_at) = seeded_at {

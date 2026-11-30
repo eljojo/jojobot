@@ -1,16 +1,11 @@
 //! Anti-corruption layer — the concrete clients for each fronted life-layer
-//! service. Each adapter implements a port defined in `jojobot-domain::life`
+//! service. Each adapter implements a persistence port defined in `jojobot-domain`
 //! and quarantines that service's quirks, so the domain never grows a
 //! dependency on a wire format.
 //!
-//! **Memory, mailboxes and sessions all front on [`dolt`]**, a SQL store
-//! jojobot spawns and supervises itself: an entity is a row, a fact is a row
-//! under it, a message is a row in a box. The search projection ([`search`])
-//! sits over the same port. CalDAV and Raindrop clients are still pending.
-//!
-//! **One store, so [`owners`] no longer spans two.** It is still the port a
-//! mailbox asks whether a handle resolves, because the question crosses a
-//! context rather than a store: mail does not know what an entity is.
+//! Claims and mail append to the shared log and read its State. Sessions retain
+//! their [`dolt`] port until their family switch. The search projection
+//! ([`search`]) reads those same handles. CalDAV and Raindrop clients are still pending.
 
 pub(crate) mod claims_capture;
 pub mod claims_import;
@@ -29,7 +24,6 @@ pub mod log_snapshot;
 pub mod mail_import;
 pub mod nudge;
 pub mod observe;
-pub mod owners;
 pub mod search;
 pub mod served_state;
 pub mod snapshot_keeper;

@@ -1,20 +1,201 @@
 //! Compare the mail import with rows the last deployed build actually wrote.
 use super::*;
-use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::mail_import::{
-    ImportOutcome, Rows, import_mail_once, mail_import_done, read_rows, require_mail_import,
+    ImportOutcome, Rows, import_mail_once, mail_import_done, require_mail_import,
 };
-use jojobot_adapters::owners::MemoryOwners;
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::mail::{BoxId, MailEvent, PushEnd, Sender, State};
-use jojobot_domain::mailbox::Mailboxes;
-use std::sync::Arc;
+use sqlx::{Column, Row};
 
+// This oracle owns its SQL. The importer's row reader supplies no expected value.
 async fn rows(pool: &sqlx::MySqlPool) -> Rows {
+    async fn read(
+        tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
+        query: &'static str,
+    ) -> Vec<jojobot_adapters::mail_import::RawRow> {
+        sqlx::query(query)
+            .fetch_all(&mut **tx)
+            .await
+            .expect("the legacy oracle reads")
+            .iter()
+            .map(|row| {
+                row.columns()
+                    .iter()
+                    .map(|column| {
+                        (
+                            column.name().to_owned(),
+                            row.try_get::<Option<String>, _>(column.name())
+                                .expect("the oracle cell reads"),
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    }
     let mut tx = pool.begin().await.expect("read transaction");
-    let rows = read_rows(&mut tx).await.expect("mail rows read");
+    let rows = Rows {
+        boxes: read(&mut tx, "SELECT name, owner FROM mailbox ORDER BY name").await,
+        messages: read(&mut tx, "SELECT m.id, m.mailbox, CAST(m.ordinal AS CHAR) AS ordinal, m.body, m.subject, m.sender, m.sent_at, m.state, m.notes, m.in_reply_to, m.supersedes, CAST(m.sender_mail_waiting_at_send AS CHAR) AS sender_mail_waiting_at_send, m.posted_by_session, m.quarantined_by, m.quarantined_at, m.quarantine_reason, d.taken_by FROM message m LEFT JOIN message_delivery d ON d.message_id = m.id ORDER BY m.ordinal, m.id").await,
+        history: read(&mut tx, "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, kind, at, by_session, by_box, prior_state, notes, reason FROM message_event ORDER BY message_id, ordinal").await,
+        pushes: read(&mut tx, "SELECT message_id, state, enqueued_at, CAST(attempts AS CHAR) AS attempts, next_attempt_at, finished_at FROM push_outbox ORDER BY message_id").await,
+        attempts: read(&mut tx, "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, attempted_at, outcome, next_attempt_at FROM push_attempt ORDER BY message_id, ordinal").await,
+    };
     tx.rollback().await.expect("read transaction closes");
     rows
+}
+
+/// The recorder reads bot boxes through the deployed surface. Person boxes use only SQL.
+async fn recorded_behavior(mail: &jojobot_domain::log::mail::Mail, state: &State) {
+    let oracle: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(std::path::Path::new(&fixture_dir()).join("mail_behavior.json"))
+            .expect("the deployed behavior oracle is beside the dump"),
+    )
+    .expect("the deployed behavior oracle is JSON");
+    assert_eq!(oracle["version"], 1);
+    let boxes = oracle["boxes"].as_array().expect("the oracle holds boxes");
+    assert!(
+        !boxes.is_empty(),
+        "the deployed behavior oracle is not empty"
+    );
+    let live = mail
+        .list_mailboxes()
+        .await
+        .expect("the imported boxes read");
+    let mut observed = 0;
+    for recorded in boxes {
+        let name = recorded["name"].as_str().unwrap();
+        let owner = recorded["owner"].as_str().unwrap();
+        assert!(
+            owner.starts_with("bot:"),
+            "the behavior oracle must not read a person's box"
+        );
+        let held = live
+            .iter()
+            .find(|held| held.name.as_str() == name)
+            .expect("the recorded box survives");
+        assert_eq!(held.owner.as_str(), owner);
+        for (key, actual) in [
+            ("new", held.counts.new),
+            ("read", held.counts.read),
+            ("processed", held.counts.processed),
+            ("superseded", held.counts.superseded),
+            ("total", held.counts.total()),
+        ] {
+            assert_eq!(
+                actual as u64,
+                recorded["counts"][key].as_u64().unwrap_or(0),
+                "{name}.{key}"
+            );
+        }
+        let aside: std::collections::BTreeSet<_> =
+            held.quarantined.iter().map(|id| id.as_str()).collect();
+        let expected: std::collections::BTreeSet<_> = recorded["quarantined"]["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        assert_eq!(aside, expected);
+        assert_eq!(
+            aside.len() as u64,
+            recorded["quarantined"]["count"].as_u64().unwrap()
+        );
+        let order: Vec<_> = state
+            .unprocessed(&BoxId(name.into()))
+            .map(|id| id.as_str())
+            .collect();
+        let expected: Vec<_> = recorded["delivery_order"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        assert_eq!(order, expected, "{name}: deployed delivery order");
+        for recorded in recorded["messages"].as_array().unwrap() {
+            observed += 1;
+            let id = jojobot_domain::mailbox::MessageId(recorded["id"].as_str().unwrap().into());
+            let actual = mail
+                .message_by_id(&id)
+                .await
+                .expect("the imported message lookup answers");
+            let expected = &recorded["message"];
+            if expected["status"] == "blocked" {
+                assert!(actual.is_none(), "a set-aside card cannot become readable");
+                assert!(
+                    state.set_aside(&id).is_some()
+                        || state.unreadable().any(|held| held.card == id),
+                    "a set-aside card cannot disappear"
+                );
+                assert!(mail.message_history(&id).await.is_err());
+                continue;
+            }
+            let actual =
+                serde_json::to_value(actual.expect("a deployed readable message stays readable"))
+                    .unwrap();
+            for key in ["id", "state", "taken_by", "notes"] {
+                assert!(
+                    expected.get(key).is_some(),
+                    "the deployed oracle must hold {key}: {expected}"
+                );
+                assert_eq!(actual[key], expected[key], "{id}: {key}");
+            }
+            for key in [
+                "mailbox",
+                "body",
+                "subject",
+                "sender",
+                "sent_at",
+                "in_reply_to",
+                "supersedes",
+                "superseded_by",
+                "sender_mail_waiting_at_send",
+                "posted_by_session",
+            ] {
+                if let Some(expected) = expected.get(key) {
+                    assert_eq!(&actual[key], expected, "{id}: {key}");
+                }
+            }
+            let actual = mail
+                .message_history(&id)
+                .await
+                .expect("the imported history reads");
+            let expected = recorded["history"]["history"]["events"]
+                .as_array()
+                .expect("the deployed history is readable");
+            assert_eq!(actual.len(), expected.len(), "{id}: history length");
+            for (actual, expected) in actual.iter().zip(expected) {
+                assert_eq!(actual.ordinal as u64, expected["nth"].as_u64().unwrap());
+                assert_eq!(actual.kind.as_token(), expected["kind"].as_str().unwrap());
+                assert_eq!(actual.at.to_string(), expected["at"].as_str().unwrap());
+                assert_eq!(
+                    actual.prior_state.as_token(),
+                    expected["prior_state"].as_str().unwrap()
+                );
+                for (key, value) in [
+                    ("run", actual.by_session.clone()),
+                    (
+                        "box",
+                        actual.by_box.as_ref().map(|name| name.as_str().to_string()),
+                    ),
+                    ("notes", actual.notes.clone()),
+                    ("reason", actual.reason.clone()),
+                ] {
+                    assert_eq!(
+                        serde_json::to_value(value).unwrap(),
+                        expected
+                            .get(key)
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null),
+                        "{id}: history {key}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        observed >= 5,
+        "the recording holds the explicit read, processed and replacement controls"
+    );
 }
 
 async fn imported_events(pool: &sqlx::MySqlPool) -> Vec<MailEvent> {
@@ -59,11 +240,20 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
     let former = reads
         .at(|state| state.former_handles())
         .expect("former handles");
-    let legacy = DoltMailboxes::open(pool.clone(), Arc::new(MemoryOwners::new(reads)));
-    let boxes = legacy.list_mailboxes().await.expect("old box counts");
-    let messages = legacy.scan_messages().await.expect("old readable messages");
-    assert!(!messages.is_empty(), "the deployed recording has mail");
     let before = rows(pool).await;
+    assert!(
+        !before.messages.is_empty(),
+        "the deployed recording has mail"
+    );
+    for outcome in ["sent", "abandoned"] {
+        assert!(
+            before
+                .pushes
+                .iter()
+                .any(|row| row["state"].as_deref() == Some(outcome)),
+            "the deployed recording requires a {outcome} push"
+        );
+    }
     let source_object = |raw: &str| {
         jojobot_domain::memory::entity_wearing(raw, &known)
             .or_else(|| {
@@ -141,112 +331,188 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
         positions.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
     );
     require_mail_import(&state).expect("the completed import activates mail");
-    for held in boxes {
-        let id = BoxId(held.name.as_str().into());
-        let owner = known
-            .iter()
-            .find(|entity| entity.id == held.owner)
-            .and_then(|entity| entity.badge.as_deref())
-            .unwrap_or(held.owner.as_str());
-        assert_eq!(state.box_of(&id).unwrap().1.0.as_str(), owner);
-        let count = state.counts(&id).expect("every box survives");
+    let sender_of = |raw: &str| {
+        source_object(raw)
+            .map(Sender::Object)
+            .or_else(|| {
+                raw.strip_prefix("app/")
+                    .and_then(|name| jojobot_domain::app::AppId::parse(name).ok())
+                    .map(Sender::App)
+            })
+            .or_else(|| (raw == "jojobot").then_some(Sender::Jojobot))
+    };
+    for held in &before.boxes {
+        let name = held["name"].as_deref().unwrap();
+        let id = BoxId(name.into());
+        let owner = held["owner"].as_deref().unwrap();
         assert_eq!(
-            (count.new, count.read, count.processed, count.superseded),
-            (
-                held.counts.new,
-                held.counts.read,
-                held.counts.processed,
-                held.counts.superseded
-            )
+            state.box_of(&id).unwrap().1,
+            &source_object(owner).expect("a recorded owner resolves")
         );
-        assert_eq!(count.quarantined + count.unreadable, held.quarantined.len());
-        let mut expected: Vec<_> = messages
+        let count = state.counts(&id).expect("every box survives");
+        let messages: Vec<_> = before
+            .messages
             .iter()
-            .filter(|message| {
-                message.mailbox == held.name
-                    && matches!(
-                        message.state,
-                        jojobot_domain::mailbox::MessageState::New
-                            | jojobot_domain::mailbox::MessageState::Read
-                    )
-            })
-            .map(|message| {
-                let ordinal = before
-                    .messages
-                    .iter()
-                    .find(|row| row["id"].as_deref() == Some(message.id.as_str()))
-                    .expect("a readable message has a source row")["ordinal"]
-                    .as_ref()
-                    .unwrap()
-                    .parse::<i64>()
-                    .unwrap();
-                (message.sent_at, ordinal, message.id.as_str())
-            })
+            .filter(|row| row["mailbox"].as_deref() == Some(name))
             .collect();
-        expected.sort();
+        let mut counts = [0usize; 5];
+        let mut order = Vec::new();
+        for row in messages {
+            let card = row["id"].as_deref().unwrap();
+            let readable = row["sender"].as_deref().and_then(&sender_of).is_some();
+            let replaced = row["state"].as_deref() == Some("new")
+                && before.messages.iter().any(|other| {
+                    other["supersedes"].as_deref() == Some(card)
+                        && other["state"].as_deref() != Some("quarantined")
+                        && other["sender"].as_deref().and_then(&sender_of).is_some()
+                });
+            let class = match (readable, row["state"].as_deref(), replaced) {
+                (true, Some("new"), false) => 0,
+                (true, Some("read"), _) => 1,
+                (true, Some("processed"), _) => 2,
+                (true, Some("new"), true) | (true, Some("superseded"), _) => 3,
+                _ => 4,
+            };
+            counts[class] += 1;
+            if class < 2 {
+                order.push((
+                    row["sent_at"]
+                        .as_ref()
+                        .unwrap()
+                        .parse::<jiff::Timestamp>()
+                        .unwrap(),
+                    row["ordinal"].as_ref().unwrap().parse::<u64>().unwrap(),
+                    card,
+                ));
+            }
+        }
+        assert_eq!(
+            [
+                count.new,
+                count.read,
+                count.processed,
+                count.superseded,
+                count.quarantined + count.unreadable
+            ],
+            counts,
+            "{name}: row counts"
+        );
+        order.sort();
         assert_eq!(
             state
                 .unprocessed(&id)
                 .map(|id| id.as_str())
                 .collect::<Vec<_>>(),
-            expected
-                .into_iter()
-                .map(|(_, _, id)| id)
-                .collect::<Vec<_>>()
+            order.into_iter().map(|(_, _, id)| id).collect::<Vec<_>>()
         );
     }
-    for message in &messages {
-        let posted = state
-            .posted(&message.id)
-            .expect("readable message survives");
-        assert_eq!(state.served_state(&message.id), Some(message.state));
-        assert_eq!(state.taken_by(&message.id), message.taken_by);
-        assert_eq!(state.notes(&message.id), message.notes.as_deref());
-        let sender = source_object(&message.sender)
-            .map(Sender::Object)
-            .or_else(|| (message.sender == "jojobot").then_some(Sender::Jojobot))
-            .expect("the recorded readable sender resolves");
-        assert_eq!(posted.sender, sender);
-        assert_eq!(posted.body, message.body);
-        assert_eq!(posted.subject, message.subject);
-        assert_eq!(posted.sent_at, message.sent_at);
-        assert_eq!(posted.in_reply_to, message.in_reply_to);
-        assert_eq!(posted.supersedes, message.supersedes);
+    for row in &before.messages {
+        let id = jojobot_domain::mailbox::MessageId(row["id"].clone().unwrap());
+        let Some(posted) = state.posted(&id) else {
+            let held = state
+                .unreadable()
+                .find(|held| held.card == id)
+                .expect("an unreadable row is retained");
+            let mut expected = row.clone();
+            for (table, children) in [
+                ("message_event", &before.history),
+                ("push_outbox", &before.pushes),
+                ("push_attempt", &before.attempts),
+            ] {
+                for (n, child) in children
+                    .iter()
+                    .filter(|child| child["message_id"].as_deref() == Some(id.as_str()))
+                    .enumerate()
+                {
+                    for (key, value) in child {
+                        expected.insert(format!("{table}[{n}].{key}"), value.clone());
+                    }
+                }
+            }
+            let actual: std::collections::BTreeMap<_, _> = held
+                .raw
+                .iter()
+                .map(|cell| (cell.column.clone(), cell.value.clone()))
+                .collect();
+            assert_eq!(actual, expected);
+            assert_eq!(held.raw.len(), expected.len(), "raw cells cannot collapse");
+            continue;
+        };
+        assert_eq!(
+            posted.sender,
+            sender_of(row["sender"].as_deref().unwrap()).expect("a readable sender resolves")
+        );
+        assert_eq!(Some(&posted.body), row["body"].as_ref());
+        assert_eq!(posted.subject, row["subject"]);
+        assert_eq!(
+            posted.sent_at,
+            row["sent_at"]
+                .as_ref()
+                .unwrap()
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+        );
+        assert_eq!(
+            posted.in_reply_to.as_ref().map(|id| id.as_str()),
+            row["in_reply_to"].as_deref()
+        );
+        assert_eq!(
+            posted.supersedes.as_ref().map(|id| id.as_str()),
+            row["supersedes"].as_deref()
+        );
         assert_eq!(
             posted.sender_mail_waiting_at_send,
-            message.sender_mail_waiting_at_send
+            row["sender_mail_waiting_at_send"]
+                .as_deref()
+                .map(|n| n.parse::<usize>().unwrap())
         );
-        assert_eq!(posted.posted_by_session, message.posted_by_session);
-        let history = legacy
-            .message_history(&message.id)
-            .await
-            .expect("old history");
-        assert_eq!(state.history(&message.id).len(), history.len());
-        for (held, old) in state.history(&message.id).iter().zip(history) {
-            let to = match old.kind {
-                jojobot_domain::mailbox::MessageEventKind::Read => {
-                    jojobot_domain::log::mail::To::Read
-                }
-                jojobot_domain::mailbox::MessageEventKind::Processed => {
-                    jojobot_domain::log::mail::To::Processed
-                }
-                jojobot_domain::mailbox::MessageEventKind::Quarantined => {
-                    jojobot_domain::log::mail::To::Quarantined
-                }
+        assert_eq!(posted.posted_by_session, row["posted_by_session"]);
+        assert_eq!(state.notes(&id), row["notes"].as_deref());
+        assert_eq!(
+            state.taken_by(&id).map(|by| by.as_token()),
+            row["taken_by"].as_deref()
+        );
+        let old: Vec<_> = before
+            .history
+            .iter()
+            .filter(|event| event["message_id"].as_deref() == Some(id.as_str()))
+            .collect();
+        assert_eq!(state.history(&id).len(), old.len());
+        for (held, old) in state.history(&id).iter().zip(old) {
+            let kind = match held.to {
+                jojobot_domain::log::mail::To::Read => "read",
+                jojobot_domain::log::mail::To::Processed => "processed",
+                jojobot_domain::log::mail::To::Quarantined => "quarantined",
             };
-            assert_eq!(held.to, to);
-            assert_eq!(held.ordinal as usize, old.ordinal);
-            assert_eq!(held.from, Some(old.prior_state));
+            assert_eq!(Some(kind), old["kind"].as_deref());
             assert_eq!(
-                held.by_box.as_deref(),
-                old.by_box.as_ref().map(|name| name.as_str())
+                held.ordinal as u64,
+                old["ordinal"].as_ref().unwrap().parse::<u64>().unwrap()
             );
-            assert_eq!(held.reason, old.reason);
-            assert_eq!(held.session, old.by_session);
-            assert_eq!(held.at, old.at);
-            assert_eq!(held.notes, old.notes);
+            assert_eq!(
+                held.from.map(|from| from.as_token()),
+                old["prior_state"].as_deref()
+            );
+            assert_eq!(
+                held.at,
+                old["at"]
+                    .as_ref()
+                    .unwrap()
+                    .parse::<jiff::Timestamp>()
+                    .unwrap()
+            );
+            assert_eq!(held.session, old["by_session"]);
+            assert_eq!(held.by_box.as_deref(), old["by_box"].as_deref());
+            assert_eq!(held.notes, old["notes"]);
+            assert_eq!(held.reason, old["reason"]);
         }
     }
+    let mail = jojobot_domain::log::mail::Mail::over_log(
+        writer.family_port(),
+        jojobot_domain::clock::Clock::Real,
+    )
+    .serialised_by(writer.serial());
+    recorded_behavior(&mail, &state).await;
     for row in &before.messages {
         if row["state"].as_deref() == Some("quarantined") {
             let id = jojobot_domain::mailbox::MessageId(row["id"].clone().unwrap());

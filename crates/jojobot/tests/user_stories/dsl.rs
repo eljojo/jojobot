@@ -180,7 +180,6 @@ impl Story {
         let story = Self::spawn_with(
             name,
             World::fresh(),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
                 clock: jojobot_domain::clock::Clock::default(),
@@ -219,7 +218,6 @@ impl Story {
         let story = Self::spawn_serving(
             bot,
             World::fresh(),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
                 after: None,
@@ -268,7 +266,6 @@ impl Story {
         let story = Self::spawn_serving(
             bare,
             World::fresh(),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
                 after: None,
@@ -488,7 +485,6 @@ impl Story {
         let story = Self::spawn_with(
             bot,
             World::fresh(),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
                 clock: jojobot_domain::clock::Clock::stating(day),
@@ -513,7 +509,6 @@ impl Story {
         let story = Self::spawn_with(
             bot,
             World::fresh(),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
                 after: None,
@@ -539,7 +534,6 @@ impl Story {
         let story = Self::spawn_with(
             bot,
             World::fresh(),
-            Arc::new(InMemoryMailboxes::knowing_any_owner()),
             Arc::new(InMemorySessions::new()),
             Timing {
                 after: None,

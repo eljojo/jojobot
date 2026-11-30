@@ -5,30 +5,14 @@
 //! bot with a box and no record of any note told to it.
 
 use std::process::Stdio;
-use std::sync::Arc;
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::mailboxes::DoltMailboxes;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
-use jojobot_domain::mailbox::{MailboxError, MailboxName, Mailboxes, OwnerIndex, OwnerLookup};
+use jojobot_domain::mailbox::MailboxName;
 use jojobot_domain::memory::{EntityId, NewEntity};
 
 use jojobot_adapters::testing::Scratch;
-
-/// **The owner of the seeded box.** The seeding process holds the bot as a legacy row and
-/// no claims State yet, so the one handle it opens a box for is the one it answers for.
-struct SeededOwner(EntityId);
-
-#[async_trait::async_trait]
-impl OwnerIndex for SeededOwner {
-    async fn look_up(&self, owner: &EntityId) -> Result<OwnerLookup, MailboxError> {
-        match owner == &self.0 {
-            true => Ok(OwnerLookup::Known),
-            false => Ok(OwnerLookup::Unknown(Vec::new())),
-        }
-    }
-}
 
 /// The event the sender logs for a bot it has mailed.
 const SENT: &str = "release notes sent";
@@ -62,21 +46,22 @@ async fn the_real_server_binary_logs_serving_before_it_mails_the_first_release_n
         .await
         .expect("the schema applies");
     let bot = EntityId("bot:milhouse".into());
-    let owners = Arc::new(SeededOwner(bot.clone()));
-    let mailboxes = DoltMailboxes::open(seeding_server.pool().clone(), owners);
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        seeding_server.pool(),
-        NewEntity::new(bot.clone(), "Milhouse", "test"),
-    )
-    .await
-    .expect("the legacy entity row is seeded");
-    mailboxes
+    let world = jojobot_adapters::testing::TestStore::open(seeding_server.pool()).await;
+    world
+        .writes
+        .add_entity(NewEntity::new(bot.clone(), "Milhouse", "test"))
+        .await
+        .expect("the bot is seeded")
+        .written()
+        .expect("the bot is admitted");
+    world
+        .mail
         .create_mailbox(&MailboxName("milhouse".into()), &bot, None)
         .await
-        .expect("the box opens");
-    // The binary refuses a store that holds rows and no claims import: the earlier build's
-    // import is done here, as that build did on its first boot.
-    jojobot_adapters::testing::legacy::import_claims_now(seeding_server.pool()).await;
+        .expect("the box opens")
+        .written()
+        .expect("the box is admitted");
+    drop(world);
     seeding_server.stop().await;
 
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");

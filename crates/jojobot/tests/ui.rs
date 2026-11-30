@@ -12,8 +12,8 @@ use std::sync::Arc;
 use jiff::civil::Date;
 use jojobot::auth::IssuerEndpoints;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
+use jojobot_domain::log::mail::Mail;
+use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
 use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
@@ -1440,10 +1440,7 @@ fn mark_form_for(page: &str, id: &str) -> bool {
 }
 
 /// The state a message is in, read from the store rather than the page.
-async fn state_in_the_store(
-    mailboxes: &InMemoryMailboxes,
-    id: &jojobot_domain::mailbox::MessageId,
-) -> String {
+async fn state_in_the_store(mailboxes: &Mail, id: &jojobot_domain::mailbox::MessageId) -> String {
     mailboxes
         .message_by_id(id)
         .await
@@ -5919,7 +5916,7 @@ async fn a_bots_page_leaves_out_the_record_of_the_release_notes_it_was_told() {
         ))
         .await
         .expect("the claim is written");
-    let mailboxes: Arc<dyn jojobot_domain::mailbox::Mailboxes> = board.mailboxes.clone();
+    let mailboxes: Arc<Mail> = board.mailboxes.clone();
     jojobot_mcp::release_notes::send_unsent_notes(
         &board.stack.harness.writes,
         &board.stack.harness.reads,

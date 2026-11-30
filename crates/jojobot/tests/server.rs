@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use jojobot::auth::Validator;
 use jojobot::{AppState, build_app};
-use jojobot_domain::mailbox::Mailboxes;
+use jojobot_domain::log::mail::Mail;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::session::Sessions;
 use tokio_util::sync::CancellationToken;
@@ -34,22 +34,18 @@ type TestPorts = (
     jojobot_domain::log::claims::Reads,
     jojobot_domain::log::claims::Writes,
     Arc<dyn Search>,
-    Arc<dyn Mailboxes>,
+    Arc<Mail>,
     Arc<dyn Sessions>,
     Arc<dyn jojobot_domain::teaching::Teachings>,
 );
 
 async fn test_ports() -> TestPorts {
-    let mailboxes: Arc<dyn Mailboxes> =
-        Arc::new(jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner());
     let sessions: Arc<dyn Sessions> =
         Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let stack = support::log_stack::LogStack::boot(
-        jojobot_domain::clock::Clock::default(),
-        &sessions,
-        &mailboxes,
-    )
-    .await;
+    let stack =
+        support::log_stack::LogStack::boot(jojobot_domain::clock::Clock::default(), &sessions)
+            .await;
+    let mailboxes = stack.harness.mail.clone();
     (
         stack.harness.reads.clone(),
         stack.harness.writes.clone(),

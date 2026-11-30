@@ -413,7 +413,15 @@ where
     F: FnOnce(crate::writer::Writer) -> W,
     W: std::future::Future<Output = ()>,
 {
-    let owner = crate::writer::Writer::default();
+    behind_teaching_on(crate::writer::Writer::default(), write).await;
+}
+
+async fn behind_teaching_on<F, W>(owner: crate::writer::Writer, write: F)
+where
+    F: FnOnce(crate::writer::Writer) -> W,
+    W: std::future::Future<Output = ()>,
+{
+    let before = owner.submitted_jobs();
     let store = Arc::new(AfterCommit::default());
     let teachings = after_commit_ledger(store.clone())
         .await
@@ -437,7 +445,7 @@ where
     .await;
     assert_eq!(
         owner.submitted_jobs(),
-        2,
+        before + 2,
         "the two rails submitted to different owners"
     );
     store.release.notify_one();
@@ -469,22 +477,25 @@ async fn writer_recovery_rail_memory_waits_for_teaching_publication() {
 
 #[tokio::test]
 async fn writer_recovery_rail_mail_waits_for_teaching_publication() {
-    use jojobot_domain::mailbox::testing::InMemoryMailboxes;
-    use jojobot_domain::mailbox::{MailboxName, Mailboxes};
-    behind_teaching(|writer| async move {
-        let mail = crate::fold::mail::FoldedMailboxes::new(Arc::new(
-            InMemoryMailboxes::knowing_any_owner(),
-        ))
-        .with_writer(writer);
-        mail.create_mailbox(
-            &MailboxName("alpha".into()),
-            &EntityId("bot:alpha".into()),
-            None,
-        )
+    use jojobot_domain::mailbox::MailboxName;
+    use jojobot_domain::memory::NewEntity;
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let owner = EntityId("bot:alpha".into());
+    world
+        .writes
+        .add_entity(NewEntity::new(owner.clone(), "Alpha", "fixture"))
         .await
-        .expect("mail write")
+        .unwrap()
         .written()
-        .expect("not blocked");
+        .unwrap();
+    behind_teaching_on(world.writer(), move |_| async move {
+        world
+            .mail
+            .create_mailbox(&MailboxName("alpha".into()), &owner, None)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
     })
     .await;
 }
@@ -515,18 +526,6 @@ async fn writer_recovery_rail_sessions_waits_for_teaching_publication() {
             })
             .await
             .expect("session write");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn writer_recovery_rebuild_mail_uses_the_process_writer() {
-    behind_teaching(|writer| async move {
-        let mail = crate::fold::mail::FoldedMailboxes::new(Arc::new(
-            jojobot_domain::mailbox::testing::InMemoryMailboxes::knowing_any_owner(),
-        ))
-        .with_writer(writer);
-        mail.rebuild().await.expect("mail reload");
     })
     .await;
 }
@@ -571,50 +570,6 @@ async fn writer_recovery_native_session_add_uses_the_process_writer() {
         };
         assert!(
             sessions.count_call(&key).await.is_err(),
-            "the pool is closed"
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn writer_recovery_native_mail_uses_the_process_writer() {
-    use jojobot_domain::mailbox::{MailboxName, Mailboxes, NewMessage};
-    let pool = closed_pool().await;
-    behind_teaching(move |writer| async move {
-        let owners = Arc::new(crate::owners::MemoryOwners::new(empty_claims_reads()));
-        let mail = crate::dolt::mailboxes::DoltMailboxes::open(pool, owners).with_writer(writer);
-        let message = NewMessage {
-            mailbox: MailboxName("alpha".into()),
-            body: "queue".into(),
-            subject: None,
-            sender: "bot:alpha".into(),
-            sent_at: Timestamp::UNIX_EPOCH,
-            in_reply_to: None,
-            supersedes: None,
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-        };
-        assert!(
-            mail.post_message(message).await.is_err(),
-            "the pool is closed"
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn writer_recovery_native_outbox_uses_the_process_writer() {
-    use jojobot_domain::mailbox::MessageId;
-    use jojobot_domain::push::Outbox;
-    let pool = closed_pool().await;
-    behind_teaching(move |writer| async move {
-        let owners = Arc::new(crate::owners::MemoryOwners::new(empty_claims_reads()));
-        let mail = crate::dolt::mailboxes::DoltMailboxes::open(pool, owners).with_writer(writer);
-        assert!(
-            mail.failed(&MessageId("m001".into()), 1, Timestamp::UNIX_EPOCH)
-                .await
-                .is_err(),
             "the pool is closed"
         );
     })
@@ -669,13 +624,4 @@ async fn a_panicking_write_fails_only_its_own_caller() {
         7,
         "the writer still serves after one write panicked"
     );
-}
-
-fn empty_claims_reads() -> jojobot_domain::log::claims::Reads {
-    use jojobot_domain::log::claims::{Reads, State, import};
-    let mut state = State::default();
-    for event in import::reconcile_kinds(&state, &jojobot_domain::memory::kinds::SHIPPED, &[]) {
-        state.apply(&event);
-    }
-    Reads::new(Arc::new(std::sync::Mutex::new(state)), Arc::new(|| Ok(())))
 }

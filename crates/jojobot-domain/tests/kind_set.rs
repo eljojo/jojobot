@@ -6,7 +6,6 @@
 //! grows, so a case that interns a kind reaches every test beside it: these cases
 //! each use a token of their own, and share one binary.
 
-use jojobot_domain::mailbox::testing::InMemoryMailboxes;
 use jojobot_domain::memory::kinds::{self, KindSet, NotAKind};
 use jojobot_domain::memory::mention::{self, KindsUnloaded};
 use jojobot_domain::memory::types::Origin;
@@ -154,11 +153,9 @@ fn a_refusal_says_which_thing_is_wrong_and_recites_no_written_list() {
     }
 }
 
-/// **A mailbox store holds no kinds, so building its double fills nothing.** The
-/// shipped kinds parse in every process, so the double needs no seeding.
+/// Shipped kinds parse in a process with no store or fixture backend.
 #[test]
-fn a_bare_mail_double_parses_a_shipped_handle() {
-    let _bare = InMemoryMailboxes::new();
+fn a_shipped_handle_parses_without_a_store() {
     assert_eq!(
         EntityId("bot:gamma".into()).kind(),
         Some(EntityKind::BOT),
