@@ -720,6 +720,94 @@ async fn log_claim_shape(pool: &sqlx::MySqlPool) -> [i64; 7] {
     shape
 }
 
+type ClaimHistories = std::collections::BTreeMap<
+    jojobot_domain::log::RecordId,
+    Vec<jojobot_domain::log::claims::Revision>,
+>;
+
+async fn calibration_histories(pool: &sqlx::MySqlPool) -> ClaimHistories {
+    let writer = Writer::default();
+    let _log = WriterLog::open(pool.clone(), writer.clone())
+        .await
+        .expect("the calibration history opens");
+    let state = claims_state_from(&writer);
+    let mut histories = ClaimHistories::new();
+    for entity in state.entities() {
+        let object = state
+            .resolve(entity.id.as_str())
+            .expect("the entity resolves");
+        for (record, history) in state.claim_histories(object) {
+            histories.insert(record.clone(), history.to_vec());
+        }
+    }
+    histories
+}
+
+fn assert_claim_calibration(
+    before: [i64; 7],
+    after: [i64; 7],
+    histories_before: &ClaimHistories,
+    histories_after: &ClaimHistories,
+) {
+    assert_eq!(after[0], before[0], "calibration creates no claims");
+    assert_eq!(after[3], 1395, "the deepest log history reaches production");
+    assert_eq!(histories_before.len() as i64, before[0]);
+    assert_eq!(histories_after.len() as i64, after[0]);
+    assert!(histories_before.keys().eq(histories_after.keys()));
+
+    let mut records: Vec<_> = histories_before
+        .iter()
+        .filter(|(record, _)| {
+            !record
+                .0
+                .starts_with(jojobot_domain::log::claims::import::SUPPLY_PREFIX)
+        })
+        .collect();
+    records.sort_by(|(a, left), (b, right)| right.len().cmp(&left.len()).then_with(|| a.cmp(b)));
+    assert!(records.len() >= 2, "the log holds two claims to deepen");
+    let mut expected_writes = before[1];
+    let mut expected_bytes = before[2];
+    for (index, (record, history)) in records.into_iter().enumerate() {
+        let (depth, bytes) = match index {
+            0 => (1395, 1242),
+            1 => (413, 29682),
+            _ => (history.len() + 1, 1242),
+        };
+        let grown = &histories_after[record];
+        let expected_depth = depth.max(history.len() + 1);
+        assert_eq!(grown.len(), expected_depth, "history depth for {record:?}");
+        assert_eq!(
+            &grown[..history.len()],
+            history.as_slice(),
+            "calibration preserves every prior revision of {record:?}"
+        );
+        let prior = &history.last().expect("a claim has a revision").claim;
+        let padded_bytes =
+            bytes.max(prior.content.len() + prior.details.as_ref().map_or(0, String::len));
+        for revision in &grown[history.len()..] {
+            assert_eq!(
+                revision.claim.content.len()
+                    + revision.claim.details.as_ref().map_or(0, String::len),
+                padded_bytes,
+                "padded body size for {record:?}"
+            );
+        }
+        expected_writes += (expected_depth - history.len()) as i64;
+        expected_bytes += ((expected_depth - history.len()) * padded_bytes) as i64;
+    }
+    for (record, history) in histories_before {
+        if record
+            .0
+            .starts_with(jojobot_domain::log::claims::import::SUPPLY_PREFIX)
+        {
+            assert_eq!(&histories_after[record], history);
+        }
+    }
+    // Deep histories cannot make up for a missing ordinary padded revision.
+    assert_eq!(after[1], expected_writes);
+    assert_eq!(after[2], expected_bytes);
+}
+
 async fn grow_log_claims(pool: &sqlx::MySqlPool) -> String {
     use jojobot_domain::log::Append;
     use jojobot_domain::log::claims::ClaimEvent;
@@ -1178,24 +1266,107 @@ async fn the_recorded_seed_and_its_restored_claims_state_hold_the_same_history()
         0
     );
     let before = log_claim_shape(store.pool()).await;
+    let histories_before = calibration_histories(store.pool()).await;
     grow_log_claims(store.pool()).await;
     let after = log_claim_shape(store.pool()).await;
-    assert_eq!(after[0], before[0], "calibration creates no claims");
-    assert_eq!(after[3], 1395, "the deepest log history reaches production");
-    // Existing revisions stay immutable. The deepest prior history bounds how
-    // many padded revisions each selected claim still needs.
-    let deep_additions = (1395 - before[3]).max(1);
-    let heavy_additions = (413 - before[3]).max(1);
-    assert!(after[1] >= before[1] + deep_additions + heavy_additions);
-    assert!(
-        after[2] >= before[2] + deep_additions * 1242 + heavy_additions * 29682,
-        "claim_shape_before={before:?}; claim_shape_after={after:?}"
-    );
+    let histories_after = calibration_histories(store.pool()).await;
+    assert_claim_calibration(before, after, &histories_before, &histories_after);
     assert_eq!(
         count_of(store.pool(), "(SELECT COUNT(*) FROM fact_write)").await,
         0
     );
     store.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn calibration_oracle_rejects_missing_ordinary_revisions() {
+    use jojobot_domain::memory::{EntityId, FactPatch, Guarded, NewEntity, NewFact};
+
+    let scratch = Scratch::new("calibration-oracle");
+    let mut store = scaling_store(&scratch).await;
+    let pool = store.pool();
+    jojobot_adapters::testing::begin_fresh_log(pool).await;
+    jojobot_adapters::testing::declare_shipped_kinds_in_the_log(pool).await;
+    {
+        let writer = Writer::default();
+        jojobot_adapters::testing::open_seam(&writer, pool).await;
+        let writes = jojobot_domain::log::claims::Writes::over_log(
+            writer.write_port(),
+            jojobot_domain::clock::Clock::Real,
+        )
+        .serialised_by(writer.serial());
+        let home = EntityId("thing:kettle".into());
+        writes
+            .add_entity(NewEntity::new(home.clone(), "Kettle", "fixture"))
+            .await
+            .unwrap();
+        // The observed recorder has two histories of depth two, then two of one.
+        for (index, text) in [
+            "alpha history",
+            "beta history",
+            "Load kettle sits on shelf 1 of aisle 1",
+            "Load kettle sits on shelf 2",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let Guarded::Written(fact) = writes
+                .capture(NewFact::about(
+                    home.clone(),
+                    text,
+                    jiff::civil::date(2026, 9, 1),
+                ))
+                .await
+                .unwrap()
+            else {
+                panic!("the recorded claim is admitted")
+            };
+            if index < 2 {
+                writes
+                    .update_fact(
+                        &fact.address(),
+                        FactPatch {
+                            content: Some(format!("{text} revised")),
+                            ..Default::default()
+                        },
+                        &home,
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        writer.drain().await;
+    }
+    let before = log_claim_shape(pool).await;
+    let histories_before = calibration_histories(pool).await;
+    assert_eq!((before[0], before[1], before[3]), (4, 6, 2));
+    grow_log_claims(pool).await;
+    let after = log_claim_shape(pool).await;
+    let histories_after = calibration_histories(pool).await;
+    store.stop().await;
+    assert_claim_calibration(before, after, &histories_before, &histories_after);
+
+    let mut missing = histories_after.clone();
+    let mut missing_shape = after;
+    let mut ordinary = 0;
+    for (record, history) in &histories_before {
+        if history.len() == 1 {
+            ordinary += 1;
+            let removed = missing.get_mut(record).unwrap().pop().unwrap();
+            missing_shape[1] -= 1;
+            missing_shape[2] -= (removed.claim.content.len()
+                + removed.claim.details.as_ref().map_or(0, String::len))
+                as i64;
+        }
+    }
+    assert_eq!(ordinary, 2);
+    assert!(
+        std::panic::catch_unwind(|| {
+            assert_claim_calibration(before, missing_shape, &histories_before, &missing);
+        })
+        .is_err(),
+        "the oracle accepted omitted ordinary-claim padding"
+    );
 }
 
 /// **The padding lifts each copied text to production's bytes and touches no link.**
