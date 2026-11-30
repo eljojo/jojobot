@@ -48,6 +48,7 @@ pub(crate) fn refused(error: LogError) -> LedgerError {
     match error {
         LogError::Indeterminate => LedgerError::Indeterminate,
         LogError::Conflict => LedgerError::Conflict,
+        LogError::Refused(reason) => LedgerError::Refused(reason),
         other => LedgerError::Store(other.to_string()),
     }
 }

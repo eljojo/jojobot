@@ -145,6 +145,9 @@ pub enum Append {
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum LogError {
+    /// A constraint refused the batch before append; changing the call can admit it.
+    #[error("{0}")]
+    Refused(String),
     #[error("the write is empty or too large; send changes that fit in one write")]
     InvalidBatch,
     #[error("this write conflicts with one already recorded; read before writing again")]

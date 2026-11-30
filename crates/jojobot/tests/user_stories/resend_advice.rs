@@ -111,6 +111,7 @@ async fn a_rename_whose_box_was_refused_is_told_to_change() {
     change_naming_the_rule(&gamma.refused("rename_entity", args.clone()).await);
     gamma.recall("bot:epsilon").await.says("Delta");
     change_naming_the_rule(&gamma.refused("rename_entity", args).await);
+    story.assert_failed_mail_commits(&["MailboxRepointed", "MailboxRepointed"]);
 }
 
 #[tokio::test]
@@ -176,10 +177,14 @@ async fn a_post_whose_delivery_was_refused_is_told_to_change() {
         "request_id": "post-9",
     });
 
-    story.refuses_every_commit_of("delivery", RULE);
+    story.refuses_whole_commits(RULE);
     change_naming_the_rule(&gamma.refused("post_message", args.clone()).await);
-    assert_eq!(story.mail_held_by("bot:delta").await, (1, 0, 0));
+    assert_eq!(story.mail_held_by("bot:delta").await, (0, 0, 0));
+    assert_eq!(story.mail_held_by("bot:gamma").await, (1, 0, 0));
     change_naming_the_rule(&gamma.refused("post_message", args).await);
+    assert_eq!(story.mail_held_by("bot:delta").await, (0, 0, 0));
+    assert_eq!(story.mail_held_by("bot:gamma").await, (1, 0, 0));
+    story.assert_failed_mail_commits(&["MessagePosted", "MessagePosted"]);
 }
 
 #[tokio::test]

@@ -22,6 +22,7 @@ fn log_error(error: LedgerError) -> jojobot_domain::log::LogError {
     match error {
         LedgerError::Indeterminate => jojobot_domain::log::LogError::Indeterminate,
         LedgerError::Conflict => jojobot_domain::log::LogError::Conflict,
+        LedgerError::Refused(reason) => jojobot_domain::log::LogError::Refused(reason),
         other => jojobot_domain::log::LogError::Store(other.to_string()),
     }
 }

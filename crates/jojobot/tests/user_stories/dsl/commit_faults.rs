@@ -25,9 +25,24 @@ pub struct CommitFaults {
     refused_parts: Mutex<BTreeMap<String, String>>,
     next_whole: AtomicBool,
     refused_wholes: Mutex<Option<String>>,
+    failed_mail: Mutex<Vec<Vec<&'static str>>>,
 }
 
 impl CommitFaults {
+    pub fn assert_failed_mail_commits(&self, kinds: &[&str]) {
+        let failed = self
+            .failed_mail
+            .lock()
+            .expect("the faults are not poisoned");
+        assert_eq!(failed.len(), kinds.len(), "failed mail appends: {failed:?}");
+        for (events, kind) in failed.iter().zip(kinds) {
+            assert!(
+                events.contains(kind),
+                "{kind} was not in the failed append: {events:?}"
+            );
+        }
+    }
+
     /// The next commit of `part` fails once and stores nothing.
     pub fn fail_the_next_commit_of(&self, part: &str) {
         self.next_part
@@ -188,10 +203,28 @@ impl jojobot_domain::log::projection::FamilyPort for FaultingFamilyPort {
             .as_ref()
             .and_then(|(held, _)| self.faults.meets(held))
         {
+            self.faults
+                .failed_mail
+                .lock()
+                .expect("the faults are not poisoned")
+                .push(
+                    members
+                        .iter()
+                        .filter_map(|member| match member {
+                            jojobot_domain::log::projection::Member::Mail(event) => {
+                                Some(event.payload.kind())
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                );
             if let Some((held, _)) = receipt {
                 held.failed();
             }
-            return Err(jojobot_domain::log::LogError::Store(error.to_string()));
+            return Err(match error {
+                MemoryError::Refused(reason) => jojobot_domain::log::LogError::Refused(reason),
+                other => jojobot_domain::log::LogError::Store(other.to_string()),
+            });
         }
         self.inner.submit(receipt, members, at).await
     }

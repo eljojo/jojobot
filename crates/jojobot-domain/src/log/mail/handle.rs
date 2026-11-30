@@ -779,6 +779,7 @@ fn mail_error(error: LogError) -> MailboxError {
     match error {
         LogError::Indeterminate => MailboxError::Indeterminate,
         LogError::Conflict => MailboxError::Conflict,
+        LogError::Refused(reason) => MailboxError::Refused(reason),
         other => MailboxError::Store(other.to_string()),
     }
 }

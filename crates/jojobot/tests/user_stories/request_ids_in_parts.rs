@@ -218,13 +218,16 @@ async fn a_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
     story.fails_the_next_commit_of("box");
     let first = gamma.refused("rename_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
+    story.assert_failed_mail_commits(&["MailboxRepointed"]);
     // The positive the negative rests on: the first part is there.
     gamma.recall("bot:epsilon").await.says("Delta");
     assert_eq!(
         story.mail_held_by("bot:epsilon").await,
-        (0, 0, 0),
-        "the box still belongs to the old handle"
+        (1, 0, 0),
+        "the box keeps its owner identity through the rename"
     );
+    assert!(has_a_box(&story, "delta").await);
+    assert!(!has_a_box(&story, "epsilon").await);
 
     // ── the same call again moves the box, and renames nothing twice ────────
     let finished = gamma.call("rename_entity", args.clone()).await.json();
@@ -235,6 +238,8 @@ async fn a_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
         "{finished}"
     );
     assert_eq!(finished["mailbox"], "epsilon", "{finished}");
+    assert!(has_a_box(&story, "epsilon").await);
+    assert!(!has_a_box(&story, "delta").await);
     assert_eq!(story.mail_held_by("bot:epsilon").await, (1, 0, 0));
     assert_eq!(
         row_versions(&gamma, "bot:epsilon").await,
@@ -246,6 +251,7 @@ async fn a_rename_whose_box_repoint_failed_is_finished_by_sending_it_again() {
     let third = gamma.call("rename_entity", args).await.json();
     assert_eq!(third["repeat"], true, "{third}");
     assert!(third.get("parts_already_written").is_none(), "{third}");
+    story.assert_failed_mail_commits(&["MailboxRepointed"]);
 }
 
 #[tokio::test]
@@ -275,12 +281,15 @@ async fn a_numbered_rename_whose_box_repoint_failed_is_finished_by_sending_it_ag
     story.fails_the_next_commit_of("box");
     let first = gamma.refused("rename_entity", args.clone()).await;
     first.holds_at("/fix_by", "retry");
+    story.assert_failed_mail_commits(&["MailboxRepointed"]);
     let renamed = gamma
         .call("recall", json!({"subject": "topic:alpha/2"}))
         .await
         .json();
     assert_eq!(renamed["objects"][0]["id"], "bot:epsilon", "{renamed}");
-    assert_eq!(story.mail_held_by("bot:epsilon").await, (0, 0, 0));
+    assert_eq!(story.mail_held_by("bot:epsilon").await, (1, 0, 0));
+    assert!(has_a_box(&story, "delta").await);
+    assert!(!has_a_box(&story, "epsilon").await);
 
     let finished = gamma.call("rename_entity", args.clone()).await.json();
     assert_eq!(finished["repeat"], true, "{finished}");
@@ -290,6 +299,8 @@ async fn a_numbered_rename_whose_box_repoint_failed_is_finished_by_sending_it_ag
         "{finished}"
     );
     assert_eq!(finished["mailbox"], "epsilon", "{finished}");
+    assert!(has_a_box(&story, "epsilon").await);
+    assert!(!has_a_box(&story, "delta").await);
     assert_eq!(story.mail_held_by("bot:epsilon").await, (1, 0, 0));
     assert_eq!(row_versions(&gamma, "bot:epsilon").await, before + 1);
     let epsilon = story.as_bot("bot:epsilon").await;
@@ -311,6 +322,7 @@ async fn a_numbered_rename_whose_box_repoint_failed_is_finished_by_sending_it_ag
         );
     }
     assert_eq!(row_versions(&gamma, "bot:epsilon").await, before + 1);
+    story.assert_failed_mail_commits(&["MailboxRepointed"]);
 }
 
 #[tokio::test]
@@ -414,12 +426,13 @@ async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_s
         "request_id": "post-1",
     });
 
-    // ── the message lands, and the collection of gamma's own mail does not ──
-    story.fails_the_next_commit_of("delivery");
+    // ── the failed append leaves both boxes unchanged ─────────────────────
+    story.fails_the_next_whole_commit();
     let first = gamma.refused("post_message", args.clone()).await;
     first.holds_at("/fix_by", "retry");
-    // The positive the negative rests on: the first part is there.
-    assert_eq!(story.mail_held_by("bot:delta").await, (1, 0, 0));
+    story.assert_failed_mail_commits(&["MessagePosted"]);
+    // Posting and taking delivery share the append, so neither lands.
+    assert_eq!(story.mail_held_by("bot:delta").await, (0, 0, 0));
     assert_eq!(
         story.mail_held_by("bot:gamma").await,
         (1, 0, 0),
@@ -428,10 +441,9 @@ async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_s
 
     // ── the same call again takes the same mail, and posts nothing twice ────
     let finished = gamma.call("post_message", args.clone()).await.json();
-    assert_eq!(finished["repeat"], true, "{finished}");
-    assert_eq!(
-        finished["parts_already_written"],
-        json!(["post"]),
+    assert!(finished.get("repeat").is_none(), "{finished}");
+    assert!(
+        finished.get("parts_already_written").is_none(),
         "{finished}"
     );
     assert!(
@@ -448,6 +460,7 @@ async fn a_post_whose_delivery_failed_is_finished_by_sending_it_again_with_the_s
     assert_eq!(third["repeat"], true, "{third}");
     assert!(third.get("parts_already_written").is_none(), "{third}");
     assert_eq!(story.mail_held_by("bot:delta").await, (1, 0, 0));
+    story.assert_failed_mail_commits(&["MessagePosted"]);
 }
 
 #[tokio::test]
@@ -460,8 +473,9 @@ async fn a_first_post_to_the_operator_whose_box_failed_to_open_is_sent_again_and
     });
 
     // ── the box does not open, and nothing is posted ────────────────────────
-    story.fails_the_next_commit_of("box");
+    story.fails_the_next_whole_commit();
     s.refused("post_message", args.clone()).await;
+    story.assert_failed_mail_commits(&["MailboxCreated"]);
     assert!(!has_a_box(&story, "person-lisa").await);
     assert_eq!(story.mail_held_by("person:lisa").await, (0, 0, 0));
 
@@ -475,6 +489,7 @@ async fn a_first_post_to_the_operator_whose_box_failed_to_open_is_sent_again_and
     let third = s.call("post_message", args).await.json();
     assert_eq!(third["repeat"], true, "{third}");
     assert_eq!(story.mail_held_by("person:lisa").await, (1, 0, 0));
+    story.assert_failed_mail_commits(&["MailboxCreated"]);
 }
 
 #[tokio::test]
