@@ -37,6 +37,14 @@ pub enum ApplyError {
     Mail(#[from] crate::log::mail::ApplyError),
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum CheckError {
+    #[error(transparent)]
+    Ledger(#[from] crate::request::events::Unsealable),
+    #[error(transparent)]
+    Mail(#[from] crate::log::mail::ApplyError),
+}
+
 /// The shared families and the claims they name, borrowed at one applied position.
 pub struct FamilyView<'a> {
     pub claims: &'a crate::log::claims::State,
@@ -73,20 +81,22 @@ impl State {
         }
     }
 
-    /// Admission checks the family projections without copying the claims history.
-    pub fn check_members(&self, members: &[Member]) -> Result<(), ApplyError> {
-        if members.is_empty() {
-            return Ok(());
-        }
-        let mut proposed = Self {
-            teaching: self.teaching.clone(),
-            ledger: self.ledger.clone(),
-            mail: self.mail.clone(),
-            ..Self::default()
-        };
-        for member in members {
-            proposed.apply(member, super::Position(0))?;
-        }
+    /// Admission borrows each fallible family. Teaching interpretation is infallible.
+    pub fn check_members(&self, members: &[Member]) -> Result<(), CheckError> {
+        self.ledger.check(members.iter().filter_map(|member| {
+            if let Member::Ledger(event) = member {
+                Some(event)
+            } else {
+                None
+            }
+        }))?;
+        self.mail.check(members.iter().filter_map(|member| {
+            if let Member::Mail(event) = member {
+                Some(&event.payload)
+            } else {
+                None
+            }
+        }))?;
         Ok(())
     }
 
@@ -118,6 +128,44 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admission_ledger_reuses_the_check_that_refuses_an_already_spent_slot() {
+        use crate::request::events::{Commit, Request, RequestKey};
+        let at = jiff::Timestamp::from_second(1_700_000_000).unwrap();
+        let event = LedgerEvent::RequestCommitted(Commit {
+            request: Request {
+                key: RequestKey {
+                    actor: crate::log::ObjectId("bot:homer".into()),
+                    id: crate::log::RequestId("alpha".into()),
+                    generation: 1,
+                },
+                verb: "capture".into(),
+                digest: "digest-alpha".into(),
+            },
+            landed: "{}".into(),
+            receipt: None,
+            written_at: at,
+            expires_at: at + jiff::SignedDuration::from_secs(10),
+        });
+        let mut state = State::default();
+        state
+            .apply(&Member::Ledger(event.clone()), super::super::Position(0))
+            .unwrap();
+        assert_eq!(
+            state.ledger.check(std::slice::from_ref(&event)),
+            Err(crate::request::events::Unsealable::Spent)
+        );
+        assert!(
+            matches!(
+                state.check_members(&[Member::Ledger(event)]),
+                Err(CheckError::Ledger(
+                    crate::request::events::Unsealable::Spent
+                ))
+            ),
+            "admission must use the ledger's existing refusal"
+        );
+    }
 
     /// **The ledger State evicts, so the State says on its own that the log holds a ledger
     /// event**, and says it again after it is serialized and read back.

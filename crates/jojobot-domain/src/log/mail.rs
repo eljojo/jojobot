@@ -31,6 +31,8 @@ pub use reads::{
 pub use state::{ApplyError, Counts, PushRow, SetAside, State, Step};
 
 #[cfg(test)]
+mod admission_tests;
+#[cfg(test)]
 mod agreement_tests;
 #[cfg(test)]
 mod prepare_tests;

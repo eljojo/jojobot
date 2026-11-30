@@ -20,6 +20,8 @@ use super::events::{
 use crate::log::{ObjectId, Position};
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 
+mod check;
+
 /// Why an event cannot apply: it names something the State does not hold. Prepare never
 /// makes such an event; a log that holds one is damaged.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

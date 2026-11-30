@@ -377,7 +377,10 @@ impl State {
     /// and looks the rest up. Every batch a writer makes is stamped by one write,
     /// so the check does not model one event evicting the generation another
     /// completes; the apply that follows a commit still reports such a case.
-    pub fn check(&self, events: &[LedgerEvent]) -> Result<(), Unsealable> {
+    pub fn check<'a>(
+        &self,
+        events: impl IntoIterator<Item = &'a LedgerEvent>,
+    ) -> Result<(), Unsealable> {
         let mut added: std::collections::HashSet<(ObjectId, RequestId, u64, String)> =
             std::collections::HashSet::new();
         let slot = |key: &RequestKey, name: &str| {
