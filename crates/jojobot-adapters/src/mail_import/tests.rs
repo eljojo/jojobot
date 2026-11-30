@@ -557,3 +557,74 @@ async fn mail_import_legacy_mention_pass_stays_settled() {
         }
     }
 }
+
+async fn legacy_history_notes_stay_raw(settled: bool) {
+    use crate::testing::log_harness::LogHarness;
+    use jojobot_domain::memory::NewEntity;
+
+    let world = LogHarness::boot(&Default::default(), &[]).await;
+    for (handle, name) in [("bot:alpha", "Alpha"), ("bot:beta", "Beta")] {
+        world
+            .writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let kinds = world.read_claims(|state| state.kind_set());
+    let before = world.reads.list_entities(None).await.unwrap();
+    let notes = mention::resolved(&kinds, "@thing:gamma", &before).unwrap();
+    assert_eq!(
+        notes, "@thing:gamma",
+        "the note was written before its target existed"
+    );
+    world
+        .writes
+        .add_entity(NewEntity::new(
+            EntityId("thing:gamma".into()),
+            "Gamma",
+            "fixture",
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let known = world.reads.list_entities(None).await.unwrap();
+    let resolved = mention::resolved(&kinds, &notes, &known).unwrap();
+    assert_ne!(
+        resolved, notes,
+        "resolving against today's entities changes the old note"
+    );
+
+    let mut source = rows();
+    source.mail_mentions_settled = settled;
+    source.messages[0].insert("state".into(), Some("processed".into()));
+    source.messages[0].insert("notes".into(), Some(notes.clone()));
+    source.history[0].insert("kind".into(), Some("processed".into()));
+    source.history[0].insert("prior_state".into(), Some("read".into()));
+    source.history[0].insert("notes".into(), Some(notes.clone()));
+    let state = State::replay(&map_rows(&source, &known, &[]).unwrap()).unwrap();
+    let id = MessageId("m2".into());
+    let current = if settled { &notes } else { &resolved };
+    assert_eq!(
+        state.notes(&id),
+        Some(current.as_str()),
+        "settled={settled}: current notes"
+    );
+    assert_eq!(
+        state.history(&id)[0].notes.as_deref(),
+        Some(notes.as_str()),
+        "settled={settled}: history notes stay as stored"
+    );
+}
+
+#[tokio::test]
+async fn mail_import_legacy_history_notes_stay_raw_without_a_marker() {
+    legacy_history_notes_stay_raw(false).await;
+}
+
+#[tokio::test]
+async fn mail_import_legacy_history_notes_stay_raw_with_a_marker() {
+    legacy_history_notes_stay_raw(true).await;
+}

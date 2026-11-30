@@ -421,7 +421,7 @@ pub fn map_rows(
                             Some("quarantined") => To::Quarantined,
                             _ => return Err(ImportError::Row("unknown history kind".into())),
                         },
-                        notes: repaired_optional(h, "notes", known, false)?,
+                        notes: optional(h, "notes"),
                         by_box: optional(h, "by_box"),
                         reason: optional(h, "reason"),
                         session: optional(h, "by_session"),
