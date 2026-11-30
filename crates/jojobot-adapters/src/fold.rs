@@ -57,11 +57,6 @@ pub struct Folded {
     /// failed, or a refresh that failed, leaves no image, and this is what tells
     /// the next write to fill it again.
     wanted: Arc<AtomicBool>,
-    /// **Set while the boot's repair passes write, before the claims import.** The
-    /// log holds no State then, so a refresh after such a write reads the store, as
-    /// every refresh did. TEMPORARY(9.3.6) `q-936-tail-baseline-schema`, architect #f9 item 3, rule 682: the
-    /// import's own boot keeps the flag, and both modes go with `DoltMemory`.
-    before_the_import: Arc<AtomicBool>,
     /// **How many times the image has changed**, bumped under the same lock
     /// that installs the change, so a reader that sees a number sees at least the
     /// state it counts. It is the change signal search reads, answered from memory.
@@ -117,7 +112,6 @@ impl Folded {
             leases_stale: Arc::new(AtomicBool::new(false)),
             lease_retry: Arc::new(LeaseRetry::default()),
             wanted: Arc::new(AtomicBool::new(false)),
-            before_the_import: Arc::new(AtomicBool::new(false)),
             generation: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -178,13 +172,6 @@ impl Folded {
                 })
             }),
         ))
-    }
-
-    /// Say whether the boot's repair passes are writing, before the claims import
-    /// has filled the State: a refresh after a write then reads the store. Set once
-    /// the fold is filled and cleared once the import is done.
-    pub fn before_the_import(&self, yes: bool) {
-        self.before_the_import.store(yes, Ordering::SeqCst);
     }
 
     /// **Run `read` on the claims State**: the State of the store beneath, which a
