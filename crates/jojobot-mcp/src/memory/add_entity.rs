@@ -685,9 +685,8 @@ mod tests {
     }
 
     /// **The `kind` description names the keys a `work` or `project` carries**,
-    /// beside what it says of `promise` and `rhythm`, so a session choosing a
-    /// kind learns the keys before it writes. Read off the published schema and
-    /// the engine's declaration, never a second copy of either.
+    /// and points to the projects skill for the rest. Read off the published
+    /// schema and the engine's declaration, never a second copy of either.
     #[test]
     fn the_kind_description_names_the_keys_a_work_or_project_carries() {
         use jojobot_domain::memory::kinds;
@@ -708,8 +707,8 @@ mod tests {
             );
         }
         assert!(
-            kind.contains(&format!("`{}`", kinds::COLUMNS)),
-            "the kind description does not name the key a project lists its columns under"
+            kind.contains("projects"),
+            "the kind description does not point to the skill that teaches project columns"
         );
     }
 

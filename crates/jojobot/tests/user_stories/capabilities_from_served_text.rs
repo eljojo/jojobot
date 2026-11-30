@@ -82,7 +82,7 @@ async fn a_cold_session_declares_a_view_that_takes_a_project_and_runs_it() {
     let flat = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let recall_view = flat(s.argument_description("recall", "view").await);
     let asking = flat(skill_body(&story).await);
-    for text in [&recall_view, &asking] {
+    for (text, is_argument) in [(&recall_view, true), (&asking, false)] {
         for name in [
             "colleagues",
             "loops",
@@ -92,19 +92,25 @@ async fn a_cold_session_declares_a_view_that_takes_a_project_and_runs_it() {
             "board",
             "of-type",
         ] {
-            let asked = format!("view: \"{name}\"");
+            let asked = if is_argument {
+                format!("`{name}`")
+            } else {
+                format!("view: \"{name}\"")
+            };
             assert!(
                 text.contains(&asked),
                 "the view {name} must be named: {text}"
             );
         }
-        for key in ["inputs", "parent", "as_of", "answers_type"] {
+        for key in ["inputs", "parent", "answers_type"] {
             assert!(
                 text.contains(key),
                 "the view key {key} must be named: {text}"
             );
         }
     }
+    let overdue = s.argument_description("recall", "overdue").await;
+    assert!(overdue.contains("`as_of`"), "{overdue}");
 
     s.add("project:atlas", "Atlas").await;
     s.add("project:the-move", "The Move").await;
@@ -254,11 +260,11 @@ async fn a_cold_session_with_a_plan_too_long_for_a_claim_finds_the_document_verb
     // ── the text that meets a document's keys, its archived count and the
     // move names them where they are read ────────────────────────────────────
     let kinds = s.argument_description("add_entity", "kind").await;
-    assert!(
-        kinds.contains("stale_after"),
-        "the kind list explains the document: {kinds}"
-    );
+    for verb in ["put_document", "read_document"] {
+        assert!(kinds.contains(verb), "the kind list names {verb}: {kinds}");
+    }
     let reading = s.description("read_document").await;
+    assert!(reading.contains("stale_after"), "{reading}");
     assert!(
         reading.contains("archived_sections_left_out"),
         "the read names the count it leaves out: {reading}"

@@ -121,10 +121,17 @@ fn the_add_entity_kind_list_says_which_kinds_the_engine_issues() {
         voucher < issued && challenge < issued && issued - voucher.min(challenge) < 120,
         "the two are named together, then said to be issued: {list}"
     );
-    assert!(
-        issued < at(EntityKind::DOCUMENT.as_token()),
-        "the kinds a call creates follow the note: {list}"
-    );
+    let created = list.split('.').next().expect("the creation list");
+    assert!(created.contains(&format!("`{}`", EntityKind::DOCUMENT.as_token())));
+    for token in [
+        EntityKind::VOUCHER.as_token(),
+        EntityKind::CHALLENGE.as_token(),
+    ] {
+        assert!(
+            !created.contains(&format!("`{token}`")),
+            "an engine-issued kind is not in the creation list: {created}"
+        );
+    }
 }
 
 /// **A line that left details or prose out names the narrower call.** The

@@ -8066,8 +8066,8 @@ async fn a_record_address_is_no_subject_for_the_ready_view_and_selects_nothing_b
     }
 }
 
-/// **The `view` argument says a view's answer can be narrowed with `where`**, with
-/// the ready view as the example, beside what the ready view lists.
+/// **The `view` argument names `ready` and caller narrowing with `where`.**
+/// The projects skill teaches the concrete filter for work not started.
 #[test]
 fn the_view_argument_says_a_views_answer_can_be_narrowed_with_where() {
     let published =
@@ -8076,11 +8076,16 @@ fn the_view_argument_says_a_views_answer_can_be_narrowed_with_where() {
         .as_str()
         .expect("the view argument is described");
     assert!(
-        doc.contains("\"ready\""),
+        doc.contains("`ready`"),
         "the ready view is still named: {doc}"
     );
-    assert!(doc.contains("status = next"), "{doc}");
-    assert!(doc.contains("not-started"), "{doc}");
+    assert!(doc.contains("`where`"), "{doc}");
+    let projects =
+        crate::orientation::skills::named(crate::orientation::skills::SKILLS, "projects")
+            .expect("the projects skill is served")
+            .body;
+    assert!(projects.contains("status = next"), "{projects}");
+    assert!(projects.contains("not-started"), "{projects}");
 }
 
 /// **The `view` argument says a caller's `where` replaces a view's own `where`.**

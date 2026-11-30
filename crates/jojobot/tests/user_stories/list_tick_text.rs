@@ -1,7 +1,8 @@
 //! "Where I make a list, I learn which setting fits what I am making."
 //!
 //! **The text of `add_entity` names the three `tick` settings by what they make**
-//! (a checklist, a queue, a rotation) and says an entry is ticked with `capture`.
+//! (a checklist, a queue, a rotation) and points to `capture`, whose `tick`
+//! argument teaches the act.
 //! A model reads it there, makes a list from it, and ticks. The story reads the
 //! served text, takes the setting for a rotation from it, and acts on it.
 
@@ -40,9 +41,11 @@ async fn the_text_that_makes_a_list_says_which_setting_fits_and_how_to_tick() {
     assert_eq!(setting_for(&kind, "queue"), "leave", "{kind}");
     let rotation = setting_for(&kind, "rotation");
     assert_eq!(rotation, "back", "{kind}");
+    assert!(kind.contains("`capture`"), "{kind}");
+    let tick = s.argument_description("capture", "tick").await;
     assert!(
-        kind.contains("`capture`") && kind.contains("`act`"),
-        "the text says an entry is ticked with capture, naming its act: {kind}"
+        tick.contains("act"),
+        "the tick argument names its act: {tick}"
     );
 
     // ── what a model does with it ───────────────────────────────────────────
