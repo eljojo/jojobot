@@ -51,11 +51,45 @@ async fn stamp_of_a_beat_over(
         migrate::run(seeding.pool())
             .await
             .expect("the schema applies");
-        let world = jojobot_adapters::testing::TestStore::open(seeding.pool()).await;
-        let mail = (*world.mail).clone().pushing();
+        let writer = jojobot_adapters::writer::Writer::default();
+        jojobot_adapters::claims_import::begin_a_fresh_log(
+            &writer,
+            seeding.pool(),
+            &Default::default(),
+            Timestamp::UNIX_EPOCH,
+        )
+        .await
+        .expect("the claims log begins");
+        writer
+            .open_ledgers(seeding.pool())
+            .await
+            .expect("the State replays");
+        jojobot_adapters::claims_import::declare_the_kinds_once(
+            &writer,
+            seeding.pool(),
+            Some(&[]),
+            Timestamp::UNIX_EPOCH,
+        )
+        .await
+        .expect("the shipped kinds");
+        jojobot_adapters::mail_import::import_mail_once(
+            &writer,
+            seeding.pool(),
+            &[],
+            &[],
+            Timestamp::UNIX_EPOCH,
+        )
+        .await
+        .expect("the empty mail import");
+        // The mailbox owner predates the stated day; only the push uses wall time.
+        let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
+        let writes = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+            .serialised_by(writer.serial());
+        let mail = jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
+            .serialised_by(writer.serial())
+            .pushing();
         let person = EntityId("person:ned-flanders".into());
-        world
-            .writes
+        writes
             .add_entity(NewEntity::new(person.clone(), "Ned Flanders", "fixture"))
             .await
             .unwrap()
@@ -83,7 +117,18 @@ async fn stamp_of_a_beat_over(
         .expect("the post lands")
         .written()
         .expect("not blocked");
-        drop((mail, world));
+        assert_eq!(
+            jojobot_adapters::dolt::newest_stamp_from(
+                seeding.pool(),
+                &writer,
+                jiff::civil::date(2026, 6, 1),
+            )
+            .await
+            .expect("the seeded activity reads"),
+            Some(format!("{DAY}T00:00:01Z").parse().expect("a moment")),
+            "the queued push has no unrelated wall-time claim activity"
+        );
+        drop((mail, writes, writer));
         seeding.stop().await;
     }
     if let Some(started_at) = seeded_at {
