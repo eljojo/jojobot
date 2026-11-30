@@ -3120,7 +3120,7 @@ async fn a_reference_field_naming_a_supplied_record_boots_quiet_and_reads_back()
     assert!(
         held_before
             .iter()
-            .any(|(handle, key, _)| handle == FOLD_HOLDER && key == "looks_at"),
+            .any(|field| field.handle == FOLD_HOLDER && field.key == "looks_at"),
         "recorded at {git_ref}: the recording holds the field"
     );
 
