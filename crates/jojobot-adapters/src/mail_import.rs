@@ -226,7 +226,8 @@ fn push_events(rows: &Rows, row: &RawRow) -> Result<Vec<MailEvent>, ImportError>
         });
     }
     let mut terminal = false;
-    for held in history {
+    // Recording starts at ordinal one even when earlier failures have no history.
+    for (index, held) in history.into_iter().enumerate() {
         if terminal {
             return Err(ImportError::Row(
                 "push history continues after its terminal row".into(),
@@ -235,9 +236,9 @@ fn push_events(rows: &Rows, row: &RawRow) -> Result<Vec<MailEvent>, ImportError>
         attempt = attempt
             .checked_add(1)
             .ok_or_else(|| ImportError::Row("push ordinal overflow".into()))?;
-        if cell(held, "ordinal").and_then(|value| value.parse::<u32>().ok()) != Some(attempt) {
+        if cell(held, "ordinal").and_then(|value| value.parse::<usize>().ok()) != Some(index + 1) {
             return Err(ImportError::Row(
-                "push ordinal differs from its failure count".into(),
+                "push history ordinals are not consecutive".into(),
             ));
         }
         let at = stamp(held, "attempted_at")?;

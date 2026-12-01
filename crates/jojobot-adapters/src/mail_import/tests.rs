@@ -236,6 +236,57 @@ async fn mail_import_terminal_rows_keep_the_live_writer_shape_and_source_times()
 
 #[tokio::test]
 async fn mail_import_invalid_push_history_keeps_the_whole_unreadable_bundle() {
+    use jojobot_domain::log::mail::PushOutcome;
+    // Migration 0086 keeps earlier failures in the count without backfilling history.
+    for ordinal in ["1", "2"] {
+        let mut source = rows();
+        source.pushes[0].insert("attempts".into(), Some("3".into()));
+        source.attempts.push(row(&[
+            ("message_id", "m1"),
+            ("ordinal", ordinal),
+            ("attempted_at", "2026-01-03T00:00:00Z"),
+            ("outcome", "failed"),
+            ("next_attempt_at", "2026-01-04T00:00:00Z"),
+        ]));
+        let events = map_rows(&source, &known().await, &[]).unwrap();
+        let state = State::replay(&events).unwrap();
+        let id = MessageId("m1".into());
+        if ordinal == "1" {
+            assert!(state.posted(&id).is_some());
+            assert_eq!(state.unreadable().count(), 0);
+            assert_eq!(state.push_of(&id).unwrap().attempts, 3);
+            let attempted: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    MailEvent::PushAttempted {
+                        attempt,
+                        outcome,
+                        at,
+                        ..
+                    } => Some((*attempt, *outcome, *at)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                attempted,
+                [(
+                    3,
+                    PushOutcome::Failed,
+                    "2026-01-03T00:00:00Z".parse().unwrap()
+                )]
+            );
+        } else {
+            let card = state.unreadable().next().unwrap();
+            assert_eq!(card.card, id);
+            assert!(card.raw.iter().any(|cell| {
+                cell.column == "push_attempt[0].ordinal" && cell.value.as_deref() == Some("2")
+            }));
+            assert!(state.posted(&id).is_none());
+            assert!(state.push_of(&id).is_none());
+        }
+        assert!(state.posted(&MessageId("m2".into())).is_some());
+        assert!(state.import_completed());
+    }
     for broken in ["gap", "duplicate", "unknown"] {
         let mut rows = terminal_rows("sent");
         match broken {
