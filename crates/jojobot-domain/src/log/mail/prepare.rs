@@ -324,7 +324,9 @@ pub fn prepare_post(
 
     if let Some(answered) = &message.in_reply_to {
         validate_message_id(answered)?;
-        if state.posted(answered).is_none() {
+        // **A message jojobot cannot read, or one set aside, is still there to be answered**:
+        // only an id no row ever held is unknown. The reply closes nothing it cannot read.
+        if !state.holds(answered) {
             return Err(MailboxError::UnknownMessage {
                 attempted: answered.to_string(),
             });

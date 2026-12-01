@@ -332,6 +332,14 @@ fn a_post_is_refused_by_the_first_guard_it_meets() {
         p.supersedes = Some(message("m2"))
     }));
     prefix.push(moved("m1", MessageState::New, To::Quarantined, 15));
+    prefix.push(MailEvent::UnreadableImported(Box::new(
+        super::events::Unreadable {
+            card: message("m6"),
+            box_id: Some(box_id("alpha")),
+            raw: Vec::new(),
+            why: "a cell cannot be read".to_string(),
+        },
+    )));
     let state = state_after(&prefix);
     let refused = |sent: NewMessage| post_as(&state, sent, "m9", None).map(|_| ());
 
@@ -353,11 +361,19 @@ fn a_post_is_refused_by_the_first_guard_it_meets() {
         blocked.answer,
         Guarded::Blocked { ref candidates, .. } if !candidates.is_empty()
     ));
-    // A message it answers must exist.
-    let mut reply = new_message("alpha", "bot:beta", 20);
-    reply.in_reply_to = Some(message("zz9"));
+    // A message it answers must exist. Every message the State holds counts: a readable one,
+    // one set aside and one held as unreadable. An id no row ever held does not.
+    let answering = |parent: &str| {
+        let mut reply = new_message("alpha", "bot:beta", 20);
+        reply.in_reply_to = Some(message(parent));
+        refused(reply)
+    };
+    for held_message in ["m2", "m1", "m6"] {
+        let answered = answering(held_message);
+        assert!(answered.is_ok(), "{held_message}: {answered:?}");
+    }
     assert!(matches!(
-        refused(reply),
+        answering("zz9"),
         Err(MailboxError::UnknownMessage { .. })
     ));
     // What it replaces: set aside, unknown, another sender's, another box's, already replaced.

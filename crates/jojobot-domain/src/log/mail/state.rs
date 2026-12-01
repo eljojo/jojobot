@@ -276,9 +276,7 @@ impl State {
             }
             MailEvent::MessageImported(imported) => self.import(imported, position)?,
             MailEvent::UnreadableImported(card) => {
-                if self.messages.contains_key(&card.card)
-                    || self.unreadable.contains_key(&card.card)
-                {
+                if self.holds(&card.card) {
                     return Err(ApplyError::MessageHeld(card.card.clone()));
                 }
                 if let Some(box_id) = &card.box_id {
@@ -658,6 +656,12 @@ impl State {
     /// Every unreadable row, placed in a box or not.
     pub fn unreadable(&self) -> impl Iterator<Item = &Unreadable> {
         self.unreadable.values()
+    }
+
+    /// **Whether a row of this id was ever held**: a message that reads, one set aside, or one
+    /// held as unreadable. An id no row held answers no.
+    pub fn holds(&self, message: &MessageId) -> bool {
+        self.messages.contains_key(message) || self.unreadable.contains_key(message)
     }
 
     /// What was posted for a message.
