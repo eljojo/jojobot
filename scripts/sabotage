@@ -83,6 +83,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 
 USAGE = "usage: scripts/sabotage <file> <from> <to> -- <command...>"
@@ -314,6 +315,17 @@ class Stop:
     def __init__(self):
         self.code = 0
         self.child = None
+        if sys.platform == "linux":
+            import ctypes
+
+            # Adopt escaped sessions if their parents exit before cancellation.
+            libc = ctypes.CDLL(None, use_errno=True)
+            libc.prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4
+            libc.prctl.restype = ctypes.c_int
+            pr_set_child_subreaper = 36
+            if libc.prctl(pr_set_child_subreaper, 1, 0, 0, 0) != 0:
+                number = ctypes.get_errno()
+                raise OSError(number, os.strerror(number))
 
     def request(self, number, _frame):
         if self.code:
@@ -328,6 +340,32 @@ class Stop:
                 os.killpg(self.child.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            if sys.platform == "linux":
+                self.kill_adopted_children()
+
+    def kill_adopted_children(self):
+        # Each killed parent hands its children to this subreaper, including
+        # children that left the runner's session and still own its pipes.
+        while True:
+            children = set()
+            with os.scandir(f"/proc/{os.getpid()}/task") as tasks:
+                for task in tasks:
+                    try:
+                        with open(f"{task.path}/children", encoding="utf-8") as reading:
+                            children.update(map(int, reading.read().split()))
+                    except FileNotFoundError:
+                        pass
+            if not children:
+                return
+            for pid in children:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                    reaped, status = os.waitpid(pid, os.WNOHANG)
+                    if reaped == self.child.pid:
+                        self.child.returncode = os.waitstatus_to_exitcode(status)
+                except (ProcessLookupError, ChildProcessError):
+                    pass
+            time.sleep(0.005)
 
     def start(self, command, **streams):
         # The runner's descendants own its pipes too. Give them a group that

@@ -179,7 +179,7 @@ fn stopped_sabotage(case: &str) {
 import fcntl, os, pathlib, signal, subprocess, sys, tempfile, time
 tool, case = str(pathlib.Path(sys.argv[1]).resolve()), sys.argv[2]
 runner = '''
-import fcntl, os, pathlib, sys, time
+import fcntl, os, pathlib, subprocess, sys, time
 root, phase = pathlib.Path(sys.argv[1]), sys.argv[2]
 if phase == 'probe' and 'panic!' not in (root/'alpha.rs').read_text():
     print('test result: ok. 1 passed; 0 failed;')
@@ -188,8 +188,25 @@ if phase == 'pipe':
     if os.fork():
         os._exit(0)
     os.close(1)
+if phase in ('sessions', 'sessions_orphan'):
+    escaped = """import pathlib, subprocess, sys, time
+root = pathlib.Path(sys.argv[1])
+leaf = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True)
+(root/'leaf.partial').write_text(str(leaf.pid))
+(root/'leaf.partial').replace(root/'escaped-leaf')
+time.sleep(30)
+"""
+    child = subprocess.Popen([sys.executable, '-c', escaped, str(root)], start_new_session=True)
+    (root/'parent.partial').write_text(str(child.pid))
+    (root/'parent.partial').replace(root/'escaped-parent')
+    until = time.monotonic() + 5
+    while not (root/'escaped-leaf').exists():
+        assert time.monotonic() < until, 'the escaped leaf did not start'
+        time.sleep(0.005)
 (root/'ready.partial').write_text(str(os.getpgrp() if phase == 'pipe' else os.getpid()))
 (root/'ready.partial').replace(root/'ready')
+if phase == 'sessions_orphan':
+    os._exit(0)
 if phase == 'waiting':
     with (root/'slot').open() as slot:
         fcntl.flock(slot, fcntl.LOCK_EX)
@@ -247,6 +264,13 @@ elif case == 'pipes':
             for group in (False, True)]
 elif case == 'pipe_parent':
     rows = [('pipe', signal.SIGTERM, False)]
+elif case == 'escaped_sessions':
+    rows = [('sessions', number, group) for number in (signal.SIGTERM, signal.SIGINT)
+            for group in (False, True)]
+elif case in ('escaped_timeout', 'escaped_parent'):
+    rows = [('sessions', signal.SIGTERM, False)]
+elif case == 'escaped_orphan':
+    rows = [('sessions_orphan', signal.SIGTERM, False)]
 for attempt, (phase, number, group) in enumerate(rows):
     with tempfile.TemporaryDirectory() as folder:
         root = pathlib.Path(folder)
@@ -257,9 +281,9 @@ for attempt, (phase, number, group) in enumerate(rows):
         slot = (root/'slot').open('w')
         fcntl.flock(slot, fcntl.LOCK_EX)
         command = [tool, str(target), 'let alpha = 41;', 'let alpha = 42;', '--', sys.executable, '-c', runner, folder, phase]
-        if case in ('parent', 'pipe_parent'):
+        if case in ('parent', 'pipe_parent', 'escaped_parent'):
             command = [sys.executable, '-c', parent, folder] + command
-        elif case == 'timeout':
+        elif case in ('timeout', 'escaped_timeout'):
             command = ['timeout', '5'] + command
         elif case == 'timeout_group':
             command = ['timeout', '30'] + command
@@ -273,12 +297,23 @@ for attempt, (phase, number, group) in enumerate(rows):
         try:
             wait_for(ready.exists)
             groups.add(int(ready.read_text()))
+            escaped_pids = [int(p.read_text()) for p in root.glob('escaped-*')]
+            groups.update(escaped_pids)
+            if phase in ('sessions', 'sessions_orphan'):
+                assert len(escaped_pids) == 2
+                assert len({os.getsid(pid) for pid in escaped_pids} | {int(ready.read_text())}) == 3
             if phase == 'pipe':
                 # Absence proves wait() reaped the leader before cancellation.
                 wait_for(lambda: not pathlib.Path('/proc', ready.read_text()).exists())
+            elif phase == 'sessions_orphan':
+                # Open stdout prevents wait(); a zombie proves the leader exited.
+                def leader_exited():
+                    stat = pathlib.Path('/proc', ready.read_text(), 'stat')
+                    return not stat.exists() or stat.read_text().rsplit(')', 1)[1].split()[0] in ('Z', 'X')
+                wait_for(leader_exited)
             applied = b'panic!' if phase == 'probe' else b'42'
             assert applied in target.read_bytes(), 'the mutation must really be applied'
-            if case in ('parent', 'pipe_parent'):
+            if case in ('parent', 'pipe_parent', 'escaped_parent'):
                 groups.add(int(child.stdout.readline()))
                 (root/'exit-parent').touch()
                 child.communicate(timeout=5)
@@ -290,7 +325,7 @@ for attempt, (phase, number, group) in enumerate(rows):
                     raise AssertionError(f'parent exited but source stayed mutated: {(root/"output").read_text()}')
                 out, err = (root/'output').read_text(), ''
             else:
-                if case != 'timeout':
+                if case not in ('timeout', 'escaped_timeout'):
                     (os.killpg if group else os.kill)(child.pid, number)
                 if case == 'repeat':
                     wait_for((root/'restoring').exists)
@@ -298,11 +333,19 @@ for attempt, (phase, number, group) in enumerate(rows):
                     wait_for(lambda: (root/'repeat-handled').exists() or child.poll() is not None)
                     (root/'continue-restore').touch()
                 out, err = child.communicate(timeout=8)
-                expected = 124 if case == 'timeout' else 128 + number
+                expected = 124 if case in ('timeout', 'escaped_timeout') else 128 + number
             assert target.read_bytes() == before, f'{case} {phase} attempt {attempt}: source stayed mutated\n{out}\n{err}'
             assert not list(state.glob('run-*')), f'own in-flight record survived\n{out}\n{err}'
             assert 'SABOTAGE RESTORED' in out, f'restore receipt missing\n{out}\n{err}'
-            if case not in ('parent', 'pipe_parent'):
+            for pid in escaped_pids:
+                def stopped():
+                    stat = pathlib.Path('/proc', str(pid), 'stat')
+                    return not stat.exists() or stat.read_text().rsplit(')', 1)[1].split()[0] in ('Z', 'X')
+                try:
+                    wait_for(stopped)
+                except AssertionError:
+                    raise AssertionError(f'owned descendant {pid} survived: {out!r} {err!r}')
+            if case not in ('parent', 'pipe_parent', 'escaped_parent'):
                 assert child.returncode == expected, f'exit {child.returncode}, expected {expected}\n{out}\n{err}'
         finally:
             for pgid in groups:
@@ -357,6 +400,30 @@ fn a_stopped_sabotage_restores_with_a_descendant_holding_stderr() {
 #[test]
 fn a_stopped_sabotage_restores_after_parent_exit_with_a_descendant_holding_stderr() {
     stopped_sabotage("pipe_parent");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_stopped_sabotage_restores_and_stops_escaped_sessions() {
+    stopped_sabotage("escaped_sessions");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_timed_out_sabotage_restores_and_stops_escaped_sessions() {
+    stopped_sabotage("escaped_timeout");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_parentless_sabotage_restores_and_stops_escaped_sessions() {
+    stopped_sabotage("escaped_parent");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_stopped_sabotage_restores_and_stops_orphaned_escaped_sessions() {
+    stopped_sabotage("escaped_orphan");
 }
 
 #[test]
