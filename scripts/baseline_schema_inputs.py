@@ -11,12 +11,18 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def read_inputs(fixture):
     recorded = (Path(fixture) / "ref.txt").read_text().strip()
-    if recorded != CUT_REF:
-        raise ValueError(f"cut_ref {recorded!r} does not match {CUT_REF}")
+    # The immutable ref can name an annotated tag; the producer records its commit.
+    commit = subprocess.check_output(
+        ["git", "rev-parse", f"{CUT_REF}^{{commit}}"], cwd=ROOT, text=True
+    ).strip()
+    if recorded != commit:
+        raise ValueError(
+            f"cut_commit {recorded!r} does not match {commit} for cut_ref {CUT_REF}"
+        )
     source = subprocess.check_output(
         [
             "git", "show",
-            f"{CUT_REF}:crates/jojobot-adapters/src/dolt/migrate.rs",
+            f"{commit}:crates/jojobot-adapters/src/dolt/migrate.rs",
         ],
         cwd=ROOT,
         text=True,
@@ -28,4 +34,4 @@ def read_inputs(fixture):
         or versions[-1] != "0131_event_log_batch_checksum"
     ):
         raise ValueError("covered_versions do not describe the deployed cut")
-    return {"cut_ref": recorded, "covered_versions": versions}
+    return {"cut_ref": CUT_REF, "cut_commit": commit, "covered_versions": versions}

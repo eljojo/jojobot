@@ -12,9 +12,9 @@ class BaselineInputs(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.fixture = Path(self.directory.name)
-        # record_upgrade_fixture writes a full commit and a final newline.
+        # The producer records the commit peeled from the annotated deploy tag.
         (self.fixture / "ref.txt").write_text(
-            "a8e8057afdb67ac6bac9bc823ac2ced3f563a9b8\n"
+            "90682d5b570b87cb868526c2ec24ff9acfde0a52\n"
         )
 
     def test_reads_the_recorded_ref(self):
@@ -22,6 +22,17 @@ class BaselineInputs(unittest.TestCase):
             read_inputs(self.fixture)["cut_ref"],
             "a8e8057afdb67ac6bac9bc823ac2ced3f563a9b8",
         )
+        self.assertEqual(
+            read_inputs(self.fixture)["cut_commit"],
+            "90682d5b570b87cb868526c2ec24ff9acfde0a52",
+        )
+
+    def test_refuses_the_unpeeled_tag_as_a_recorded_commit(self):
+        (self.fixture / "ref.txt").write_text(
+            "a8e8057afdb67ac6bac9bc823ac2ced3f563a9b8\n"
+        )
+        with self.assertRaisesRegex(ValueError, "cut_commit"):
+            read_inputs(self.fixture)
 
     def test_refuses_a_fixture_from_another_real_commit(self):
         import subprocess

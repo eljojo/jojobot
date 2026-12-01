@@ -76,7 +76,7 @@ async fn record_the_baseline_schema() {
     let mut manifest: Value =
         serde_json::from_slice(&std::fs::read(output.join("manifest.json")).unwrap()).unwrap();
     let recorded = std::fs::read_to_string(Path::new(&fixture).join("ref.txt")).unwrap();
-    assert_eq!(manifest["cut_ref"].as_str(), Some(recorded.trim()));
+    assert_eq!(manifest["cut_commit"].as_str(), Some(recorded.trim()));
 
     let scratch = Scratch::new("baseline-schema");
     let store = start_unhurried(&scratch.0.join("db"), free_port())
