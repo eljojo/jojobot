@@ -168,7 +168,7 @@ async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
 /// the real store.** A claim lands under the folded key after the merge, so the
 /// event lists no id for it. The fold reads it again at a start, names it as
 /// unmapped, and holds its chain: asking for the address then makes no call to
-/// the store, and the answer is the one the store gives. Paired with the claim
+/// the store, and the answer preserves the injected claim. Paired with the claim
 /// the event does map, which reads through the fold as before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_store() {
@@ -182,46 +182,86 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    // **The rows are written before the claims import**, as a store from before the
-    // merge event was kept holds them, and the import is what puts them in the log.
-    let rows = DoltMemory::open(pool.clone());
-    let survivor = thing(&pool, "person:krusty", "Krusty").await;
-    let gone = thing(&pool, "person:skinner", "Skinner").await;
-    let mapped = say(&rows, &gone, "plays the saxophone").await;
-    rows.seed_merge(
-        &gone,
-        &survivor,
-        Some("filed twice"),
-        date(2026, 9, 2),
-        &EntityId("bot:sigma".into()),
-        Some("run-a"),
-    )
-    .await
-    .expect("the fold lands");
-
-    // A claim lands under the folded key past the merge: the event holds no id
-    // for it.
-    let folded_key: String =
-        sqlx::query_scalar("SELECT badge FROM entity WHERE id = 'person:skinner'")
-            .fetch_one(&pool)
+    let fixture = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let survivor = EntityId("person:krusty".into());
+    let gone = EntityId("person:skinner".into());
+    for (id, name) in [(&survivor, "Krusty"), (&gone, "Skinner")] {
+        fixture
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "fixture"))
             .await
-            .expect("the folded thing has a key");
-    for statement in [
-        "INSERT INTO fact (entity, id, content, provenance, status, recorded_at)
-         VALUES (?, 'f9', 'a stray claim', 'inference', 'active', '2026-09-03')",
-        "INSERT INTO fact_write (entity, fact_id, ordinal, content, provenance, status, recorded_at, refs, stands_for)
-         VALUES (?, 'f9', 1, 'a stray claim', 'inference', 'active', '2026-09-03', '[]', '[]')",
-    ] {
-        sqlx::query(statement)
-            .bind(&folded_key)
-            .execute(&pool)
-            .await
-            .expect("the stray claim lands");
+            .unwrap()
+            .written()
+            .unwrap();
     }
+    let mapped = fixture
+        .writes
+        .capture(NewFact::about(
+            gone.clone(),
+            "plays the saxophone",
+            date(2026, 9, 1),
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap()
+        .address();
+    let mut stray_event = jojobot_adapters::testing::claims_events(&pool)
+        .await
+        .into_iter()
+        .find(|event| {
+            matches!(&event.payload,
+            jojobot_domain::log::claims::ClaimEvent::RecordCreated { claim, .. }
+            if claim.content == "plays the saxophone")
+        })
+        .unwrap();
+    if let jojobot_domain::log::claims::ClaimEvent::RecordCreated { record, claim } =
+        &mut stray_event.payload
+    {
+        record.0 = "stray-claim".into();
+        claim.label = "f9".into();
+        claim.content = "a stray claim".into();
+        claim.inserted_at = None;
+    }
+    fixture
+        .writes
+        .merge(
+            &gone,
+            &survivor,
+            Some("filed twice"),
+            date(2026, 9, 2),
+            &survivor,
+            None,
+        )
+        .await
+        .unwrap();
+    stray_event.actor = None;
+    stray_event.run = None;
+    assert!(stray_event.written_at.is_some());
+    let expected = jojobot_domain::memory::ClaimWrite {
+        ordinal: 1,
+        written_at: stray_event.written_at,
+        session: None,
+        bot: None,
+        content: "a stray claim".into(),
+        details: None,
+        provenance: Provenance::Inference,
+        standing: jojobot_domain::memory::Standing::Open,
+        status: jojobot_domain::memory::FactStatus::Active,
+        recorded_at: date(2026, 9, 1),
+        happened_at: None,
+        happened_through: None,
+        edge: None,
+        derived_from: None,
+        stale_after: None,
+        receipt: None,
+        app_stamp: None,
+        refs: Some(Vec::new()),
+        stands_for: Some(Vec::new()),
+    };
+    jojobot_adapters::testing::plant_claim_event(&pool, "stray-claim", &stray_event).await;
+    drop(fixture);
     let stray = FactAddress::new(gone.clone(), jojobot_domain::memory::FactId("f9".into()));
-
-    // The start imports the rows and fills the fold, as a boot does.
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
     let folded = jojobot_adapters::testing::TestStore::over_begun_log(&pool, store.clone())
         .await
@@ -251,40 +291,11 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         statements, 0,
         "the writes of an unmapped claim reached the store: {statements} statements"
     );
-    // **An imported write's empty lists read as not kept in the image.** The row holds
-    // `[]` for each list, and the import carries a row's list as the log's list: the
-    // log cannot tell it from a write kept before the store recorded lists, so the
-    // image serves it as `None`, where the rows serve `Some` of an empty list.
-    let mut from_store = vec![jojobot_domain::memory::ClaimWrite {
-        ordinal: 1,
-        written_at: None,
-        session: None,
-        bot: None,
-        content: "a stray claim".into(),
-        details: None,
-        provenance: Provenance::Inference,
-        standing: jojobot_domain::memory::Standing::Open,
-        status: jojobot_domain::memory::FactStatus::Active,
-        recorded_at: date(2026, 9, 3),
-        happened_at: None,
-        happened_through: None,
-        edge: None,
-        derived_from: None,
-        stale_after: None,
-        receipt: None,
-        app_stamp: None,
-        refs: Some(Vec::new()),
-        stands_for: Some(Vec::new()),
-    }];
-    for write in &mut from_store {
-        write.refs = write.refs.take().filter(|list| !list.is_empty());
-        write.stands_for = write.stands_for.take().filter(|list| !list.is_empty());
-    }
     assert_eq!(
-        from_image, from_store,
-        "the image answers what the store answers, an imported empty list read as not kept"
+        from_image,
+        vec![expected],
+        "the whole stored write survives"
     );
-    assert_eq!(from_image.len(), 1, "the claim has its one write");
 
     // The positive half: the claim the event maps still reads through the fold.
     assert!(

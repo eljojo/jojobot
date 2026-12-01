@@ -999,6 +999,15 @@ pub async fn claims_events(
     events
 }
 
+/// Append a claims event past the guards to exercise reads of stored damage.
+pub async fn plant_claim_event(
+    pool: &sqlx::MySqlPool,
+    name: &str,
+    event: &jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>,
+) -> u64 {
+    plant_member(pool, name, crate::claims_log::codec::encode(event)).await
+}
+
 /// **Take the receipt fills out of the log, as a stop between a write's commit
 /// and the store of its receipt leaves it.** Returns how many batches went. Only
 /// a batch that holds nothing but receipt fills is removed.
