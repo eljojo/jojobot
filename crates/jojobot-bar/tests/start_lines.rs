@@ -579,6 +579,73 @@ fn targeted_dispatch_requires_a_crate_and_a_filter_list_and_never_full_proof() {
     );
 }
 
+/// The selected cases receive the server in the target directory narrow builds.
+#[test]
+fn targeted_dispatch_passes_the_built_server_to_selected_cases() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join(".forgejo/workflows/targeted.yml")).unwrap();
+    let step = workflow_step(&workflow_job(&text, "targeted"), "Selected cases");
+    for target in [None, Some("cargo-target"), Some("absolute")] {
+        let dir = scratch();
+        let built = match target {
+            None => dir.join("target"),
+            Some("absolute") => dir.join("elsewhere"),
+            Some(path) => dir.join(path),
+        };
+        fs::create_dir_all(built.join("debug")).unwrap();
+        fs::write(built.join("debug/jojobot"), "current head").unwrap();
+        support::write_executable(
+            &dir.join("nix"),
+            "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" > argv.log\ncat \"$JOJOBOT_BIN\" > selected-server\nprintf '%s\\n' \"$JOJOBOT_BIN\" > selected-path\nexit \"$CASE_EXIT\"\n",
+        );
+        for exit in [0, 7] {
+            let mut command = Command::new("bash");
+            command
+                .args(["-euc", &step])
+                .current_dir(&dir)
+                .env("CRATE", "jojobot")
+                .env(
+                    "TARGETED_FILTER",
+                    "the_current_binary_boots_on_the_last_deployed_store",
+                )
+                .env("CASE_EXIT", exit.to_string())
+                .env("JOJOBOT_BIN", "/stale/jojobot")
+                .env(
+                    "PATH",
+                    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+                );
+            match target {
+                None => {
+                    command.env_remove("CARGO_TARGET_DIR");
+                }
+                Some("absolute") => {
+                    command.env("CARGO_TARGET_DIR", &built);
+                }
+                Some(path) => {
+                    command.env("CARGO_TARGET_DIR", path);
+                }
+            }
+            let out = support::output_fenced(&mut command).unwrap();
+            assert_eq!(out.status.code(), Some(exit), "{target:?}: {out:?}");
+            assert_eq!(
+                fs::read_to_string(dir.join("selected-server")).unwrap(),
+                "current head"
+            );
+            assert_eq!(
+                fs::read_to_string(dir.join("selected-path"))
+                    .unwrap()
+                    .trim(),
+                built.join("debug/jojobot").to_str().unwrap()
+            );
+            assert_eq!(
+                fs::read_to_string(dir.join("argv.log")).unwrap(),
+                "develop -c make narrow CRATE=jojobot FILTER=the_current_binary_boots_on_the_last_deployed_store\n"
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// **A targeted run's FILTER is a list of test-name substrings** separated by
 /// spaces: one item, several items, and a run of spaces between them are taken;
 /// an empty list, any other whitespace, and an item that could become a make

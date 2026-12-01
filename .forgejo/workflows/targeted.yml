@@ -73,7 +73,10 @@ jobs:
           else
             echo 'the list selects no deployed-store case: no fixture prepared'
           fi
-      - run: nix develop -c make narrow CRATE="$CRATE" FILTER="$TARGETED_FILTER"
+      - name: Selected cases
+        run: |
+          export JOJOBOT_BIN="$(realpath -m "${CARGO_TARGET_DIR:-target}/debug/jojobot")"
+          nix develop -c make narrow CRATE="$CRATE" FILTER="$TARGETED_FILTER"
       - name: Return generated snapshots
         if: ${{ success() && forgejo.event.inputs.snapshot_update == 'true' }}
         uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
