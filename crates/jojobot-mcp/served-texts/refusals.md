@@ -15,6 +15,21 @@ vocabulary (WORK_STATUSES): someday, next, now, waiting, done
 status_word_note: 'nonsense' is not one of the words this work holds: someday, next, now, waiting, done. It counts as not finished. One write in `sets` binds it: add it to `columns` on topic:instance (every board), or write `status_word/nonsense` on topic:instance set to the shipped word it means, one of someday, next, now, waiting, done.
 ```
 
+### Memory refusal `RefusalForFoldMoves`
+
+```text
+reads: the declaration of 'tally' changes how held keys fold
+answer: {
+  "attempted": "type:tally",
+  "candidates": [],
+  "fix_by": "change",
+  "how_to_proceed": "Nothing was written. A key folds one way for the whole instance, whichever type names it, so declaring 'tally' would change what things that already hold a key read back: `visits` reads its newest write now and would read a total of its writes: 1 thing would change. If that is what you mean, re-call declare_type with override_token: \"alpha\" and override_reason: \"<why these things should read differently>\". That token belongs to THIS refusal and lifts no other.",
+  "refusal_code": "RefusalForFoldMoves",
+  "status": "blocked",
+  "wrote": false
+}
+```
+
 ### Memory refusal `HandleDeclined`
 
 ```text

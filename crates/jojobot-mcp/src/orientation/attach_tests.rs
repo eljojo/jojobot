@@ -233,6 +233,7 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
 
         let sid = booted(&jojobot, "gamma").await;
+        let wrapped_run = run_name(&jojobot, &sid);
         jojobot
             .journal(Parameters(crate::session::JournalArgs {
                 request_id: None,
@@ -272,7 +273,7 @@ mod tests {
             })
             .unwrap_or_default();
         assert!(
-            !offered.contains(&sid.as_str()),
+            !offered.contains(&wrapped_run.as_str()),
             "a wrapped run is being offered as something to resume: {body}",
         );
     }

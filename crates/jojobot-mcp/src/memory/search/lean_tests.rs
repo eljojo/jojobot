@@ -913,6 +913,10 @@ async fn search_lean_part5_waiting_mail_is_independent_of_the_layer_budget() {
     let sid = owning(&jojobot, "otto").await;
     owning(&jojobot, "gamma").await;
     send(&jojobot, "otto", "gamma", "the errand is ready").await;
+    set_search_mode(&jojobot, &sid, "off").await;
+    let normal = answer(&jojobot, "damper", Some(sid.clone())).await;
+    assert_eq!(normal["status_bar"]["mail_waiting"], 1, "{normal}");
+    assert!(normal["mail"]["note"].is_string(), "{normal}");
     set_search_mode(&jojobot, &sid, "on").await;
     let lean = answer_args(
         &jojobot,
@@ -923,12 +927,9 @@ async fn search_lean_part5_waiting_mail_is_independent_of_the_layer_budget() {
     )
     .await;
     assert_eq!(lean["results"], serde_json::json!([]));
+    assert_eq!(lean["status_bar"]["mail_waiting"], 1, "{lean}");
     assert!(
         lean["left_out"].is_array() || lean["left_out"].is_object(),
         "{lean}"
     );
-    set_search_mode(&jojobot, &sid, "off").await;
-    let normal = answer(&jojobot, "damper", Some(sid)).await;
-    assert_eq!(normal["status_bar"]["mail_waiting"], 1, "{normal}");
-    assert!(normal["mail"]["note"].is_string(), "{normal}");
 }

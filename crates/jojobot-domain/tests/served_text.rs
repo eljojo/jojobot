@@ -1,4 +1,4 @@
-//! No served text carries a run of spaces.
+//! No served sentence carries an unintended run of spaces.
 //!
 //! A string literal wrapped across source lines with a trailing backslash
 //! drops the next line's indentation. A literal written on one line, or joined
@@ -10,7 +10,8 @@
 //! written, so one place reaches them all. The adapters crate is not read: it holds SQL.
 //!
 //! Raw strings are skipped: the orientation essay is markdown, and markdown
-//! indents on purpose. A literal is read as the compiler reads it: after a
+//! indents on purpose. Adjacent literal pieces may indent after an explicit
+//! newline, which is how Markdown lists wrap. A literal is read as the compiler reads it: after a
 //! backslash and a newline, the whitespace that follows is not part of it.
 
 use std::fs;
@@ -43,20 +44,41 @@ fn served_sources(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// Every run of two or more spaces inside a non-raw string literal, as
-/// `line: the literal's text around the run`. Code after the first
-/// `#[cfg(test)]` at the start of a line is a test module and is not read.
+/// `line: the literal's text around the run`. Test-only items are skipped;
+/// production items after them are still read.
 fn space_runs(source: &str) -> Vec<String> {
-    let end = source
-        .match_indices("\n#[cfg(test)]")
-        .next()
-        .map_or(source.len(), |(at, _)| at);
-    let chars: Vec<char> = source[..end].chars().collect();
+    let chars: Vec<char> = source.chars().collect();
     let mut found = Vec::new();
     let mut line = 1;
     let mut at = 0;
+    let mut depth = 0;
+    let mut test_item = false;
+    let mut test_depth = None;
+    let mut previous_literal = None;
     while at < chars.len() {
         let c = chars[at];
         match c {
+            '#' if chars[at..]
+                .starts_with(&['#', '[', 'c', 'f', 'g', '(', 't', 'e', 's', 't', ')', ']']) =>
+            {
+                test_item = true;
+                at += 12;
+                continue;
+            }
+            '{' => {
+                depth += 1;
+                if test_item && test_depth.is_none() {
+                    test_depth = Some(depth);
+                }
+            }
+            '}' => {
+                if test_depth == Some(depth) {
+                    test_item = false;
+                    test_depth = None;
+                }
+                depth -= 1;
+            }
+            ';' if test_item && test_depth.is_none() => test_item = false,
             '\n' => line += 1,
             '/' if chars.get(at + 1) == Some(&'/') => {
                 while at < chars.len() && chars[at] != '\n' {
@@ -86,7 +108,7 @@ fn space_runs(source: &str) -> Vec<String> {
                 continue;
             }
             // A character literal holding a quote is not the start of a string.
-            '\'' if chars.get(at + 1) == Some(&'"') && chars.get(at + 2) == Some(&'\'') => {
+            '\'' if chars.get(at + 2) == Some(&'\'') => {
                 at += 3;
                 continue;
             }
@@ -123,9 +145,16 @@ fn space_runs(source: &str) -> Vec<String> {
                 }
             }
             '"' => {
+                let continues_line = previous_literal.is_some_and(|(end, newline)| {
+                    newline
+                        && chars[end + 1..at]
+                            .iter()
+                            .all(|c| c.is_whitespace() || *c == ',')
+                });
                 at += 1;
                 let mut literal = String::new();
                 let start_line = line;
+                let mut ends_line = false;
                 while at < chars.len() && chars[at] != '"' {
                     match chars[at] {
                         '\\' if chars.get(at + 1) == Some(&'\n') => {
@@ -145,21 +174,29 @@ fn space_runs(source: &str) -> Vec<String> {
                             at += 1;
                             if let Some(escaped) = chars.get(at) {
                                 literal.push(*escaped);
+                                ends_line = *escaped == 'n';
                             }
                         }
                         '\n' => {
                             line += 1;
                             literal.push('\n');
+                            ends_line = false;
                         }
-                        other => literal.push(other),
+                        other => {
+                            literal.push(other);
+                            ends_line = false;
+                        }
                     }
                     at += 1;
                 }
-                if let Some(run) = literal.find("  ") {
+                if let Some((run, _)) = literal.match_indices("  ").find(|(run, _)| {
+                    !(test_item || continues_line && literal[..*run].chars().all(|c| c == ' '))
+                }) {
                     let from = literal[..run].chars().rev().take(30).collect::<String>();
                     let from: String = from.chars().rev().collect();
                     found.push(format!("line {start_line}: …{from}[  ]…"));
                 }
+                previous_literal = Some((at, ends_line));
             }
             _ => {}
         }
@@ -218,6 +255,27 @@ fn the_scanner_flags_a_run_and_passes_a_continuation() {
     assert!(space_runs(after_tests).is_empty());
     let quote = "fn f() { let q = '\"'; let s = \"a  b\"; }";
     assert_eq!(space_runs(quote).len(), 1);
+}
+
+#[test]
+fn the_scanner_reads_production_after_test_only_items() {
+    let source = "#[cfg(test)] use alpha::Beta;\nconst A: &str = \"a  b\";\n#[cfg(test)] mod tests { fn f() { let q = '}'; let s = \"c  d\"; } }\nconst B: &str = \"e  f\";";
+    assert_eq!(space_runs(source).len(), 2);
+    let external = "#[cfg(test)] mod tests;\nconst A: &str = \"a  b\";";
+    assert_eq!(space_runs(external).len(), 1);
+}
+
+#[test]
+fn the_scanner_allows_markdown_indentation_only_after_an_explicit_newline() {
+    // The shape capture/descriptions.rs uses for a wrapped Markdown list.
+    let layout = "concat!(\"- a line\\n\", \"  its continuation\")";
+    assert!(space_runs(layout).is_empty());
+    let joined = "concat!(\"a line\", \"  its continuation\")";
+    assert_eq!(space_runs(joined).len(), 1);
+    let middle = "concat!(\"- a line\\n\", \"  its  continuation\")";
+    assert_eq!(space_runs(middle).len(), 1);
+    let escaped = "concat!(\"a line\\\\n\", \"  its continuation\")";
+    assert_eq!(space_runs(escaped).len(), 1);
 }
 
 /// **No sentence runs into the next.** A full stop, `!` or `?` straight after a

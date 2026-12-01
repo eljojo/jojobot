@@ -517,8 +517,6 @@ fn the_account_takes_the_richest_form_that_fits() {
     assert!(cost(Form::Full) > cost(Form::Grouped) && cost(Form::Grouped) > cost(Form::Floor));
     // (room beside the core, form served, over budget by this floor)
     let rows = [
-        (cost(Form::Full), Form::Full, None),
-        (cost(Form::Full) + 1, Form::Full, None),
         (cost(Form::Full) - 1, Form::Grouped, None),
         (cost(Form::Grouped), Form::Grouped, None),
         (cost(Form::Grouped) - 1, Form::Floor, None),
@@ -528,16 +526,29 @@ fn the_account_takes_the_richest_form_that_fits() {
             Form::Floor,
             Some(core_len() + cost(Form::Floor)),
         ),
+        (cost(Form::Full), Form::Full, None),
+        (cost(Form::Full) + 1, Form::Full, None),
     ];
     for (room, form, over) in rows {
         let composed = run(layers(), room, &[]);
         assert_eq!(composed.form, form, "room {room}");
         assert_eq!(composed.over_budget, over, "room {room}");
-        assert_eq!(
-            composed.served[LEFT_OUT_KEY],
-            account(&composed.left_out, form),
-            "room {room}"
-        );
+        let expected = match form {
+            Form::Full => json!([
+                {"layer": "a", "call": "recall with facts: true"},
+                {"layer": "b", "call": "recall with facts: true"},
+                {"layer": "c", "call": "search with include_mail: true"},
+            ]),
+            Form::Grouped => json!([
+                {"call": "recall with facts: true", "layers": ["a", "b"]},
+                {"call": "search with include_mail: true", "layers": ["c"]},
+            ]),
+            Form::Floor => json!({
+                "layers": ["a", "b", "c"],
+                "calls": "recall with facts: true, search with include_mail: true",
+            }),
+        };
+        assert_eq!(composed.served[LEFT_OUT_KEY], expected, "room {room}");
         assert_eq!(left(&composed), ["a", "b", "c"], "room {room}");
         assert!(names(&composed).is_empty(), "room {room}");
     }

@@ -3224,9 +3224,27 @@ pub(crate) mod tests {
     /// answers are held against.
     pub(crate) fn memory_refusal_rows() -> Vec<(&'static str, MemoryError, Option<&'static str>)> {
         use jojobot_domain::memory::MayWrite;
+        use jojobot_domain::memory::types::{DeclaredType, Field, Fold, FoldMove};
 
         let s = |text: &str| text.to_string();
         let rows: Vec<(&str, MemoryError, Option<&str>)> = vec![
+            (
+                "RefusalForFoldMoves",
+                MemoryError::RefusalForFoldMoves {
+                    incoming: Box::new(DeclaredType::new("tally", vec![Field::summing("visits")])),
+                    moved: vec![(
+                        FoldMove {
+                            key: s("visits"),
+                            from: Fold::Newest,
+                            to: Fold::Sum,
+                        },
+                        1,
+                    )],
+                    token: s("alpha"),
+                    reason_owed: false,
+                },
+                Some("change"),
+            ),
             (
                 "HandleDeclined",
                 MemoryError::HandleDeclined {
@@ -3834,6 +3852,10 @@ pub(crate) mod tests {
             let raised = memory_error(error);
             assert_error_word(label, &raised, word);
         }
+        assert!(memory_refusal_rows().iter().any(|(label, error, _)| {
+            *label == "RefusalForFoldMoves"
+                && matches!(error, MemoryError::RefusalForFoldMoves { .. })
+        }));
     }
 
     /// **The advice for a document merged with a thing is true whichever side was
