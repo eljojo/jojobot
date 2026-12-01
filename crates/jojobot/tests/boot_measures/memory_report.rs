@@ -109,8 +109,8 @@ enum Projection {
     MemorySearch,
     /// The image of every run.
     RunImage,
-    /// The image of every box and message.
-    MailImage,
+    /// Activate mail in the shared State, importing legacy rows when needed.
+    MailImport,
     /// The search index over mail.
     MailSearch,
     /// The search index over runs.
@@ -129,7 +129,7 @@ impl Projection {
         Projection::StartUpAndState,
         Projection::MemorySearch,
         Projection::RunImage,
-        Projection::MailImage,
+        Projection::MailImport,
         Projection::MailSearch,
         Projection::RunSearch,
         Projection::Teaching,
@@ -145,7 +145,7 @@ impl Projection {
             Projection::StartUpAndState => "the start-up and the claims State",
             Projection::MemorySearch => "the search index over memory",
             Projection::RunImage => "the image of runs",
-            Projection::MailImage => "the image of mail",
+            Projection::MailImport => "the mail import",
             Projection::MailSearch => "the search index over mail",
             Projection::RunSearch => "the search index over runs",
             Projection::Teaching => "the teaching ledger",
@@ -169,8 +169,8 @@ const ENDINGS: [(&str, Projection); 9] = [
     ),
     ("fold: every run is held in memory", Projection::RunImage),
     (
-        "fold: every box and message is held in memory",
-        Projection::MailImage,
+        "boot step finished step=\"mail-import\"",
+        Projection::MailImport,
     ),
     (
         "search: mail indexed from a full board read",
@@ -1269,7 +1269,7 @@ fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts, imported: bool
     format!(
         "memory-report per thing held at the first boot (claims {claims}; things {:?}, runs \
          {:?}, messages {:?}, import events {:?}): the start-up and the claims State {} per \
-         claim; memory search {} per claim; run image {} per run; mail image {} per message; \
+         claim; memory search {} per claim; run image {} per run; mail import {} per message; \
          claims import {}",
         counts.things,
         counts.runs,
@@ -1278,7 +1278,7 @@ fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts, imported: bool
         per(held(Projection::StartUpAndState), Some(claims)),
         per(held(Projection::MemorySearch), Some(claims)),
         per(held(Projection::RunImage), counts.runs),
-        per(held(Projection::MailImage), counts.messages),
+        per(held(Projection::MailImport), counts.messages),
         if imported {
             per(held(Projection::ClaimsImport), Some(claims))
         } else {
@@ -1649,9 +1649,9 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             Some(Projection::RunImage),
         ),
         (
-            "2026-11-10T20:00:04.100Z  INFO jojobot::wiring: fold: every box and message is held \
-             in memory, from a full read messages=24134 elapsed_ms=400",
-            Some(Projection::MailImage),
+            "2026-12-01T04:34:42.786165Z  INFO jojobot::wiring: boot step finished \
+             step=\"mail-import\" elapsed_ms=3120",
+            Some(Projection::MailImport),
         ),
         (
             "2026-11-10T20:00:05.100Z  INFO jojobot::wiring: search: mail indexed from a full \
@@ -1752,6 +1752,27 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
 
     fn said(line: &str) -> String {
         format!("2026-11-10T20:00:00.100Z  INFO jojobot::wiring: {line}")
+    }
+
+    #[test]
+    fn memory_report_requires_mail_activation_on_every_boot() {
+        let mail =
+            projection_ended_by(LINES[3].0).expect("the emitted mail-import step ends a phase");
+        assert_eq!(mail, Projection::MailImport);
+        for seen in [vec![], vec![said(ALREADY_IMPORTED)]] {
+            let mut steps: Vec<_> = projections_a_boot_builds(&seen)
+                .into_iter()
+                .filter(|projection| *projection != Projection::MailImport)
+                .map(|projection| grown(projection, 1000))
+                .collect();
+            assert_eq!(
+                missing_projections(&seen, &steps),
+                [Projection::MailImport.label()],
+                "the claims import status never excuses a missing mail activation"
+            );
+            steps.push(grown(mail, 1000));
+            assert!(missing_projections(&seen, &steps).is_empty());
+        }
     }
 
     /// **The case's use of the detection**: a boot is asked for the projections its own
@@ -2226,7 +2247,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             at(3, 380, None),
             // A projection after a step that gave memory back reads as a loss.
             at(4, 350, Some(Projection::MemorySearch)),
-            at(5, 900, Some(Projection::MailImage)),
+            at(5, 900, Some(Projection::MailImport)),
         ];
         assert_eq!(
             growth(&readings),
@@ -2244,7 +2265,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
                     at: Duration::from_secs(4),
                 },
                 Growth {
-                    projection: Projection::MailImage,
+                    projection: Projection::MailImport,
                     kib: 550,
                     resident_after: 900,
                     at: Duration::from_secs(5),
