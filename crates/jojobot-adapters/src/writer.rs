@@ -17,6 +17,7 @@ mod fence;
 pub(crate) use fence::LOCK_HELD;
 pub mod publish;
 pub(crate) mod recovery;
+pub(crate) mod requests;
 pub(crate) mod sql;
 
 #[cfg(test)]
@@ -254,6 +255,12 @@ impl Writer {
     /// The same writer and projection for every family on the shared codec.
     pub fn family_port(&self) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         Arc::new(crate::ledger_seam::WriterPort(self.clone()))
+    }
+
+    /// The request ledger shares this writer's State and queue.
+    pub fn requests(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::request::Ledger {
+        jojobot_domain::request::Ledger::over_log(self.write_port(), clock)
+            .serialised_by(self.serial())
     }
 
     /// **The claims State the ledgers hold, lent to a reader**, once they are open.

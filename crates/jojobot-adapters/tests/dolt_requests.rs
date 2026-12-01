@@ -60,7 +60,7 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
             .await
             .into_folded(),
         );
-        let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+        let _ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
         let (stored, _) = captured(
             &memory,
             request("bot:sigma", "first"),
@@ -89,7 +89,7 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
         .await
         .into_folded(),
     );
-    let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let _ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let (stored, _) = captured(
         &memory,
         request("bot:sigma", "second"),
@@ -122,12 +122,11 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
 use jiff::civil::date;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::dolt::requests::DoltRequests;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::fold::sessions::FoldedSessions;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
-use jojobot_domain::request::{Request, RequestId, Requests, Scope, armed, digest_of, within};
+use jojobot_domain::request::{Request, RequestId, Scope, armed, digest_of, within};
 
 /// **The log path over the case's own Dolt writer**: the verbs of `Writes` commit through the
 /// writer's seam in its queue, and `Reads` answer from the State the seam holds.
@@ -234,7 +233,7 @@ async fn a_capture_spends_its_id_with_the_claim_and_a_second_one_stores_nothing(
             .await
             .into_folded(),
     );
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
 
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
@@ -654,7 +653,7 @@ async fn a_spent_id_follows_the_bot_through_a_rename_and_is_not_inherited_by_a_n
             .await
             .into_folded(),
     );
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     let sigma = thing(&memory, "bot:sigma", "Sigma").await;
 
@@ -751,7 +750,7 @@ async fn the_calls_that_lose_a_race_under_one_id_are_told_to_send_it_again() {
             .await
             .folded,
     );
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
 
@@ -968,9 +967,7 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
     );
 
     // ── inside the window: two days on, the id is still a repeat ────────────
-    let two_days_on = DoltRequests::new(pool.clone())
-        .with_writer(writer.clone())
-        .on_clock(at(2));
+    let two_days_on = writer.requests(at(2));
     assert!(
         two_days_on
             .lookup(&first.bot, &first.id)
@@ -981,9 +978,7 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
     );
 
     // ── past the window, with no other write: the id is no repeat ───────────
-    let four_days_on = DoltRequests::new(pool.clone())
-        .with_writer(writer.clone())
-        .on_clock(at(4));
+    let four_days_on = writer.requests(at(4));
     assert!(
         four_days_on
             .lookup(&first.bot, &first.id)
@@ -1047,7 +1042,7 @@ async fn two_ids_that_differ_only_in_case_are_two_ids_in_the_ledger() {
             .await
             .into_folded(),
     );
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
 
@@ -1112,7 +1107,7 @@ async fn a_handle_two_bots_have_worn_belongs_to_the_newer_one_in_the_ledger() {
             .await
             .into_folded(),
     );
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
 
     // One bot wears `bot:sigma`, moves off it, and a second bot takes the name
@@ -1370,7 +1365,7 @@ async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_
             .await
             .into_folded(),
     );
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
 
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
@@ -1542,7 +1537,7 @@ async fn the_note_of_a_charter_change_is_a_part_of_its_own_in_the_real_store() {
         jojobot_domain::clock::Clock::Real,
     )
     .with_writer(memory.writer());
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let gamma = thing(&memory, "bot:gamma", "Gamma").await;
     thing(&memory, "bot:sigma", "Sigma").await;
     let first = request_on("set_charter", "charter-part-1");
@@ -1636,7 +1631,7 @@ async fn a_restore_as_a_part_keeps_what_it_cleared_for_the_claim_that_records_it
             .await
             .into_folded(),
     );
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let milhouse = thing(&memory, "person:milhouse", "Milhouse").await;
     thing(&memory, "bot:sigma", "Sigma").await;
     memory
@@ -1679,7 +1674,7 @@ async fn a_rename_and_the_move_of_its_box_are_two_parts_in_the_real_store() {
             .into_folded(),
     );
     let mail = mail_over(&memory);
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let delta = thing(&memory, "bot:delta", "Delta").await;
     thing(&memory, "bot:sigma", "Sigma").await;
     mail.create_mailbox(&MailboxName("delta".into()), &delta, None)
@@ -1741,7 +1736,7 @@ async fn a_bot_and_its_box_are_two_parts_and_a_box_another_call_opened_is_not_op
             .into_folded(),
     );
     let mail = mail_over(&memory);
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     thing(&memory, "bot:sigma", "Sigma").await;
     let delta = EntityId("bot:delta".into());
     let first = request_on("add_entity", "bot-part-1");
@@ -1812,7 +1807,7 @@ async fn the_mail_a_post_took_for_its_sender_is_kept_with_the_part_that_took_it(
             .into_folded(),
     );
     let mail = mail_over(&memory);
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     thing(&memory, "bot:sigma", "Sigma").await;
     let inbox = MailboxName("sigma".into());
     mail.create_mailbox(&inbox, &EntityId("bot:sigma".into()), None)
@@ -1882,7 +1877,7 @@ async fn the_entry_of_a_beat_and_the_focus_it_moves_are_two_parts_in_the_real_st
         jojobot_domain::clock::Clock::Real,
     )
     .with_writer(memory.writer());
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     thing(&memory, "bot:sigma", "Sigma").await;
     let now = Timestamp::now();
     let run = sessions
@@ -1983,7 +1978,7 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
         .await
         .into_folded(),
     );
-    let _ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let _ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let planted = jojobot_adapters::testing::plant_unknown_ledger_member(&pool, "future").await;
 
     let (stored, _) = captured(
@@ -2039,7 +2034,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
             jojobot_domain::clock::Clock::Real,
         )
         .with_writer(memory.writer());
-        let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+        let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
         (memory, mail, sessions, ledger)
     };
     let inbox = MailboxName("inbox".into());

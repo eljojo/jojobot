@@ -71,18 +71,10 @@ operations!(TeachingOperation {
     Taught => "taught",
 });
 
-operations!(RequestOperation {
-    Lookup => "lookup",
-    Fill => "fill",
-    Parts => "parts",
-    Finish => "finish",
-});
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Sessions(SessionOperation),
     Teachings(TeachingOperation),
-    Requests(RequestOperation),
 }
 
 impl Operation {
@@ -90,7 +82,6 @@ impl Operation {
         match self {
             Self::Sessions(_) => "sessions",
             Self::Teachings(_) => "teachings",
-            Self::Requests(_) => "requests",
         }
     }
 
@@ -98,7 +89,6 @@ impl Operation {
         match self {
             Self::Sessions(operation) => operation.as_str(),
             Self::Teachings(operation) => operation.as_str(),
-            Self::Requests(operation) => operation.as_str(),
         }
     }
 }
@@ -159,22 +149,8 @@ impl Observation {
             None => inner,
         }
     }
-
-    pub fn requests(
-        &self,
-        inner: Arc<dyn jojobot_domain::request::Requests>,
-    ) -> Arc<dyn jojobot_domain::request::Requests> {
-        match &self.0 {
-            Some(observer) => Arc::new(Observed {
-                inner,
-                observer: observer.clone(),
-            }),
-            None => inner,
-        }
-    }
 }
 
-mod requests;
 mod sessions;
 mod teachings;
 

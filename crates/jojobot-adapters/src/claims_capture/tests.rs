@@ -22,8 +22,8 @@ use jojobot_domain::memory::{
 
 use super::{Admission, admit};
 use crate::dolt::Dolt;
-use crate::dolt::requests;
 use crate::testing::{Scratch, free_port, migrated_database};
+use crate::writer::requests;
 use crate::writer::{Writer, sql};
 
 fn at() -> Timestamp {

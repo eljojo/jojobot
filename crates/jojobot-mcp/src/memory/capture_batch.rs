@@ -1197,7 +1197,7 @@ mod tests {
                 .map(|fact| fact.fields["order"].clone())
                 .collect();
             assert_eq!(orders.len(), 3, "each item has its own place");
-            let parts = jojobot_domain::request::Requests::parts(
+            let parts = jojobot_domain::request::Ledger::parts(
                 &*ledger,
                 &jojobot.registry.lookup_key(TEST_SID).unwrap().bot,
                 &jojobot_domain::request::RequestId::parse(args["request_id"].as_str().unwrap())
@@ -1246,7 +1246,7 @@ mod tests {
         });
         let cut = served(&failing, "capture", args.clone()).await;
         assert_eq!(cut["wrote"], true, "{cut}");
-        let parts = jojobot_domain::request::Requests::parts(
+        let parts = jojobot_domain::request::Ledger::parts(
             &*ledger,
             &healthy.registry.lookup_key(TEST_SID).unwrap().bot,
             &jojobot_domain::request::RequestId::parse("ending-alpha").unwrap(),
@@ -1414,7 +1414,7 @@ mod tests {
 
     /// A handler whose writes under a `request_id` are kept in the ledger its world holds, so
     /// a case can read the parts and the spent ids back. The bot the id belongs to is made.
-    async fn handler_with_ledger() -> (Jojobot, Arc<dyn jojobot_domain::request::Requests>) {
+    async fn handler_with_ledger() -> (Jojobot, Arc<jojobot_domain::request::Ledger>) {
         let (jojobot, world) = crate::harness::handler_staged();
         let ledger = world.requests();
         let jojobot = jojobot.with_requests(ledger.clone());

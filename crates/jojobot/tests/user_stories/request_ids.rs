@@ -146,8 +146,6 @@ async fn a_restart_between_the_two_calls_still_recognises_the_repeat() {
 /// its new generation after the keep window.
 #[tokio::test]
 async fn a_reused_id_replays_its_own_receipt_after_a_late_old_fill() {
-    use jojobot_domain::request::Requests;
-
     let (story, clock) = Story::begin_on_a_store_clock_that_moves("bot:otto", "2026-08-01").await;
     let s = story.session().await.asking_whole();
     s.add("person:milhouse", "Milhouse").await;

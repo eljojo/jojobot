@@ -59,7 +59,7 @@ use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
 use super::ids::{self, Draw};
 #[cfg(any(test, feature = "testing"))]
 use super::ordinal;
-use super::requests::commit_native;
+use crate::writer::requests::commit_native;
 
 /// **Which thing a folded row's forward means**, as
 /// [`DoltMemory::wearer_of_folded_handle`] decides it.

@@ -110,7 +110,7 @@ impl DoltMemory {
         )
         .await?;
         let address = FactAddress::new(fact.subject.clone(), stored.id.clone());
-        super::super::requests::commit(tx, &self.clock, || {
+        crate::writer::requests::commit(tx, &self.clock, || {
             serde_json::json!({ "address": address.to_string() }).to_string()
         })
         .await

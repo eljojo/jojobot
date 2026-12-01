@@ -578,10 +578,8 @@ async fn writer_recovery_native_session_add_uses_the_process_writer() {
 
 #[tokio::test]
 async fn writer_recovery_native_request_receipt_uses_the_process_writer() {
-    use jojobot_domain::request::Requests;
-    let pool = closed_pool().await;
     behind_teaching(move |writer| async move {
-        let requests = crate::dolt::requests::DoltRequests::new(pool).with_writer(writer);
+        let requests = writer.requests(jojobot_domain::clock::Clock::Real);
         let request = Request {
             bot: EntityId("bot:alpha".into()),
             id: RequestId::parse("closed-pool").unwrap(),

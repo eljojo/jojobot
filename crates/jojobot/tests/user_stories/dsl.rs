@@ -53,7 +53,7 @@ pub struct Story {
     runs_image: Arc<jojobot_adapters::fold::sessions::FoldedSessions>,
     /// **The commit faults a story arms** on the writes the server serves over the log.
     faults: Arc<commit_faults::CommitFaults>,
-    log_ledger: Option<Arc<jojobot_adapters::testing::log_harness::SeamRequests>>,
+    log_ledger: Option<Arc<jojobot_domain::request::Ledger>>,
     /// **The log stack the server serves from**, for what a story stages past the verbs.
     stack: Option<Arc<crate::support::log_stack::LogStack>>,
     /// **The one writer of this story's server**, which subscribers read the State's
@@ -550,7 +550,7 @@ impl Story {
         story
     }
 
-    pub fn log_requests(&self) -> Arc<jojobot_adapters::testing::log_harness::SeamRequests> {
+    pub fn log_requests(&self) -> Arc<jojobot_domain::request::Ledger> {
         self.log_ledger
             .clone()
             .expect("the story serves the log ledger")
@@ -902,7 +902,7 @@ impl Story {
             .harness
             .requests_over(faults.over(stack.harness.port()));
         runs.attach_requests(log_requests.clone());
-        let (reads, writes, search, ledger): (_, _, _, Arc<dyn jojobot_domain::request::Requests>) = {
+        let (reads, writes, search, ledger): (_, _, _, Arc<jojobot_domain::request::Ledger>) = {
             let stack = served_stack;
             (
                 stack.harness.reads.clone(),

@@ -37,6 +37,8 @@ use crate::memory::EntityId;
 
 pub mod context;
 pub mod events;
+mod ledger;
+pub use ledger::Ledger;
 
 pub(crate) const INDETERMINATE_WRITE: &str = "the write outcome is indeterminate; if this call used a request_id, retry with that same id; otherwise read before writing again";
 
@@ -100,8 +102,8 @@ pub struct Request {
     pub digest: String,
 }
 
-/// The call's claim and the exact attempt its commit staged. A fake ledger
-/// has no permanent-identity key and leaves `key` empty.
+/// The call's claim and the exact attempt its commit staged. A call that has
+/// not committed a whole write or a part leaves `key` empty.
 #[derive(Debug, Clone)]
 pub struct Receipt {
     pub request: Request,
@@ -118,31 +120,6 @@ pub struct Stored {
     pub landed: String,
     /// The verb's answer, as JSON text, once the verb gave it.
     pub receipt: Option<String>,
-}
-
-/// A port onto the ledger of spent ids.
-///
-/// **There is no `reserve` here.** A reservation is made by the store's own
-/// write, in its own transaction; this port reads the ledger and fills the
-/// receipt after the commit.
-#[async_trait::async_trait]
-pub trait Requests: Send + Sync {
-    /// What this bot spent `id` on, or `None` when it has not spent it.
-    async fn lookup(&self, bot: &EntityId, id: &RequestId) -> Result<Option<Stored>, RequestError>;
-
-    /// Record the answer the verb gave for a spent id. Filling an id nobody
-    /// spent changes nothing.
-    async fn fill(&self, request: &Receipt, receipt: &str) -> Result<(), RequestError>;
-
-    /// **The parts of a write that an earlier call under this id wrote**, in the
-    /// order they were written. Empty when the id began no write that commits in
-    /// parts.
-    async fn parts(&self, bot: &EntityId, id: &RequestId) -> Result<Vec<PartRow>, RequestError>;
-
-    /// **Spend the id of a write that committed in parts, now that every part is
-    /// written**, with the answer the verb gave. A repeat then answers from it. An
-    /// id already spent keeps its row and takes the receipt.
-    async fn finish(&self, request: &Receipt, receipt: &str) -> Result<(), RequestError>;
 }
 
 /// Why a request operation failed.

@@ -15,10 +15,9 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::dolt::requests::DoltRequests;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
-use jojobot_domain::request::{Request, RequestId, Requests, Scope, armed, digest_of, within};
+use jojobot_domain::request::{Request, RequestId, Scope, armed, digest_of, within};
 
 #[derive(Clone)]
 struct Store {
@@ -131,7 +130,7 @@ async fn request_ids_that_differ_only_in_case_are_two_in_the_real_ledger() {
             .await
             .into_folded(),
     );
-    let ledger = DoltRequests::new(pool.clone()).with_writer(memory.writer());
+    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let subject = EntityId("thing:kettle".into());
     memory
         .writes

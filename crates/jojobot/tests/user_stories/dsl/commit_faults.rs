@@ -139,6 +139,10 @@ impl WritePort for FaultingPort {
         self.inner.settle().await
     }
 
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.inner.read_ledger(read)
+    }
+
     fn needs_the_writer(&self) -> bool {
         self.inner.needs_the_writer()
     }

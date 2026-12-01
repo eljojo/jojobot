@@ -77,6 +77,11 @@ fn memory_error(error: LedgerError) -> MemoryError {
 
 #[async_trait]
 impl WritePort for SeamPort {
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.0.read(read);
+        true
+    }
+
     async fn settle(&self) -> Result<(), MemoryError> {
         self.0.settle().await.map_err(memory_error)?;
         self.0.settle_claims().await.map_err(memory_error)
@@ -165,6 +170,13 @@ impl ClaimsLender for WriterPort {
 
 #[async_trait]
 impl WritePort for WriterPort {
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.0.seam().is_some_and(|seam| {
+            seam.read(read);
+            true
+        })
+    }
+
     async fn settle(&self) -> Result<(), MemoryError> {
         WritePort::settle(&self.seam()?).await
     }

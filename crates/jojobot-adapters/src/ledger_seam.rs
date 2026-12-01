@@ -399,6 +399,7 @@ impl Seam {
     /// decision and its append. The conflict check below sees a head that a catch-up
     /// moved; a batch this seam committed itself (`applied_commit`) does not count as
     /// one, because under that serialization it cannot happen between decide and append.
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) async fn submit(
         self: &Arc<Self>,
         events: Vec<LedgerEvent>,

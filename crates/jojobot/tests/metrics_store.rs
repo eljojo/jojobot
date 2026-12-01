@@ -114,18 +114,13 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
     }
 }
 
-const STORE_CALLS: &[(&str, &str)] = &[
-    ("sessions", "all_summaries"),
-    ("teachings", "has_contact"),
-    ("requests", "lookup"),
-];
+const STORE_CALLS: &[(&str, &str)] = &[("sessions", "all_summaries"), ("teachings", "has_contact")];
 
 /// Both successful and failed calls pass through the assembly's observation
 /// boundary. The closed pool reproduces real adapter errors without a server.
 async fn observed_calls() -> String {
-    use jojobot_adapters::dolt::{requests::DoltRequests, sessions::DoltSessions};
+    use jojobot_adapters::dolt::sessions::DoltSessions;
     use jojobot_adapters::observe::Observation;
-    use jojobot_domain::request::RequestId;
 
     let metrics = Arc::new(Metrics::new());
     let observation = Observation::new(metrics.clone());
@@ -134,10 +129,7 @@ async fn observed_calls() -> String {
     let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
     let mailboxes = memory.mail.clone();
     let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
-    let requests = jojobot_domain::request::testing::InMemoryRequests::new();
-    let bot = EntityId("bot:marge".into());
     let sid = Sid("hmr1".into());
-    let id = RequestId::parse("marble").unwrap();
 
     assert!(
         observation
@@ -153,14 +145,7 @@ async fn observed_calls() -> String {
             .await
             .unwrap()
     );
-    assert!(
-        observation
-            .requests(requests)
-            .lookup(&bot, &id)
-            .await
-            .unwrap()
-            .is_none()
-    );
+
     let pool = sqlx::mysql::MySqlPoolOptions::new()
         .connect_lazy("mysql://localhost/jojobot")
         .unwrap();
@@ -180,13 +165,6 @@ async fn observed_calls() -> String {
         observation
             .teachings(Arc::new(failed_teachings))
             .has_contact(&sid, "quartzite")
-            .await
-            .is_err()
-    );
-    assert!(
-        observation
-            .requests(Arc::new(DoltRequests::new(pool)))
-            .lookup(&bot, &id)
             .await
             .is_err()
     );

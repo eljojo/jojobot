@@ -17,6 +17,12 @@ use crate::request::events::LedgerEvent;
 /// **What a write body asks of the log.**
 #[async_trait]
 pub trait WritePort: ClaimsLender {
+    /// Lend the request ledger held beside the claims State. A claims-only
+    /// fixture cannot answer a ledger read.
+    fn read_ledger(&self, _read: &mut dyn FnMut(&crate::request::events::State)) -> bool {
+        false
+    }
+
     /// Bring the State level with the log when an earlier commit's outcome was not
     /// known, so the write is decided over what the log holds.
     async fn settle(&self) -> Result<(), MemoryError>;

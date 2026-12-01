@@ -139,7 +139,7 @@ impl DoltMemory {
             .into_iter()
             .find(|e| &e.id == survivor)
             .ok_or_else(|| missing(survivor))?;
-        super::super::requests::commit(tx, &self.clock, || {
+        crate::writer::requests::commit(tx, &self.clock, || {
             serde_json::json!({
                 "folded": folded.to_string(),
                 "survivor": survivor.to_string(),

@@ -300,7 +300,7 @@ pub struct Booted {
     pub registry: Arc<jojobot_mcp::sid::SessionRegistry>,
     /// What `AppState.requests` is: the ledger of request ids, in the same store
     /// the writes are stored in.
-    pub requests: Arc<dyn jojobot_domain::request::Requests>,
+    pub requests: Arc<jojobot_domain::request::Ledger>,
     /// **The clock this server stamps with**, which is what `AppState.clock` is.
     /// The clock the boot was given, continued after the newest stamp the store
     /// already holds when that clock states a day.
@@ -751,7 +751,6 @@ pub async fn boot_store_observed(
         }
     }
 
-    let requests_pool = store.pool().clone();
     // **Teaching is served from the event log.** The log's connection holds the
     // one-writer lock, so a second process cannot start beside this one.
     let (logged_teachings, snapshots) =
@@ -879,11 +878,7 @@ pub async fn boot_store_observed(
         counts: wired.counts.clone(),
         teachings,
         registry,
-        requests: observation.requests(Arc::new(
-            jojobot_adapters::dolt::requests::DoltRequests::new(requests_pool)
-                .on_clock(clock)
-                .with_writer(served.writer()),
-        )),
+        requests: Arc::new(served.writer().requests(clock)),
         clock,
         writer: served.writer(),
         snapshots,

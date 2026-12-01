@@ -102,7 +102,7 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
     ) -> Result<jiff::Timestamp, MemoryError> {
         let mut tx = self.pool.begin().await.map_err(store)?;
         let kept_at = DoltMemory::set_lease_heartbeat(&mut tx, role, moment, &self.clock).await?;
-        crate::dolt::requests::commit_emitted(tx, &self.clock)
+        crate::writer::requests::commit_emitted(tx, &self.clock)
             .await
             .map_err(store)?;
         Ok(kept_at)

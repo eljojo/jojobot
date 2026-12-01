@@ -1340,7 +1340,7 @@ impl Sessions for DoltSessions {
         self.keep_wording(&mut tx, id, &written).await?;
         // **A part of a write that commits in several** (an entry, then the focus
         // it moves), so the id's row for this part goes in with it.
-        super::requests::commit(tx, &self.clock, || {
+        crate::writer::requests::commit(tx, &self.clock, || {
             serde_json::json!({ "entry": written.id.as_str() }).to_string()
         })
         .await
@@ -1431,7 +1431,7 @@ impl Sessions for DoltSessions {
         self.keep_change(&mut tx, id, Change::Focus(focus.trim()))
             .await?;
         let session = self.read_in(&mut tx, id).await?;
-        super::requests::commit(tx, &self.clock, || {
+        crate::writer::requests::commit(tx, &self.clock, || {
             serde_json::json!({ "focus": focus.trim() }).to_string()
         })
         .await
@@ -1623,7 +1623,7 @@ impl Sessions for DoltSessions {
             .await?;
         // **A part of a write that commits in several** (a mark, then the restart
         // of the total), so the id's row for this part goes in with it.
-        super::requests::commit(tx, &self.clock, || {
+        crate::writer::requests::commit(tx, &self.clock, || {
             serde_json::json!({ "reset": total.max(0) }).to_string()
         })
         .await
@@ -1908,7 +1908,7 @@ impl Sessions for DoltSessions {
         }
         // **A part of a write that commits in several** (a charter, then the
         // note of the change), so the id's row for this part goes in with it.
-        super::requests::commit(tx, &self.clock, || {
+        crate::writer::requests::commit(tx, &self.clock, || {
             serde_json::json!({ "bot": bot.as_str() }).to_string()
         })
         .await

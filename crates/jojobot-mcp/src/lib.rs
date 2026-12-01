@@ -197,7 +197,7 @@ pub struct Jojobot {
     /// **The ledger of request ids that writes have spent.** `None` is an
     /// instance that keeps none, and a call that sends a `request_id` to it is
     /// refused before it writes. See [`jojobot_domain::request`].
-    requests: Option<Arc<dyn jojobot_domain::request::Requests>>,
+    requests: Option<Arc<jojobot_domain::request::Ledger>>,
     /// **Told of every call the store counts**, when the process keeps numbers
     /// of its own for a scraper. `None` tells nobody. See [`observe`].
     observer: Option<Arc<dyn observe::CallObserver>>,
@@ -481,7 +481,7 @@ impl Jojobot {
     /// **The same handler, keeping request ids in `requests`.** The store that
     /// stores the writes spends into the same ledger, in the write's own step.
     #[must_use]
-    pub fn with_requests(self, requests: Arc<dyn jojobot_domain::request::Requests>) -> Self {
+    pub fn with_requests(self, requests: Arc<jojobot_domain::request::Ledger>) -> Self {
         Self {
             requests: Some(requests),
             ..self

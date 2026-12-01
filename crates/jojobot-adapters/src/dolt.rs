@@ -23,7 +23,6 @@ mod lifetime;
 pub mod memory;
 pub mod migrate;
 mod ordinal;
-pub mod requests;
 pub mod sessions;
 mod start_gate;
 

@@ -10,8 +10,8 @@ use jojobot_domain::memory::EntityId;
 use jojobot_domain::request::{self, Request, RequestId, Scope};
 
 use crate::dolt::Dolt;
-use crate::dolt::requests;
 use crate::testing::{Scratch, free_port, migrated_database};
+use crate::writer::requests;
 use crate::writer::{Writer, sql};
 
 /// The batches a store holds before a case writes: the import, the kinds the boot

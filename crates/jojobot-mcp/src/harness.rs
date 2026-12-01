@@ -246,7 +246,7 @@ impl Served {
     /// **The ledger of spent request ids over this world's State**, the port a handler is
     /// built with (`with_requests`) so a call sent again under an id finds what the writes
     /// of the world spent.
-    pub(crate) fn requests(&self) -> Arc<dyn jojobot_domain::request::Requests> {
+    pub(crate) fn requests(&self) -> Arc<jojobot_domain::request::Ledger> {
         self.harness.requests()
     }
 
@@ -626,6 +626,10 @@ impl jojobot_domain::log::claims::WritePort for YieldsAround {
         self.inner.settle().await
     }
 
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.inner.read_ledger(read)
+    }
+
     fn needs_the_writer(&self) -> bool {
         self.inner.needs_the_writer()
     }
@@ -685,6 +689,10 @@ impl jojobot_domain::log::claims::ClaimsLender for HoldsTheNextCommit {
 impl jojobot_domain::log::claims::WritePort for HoldsTheNextCommit {
     async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
         self.inner.settle().await
+    }
+
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -762,6 +770,10 @@ impl jojobot_domain::log::claims::ClaimsLender for FailsFromCommit {
 impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
     async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
         self.inner.settle().await
+    }
+
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -897,6 +909,10 @@ impl jojobot_domain::log::claims::WritePort for FailsRoleRelease {
         self.inner.settle().await
     }
 
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.inner.read_ledger(read)
+    }
+
     fn needs_the_writer(&self) -> bool {
         self.inner.needs_the_writer()
     }
@@ -962,6 +978,10 @@ impl jojobot_domain::log::claims::ClaimsLender for SetsAfterCommit {
 impl jojobot_domain::log::claims::WritePort for SetsAfterCommit {
     async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
         self.inner.settle().await
+    }
+
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -1069,6 +1089,10 @@ impl jojobot_domain::log::claims::ClaimsLender for FailsPart {
 impl jojobot_domain::log::claims::WritePort for FailsPart {
     async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
         self.inner.settle().await
+    }
+
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {

@@ -72,7 +72,7 @@ pub struct AppState {
     /// **The ledger of request ids that writes have spent**, in the store the
     /// writes go to. `None` is an instance that keeps none, and a call that
     /// sends a `request_id` to it is refused before it writes.
-    pub requests: Option<Arc<dyn jojobot_domain::request::Requests>>,
+    pub requests: Option<Arc<jojobot_domain::request::Ledger>>,
     /// **Every session handle this process can address**, shared by every
     /// connection. Built and filled from the board before the server serves, so
     /// the first caller after a restart gets the same answer as the second.
