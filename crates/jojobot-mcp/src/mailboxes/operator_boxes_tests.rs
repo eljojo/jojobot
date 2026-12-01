@@ -39,7 +39,7 @@ async fn post(jojobot: &crate::Jojobot, sid: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn operator_post_policy_uses_the_instance_list_and_routes_other_bots_to_their_manager() {
-    let jojobot = mailbox_handler();
+    let jojobot = crate::harness::handler();
     let alpha = owning(&jojobot, "alpha").await;
     let gamma = owning(&jojobot, "gamma").await;
     let manager = owning(&jojobot, "em").await;
@@ -87,7 +87,7 @@ async fn operator_post_policy_uses_the_instance_list_and_routes_other_bots_to_th
 
 #[tokio::test]
 async fn operator_post_policy_with_no_list_allows_only_the_chart_head() {
-    let jojobot = mailbox_handler();
+    let jojobot = crate::harness::handler();
     let head = owning(&jojobot, "em").await;
     let report = owning(&jojobot, "gamma").await;
     let leaf = owning(&jojobot, "alpha").await;
@@ -166,7 +166,7 @@ async fn a_post_to_an_operator_owning_two_boxes_says_the_shared_sentence() {
 
 #[tokio::test]
 async fn operator_post_policy_list_requires_the_head_for_its_first_write_and_later_changes() {
-    let jojobot = mailbox_handler();
+    let jojobot = crate::harness::handler();
     let head = owning(&jojobot, "em").await;
     let leaf = owning(&jojobot, "gamma").await;
     crate::memory::testing::ensure(&jojobot, "topic:instance").await;
