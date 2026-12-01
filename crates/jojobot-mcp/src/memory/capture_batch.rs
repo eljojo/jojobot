@@ -1198,7 +1198,7 @@ mod tests {
                 .collect();
             assert_eq!(orders.len(), 3, "each item has its own place");
             let parts = jojobot_domain::request::Ledger::parts(
-                &*ledger,
+                &ledger,
                 &jojobot.registry.lookup_key(TEST_SID).unwrap().bot,
                 &jojobot_domain::request::RequestId::parse(args["request_id"].as_str().unwrap())
                     .unwrap(),
@@ -1247,7 +1247,7 @@ mod tests {
         let cut = served(&failing, "capture", args.clone()).await;
         assert_eq!(cut["wrote"], true, "{cut}");
         let parts = jojobot_domain::request::Ledger::parts(
-            &*ledger,
+            &ledger,
             &healthy.registry.lookup_key(TEST_SID).unwrap().bot,
             &jojobot_domain::request::RequestId::parse("ending-alpha").unwrap(),
         )
