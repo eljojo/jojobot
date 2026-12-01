@@ -782,8 +782,7 @@ mod optional;
             ("dolt/sessions/moments.rs", Some(6)),
             ("dolt/memory.rs", Some(7)),
             ("dolt/memory/writer.rs", Some(7)),
-            ("dolt/requests.rs", Some(8)),
-            ("observe/requests.rs", Some(8)),
+            ("writer/requests.rs", Some(8)),
             ("fold/uncertain.rs", None),
             ("observe.rs", None),
             ("dolt/ids.rs", None),
@@ -815,7 +814,7 @@ mod optional;
         // The counts above come from the code under test, so a wrong count would
         // agree with itself. These are counted by another method (`wc -l` less the
         // gated lines, found with `awk`): two files with no test code.
-        for (path, lines) in [("observe/teachings.rs", 44), ("observe/requests.rs", 38)] {
+        for (path, lines) in [("observe/teachings.rs", 44), ("writer/requests.rs", 254)] {
             assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
         }
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
@@ -823,7 +822,7 @@ mod optional;
         assert_eq!(
             fates,
             vec![
-                delete, delete, delete, delete, delete, mv, mv, unsettled, unsettled
+                delete, delete, delete, delete, delete, mv, mv, unsettled, mv
             ]
         );
     }

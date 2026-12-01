@@ -79,11 +79,6 @@ step = "9.3.6"
 fate = "unsettled"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/dolt/requests*", "crates/jojobot-domain/src/request/testing.rs", "crates/jojobot-adapters/src/observe/requests.rs"]
-step = "9.3.6"
-fate = "delete"
-
-[[retirement]]
 paths = ["crates/jojobot-adapters/src/writer/requests.rs"]
 step = "9.3.6"
 fate = "move"
