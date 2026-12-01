@@ -36,6 +36,22 @@ fn workflow(file: &str) -> String {
 }
 
 #[test]
+#[cfg(not(jojobot_sandbox))]
+fn the_baseline_schema_recorder_uses_the_deployed_cut_and_complete_ladder() {
+    let output = std::process::Command::new("python3")
+        .arg(root().join("scripts/baseline_schema_inputs_tests.py"))
+        .current_dir(root())
+        .output()
+        .expect("the baseline recorder input cases run");
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn the_production_guard_checks_the_built_binary() {
     let inspect = |binary: &std::path::Path| {
         std::process::Command::new("sh")
