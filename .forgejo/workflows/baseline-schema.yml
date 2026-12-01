@@ -1,0 +1,37 @@
+name: baseline-schema
+
+on:
+  workflow_dispatch:
+
+jobs:
+  record:
+    runs-on: nix-x86_64
+    timeout-minutes: 90
+    steps:
+      - name: Runner cleanup
+        run: |
+          [ -z "${JOJOBOT_PRE_JOB:-}" ] || "$JOJOBOT_PRE_JOB"
+      - uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Check recorder inputs
+        run: |
+          mkdir -p target/bar
+          nix develop -c make narrow CRATE=jojobot FILTER=the_baseline_schema_recorder_uses_the_deployed_cut_and_complete_ladder > target/bar/baseline-schema-preflight.log 2>&1
+      - name: Record the deployed schema cut
+        run: |
+          mkdir -p target/bar
+          nix develop -c python3 scripts/record-baseline-schema > target/bar/baseline-schema.log 2>&1
+      - if: ${{ always() }}
+        uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
+        with:
+          name: baseline-schema
+          path: target/baseline-schema
+          retention-days: 7
+          if-no-files-found: warn
+      - if: ${{ always() }}
+        uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
+        with:
+          name: bar-logs-baseline-schema
+          path: target/bar/*.log
+          retention-days: 7

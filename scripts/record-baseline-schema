@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""CI builds the fixed deployed cut and records its schema, never production data."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from baseline_schema_inputs import CUT_REF, ROOT, read_inputs
+
+
+def main():
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise SystemExit("baseline recording runs only in CI")
+    output = ROOT / "target" / "baseline-schema"
+    output.mkdir(parents=True, exist_ok=True)
+    for name in ["manifest.json", "cut-schema.sql", "information-schema.json"]:
+        (output / name).unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="jojobot-baseline-cut-") as directory:
+        fixture = Path(directory).resolve()
+        env = dict(os.environ)
+        # The existing recorder's grown-store mode is a different input.
+        env.pop("BOOT_STORE_DIR", None)
+        subprocess.run(
+            ["scripts/refresh-upgrade-fixture", CUT_REF, str(fixture)],
+            cwd=ROOT, env=env, check=True,
+        )
+        manifest = read_inputs(fixture)
+        manifest["source_dump_sha256"] = hashlib.sha256(
+            (fixture / "doltdump.sql").read_bytes()
+        ).hexdigest()
+        manifest["engine"] = subprocess.check_output(
+            ["dolt", "version"], cwd=ROOT, text=True
+        ).strip()
+        (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        env.update(
+            UPGRADE_FIXTURE_DIR=str(fixture),
+            BASELINE_SCHEMA_DIR=str(output),
+        )
+        subprocess.run(
+            [
+                "cargo", "test", "--locked", "-p", "jojobot",
+                "--test", "record_baseline_schema", "--", "--ignored", "--nocapture",
+                "record_the_baseline_schema",
+            ],
+            cwd=ROOT, env=env, check=True,
+        )
+        manifest = json.loads((output / "manifest.json").read_text())
+        manifest["files"] = {
+            name: hashlib.sha256((output / name).read_bytes()).hexdigest()
+            for name in ["cut-schema.sql", "information-schema.json"]
+        }
+        (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"recorded {CUT_REF} into {output}")
+
+
+if __name__ == "__main__":
+    main()
