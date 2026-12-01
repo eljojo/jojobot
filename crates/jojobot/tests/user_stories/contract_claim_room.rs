@@ -1078,19 +1078,18 @@ async fn a_relabelling_too_big_to_read_is_refused_by_number_as_by_handle() {
         untouched.raw()
     );
     for (spelling, seed) in [(number.as_str(), 2), (handle, 3)] {
+        let aliases = clauses(seed, 3);
         s.call(
             "update_entity",
-            json!({"handle": spelling, "aliases": clauses(seed, 3)}),
+            json!({"handle": spelling, "aliases": aliases}),
         )
         .await;
+        let kept = s.call("recall", json!({"subject": handle})).await;
+        assert_eq!(
+            kept.json()["objects"][0]["alternateName"],
+            json!(aliases),
+            "the edit through {spelling} must land before the next edit: {}",
+            kept.raw()
+        );
     }
-    let kept = s.call("recall", json!({"subject": handle})).await;
-    assert_eq!(
-        kept.json()["objects"][0]["alternateName"]
-            .as_array()
-            .map(Vec::len),
-        Some(3),
-        "{}",
-        kept.raw()
-    );
 }
