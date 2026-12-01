@@ -628,3 +628,131 @@ async fn mail_import_legacy_history_notes_stay_raw_without_a_marker() {
 async fn mail_import_legacy_history_notes_stay_raw_with_a_marker() {
     legacy_history_notes_stay_raw(true).await;
 }
+
+async fn baseline_batches(
+    writer: &crate::writer::Writer,
+    pool: &sqlx::MySqlPool,
+) -> Vec<jojobot_domain::log::SealedBatch> {
+    writer
+        .shared_log(pool)
+        .read_from(jojobot_domain::log::Position::default(), 256)
+        .await
+        .expect("the durable log reads")
+}
+
+#[tokio::test]
+async fn mail_import_baseline_without_legacy_tables_completes_once() {
+    let pool = crate::testing::shared_database("mail_import_baseline_empty")
+        .await
+        .unwrap();
+    // The next baseline omits these tables. Keep the real migrated log schema.
+    for query in [
+        "DROP TABLE push_attempt",
+        "DROP TABLE push_outbox",
+        "DROP TABLE message_event",
+        "DROP TABLE message_delivery",
+        "DROP TABLE message",
+        "DROP TABLE mailbox",
+        "DROP TABLE store_pass",
+    ] {
+        sqlx::query(query).execute(&pool).await.unwrap();
+    }
+    let writer = crate::writer::Writer::default();
+    assert!(!mail_import_done(&writer, &pool).await.unwrap());
+    assert_eq!(
+        import_mail_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH)
+            .await
+            .expect("a baseline without legacy mail tables completes the import"),
+        ImportOutcome::Done { events: 1 }
+    );
+    assert!(mail_import_done(&writer, &pool).await.unwrap());
+    let imported = baseline_batches(&writer, &pool).await;
+    let events: Vec<_> = imported
+        .iter()
+        .flat_map(|batch| batch.members())
+        .filter_map(|bytes| {
+            crate::family_codec::decode_own::<MailEvent>(bytes)
+                .unwrap()
+                .map(|event| event.payload)
+        })
+        .collect();
+    assert_eq!(events, [MailEvent::MailImportCompleted]);
+
+    // A completed import must consult the marker before any old-table query.
+    sqlx::query("CREATE TABLE message (id TEXT)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        import_mail_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH)
+            .await
+            .unwrap(),
+        ImportOutcome::AlreadyDone
+    );
+    assert_eq!(baseline_batches(&writer, &pool).await, imported);
+}
+
+#[tokio::test]
+async fn mail_import_baseline_without_the_pass_table_completes() {
+    let pool = crate::testing::shared_database("mail_import_baseline_no_pass")
+        .await
+        .unwrap();
+    sqlx::query("DROP TABLE store_pass")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let writer = crate::writer::Writer::default();
+    assert_eq!(
+        import_mail_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH)
+            .await
+            .expect("a missing retired pass table is empty"),
+        ImportOutcome::Done { events: 1 }
+    );
+    assert!(mail_import_done(&writer, &pool).await.unwrap());
+}
+
+#[tokio::test]
+async fn mail_import_baseline_missing_history_keeps_the_message_rows() {
+    let pool = crate::testing::shared_database("mail_import_baseline_no_history")
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO mailbox (name, owner) VALUES ('alpha', 'bot:alpha')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO message (id, mailbox, ordinal, body, sender, sent_at, state) VALUES ('m1', 'alpha', 1, 'alpha', 'bot:beta', '2026-01-01T00:00:00Z', 'new')")
+        .execute(&pool).await.unwrap();
+    sqlx::query("DROP TABLE message_event")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let rows = read_rows(&mut tx)
+        .await
+        .expect("a missing history table does not hide present messages");
+    tx.rollback().await.unwrap();
+    assert_eq!(rows.boxes.len(), 1);
+    assert_eq!(rows.messages.len(), 1);
+    assert_eq!(cell(&rows.messages[0], "id"), Some("m1"));
+    assert!(rows.history.is_empty());
+}
+
+#[tokio::test]
+async fn mail_import_baseline_present_but_unreadable_table_stops_activation() {
+    let pool = crate::testing::shared_database("mail_import_baseline_unreadable")
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE message RENAME COLUMN body TO alpha_body")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let writer = crate::writer::Writer::default();
+    let before = baseline_batches(&writer, &pool).await;
+    let outcome = import_mail_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH).await;
+    assert!(
+        matches!(outcome, Err(ImportError::Store(_))),
+        "an existing unreadable table must fail: {outcome:?}"
+    );
+    assert!(!mail_import_done(&writer, &pool).await.unwrap());
+    assert_eq!(baseline_batches(&writer, &pool).await, before);
+}

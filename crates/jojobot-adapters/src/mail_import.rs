@@ -65,10 +65,23 @@ fn optional(row: &RawRow, key: &str) -> Option<String> {
 
 /// Read within the import writer transaction, without repairing the source tables.
 pub async fn read_rows(tx: &mut Transaction<'_, MySql>) -> Result<Rows, ImportError> {
+    let tables: BTreeSet<String> = sqlx::query_scalar(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()",
+    )
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(failed)?
+    .into_iter()
+    .collect();
     async fn read(
         tx: &mut Transaction<'_, MySql>,
+        tables: &BTreeSet<String>,
+        table: &str,
         query: &'static str,
     ) -> Result<Vec<RawRow>, ImportError> {
+        if !tables.contains(table) {
+            return Ok(Vec::new());
+        }
         sqlx::query(query)
             .fetch_all(&mut **tx)
             .await
@@ -88,17 +101,17 @@ pub async fn read_rows(tx: &mut Transaction<'_, MySql>) -> Result<Rows, ImportEr
             })
             .collect()
     }
-    let mail_mentions_settled = read(tx, "SELECT name FROM store_pass")
+    let mail_mentions_settled = read(tx, &tables, "store_pass", "SELECT name FROM store_pass")
         .await?
         .iter()
         .any(|row| cell(row, "name") == Some("mail mentions"));
     Ok(Rows {
         mail_mentions_settled,
-        boxes: read(tx, "SELECT name, owner FROM mailbox ORDER BY name").await?,
-        messages: read(tx, "SELECT m.id, m.mailbox, CAST(m.ordinal AS CHAR) AS ordinal, m.body, m.subject, m.sender, m.sent_at, m.state, m.notes, m.in_reply_to, m.supersedes, CAST(m.sender_mail_waiting_at_send AS CHAR) AS sender_mail_waiting_at_send, m.posted_by_session, m.quarantined_by, m.quarantined_at, m.quarantine_reason, d.taken_by FROM message m LEFT JOIN message_delivery d ON d.message_id = m.id ORDER BY m.ordinal, m.id").await?,
-        history: read(tx, "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, kind, at, by_session, by_box, prior_state, notes, reason FROM message_event ORDER BY message_id, ordinal").await?,
-        pushes: read(tx, "SELECT message_id, state, enqueued_at, CAST(attempts AS CHAR) AS attempts, next_attempt_at, finished_at FROM push_outbox ORDER BY message_id").await?,
-        attempts: read(tx, "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, attempted_at, outcome, next_attempt_at FROM push_attempt ORDER BY message_id, ordinal").await?,
+        boxes: read(tx, &tables, "mailbox", "SELECT name, owner FROM mailbox ORDER BY name").await?,
+        messages: read(tx, &tables, "message", "SELECT m.id, m.mailbox, CAST(m.ordinal AS CHAR) AS ordinal, m.body, m.subject, m.sender, m.sent_at, m.state, m.notes, m.in_reply_to, m.supersedes, CAST(m.sender_mail_waiting_at_send AS CHAR) AS sender_mail_waiting_at_send, m.posted_by_session, m.quarantined_by, m.quarantined_at, m.quarantine_reason, d.taken_by FROM message m LEFT JOIN message_delivery d ON d.message_id = m.id ORDER BY m.ordinal, m.id").await?,
+        history: read(tx, &tables, "message_event", "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, kind, at, by_session, by_box, prior_state, notes, reason FROM message_event ORDER BY message_id, ordinal").await?,
+        pushes: read(tx, &tables, "push_outbox", "SELECT message_id, state, enqueued_at, CAST(attempts AS CHAR) AS attempts, next_attempt_at, finished_at FROM push_outbox ORDER BY message_id").await?,
+        attempts: read(tx, &tables, "push_attempt", "SELECT message_id, CAST(ordinal AS CHAR) AS ordinal, attempted_at, outcome, next_attempt_at FROM push_attempt ORDER BY message_id, ordinal").await?,
     })
 }
 
