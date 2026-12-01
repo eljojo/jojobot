@@ -136,6 +136,7 @@ def named(run, word="run "):
 def code_runs(sha):
     """Successful full code gates on this exact head, with their jobs."""
     required = {"static", "build", "check", "rooms", "year"}
+    optional = {"nix-build", "flake-check"}
     for run in sorted(runs_of(head_sha=sha), key=lambda r: r["id"], reverse=True):
         if not (run.get("commit_sha") == sha
                 and run.get("workflow_id") == "pull-request.yml"
@@ -145,23 +146,21 @@ def code_runs(sha):
             continue
         jobs = json.loads(fetch(f"/actions/runs/{run['id']}/jobs"))
         green = {j["name"] for j in jobs if j["status"] == "success"}
-        if required <= green:
+        if required <= green and all(
+            j["status"] == "success"
+            or (j["name"] in optional and j["status"] == "skipped")
+            for j in jobs
+        ):
             yield run, jobs
 
 
 def code_proof(sha):
     """Read once: only a completed code predecessor licenses the docs fast path."""
-    optional = {"nix-build", "flake-check"}
     if API and re.fullmatch(r"[0-9a-f]{40}", sha):
         try:
             for run, jobs in code_runs(sha):
-                if all(
-                    j["status"] == "success"
-                    or (j["name"] in optional and j["status"] == "skipped")
-                    for j in jobs
-                ):
-                    print(f"code proof: {named(run)} {run['html_url']} on {sha}")
-                    return 0
+                print(f"code proof: {named(run)} {run['html_url']} on {sha}")
+                return 0
         except Exception as err:
             print(f"code proof: forge read failed ({err})", file=sys.stderr)
     print(f"code proof: no completed code proof of {sha}", file=sys.stderr)

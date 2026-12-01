@@ -23,8 +23,8 @@ reverted or replaced, so it passes with a line that names the run and says it is
 the tip. A red whose sha this checkout cannot place against the tip is not waved
 through: that is exit 4. A red that blocks passes only if every failed job has named
 tests, every name is known, and no other phase failed, or HEAD descends from the tip
-and has its own full code gate with every job green. No finished verdict means no red
-to block.
+and has its own full code gate under scripts/wait-run's code-proof job rule.
+No finished verdict means no red to block.
 
 Exit 0 permits landing, 1 names the red run to ticket to the EM, 3 means no gate
 has run on the trunk since it left main (the walk stops at the first run created
@@ -209,10 +209,9 @@ def head_omissions(trunk):
 
 
 def green_repair(tip):
-    """A repair contains the trunk tip and has its own all-green full gate."""
+    """A repair contains the trunk tip and has its own full code proof."""
     head = git("rev-parse", "HEAD")
-    if not any(all(job["status"] == "success" for job in jobs)
-               for _, jobs in wr.code_runs(head)):
+    if not any(wr.code_runs(head)):
         return False
     ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", tip, head], capture_output=True)
     if ancestor.returncode not in (0, 1):

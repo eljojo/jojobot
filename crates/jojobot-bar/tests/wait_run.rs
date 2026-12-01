@@ -1057,9 +1057,11 @@ fn landing_gate_accepts_only_a_fully_green_descendant_of_the_red_tip() {
                     }
                 }
             }
-            "skipped-release" => forge
-                .more_jobs
-                .push((997, "nix-build", "skipped", String::new())),
+            "skipped-release" => {
+                for name in ["nix-build", "flake-check"] {
+                    forge.more_jobs.push((997, name, "skipped", String::new()));
+                }
+            }
             "cancelled-extra" | "running-extra" => forge.more_jobs.push((
                 997,
                 "memory",
@@ -1084,7 +1086,7 @@ fn landing_gate_accepts_only_a_fully_green_descendant_of_the_red_tip() {
         let (code, output) = landing_in(&standing, json!({}), Some(&dir));
         assert_eq!(
             code,
-            if case == "green" {
+            if matches!(case, "green" | "skipped-release") {
                 0
             } else if case == "unknown-red" {
                 4
@@ -1093,7 +1095,7 @@ fn landing_gate_accepts_only_a_fully_green_descendant_of_the_red_tip() {
             },
             "{case}: {output}"
         );
-        if case == "green" {
+        if matches!(case, "green" | "skipped-release") {
             assert!(
                 output.contains(&head) && output.contains("forge id 1001"),
                 "{output}"
