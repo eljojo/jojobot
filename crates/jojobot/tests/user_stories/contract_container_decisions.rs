@@ -214,16 +214,35 @@ async fn decisions_past_the_ceiling_are_counted_and_a_browse_returns_them() {
         .unwrap_or_else(|| panic!("the answer counts the decisions it left out: {answer}"));
     assert_eq!(led as u64 + left, 4, "{answer}");
 
-    let rest = s
-        .call(
-            "recall",
-            json!({"kind": "decision", "parent": KITCHEN, "facts": true}),
-        )
-        .await
-        .json();
-    let browsed = handles(&rest);
-    assert!(
-        ids[..led].iter().all(|id| browsed.contains(id)),
-        "the browse the answer names returns the decisions: {browsed:?}"
+    let mut browsed = Vec::new();
+    let mut offset = 0;
+    for _ in 0..4 {
+        let rest = s
+            .call(
+                "recall",
+                json!({"kind": "decision", "parent": KITCHEN, "facts": true, "offset": offset}),
+            )
+            .await
+            .json();
+        let page = handles(&rest);
+        assert!(!page.is_empty(), "{rest}");
+        assert!(page.iter().all(|id| !browsed.contains(id)), "{rest}");
+        browsed.extend(page);
+        let Some(next) = rest["not_shown"]["offset"].as_u64() else {
+            break;
+        };
+        assert!(next > offset, "{rest}");
+        offset = next;
+    }
+    browsed.sort();
+    assert_eq!(
+        browsed,
+        [
+            "decision:cabinets-oak",
+            "decision:floor-tile",
+            "decision:paint-cream",
+            "decision:sink-copper"
+        ],
+        "the browse must reach decisions omitted from the container answer"
     );
 }
