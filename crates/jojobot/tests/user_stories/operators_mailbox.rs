@@ -35,8 +35,8 @@ const NOT_YOURS: &str = "NotYourMessage";
 
 #[tokio::test]
 async fn operator_post_policy_sends_a_report_through_the_manager_and_only_the_listed_bot_pages() {
-    let (story, head) = Story::begin_with_session("bot:assistant").await;
-    head.add("bot:em", "Engineering manager").await;
+    let (story, manager) = Story::begin_with_session("bot:em").await;
+    let head = story.as_bot("bot:assistant").await;
     head.add("bot:gamma", "Gamma").await;
     head.add("person:milhouse", "Milhouse").await;
     head.event_with(
@@ -84,7 +84,6 @@ async fn operator_post_policy_sends_a_report_through_the_manager_and_only_the_li
     assert_eq!(story.mail_held_by("person:milhouse").await, (0, 0, 0));
 
     let report = dev.post("bot:em", "Kiln", "kilnreport").await;
-    let manager = story.as_bot("bot:em").await;
     let inbox = manager.call("read_mailbox", json!({})).await.json();
     assert!(
         inbox["messages"]

@@ -1129,8 +1129,8 @@ mod tests {
     #[tokio::test]
     async fn a_message_in_a_persons_box_is_retired_by_no_bot() {
         let jojobot = mailbox_handler();
-        let held = a_persons_box(&jojobot, "milhouse").await;
         let writer = owning(&jojobot, "epsilon").await;
+        let held = a_persons_box(&jojobot, "milhouse").await;
         let other = owning(&jojobot, "sigma").await;
         let posted = send_titled(
             &jojobot,
@@ -1188,8 +1188,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_person_renamed_while_a_message_is_retired_does_not_hand_it_to_a_bot() {
         let (jojobot, store) = renaming_handler();
-        a_persons_box(&jojobot, "milhouse").await;
         owning(&jojobot, "epsilon").await;
+        a_persons_box(&jojobot, "milhouse").await;
         let other = owning(&jojobot, "sigma").await;
         let posted = send_titled(
             &jojobot,

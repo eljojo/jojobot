@@ -134,6 +134,7 @@ async fn a_grant_that_lists_the_operator_pages_the_operator_and_no_other_box() {
 #[tokio::test]
 async fn a_grant_that_lists_only_a_colleague_refuses_the_operator_page() {
     let (story, token, s) = a_controller_granted_pages_to(&["bot:marge"]).await;
+    story.permit_operator_posts("bot:marge").await;
     // **The operator's box exists and holds a note of the colleague's own**, so
     // reading it is not reading a box nobody owns, which reads empty whatever
     // happened: the helper returns nothing for a box that is not there.

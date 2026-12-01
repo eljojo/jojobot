@@ -1310,8 +1310,8 @@ mod tests {
     async fn a_rename_that_would_turn_a_persons_box_into_a_bots_is_refused() {
         use crate::mailboxes::testing::*;
         let jojobot = mailbox_handler();
-        let held = a_persons_box(&jojobot, "milhouse").await;
         let writer = owning(&jojobot, "epsilon").await;
+        let held = a_persons_box(&jojobot, "milhouse").await;
         let posted = send(
             &jojobot,
             "person:milhouse",

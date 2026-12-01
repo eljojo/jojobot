@@ -1184,9 +1184,9 @@ mod tests {
     #[tokio::test]
     async fn a_message_to_a_persons_box_is_listed_by_id_time_and_subject_only() {
         let jojobot = mailbox_handler();
+        let writer = owning(&jojobot, "epsilon").await;
         let held = a_persons_box(&jojobot, "milhouse").await;
         make_box(&jojobot, "pm").await;
-        let writer = owning(&jojobot, "epsilon").await;
         let other = owning(&jojobot, "sigma").await;
         let private = send_titled(
             &jojobot,
@@ -1381,9 +1381,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_person_renamed_while_mail_is_listed_does_not_put_its_text_on_the_list() {
         let (jojobot, store) = renaming_handler();
+        let writer = owning(&jojobot, "epsilon").await;
         a_persons_box(&jojobot, "milhouse").await;
         make_box(&jojobot, "pm").await;
-        let writer = owning(&jojobot, "epsilon").await;
         let private = send_titled(
             &jojobot,
             "person:milhouse",
@@ -1465,9 +1465,9 @@ mod tests {
     #[tokio::test]
     async fn the_pointer_beside_the_list_does_not_offer_bodies_a_persons_mail_never_has() {
         let jojobot = mailbox_handler();
+        let writer = owning(&jojobot, "epsilon").await;
         a_persons_box(&jojobot, "milhouse").await;
         make_box(&jojobot, "pm").await;
-        let writer = owning(&jojobot, "epsilon").await;
         let list = || async {
             json_of(
                 &jojobot

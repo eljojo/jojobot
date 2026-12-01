@@ -77,6 +77,7 @@ fn found_boxes(answer: &serde_json::Value) -> BTreeSet<String> {
 #[tokio::test]
 async fn mail_visible_search_follows_the_whole_chart_before_paging() {
     let (jojobot, sids) = chart().await;
+    owning(&jojobot, "otto").await;
     for name in ["homer", "bart", "lisa", "marge"] {
         send(&jojobot, name, "otto", "chartneedle").await;
     }

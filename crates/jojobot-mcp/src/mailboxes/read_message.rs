@@ -643,8 +643,8 @@ mod tests {
     #[tokio::test]
     async fn a_message_in_a_persons_box_is_read_by_no_bot_in_any_state() {
         let jojobot = mailbox_handler();
-        let held = a_persons_box(&jojobot, "milhouse").await;
         let writer = owning(&jojobot, "epsilon").await;
+        let held = a_persons_box(&jojobot, "milhouse").await;
         let other = owning(&jojobot, "sigma").await;
         let posted = send_titled(
             &jojobot,
@@ -715,8 +715,8 @@ mod tests {
     async fn an_unreadable_message_in_a_persons_box_is_the_persons_and_not_reported() {
         use crate::mailboxes::testing::*;
         let (jojobot, store) = mailbox_world();
-        let held = a_persons_box(&jojobot, "milhouse").await;
         let writer = owning(&jojobot, "epsilon").await;
+        let held = a_persons_box(&jojobot, "milhouse").await;
         let other = owning(&jojobot, "sigma").await;
         let private_id = "4212".to_string();
         let ordinary_id = "4213".to_string();
@@ -804,8 +804,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_person_renamed_while_a_message_is_read_does_not_open_their_box() {
         let (jojobot, store) = renaming_handler();
-        let held = a_persons_box(&jojobot, "milhouse").await;
         owning(&jojobot, "epsilon").await;
+        let held = a_persons_box(&jojobot, "milhouse").await;
         let reader = owning(&jojobot, "sigma").await;
         let posted = send_titled(
             &jojobot,

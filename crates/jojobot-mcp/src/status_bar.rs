@@ -306,9 +306,9 @@ mod tests {
     async fn a_persons_box_is_counted_for_nobody() {
         use crate::mailboxes::testing::{a_persons_box, store_counts};
         let jojobot = crate::mailboxes::testing::mailbox_handler();
+        owning(&jojobot, "epsilon").await;
         let held = a_persons_box(&jojobot, "milhouse").await;
         let bot = owning(&jojobot, "gamma").await;
-        owning(&jojobot, "epsilon").await;
         send(&jojobot, "person:milhouse", "epsilon", "for the operator").await;
         send(&jojobot, "gamma", "epsilon", "for gamma").await;
         assert_eq!(store_counts(&jojobot, &held).await, (1, 0, 0));

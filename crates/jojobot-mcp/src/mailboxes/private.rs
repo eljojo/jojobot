@@ -20,6 +20,18 @@ use crate::orientation::instance_zone::OperatorIs;
 
 use jojobot_domain::memory::OPERATOR_POSTERS;
 
+fn operator_record_unreadable(addressee: &EntityId) -> CallToolResult {
+    blocked_body(
+        "OperatorsBox",
+        addressee,
+        &[],
+        crate::answer::WayForward::memory_store_failure(format!(
+            "Nothing was written. Who the operator is is {}.",
+            crate::orientation::instance_zone::operator_unreadable(),
+        )),
+    )
+}
+
 impl Jojobot {
     /// Check before opening a box or making a run record. Apps use their own grant.
     pub(crate) async fn operator_post_refusal(
@@ -33,7 +45,8 @@ impl Jojobot {
         let fields = match self.instance_fields().await {
             Ok(fields) => fields,
             Err(error) => {
-                return crate::memory::declined::memory_declined("post_message", error).map(Some);
+                tracing::warn!(%error, "the instance's record could not be read for a post");
+                return Ok(Some(operator_record_unreadable(&recipient.addressee)));
             }
         };
         if fields
@@ -246,15 +259,7 @@ impl Jojobot {
             Ok(operator) => operator,
             Err(e) => {
                 tracing::warn!(error = %e, "the instance's record could not be read for a post");
-                return Err(blocked_body(
-                    "OperatorsBox",
-                    addressee,
-                    &[],
-                    crate::answer::WayForward::memory_store_failure(format!(
-                        "Nothing was written. Who the operator is is {}.",
-                        crate::orientation::instance_zone::operator_unreadable(),
-                    )),
-                ));
+                return Err(operator_record_unreadable(addressee));
             }
         };
         let operator = match operator {

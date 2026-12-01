@@ -1228,8 +1228,8 @@ mod tests {
     #[tokio::test]
     async fn a_bots_read_of_its_own_box_never_reaches_a_persons() {
         let jojobot = mailbox_handler();
-        let held = a_persons_box(&jojobot, "milhouse").await;
         let writer = owning(&jojobot, "epsilon").await;
+        let held = a_persons_box(&jojobot, "milhouse").await;
         let other = owning(&jojobot, "sigma").await;
         send(
             &jojobot,
@@ -1293,8 +1293,8 @@ mod tests {
     #[tokio::test]
     async fn a_handle_bound_to_a_person_never_opens_a_persons_box() {
         let jojobot = mailbox_handler();
-        let held = a_persons_box(&jojobot, "milhouse").await;
         owning(&jojobot, "epsilon").await;
+        let held = a_persons_box(&jojobot, "milhouse").await;
         owning(&jojobot, "sigma").await;
         send(
             &jojobot,
