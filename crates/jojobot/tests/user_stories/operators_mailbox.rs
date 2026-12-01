@@ -95,7 +95,7 @@ async fn operator_post_policy_sends_a_report_through_the_manager_and_only_the_li
     );
     head.post("person:milhouse", "Kiln", "kilnreport").await;
     assert_eq!(story.mail_held_by("person:milhouse").await, (1, 0, 0));
-    story.page("person:milhouse").await.says("kilnreport");
+    story.page("person:milhouse").await.says("Kiln");
 }
 
 /// One reader's ordinary mail: two notes in its own box, one to retire and one
