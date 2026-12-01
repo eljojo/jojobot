@@ -12,7 +12,6 @@ use std::process::Stdio;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::free_port;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
@@ -42,96 +41,67 @@ async fn every_read_a_stored_merge_loop_touches_is_answered_as_damage_a_person_r
     migrate::run(seeding_server.pool())
         .await
         .expect("the schema applies");
-    let seeding = DoltMemory::open(seeding_server.pool().clone());
+    let fixture = jojobot_adapters::testing::TestStore::open(seeding_server.pool()).await;
     let (homer, apu) = (person("homer"), person("apu"));
-    for (id, name) in [(&homer, "Homer"), (&apu, "Apu")] {
-        jojobot_adapters::testing::legacy::seed_entity_rows(
-            seeding_server.pool(),
-            NewEntity::new(id.clone(), name, "test"),
-        )
-        .await
-        .expect("the legacy entity row is seeded");
-    }
-    for (id, what) in [(&homer, "keeps bees"), (&apu, "runs the store")] {
-        seeding
-            .seed_capture(NewFact::about(id.clone(), what, date(2026, 9, 1)))
+    for (id, name, what) in [
+        (&homer, "Homer", "keeps bees"),
+        (&apu, "Apu", "runs the store"),
+    ] {
+        fixture
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "fixture"))
             .await
-            .expect("capture")
+            .unwrap()
             .written()
-            .expect("not blocked");
+            .unwrap();
+        fixture
+            .writes
+            .capture(NewFact::about(id.clone(), what, date(2026, 9, 1)))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
     }
-    seeding
-        .seed_merge(
+    fixture
+        .writes
+        .merge(
             &apu,
             &homer,
             Some("filed twice"),
             date(2026, 9, 2),
-            &EntityId("bot:sigma".into()),
+            &homer,
             None,
         )
         .await
-        .expect("the fold lands");
-    let pool = seeding_server.pool().clone();
-    let badge = |handle: &str| {
-        let handle = handle.to_string();
-        let pool = pool.clone();
-        async move {
-            sqlx::query_scalar::<_, String>("SELECT badge FROM entity WHERE id = ?")
-                .bind(handle)
-                .fetch_one(&pool)
-                .await
-                .expect("the thing has a badge")
-        }
+        .unwrap();
+    let mut loop_event = jojobot_adapters::testing::claims_events(seeding_server.pool())
+        .await
+        .into_iter()
+        .find(|event| {
+            matches!(
+                &event.payload,
+                jojobot_domain::log::claims::ClaimEvent::ObjectsMerged { .. }
+            )
+        })
+        .unwrap();
+    let (homer_key, apu_key) = if let jojobot_domain::log::claims::ClaimEvent::ObjectsMerged {
+        folded,
+        survivor,
+        records,
+        writes,
+    } = &mut loop_event.payload
+    {
+        let keys = (survivor.0.clone(), folded.0.clone());
+        std::mem::swap(folded, survivor);
+        records.clear();
+        writes.clear();
+        keys
+    } else {
+        unreachable!()
     };
-    let (homer_key, apu_key) = (badge(homer.as_str()).await, badge(apu.as_str()).await);
-    let first_no: i64 = sqlx::query_scalar("SELECT merge_no FROM merge_event WHERE ordinal = 0")
-        .fetch_one(&pool)
-        .await
-        .expect("the event is there");
-    let moved: Vec<(String, String)> = sqlx::query_as(
-        "SELECT folded_id, survivor_id FROM merge_event WHERE merge_no = ? AND ordinal > 0",
-    )
-    .bind(first_no)
-    .fetch_all(&pool)
-    .await
-    .expect("the claim map reads");
-    let at: String = sqlx::query_scalar("SELECT merged_at FROM merge_event WHERE ordinal = 0")
-        .fetch_one(&pool)
-        .await
-        .expect("the moment reads");
-    // The loop: the survivor folded back into the thing that was folded into it,
-    // with every claim given its old address again.
-    sqlx::query(
-        "INSERT INTO merge_event (merge_no, ordinal, folded, survivor, merged_at, session)
-         VALUES (?, 0, ?, ?, ?, 'run-b')",
-    )
-    .bind(first_no + 1)
-    .bind(&homer_key)
-    .bind(&apu_key)
-    .bind(&at)
-    .execute(&pool)
-    .await
-    .expect("the loop's event lands");
-    for (ordinal, (was, now)) in (1_i64..).zip(&moved) {
-        sqlx::query(
-            "INSERT INTO merge_event
-               (merge_no, ordinal, folded, survivor, merged_at, session, folded_id, survivor_id)
-             VALUES (?, ?, ?, ?, ?, 'run-b', ?, ?)",
-        )
-        .bind(first_no + 1)
-        .bind(ordinal)
-        .bind(&homer_key)
-        .bind(&apu_key)
-        .bind(&at)
-        .bind(now)
-        .bind(was)
-        .execute(&pool)
-        .await
-        .expect("the loop's claim map lands");
-    }
-    // The binary refuses a store that holds rows and no claims import: the earlier build's
-    // import is done here, as that build did on its first boot.
-    jojobot_adapters::testing::legacy::import_claims_now(seeding_server.pool()).await;
+    jojobot_adapters::testing::plant_claim_event(seeding_server.pool(), "merge-loop", &loop_event)
+        .await;
+    drop(fixture);
     seeding_server.stop().await;
 
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");
