@@ -74,6 +74,55 @@ async fn session_import_keeps_wrapped_agent_order_without_a_closing_entry() {
     let actual = family::wrapped_by_agent(&state, "gamma").unwrap().unwrap();
     assert_eq!(actual.id.0, expected.id.as_str());
     assert_eq!(actual.wrapped_at(), expected.wrapped_at());
+    agent_order_with_tied_times(true).await;
+}
+
+async fn agent_order_with_tied_times(wrapped: bool) {
+    use jojobot_domain::session::SessionId;
+
+    let database = if wrapped {
+        "session_import_wrap_ties"
+    } else {
+        "session_import_live_ties"
+    };
+    let pool = crate::testing::shared_database(database).await.unwrap();
+    let legacy = DoltSessions::open(pool.clone()).on_clock(Clock::stating(date(2026, 1, 1)));
+    for (card, sid, hash) in [("aaaaaa", "zzzz", 'a'), ("zzzzzz", "aaaa", 'b')] {
+        let mut input = new_run(sid);
+        input.id = Some(SessionId(card.into()));
+        input.key_hash = Some(hash.to_string().repeat(64));
+        let run = legacy.begin(input).await.unwrap();
+        assert_eq!(run.id.as_str(), card);
+        assert_eq!(run.sid.as_ref().unwrap().as_str(), sid);
+        legacy.set_agent(&run.id, "gamma").await.unwrap();
+        if wrapped {
+            legacy.close(&run.id, SessionState::Wrapped).await.unwrap();
+        }
+    }
+    let expected = if wrapped {
+        legacy.wrapped_by_agent("gamma").await.unwrap().unwrap()
+    } else {
+        legacy.live_by_agent("gamma").await.unwrap().unwrap()
+    };
+    assert_eq!(expected.id.as_str(), "zzzzzz");
+    assert_eq!(expected.sid.as_ref().unwrap().as_str(), "aaaa");
+    assert!(expected.entries.is_empty());
+    let mut tx = pool.begin().await.unwrap();
+    let rows = read_rows(&mut tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    let state = family::State::replay(&map_rows(&rows, &known().await, &[]).unwrap()).unwrap();
+    let actual = if wrapped {
+        family::wrapped_by_agent(&state, "gamma").unwrap().unwrap()
+    } else {
+        family::live_by_agent(&state, "gamma").unwrap().unwrap()
+    };
+    assert_eq!(actual.id.0, expected.id.as_str());
+    assert_eq!(actual.run.0, expected.sid.as_ref().unwrap().as_str());
+}
+
+#[tokio::test]
+async fn session_import_keeps_live_agent_order_when_start_times_tie() {
+    agent_order_with_tied_times(false).await;
 }
 
 #[tokio::test]

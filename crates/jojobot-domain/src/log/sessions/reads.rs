@@ -411,7 +411,7 @@ pub fn wrapped_by_agent(state: &State, agent: &str) -> Result<Option<Run>, Sessi
         .flatten()
         .filter_map(|r| state.runs.get(r).map(|row| (r, row)))
         .filter(|(_, row)| row.state == SessionState::Wrapped)
-        .max_by_key(|(r, row)| (row.wrapped_at, *r));
+        .max_by_key(|(_, row)| (row.wrapped_at, &row.started.card));
     run.map(|(r, _)| session(state, r)).transpose()
 }
 
@@ -423,7 +423,7 @@ pub fn live_by_agent(state: &State, agent: &str) -> Result<Option<Run>, SessionE
         .flatten()
         .filter_map(|r| state.runs.get(r).map(|row| (r, row)))
         .filter(|(_, row)| row.state == SessionState::Active && row.agent.as_deref() == Some(agent))
-        .max_by_key(|(r, row)| (row.started.started_at, *r));
+        .max_by_key(|(_, row)| (row.started.started_at, &row.started.card));
     run.map(|(r, _)| session(state, r)).transpose()
 }
 
