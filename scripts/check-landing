@@ -22,7 +22,8 @@ ancestor of it with an identical tree: a red on any other sha is a landing that 
 reverted or replaced, so it passes with a line that names the run and says it is not at
 the tip. A red whose sha this checkout cannot place against the tip is not waved
 through: that is exit 4. A red that blocks passes only if every failed job has named
-tests, every name is known, and no other phase failed. No finished verdict means no red
+tests, every name is known, and no other phase failed, or HEAD descends from the tip
+and has its own full code gate with every job green. No finished verdict means no red
 to block.
 
 Exit 0 permits landing, 1 names the red run to ticket to the EM, 3 means no gate
@@ -207,6 +208,18 @@ def head_omissions(trunk):
     return missing
 
 
+def green_repair(tip):
+    """A repair contains the trunk tip and has its own all-green full gate."""
+    head = git("rev-parse", "HEAD")
+    if not any(all(job["status"] == "success" for job in jobs)
+               for _, jobs in wr.code_runs(head)):
+        return False
+    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", tip, head], capture_output=True)
+    if ancestor.returncode not in (0, 1):
+        raise ValueError(f"this checkout cannot place tip {tip} against HEAD {head}")
+    return ancestor.returncode == 0
+
+
 def owed_inventory(trunk, release_file):
     """Report release work at every landing; an owed patch is not a failed gate."""
     check = os.path.join(os.path.dirname(os.path.realpath(__file__)), "check-owed-commits")
@@ -256,6 +269,9 @@ def main():
                 print(f"no verdict: {label}; cancelled jobs: {', '.join(cancelled)}; re-run the tip")
                 return 0
         if run["status"] == "failure" and not only_known_reds(run, known):
+            if green_repair(tip):
+                print(f"pass: {label} is red; HEAD {git('rev-parse', 'HEAD')} descends from the tip and has an all-green full gate")
+                return 0
             print(f"REFUSE: {label} is red outside known_reds; wait and ticket the EM")
             return 1
         print(f"pass: {label} is {run['status']}" + (" (only known_reds)" if run["status"] == "failure" else ""))

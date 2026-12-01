@@ -510,7 +510,10 @@ fn landing_gate_uses_the_newest_finished_verdict_without_waiting() {
                 output.contains(number) && output.contains(RED_SHA),
                 "{output}"
             );
-            assert_eq!(standing.asked_for("/actions/runs?"), 2);
+            assert_eq!(
+                standing.asked_for("/actions/runs?"),
+                2 + usize::from(status == "failure")
+            );
         }
     }
 }
@@ -809,7 +812,10 @@ fn landing_gate_uses_the_last_finished_verdict_across_different_shas() {
             let (code, output) = landing(&standing);
             assert_eq!(code, i32::from(status == "failure"), "{output}");
             assert!(output.contains(sha), "{output}");
-            assert_eq!(standing.asked_for("head_sha="), 1);
+            assert_eq!(
+                standing.asked_for("head_sha="),
+                1 + usize::from(status == "failure")
+            );
         }
     }
 }
@@ -967,6 +973,136 @@ fn landing_gate_a_red_run_blocks_only_while_its_sha_is_at_the_tip() {
     let (code, output) = landing_in(&standing, json!({}), Some(&dir));
     assert_eq!(code, 4, "{output}");
     assert!(output.contains(unknown), "{output}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[cfg(not(jojobot_sandbox))]
+fn landing_gate_accepts_only_a_fully_green_descendant_of_the_red_tip() {
+    let dir = std::env::temp_dir().join(jojobot_bar::scratch::name("jojobot-landing-red-fix"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=Case",
+                "-c",
+                "user.email=case@example.invalid",
+            ])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "-b", "em-carry"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["commit", "--allow-empty", "-qm", "red tip"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["switch", "-q", "-c", "fix"]);
+    std::fs::write(dir.join("alpha"), "alpha").unwrap();
+    git(&["add", "alpha"]);
+    git(&["commit", "-qm", "fix"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    git(&["switch", "-q", "-c", "side", &base]);
+    git(&["commit", "--allow-empty", "-qm", "side"]);
+    let side = git(&["rev-parse", "HEAD"]);
+    git(&["switch", "-q", "fix"]);
+
+    for case in [
+        "green",
+        "no-run",
+        "red",
+        "targeted",
+        "wrong-sha",
+        "unrelated",
+        "unknown-red",
+        "missing-check",
+        "failed-check",
+        "skipped-check",
+        "cancelled-extra",
+        "running-extra",
+        "skipped-release",
+    ] {
+        let mut forge = code_forge();
+        let log = "level: ok — boundary, 189 jobs\nverdict: GREEN\nlog: target/bar/check.log\n";
+        forge.runs[0].1 = log.to_string();
+        for (_, _, _, text) in &mut forge.more_jobs {
+            *text = log.to_string();
+        }
+        forge.runs[0].0["commit_sha"] = json!(head);
+        let mut red = trunk_gate(101, "failure");
+        red["commit_sha"] = json!(if case == "unknown-red" { RED_SHA } else { &tip });
+        forge.branches = vec![("em-carry", tip.clone())];
+        match case {
+            "no-run" => forge.runs.clear(),
+            "red" => forge.runs[0].0["status"] = json!("failure"),
+            "targeted" => forge.runs[0].0["workflow_id"] = json!("targeted.yml"),
+            "wrong-sha" => {
+                forge.runs[0].0["commit_sha"] = json!(base);
+                forge.ignore_head_sha = true;
+            }
+            "unrelated" => forge.runs[0].0["commit_sha"] = json!(side),
+            "missing-check" => forge.more_jobs.retain(|(_, name, _, _)| *name != "check"),
+            "failed-check" | "skipped-check" => {
+                for (_, name, status, _) in &mut forge.more_jobs {
+                    if *name == "check" {
+                        *status = if case == "failed-check" {
+                            "failure"
+                        } else {
+                            "skipped"
+                        };
+                    }
+                }
+            }
+            "skipped-release" => forge
+                .more_jobs
+                .push((997, "nix-build", "skipped", String::new())),
+            "cancelled-extra" | "running-extra" => forge.more_jobs.push((
+                997,
+                "memory",
+                if case == "cancelled-extra" {
+                    "cancelled"
+                } else {
+                    "running"
+                },
+                String::new(),
+            )),
+            _ => {}
+        }
+        // The green head need not be the newest run: a later red on the tip still
+        // must let its proven descendant repair it.
+        red["id"] = json!(1001);
+        forge.runs.insert(0, (red, String::new()));
+        if case == "unrelated" {
+            // A green sibling does not contain the red trunk tip.
+            git(&["switch", "-q", "side"]);
+        }
+        let standing = stand(forge);
+        let (code, output) = landing_in(&standing, json!({}), Some(&dir));
+        assert_eq!(
+            code,
+            if case == "green" {
+                0
+            } else if case == "unknown-red" {
+                4
+            } else {
+                1
+            },
+            "{case}: {output}"
+        );
+        if case == "green" {
+            assert!(
+                output.contains(&head) && output.contains("forge id 1001"),
+                "{output}"
+            );
+        }
+        if case == "unrelated" {
+            git(&["switch", "-q", "fix"]);
+        }
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

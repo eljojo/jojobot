@@ -133,22 +133,29 @@ def named(run, word="run "):
     return f"{word}#{number} (forge id {run['id']})"
 
 
+def code_runs(sha):
+    """Successful full code gates on this exact head, with their jobs."""
+    required = {"static", "build", "check", "rooms", "year"}
+    for run in sorted(runs_of(head_sha=sha), key=lambda r: r["id"], reverse=True):
+        if not (run.get("commit_sha") == sha
+                and run.get("workflow_id") == "pull-request.yml"
+                and (run.get("event") or run.get("trigger_event"))
+                in {"pull_request", "workflow_dispatch"}
+                and run.get("status") == "success"):
+            continue
+        jobs = json.loads(fetch(f"/actions/runs/{run['id']}/jobs"))
+        green = {j["name"] for j in jobs if j["status"] == "success"}
+        if required <= green:
+            yield run, jobs
+
+
 def code_proof(sha):
     """Read once: only a completed code predecessor licenses the docs fast path."""
-    required = {"static", "build", "check", "rooms", "year"}
     optional = {"nix-build", "flake-check"}
     if API and re.fullmatch(r"[0-9a-f]{40}", sha):
         try:
-            for run in sorted(runs_of(head_sha=sha), key=lambda r: r["id"], reverse=True):
-                if not (run.get("commit_sha") == sha
-                        and run.get("workflow_id") == "pull-request.yml"
-                        and (run.get("event") or run.get("trigger_event"))
-                        in {"pull_request", "workflow_dispatch"}
-                        and run.get("status") == "success"):
-                    continue
-                jobs = json.loads(fetch(f"/actions/runs/{run['id']}/jobs"))
-                green = {j["name"] for j in jobs if j["status"] == "success"}
-                if required <= green and all(
+            for run, jobs in code_runs(sha):
+                if all(
                     j["status"] == "success"
                     or (j["name"] in optional and j["status"] == "skipped")
                     for j in jobs
