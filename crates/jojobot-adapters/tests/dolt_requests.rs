@@ -1509,6 +1509,11 @@ async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_
         .expect("spent now");
     assert_eq!(spent.receipt.as_deref(), Some("{\"ok\":true}"));
     assert_eq!(spent.verb, "capture");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&spent.landed)
+            .expect("the completion holds JSON"),
+        serde_json::json!({ "parts": ["one", "two"] })
+    );
     assert_eq!(rows(&pool).await, 1);
     ledger
         .finish(&scope.receipt(), "{\"ok\":2}")
