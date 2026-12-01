@@ -1,11 +1,13 @@
 //! The receipt of the closures committed with a post in the shared State.
 
 use super::*;
+use jojobot_domain::log::mail::NotClosed;
 
 #[derive(Default)]
 pub(super) struct Closed {
     pub(super) answered: Option<MessageId>,
     pub(super) older: Vec<MessageId>,
+    not_closed: Option<(MessageId, NotClosed)>,
     changed: crate::changed::Changed,
 }
 
@@ -25,11 +27,16 @@ impl Closed {
         Self {
             answered: posting.answered.clone(),
             older: posting.older.clone(),
+            not_closed: posting.not_closed.clone(),
             changed,
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
+        self.closed_nothing() && self.not_closed.is_none()
+    }
+
+    fn closed_nothing(&self) -> bool {
         self.answered.is_none() && self.older.is_empty()
     }
 
@@ -45,6 +52,16 @@ impl Closed {
                     .iter()
                     .map(|id| serde_json::Value::from(id.as_str()))
                     .collect(),
+            );
+        }
+        if let Some((answered, why)) = &self.not_closed {
+            let why = match why {
+                NotClosed::Unreadable => "jojobot cannot read it, so it cannot be closed",
+                NotClosed::SetAside => "it is set aside, so it cannot be closed",
+            };
+            block.insert(
+                "not_closed".into(),
+                serde_json::json!({ "id": answered.as_str(), "why": why }),
             );
         }
         serde_json::Value::Object(block)
@@ -65,15 +82,19 @@ pub(super) fn what_a_post_left_standing(message: &Message, closed: &Closed) -> S
         ),
         None => String::new(),
     };
-    let moved = if closed.is_empty() {
+    let moved = if closed.closed_nothing() {
         "Nothing else in that box moved"
     } else {
         "What it closed is named under closed, each processed with a note naming this \
          message, and nothing else in that box moved"
     };
+    let left_open = match &closed.not_closed {
+        Some(_) => " The message it answers was not closed: closed.not_closed says why.",
+        None => "",
+    };
     format!(
         "The message is in {}'s box, waiting. {moved}, and nobody is obliged to read it before \
-         they next open the box.{replaces}",
+         they next open the box.{replaces}{left_open}",
         message.mailbox.as_str(),
     )
 }

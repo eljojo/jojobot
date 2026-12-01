@@ -187,10 +187,19 @@ pub struct Posting {
     pub answered: Option<MessageId>,
     /// The sender's older messages on the thread that the post closed.
     pub older: Vec<MessageId>,
+    /// The message the post answered, when it cannot be closed, and why.
+    pub not_closed: Option<(MessageId, NotClosed)>,
     /// The mail the same call took delivery of, in the order a delivery hands it over.
     pub delivered: Vec<MessageId>,
     pub transitions: Vec<Transition>,
     pub delivery: Option<Delivery>,
+}
+
+/// Why a reply cannot close the message it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotClosed {
+    Unreadable,
+    SetAside,
 }
 
 /// The refusal every verb that addresses a message by id owes: a message set aside, or an
@@ -566,6 +575,16 @@ fn post_effects(
             older_closed.push(id);
         }
     }
+    let not_closed = view.in_reply_to.as_ref().and_then(|answered| {
+        let why = if state.set_aside(answered).is_some() {
+            NotClosed::SetAside
+        } else if state.holds(answered) && state.posted(answered).is_none() {
+            NotClosed::Unreadable
+        } else {
+            return None;
+        };
+        Some((answered.clone(), why))
+    });
     // The intent to push is written with the message, for a box a person owns.
     if let Some(due_at) = push_at
         && to_a_person
@@ -633,6 +652,7 @@ fn post_effects(
             posted: view,
             answered: answered_closed,
             older: older_closed,
+            not_closed,
             delivered,
             transitions,
             delivery,

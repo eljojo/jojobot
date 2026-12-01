@@ -742,3 +742,70 @@ async fn a_reply_that_loses_the_race_to_a_replacement_does_not_claim_to_close_it
         MessageState::Superseded
     );
 }
+
+// ── (8) a reply that cannot close what it answers says so ───────────────────
+
+/// **A reply to a message that is unreadable or set aside is accepted, closes
+/// nothing, and the receipt names that message and why.** The control is a reply
+/// to an ordinary message, which is closed and carries no such block.
+/// `not_closed` and `why` are keys nothing outside this process declares, so
+/// they are pinned.
+#[tokio::test]
+async fn a_reply_names_the_answered_message_it_could_not_close() {
+    let (jojobot, served) = mailbox_world();
+    owning(&jojobot, "otto").await;
+    owning(&jojobot, "gamma").await;
+    let aside = post(&jojobot, "otto", "gamma", None).await;
+    let ordinary = post(&jojobot, "otto", "gamma", None).await;
+    read_everything(&jojobot, "otto").await;
+    jojobot
+        .mark_processed(Parameters(MarkProcessedArgs {
+            message_id: aside.clone(),
+            message_ids: None,
+            notes: None,
+            sid: Some(as_bot(&jojobot, "otto")),
+            request_id: None,
+            quarantine: Some("set aside by the case".into()),
+        }))
+        .await
+        .expect("mark_processed ok");
+    let damaged = MessageId("9001".into());
+    served
+        .unreadable_mail(
+            &mailbox::MailboxName("otto".into()),
+            &damaged,
+            "a cell cannot be read",
+        )
+        .await;
+
+    let mut said = Vec::new();
+    for parent in [damaged.as_str(), aside.as_str()] {
+        let reply = post_receipt(&jojobot, "gamma", "otto", Some(parent)).await;
+        assert!(
+            reply["closed"].get("answered").is_none(),
+            "nothing was closed: {reply}"
+        );
+        assert_eq!(reply["closed"]["not_closed"]["id"], parent, "{reply}");
+        let why = reply["closed"]["not_closed"]["why"]
+            .as_str()
+            .unwrap_or_else(|| panic!("a reason: {reply}"));
+        assert!(
+            !why.is_empty() && !why.contains('\n') && !why.contains("  "),
+            "one readable line: {why:?}"
+        );
+        assert!(
+            reply["postcondition"]
+                .as_str()
+                .is_some_and(|line| line.contains("closed.not_closed")),
+            "{reply}"
+        );
+        said.push(why.to_string());
+    }
+    assert!(said[0].contains("read"), "unreadable: {}", said[0]);
+    assert!(said[1].contains("aside"), "set aside: {}", said[1]);
+    assert_ne!(said[0], said[1]);
+
+    let control = post_receipt(&jojobot, "gamma", "otto", Some(&ordinary)).await;
+    assert_eq!(control["closed"]["answered"], ordinary, "{control}");
+    assert!(control["closed"].get("not_closed").is_none(), "{control}");
+}

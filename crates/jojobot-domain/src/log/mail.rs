@@ -20,9 +20,10 @@ pub use events::{
 pub use handle::{Mail, Processing, PushStart};
 pub use handles::{Handles, Party};
 pub use prepare::{
-    Due, Post, Posting, Prepared, mailbox_view, message_view, prepare_create, prepare_finish_post,
-    prepare_post, prepare_process, prepare_push_result, prepare_push_start, prepare_quarantine,
-    prepare_read_box, prepare_read_message, prepare_repoint, refuse_if_set_aside,
+    Due, NotClosed, Post, Posting, Prepared, mailbox_view, message_view, prepare_create,
+    prepare_finish_post, prepare_post, prepare_process, prepare_push_result, prepare_push_start,
+    prepare_quarantine, prepare_read_box, prepare_read_message, prepare_repoint,
+    refuse_if_set_aside,
 };
 pub use reads::{
     list_mailboxes, message_by_id, message_history, messages_by_id, scan_message_events,
