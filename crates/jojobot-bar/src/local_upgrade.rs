@@ -20,6 +20,7 @@ pub const CASES: &[&str] = &[
     "kitchen_sink::the_kitchen_sink_boots_once_and_reads_every_tolerated_shape",
     "rows_classed_own_still_reach_their_things_on_the_last_deployed_store",
     "runs_in_moment_order::the_runs_of_the_last_deployed_store_read_in_moment_order_on_the_head",
+    "session_import_rows::session_import_matches_the_last_deployed_store_copy_without_rewriting_rows",
     "the_boots_over_a_store_the_deployed_build_filled_log_no_warning_and_no_error",
     "the_current_binary_boots_on_the_last_deployed_store",
     "the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snapshot",
