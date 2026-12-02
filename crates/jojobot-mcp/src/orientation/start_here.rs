@@ -1642,7 +1642,7 @@ mod tests {
 
         let at = |elapsed_secs: i64| {
             Jojobot::new(
-                crate::harness::Served::bare().ports(),
+                served.ports(),
                 search.clone(),
                 mailboxes.clone(),
                 sessions.clone(),
@@ -1745,7 +1745,7 @@ mod tests {
             let registry = Arc::new(crate::sid::SessionRegistry::new());
             let at = |elapsed_secs: i64| {
                 Jojobot::new(
-                    crate::harness::Served::bare().ports(),
+                    served.ports(),
                     search.clone(),
                     mailboxes.clone(),
                     sessions.clone(),
