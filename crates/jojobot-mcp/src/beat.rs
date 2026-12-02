@@ -194,8 +194,7 @@ mod tests {
     /// to the same wrong guess.
     #[tokio::test]
     async fn a_gap_in_a_sessions_own_entry_ids_is_a_beat_and_not_a_lost_write() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -246,8 +245,7 @@ mod tests {
     /// session said about itself.
     #[tokio::test]
     async fn jojobot_writes_one_beat_per_verb_class_and_keeps_its_count() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -308,9 +306,8 @@ mod tests {
     /// is re-derivable: attaching reads it back off the entries.
     #[tokio::test]
     async fn the_beat_tally_survives_a_reconnect() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
-        let first = connection(memory.clone(), store.clone());
+        let first = connection(memory.clone());
         make_bot(&first, "gamma").await;
         let sid = booted(&first, "gamma").await;
         ensure_as(&first, &sid, "alpha").await;
@@ -318,7 +315,7 @@ mod tests {
 
         // A reconnect, then another capture. The handle is the address, so
         // resuming the run in flight is what the reconnect answers with.
-        let second = connection_sharing(memory, store.clone(), first.registry.clone());
+        let second = connection_sharing(memory, first.registry.clone());
         let again = resumed(&second, "gamma").await;
         ensure_as(&second, &again, "milhouse").await;
         capture_as(&second, &again, capture_args("milhouse", "plays chess")).await;
@@ -368,9 +365,8 @@ mod tests {
     /// nothing at all.
     #[tokio::test]
     async fn a_beat_never_names_the_session_it_had_to_open() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
-        let jojobot = connection(memory, store.clone());
+        let jojobot = connection(memory);
         make_bot(&jojobot, "gamma").await;
 
         // A sitting that gets to work without journalling first: the capture's
@@ -421,9 +417,8 @@ mod tests {
     /// one per class that jojobot itself is still keeping".
     #[tokio::test]
     async fn a_hand_edited_beat_is_left_alone_and_the_class_starts_a_fresh_tally() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
-        let first = connection(memory.clone(), store.clone());
+        let first = connection(memory.clone());
         make_bot(&first, "gamma").await;
         let sid = booted(&first, "gamma").await;
         ensure_as(&first, &sid, "alpha").await;
@@ -470,7 +465,7 @@ mod tests {
 
         // A reconnect: the tally is re-read off the chronology, and this line no
         // longer says anything jojobot can count.
-        let second = connection_sharing(memory, store.clone(), first.registry.clone());
+        let second = connection_sharing(memory, first.registry.clone());
         let again = resumed(&second, "gamma").await;
         ensure_as(&second, &again, "milhouse").await;
         capture_as(&second, &again, capture_args("milhouse", "plays chess")).await;
@@ -515,8 +510,7 @@ mod tests {
     /// unambiguous, and the anonymous write must still leave it alone.
     #[tokio::test]
     async fn a_call_carrying_no_sid_writes_no_beats() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         ensure(&jojobot, "alpha").await;
         make_bot(&jojobot, "gamma").await;
 
@@ -589,8 +583,7 @@ mod tests {
     /// a build that beats about nothing at all does not pass half of this.
     #[tokio::test]
     async fn rename_retract_and_merge_each_write_their_own_beat() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -663,8 +656,7 @@ mod tests {
     /// fork into a failure, so it is asserted first.
     #[tokio::test]
     async fn concurrent_same_class_verbs_leave_exactly_one_beat() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "alpha").await;

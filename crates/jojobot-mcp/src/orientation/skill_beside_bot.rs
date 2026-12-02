@@ -133,9 +133,7 @@ impl Jojobot {
 mod tests {
     use super::*;
     use crate::harness::*;
-    use crate::session::testing::{InMemorySessions, with_sessions};
-    use jojobot_domain::session::Sessions;
-    use std::sync::Arc;
+    use crate::session::testing::with_sessions;
 
     async fn fetch(jojobot: &Jojobot, bot: &str, sid: Option<String>) -> serde_json::Value {
         fetch_with(jojobot, Some(bot), sid, |_| {}).await
@@ -184,8 +182,7 @@ mod tests {
     /// its own key, and the fetch begins nothing.
     #[tokio::test]
     async fn a_live_session_fetches_a_skill_beside_its_own_bot() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let live = booted(&jojobot, "gamma").await;
 
@@ -199,11 +196,7 @@ mod tests {
         );
         assert_eq!(fetched["carried_session"], "held", "{fetched}");
         assert!(
-            store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok")
-                .is_empty(),
+            crate::session::probes::runs_of(&jojobot, "bot:gamma").is_empty(),
             "a fetch is a read: it begins nothing"
         );
     }
@@ -211,7 +204,7 @@ mod tests {
     /// A handler with two booted bots, after proving the positive the refusals
     /// rest on: the first bot's own key fetches its skill.
     async fn two_bots() -> (Jojobot, String, String) {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
         let gamma = booted(&jojobot, "gamma").await;
@@ -372,7 +365,7 @@ mod tests {
     /// door that serves a skill beside a bot serves a live one only.
     #[tokio::test]
     async fn a_skill_beside_a_bot_with_the_key_of_an_abandoned_run_is_refused() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let live = booted(&jojobot, "gamma").await;
         crate::session::testing::journal_entry(&jojobot, &live, "a beat").await;

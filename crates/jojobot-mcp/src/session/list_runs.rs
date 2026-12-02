@@ -285,7 +285,7 @@ mod tests {
     /// right and never notices the other.
     #[tokio::test]
     async fn every_state_comes_back_for_a_bot_that_ran_and_nothing_for_one_that_never_did() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
 
@@ -393,7 +393,7 @@ mod tests {
     /// to resume afterward, which is what proves this did not materialize one.
     #[tokio::test]
     async fn list_runs_begins_no_session_for_a_bot_that_has_never_run() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -423,7 +423,7 @@ mod tests {
     /// answer — because reading a bot's runs is not booting it.
     #[tokio::test]
     async fn list_runs_does_not_sweep_a_stale_active_run() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         // Past ABANDONED_AFTER, and never closed — what `start_here`'s own
@@ -473,7 +473,7 @@ mod tests {
     /// identity's runs cannot reach them by asking.
     #[tokio::test]
     async fn list_runs_never_reaches_another_identitys_runs() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
 
@@ -503,7 +503,7 @@ mod tests {
     /// the verb.
     #[tokio::test]
     async fn a_limit_of_no_runs_is_refused_and_a_limit_of_one_reads_one() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         for n in 0..3u32 {
             run(&jojobot, "gamma", n, &format!("run number {n}")).await;
@@ -547,7 +547,7 @@ mod tests {
     /// its ordinary empty answer.
     #[tokio::test]
     async fn an_offset_past_the_last_run_says_it_is_past_the_end() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
         for n in 0..12u32 {
@@ -601,7 +601,7 @@ mod tests {
     /// `list_sent`'s does — and a list that fits carries no marker at all.
     #[tokio::test]
     async fn a_limit_cuts_the_list_and_names_what_it_left_out() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         for n in 0..4u32 {
             run(&jojobot, "gamma", n, &format!("run number {n}")).await;
@@ -656,7 +656,7 @@ mod tests {
     #[tokio::test]
     async fn a_long_history_is_read_in_parts_under_the_ceiling_with_none_twice_and_none_skipped() {
         const RUNS: u32 = 150;
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         for n in 0..RUNS {
             // A focus may hold 200 characters; this one is 176.
@@ -722,7 +722,7 @@ mod tests {
     /// ceiling, so a caller paging by `limit` reads the whole history.
     #[tokio::test]
     async fn an_offset_skips_the_runs_already_read() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         for n in 0..5u32 {
             run(&jojobot, "gamma", n, &format!("run number {n}")).await;
@@ -753,7 +753,7 @@ mod tests {
     /// read**, with its reason and no moment, and the count includes both (rule 130).
     #[tokio::test]
     async fn list_runs_names_an_unreadable_record_beside_the_runs_that_read() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sound = run(&jojobot, "gamma", 1, "shelving").await;
         let damaged = run(&jojobot, "gamma", 2, "a damaged import").await;
@@ -839,7 +839,7 @@ mod tests {
     /// booted.
     #[tokio::test]
     async fn list_runs_without_a_sid_is_blocked_with_the_way_forward() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         let body = blocked(
             &jojobot
                 .list_runs(Parameters(ListRunsArgs {

@@ -1469,7 +1469,6 @@ mod tests {
     use crate::mailboxes::testing::*;
     use crate::memory::DeclareTypeArgs;
     use crate::memory::testing::*;
-    use crate::session::testing::*;
 
     /// **A claim that collides with a real store's own optimistic
     /// concurrency tells the caller to retry, not that the role is

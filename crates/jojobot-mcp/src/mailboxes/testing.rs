@@ -8,7 +8,6 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::SpySearch;
-use jojobot_domain::session::testing::InMemorySessions;
 
 pub(crate) fn mailbox_handler() -> Jojobot {
     mailbox_world().0

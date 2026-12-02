@@ -3538,9 +3538,7 @@ async fn an_over_capacity_refusal_says_how_many_to_archive_and_that_many_is_enou
 /// Paired with the same edit before any run exists, which is refused.
 #[tokio::test]
 async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does() {
-    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
-        jojobot_domain::session::testing::InMemorySessions::new(),
-    ));
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory();
     let bot = "bot:mcp-thought-aging";
     let plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, bot).await;
     let join = || UpdateFactArgs {
@@ -3584,9 +3582,7 @@ async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does
 /// that carries no setting and has the same two runs, which is refused.
 #[tokio::test]
 async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
-    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
-        jojobot_domain::session::testing::InMemorySessions::new(),
-    ));
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory();
     let set = "bot:mcp-thought-aging";
     let unset = "bot:mcp-seats-update";
     let set_plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, set).await;

@@ -700,8 +700,7 @@ mod tests {
     /// answers every read. `None` is answered when the retry is refused for a read that
     /// is not the story's.
     async fn closing_entries_after_a_retry(failing: Option<usize>) -> Option<usize> {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         let card = SessionId(
@@ -768,7 +767,7 @@ mod tests {
     /// session carry this exception.
     #[tokio::test]
     async fn an_open_wrap_window_takes_all_three_session_writes_until_the_second_wrap() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let first_key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &first_key, "started").await;
@@ -910,8 +909,7 @@ mod tests {
     /// on that entry and the story stands as it was last said.
     #[tokio::test]
     async fn an_amend_after_a_reopen_rewrites_the_closing_story_and_then_the_new_entry() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let first_key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &first_key, "started").await;
@@ -979,8 +977,7 @@ mod tests {
     /// the refusals depend on.
     #[tokio::test]
     async fn the_clock_ends_an_open_window_at_the_next_write_of_any_verb() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let first_key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &first_key, "started").await;
@@ -1068,7 +1065,7 @@ mod tests {
     /// written. Letting them through would land them after the window closed.
     #[tokio::test]
     async fn a_lapsed_window_the_store_cannot_end_refuses_every_write_with_retry() {
-        let (jojobot, memory) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, memory) = with_sessions_port_and_memory();
         let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         make_bot(&jojobot, "gamma").await;
         let first_key = booted(&jojobot, "gamma").await;
@@ -1174,8 +1171,7 @@ mod tests {
     #[tokio::test]
     async fn the_reopen_note_matches_what_an_identical_and_a_different_second_wrap_write() {
         for (second_story, closings) in [("first story", 1), ("another story", 2)] {
-            let store = Arc::new(InMemorySessions::new());
-            let jojobot = with_sessions(store.clone());
+            let jojobot = with_sessions();
             make_bot(&jojobot, "gamma").await;
             let first_key = booted(&jojobot, "gamma").await;
             journal_entry(&jojobot, &first_key, "started").await;
@@ -1224,7 +1220,7 @@ mod tests {
     /// The code still reopens the run, and the window it opens keeps the hash.
     #[tokio::test]
     async fn the_wrap_code_is_stored_as_a_hash() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &key, "started").await;
@@ -1267,7 +1263,7 @@ mod tests {
     /// positive.
     #[tokio::test]
     async fn a_window_is_closed_two_hours_after_its_wrap() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let run = seed_run(
             &jojobot,
@@ -1322,8 +1318,7 @@ mod tests {
     /// record — as `closing_focus`, not inside `text`.
     #[tokio::test]
     async fn wrapping_keeps_the_unpublished_focus_as_a_field_and_the_story_unchanged() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -1391,8 +1386,7 @@ mod tests {
     /// the answer states what it left out.
     #[tokio::test]
     async fn a_long_runs_wrap_serves_the_newest_of_its_chronology_and_says_so() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         for nth in 0..20 {
@@ -1453,8 +1447,7 @@ mod tests {
     /// entry the wrap answer itself dropped.
     #[tokio::test]
     async fn the_chronology_note_names_a_call_that_actually_reaches_what_it_left_out() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         for nth in 0..20 {
@@ -1574,8 +1567,7 @@ mod tests {
     /// folded in, and no blank line is left where a flush would have been.
     #[tokio::test]
     async fn wrapping_with_no_unpublished_focus_tells_the_story_alone() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -1704,8 +1696,7 @@ mod tests {
     /// journalling first.
     #[tokio::test]
     async fn a_wrap_can_be_a_first_write_and_the_story_is_prose() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -1735,8 +1726,7 @@ mod tests {
     /// verb on a closed id comes back blocked, in the guards' one shape.
     #[tokio::test]
     async fn a_wrapped_session_refuses_every_further_write() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &sid, "read the hand-off").await;
@@ -1819,8 +1809,7 @@ mod tests {
     /// never journalled.
     #[tokio::test]
     async fn a_wrapped_session_refuses_every_write_outside_the_session_surface() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -2194,8 +2183,7 @@ mod tests {
     /// one's card, tally and chronology exactly where they were.
     #[tokio::test]
     async fn wrapping_another_session_leaves_this_one_running() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         // Somebody else's session, on the same board.

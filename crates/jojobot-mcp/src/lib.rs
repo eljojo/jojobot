@@ -135,8 +135,6 @@ use jojobot_domain::session::{
     BEAT_CLASSES, BEAT_EXAMPLES, Beat, EntryId, JournalEntry, NewEntry, SessionError, SessionId,
     SessionState, beat_text, beats_of,
 };
-#[cfg(test)]
-use jojobot_domain::session::{NewSession, Session};
 use jojobot_domain::text::{self, FRESH_FOCUS, Kept};
 // **The args types keep their crate-root path.** They were `pub` here before
 // the split and something outside may name them; where a type LIVES is this

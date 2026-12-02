@@ -9,7 +9,6 @@ use crate::harness::*;
 use crate::memory::testing::{capture_args, ensure};
 use crate::session::WrapSessionArgs;
 use rmcp::handler::server::wrapper::Parameters;
-use std::sync::Arc;
 
 async fn capture_as(jojobot: &crate::Jojobot, key: &str, content: &str) -> serde_json::Value {
     json_of(
@@ -28,7 +27,7 @@ async fn capture_as(jojobot: &crate::Jojobot, key: &str, content: &str) -> serde
 /// nothing is written.
 #[tokio::test]
 async fn an_unreachable_state_is_still_retry() {
-    let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+    let (jojobot, served) = with_sessions_port_and_memory();
     let (jojobot, faults) = crate::session::faults::SessionFaults::over(&served, jojobot);
     make_bot(&jojobot, "gamma").await;
     ensure(&jojobot, "thread:alpha").await;

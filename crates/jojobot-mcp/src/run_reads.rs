@@ -13,13 +13,11 @@ use crate::harness::*;
 use crate::memory::capture::EntryItem;
 use crate::memory::testing::*;
 use crate::session::faults::SessionFaults;
-use jojobot_domain::session::testing::InMemorySessions;
 
 /// A handler whose reads of the sessions State are counted, a bot with a run that has written
 /// once (so the run has its card), and a list for the writes.
 async fn a_run_with_a_card() -> (crate::Jojobot, Arc<SessionFaults>, String) {
-    let (jojobot, world) =
-        crate::session::testing::with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+    let (jojobot, world) = crate::session::testing::with_sessions_port_and_memory();
     let (jojobot, counting) = SessionFaults::over(&world, jojobot);
     let bot = "bot:lisa";
     ensure(&jojobot, bot).await;

@@ -1021,7 +1021,7 @@ mod tests {
     /// and sends the caller to look rather than guessing for them.
     #[tokio::test]
     async fn a_journal_whose_entry_fails_says_it_cannot_tell() {
-        let (jojobot, memory) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, memory) = with_sessions_port_and_memory();
         let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
@@ -1143,7 +1143,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_journal_whose_focus_fails_says_the_entry_landed() {
-        let (jojobot, memory) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, memory) = with_sessions_port_and_memory();
         let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
@@ -1215,8 +1215,7 @@ mod tests {
     /// instead sends them to fork the work they were trying to continue.
     #[tokio::test]
     async fn writing_to_a_closed_run_says_which_end_it_reached() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let stopped = seeded_closed(
@@ -1399,8 +1398,7 @@ mod tests {
     /// vocabularies about the same run.
     #[tokio::test]
     async fn the_closed_refusal_names_the_sid_the_caller_carries_not_the_internal_id() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let told = seeded_closed(
@@ -1448,8 +1446,7 @@ mod tests {
     /// intentional act" true for the one verb whose job is to start something.
     #[tokio::test]
     async fn booting_writes_no_session_card_until_the_first_write() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let booted = boot(&jojobot, "gamma").await;
@@ -1512,8 +1509,7 @@ mod tests {
             ("over-long", &long, &cut),
         ];
         for (shape, entry, focus) in cases {
-            let store = Arc::new(InMemorySessions::new());
-            let jojobot = with_sessions(store.clone());
+            let jojobot = with_sessions();
             make_bot(&jojobot, "gamma").await;
             let sid = booted(&jojobot, "gamma").await;
 
@@ -1562,8 +1558,7 @@ mod tests {
     /// storage failing.
     #[tokio::test]
     async fn an_explicit_focus_is_still_held_to_the_focus_rules() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -1622,8 +1617,7 @@ mod tests {
     #[tokio::test]
     async fn a_blank_focus_is_refused_before_the_entry_is_appended() {
         for blank in ["", "   "] {
-            let store = Arc::new(InMemorySessions::new());
-            let jojobot = with_sessions(store.clone());
+            let jojobot = with_sessions();
             make_bot(&jojobot, "gamma").await;
             let sid = booted(&jojobot, "gamma").await;
             let journal = |entry: &str, focus: Option<&str>| {
@@ -1681,8 +1675,7 @@ mod tests {
     /// and the wrap writes the story to both the session and the Journal.
     #[tokio::test]
     async fn the_session_arc_through_the_handler() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -1999,7 +1992,7 @@ mod tests {
     /// forward — jojobot will not guess which identity made the call.
     #[tokio::test]
     async fn a_session_verb_without_a_boot_is_blocked_with_the_way_forward() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         let body = json_of(
             &jojobot
                 .journal(Parameters(JournalArgs {

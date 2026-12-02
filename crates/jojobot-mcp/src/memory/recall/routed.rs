@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
-use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};

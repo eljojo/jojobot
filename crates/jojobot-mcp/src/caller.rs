@@ -814,9 +814,8 @@ mod tests {
     /// where a leftover binding would still have somewhere to live.
     #[tokio::test]
     async fn writing_with_another_identitys_sid_leaves_mine_where_it_was() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
-        let jojobot = connection(memory.clone(), store.clone());
+        let jojobot = connection(memory.clone());
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
 
@@ -866,9 +865,8 @@ mod tests {
     /// on this connection.
     #[tokio::test]
     async fn two_identities_on_one_connection_each_keep_their_own_session() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
-        let jojobot = connection(memory.clone(), store.clone());
+        let jojobot = connection(memory.clone());
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
 
@@ -1125,8 +1123,7 @@ mod tests {
     /// write, and a boot has no business reaching a run it did not name.
     #[tokio::test]
     async fn a_failed_boot_leaves_a_live_sid_writing_where_it_was() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         let mine = journal_entry(&jojobot, &sid, "my first beat").await;
@@ -1211,8 +1208,7 @@ mod tests {
     /// than the silence.
     #[tokio::test]
     async fn a_dead_sid_is_refused_by_the_write_verbs_rather_than_swallowed() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         ensure(&jojobot, "alpha").await;
         make_bot(&jojobot, "gamma").await;
         make_box(&jojobot, "somewhere").await;
@@ -1573,7 +1569,7 @@ mod tests {
     /// a beat.
     #[tokio::test]
     async fn concurrent_first_writes_materialize_exactly_one_card() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -1703,7 +1699,7 @@ mod begin_retry {
     /// runs, and the id the whole trace hangs from naming two things.
     #[tokio::test]
     async fn a_begin_that_commits_and_then_fails_leaves_one_run_under_one_sid() {
-        let (jojobot, memory) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, memory) = with_sessions_port_and_memory();
         seed_bot_in(&memory, "gamma").await;
         let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         let sid = booted(&jojobot, "gamma").await;

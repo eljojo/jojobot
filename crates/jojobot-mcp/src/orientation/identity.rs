@@ -1602,8 +1602,7 @@ mod tests {
     /// "withheld" from "there is none" would report the second.
     #[tokio::test]
     async fn a_resumed_boot_does_not_re_ship_the_charter() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         jojobot
             .set_charter(Parameters(SetCharterArgs {
@@ -1677,8 +1676,7 @@ mod tests {
     /// asserted.
     #[tokio::test]
     async fn answering_the_offer_with_new_drops_the_charter_the_same_way() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         jojobot
             .set_charter(Parameters(SetCharterArgs {

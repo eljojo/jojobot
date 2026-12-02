@@ -186,7 +186,7 @@ mod tests {
     /// invents a standing for a caller that has no handle at all.
     #[tokio::test]
     async fn the_probe_says_whether_the_handle_it_was_handed_is_still_held() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let live = booted(&jojobot, "gamma").await;
 
@@ -266,8 +266,7 @@ mod tests {
     /// collapsing into `held` or into each other.
     #[tokio::test]
     async fn the_probe_says_when_a_held_handle_addresses_a_run_that_is_over() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         // Lazy: booted, nothing written yet — no card at all, still held.

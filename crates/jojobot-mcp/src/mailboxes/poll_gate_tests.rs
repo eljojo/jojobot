@@ -58,7 +58,6 @@ use crate::mailboxes::read_mailbox::ReadMailboxArgs;
 use crate::memory::testing::SpySearch;
 use crate::orientation::OrientArgs;
 use crate::session::testing::{Fault, FaultsAppendsNaming, served_over_store};
-use jojobot_domain::session::testing::InMemorySessions;
 use rmcp::handler::server::wrapper::Parameters;
 
 /// One world: a store whose writes to one thing wait for a gate, which holds the one writer
@@ -69,7 +68,6 @@ struct World {
     gate: Arc<Gate>,
     entered: Arc<AtomicUsize>,
     blocker: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    sessions: Arc<InMemorySessions>,
     teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
     registry: Arc<crate::sid::SessionRegistry>,
 }
@@ -83,7 +81,6 @@ impl World {
             gate: Arc::default(),
             entered: Arc::default(),
             blocker: Default::default(),
-            sessions: Arc::new(InMemorySessions::new()),
             teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             registry: Arc::new(crate::sid::SessionRegistry::new()),
         }

@@ -6,9 +6,8 @@ use super::*;
 use crate::harness::*;
 use crate::memory::testing::{Down, healthy_and_down};
 use crate::orientation::OrientArgs;
-use crate::session::testing::{InMemorySessions, with_sessions};
+use crate::session::testing::with_sessions;
 use jojobot_domain::session::SessionState;
-use std::sync::Arc;
 
 /// A new run of `bot` that claims `role` at the door: the whole boot answer.
 async fn claiming(jojobot: &Jojobot, bot: &str, role: &str) -> serde_json::Value {
@@ -167,7 +166,7 @@ async fn journalled(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
 /// an active run.
 #[tokio::test]
 async fn a_swept_run_is_refused_naming_no_displacing_run() {
-    let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+    let jojobot = with_sessions();
     make_bot(&jojobot, "gamma").await;
     // Another run of the bot holds a role, so there is a run a refusal could name.
     let holder = claiming(&jojobot, "gamma", "dev-dispatch").await;
@@ -300,8 +299,7 @@ async fn a_holder_that_lost_only_the_claimed_role_is_told_at_once() {
 /// so, because the holder still runs and has no other way to learn it.
 #[tokio::test]
 async fn a_holder_whose_close_cannot_be_kept_is_named_to_the_claimant() {
-    let (jojobot, world) =
-        crate::session::testing::with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+    let (jojobot, world) = crate::session::testing::with_sessions_port_and_memory();
     let (jojobot, faults) = crate::session::faults::SessionFaults::over(&world, jojobot);
     make_bot(&jojobot, "gamma").await;
 

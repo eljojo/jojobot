@@ -12,7 +12,6 @@ use super::*;
 use crate::memory::testing::{SpySearch, add_args};
 use jojobot_domain::log::mail::Mail;
 
-use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use rmcp::handler::server::wrapper::Parameters;
 

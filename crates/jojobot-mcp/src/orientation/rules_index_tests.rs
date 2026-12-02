@@ -7,8 +7,6 @@ use crate::memory::testing::{capture_args, capture_ok};
 use crate::session::testing::{fixture_sid, with_sessions};
 use jojobot_domain::memory::{EntityId, Fact};
 use jojobot_domain::session::SessionState;
-use jojobot_domain::session::testing::InMemorySessions;
-use std::sync::Arc;
 
 async fn unseated_rule() -> Fact {
     Served::plain()
@@ -270,7 +268,7 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
 /// a bot with no rules none of it.
 #[tokio::test]
 async fn the_off_the_tree_warning_rides_every_named_boot_ahead_of_the_charter() {
-    let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+    let jojobot = with_sessions();
     make_bot(&jojobot, "gamma").await;
     for content in ["checks the board first", "reports at the end of each piece"] {
         capture_ok(&jojobot, capture_args("bot:gamma", content)).await;

@@ -724,11 +724,7 @@ mod tests {
     async fn a_renamed_bots_session_survives_a_restart() {
         use crate::session::testing::journal_entry;
 
-        use jojobot_domain::session::testing::InMemorySessions;
-
-        let (jojobot, memory) = crate::session::testing::with_sessions_port_and_memory(
-            std::sync::Arc::new(InMemorySessions::new()),
-        );
+        let (jojobot, memory) = crate::session::testing::with_sessions_port_and_memory();
         crate::harness::seed_bot_in(&memory, "gamma").await;
 
         let writer = booted(&jojobot, "gamma").await;
@@ -751,11 +747,7 @@ mod tests {
             .expect("the log rebuilds the registry")
             .recovered;
         assert_eq!(recovered, 1, "one handle recovered");
-        let restarted = crate::session::testing::connection_sharing(
-            memory,
-            std::sync::Arc::new(InMemorySessions::new()),
-            rebuilt,
-        );
+        let restarted = crate::session::testing::connection_sharing(memory, rebuilt);
 
         // Booted under the NEW name, offered the OLD handle as the resume
         // answer — and it resumes, with the OLD story intact.
@@ -1071,7 +1063,6 @@ mod tests {
     /// views beside it.
     #[tokio::test]
     async fn a_supplied_handles_rename_is_blocked_rather_than_a_client_error() {
-        use jojobot_domain::session::testing::InMemorySessions;
         use jojobot_domain::teaching::testing::InMemoryTeachings;
 
         let mail_world = crate::harness::Served::bare_supplying(&crate::provisions());

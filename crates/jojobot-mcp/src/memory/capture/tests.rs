@@ -2807,9 +2807,7 @@ async fn a_multi_line_claim_is_told_where_the_rest_goes() {
 /// not counting.
 #[tokio::test]
 async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
-    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
-        jojobot_domain::session::testing::InMemorySessions::new(),
-    ));
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory();
     let bot = "bot:mcp-thought-aging";
     ensure(&jojobot, bot).await;
     capture_ok(
@@ -2933,9 +2931,7 @@ async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
 async fn a_full_room_of_one_old_thought(
     threshold: Option<&str>,
 ) -> (Jojobot, &'static str, String) {
-    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
-        jojobot_domain::session::testing::InMemorySessions::new(),
-    ));
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory();
     let bot = "bot:mcp-thought-aging";
     ensure(&jojobot, bot).await;
     let mut fields: std::collections::BTreeMap<String, String> = [(
@@ -3479,9 +3475,7 @@ async fn a_borrow_lands_visibly_and_a_second_one_is_refused() {
 /// makes and refuses the next.
 #[tokio::test]
 async fn a_borrow_receipt_keeps_the_reserve_notice_when_the_runs_cannot_be_read() {
-    let (jojobot, world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
-        jojobot_domain::session::testing::InMemorySessions::new(),
-    ));
+    let (jojobot, world) = crate::session::testing::with_sessions_port_and_memory();
     let (jojobot, faults) = crate::session::faults::SessionFaults::over(&world, jojobot);
     ensure(&jojobot, "thing:jukebox").await;
     ensure(&jojobot, "thing:battery").await;

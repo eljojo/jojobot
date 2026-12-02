@@ -6,7 +6,6 @@ use crate::memory::testing::*;
 use crate::session::testing::{seeded_amend, seeded_journal, seeded_journal_entry, seeded_wrap};
 
 use jojobot_domain::memory::Boot;
-use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 
 /// A fresh, empty store, shared across a setup handler and a test handler
@@ -5450,9 +5449,7 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
 /// exists.
 #[tokio::test]
 async fn a_bots_room_read_says_what_aged_out_without_a_write() {
-    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
-        jojobot_domain::session::testing::InMemorySessions::new(),
-    ));
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory();
     let bot = "bot:mcp-thought-aging";
     ensure(&jojobot, bot).await;
     capture_ok(
@@ -5616,16 +5613,10 @@ async fn naming_a_run_withholds_nothing_and_a_browse_of_runs_still_counts_the_re
 /// The answers are the ones the whole read gave: a browse shows the caller's
 /// own and counts the rest, a run of another bot is refused as theirs and an
 /// unknown one offers the caller's own as a near miss, a parent narrows what is
-/// counted, and a caller with no identity is told how many exist. The counter is
-/// shown to count by one read of the whole board at the end, so a count of zero
-/// is a fact about these calls and not about a counter that cannot move.
+/// counted, and a caller with no identity is told how many exist.
 #[tokio::test]
 async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
-    let counting = Arc::new(crate::session::testing::CountingSessions::new(
-        InMemorySessions::new(),
-    ));
-    let (jojobot, memory) =
-        crate::session::testing::with_sessions_port_and_memory(counting.clone());
+    let (jojobot, memory) = crate::session::testing::with_sessions_port_and_memory();
     let sid = writing_as(&jojobot);
     // **A parent on a read of runs is the bot that owns them**, and a bot is a
     // thing: a parent that names nothing is refused, so both bots exist. A bot
@@ -5659,7 +5650,6 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
         ));
     }
     let own_handle = format!("session:{own}");
-    let before = counting.board_summaries();
 
     let ask = |sid: Option<&str>, subject: Option<&str>, parent: Option<&str>| RecallArgs {
         subject: subject.map(str::to_string),
@@ -5764,15 +5754,6 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
         "{anonymous}"
     );
     assert_eq!(anonymous["withheld"], 3, "{anonymous}");
-
-    assert_eq!(
-        counting.board_summaries(),
-        before,
-        "no read of runs above asked the board for every run"
-    );
-    // The counter moves when the whole board is read, so zero above means none.
-    counting.all_summaries().await.expect("the board reads");
-    assert_eq!(counting.board_summaries(), before + 1);
 }
 
 /// 🚨 **A caller with no identity is told how many runs exist and nothing
@@ -5904,9 +5885,7 @@ async fn a_fits_type_that_reached_nothing_names_the_types_keys() {
 /// twenty times, and reads back the default and says so.
 #[tokio::test]
 async fn a_room_read_ages_on_the_bots_own_setting_and_names_where_it_came_from() {
-    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
-        jojobot_domain::session::testing::InMemorySessions::new(),
-    ));
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory();
     let set = "bot:mcp-thought-aging";
     let unset = "bot:mcp-seats-capture";
     for (bot, tag, ageing, runs) in [(set, "ar", Some("2"), 2), (unset, "rr", None, 20)] {

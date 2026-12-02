@@ -1,7 +1,6 @@
 use super::*;
 use jojobot_adapters::search::{IndexedMailboxes, Retrieval};
 
-use jojobot_domain::session::testing::InMemorySessions;
 use jojobot_domain::teaching::testing::InMemoryTeachings;
 use serde_json::json;
 

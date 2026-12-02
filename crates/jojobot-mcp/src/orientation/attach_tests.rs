@@ -23,8 +23,7 @@ mod tests {
     /// changed in the process and not on the record is one a restart loses.
     #[tokio::test]
     async fn a_resume_moves_the_zone_only_when_it_names_one() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let sid = booted_in(&jojobot, "gamma", "Europe/Madrid", None).await;
@@ -162,7 +161,7 @@ mod tests {
     /// something, and there is nothing for it to address.
     #[tokio::test]
     async fn an_anonymous_boot_hands_back_no_handle_at_all() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let body = json_of(
@@ -226,8 +225,7 @@ mod tests {
     /// rules.
     #[tokio::test]
     async fn a_wrapped_runs_story_reaches_the_door_and_is_not_offered_to_resume() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let sid = booted(&jojobot, "gamma").await;
@@ -291,8 +289,7 @@ mod tests {
     #[tokio::test]
     async fn the_handover_is_the_run_that_wrapped_most_recently_not_the_one_that_started_most_recently()
      {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let now = jiff::Timestamp::now();
 
@@ -377,8 +374,7 @@ mod tests {
     /// reopened run and the afterthought.
     #[tokio::test]
     async fn the_handover_follows_the_wrap_and_not_the_last_write_of_a_reopened_run() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let now = jiff::Timestamp::now();
         // A reopened run takes writes only inside its two hours, so the wraps and the
@@ -453,8 +449,7 @@ mod tests {
     /// beside it is a run with no such entry, whose last entry is still its story.
     #[tokio::test]
     async fn the_handover_of_a_run_reopened_in_the_old_shape_is_its_closing_entry() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let now = jiff::Timestamp::now();
         let minutes = |m: i64| now - jiff::SignedDuration::from_mins(m);
@@ -520,7 +515,7 @@ mod tests {
     /// — and a reader who has to infer which will eventually infer wrong.
     #[tokio::test]
     async fn a_door_with_no_handover_says_so_rather_than_omitting_it() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let body = boot(&jojobot, "gamma").await;
@@ -545,8 +540,7 @@ mod tests {
     /// the caller ask a second time for the address would invent one.
     #[tokio::test]
     async fn a_boot_with_nothing_to_resume_hands_back_a_handle_at_once() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let body = boot(&jojobot, "gamma").await;
@@ -579,8 +573,7 @@ mod tests {
     /// tells two runs of one identity apart.
     #[tokio::test]
     async fn a_resumable_session_comes_back_as_a_choice_and_no_handle() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         // A distinct handle per run — see the note in the two-handles test: one
@@ -642,8 +635,7 @@ mod tests {
     /// choosing new returns a different handle and leaves the old run alone.
     #[tokio::test]
     async fn resuming_returns_that_session_s_handle_and_new_returns_another() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let begun = seed_run(
             &jojobot,
@@ -714,13 +706,8 @@ mod tests {
     /// silently re-pointed every agent at nothing.
     #[tokio::test]
     async fn a_handle_written_on_the_card_survives_a_restart() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
-        let jojobot = connection_sharing(
-            memory.clone(),
-            store.clone(),
-            Arc::new(sid::SessionRegistry::new()),
-        );
+        let jojobot = connection_sharing(memory.clone(), Arc::new(sid::SessionRegistry::new()));
         seed_bot_in(&memory, "gamma").await;
 
         let handle = sid_of(&boot(&jojobot, "gamma").await).expect("a handle");
@@ -748,7 +735,7 @@ mod tests {
             1,
             "one handle recovered"
         );
-        let restarted = connection_sharing(memory, store.clone(), rebuilt);
+        let restarted = connection_sharing(memory, rebuilt);
 
         // The key still opens the run it opened before the restart.
         assert_eq!(
@@ -777,13 +764,8 @@ mod tests {
     /// [`a_handle_written_on_the_card_survives_a_restart`]'s own shape.
     #[tokio::test]
     async fn a_moved_day_survives_a_restart() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
-        let jojobot = connection_sharing(
-            memory.clone(),
-            store.clone(),
-            Arc::new(sid::SessionRegistry::new()),
-        );
+        let jojobot = connection_sharing(memory.clone(), Arc::new(sid::SessionRegistry::new()));
         seed_bot_in(&memory, "gamma").await;
 
         let handle = sid_of(&boot_on(&jojobot, "gamma", "2026-03-15").await).expect("a handle");
@@ -800,7 +782,7 @@ mod tests {
         // before the first request.
         let rebuilt = Arc::new(sid::SessionRegistry::new());
         rebuild_into(&jojobot, &rebuilt);
-        let restarted = connection_sharing(memory, store, rebuilt);
+        let restarted = connection_sharing(memory, rebuilt);
 
         let resumed = boot_answering(&restarted, "gamma", &handle).await;
         let note = resumed["session"]["day_note"]
@@ -881,11 +863,7 @@ mod tests {
     async fn a_card_with_no_stored_handle_is_offered_one_on_the_spot() {
         let registry = Arc::new(sid::SessionRegistry::new());
         let memory = crate::harness::Served::before_the_sessions_import();
-        let jojobot = connection_sharing(
-            memory.clone(),
-            Arc::new(InMemorySessions::new()),
-            registry.clone(),
-        );
+        let jojobot = connection_sharing(memory.clone(), registry.clone());
         seed_bot_in(&memory, "gamma").await;
         // What an older jojobot's card looks like: it carries no stored handle.
         import_legacy_run(&memory, "gamma", "t900", "from before handles were stored").await;
@@ -895,10 +873,7 @@ mod tests {
             "a card with no stored name is taken in under its own id"
         );
         assert_eq!(
-            registry
-                .lookup_name("t900")
-                .expect("held under its id")
-                .key,
+            registry.lookup_name("t900").expect("held under its id").key,
             sid::KeyState::Void,
             "…holding no key"
         );
@@ -1032,8 +1007,7 @@ mod tests {
     /// whole bug class deleted instead of guarded against downstream.
     #[tokio::test]
     async fn a_handle_belonging_to_another_identity_is_refused() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store);
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
 
@@ -1086,8 +1060,7 @@ mod tests {
     /// derived from what its session is doing.
     #[tokio::test]
     async fn two_sessions_on_one_focus_get_different_and_opaque_handles() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let focus = "chasing the flaky test";
@@ -1143,8 +1116,7 @@ mod tests {
     /// construction.
     #[tokio::test]
     async fn resuming_an_abandoned_run_reopens_it_and_continues_the_record() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let stopped = abandoned_seed(&jojobot, "gamma", "reading the hand-off", 30).await;
         rebuild_into(&jojobot, &jojobot.registry);
@@ -1193,10 +1165,9 @@ mod tests {
     /// holds still addresses it, and resuming it still works.
     #[tokio::test]
     async fn an_old_abandoned_run_is_not_offered_and_is_still_resumable() {
-        let store = Arc::new(InMemorySessions::new());
         let registry = crate::harness::seeded_registry();
         let memory = crate::harness::Served::bare();
-        let jojobot = connection_sharing(memory.clone(), store.clone(), registry.clone());
+        let jojobot = connection_sharing(memory.clone(), registry.clone());
         seed_bot_in(&memory, "gamma").await;
         let ancient =
             abandoned_seed(&jojobot, "gamma", "something from last winter", 24 * 240).await;
@@ -1227,8 +1198,7 @@ mod tests {
     /// history nobody asked for.
     #[tokio::test]
     async fn the_offer_carries_every_live_run_and_only_the_newest_abandoned_one() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         abandoned_seed(&jojobot, "gamma", "the oldest stop", 100).await;
@@ -1266,10 +1236,9 @@ mod tests {
     /// finished.
     #[tokio::test]
     async fn a_wrapped_run_is_never_offered_and_never_reopens() {
-        let store = Arc::new(InMemorySessions::new());
         let registry = crate::harness::seeded_registry();
         let memory = crate::harness::Served::bare();
-        let jojobot = connection_sharing(memory.clone(), store.clone(), registry.clone());
+        let jojobot = connection_sharing(memory.clone(), registry.clone());
         seed_bot_in(&memory, "gamma").await;
 
         let told = seed_run(
@@ -1348,17 +1317,16 @@ mod tests {
     /// open on purpose, for somebody who has not arrived yet.
     #[tokio::test]
     async fn booting_again_is_offered_the_session_in_flight() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
         let registry = crate::harness::seeded_registry();
-        let first = connection_sharing(memory.clone(), store.clone(), registry.clone());
+        let first = connection_sharing(memory.clone(), registry.clone());
         make_bot(&first, "gamma").await;
         let sid = booted(&first, "gamma").await;
         let started = journal_entry(&first, &sid, "read the hand-off").await;
 
         // A different connection over the same worlds, exactly as a reconnect
         // builds one — a fresh binding, so anything it knows it read.
-        let second = connection_sharing(memory, store.clone(), registry);
+        let second = connection_sharing(memory, registry);
         let offered = boot(&second, "gamma").await;
         assert!(
             sid_of(&offered).is_none(),
@@ -1396,7 +1364,6 @@ mod tests {
     /// is itself a write.
     #[tokio::test]
     async fn two_sequential_boots_with_nothing_written_between_them_do_not_see_each_other() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
         let registry = crate::harness::seeded_registry();
 
@@ -1404,11 +1371,11 @@ mod tests {
         // identity, whose boot inside `make_bot` would otherwise land a
         // session card on the very bot this case is trying to leave
         // untouched.
-        let first = connection_sharing(memory.clone(), store.clone(), registry.clone());
+        let first = connection_sharing(memory.clone(), registry.clone());
         make_bot(&first, "milhouse").await;
         boot(&first, "milhouse").await;
 
-        let second = connection_sharing(memory, store, registry);
+        let second = connection_sharing(memory, registry);
         let after = boot(&second, "milhouse").await;
         assert!(
             sid_of(&after).is_some(),
@@ -1426,11 +1393,10 @@ mod tests {
     /// journal beat.
     #[tokio::test]
     async fn a_granted_claim_alone_leaves_the_session_live_for_the_next_boot() {
-        let store = Arc::new(InMemorySessions::new());
         let memory = crate::harness::Served::bare();
         let registry = crate::harness::seeded_registry();
 
-        let first = connection_sharing(memory.clone(), store.clone(), registry.clone());
+        let first = connection_sharing(memory.clone(), registry.clone());
         make_bot(&first, "gamma").await;
         let claimed = json_of(
             &first
@@ -1458,7 +1424,7 @@ mod tests {
         assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
         let holder_run = run_of(&claimed).expect("a run name");
 
-        let second = connection_sharing(memory, store, registry);
+        let second = connection_sharing(memory, registry);
         let offered = boot(&second, "gamma").await;
         assert!(
             sid_of(&offered).is_none(),
@@ -1475,8 +1441,7 @@ mod tests {
     /// one.
     #[tokio::test]
     async fn a_refused_claim_leaves_no_session_record_beside_the_granted_one() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
 
@@ -1625,8 +1590,7 @@ mod tests {
     /// its absence above is the code's doing.
     #[tokio::test]
     async fn a_wrap_code_sweeps_nothing_and_takes_no_role() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let stale = seed_run(
             &jojobot,
@@ -1709,7 +1673,7 @@ mod tests {
     async fn a_code_is_refused_when_a_newer_run_exists_even_if_its_window_could_not_be_cleared() {
         // On the log a newer run's start ends the windows of the bot's older runs in its own
         // batch, so the clear cannot fail apart from the start: the code is refused all the same.
-        let (jojobot, _served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, _served) = with_sessions_port_and_memory();
         make_bot(&jojobot, "gamma").await;
         let (_, code) = wrapped_with_a_code(&jojobot, 5, "t003").await;
         seed_run(
@@ -1744,8 +1708,7 @@ mod tests {
     /// it would make the sweep a way of losing work rather than of marking it.
     #[tokio::test]
     async fn a_stale_session_is_swept_to_abandoned_at_the_next_boot() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         // Begun two days ago and never touched since.
@@ -1822,8 +1785,7 @@ mod tests {
     /// handed advice about an argument it already used.
     #[tokio::test]
     async fn a_boot_says_which_frame_it_swept_in_and_how_to_state_another() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let quiet = boot(&jojobot, "gamma").await;
@@ -1864,8 +1826,7 @@ mod tests {
     #[tokio::test]
     async fn a_plain_boot_carries_no_swept_in_and_each_boot_that_needs_it_does() {
         let zone = "America/New_York";
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let plain = boot_in_zone(&jojobot, "gamma", zone, None).await;
@@ -1909,8 +1870,7 @@ mod tests {
 
         // A server acting out a day.
         let day: jiff::civil::Date = "2026-06-01".parse().expect("a day");
-        let acting = with_sessions(Arc::new(InMemorySessions::new()))
-            .on_clock(jojobot_domain::clock::Clock::stating(day));
+        let acting = with_sessions().on_clock(jojobot_domain::clock::Clock::stating(day));
         make_bot(&acting, "gamma").await;
         let booted = boot_in_zone(&acting, "gamma", zone, None).await;
         assert_eq!(
@@ -1936,9 +1896,7 @@ mod tests {
     #[tokio::test]
     async fn a_boot_on_a_server_acting_out_a_day_names_that_day_rather_than_asking_for_one() {
         let day: jiff::civil::Date = "2026-06-01".parse().expect("a day");
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot =
-            with_sessions(store.clone()).on_clock(jojobot_domain::clock::Clock::stating(day));
+        let jojobot = with_sessions().on_clock(jojobot_domain::clock::Clock::stating(day));
         make_bot(&jojobot, "gamma").await;
 
         let acting = boot(&jojobot, "gamma").await;
@@ -1954,7 +1912,7 @@ mod tests {
 
         // The ordinary server is unchanged, which is what says the arm above is
         // an addition rather than the advice being dropped for everybody.
-        let ordinary = with_sessions(Arc::new(InMemorySessions::new()));
+        let ordinary = with_sessions();
         make_bot(&ordinary, "gamma").await;
         let plain = boot(&ordinary, "gamma").await["session"]["swept_in"].to_string();
         assert!(
@@ -2016,8 +1974,7 @@ mod tests {
     /// being offered it back is the point.
     #[tokio::test]
     async fn a_recent_session_is_offered_back_rather_than_swept() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let recent = seed_run(
             &jojobot,
@@ -2151,8 +2108,7 @@ mod tests {
     #[tokio::test]
     async fn a_racing_boot_writes_nothing_the_first_write_can_lose() {
         for boot_first in [true, false] {
-            let (jojobot, served) =
-                with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+            let (jojobot, served) = with_sessions_port_and_memory();
             let (jojobot, faults) = SessionFaults::over(&served, jojobot);
             faults.yielding(true);
             make_bot(&jojobot, "gamma").await;
@@ -2253,8 +2209,7 @@ mod tests {
     #[tokio::test]
     async fn a_boot_reading_the_board_mid_write_offers_the_handle_the_run_has() {
         for boot_first in [true, false] {
-            let (jojobot, served) =
-                with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+            let (jojobot, served) = with_sessions_port_and_memory();
             let (jojobot, faults) = SessionFaults::over(&served, jojobot);
             faults.yielding(true);
             make_bot(&jojobot, "gamma").await;
@@ -2320,8 +2275,7 @@ mod tests {
     /// was there, the number it held was not the number that ships.
     #[tokio::test]
     async fn short_beats_are_bounded_by_what_they_render_as() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         // Short enough that the text alone fits the budget several times over:
@@ -2375,8 +2329,7 @@ mod tests {
     /// chronology.
     #[tokio::test]
     async fn a_resumed_boot_carries_the_newest_beats_and_says_what_it_left_out() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         // Dense beats, the shape a real chronology has: a resume note runs to
@@ -2475,8 +2428,7 @@ mod tests {
     /// boot always gets it.
     #[tokio::test]
     async fn a_rules_free_bot_with_a_long_chronology_fits_the_ceiling_and_still_gets_its_core() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         for nth in 0..20 {
@@ -2510,8 +2462,7 @@ mod tests {
     /// calls the rest elided.
     #[tokio::test]
     async fn a_short_chronology_comes_back_whole() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         for nth in 0..3 {
@@ -2546,8 +2497,7 @@ mod tests {
         // A boot sweeping one stale run and a boot sweeping four lend the State the same
         // number of times: nothing in it reads once for each run.
         async fn lends_for(stale: usize) -> usize {
-            let (jojobot, served) =
-                with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+            let (jojobot, served) = with_sessions_port_and_memory();
             let (jojobot, faults) = SessionFaults::over(&served, jojobot);
             make_bot(&jojobot, "gamma").await;
             for nth in 0..stale {
@@ -2585,9 +2535,8 @@ mod tests {
         use jojobot_domain::voucher::{Voucher, VoucherState};
         for step in ["list", "read", "write"] {
             let world = Served::plain();
-            let sessions = Arc::new(InMemorySessions::new());
             let registry = seeded_registry();
-            let jojobot = connection_sharing(world.clone(), sessions.clone(), registry.clone());
+            let jojobot = connection_sharing(world.clone(), registry.clone());
             name_the_operator(&jojobot, "milhouse").await;
             make_bot(&jojobot, "gamma").await;
             let key = booted(&jojobot, "gamma").await;
@@ -2672,8 +2621,7 @@ mod tests {
     /// is held by the registry and opens the run.
     #[tokio::test]
     async fn a_wrap_code_for_a_run_the_registry_never_met_hands_back_a_key_that_opens_it() {
-        let store = Arc::new(InMemorySessions::new());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
+        let (jojobot, _memory) = with_sessions_port_and_memory();
         make_bot(&jojobot, "gamma").await;
         let (_wrapped, code) = wrapped_with_a_code(&jojobot, 5, "bcd345").await;
         rebuild_into(&jojobot, &jojobot.registry);
@@ -2700,8 +2648,7 @@ mod tests {
     #[tokio::test]
     async fn a_wrap_code_is_good_for_two_hours_after_the_wrap_and_not_after() {
         for (tens_of_minutes, opens) in [(5, true), (30, false)] {
-            let store = Arc::new(InMemorySessions::new());
-            let jojobot = with_sessions(store.clone());
+            let jojobot = with_sessions();
             make_bot(&jojobot, "gamma").await;
             let (wrapped, code) = wrapped_with_a_code(&jojobot, tens_of_minutes, "bcd345").await;
 
@@ -2744,7 +2691,7 @@ mod tests {
     /// store answers.
     #[tokio::test]
     async fn a_wrap_code_whose_key_cannot_be_issued_is_not_spent() {
-        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, served) = with_sessions_port_and_memory();
         let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         make_bot(&jojobot, "gamma").await;
         let (wrapped, code) = wrapped_with_a_code(&jojobot, 5, "bcd345").await;
@@ -2772,7 +2719,7 @@ mod tests {
     #[tokio::test]
     async fn a_wrap_code_whose_window_cannot_be_opened_leaves_no_live_key_and_goes_through_on_retry()
      {
-        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, served) = with_sessions_port_and_memory();
         let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         make_bot(&jojobot, "gamma").await;
         let (wrapped, code) = wrapped_with_a_code(&jojobot, 5, "bcd345").await;
@@ -2851,7 +2798,6 @@ mod tests {
             }
         }
 
-        let store = Arc::new(InMemorySessions::new());
         let mail_world = crate::harness::Served::plain();
         let jojobot = Jojobot::new(
             mail_world.ports(),
@@ -2898,7 +2844,7 @@ mod tests {
     /// no key and leaves the run stopped; the next resume reopens it.
     #[tokio::test]
     async fn a_resume_whose_reopen_is_refused_leaves_the_run_stopped_and_goes_through_on_retry() {
-        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, served) = with_sessions_port_and_memory();
         let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
@@ -2942,8 +2888,7 @@ mod tests {
     /// vouchers it holds, what it was taught and its key state are as they were.
     #[tokio::test]
     async fn a_wrapped_run_resumed_by_its_name_is_refused_with_its_key_state_as_it_was() {
-        let store = Arc::new(InMemorySessions::new());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
+        let (jojobot, _memory) = with_sessions_port_and_memory();
         make_bot(&jojobot, "gamma").await;
         // A run whose key the wrap took away: keyed while it ran, then wrapped with its
         // window offered.
@@ -3119,8 +3064,7 @@ mod tests {
     /// that was just taken and is handed no key.
     #[tokio::test]
     async fn a_second_pick_up_of_a_keyless_run_inside_the_lease_is_handed_no_key() {
-        let store = Arc::new(InMemorySessions::new());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
+        let (jojobot, _memory) = with_sessions_port_and_memory();
         let jojobot = jojobot.quiet_after(jiff::SignedDuration::from_mins(45));
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
@@ -3157,8 +3101,7 @@ mod tests {
     /// a keyed run at a swap of its name for a key: there is none.
     #[tokio::test]
     async fn a_resume_refused_for_a_keyless_run_is_refused_as_a_keyed_run_is() {
-        let store = Arc::new(InMemorySessions::new());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
+        let (jojobot, _memory) = with_sessions_port_and_memory();
         let jojobot = jojobot.quiet_after(jiff::SignedDuration::from_mins(45));
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
@@ -3192,9 +3135,8 @@ mod tests {
     /// the offer of a stopped run and in the refusal of a name picked up too soon.
     #[tokio::test]
     async fn the_offer_and_the_refusal_state_the_handlers_quiet_period() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone()).quiet_after(jiff::SignedDuration::from_mins(7));
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions().quiet_after(jiff::SignedDuration::from_mins(7));
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
 
         let offering = boot(&jojobot, "gamma").await;
         let how = offering["session"]["how_to_proceed"]
@@ -3234,7 +3176,7 @@ mod tests {
     /// **A bot with a wrapped run behind it, a run to pick up, one carried rule
     /// and one rule at home**: the shape whose offering boot ships every part an
     /// answer to the offer then leaves out.
-    async fn a_bot_whose_boot_offers_a_run(jojobot: &Jojobot, _store: &InMemorySessions) {
+    async fn a_bot_whose_boot_offers_a_run(jojobot: &Jojobot) {
         make_bot(jojobot, "gamma").await;
         capture_ok(
             jojobot,
@@ -3365,9 +3307,8 @@ mod tests {
     /// as named, ships them again.
     #[tokio::test]
     async fn the_answer_to_the_offer_leaves_out_what_the_offer_shipped() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         rebuild_into(&jojobot, &jojobot.registry);
 
         let offering = boot(&jojobot, "gamma").await;
@@ -3435,9 +3376,8 @@ mod tests {
     /// still told where the essay went.
     #[tokio::test]
     async fn answering_the_offer_with_new_leaves_out_the_same_parts() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         let offering = boot(&jojobot, "gamma").await;
         assert_every_part_shipped(&offering);
         let code = the_offer_code(&offering);
@@ -3460,8 +3400,7 @@ mod tests {
     /// out on the same bot.
     #[tokio::test]
     async fn a_wrap_code_answer_still_ships_every_part() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         capture_ok(
             &jojobot,
@@ -3499,9 +3438,8 @@ mod tests {
     /// parts out on the same bot.
     #[tokio::test]
     async fn an_answer_with_no_code_is_the_full_boot() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         rebuild_into(&jojobot, &jojobot.registry);
         let offering = boot(&jojobot, "gamma").await;
         let run = offering["session"]["choices"][0]["run"]
@@ -3529,9 +3467,8 @@ mod tests {
     /// try, still gives the short answer, and a second use of it does not.
     #[tokio::test]
     async fn a_code_of_another_bot_or_one_already_used_gives_the_full_boot() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         make_bot(&jojobot, "delta").await;
         let code = the_offer_code(&boot(&jojobot, "gamma").await);
 
@@ -3557,9 +3494,8 @@ mod tests {
     /// answer, so the whole boot comes from the report and not from the code.
     #[tokio::test]
     async fn a_compaction_report_gets_the_full_boot_even_with_resume_and_a_live_code() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         let code = the_offer_code(&boot(&jojobot, "gamma").await);
         let live = answer_the_offer(&jojobot, "new", None, None).await;
         let sid = live["session"]["sid"].as_str().expect("a key").to_string();
@@ -3600,9 +3536,8 @@ mod tests {
     /// the same `resume: new` with no report starts another run.
     #[tokio::test]
     async fn a_compaction_report_keeps_its_run_even_with_resume_new() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         let live = answer_the_offer(&jojobot, "new", None, None).await;
         let sid = live["session"]["sid"].as_str().expect("a key").to_string();
         let run = live["session"]["run"].as_str().expect("a run").to_string();
@@ -3643,9 +3578,8 @@ mod tests {
     /// leaves the charter out and says so.
     #[tokio::test]
     async fn a_compaction_report_carries_the_charter_even_with_resume() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         jojobot
             .set_charter(Parameters(SetCharterArgs {
                 request_id: None,
@@ -3739,9 +3673,8 @@ mod tests {
     /// answer.
     #[tokio::test]
     async fn an_offer_follows_its_bot_through_a_rename_and_not_the_handle() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         make_bot(&jojobot, "delta").await;
         let code = the_offer_code(&boot(&jojobot, "gamma").await);
 
@@ -3766,9 +3699,8 @@ mod tests {
     /// the offer does not ride, and the answer says that rules were left out.
     #[tokio::test]
     async fn a_rule_written_after_the_offer_rides_the_answer() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         let code = the_offer_code(&boot(&jojobot, "gamma").await);
         capture_ok(
             &jojobot,
@@ -3799,9 +3731,8 @@ mod tests {
     /// cutoff is not moved past everything.
     #[tokio::test]
     async fn a_rule_written_while_the_offering_boot_waits_rides_the_answer() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
 
         let gate = jojobot.registry.gate("bot:gamma");
         let held = gate.lock().await;
@@ -3853,9 +3784,8 @@ mod tests {
     /// offering call shipped its earlier words.
     #[tokio::test]
     async fn a_rule_rewritten_after_the_offer_rides_the_answer() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         let offering = boot(&jojobot, "gamma").await;
         let address = offering["identity"]["rules"][0]["address"]
             .as_str()
@@ -3896,9 +3826,8 @@ mod tests {
     /// about the ceiling, and sizes the padding.
     #[tokio::test]
     async fn the_left_out_block_of_the_answer_to_the_offer_counts_toward_the_ceiling() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
+        let jojobot = with_sessions();
+        a_bot_whose_boot_offers_a_run(&jojobot).await;
         let budget = jojobot_domain::text::BOOT_ANSWER.budget;
 
         let code = the_offer_code(&boot(&jojobot, "gamma").await);

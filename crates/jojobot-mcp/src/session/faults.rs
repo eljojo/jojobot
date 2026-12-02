@@ -244,7 +244,7 @@ mod tests {
     /// through, so a wrapper that refuses everything or nothing fails here.
     #[tokio::test]
     async fn the_wrapper_counts_reads_and_refuses_the_one_it_is_told_to() {
-        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, served) = with_sessions_port_and_memory();
         let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         let lend = || jojobot.session_log.read(|_| ());
 
@@ -309,7 +309,7 @@ mod tests {
     /// the write waits at the hold, and is once it is let go.
     #[tokio::test]
     async fn a_parked_write_waits_for_the_case_and_then_lands() {
-        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, served) = with_sessions_port_and_memory();
         let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         make_bot(&jojobot, "gamma").await;
         let hold = super::super::scripted::Hold::new();
@@ -345,7 +345,7 @@ mod tests {
     /// yielding both reach the log; a wrapper that dropped one under interleaving fails here.
     #[tokio::test]
     async fn yielding_writes_interleave_and_both_land() {
-        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, served) = with_sessions_port_and_memory();
         let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         make_bot(&jojobot, "gamma").await;
         faults.yielding(true);

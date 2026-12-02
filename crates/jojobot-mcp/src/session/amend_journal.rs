@@ -285,8 +285,7 @@ mod tests {
     /// chronology saying something nobody meant.
     #[tokio::test]
     async fn amending_before_the_first_entry_is_blocked_and_writes_nothing() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -301,11 +300,7 @@ mod tests {
         );
         assert_eq!(body["status"], "blocked");
         assert!(
-            store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok")
-                .is_empty(),
+            crate::session::probes::runs_of(&jojobot, "bot:gamma").is_empty(),
             "…and it did not mint a session to hold the correction"
         );
     }
@@ -315,7 +310,7 @@ mod tests {
     /// different fact about a different thing.
     #[tokio::test]
     async fn amending_without_a_boot_says_to_boot_rather_than_no_entries() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         let body = json_of(
             &jojobot
                 .amend_journal(Parameters(AmendJournalArgs {

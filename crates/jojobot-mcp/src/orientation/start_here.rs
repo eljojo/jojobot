@@ -597,8 +597,7 @@ mod tests {
     /// read, so it still starts nothing, handle or no handle.
     #[tokio::test]
     async fn a_skill_is_fetched_with_the_handle_the_session_is_carrying() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let live = booted(&jojobot, "gamma").await;
 
@@ -633,11 +632,7 @@ mod tests {
         );
         assert_eq!(fetched["carried_session"], "held", "{fetched}");
         assert!(
-            store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok")
-                .is_empty(),
+            crate::session::probes::runs_of(&jojobot, "bot:gamma").is_empty(),
             "a fetch is a read: it begins nothing, whoever asks"
         );
     }
@@ -659,7 +654,7 @@ mod tests {
     /// truncated that its session ended.
     #[tokio::test]
     async fn the_door_says_what_the_handle_you_carried_is_worth() {
-        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
         let live = booted(&jojobot, "gamma").await;
 
@@ -935,8 +930,7 @@ mod tests {
     /// reappearing somewhere adjacent, in a note or an arg doc.
     #[tokio::test]
     async fn nothing_on_the_surface_stamps_the_orientation_with_a_version() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store);
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let answers = [
@@ -1016,8 +1010,7 @@ mod tests {
     /// exists for: the identity, its box, and its session.
     #[tokio::test]
     async fn a_brief_boot_still_hands_over_the_identity_and_the_session() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions();
         make_bot(&jojobot, "gamma").await;
 
         let booted = json_of(
@@ -1635,7 +1628,6 @@ mod tests {
         let served = crate::harness::Served::bare();
         let search = Arc::new(SpySearch::default());
         let mailboxes = served.mail.clone();
-        let sessions = Arc::new(InMemorySessions::new());
         let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
         let registry = Arc::new(crate::sid::SessionRegistry::new());
         let day: jiff::civil::Date = "2026-06-01".parse().expect("a date");
@@ -1739,7 +1731,6 @@ mod tests {
             let served = crate::harness::Served::bare();
             let search = Arc::new(SpySearch::default());
             let mailboxes = served.mail.clone();
-            let sessions = Arc::new(InMemorySessions::new());
             let teachings = Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new());
             let registry = Arc::new(crate::sid::SessionRegistry::new());
             let at = |elapsed_secs: i64| {
@@ -1868,7 +1859,6 @@ mod tests {
             served: crate::harness::Served,
             search: Arc<SpySearch>,
             mailboxes: Arc<jojobot_domain::log::mail::Mail>,
-            sessions: Arc<InMemorySessions>,
             teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
             registry: Arc<crate::sid::SessionRegistry>,
         }
@@ -1879,7 +1869,6 @@ mod tests {
                     mailboxes: served.mail.clone(),
                     served,
                     search: Arc::new(SpySearch::default()),
-                    sessions: Arc::new(InMemorySessions::new()),
                     teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                     registry: Arc::new(crate::sid::SessionRegistry::new()),
                 }
@@ -2034,7 +2023,6 @@ mod tests {
             served: crate::harness::Served,
             search: Arc<SpySearch>,
             mailboxes: Arc<jojobot_domain::log::mail::Mail>,
-            sessions: Arc<InMemorySessions>,
             teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
             registry: Arc<crate::sid::SessionRegistry>,
         }
@@ -2045,7 +2033,6 @@ mod tests {
                     mailboxes: served.mail.clone(),
                     served,
                     search: Arc::new(SpySearch::default()),
-                    sessions: Arc::new(InMemorySessions::new()),
                     teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                     registry: Arc::new(crate::sid::SessionRegistry::new()),
                 }

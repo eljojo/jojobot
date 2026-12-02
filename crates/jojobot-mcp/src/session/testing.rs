@@ -25,7 +25,6 @@ use std::sync::Mutex;
 pub(crate) fn fixture_sid(nth: u32) -> Sid {
     Sid(format!("t{:03}", nth % 1_000))
 }
-pub(crate) use jojobot_domain::session::testing::InMemorySessions;
 
 /// Boot as this bot and pick up the one run it is offered — what a reconnect
 /// does, now that a boot finding work in flight hands back a choice rather
@@ -49,45 +48,9 @@ pub(crate) fn as_run(jojobot: &Jojobot, bot: &str, card: &SessionId) -> String {
         .key
 }
 
-/// Close a session the way the sweep would, and put its last beat far
-/// enough back that it reads as that old.
-pub(crate) async fn abandoned_run(
-    store: &InMemorySessions,
-    bot: &str,
-    focus: &str,
-    hours_ago: i64,
-) -> Session {
-    let begun = store
-        .begin(NewSession {
-            started_on: None,
-            timezone: None,
-            bot: EntityId(format!("bot:{bot}")),
-            sid: Sid(format!("t{:03}", hours_ago.rem_euclid(1000))),
-            focus: focus.into(),
-            started_at: jiff::Timestamp::now() - jiff::SignedDuration::from_hours(hours_ago),
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
-    store
-        .close(&begun.id, SessionState::Abandoned)
-        .await
-        .expect("close ok");
-    store.read_session(&begun.id).await.expect("read ok")
-}
-
-/// A handler over **any** `Sessions` implementation — the doubles that misbehave
-/// on purpose, which are not `InMemorySessions` and cannot go through
-/// [`with_sessions`].
-/// **Hands back the memory port too**, so a caller can provision below the
-/// surface. A session double that is primed to fail on its Nth `begin` counts
-/// the fixture's own writes otherwise — standing a bot up is an attributed
-/// write now, so it starts a session and consumes the failure the test meant
-/// for its own first journal.
-pub(crate) fn with_sessions_port_and_memory(
-    sessions: Arc<dyn Sessions>,
-) -> (Jojobot, crate::harness::Served) {
+/// A handler over a fresh world, and the world beside it, so a caller can provision below the
+/// surface.
+pub(crate) fn with_sessions_port_and_memory() -> (Jojobot, crate::harness::Served) {
     let served = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
         served.ports(),
@@ -101,19 +64,16 @@ pub(crate) fn with_sessions_port_and_memory(
     (jojobot, served)
 }
 
-/// A handler over a session store the test still holds a typed handle to.
-pub(crate) fn with_sessions(sessions: Arc<InMemorySessions>) -> Jojobot {
-    connection(crate::harness::Served::bare(), sessions)
+/// A handler over a fresh world.
+pub(crate) fn with_sessions() -> Jojobot {
+    connection(crate::harness::Served::bare())
 }
 
 /// A second connection to the same worlds — what a reconnect or a device hop
 /// builds. The binding is per handler, so this is the only way to test that
 /// resuming reads the board rather than remembering anything.
-pub(crate) fn connection(
-    served: crate::harness::Served,
-    sessions: Arc<InMemorySessions>,
-) -> Jojobot {
-    connection_sharing(served, sessions, crate::harness::seeded_registry())
+pub(crate) fn connection(served: crate::harness::Served) -> Jojobot {
+    connection_sharing(served, crate::harness::seeded_registry())
 }
 
 /// The same, over a registry the caller keeps — what two connections of one
@@ -121,7 +81,6 @@ pub(crate) fn connection(
 /// handed to.
 pub(crate) fn connection_sharing(
     served: crate::harness::Served,
-    sessions: Arc<InMemorySessions>,
     registry: Arc<sid::SessionRegistry>,
 ) -> Jojobot {
     Jojobot::new(
@@ -149,7 +108,6 @@ pub(crate) fn connection_sharing(
 /// the gap this whole class of bug shipped through.
 pub(crate) struct NoAffinity {
     pub(crate) served: crate::harness::Served,
-    pub(crate) sessions: Arc<InMemorySessions>,
     pub(crate) mailboxes: Arc<jojobot_domain::log::mail::Mail>,
     pub(crate) teachings: Arc<jojobot_domain::teaching::testing::InMemoryTeachings>,
     /// Process-wide, exactly as it is in production: the connections come
@@ -215,194 +173,12 @@ pub(crate) async fn refusing_close_on_the_log() -> (
     crate::harness::Served,
     String,
 ) {
-    let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+    let (jojobot, served) = with_sessions_port_and_memory();
     let (jojobot, faults) = crate::session::faults::SessionFaults::over(&served, jojobot);
     make_bot(&jojobot, "gamma").await;
     let sid = booted(&jojobot, "gamma").await;
     faults.refuse(crate::session::faults::closes);
     (jojobot, faults, served, sid)
-}
-
-/// **A session store that says how often the runs were read.** `sessions_of`
-/// and `all_sessions` return every run they match, so how many times one boot
-/// reaches for them is the difference between one read shared by the steps
-/// that need it and the same question asked of the store again.
-pub(crate) struct CountingSessions {
-    inner: InMemorySessions,
-    reads: std::sync::atomic::AtomicUsize,
-    /// How many times every run on the board was asked for as summaries.
-    board_summaries: std::sync::atomic::AtomicUsize,
-    /// How many more reads of a bot's runs are answered before the store
-    /// refuses them. A store that never refuses holds `usize::MAX`.
-    reads_left: std::sync::atomic::AtomicUsize,
-    /// How many times one run was asked for whole.
-    run_reads: std::sync::atomic::AtomicUsize,
-    /// How many times one run was asked for as its summary.
-    summary_reads: std::sync::atomic::AtomicUsize,
-    /// Whether a read of one run fails, as a store does that went away.
-    runs_unreadable: std::sync::atomic::AtomicBool,
-}
-
-impl CountingSessions {
-    pub(crate) fn new(inner: InMemorySessions) -> Self {
-        CountingSessions {
-            inner,
-            reads: std::sync::atomic::AtomicUsize::new(0),
-            board_summaries: std::sync::atomic::AtomicUsize::new(0),
-            reads_left: std::sync::atomic::AtomicUsize::new(usize::MAX),
-            run_reads: std::sync::atomic::AtomicUsize::new(0),
-            summary_reads: std::sync::atomic::AtomicUsize::new(0),
-            runs_unreadable: std::sync::atomic::AtomicBool::new(false),
-        }
-    }
-
-    /// How many times one run has been read whole so far.
-    pub(crate) fn run_reads(&self) -> usize {
-        self.run_reads.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// How many times one run has been read as its summary so far.
-    pub(crate) fn summary_reads(&self) -> usize {
-        self.summary_reads
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// Make every read of one run fail, or answer again.
-    pub(crate) fn make_runs_unreadable(&self, unreadable: bool) {
-        self.runs_unreadable
-            .store(unreadable, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Count one read of one run, whole or as a summary, and fail it when the
-    /// store is made to.
-    fn read_of_one_run(
-        &self,
-        counter: &std::sync::atomic::AtomicUsize,
-    ) -> Result<(), SessionError> {
-        counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        match self
-            .runs_unreadable
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            true => Err(SessionError::Store("the run could not be read".into())),
-            false => Ok(()),
-        }
-    }
-
-    /// **Answer this many more reads of a bot's runs, then refuse every one**,
-    /// the way a store that went away between two steps of one call does.
-    pub(crate) fn refuse_runs_after(&self, reads: usize) {
-        self.reads_left
-            .store(reads, std::sync::atomic::Ordering::Release);
-    }
-
-    /// How many whole-run reads there have been so far.
-    pub(crate) fn reads(&self) -> usize {
-        self.reads.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    /// How many times every run on the board has been read as summaries, so far.
-    /// A read that answers for one bot, one run or the count of runs does not
-    /// move it.
-    pub(crate) fn board_summaries(&self) -> usize {
-        self.board_summaries
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    fn counted(&self, runs: Vec<Session>) -> Vec<Session> {
-        self.reads.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        runs
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_sessions, via = inner)]
-impl Sessions for CountingSessions {
-    async fn sessions_of(&self, bot: &EntityId) -> Result<Vec<Session>, SessionError> {
-        let answered = self.reads_left.fetch_update(
-            std::sync::atomic::Ordering::AcqRel,
-            std::sync::atomic::Ordering::Acquire,
-            |left| match left {
-                usize::MAX => Some(left),
-                0 => None,
-                left => Some(left - 1),
-            },
-        );
-        if answered.is_err() {
-            return Err(SessionError::Store("the runs could not be read".into()));
-        }
-        self.inner.sessions_of(bot).await.map(|r| self.counted(r))
-    }
-    async fn summaries_of(
-        &self,
-        bot: &EntityId,
-    ) -> Result<Vec<jojobot_domain::session::SessionSummary>, SessionError> {
-        let runs = self.sessions_of(bot).await?;
-        let histories = self.scan_session_history().await?;
-        Ok(jojobot_domain::session::summaries_with(&runs, &histories))
-    }
-    async fn all_summaries(
-        &self,
-    ) -> Result<Vec<jojobot_domain::session::SessionSummary>, SessionError> {
-        self.board_summaries
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        self.inner.all_summaries().await
-    }
-    /// **The default, spelled out**: a store with no cheaper query answers when
-    /// runs began from its summaries. Left to the forward, this double would skip
-    /// the read it counts and the fault it injects there, and a caller that asks
-    /// only when runs began would read a store that cannot be read.
-    async fn run_starts(
-        &self,
-        bot: Option<&EntityId>,
-    ) -> Result<Vec<jojobot_domain::session::RunStart>, SessionError> {
-        let runs = match bot {
-            Some(bot) => self.summaries_of(bot).await?,
-            None => self.all_summaries().await?,
-        };
-        Ok(runs
-            .iter()
-            .map(jojobot_domain::session::RunStart::of)
-            .collect())
-    }
-    /// Forwarded, as the layers over a real store forward them: left to the
-    /// default, this double would answer from the whole board and count it.
-    async fn summary_of(
-        &self,
-        id: &SessionId,
-    ) -> Result<Option<jojobot_domain::session::SessionSummary>, SessionError> {
-        self.read_of_one_run(&self.summary_reads)?;
-        self.inner.summary_of(id).await
-    }
-    async fn all_sessions(&self) -> Result<Vec<Session>, SessionError> {
-        self.inner.all_sessions().await.map(|r| self.counted(r))
-    }
-    async fn read_session(&self, id: &SessionId) -> Result<Session, SessionError> {
-        self.read_of_one_run(&self.run_reads)?;
-        self.inner.read_session(id).await
-    }
-}
-
-/// A session store that hands the runtime a chance to run the other task at
-/// every call — what an HTTP round trip does, and what the in-memory fake
-/// never does on its own.
-///
-/// **Without this the concurrency cases below prove nothing**: a fake that
-/// never yields runs one whole verb before the other starts, so the two
-/// futures never interleave and the race under test cannot happen.
-pub(crate) struct Yielding(pub(crate) Arc<InMemorySessions>);
-
-/// A handler whose session store yields at every call — see [`Yielding`].
-pub(crate) fn racing(store: Arc<InMemorySessions>) -> Jojobot {
-    let served = crate::harness::Served::bare();
-    Jojobot::new(
-        served.ports(),
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        crate::harness::seeded_registry(),
-    )
-    .with_reads(served.reads)
-    .with_writes(served.writes)
 }
 
 /// `SessionState::Abandoned`, spelled once so the assertion above reads.
@@ -416,7 +192,6 @@ impl NoAffinity {
         NoAffinity {
             mailboxes: served.mail.clone(),
             served,
-            sessions: Arc::new(InMemorySessions::new()),
             teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             registry: crate::harness::seeded_registry(),
         }
@@ -435,104 +210,6 @@ impl NoAffinity {
         )
         .with_reads(self.served.reads.clone())
         .with_writes(self.served.writes.clone())
-    }
-}
-
-impl Yielding {
-    pub(crate) async fn pause(&self) {
-        tokio::task::yield_now().await;
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_sessions, via = 0)]
-impl Sessions for Yielding {
-    async fn sessions_of(&self, bot: &EntityId) -> Result<Vec<Session>, SessionError> {
-        self.pause().await;
-        self.0.sessions_of(bot).await
-    }
-    async fn read_session(&self, id: &SessionId) -> Result<Session, SessionError> {
-        self.pause().await;
-        self.0.read_session(id).await
-    }
-    /// **Yields on both sides of the write, because reality does.** A real
-    /// `begin` is a round trip: the card exists on the board the moment the
-    /// server commits it, and the caller learns its id only when the
-    /// response comes back. A double that suspends only on the way in never
-    /// makes the board observable without its registry entry, which is the
-    /// one interleaving worth being hostile about here.
-    async fn begin(&self, new: NewSession) -> Result<Session, SessionError> {
-        self.pause().await;
-        let begun = self.0.begin(new).await;
-        self.pause().await;
-        begun
-    }
-    async fn append(&self, id: &SessionId, entry: NewEntry) -> Result<JournalEntry, SessionError> {
-        self.pause().await;
-        self.0.append(id, entry).await
-    }
-    async fn amend_last(&self, id: &SessionId, text: &str) -> Result<JournalEntry, SessionError> {
-        self.pause().await;
-        self.0.amend_last(id, text).await
-    }
-    async fn amend_beat(
-        &self,
-        id: &SessionId,
-        entry: &EntryId,
-        text: &str,
-        at: jiff::Timestamp,
-    ) -> Result<JournalEntry, SessionError> {
-        self.pause().await;
-        self.0.amend_beat(id, entry, text, at).await
-    }
-    async fn set_focus(&self, id: &SessionId, focus: &str) -> Result<Session, SessionError> {
-        self.pause().await;
-        self.0.set_focus(id, focus).await
-    }
-    async fn set_timezone(
-        &self,
-        id: &SessionId,
-        timezone: Option<&str>,
-    ) -> Result<Session, SessionError> {
-        self.pause().await;
-        self.0.set_timezone(id, timezone).await
-    }
-    async fn set_stated_day(
-        &self,
-        id: &SessionId,
-        day: Option<jiff::civil::Date>,
-    ) -> Result<Session, SessionError> {
-        self.pause().await;
-        self.0.set_stated_day(id, day).await
-    }
-
-    async fn close(&self, id: &SessionId, to: SessionState) -> Result<Session, SessionError> {
-        self.pause().await;
-        self.0.close(id, to).await
-    }
-    async fn close_displaced(
-        &self,
-        id: &SessionId,
-        by: &jojobot_domain::session::Sid,
-    ) -> Result<Session, SessionError> {
-        self.pause().await;
-        self.0.close_displaced(id, by).await
-    }
-    async fn add_served(
-        &self,
-        id: &SessionId,
-        chars: u64,
-        day: jiff::civil::Date,
-    ) -> Result<(), SessionError> {
-        self.pause().await;
-        self.0.add_served(id, chars, day).await
-    }
-    async fn reset_served(&self, id: &SessionId) -> Result<(), SessionError> {
-        self.pause().await;
-        self.0.reset_served(id).await
-    }
-    async fn reopen(&self, id: &SessionId) -> Result<Session, SessionError> {
-        self.pause().await;
-        self.0.reopen(id).await
     }
 }
 
@@ -1318,7 +995,7 @@ pub(crate) fn key_of(jojobot: &Jojobot, run: &str) -> Option<String> {
 #[tokio::test]
 async fn the_seeds_put_down_what_their_names_say() {
     use jojobot_domain::log::sessions::{Verifier, Window};
-    let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+    let jojobot = with_sessions();
     make_bot(&jojobot, "gamma").await;
     let wrote = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
     let started = wrote - jiff::SignedDuration::from_hours(3);
