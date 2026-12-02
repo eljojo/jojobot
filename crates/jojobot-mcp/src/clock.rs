@@ -76,6 +76,7 @@ mod tests {
         // The box a post lands in opens with the bot that owns it.
         make_bot(&jojobot, "gamma").await;
         let sid = as_bot(&jojobot, "gamma");
+        crate::session::testing::stand_up_the_bot_of(&jojobot, &sid).await;
 
         let beat = json_of(
             &jojobot

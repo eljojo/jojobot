@@ -372,8 +372,7 @@ mod tests {
     /// door that serves a skill beside a bot serves a live one only.
     #[tokio::test]
     async fn a_skill_beside_a_bot_with_the_key_of_an_abandoned_run_is_refused() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         let live = booted(&jojobot, "gamma").await;
         crate::session::testing::journal_entry(&jojobot, &live, "a beat").await;
@@ -386,10 +385,13 @@ mod tests {
             .lookup_key(&live)
             .and_then(|held| held.card)
             .expect("the run has a card");
-        store
-            .close(&card, jojobot_domain::session::SessionState::Abandoned)
-            .await
-            .expect("close ok");
+        crate::session::testing::close_seeded(
+            &jojobot,
+            &jojobot_domain::log::RunId(card.as_str().to_string()),
+            jojobot_domain::session::SessionState::Abandoned,
+            jiff::Timestamp::now(),
+        )
+        .await;
         assert_refused(&fetch(&jojobot, "gamma", Some(live)).await);
     }
 }

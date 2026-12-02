@@ -305,6 +305,16 @@ async fn the_off_the_tree_warning_rides_every_named_boot_ahead_of_the_charter() 
         jiff::Timestamp::now(),
     )
     .await;
+    // What a restart does: the registry learns the seeded runs from the log.
+    jojobot
+        .session_log
+        .read(|view| {
+            jojobot
+                .registry
+                .rebuild_from_log(&view, jiff::Timestamp::now())
+        })
+        .expect("the State is lent")
+        .expect("the log rebuilds the registry");
     let key = "attention_rules_off_the_tree";
 
     let offering = boot(&jojobot, "gamma").await;
