@@ -1614,19 +1614,15 @@ mod tests {
             }))
             .await
             .expect("set_charter ok");
-        store
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: fixture_sid(line!()),
-                focus: "reading the hand-off".into(),
-                started_at: jiff::Timestamp::now(),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
+        seed_run(
+            &jojobot,
+            "gamma",
+            fixture_sid(line!()).as_str(),
+            "reading the hand-off",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3),
+        )
+        .await;
+        rebuild_registry(&jojobot);
 
         // The boot that makes the offer carries the charter whole — the
         // positive the elision below depends on.
@@ -2021,12 +2017,15 @@ mod tests {
             .expect("the repair failure is reported");
         assert_eq!(note.lines().count(), 1, "{body}");
         assert!(!note.contains("  "), "{body}");
+        // The run the bot already had follows the rename, so the boot offers it back; the
+        // answer `new` starts the run this case reads mail with.
+        let started = boot_answering(&jojobot, "sigma", sid::NEW).await;
         let mail = json_of(
             &jojobot
                 .read_mailbox(Parameters(ReadMailboxArgs {
                     counts_only: Some(true),
                     new_only: None,
-                    sid: Some(body["session"]["sid"].as_str().unwrap().into()),
+                    sid: Some(started["session"]["sid"].as_str().unwrap().into()),
                 }))
                 .await
                 .expect("the boot's session can read existing mail"),
@@ -2081,8 +2080,10 @@ mod tests {
             .expect("not blocked");
 
         // The boot itself is what runs the repair — this is not a second,
-        // separate healing step.
-        let reader = booted(&jojobot, "sigma").await;
+        // separate healing step. The run the bot already had follows the rename, so the
+        // boot offers it back; the answer `new` starts the run that reads the mail.
+        let reader = sid_of(&boot_answering(&jojobot, "sigma", sid::NEW).await)
+            .expect("the answer to the offer hands back a handle");
         let mail = json_of(
             &jojobot
                 .read_mailbox(Parameters(ReadMailboxArgs {

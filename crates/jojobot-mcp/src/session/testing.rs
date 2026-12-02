@@ -996,6 +996,20 @@ pub(crate) async fn seed_run(
         .expect("the run is seeded")
 }
 
+/// **The registry as a restart leaves it**, rebuilt from the runs the log holds: a run seeded
+/// straight onto the log is a run the registry does not know until a restart finds it.
+pub(crate) fn rebuild_registry(jojobot: &Jojobot) {
+    jojobot
+        .session_log
+        .read(|view| {
+            jojobot
+                .registry
+                .rebuild_from_log(&view, jiff::Timestamp::now())
+        })
+        .expect("the State is lent")
+        .expect("the runs read");
+}
+
 /// **A seeded run closed in the state a case needs**, at `at`.
 pub(crate) async fn close_seeded(
     jojobot: &Jojobot,
