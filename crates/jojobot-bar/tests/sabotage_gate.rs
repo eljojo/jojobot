@@ -256,7 +256,7 @@ for attempt, (phase, number, group) in enumerate(rows):
         env = dict(os.environ, SABOTAGE_STATE_DIR=str(state), TMPDIR=folder)
         slot = (root/'slot').open('w')
         fcntl.flock(slot, fcntl.LOCK_EX)
-        command = [tool, str(target), '41', '42', '--', sys.executable, '-c', runner, folder, phase]
+        command = [tool, str(target), 'let alpha = 41;', 'let alpha = 42;', '--', sys.executable, '-c', runner, folder, phase]
         if case in ('parent', 'pipe_parent'):
             command = [sys.executable, '-c', parent, folder] + command
         elif case == 'timeout':
