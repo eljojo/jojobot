@@ -28,16 +28,15 @@ const QUERIES: [(&str, &str); 3] = [
 
 #[tokio::test]
 async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
-    use jojobot_adapters::search::{FullTextIndex, IndexedSessions, Retrieval};
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
+    use jojobot_adapters::search::{FullTextIndex, IndexedRuns, Retrieval};
     let index = Arc::new(FullTextIndex::open().expect("index"));
-    let refresh = Arc::new(IndexedSessions::new(sessions.clone(), index.clone()));
     let mail_world = crate::harness::Served::bare();
+    let refresh = Arc::new(IndexedRuns::new(mail_world.sessions.clone(), index.clone()));
     let jojobot = Jojobot::new(
         mail_world.ports(),
         Arc::new(Retrieval::new(index, vec![refresh])),
         mail_world.mail.clone(),
-        sessions,
+        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     );
@@ -775,14 +774,10 @@ async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
     let jojobot = indexed(vec![hit(fact("damper stays open", Some("reason".into())))]);
     let sid = writing_as(&jojobot);
     crate::session::testing::journal_entry(&jojobot, &sid, "begin the lookup").await;
-    let card = jojobot.caller(Some(&sid)).unwrap().unwrap().card.unwrap();
+    let run = jojobot.caller(Some(&sid)).unwrap().unwrap().sid;
     set_search_mode(&jojobot, &sid, "on").await;
-    let before = jojobot
-        .sessions
-        .read_session(&card)
-        .await
-        .unwrap()
-        .served_chars;
+    jojobot.counting.settle().await;
+    let before = crate::session::testing::run_named(&jojobot, run.as_str()).served_chars;
     let lean = answer_args(
         &jojobot,
         serde_json::from_value(serde_json::json!({
@@ -797,12 +792,8 @@ async fn search_lean_part5_budget_keeps_notes_unspent_and_counts_actual_text() {
         "{lean}"
     );
     assert_eq!(lean["results"][0]["content"], "damper stays open\n\nreason");
-    let after = jojobot
-        .sessions
-        .read_session(&card)
-        .await
-        .unwrap()
-        .served_chars;
+    jojobot.counting.settle().await;
+    let after = crate::session::testing::run_named(&jojobot, run.as_str()).served_chars;
     assert_eq!(after - before, lean.to_string().chars().count() as u64);
     set_search_mode(&jojobot, &sid, "off").await;
     let normal = answer(&jojobot, "damper", Some(sid.clone())).await;

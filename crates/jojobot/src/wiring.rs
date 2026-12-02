@@ -26,7 +26,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::fold::sessions::FoldedSessions;
-use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedSessions, Retrieval};
+use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedRuns, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::MemoryError;
@@ -155,19 +155,14 @@ pub struct Wired {
     /// publishes. Concrete, so a caller can call its own `rebuild` on it.
     pub mail_index: Arc<IndexedMailboxes>,
     /// Mention-resolving — what `AppState.sessions` is directly. Never
-    /// further indexed: see `sessions_indexed`.
+    /// further indexed: see `session_runs`.
     pub sessions: Arc<dyn Sessions>,
     /// The same port as `sessions`, concrete: a call's counts are queued and not
     /// awaited, and a caller that stops the store settles them first.
     pub counts: Arc<DeferredCounts>,
-    /// The same sessions, indexed — concrete, for a caller's own `rebuild`.
-    /// `AppState.sessions` is `sessions` above, not this: a bot's own runs
-    /// are indexed for `search` alone, the same asymmetry `main.rs` always
-    /// had.
-    pub sessions_indexed: Arc<IndexedSessions>,
-    /// The runs of the sessions State, indexed for `search`: what replaces
-    /// `sessions_indexed` when the session verbs move onto the log.
-    pub session_runs: Arc<jojobot_adapters::search::IndexedRuns>,
+    /// **The runs of the sessions State, indexed for `search`**: a bot's own runs, owner-scoped
+    /// when a query asks. Concrete, for a caller's own `rebuild`.
+    pub session_runs: Arc<IndexedRuns>,
     /// The lane a call's count and served characters are queued on, written to the
     /// sessions log as one batch: what replaces `counts` with the port.
     pub counting: Arc<jojobot_adapters::counting::Counting>,
@@ -218,31 +213,21 @@ pub fn assemble_ports(
         indexed.index(),
     ));
     mail_index.subscribe();
-    // **A bot's own runs, indexed for search alone.** `sessions` above stays
-    // the mention-resolving port directly, and this wrapped copy is only a
-    // source `Retrieval` reads from — and a caller's own `rebuild` target.
-    let indexed_index = indexed.index();
-    let sessions_indexed = Arc::new(IndexedSessions::new(
-        sessions_mentioned.clone(),
-        indexed_index.clone(),
-    ));
+    // **A bot's own runs, indexed for search alone**, from the sessions State the writer holds.
+    let session_log = mail_mentioned.door("sessions");
+    let session_runs = Arc::new(IndexedRuns::new(session_log.clone(), indexed.index()));
 
     // **The retrieval port over all three halves.** Each refreshes itself
     // from its own store before search answers, so a record removed outside
     // jojobot stops being served.
     let search: Arc<dyn Search> = Arc::new(Retrieval::new(
         indexed.index(),
-        vec![indexed, mail_index.clone(), sessions_indexed.clone()],
+        vec![indexed, mail_index.clone(), session_runs.clone()],
     ));
 
     // **The last wrap on the runs, so the web pages and the verbs hold one port.**
     // Counting a call is queued and the call is answered; see [`DeferredCounts`].
     let counts = Arc::new(DeferredCounts::new(sessions_mentioned));
-    let session_log = mail_mentioned.door("sessions");
-    let session_runs = Arc::new(jojobot_adapters::search::IndexedRuns::new(
-        session_log.clone(),
-        indexed_index,
-    ));
     let counting = Arc::new(jojobot_adapters::counting::Counting::new(
         session_log,
         clock,
@@ -253,7 +238,6 @@ pub fn assemble_ports(
         mail_index,
         sessions: counts.clone(),
         counts,
-        sessions_indexed,
         session_runs,
         counting,
         search,
@@ -398,8 +382,8 @@ async fn fill_mail_search(mail_index: &IndexedMailboxes) {
 /// **The session search index's fill**: a bot's own runs, owner-scoped when a query asks,
 /// so every bot's runs are indexed and each caller is served only its own. It runs
 /// where the mail fill runs, for the same reason.
-async fn fill_session_search(sessions_indexed: &IndexedSessions) {
-    match timed("search-sessions", sessions_indexed.rebuild()).await {
+async fn fill_session_search(session_runs: &IndexedRuns) {
+    match timed("search-sessions", async { session_runs.rebuild() }).await {
         Ok(count) => tracing::info!(
             sessions = count,
             "search: sessions indexed from a full read"
@@ -887,7 +871,7 @@ pub async fn boot_store_observed(
     // rendered from that State.
     fill_search(&indexed).await;
     fill_mail_search(&wired.mail_index).await;
-    fill_session_search(&wired.sessions_indexed).await;
+    fill_session_search(&wired.session_runs).await;
 
     Ok(Booted {
         store,
@@ -1657,7 +1641,7 @@ mod tests {
             .append(&run.id, NewEntry::manual("cobalt", run.started_at, None))
             .await
             .unwrap();
-        wired.sessions_indexed.rebuild().await.unwrap();
+        wired.session_runs.rebuild().unwrap();
         let query = |word| SearchQuery {
             asked_by: Some(run.bot.clone()),
             ..SearchQuery::text(word)

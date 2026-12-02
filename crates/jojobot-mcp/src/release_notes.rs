@@ -61,6 +61,12 @@ pub(crate) struct Note {
 /// fails for it.
 pub(crate) const SHIPPED: &[(&str, &str)] = &[
     (
+        "a-run-that-never-wrote-is-picked-up-by-its-key-after-a-restart",
+        include_str!(
+            "../release-notes/deploy-9.3.6/a-run-that-never-wrote-is-picked-up-by-its-key-after-a-restart.md"
+        ),
+    ),
+    (
         "the-mailboxes-rail-of-the-store-metrics-is-gone",
         include_str!(
             "../release-notes/deploy-9.3.6/the-mailboxes-rail-of-the-store-metrics-is-gone.md"
