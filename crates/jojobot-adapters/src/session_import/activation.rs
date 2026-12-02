@@ -51,14 +51,6 @@ fn is_partial(state: &(State, usize)) -> Option<ImportError> {
     (state.1 != 0).then(|| ImportError::Row("the log holds an incomplete sessions import".into()))
 }
 
-pub fn require_sessions_import(state: &State) -> Result<(), ImportError> {
-    if state.import_completed() {
-        Ok(())
-    } else {
-        Err(ImportError::Inactive)
-    }
-}
-
 pub async fn sessions_import_done(
     writer: &Writer,
     pool: &sqlx::MySqlPool,

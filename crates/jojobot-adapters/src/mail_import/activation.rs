@@ -50,15 +50,6 @@ fn is_partial(state: &State) -> Option<ImportError> {
         .map(|_| ImportError::Row("the log holds an incomplete mail import".into()))
 }
 
-/// Completion gate for mail write jobs preparing against the replayed State.
-pub fn require_mail_import(state: &State) -> Result<(), ImportError> {
-    if state.import_completed() {
-        Ok(())
-    } else {
-        Err(ImportError::Inactive)
-    }
-}
-
 /// Read the completion marker, rather than treating a partial import as complete.
 pub async fn mail_import_done(
     writer: &Writer,
@@ -114,12 +105,9 @@ mod tests {
     #[test]
     fn mail_import_activation_requires_the_completion_event() {
         let mut state = State::default();
-        assert!(matches!(
-            require_mail_import(&state),
-            Err(ImportError::Inactive)
-        ));
+        assert!(!state.import_completed());
         state.apply(&MailEvent::MailImportCompleted).unwrap();
-        assert!(require_mail_import(&state).is_ok());
+        assert!(state.import_completed());
         let at: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
         let bytes =
             crate::family_codec::encode(&imported_event(MailEvent::MailImportCompleted, at))

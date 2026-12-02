@@ -14,7 +14,7 @@ use jojobot_domain::memory::{Entity, EntityId, FormerHandle, mention, resolve_ha
 use sqlx::{Column, MySql, Row, Transaction};
 
 mod activation;
-pub use activation::{ImportOutcome, import_mail_once, mail_import_done, require_mail_import};
+pub use activation::{ImportOutcome, import_mail_once, mail_import_done};
 
 /// Cells as stored, including NULL. Kept intact when a row cannot be mapped.
 pub type RawRow = BTreeMap<String, Option<String>>;

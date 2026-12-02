@@ -5,9 +5,7 @@ use sqlx::{Column, MySql, Row, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod activation;
-pub use activation::{
-    ImportOutcome, import_sessions_once, require_sessions_import, sessions_import_done,
-};
+pub use activation::{ImportOutcome, import_sessions_once, sessions_import_done};
 
 pub type RawRow = BTreeMap<String, Option<String>>;
 

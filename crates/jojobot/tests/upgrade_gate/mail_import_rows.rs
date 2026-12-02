@@ -1,8 +1,6 @@
 //! Compare the mail import with rows the last deployed build actually wrote.
 use super::*;
-use jojobot_adapters::mail_import::{
-    ImportOutcome, Rows, import_mail_once, mail_import_done, require_mail_import,
-};
+use jojobot_adapters::mail_import::{ImportOutcome, Rows, import_mail_once, mail_import_done};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::mail::{BoxId, MailEvent, PushEnd, Sender, State};
 use sqlx::{Column, Row};
@@ -344,7 +342,10 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
         imported,
         positions.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
     );
-    require_mail_import(&state).expect("the completed import activates mail");
+    assert!(
+        state.import_completed(),
+        "the completed import activates mail"
+    );
     let sender_of = |raw: &str| {
         source_object(raw)
             .map(Sender::Object)

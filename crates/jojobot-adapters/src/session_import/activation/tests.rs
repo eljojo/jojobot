@@ -38,7 +38,7 @@ async fn session_import_activation_records_empty_baselines_once_with_a_durable_m
     super::super::tests::remove_tables(&pool).await;
     let writer = writer(&pool).await;
     assert!(!sessions_import_done(&writer, &pool).await.unwrap());
-    assert!(require_sessions_import(&State::default()).is_err());
+    assert!(!State::default().import_completed());
     assert_eq!(
         import_sessions_once(&writer, &pool, &[], &[], Timestamp::UNIX_EPOCH)
             .await
@@ -63,7 +63,7 @@ async fn session_import_activation_records_empty_baselines_once_with_a_durable_m
         .unwrap();
     assert_eq!(event.payload, SessionEvent::SessionsImportCompleted);
     let state = State::replay([&event.payload]).unwrap();
-    require_sessions_import(&state).unwrap();
+    assert!(state.import_completed());
     // A completed import must not read a new, incompatible legacy table.
     sqlx::query("CREATE TABLE session (id VARCHAR(64) PRIMARY KEY)")
         .execute(&pool)
