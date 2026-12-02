@@ -97,3 +97,20 @@ fn a_first_write_starts_the_run_and_keeps_its_charter_and_a_second_decides_nothi
         "and the charter moment stands"
     );
 }
+
+/// **A run never handed its charter keeps the marker as the value and its own start as the
+/// moment the change was written**: the history of the run never reads as written in 1970.
+#[test]
+fn a_run_never_told_its_charter_writes_the_change_at_its_start() {
+    let (mut state, mut events) = ready();
+    let plan = prepare_begin(&state, started(), crate::session::NEVER_TOLD).unwrap();
+    let run = keep(&mut state, &mut events, plan);
+    let told: Vec<_> = session_history(&state, &run)
+        .unwrap()
+        .into_iter()
+        .filter(|change| change.changed == Some(crate::session::history::ChangeKind::CharterTold))
+        .collect();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].written_at, Some(at(0)));
+    assert_eq!(told[0].value.as_deref(), Some("1970-01-01T00:00:00Z"));
+}

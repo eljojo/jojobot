@@ -799,12 +799,15 @@ pub fn prepare_begin(
     charter_told: Timestamp,
 ) -> Result<Prepared<RunId>, SessionError> {
     let run = started.run.clone();
+    // The change is written when the run starts: the moment told may be the marker of a run
+    // never told, which no run lived.
+    let begun_at = started.started_at;
     let mut decided = prepare_start(state, started)?;
     if !decided.events.is_empty() {
         decided.events.push(SessionEvent::SessionChanged {
             run,
             change: Change::CharterTold(charter_told),
-            at: charter_told,
+            at: begun_at,
         });
     }
     Ok(decided)
