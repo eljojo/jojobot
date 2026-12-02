@@ -659,10 +659,11 @@ async fn unstable_a_recall_never_returns_a_run_and_still_reads_a_card_beside_it(
     let (app, token) = reader();
     let served = serve(vec![app], Registry::shipped()).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
+    let run = jojobot_domain::handle::draw(jojobot_domain::session::RUN_LEN);
     support::ui_board::seed_log_run(
         &served.session_log,
         "bot:assistant",
-        "gamma",
+        &run,
         "mowing",
         jiff::Timestamp::now(),
         &[],
@@ -677,7 +678,7 @@ async fn unstable_a_recall_never_returns_a_run_and_still_reads_a_card_beside_it(
 
     for body in [
         json!({"kind": "session"}),
-        json!({"subject": "session:gamma"}),
+        json!({"subject": format!("session:{run}")}),
     ] {
         let (status, runs) = call(&served, &token, "recall", body.clone()).await;
         assert!(
