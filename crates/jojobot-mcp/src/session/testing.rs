@@ -572,7 +572,7 @@ pub(crate) struct Yielding(pub(crate) Arc<InMemorySessions>);
 pub(crate) fn racing(store: Arc<InMemorySessions>) -> Jojobot {
     let served = crate::harness::Served::bare();
     Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
         Arc::new(Yielding(store)),
@@ -944,7 +944,7 @@ pub(crate) fn served_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -
 pub(crate) fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -> Jojobot {
     let served = served_over_store(store);
     Jojobot::new(
-        crate::harness::Served::plain().ports(),
+        served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
         Arc::new(InMemorySessions::new()),

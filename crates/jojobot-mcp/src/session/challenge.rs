@@ -796,7 +796,6 @@ mod tests {
 
     use crate::orientation::start_here::OrientArgs as Args;
     use crate::session::WrapSessionArgs;
-    use crate::session::scripted::UnreachableRuns;
     use jojobot_domain::session::SessionState;
 
     fn day() -> Date {
@@ -812,7 +811,7 @@ mod tests {
     /// [`instance`] over a world the case holds.
     async fn instance_over(served: crate::harness::Served) -> Jojobot {
         let jojobot = Jojobot::new(
-            crate::harness::Served::plain().ports(),
+            served.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             served.mail.clone(),
             Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
@@ -1050,9 +1049,7 @@ mod tests {
         let run = jojobot.registry.lookup_key(sid).unwrap();
         assert!(
             jojobot
-                .sessions
-                .read_session(&run.card.unwrap())
-                .await
+                .run_of_card(&run.card.unwrap())
                 .unwrap()
                 .agent
                 .is_none()
@@ -1222,17 +1219,11 @@ mod tests {
         let holder_run = holder["session"]["run"].as_str().expect("a run name");
         assert_eq!(second["session"]["claim"]["status"], "refused", "{second}");
         assert_eq!(second["session"]["claim"]["holder"], holder_run, "{second}");
-        let runs = jojobot
-            .sessions
-            .all_sessions()
-            .await
-            .expect("the runs read");
+        let runs = crate::session::probes::all_runs(&jojobot);
         assert!(
-            runs.iter().any(|run| run.state == SessionState::Active
-                && run
-                    .sid
-                    .as_ref()
-                    .is_some_and(|sid| sid.as_str() == holder_run)),
+            runs.iter()
+                .any(|run| run.state == SessionState::Active
+                    && run.sid.as_deref() == Some(holder_run)),
             "the holder was displaced by a code that was not spent: {runs:?}"
         );
         let fields = jojobot.reads.fields(&handle).await.expect("fields ok");
@@ -1544,20 +1535,20 @@ mod tests {
     async fn a_coded_boot_names_an_unavailable_session_store() {
         let served = crate::harness::Served::bare();
         let jojobot = Jojobot::new(
-            crate::harness::Served::plain().ports(),
+            served.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             served.mail.clone(),
-            Arc::new(UnreachableRuns(
-                jojobot_domain::session::testing::InMemorySessions::new(),
-            )),
+            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         )
-        .with_reads(served.reads)
-        .with_writes(served.writes);
+        .with_reads(served.reads.clone())
+        .with_writes(served.writes.clone());
+        let (jojobot, faults) = crate::session::faults::SessionFaults::over(&served, jojobot);
         crate::mailboxes::testing::name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         let (handle, code) = asked(&jojobot).await;
+        faults.read_down(true);
         let booted = json_of(
             &jojobot
                 .start_here(Parameters(boot_with_code("gamma", handle.as_str(), &code)))

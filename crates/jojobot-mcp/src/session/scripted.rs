@@ -1,5 +1,5 @@
-//! **Stores that misbehave on cue**, for the cases that need a call to wait or a run
-//! listing to fail. Test only.
+//! **A call that waits on cue**, for the cases that need two callers to meet where the case
+//! decides. Test only.
 
 use std::sync::Arc;
 
@@ -48,22 +48,5 @@ impl Hold {
                 .expect("the hold is never closed")
                 .forget();
         }
-    }
-}
-
-/// **A run store that cannot be read**, with every write delegated. It is the
-/// state a boot meets when the session world is down: `sessions_of` fails, and
-/// the boot says no handle was started.
-pub(crate) struct UnreachableRuns(pub(crate) jojobot_domain::session::testing::InMemorySessions);
-
-#[jojobot_domain::forward(jojobot_domain::forward_sessions, via = 0)]
-impl jojobot_domain::session::Sessions for UnreachableRuns {
-    async fn sessions_of(
-        &self,
-        _: &EntityId,
-    ) -> Result<Vec<jojobot_domain::session::Session>, jojobot_domain::session::SessionError> {
-        Err(jojobot_domain::session::SessionError::Store(
-            "the runs cannot be read".into(),
-        ))
     }
 }
