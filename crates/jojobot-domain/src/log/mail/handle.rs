@@ -685,12 +685,13 @@ impl Mail {
     ) -> Result<T, MailboxError> {
         self.log
             .execute(run, at, Member::Mail, |view| {
+                let claims = view.claims;
                 if !view.mail.import_completed() {
                     return Err(MailboxError::Store(
                         "mail writes wait until MailImportCompleted".into(),
                     ));
                 }
-                prepare(view)
+                prepare(view).map_err(|error| render_error(claims, error))
             })
             .await
     }

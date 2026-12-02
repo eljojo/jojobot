@@ -137,6 +137,42 @@ async fn stamp_of_a_beat_over(
         migrate::run(seeding.pool())
             .await
             .expect("the schema applies");
+        // The earlier process knew its bot: the session import maps a run to the
+        // permanent identity of its bot, and a bot nothing holds has none.
+        let writer = jojobot_adapters::writer::Writer::default();
+        jojobot_adapters::claims_import::begin_a_fresh_log(
+            &writer,
+            seeding.pool(),
+            &Default::default(),
+            Timestamp::UNIX_EPOCH,
+        )
+        .await
+        .expect("the claims log begins");
+        writer
+            .open_ledgers(seeding.pool())
+            .await
+            .expect("the State replays");
+        jojobot_adapters::claims_import::declare_the_kinds_once(
+            &writer,
+            seeding.pool(),
+            Some(&[]),
+            Timestamp::UNIX_EPOCH,
+        )
+        .await
+        .expect("the shipped kinds");
+        let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
+        jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+            .serialised_by(writer.serial())
+            .add_entity(NewEntity::new(
+                EntityId("bot:marge".into()),
+                "Marge",
+                "fixture",
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        drop(writer);
         DoltSessions::open(seeding.pool().clone())
             .begin(NewSession {
                 bot: EntityId("bot:marge".into()),
@@ -146,7 +182,11 @@ async fn stamp_of_a_beat_over(
                 timezone: None,
                 started_on: None,
                 id: None,
-                key_hash: None,
+                // A run the server begins holds the key it was handed; the session import
+                // refuses a live run that holds none.
+                key_hash: Some(jojobot_domain::session::hash_key(
+                    "a key the earlier process minted",
+                )),
             })
             .await
             .expect("the earlier process's run lands");
