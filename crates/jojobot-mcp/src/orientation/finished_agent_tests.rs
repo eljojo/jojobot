@@ -4,6 +4,28 @@ use super::*;
 use crate::harness::*;
 use crate::session::WrapSessionArgs;
 use jojobot_domain::memory::{FactPatch, NewFact};
+use jojobot_domain::session::SessionId;
+
+/// The run a card holds, read off the sessions log.
+fn read_run(
+    jojobot: &Jojobot,
+    run: &jojobot_domain::log::sessions::Run,
+) -> jojobot_domain::log::sessions::Run {
+    jojobot
+        .run_of_card(&SessionId(run.id.0.clone()))
+        .expect("the run")
+}
+
+/// Host a run by an agent, as a boot that named one would.
+async fn host_run(jojobot: &Jojobot, run: &jojobot_domain::log::sessions::Run, agent: &str) {
+    let agent = agent.to_string();
+    jojobot
+        .write_to_run(&run.run, move |view, run, at| {
+            jojobot_domain::log::sessions::prepare_agent(view.sessions, run, &agent, at)
+        })
+        .await
+        .expect("the run is hosted by the agent");
+}
 
 async fn boot_args(jojobot: &Jojobot, args: serde_json::Value) -> serde_json::Value {
     json_of(
@@ -80,14 +102,9 @@ async fn p1_claim_writes_its_agent_with_its_holder() {
         .expect("caller")
         .expect("run");
     let session = jojobot
-        .sessions
-        .read_session(&caller.card.expect("claim made a card"))
-        .await
+        .run_of_card(&caller.card.expect("claim made a card"))
         .expect("card");
-    assert_eq!(
-        serde_json::to_value(session).expect("card JSON")["agent"],
-        "gamma-agent"
-    );
+    assert_eq!(session.agent.as_deref(), Some("gamma-agent"));
 }
 
 #[tokio::test]
@@ -204,13 +221,7 @@ async fn p1_every_host_is_refused_after_a_picked_up_run_wraps() {
     )
     .with_reads(jojobot.reads.clone())
     .with_writes(jojobot.writes.clone());
-    restarted.registry.rebuild_from(
-        &restarted
-            .sessions
-            .all_sessions()
-            .await
-            .expect("persisted runs"),
-    );
+    crate::session::testing::rebuild_registry(&restarted);
     for agent in ["alpha-agent", "beta-agent"] {
         let refused = boot_args(
             &restarted,
@@ -251,13 +262,7 @@ async fn finished_agent_journey(jojobot: &Jojobot) {
     )
     .with_reads(jojobot.reads.clone())
     .with_writes(jojobot.writes.clone());
-    jojobot.registry.rebuild_from(
-        &jojobot
-            .sessions
-            .all_sessions()
-            .await
-            .expect("persisted runs"),
-    );
+    crate::session::testing::rebuild_registry(&jojobot);
     let refused = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent", "claim":"dev-dispatch"})).await;
     assert_eq!(refused["status"], "blocked", "{refused}");
     let text = refused.to_string();
@@ -282,25 +287,6 @@ async fn finished_agent_journey(jojobot: &Jojobot) {
 }
 
 #[tokio::test]
-async fn p1_finished_agent_journey_over_dolt() {
-    let scratch = jojobot_adapters::testing::Scratch::new("finished-agent");
-    let mut store = jojobot_adapters::testing::start_unhurried(
-        &scratch.0,
-        jojobot_adapters::testing::free_port(),
-    )
-    .await
-    .expect("the real store comes up");
-    let pool = jojobot_adapters::testing::migrated_database(&store, "finished_agent")
-        .await
-        .expect("the schema");
-    let sessions = std::sync::Arc::new(jojobot_adapters::dolt::sessions::DoltSessions::open(pool));
-    let (jojobot, _) = crate::session::testing::with_sessions_port_and_memory(sessions);
-    make_bot(&jojobot, "gamma").await;
-    finished_agent_journey(&jojobot).await;
-    store.stop().await;
-}
-
-#[tokio::test]
 async fn p1_agent_is_recorded_before_a_roleless_boot_returns() {
     let jojobot = handler();
     make_bot(&jojobot, "gamma").await;
@@ -309,19 +295,12 @@ async fn p1_agent_is_recorded_before_a_roleless_boot_returns() {
         serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent"}),
     )
     .await;
-    let runs = jojobot
-        .sessions
-        .sessions_of(&EntityId("bot:gamma".into()))
-        .await
-        .expect("runs");
+    let runs = crate::session::probes::runs_of(&jojobot, "bot:gamma");
     let run = runs
         .iter()
-        .find(|run| run.sid.as_ref().map(|sid| sid.as_str()) == booted["session"]["run"].as_str())
+        .find(|run| run.sid.as_deref() == booted["session"]["run"].as_str())
         .expect("agent boot already persisted its run");
-    assert_eq!(
-        serde_json::to_value(run).expect("run JSON")["agent"],
-        "gamma-agent"
-    );
+    assert_eq!(run.agent.as_deref(), Some("gamma-agent"));
 }
 
 #[tokio::test]
@@ -429,11 +408,13 @@ async fn p1_unwrapped_restore_and_wrap_code_correction_stay_available() {
             .await
             .expect("materialized run")
     };
-    jojobot
-        .sessions
-        .close(&card, SessionState::Abandoned)
-        .await
-        .expect("stopped without wrapping");
+    crate::session::testing::close_seeded(
+        &jojobot,
+        &jojobot_domain::log::RunId(card.as_str().to_string()),
+        SessionState::Abandoned,
+        jiff::Timestamp::now(),
+    )
+    .await;
     let restored = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "agent":"gamma-agent", "resume":booted["session"]["run"]})).await;
     assert_eq!(
         restored["session"]["run"], booted["session"]["run"],
@@ -659,26 +640,6 @@ async fn a_compacted_boot_by_an_agent_with_a_live_run_is_not_told_it_is_finished
     another_bots_live_run_is_left_alone(&jojobot).await;
 }
 
-/// The same case over the real store, whose lookup is a query of its own.
-#[tokio::test]
-async fn a_compacted_boot_by_an_agent_with_a_live_run_is_not_told_it_is_finished_over_dolt() {
-    let scratch = jojobot_adapters::testing::Scratch::new("live-agent");
-    let mut store = jojobot_adapters::testing::start_unhurried(
-        &scratch.0,
-        jojobot_adapters::testing::free_port(),
-    )
-    .await
-    .expect("the real store comes up");
-    let pool = jojobot_adapters::testing::migrated_database(&store, "live_agent")
-        .await
-        .expect("the schema");
-    let sessions = std::sync::Arc::new(jojobot_adapters::dolt::sessions::DoltSessions::open(pool));
-    let (jojobot, _) = crate::session::testing::with_sessions_port_and_memory(sessions);
-    live_agent_journey(&jojobot).await;
-    another_bots_live_run_is_left_alone(&jojobot).await;
-    store.stop().await;
-}
-
 async fn live_agent_journey(jojobot: &Jojobot) {
     make_bot(jojobot, "gamma").await;
     make_bot(jojobot, "delta").await;
@@ -687,13 +648,6 @@ async fn live_agent_journey(jojobot: &Jojobot) {
         serde_json::json!({"bot":"gamma", "resume":"new", "agent":"shared-agent"}),
     )
     .await;
-    wrap(jojobot, sid_of(&old).expect("key")).await;
-    let wrapped = jojobot
-        .sessions
-        .sessions_of(&EntityId("bot:gamma".into()))
-        .await
-        .expect("the runs of gamma")
-        .remove(0);
 
     let live = boot_args(
         jojobot,
@@ -701,23 +655,13 @@ async fn live_agent_journey(jojobot: &Jojobot) {
     )
     .await;
     assert_eq!(live["status"], serde_json::Value::Null, "{live}");
-    let run = jojobot
-        .sessions
-        .sessions_of(&EntityId("bot:delta".into()))
-        .await
-        .expect("the runs of delta")
-        .remove(0)
-        .id;
-    jojobot
-        .sessions
-        .set_agent(&run, "shared-agent")
-        .await
-        .expect("the live run is hosted by the agent");
-    let before = jojobot
-        .sessions
-        .read_session(&run)
-        .await
-        .expect("the live run");
+    let run = crate::session::probes::runs_of(jojobot, "bot:delta").remove(0);
+    host_run(jojobot, &run, "shared-agent").await;
+    // The agent hosts the live run before the first run wraps: a wrapped run's agent cannot take
+    // another run afterwards.
+    wrap(jojobot, sid_of(&old).expect("key")).await;
+    let wrapped = crate::session::probes::runs_of(jojobot, "bot:gamma").remove(0);
+    let before = read_run(jojobot, &run);
 
     // **A call that carries the live run's own key keeps the refusal**: the exception is for
     // the report that has no key to say whose it is. The refused call changes nothing.
@@ -735,11 +679,7 @@ async fn live_agent_journey(jojobot: &Jojobot) {
         "{keyed}"
     );
     assert_eq!(
-        jojobot
-            .sessions
-            .read_session(&run)
-            .await
-            .expect("the live run"),
+        read_run(jojobot, &run),
         before,
         "a refused call changed the live run"
     );
@@ -755,11 +695,7 @@ async fn live_agent_journey(jojobot: &Jojobot) {
         "an active run was told it is finished: {answer}"
     );
     assert_ne!(answer["status"], "blocked", "{answer}");
-    let after = jojobot
-        .sessions
-        .read_session(&run)
-        .await
-        .expect("the live run");
+    let after = read_run(jojobot, &run);
     assert_eq!(
         answer["session"]["run"], live["session"]["run"],
         "the report answered for another run: {answer}"
@@ -770,11 +706,7 @@ async fn live_agent_journey(jojobot: &Jojobot) {
         "the compaction mark was not appended to the live run: {after:?}"
     );
     assert_eq!(
-        jojobot
-            .sessions
-            .read_session(&wrapped.id)
-            .await
-            .expect("the wrapped run"),
+        read_run(jojobot, &wrapped),
         wrapped,
         "the wrapped run was touched"
     );
@@ -793,43 +725,39 @@ async fn another_bots_live_run_is_left_alone(jojobot: &Jojobot) {
         serde_json::json!({"bot":"omicron", "resume":"new", "agent":"agent-a"}),
     )
     .await;
-    wrap(jojobot, sid_of(&old).expect("key")).await;
 
     boot_args(
         jojobot,
         serde_json::json!({"bot":"kappa", "resume":"new", "claim":"dev-dispatch-two"}),
     )
     .await;
-    let hosted = jojobot
-        .sessions
-        .sessions_of(&EntityId("bot:kappa".into()))
-        .await
-        .expect("the runs of kappa")
-        .remove(0)
-        .id;
-    jojobot
-        .sessions
-        .set_agent(&hosted, "agent-a")
-        .await
-        .expect("kappa's live run is hosted by the agent");
+    let hosted = crate::session::probes::runs_of(jojobot, "bot:kappa").remove(0);
+    host_run(jojobot, &hosted, "agent-a").await;
+    // The bot with two live runs is set up before the first agent's run wraps: a wrapped run's
+    // agent cannot take another run afterwards.
+    make_bot(jojobot, "chi").await;
+    boot_args(
+        jojobot,
+        serde_json::json!({"bot":"chi", "resume":"new", "claim":"dev-dispatch-three"}),
+    )
+    .await;
+    boot_args(
+        jojobot,
+        serde_json::json!({"bot":"chi", "resume":"new", "agent":"agent-d"}),
+    )
+    .await;
+    let runs = crate::session::probes::runs_of(jojobot, "bot:chi");
+    assert_eq!(runs.len(), 2, "two live runs of one bot: {runs:?}");
+    host_run(jojobot, &runs[0], "agent-a").await;
+    wrap(jojobot, sid_of(&old).expect("key")).await;
 
     boot_args(
         jojobot,
         serde_json::json!({"bot":"upsilon", "resume":"new", "agent":"agent-b"}),
     )
     .await;
-    let named = jojobot
-        .sessions
-        .sessions_of(&EntityId("bot:upsilon".into()))
-        .await
-        .expect("the runs of upsilon")
-        .remove(0)
-        .id;
-    let before = jojobot
-        .sessions
-        .read_session(&named)
-        .await
-        .expect("upsilon's run");
+    let named = crate::session::probes::runs_of(jojobot, "bot:upsilon").remove(0);
+    let before = read_run(jojobot, &named);
 
     let answer = boot_args(
         jojobot,
@@ -842,39 +770,13 @@ async fn another_bots_live_run_is_left_alone(jojobot: &Jojobot) {
         "{answer}"
     );
     assert_eq!(
-        jojobot
-            .sessions
-            .read_session(&named)
-            .await
-            .expect("upsilon's run"),
+        read_run(jojobot, &named),
         before,
         "a compaction was reported on a run the call did not name its agent for"
     );
 
     // **The run the report would select has to be the agent's.** A bot with two live runs, one
     // of them hosted by the agent, has no one run a report with no key is about.
-    make_bot(jojobot, "chi").await;
-    boot_args(
-        jojobot,
-        serde_json::json!({"bot":"chi", "resume":"new", "claim":"dev-dispatch-three"}),
-    )
-    .await;
-    boot_args(
-        jojobot,
-        serde_json::json!({"bot":"chi", "resume":"new", "agent":"agent-d"}),
-    )
-    .await;
-    let runs = jojobot
-        .sessions
-        .sessions_of(&EntityId("bot:chi".into()))
-        .await
-        .expect("the runs of chi");
-    assert_eq!(runs.len(), 2, "two live runs of one bot: {runs:?}");
-    jojobot
-        .sessions
-        .set_agent(&runs[0].id, "agent-a")
-        .await
-        .expect("one of the two is hosted by the agent");
     let answer = boot_args(
         jojobot,
         serde_json::json!({"bot":"chi", "compacted":true, "agent":"agent-a"}),
@@ -995,7 +897,7 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
         batches_before,
         "a refused boot appends no write"
     );
-    assert!(jojobot.sessions.sessions_of(&bot).await.unwrap().is_empty());
+    assert!(crate::session::probes::runs_of(&jojobot, bot.as_str()).is_empty());
     let claim = boot_args(
         &jojobot,
         serde_json::json!({"bot":"gamma", "resume":"new", "claim":"gamma"}),
