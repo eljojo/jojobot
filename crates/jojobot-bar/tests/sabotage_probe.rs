@@ -13,6 +13,42 @@ fn sabotage_probe_keeps_qualified_statements_and_skips_type_positions() {
     let mut failures = Vec::new();
     for (source, old, new, verdict) in [
         (
+            "#[test]\nfn alpha() {\n    {\n        //! Alpha.\n        std::mem::drop(1);\n    }\n}\n",
+            "{\n        //! Alpha.\n        std::mem::drop(1);\n    }",
+            "{\n        //! Alpha.\n        std::mem::drop(2);\n    }",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    {\n        /*! Alpha. */\n        std::mem::drop(1);\n    }\n}\n",
+            "{\n        /*! Alpha. */\n        std::mem::drop(1);\n    }",
+            "{\n        /*! Alpha. */\n        std::mem::drop(2);\n    }",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "macro_rules! alpha {\n    ($name:ident, $value:expr) => {\n        let $name = $value;\n    };\n}\n#[test]\nfn gamma() {\n    alpha! { beta, 1 }\n    std::mem::drop(beta);\n}\n",
+            "alpha! { beta, 1 }",
+            "alpha! { beta, 2 }",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "macro_rules! alpha {\n    ($name:ident, $value:expr) => {\n        let $name = $value;\n    };\n}\n#[test]\nfn gamma() {\n    alpha!(beta, 1);\n    std::mem::drop(beta);\n}\n",
+            "alpha!(beta, 1);",
+            "alpha!(beta, 2);",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "macro_rules! alpha {\n    ($name:ident, $value:expr) => {\n        let $name = $value;\n    };\n}\n#[test]\nfn gamma() {\n    alpha![beta, 1];\n    std::mem::drop(beta);\n}\n",
+            "alpha![beta, 1];",
+            "alpha![beta, 2];",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "macro_rules! alpha {\n    ($name:ident, $value:expr) => {\n        let $name = $value;\n    };\n}\nfn delta() {\n    alpha! { beta, 1 }\n    std::mem::drop(beta);\n}\n#[test]\nfn gamma() {}\n",
+            "alpha! { beta, 1 }",
+            "alpha! { beta, 2 }",
+            "SABOTAGE PROBE: BLIND",
+        ),
+        (
             "#[test]\nfn alpha() {\n    #[cfg(any())]\n    std::mem::drop(1);\n}\n",
             "#[cfg(any())]\n    std::mem::drop(1);",
             "#[cfg(any())]\n    std::mem::drop(2);",

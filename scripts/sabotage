@@ -615,13 +615,13 @@ PANIC = f'panic!("{MARKER}")'
 
 
 def boundary_tokens(body):
-    """Top-level Rust tokens and their spans, excluding comments and group contents.
+    """Top-level Rust tokens and spans, excluding ordinary comments and group contents.
 
     Separators inside literals, nested comments, or delimiter groups cannot
     divide a statement or a match arm. Lifetimes are not character literals.
     """
     tokens = re.compile(
-        r'''(?s)(?P<space>\s+|//[^\n]*)|(?P<comment>/\*)'''
+        r'''(?s)(?P<inner_doc>//![^\n]*)|(?P<space>\s+|//[^\n]*)|(?P<comment>/\*)'''
         r'''|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)")'''
         r'''|(?P<literal>(?:b|c)?"(?:\\.|[^"\\])*"|b?'(?:\\(?:u\{[^}]*\}|x..|.)|[^'\\])')'''
         r'''|(?P<word>(?:r\#)?\w+)|(?P<symbol>=>|.)'''
@@ -632,6 +632,10 @@ def boundary_tokens(body):
     while at < len(body):
         token = tokens.match(body, at)
         start, at = token.span()
+        if token.lastgroup == "inner_doc":
+            if not stack:
+                top.append(("//!", start, at))
+            continue
         if token.lastgroup == "space":
             continue
         if token.lastgroup == "comment":
@@ -643,6 +647,8 @@ def boundary_tokens(body):
                     break
             else:
                 return None
+            if not stack and body.startswith("/*!", start):
+                top.append(("/*!", start, at))
             continue
         if token.group("raw") is not None:
             end = '"' + token.group("hashes")
@@ -699,9 +705,14 @@ def probe_text(old, before):
         inside = boundary_tokens(inner) or []
         inner_shape = [token[0] for token in inside]
         attribute = 0
-        while inner_shape[attribute:attribute + 4] == ["#", "!", "[", "]"]:
-            attribute += 4
-        # An inner attribute must precede every statement in its block.
+        while attribute < len(inside):
+            if inner_shape[attribute] in ("//!", "/*!"):
+                attribute += 1
+            elif inner_shape[attribute:attribute + 4] == ["#", "!", "[", "]"]:
+                attribute += 4
+            else:
+                break
+        # Inner attributes, including doc comments, must precede every statement.
         end = inside[attribute - 1][2] if attribute else 0
         rest = inner[end:]
         if "\n" in rest:
@@ -718,13 +729,15 @@ def probe_text(old, before):
         "pub", "type", "const", "static", "use", "mod", "fn", "extern", "struct", "enum", "trait"
     ):
         return None
-    braced_macro = (
-        shape[-3:] == ["!", "{", "}"] and item < len(top) - 3
-        and all(re.fullmatch(r"(?:r#)?\w+|:", value) for value in shape[item:-3])
+    macro_shape = shape[:-1] if shape[-1] == ";" else shape
+    statement_macro = (
+        macro_shape[-3:] in (["!", "{", "}"], ["!", "(", ")"], ["!", "[", "]"])
+        and item < len(macro_shape) - 3
+        and all(re.fullmatch(r"(?:r#)?\w+|:", value) for value in macro_shape[item:-3])
     )
-    if top[-1][0] == ";" or braced_macro:
+    if top[-1][0] == ";" or (statement_macro and top[-1][0] == "}"):
         attributes = body[:top[item][1]]
-        if shape[item] == "let":
+        if shape[item] == "let" or statement_macro:
             # Both the panic and the binding keep the attributes that govern them.
             external = ""
             preceding = before[:start - len(prefix)]
