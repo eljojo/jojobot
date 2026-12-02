@@ -952,6 +952,7 @@ impl Story {
             reads: reads.clone(),
             writes: writes.clone(),
             search,
+            session_log: boxes.door("sessions"),
             mailboxes: boxes,
             sessions: sessions_mentioned,
             teachings: Arc::new(

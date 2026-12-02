@@ -123,6 +123,14 @@ impl Log {
         self
     }
 
+    /// The same port and queue, answering for another family.
+    pub fn for_family(&self, family: &'static str) -> Self {
+        Log {
+            family,
+            ..self.clone()
+        }
+    }
+
     /// Ask the State once; `None` when the writer cannot lend it.
     pub fn read<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Option<T> {
         let mut read = Some(read);

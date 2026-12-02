@@ -127,6 +127,7 @@ impl LogStack {
             reads: self.harness.reads.clone(),
             writes: self.harness.writes.clone(),
             search: self.search.clone(),
+            session_log: mailboxes.door("sessions"),
             mailboxes,
             sessions,
             teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),

@@ -194,6 +194,7 @@ async fn p1_every_host_is_refused_after_a_picked_up_run_wraps() {
         crate::MemoryPorts {
             reads: jojobot.reads.clone(),
             writes: jojobot.writes.clone(),
+            sessions: jojobot.session_log.clone(),
         },
         jojobot.search.clone(),
         jojobot.mailboxes.clone(),
@@ -240,6 +241,7 @@ async fn finished_agent_journey(jojobot: &Jojobot) {
         crate::MemoryPorts {
             reads: jojobot.reads.clone(),
             writes: jojobot.writes.clone(),
+            sessions: jojobot.session_log.clone(),
         },
         jojobot.search.clone(),
         jojobot.mailboxes.clone(),

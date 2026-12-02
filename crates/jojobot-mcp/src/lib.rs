@@ -190,6 +190,10 @@ pub struct Jojobot {
     mailboxes: Arc<Mail>,
     /// The Sessions port — a third context, on its own board.
     sessions: Arc<dyn Sessions>,
+    /// The sessions the log holds, read and written through the writer's door. Unread until
+    /// the session verbs move onto it.
+    #[allow(dead_code)]
+    pub(crate) session_log: jojobot_domain::log::command::Log,
     /// The Teachings port — a fourth context: whether a session's handle has
     /// already been taught how a domain behaves. See
     /// [`jojobot_domain::teaching`].
@@ -261,6 +265,9 @@ pub struct MemoryPorts {
     pub reads: jojobot_domain::log::claims::Reads,
     /// **The writes of memory, through one handle.**
     pub writes: jojobot_domain::log::claims::Writes,
+    /// **The door to the sessions the log holds**, which a handler reads and writes
+    /// through without a port in between.
+    pub sessions: jojobot_domain::log::command::Log,
 }
 
 /// **`budget` moved by a share of itself between minus and plus
@@ -409,6 +416,7 @@ impl Jojobot {
             tool_router: Self::tool_router(),
             reads: memory.reads,
             writes: memory.writes,
+            session_log: memory.sessions,
             search,
             mailboxes,
             sessions,

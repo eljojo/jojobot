@@ -1327,6 +1327,7 @@ mod tests {
             crate::MemoryPorts {
                 reads: world.reads.clone(),
                 writes: world.writes.clone(),
+                sessions: world.mail.door("sessions"),
             },
             Arc::new(SpySearch::default()),
             Arc::new(

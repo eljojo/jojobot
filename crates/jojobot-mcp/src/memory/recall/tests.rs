@@ -6857,6 +6857,7 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
         crate::MemoryPorts {
             reads: reads.clone(),
             writes: writes.clone(),
+            sessions: mailboxes.door("sessions"),
         },
         port.clone(),
         mailboxes,

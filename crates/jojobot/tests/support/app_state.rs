@@ -33,6 +33,7 @@ pub fn app_state(
         reads,
         writes,
         search,
+        session_log: mailboxes.door("sessions"),
         mailboxes,
         sessions,
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),

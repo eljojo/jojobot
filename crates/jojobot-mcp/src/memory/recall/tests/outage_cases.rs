@@ -34,6 +34,7 @@ async fn a_cycle_is_blocked_on_both_sides() {
         crate::MemoryPorts {
             reads: world.reads.clone(),
             writes: world.writes.clone(),
+            sessions: world.sessions.clone(),
         },
         Arc::new(SpySearch::default()),
         world.mail.clone(),

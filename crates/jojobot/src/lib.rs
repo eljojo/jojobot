@@ -65,6 +65,8 @@ pub struct AppState {
     /// the session half of `start_here`. A third bounded context, in **its own
     /// tables in the same SQL store** — never the mailbox ones.
     pub sessions: Arc<dyn Sessions>,
+    /// **The door to the sessions the log holds**, on the writer's port and queue.
+    pub session_log: jojobot_domain::log::command::Log,
     /// The Teachings port — whether a session's handle has already been
     /// taught how a domain behaves. Always the real adapter; no toy store
     /// ships.
@@ -178,6 +180,7 @@ fn build_app_with(
     let search = state.search.clone();
     let mailboxes = state.mailboxes.clone();
     let sessions = state.sessions.clone();
+    let session_log = state.session_log.clone();
     let teachings = state.teachings.clone();
     let requests = state.requests.clone();
     // **One registry per process, never per connection** — a session handle is
@@ -195,6 +198,7 @@ fn build_app_with(
             jojobot_mcp::MemoryPorts {
                 reads: reads.clone(),
                 writes: writes.clone(),
+                sessions: session_log.clone(),
             },
             search.clone(),
             mailboxes.clone(),

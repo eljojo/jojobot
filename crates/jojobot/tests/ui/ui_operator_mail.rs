@@ -164,6 +164,7 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         reads: stack.harness.reads.clone(),
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
+        session_log: mailboxes.door("sessions"),
         mailboxes: mailboxes.clone(),
         sessions,
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),

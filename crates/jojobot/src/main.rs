@@ -232,6 +232,7 @@ async fn main() -> anyhow::Result<()> {
         writes: booted.writes,
         reads: booted.reads,
         search: booted.search,
+        session_log: booted.mailboxes.door("sessions"),
         mailboxes: booted.mailboxes,
         sessions: booted.sessions,
         teachings: booted.teachings,

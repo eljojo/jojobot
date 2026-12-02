@@ -112,6 +112,7 @@ async fn serve_over(
         },
         writes: stack.harness.writes.clone(),
         search: stack.search.clone(),
+        session_log: mailboxes.door("sessions"),
         mailboxes: mailboxes.clone(),
         sessions: sessions.clone(),
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),

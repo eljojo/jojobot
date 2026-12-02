@@ -48,6 +48,11 @@ impl Mail {
         }
     }
 
+    /// The door this handle writes through, for a family that shares its port and queue.
+    pub fn door(&self, family: &'static str) -> Log {
+        self.log.for_family(family)
+    }
+
     pub fn serialised_by(mut self, serial: Serial) -> Self {
         self.log = self.log.serialised_by(serial);
         self

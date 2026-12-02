@@ -140,6 +140,8 @@ pub struct LogHarness {
     /// The read verbs, answered from the State the seam holds.
     pub reads: Reads,
     pub mail: Arc<jojobot_domain::log::mail::Mail>,
+    /// The door sessions read and write the log through.
+    pub sessions: jojobot_domain::log::command::Log,
 }
 
 impl LogHarness {
@@ -257,6 +259,21 @@ impl LogHarness {
                 .await
                 .expect("the empty mail import commits");
         }
+        let mut sessions_ready = false;
+        assert!(
+            seam.lend_families(&mut |state, _| sessions_ready = state.sessions.import_completed())
+        );
+        if !sessions_ready {
+            let marker = jojobot_domain::log::projection::Member::Sessions(Event {
+                written_at: Some(at),
+                ..Event::bare(jojobot_domain::log::sessions::SessionEvent::SessionsImportCompleted)
+            });
+            seam.submit_members(None, Vec::new(), Vec::new(), vec![marker], at)
+                .await
+                .expect("the empty sessions import commits");
+        }
+        let sessions = jojobot_domain::log::command::Log::new(writer.family_port(), "sessions")
+            .serialised_by(writer.serial());
         let mail = Arc::new(
             jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
                 .serialised_by(writer.serial()),
@@ -280,6 +297,7 @@ impl LogHarness {
             writes,
             reads,
             mail,
+            sessions,
         }
     }
 

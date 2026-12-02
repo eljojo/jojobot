@@ -139,6 +139,7 @@ pub(crate) struct Served {
     pub(crate) reads: jojobot_domain::log::claims::Reads,
     pub(crate) writes: jojobot_domain::log::claims::Writes,
     pub(crate) mail: Arc<Mail>,
+    pub(crate) sessions: jojobot_domain::log::command::Log,
     harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
     /// The indexes built over this world, filled again after a staged write: a staged write
     /// is raw events in the log, which the write verbs' publication never tells them of.
@@ -185,6 +186,7 @@ impl Served {
             reads: harness.reads.clone(),
             writes: harness.writes.clone(),
             mail: harness.mail.clone(),
+            sessions: harness.sessions.clone(),
             harness: Arc::new(harness),
             indexes: Default::default(),
         }
@@ -211,6 +213,7 @@ impl Served {
             reads: self.reads.clone(),
             writes: self.writes.clone().with_must_decision(decide),
             mail: self.mail.clone(),
+            sessions: self.sessions.clone(),
             harness: self.harness.clone(),
             indexes: self.indexes.clone(),
         }
@@ -240,6 +243,7 @@ impl Served {
         crate::MemoryPorts {
             reads: self.reads.clone(),
             writes: self.writes.clone(),
+            sessions: self.sessions.clone(),
         }
     }
 
@@ -274,6 +278,7 @@ impl Served {
             reads: self.reads.clone(),
             writes,
             mail: self.mail.clone(),
+            sessions: self.sessions.clone(),
             harness: self.harness.clone(),
             indexes: self.indexes.clone(),
         }
@@ -514,6 +519,7 @@ impl Served {
             reads: self.reads.clone(),
             writes,
             mail: self.mail.clone(),
+            sessions: self.sessions.clone(),
             harness: self.harness.clone(),
             indexes: self.indexes.clone(),
         }
@@ -1158,6 +1164,7 @@ pub(crate) fn handler_on(served: &Served) -> Jojobot {
         crate::MemoryPorts {
             reads: served.reads.clone(),
             writes: served.writes.clone(),
+            sessions: served.sessions.clone(),
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
@@ -1177,6 +1184,7 @@ pub(crate) fn handler_on_registry(
         crate::MemoryPorts {
             reads: served.reads.clone(),
             writes: served.writes.clone(),
+            sessions: served.sessions.clone(),
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
@@ -1193,6 +1201,7 @@ pub(crate) fn handler_on_searching(served: &Served, search: Arc<SpySearch>) -> J
         crate::MemoryPorts {
             reads: served.reads.clone(),
             writes: served.writes.clone(),
+            sessions: served.sessions.clone(),
         },
         search,
         served.mail.clone(),
@@ -1227,6 +1236,7 @@ pub(crate) fn handler_staged() -> (Jojobot, Served) {
         crate::MemoryPorts {
             reads: served.reads.clone(),
             writes: served.writes.clone(),
+            sessions: served.sessions.clone(),
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
@@ -1243,6 +1253,7 @@ pub(crate) fn handler() -> Jojobot {
         crate::MemoryPorts {
             reads: served.reads,
             writes: served.writes,
+            sessions: served.sessions,
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
@@ -1262,6 +1273,7 @@ pub(crate) fn handler_bare() -> Jojobot {
         crate::MemoryPorts {
             reads: served.reads,
             writes: served.writes,
+            sessions: served.sessions,
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
@@ -1285,6 +1297,7 @@ pub(crate) fn handler_declaring(
         crate::MemoryPorts {
             reads: served.reads,
             writes: served.writes,
+            sessions: served.sessions,
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
@@ -1318,6 +1331,7 @@ pub(crate) fn handler_shipped() -> Jojobot {
         crate::MemoryPorts {
             reads: served.reads,
             writes: served.writes,
+            sessions: served.sessions,
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
@@ -1385,6 +1399,7 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
         crate::MemoryPorts {
             reads: harness.reads,
             writes: harness.writes,
+            sessions: harness.sessions,
         },
         Arc::new(SpySearch::default()),
         harness.mail.clone(),
@@ -1453,6 +1468,7 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
         crate::MemoryPorts {
             reads: served.reads,
             writes: served.writes,
+            sessions: served.sessions,
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
@@ -1527,6 +1543,7 @@ fn indexed_over_reads(
         crate::MemoryPorts {
             reads,
             writes: served.writes.clone(),
+            sessions: served.sessions.clone(),
         },
         search,
         served.mail.clone(),
@@ -1544,6 +1561,7 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
         crate::MemoryPorts {
             reads: served.reads,
             writes: served.writes,
+            sessions: served.sessions,
         },
         spy,
         served.mail.clone(),
