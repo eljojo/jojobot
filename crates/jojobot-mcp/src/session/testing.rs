@@ -90,7 +90,7 @@ pub(crate) fn with_sessions_port_and_memory(
 ) -> (Jojobot, crate::harness::Served) {
     let served = crate::harness::Served::bare();
     let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
         sessions,
@@ -126,7 +126,7 @@ pub(crate) fn connection_sharing(
     registry: Arc<sid::SessionRegistry>,
 ) -> Jojobot {
     Jojobot::new(
-        crate::harness::Served::bare().ports(),
+        served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
         sessions,
@@ -442,9 +442,6 @@ pub(crate) struct CountingSessions {
     summary_reads: std::sync::atomic::AtomicUsize,
     /// Whether a read of one run fails, as a store does that went away.
     runs_unreadable: std::sync::atomic::AtomicBool,
-    /// Runs whose stored row a real store could not read, named beside the others
-    /// by every read of a bot's summaries.
-    unreadable: std::sync::Mutex<Vec<jojobot_domain::session::SessionSummary>>,
 }
 
 impl CountingSessions {
@@ -457,7 +454,6 @@ impl CountingSessions {
             run_reads: std::sync::atomic::AtomicUsize::new(0),
             summary_reads: std::sync::atomic::AtomicUsize::new(0),
             runs_unreadable: std::sync::atomic::AtomicBool::new(false),
-            unreadable: Default::default(),
         }
     }
 
@@ -492,12 +488,6 @@ impl CountingSessions {
             true => Err(SessionError::Store("the run could not be read".into())),
             false => Ok(()),
         }
-    }
-
-    /// **Name a run the store could not read**, beside the runs it can: the shape a
-    /// real store answers with when one row holds a stamp that is no moment.
-    pub(crate) fn name_an_unreadable_run(&self, run: jojobot_domain::session::SessionSummary) {
-        self.unreadable.lock().expect("not poisoned").push(run);
     }
 
     /// **Answer this many more reads of a bot's runs, then refuse every one**,
@@ -555,16 +545,7 @@ impl Sessions for CountingSessions {
     ) -> Result<Vec<jojobot_domain::session::SessionSummary>, SessionError> {
         let runs = self.sessions_of(bot).await?;
         let histories = self.scan_session_history().await?;
-        let mut summaries = jojobot_domain::session::summaries_with(&runs, &histories);
-        summaries.extend(
-            self.unreadable
-                .lock()
-                .expect("not poisoned")
-                .iter()
-                .filter(|run| &run.bot == bot)
-                .cloned(),
-        );
-        Ok(summaries)
+        Ok(jojobot_domain::session::summaries_with(&runs, &histories))
     }
     async fn all_summaries(
         &self,
@@ -1019,4 +1000,119 @@ pub(crate) fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) 
     )
     .with_reads(served.reads)
     .with_writes(served.writes)
+}
+
+/// **A run put straight onto the sessions log**, in the shape a start leaves: the run, its
+/// card and its bot, with the bot read off the claims the handler's world holds. The fixture
+/// puts a run in whatever state and age a case needs without paying for a boot. The name
+/// serves as the run's name and its card id, as a run a boot minted has them.
+pub(crate) async fn seed_run(
+    jojobot: &Jojobot,
+    bot: &str,
+    name: &str,
+    focus: &str,
+    started_at: jiff::Timestamp,
+) -> jojobot_domain::log::RunId {
+    use jojobot_domain::log::sessions::{Started, prepare_start};
+    use jojobot_domain::log::{LogError, RunId, SessionCardId, command::Prepared};
+    let (handle, name, focus) = (format!("bot:{bot}"), name.to_string(), focus.to_string());
+    jojobot
+        .session_log
+        .execute(
+            None,
+            started_at,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |view| {
+                let owner = view
+                    .claims
+                    .resolve(&handle)
+                    .cloned()
+                    .ok_or_else(|| LogError::Refused(format!("the world holds no {handle}")))?;
+                let prepared = prepare_start(
+                    view.sessions,
+                    Started {
+                        run: RunId(name.clone()),
+                        card: SessionCardId(name),
+                        bot: owner,
+                        focus,
+                        started_at,
+                        timezone: None,
+                        started_on: None,
+                    },
+                )
+                .map_err(|e| LogError::Refused(e.to_string()))?;
+                Ok::<_, LogError>(Prepared {
+                    events: prepared.events,
+                    answer: (prepared.answer, "seeded run".to_string()),
+                })
+            },
+        )
+        .await
+        .expect("the run is seeded")
+}
+
+/// **A seeded run closed in the state a case needs**, at `at`.
+pub(crate) async fn close_seeded(
+    jojobot: &Jojobot,
+    run: &jojobot_domain::log::RunId,
+    to: SessionState,
+    at: jiff::Timestamp,
+) {
+    use jojobot_domain::log::{LogError, command::Prepared};
+    let run = run.clone();
+    jojobot
+        .session_log
+        .execute(
+            None,
+            at,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |view| {
+                let prepared =
+                    jojobot_domain::log::sessions::prepare_close(view.sessions, &run, to, None, at)
+                        .map_err(|e| LogError::Refused(e.to_string()))?;
+                Ok::<_, LogError>(Prepared {
+                    events: prepared.events,
+                    answer: ((), "closed seeded run".to_string()),
+                })
+            },
+        )
+        .await
+        .expect("the run is closed");
+}
+
+/// **An imported change row that could not be read**, kept on a seeded run as an import
+/// leaves it.
+pub(crate) async fn seed_unreadable(
+    jojobot: &Jojobot,
+    run: &jojobot_domain::log::RunId,
+    why: &str,
+    at: jiff::Timestamp,
+) {
+    use jojobot_domain::log::{LogError, command::Prepared};
+    let observed = jojobot_domain::log::sessions::Unreadable {
+        run: run.clone(),
+        ordinal: 1,
+        at: None,
+        raw: Vec::new(),
+        why: why.to_string(),
+    };
+    jojobot
+        .session_log
+        .execute(
+            None,
+            at,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |_| {
+                Ok::<_, LogError>(Prepared {
+                    events: vec![
+                        jojobot_domain::log::sessions::SessionEvent::UnreadableSessionImported(
+                            observed,
+                        ),
+                    ],
+                    answer: ((), "unreadable import".to_string()),
+                })
+            },
+        )
+        .await
+        .expect("the unreadable row is kept");
 }

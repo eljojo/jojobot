@@ -87,17 +87,12 @@ impl Jojobot {
                     .to_string(),
             ));
         }
-        // **The one read on this port that never begins, closes or sweeps.**
-        // `summaries_of` is what this verb actually needs: which runs, in
-        // what state, and two numbers about their beats — never the
-        // sweep's own walk, which reads full sessions because it has to
-        // decide whether one has gone quiet, and never `session_for`, which
-        // materializes a run lazily on its first write. A caller asking
-        // what it has run is not the caller starting one, and is not the
-        // caller paying for the text of every beat either.
-        // Read by the shared reader, which says who may read a bot's runs (rule 444).
-        let runs = match crate::memory::view_run::read_runs(
-            self.sessions.as_ref(),
+        // **A read that begins, closes and sweeps nothing.** It names which runs, in
+        // what state, and two numbers about their beats, never the chronology; a
+        // caller asking what it has run is not the caller starting one. Read by the
+        // shared reader, which says who may read a bot's runs (rule 444).
+        let read = match crate::memory::view_run::read_runs(
+            &self.session_log,
             &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
             &jojobot_query_api::RunsAsk {
                 bot: Some(caller.bot.clone()),
@@ -106,15 +101,22 @@ impl Jojobot {
         )
         .await
         {
-            Ok(read) => read.summaries,
+            Ok(read) => read,
             Err(jojobot_query_api::RunsFailed::Unreadable(e)) => return Err(session_error(e)),
             // A bot asking for its own runs is never refused them.
-            Err(jojobot_query_api::RunsFailed::NotYours) => Vec::new(),
+            Err(jojobot_query_api::RunsFailed::NotYours) => Default::default(),
         };
-        // Already newest-start-first off the port; the cut below keeps that
-        // order rather than re-deriving it. `limit` is the size of a page and
-        // `offset` is how many runs the caller has already read, so a page is
-        // a window of the ordered list and the ceiling can make it shorter.
+        // **A run whose imported record could not be read is listed after the runs
+        // that read**, named with why and with no moment (rule 130).
+        let runs: Vec<Listed> = read
+            .summaries
+            .into_iter()
+            .map(Listed::Run)
+            .chain(read.unreadable.into_iter().map(Listed::Damaged))
+            .collect();
+        // `limit` is the size of a page and `offset` is how many runs the caller
+        // has already read, so a page is a window of the ordered list and the
+        // ceiling can make it shorter.
         let held = runs.len();
         let limit = args.limit.map_or(DEFAULT_LIMIT, |l| l as usize);
         let offset = args.offset.map_or(0, |o| o as usize);
@@ -122,24 +124,37 @@ impl Jojobot {
 
         // **What each run on the page called and was refused**, in one read of the
         // runs on it.
-        let names: Vec<String> = page
-            .iter()
-            .map(|session| session.run_name().to_string())
-            .collect();
         let calls = self
-            .sessions
-            .run_calls(Some(&names))
-            .await
-            .map_err(session_error)?;
+            .session_log
+            .read(|view| {
+                page.iter()
+                    .filter_map(|listed| match listed {
+                        Listed::Run(run) => Some(run),
+                        Listed::Damaged(_) => None,
+                    })
+                    .map(|run| jojobot_domain::log::sessions::run_calls(view.sessions, &run.run))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .ok_or_else(|| {
+                session_error(jojobot_domain::session::SessionError::Unreadable {
+                    what: "the sessions State is not available".into(),
+                })
+            })?
+            .map_err(session_error)?
+            .concat();
 
         // **Rendered first, so the page can be filled against the ceiling.**
         let rendered: Vec<(serde_json::Value, usize)> = page
             .iter()
-            .map(|session| {
-                if let Some(json) = named_unreadable(session) {
-                    let size = json.to_string().chars().count() + 1;
-                    return (json, size);
-                }
+            .map(|listed| {
+                let session = match listed {
+                    Listed::Damaged(damaged) => {
+                        let json = named_unreadable(damaged);
+                        let size = json.to_string().chars().count() + 1;
+                        return (json, size);
+                    }
+                    Listed::Run(session) => session,
+                };
                 let mut json = serde_json::json!({
                     // **The run's public name, read off the record — never
                     // minted, and never a key.** A key is shown once, to the
@@ -157,7 +172,7 @@ impl Jojobot {
                 });
                 // **A run with no count kept has no totals, and says nothing**
                 // rather than saying none: the counts began after the first runs.
-                let verbs = jojobot_domain::usage::run_verbs(&calls, session.run_name());
+                let verbs = jojobot_domain::usage::run_verbs(&calls, &session.run);
                 if !verbs.is_empty() {
                     let (made, refused) = jojobot_domain::usage::call_totals(&verbs);
                     json["calls"] = made.into();
@@ -220,154 +235,21 @@ impl Jojobot {
     }
 }
 
-/// **A run whose row cannot be read, named with why and with no moment**: its
-/// stored times are not to be trusted (rule 130). Nothing for a run that read.
-/// **It carries `fix_by: person`**, because a row that cannot be read is stored
-/// damage and no call a session makes repairs it.
-fn named_unreadable(
-    session: &jojobot_domain::session::SessionSummary,
-) -> Option<serde_json::Value> {
-    session.unreadable.as_ref().map(|why| {
-        serde_json::json!({
-            "run": session.run_name(),
-            "working_on": session.focus,
-            "unreadable": why,
-            "fix_by": crate::answer::FixBy::Person.as_token(),
-        })
+/// **One entry of the list**: a run that read, or an imported record that could not.
+enum Listed {
+    Run(jojobot_domain::log::sessions::Summary),
+    Damaged(jojobot_domain::log::sessions::Unreadable),
+}
+
+/// **A run whose imported record cannot be read, named with why and with no moment**
+/// (rule 130). **It carries `fix_by: person`**, because a record that cannot be read
+/// is stored damage and no call a session makes repairs it.
+fn named_unreadable(damaged: &jojobot_domain::log::sessions::Unreadable) -> serde_json::Value {
+    serde_json::json!({
+        "run": damaged.run.0,
+        "unreadable": damaged.why,
+        "fix_by": crate::answer::FixBy::Person.as_token(),
     })
-}
-
-#[cfg(test)]
-mod unreadable_tests {
-    use super::*;
-    use crate::session::testing::*;
-
-    /// **A run that could not be read is named with its reason and shows no
-    /// moment; a run that read shows nothing of the kind.**
-    #[tokio::test]
-    async fn an_unreadable_run_is_named_and_a_sound_one_is_not() {
-        let store = InMemorySessions::new();
-        let run = store
-            .begin(NewSession {
-                timezone: None,
-                started_on: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: fixture_sid(line!()),
-                focus: "shelving".into(),
-                started_at: jiff::Timestamp::now(),
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-        let mut summary = jojobot_domain::session::SessionSummary::of(&run, &[]);
-        assert!(
-            named_unreadable(&summary).is_none(),
-            "a sound run is not named"
-        );
-        summary.unreadable = Some("its start time is no time".into());
-        let named = named_unreadable(&summary).expect("named");
-        assert_eq!(named["unreadable"], "its start time is no time", "{named}");
-        assert_eq!(named["working_on"], "shelving", "{named}");
-        assert_eq!(
-            named["fix_by"],
-            crate::answer::FixBy::Person.as_token(),
-            "{named}"
-        );
-        assert!(
-            named.get("started_at").is_none(),
-            "no moment is shown: {named}"
-        );
-
-        // **The recall of a run says it too**, and shows no moment.
-        let doc = jojobot_domain::session::projected_summary(&summary);
-        assert_eq!(
-            doc.fields.get("unreadable").map(String::as_str),
-            Some("its start time is no time"),
-            "{doc:?}"
-        );
-        assert!(!doc.fields.contains_key("started_at"), "{doc:?}");
-        assert!(
-            jojobot_domain::session::projected_summary(
-                &jojobot_domain::session::SessionSummary::of(&run, &[])
-            )
-            .fields
-            .contains_key("started_at"),
-            "a sound run shows its start"
-        );
-
-        // The moments the runs began leave the unreadable one out: it has none to
-        // count.
-        let sound = jojobot_domain::session::SessionSummary::of(&run, &[]);
-        assert_eq!(
-            jojobot_domain::session::history::started_ats(&[summary, sound.clone()]),
-            vec![sound.started_at]
-        );
-    }
-}
-
-#[cfg(test)]
-mod render_tests {
-    use super::*;
-    use crate::harness::*;
-    use crate::session::testing::*;
-
-    /// **`list_runs` names a run its store could not read, beside the runs it can,
-    /// through the verb a caller uses.** The unreadable run shows its reason and no
-    /// moment; the sound run beside it shows its moments; the count includes both.
-    #[tokio::test]
-    async fn list_runs_names_an_unreadable_run_beside_the_runs_that_read() {
-        let counting = Arc::new(CountingSessions::new(InMemorySessions::new()));
-        let (jojobot, _memory) = with_sessions_port_and_memory(counting.clone());
-        make_bot(&jojobot, "gamma").await;
-        let sid = booted(&jojobot, "gamma").await;
-        let summary =
-            |id: &str, unreadable: Option<&str>| jojobot_domain::session::SessionSummary {
-                id: jojobot_domain::session::SessionId(id.into()),
-                sid: None,
-                bot: EntityId("bot:gamma".into()),
-                focus: "shelving".into(),
-                started_at: match unreadable {
-                    Some(_) => jiff::Timestamp::UNIX_EPOCH,
-                    None => jiff::Timestamp::now(),
-                },
-                state: jojobot_domain::session::SessionState::Abandoned,
-                entry_count: 0,
-                last_beat: jiff::Timestamp::UNIX_EPOCH,
-                served_chars: 0,
-                started_on: None,
-                compactions: 0,
-                served_set_back: 0,
-                unreadable: unreadable.map(str::to_string),
-            };
-        counting.name_an_unreadable_run(summary("damaged-run", Some("its start time is no time")));
-        counting.name_an_unreadable_run(summary("sound-run", None));
-
-        let body = json_of(
-            &jojobot
-                .list_runs(Parameters(ListRunsArgs {
-                    limit: None,
-                    offset: None,
-                    sid: Some(sid),
-                }))
-                .await
-                .expect("list_runs ok"),
-        );
-        let runs = body["runs"].as_array().expect("a list of runs");
-        assert_eq!(runs.len(), 2, "{body}");
-        let damaged = runs
-            .iter()
-            .find(|run| run["run"] == "damaged-run")
-            .unwrap_or_else(|| panic!("the damaged run is named: {body}"));
-        assert_eq!(damaged["unreadable"], "its start time is no time", "{body}");
-        assert!(damaged.get("started_at").is_none(), "{body}");
-        let sound = runs
-            .iter()
-            .find(|run| run["run"] != "damaged-run")
-            .expect("the sound run");
-        assert!(sound.get("unreadable").is_none(), "{body}");
-        assert!(sound["started_at"].is_string(), "{body}");
-    }
 }
 
 #[cfg(test)]
@@ -375,24 +257,25 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::session::testing::*;
-    use jojobot_domain::session::Sid;
 
-    /// A run of `bot`, begun directly through the port so the fixture can put
-    /// it in whatever state and age the case needs without paying for a boot.
-    async fn run(store: &InMemorySessions, bot: &str, nth: u32, focus: &str) -> Session {
-        store
-            .begin(NewSession {
-                timezone: None,
-                started_on: None,
-                bot: EntityId(format!("bot:{bot}")),
-                sid: fixture_sid(line!() + nth),
-                focus: focus.into(),
-                started_at: jiff::Timestamp::now(),
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok")
+    /// A run of `bot`, put straight onto the log so the fixture can give it whatever
+    /// state and age the case needs without paying for a boot. The newer the `nth`, the
+    /// newer the run.
+    async fn run(
+        jojobot: &Jojobot,
+        bot: &str,
+        nth: u32,
+        focus: &str,
+    ) -> jojobot_domain::log::RunId {
+        seed_run(
+            jojobot,
+            bot,
+            fixture_sid(nth).as_str(),
+            focus,
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48)
+                + jiff::SignedDuration::from_secs(i64::from(nth)),
+        )
+        .await
     }
 
     /// **The paired case.** A bot with a run in every state comes back with
@@ -402,20 +285,29 @@ mod tests {
     /// right and never notices the other.
     #[tokio::test]
     async fn every_state_comes_back_for_a_bot_that_ran_and_nothing_for_one_that_never_did() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
 
-        let active = run(&store, "gamma", 1, "chasing the flaky test").await;
-        let wrapped = run(&store, "gamma", 2, "a finished piece of work").await;
-        store
-            .close(&wrapped.id, SessionState::Wrapped)
-            .await
-            .expect("close ok");
-        abandoned_run(&store, "gamma", "reading the hand-off", 30).await;
+        let active = run(&jojobot, "gamma", 1, "chasing the flaky test").await;
+        let wrapped = run(&jojobot, "gamma", 2, "a finished piece of work").await;
+        close_seeded(
+            &jojobot,
+            &wrapped,
+            SessionState::Wrapped,
+            jiff::Timestamp::now(),
+        )
+        .await;
+        let abandoned = run(&jojobot, "gamma", 3, "reading the hand-off").await;
+        close_seeded(
+            &jojobot,
+            &abandoned,
+            SessionState::Abandoned,
+            jiff::Timestamp::now(),
+        )
+        .await;
 
-        let sid = as_run(&jojobot, "gamma", &active.id);
+        let sid = as_run(&jojobot, "gamma", &SessionId(active.0.clone()));
         let body = json_of(
             &jojobot
                 .list_runs(Parameters(ListRunsArgs {
@@ -471,42 +363,29 @@ mod tests {
         );
     }
 
-    /// **A plain read never mints.** A card with no stored handle — the shape
-    /// of one written before handles were persisted — is answered `sid: null`
-    /// rather than jojobot minting one on the spot: `list_runs` promises to
-    /// begin, close and sweep none of a bot's runs, and a registry mint taken
-    /// under no gate is exactly the race the boot's own mint (`attach.rs`)
-    /// takes a gate to avoid.
-    #[tokio::test]
-    async fn list_runs_answers_a_handleless_card_with_sid_null_rather_than_minting_one() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        make_bot(&jojobot, "gamma").await;
-
-        let legacy = run(&store, "gamma", 1, "from before handles were stored").await;
-        store.forget_sid(&legacy.id);
-
-        let sid = as_bot(&jojobot, "gamma");
-        let body = json_of(
-            &jojobot
-                .list_runs(Parameters(ListRunsArgs {
-                    limit: None,
-                    offset: None,
-                    sid: Some(sid),
-                }))
-                .await
-                .expect("list_runs ok"),
-        );
-        assert_eq!(body["count"], 1, "{body}");
-        assert_eq!(
-            body["runs"][0]["run"],
-            legacy.id.as_str(),
-            "a card with no stored name goes by its own id: {body}"
-        );
-        assert!(
-            jojobot.registry.name_of_card(&legacy.id).is_none(),
-            "list_runs must not have registered a name for this card"
-        );
+    /// **A card with no stored name goes by its own id.** A card written before names
+    /// were kept has none, and the list names it by the id it has rather than minting a
+    /// name for a plain read.
+    #[test]
+    fn a_card_with_no_stored_name_is_listed_by_its_own_id() {
+        let mut summary = jojobot_domain::log::sessions::Summary {
+            run: jojobot_domain::log::RunId("old1".into()),
+            id: jojobot_domain::log::SessionCardId("old1".into()),
+            sid: None,
+            bot: jojobot_domain::log::ObjectId("o1".into()),
+            focus: "from before names were stored".into(),
+            started_at: jiff::Timestamp::UNIX_EPOCH,
+            started_on: None,
+            state: SessionState::Abandoned,
+            entry_count: 0,
+            last_beat: jiff::Timestamp::UNIX_EPOCH,
+            served_chars: 0,
+            compactions: 0,
+            served_set_back: 0,
+        };
+        assert_eq!(summary.run_name(), "old1");
+        summary.sid = Some("t900".into());
+        assert_eq!(summary.run_name(), "t900", "a stored name wins over the id");
     }
 
     /// **A read that begins nothing.** A bot with no run at all is answered
@@ -514,8 +393,7 @@ mod tests {
     /// to resume afterward, which is what proves this did not materialize one.
     #[tokio::test]
     async fn list_runs_begins_no_session_for_a_bot_that_has_never_run() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -530,12 +408,12 @@ mod tests {
                 .expect("list_runs ok"),
         );
         assert_eq!(body["count"], 0, "{body}");
-        assert!(
-            store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok")
-                .is_empty(),
+        assert_eq!(
+            jojobot
+                .session_log
+                .read(|view| jojobot_domain::log::sessions::run_counts(view.sessions).len())
+                .expect("the State is lent"),
+            0,
             "reading what has run must not be the thing that starts one"
         );
     }
@@ -545,29 +423,23 @@ mod tests {
     /// answer — because reading a bot's runs is not booting it.
     #[tokio::test]
     async fn list_runs_does_not_sweep_a_stale_active_run() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
 
         // Past ABANDONED_AFTER, and never closed — what `start_here`'s own
         // sweep would mark abandoned on the next boot.
-        let stale = store
-            .begin(NewSession {
-                timezone: None,
-                started_on: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("t900".into()),
-                focus: "a run nobody has touched in days".into(),
-                started_at: jiff::Timestamp::now()
-                    - jojobot_domain::session::ABANDONED_AFTER
-                    - jiff::SignedDuration::from_hours(1),
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
+        let stale = seed_run(
+            &jojobot,
+            "gamma",
+            "t900",
+            "a run nobody has touched in days",
+            jiff::Timestamp::now()
+                - jojobot_domain::session::ABANDONED_AFTER
+                - jiff::SignedDuration::from_hours(1),
+        )
+        .await;
 
-        let sid = as_run(&jojobot, "gamma", &stale.id);
+        let sid = as_run(&jojobot, "gamma", &SessionId(stale.0.clone()));
         let body = json_of(
             &jojobot
                 .list_runs(Parameters(ListRunsArgs {
@@ -583,7 +455,14 @@ mod tests {
             "the answer must not report a sweep this call never ran: {body}"
         );
         assert_eq!(
-            store.read_session(&stale.id).await.expect("read ok").state,
+            jojobot
+                .session_log
+                .read(|view| {
+                    jojobot_domain::log::sessions::session(view.sessions, &stale)
+                        .expect("the run is held")
+                        .state
+                })
+                .expect("the State is lent"),
             SessionState::Active,
             "…and the record itself must be untouched"
         );
@@ -594,16 +473,15 @@ mod tests {
     /// identity's runs cannot reach them by asking.
     #[tokio::test]
     async fn list_runs_never_reaches_another_identitys_runs() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
 
-        let mine = run(&store, "gamma", 1, "my own work").await;
-        run(&store, "delta", 2, "not mine to see").await;
-        run(&store, "delta", 3, "nor this one").await;
+        let mine = run(&jojobot, "gamma", 1, "my own work").await;
+        run(&jojobot, "delta", 2, "not mine to see").await;
+        run(&jojobot, "delta", 3, "nor this one").await;
 
-        let sid = as_run(&jojobot, "gamma", &mine.id);
+        let sid = as_run(&jojobot, "gamma", &SessionId(mine.0.clone()));
         let body = json_of(
             &jojobot
                 .list_runs(Parameters(ListRunsArgs {
@@ -625,11 +503,10 @@ mod tests {
     /// the verb.
     #[tokio::test]
     async fn a_limit_of_no_runs_is_refused_and_a_limit_of_one_reads_one() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         for n in 0..3u32 {
-            run(&store, "gamma", n, &format!("run number {n}")).await;
+            run(&jojobot, "gamma", n, &format!("run number {n}")).await;
         }
         let sid = as_bot(&jojobot, "gamma");
 
@@ -670,12 +547,11 @@ mod tests {
     /// its ordinary empty answer.
     #[tokio::test]
     async fn an_offset_past_the_last_run_says_it_is_past_the_end() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         make_bot(&jojobot, "delta").await;
         for n in 0..12u32 {
-            run(&store, "gamma", n, &format!("run number {n}")).await;
+            run(&jojobot, "gamma", n, &format!("run number {n}")).await;
         }
         let list = |bot: &'static str, offset: u32| {
             let jojobot = &jojobot;
@@ -725,11 +601,10 @@ mod tests {
     /// `list_sent`'s does — and a list that fits carries no marker at all.
     #[tokio::test]
     async fn a_limit_cuts_the_list_and_names_what_it_left_out() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         for n in 0..4u32 {
-            run(&store, "gamma", n, &format!("run number {n}")).await;
+            run(&jojobot, "gamma", n, &format!("run number {n}")).await;
         }
         let sid = as_bot(&jojobot, "gamma");
 
@@ -781,8 +656,7 @@ mod tests {
     #[tokio::test]
     async fn a_long_history_is_read_in_parts_under_the_ceiling_with_none_twice_and_none_skipped() {
         const RUNS: u32 = 150;
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         for n in 0..RUNS {
             // A focus may hold 200 characters; this one is 176.
@@ -790,7 +664,7 @@ mod tests {
                 "run {n:03} {}",
                 "weighing the kiln ledger against the flue ".repeat(4)
             );
-            run(&store, "gamma", n, &focus).await;
+            run(&jojobot, "gamma", n, &focus).await;
         }
         let sid = as_bot(&jojobot, "gamma");
 
@@ -848,11 +722,10 @@ mod tests {
     /// ceiling, so a caller paging by `limit` reads the whole history.
     #[tokio::test]
     async fn an_offset_skips_the_runs_already_read() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         for n in 0..5u32 {
-            run(&store, "gamma", n, &format!("run number {n}")).await;
+            run(&jojobot, "gamma", n, &format!("run number {n}")).await;
         }
         let sid = as_bot(&jojobot, "gamma");
         let page = json_of(
@@ -874,6 +747,53 @@ mod tests {
         assert_eq!(focus, vec!["run number 2", "run number 1"], "{page}");
         assert_eq!(page["not_shown"]["offset"], 4, "{page}");
         assert_eq!(page["not_shown"]["count"], 1, "{page}");
+    }
+
+    /// **An imported record that could not be read is named beside the runs that
+    /// read**, with its reason and no moment, and the count includes both (rule 130).
+    #[tokio::test]
+    async fn list_runs_names_an_unreadable_record_beside_the_runs_that_read() {
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+        make_bot(&jojobot, "gamma").await;
+        let sound = run(&jojobot, "gamma", 1, "shelving").await;
+        let damaged = run(&jojobot, "gamma", 2, "a damaged import").await;
+        seed_unreadable(
+            &jojobot,
+            &damaged,
+            "the legacy change has no readable kind and time",
+            jiff::Timestamp::now(),
+        )
+        .await;
+        let sid = as_bot(&jojobot, "gamma");
+        let body = json_of(
+            &jojobot
+                .list_runs(Parameters(ListRunsArgs {
+                    limit: None,
+                    offset: None,
+                    sid: Some(sid),
+                }))
+                .await
+                .expect("list_runs ok"),
+        );
+        let runs = body["runs"].as_array().expect("a list of runs");
+        assert_eq!(runs.len(), 3, "two runs and the unreadable record: {body}");
+        let named = runs
+            .iter()
+            .find(|run| run.get("unreadable").is_some())
+            .unwrap_or_else(|| panic!("the unreadable record is named: {body}"));
+        assert_eq!(named["run"], damaged.0, "{body}");
+        assert_eq!(
+            named["fix_by"],
+            crate::answer::FixBy::Person.as_token(),
+            "{body}"
+        );
+        assert!(named.get("started_at").is_none(), "no moment: {body}");
+        let read = runs
+            .iter()
+            .find(|run| run["run"] == sound.0)
+            .expect("the sound run");
+        assert!(read.get("unreadable").is_none(), "{body}");
+        assert!(read["started_at"].is_string(), "{body}");
     }
 
     /// A caller learns the argument exists from the tool's own description.

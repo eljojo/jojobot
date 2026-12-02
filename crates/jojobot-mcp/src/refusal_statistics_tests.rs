@@ -51,9 +51,22 @@ async fn counted(server: &Jojobot, verb: &str, code: &str) {
     );
     let fields = &week[0].projected().fields;
     let runs = server.sessions.run_calls(None).await.unwrap();
-    let run_fields: std::collections::BTreeMap<_, _> = call_fields(&run_verbs(&runs, TEST_RUN))
+    // TEMPORARY(9.3.6): the counts still live on the port, whose rows name the run by text.
+    let runs: Vec<_> = runs
         .into_iter()
+        .map(|held| jojobot_domain::log::sessions::RunCount {
+            run: jojobot_domain::log::RunId(held.run),
+            verb: held.verb,
+            outcome: held.outcome,
+            count: held.count,
+        })
         .collect();
+    let run_fields: std::collections::BTreeMap<_, _> = call_fields(&run_verbs(
+        &runs,
+        &jojobot_domain::log::RunId(TEST_RUN.to_string()),
+    ))
+    .into_iter()
+    .collect();
     assert_eq!(
         run_fields
             .get(&format!("refused_{verb}_code_{code}"))

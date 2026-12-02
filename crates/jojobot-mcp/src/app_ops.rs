@@ -338,7 +338,7 @@ async fn recall(call: Call) -> Answer {
     };
     let queries = crate::memory::view_run::handle(
         handler.reads.clone(),
-        handler.sessions.clone(),
+        handler.session_log.clone(),
         handler.search.clone(),
     );
     let answered = match queries.ask(&call.actor(), question).await {

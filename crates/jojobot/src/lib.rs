@@ -279,7 +279,7 @@ fn build_app_with(
         let pages = jojobot_ui::PageState {
             queries: jojobot_mcp::memory::view_run::handle(
                 state.reads.clone(),
-                state.sessions.clone(),
+                state.session_log.clone(),
                 state.search.clone(),
             ),
             mail: jojobot_mcp::mailboxes::operator_rail::rail(

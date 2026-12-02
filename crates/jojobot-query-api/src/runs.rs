@@ -9,9 +9,9 @@
 use std::collections::BTreeMap;
 
 use jojobot_domain::actor::Actor;
+use jojobot_domain::log::sessions::{Run, RunCount, ServedDay, Summary, Unreadable};
 use jojobot_domain::memory::EntityId;
-use jojobot_domain::session::{Session, SessionError, SessionSummary};
-use jojobot_domain::usage::{RunCall, ServedDay};
+use jojobot_domain::session::SessionError;
 
 /// **What a question about runs asks for.** Each part past `bot` is read only
 /// when it is asked for, so a caller that renders none of it does not pay for it.
@@ -35,19 +35,21 @@ pub struct RunsAsk {
 /// **What a read of runs came to.**
 #[derive(Debug, Default)]
 pub struct Runs {
-    /// Every run of the bot, newest first. A run whose record could not be read
-    /// is here and says so on itself.
-    pub summaries: Vec<SessionSummary>,
+    /// Every run of the bot, newest first.
+    pub summaries: Vec<Summary>,
+    /// What could not be read of the bot's imported runs, one line each. A run is
+    /// held whole in the log, so a damaged import is kept apart from the runs.
+    pub unreadable: Vec<Unreadable>,
     /// How many runs each bot has. Empty unless asked for.
     pub counts: BTreeMap<EntityId, usize>,
     /// What the runs in `summaries` were served, per day, and no other run. Empty
     /// unless asked for.
     pub served: Vec<ServedDay>,
     /// What each run called. Empty unless asked for.
-    pub calls: Vec<RunCall>,
+    pub calls: Vec<RunCount>,
     /// The chronologies of the newest runs that wrote at least one beat, in the
     /// same order, at most as many as the call asked for.
-    pub chronologies: Vec<Session>,
+    pub chronologies: Vec<Run>,
 }
 
 /// **Why a read of a bot's runs gave none.**

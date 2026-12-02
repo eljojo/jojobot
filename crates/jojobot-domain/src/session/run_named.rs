@@ -25,11 +25,19 @@ pub(super) async fn find<S: Sessions + ?Sized>(
 /// **The run `stored` names among summaries already read**, by [`find`]'s rule:
 /// a card id first, then a public name. A reader that holds a bot's runs asks
 /// them this, so the rule has one owner.
-pub fn find_among<'a>(summaries: &'a [SessionSummary], stored: &str) -> Option<&'a SessionSummary> {
+pub fn find_among<'a>(
+    summaries: &'a [crate::log::sessions::Summary],
+    stored: &str,
+) -> Option<&'a crate::log::sessions::Summary> {
     summaries
         .iter()
-        .find(|summary| summary.id.as_str() == stored)
-        .or_else(|| named_among(summaries, stored))
+        .find(|summary| summary.id.0 == stored)
+        .or_else(|| {
+            summaries
+                .iter()
+                .filter(|summary| summary.sid.as_deref() == Some(stored))
+                .max_by_key(|summary| summary.started_at)
+        })
 }
 
 /// The run wearing the public name `stored`; the one that began last when several do.

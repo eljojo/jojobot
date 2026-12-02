@@ -2851,7 +2851,7 @@ impl Jojobot {
                     jojobot_domain::actor::Actor::System("recall without a run".into()),
                     |caller| jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
                 );
-                let read = match view_run::read_runs(self.sessions.as_ref(), &asker, &ask).await {
+                let read = match view_run::read_runs(&self.session_log, &asker, &ask).await {
                     Ok(read) => read,
                     Err(jojobot_query_api::RunsFailed::Unreadable(e)) => return Err(e),
                     // A bot asking for its own runs is never refused them.
@@ -2869,14 +2869,16 @@ impl Jojobot {
                 };
                 // **A run the subject names may be another bot's**, and the walk
                 // refuses it as theirs, so its summary joins what the walk is fed.
-                let mut runs = runs;
+                let mut runs: Vec<(jojobot_domain::log::sessions::Summary, EntityId)> = runs
+                    .into_iter()
+                    .map(|run| (run, caller.bot.clone()))
+                    .collect();
                 if let Some(subject) = query.select.subject.as_ref()
                     && subject.kind() == Some(EntityKind::SESSION)
                 {
                     let named = jojobot_domain::session::SessionId(subject.slug().to_string());
-                    if !runs.iter().any(|run| run.id == named)
-                        && let Some(run) =
-                            view_run::named_run(self.sessions.as_ref(), &named).await?
+                    if !runs.iter().any(|(run, _)| run.id.0 == named.as_str())
+                        && let Some(run) = view_run::named_run(&self.session_log, &named)?
                     {
                         runs.push(run);
                     }
@@ -2895,16 +2897,16 @@ impl Jojobot {
                     .sum();
                 let docs = runs
                     .iter()
-                    .map(|run| {
-                        let mut doc = jojobot_domain::session::projected_summary(run);
+                    .map(|(run, owner)| {
+                        let mut doc = jojobot_domain::session::projected_summary(run, owner);
                         doc.fields.extend(jojobot_domain::session::served_on_keys(
                             served
                                 .iter()
-                                .filter(|held| held.run == run.id)
+                                .filter(|held| held.run == run.run)
                                 .map(|held| (held.day, held.chars)),
                         ));
                         doc.fields.extend(jojobot_domain::usage::call_fields(
-                            &jojobot_domain::usage::run_verbs(&called, run.run_name()),
+                            &jojobot_domain::usage::run_verbs(&called, &run.run),
                         ));
                         // **The day the run started**: what `near` places a run
                         // by, since a run holds no claim for any clock to read.
@@ -4598,9 +4600,26 @@ impl Jojobot {
                     debug_assert!(prose.is_empty());
                     let id =
                         jojobot_domain::session::SessionId(object.entity.id.slug().to_string());
-                    match self.sessions.read_session(&id).await {
-                        Ok(full) => {
-                            object.prose = Some(jojobot_domain::session::projected(&full).prose);
+                    let full = self.session_log.read(|view| {
+                        jojobot_domain::log::sessions::session_by_card(
+                            view.sessions,
+                            &jojobot_domain::log::SessionCardId(id.as_str().to_string()),
+                        )
+                        .map(|run| {
+                            let owner = view
+                                .claims
+                                .handle(&run.bot)
+                                .unwrap_or_else(|| EntityId(run.bot.0.clone()));
+                            jojobot_domain::session::projected(&run, &owner).prose
+                        })
+                    });
+                    match full.unwrap_or_else(|| {
+                        Err(jojobot_domain::session::SessionError::Unreadable {
+                            what: "the sessions State is not available".into(),
+                        })
+                    }) {
+                        Ok(prose) => {
+                            object.prose = Some(prose);
                         }
                         Err(e) => return Some(session_declined_for(e, &id, caller_sid)),
                     }

@@ -29,6 +29,8 @@ pub struct KeyTrail {
 pub struct Run {
     pub run: RunId,
     pub id: SessionCardId,
+    /// The public name the run was minted with; `None` for a card written before names were kept.
+    pub sid: Option<String>,
     pub bot: ObjectId,
     pub agent: Option<String>,
     pub focus: String,
@@ -83,6 +85,8 @@ impl Run {
 pub struct Summary {
     pub run: RunId,
     pub id: SessionCardId,
+    /// The public name the run was minted with; `None` for a card written before names were kept.
+    pub sid: Option<String>,
     pub bot: ObjectId,
     pub focus: String,
     pub started_at: Timestamp,
@@ -93,6 +97,18 @@ pub struct Summary {
     pub served_chars: u64,
     pub compactions: u64,
     pub served_set_back: u64,
+}
+
+impl Summary {
+    /// The name the run answers to: its public name, else its card id. Its calls are counted under it.
+    pub fn run_name(&self) -> &str {
+        self.sid.as_deref().unwrap_or(self.id.0.as_str())
+    }
+
+    /// Everything the run was served: since its last compaction, plus what its compactions set back.
+    pub fn served_lifetime(&self) -> u64 {
+        crate::usage::lifetime_served(self.served_chars, self.served_set_back)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +173,7 @@ pub fn session(state: &State, run: &RunId) -> Result<Run, SessionError> {
     Ok(Run {
         run: run.clone(),
         id: row.started.card.clone(),
+        sid: public_name(state, run).map(str::to_string),
         bot: row.started.bot.clone(),
         agent: row.agent.clone(),
         focus: row.started.focus.clone(),
@@ -287,34 +304,78 @@ pub fn summaries_of(state: &State, bot: &ObjectId) -> Result<Vec<Summary>, Sessi
     ordered(state)
         .into_iter()
         .filter(|(_, row)| &row.started.bot == bot)
-        .map(|(run, row)| {
-            let resets =
-                crate::session::resets_of(&session_history(state, run)?, row.started.started_on);
-            let set_back = resets
-                .iter()
-                .try_fold(0u64, |n, r| n.checked_add(r.total))
-                .ok_or_else(|| SessionError::Unreadable {
-                    what: "served resets overflow".into(),
-                })?;
-            Ok(Summary {
-                run: run.clone(),
-                id: row.started.card.clone(),
-                bot: row.started.bot.clone(),
-                focus: row.started.focus.clone(),
-                started_at: row.started.started_at,
-                started_on: row.started.started_on,
-                state: row.state,
-                entry_count: row.entries.len(),
-                last_beat: crate::session::history::last_beat(
-                    row.started.started_at,
-                    row.entries.iter().map(|e| (e.at, e.touched)),
-                ),
-                served_chars: state.total(run).map_err(|e| SessionError::Unreadable {
-                    what: e.to_string(),
-                })?,
-                compactions: resets.len() as u64,
-                served_set_back: set_back,
-            })
+        .map(|(run, row)| summary_row(state, run, row))
+        .collect()
+}
+
+fn summary_row(
+    state: &State,
+    run: &RunId,
+    row: &super::state::Row,
+) -> Result<Summary, SessionError> {
+    let resets = crate::session::resets_of(&session_history(state, run)?, row.started.started_on);
+    let set_back = resets
+        .iter()
+        .try_fold(0u64, |n, r| n.checked_add(r.total))
+        .ok_or_else(|| SessionError::Unreadable {
+            what: "served resets overflow".into(),
+        })?;
+    Ok(Summary {
+        run: run.clone(),
+        id: row.started.card.clone(),
+        sid: public_name(state, run).map(str::to_string),
+        bot: row.started.bot.clone(),
+        focus: row.started.focus.clone(),
+        started_at: row.started.started_at,
+        started_on: row.started.started_on,
+        state: row.state,
+        entry_count: row.entries.len(),
+        last_beat: crate::session::history::last_beat(
+            row.started.started_at,
+            row.entries.iter().map(|e| (e.at, e.touched)),
+        ),
+        served_chars: state.total(run).map_err(|e| SessionError::Unreadable {
+            what: e.to_string(),
+        })?,
+        compactions: resets.len() as u64,
+        served_set_back: set_back,
+    })
+}
+
+/// The summary of the run a card or a public name names, whoever's it is. A card
+/// identity takes precedence over an equal public run name, as in [`run_named`].
+pub fn summary_named(state: &State, name: &str) -> Result<Option<Summary>, SessionError> {
+    let run = state
+        .cards
+        .get(&SessionCardId(name.into()))
+        .cloned()
+        .unwrap_or_else(|| RunId(name.into()));
+    state
+        .runs
+        .get(&run)
+        .map(|row| summary_row(state, &run, row))
+        .transpose()
+}
+
+/// How many runs each bot has.
+pub fn run_counts(state: &State) -> BTreeMap<ObjectId, usize> {
+    let mut counts = BTreeMap::new();
+    for row in state.runs.values() {
+        *counts.entry(row.started.bot.clone()).or_insert(0) += 1;
+    }
+    counts
+}
+
+/// What could not be read of a bot's imported runs.
+pub fn unreadable_of<'a>(state: &'a State, bot: &ObjectId) -> Vec<&'a Unreadable> {
+    state
+        .unreadable
+        .iter()
+        .filter(|held| {
+            state
+                .runs
+                .get(&held.run)
+                .is_some_and(|row| &row.started.bot == bot)
         })
         .collect()
 }

@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use jojobot_domain::log::sessions::Summary;
 use jojobot_domain::memory::{ClaimWrite, Entity, EntityId, FieldWrite};
-use jojobot_domain::session::SessionSummary;
 
 /// **One time a session declared what its bot is working on**, read from the
 /// history of the bot's one working-on record.
@@ -32,7 +32,7 @@ pub struct BotWrites<'a> {
     pub bot: &'a EntityId,
     pub writes: &'a [FieldWrite],
     pub live_on: Option<&'a str>,
-    pub runs: &'a [SessionSummary],
+    pub runs: &'a [Summary],
     /// **The whole write chain of the one record that carries `writes`**, read by
     /// the caller, or empty when it was not read. Only a write the store kept
     /// with no origin reads its run from it (see [`declarations_from`]).
@@ -90,8 +90,7 @@ pub fn declarations_from(
                 .as_deref()
                 .or_else(|| legacy_run(writes, record, at))
                 .and_then(|stored| jojobot_domain::session::run_named::find_among(runs, stored))
-                .and_then(|summary| summary.sid.as_ref())
-                .map(|sid| sid.as_str().to_string());
+                .and_then(|summary| summary.sid.clone());
             found.push(Declaration {
                 bot: (*bot).clone(),
                 live: at == newest && *live_on == Some(on.as_str()),

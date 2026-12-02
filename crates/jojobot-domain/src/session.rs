@@ -2325,22 +2325,26 @@ mod projection_tests {
     #[test]
     fn a_run_projects_as_an_object_its_own_bot_owns() {
         let bot = EntityId("bot:gamma".into());
-        let session = Session {
-            agent: None,
-            key_hash: None,
-            id: SessionId("contract-gamma-run".into()),
+        let session = crate::log::sessions::Run {
+            run: crate::log::RunId("contract-gamma-run".into()),
+            id: crate::log::SessionCardId("contract-gamma-run".into()),
             sid: None,
-            bot: bot.clone(),
+            bot: crate::log::ObjectId("o-gamma".into()),
+            agent: None,
             focus: "reading the roster gate".to_string(),
             started_at: "2026-07-24T09:00:00Z".parse().expect("a timestamp"),
             state: SessionState::Active,
             timezone: None,
             started_on: None,
-            served_chars: 0,
             stated_day: None,
-            wrap_window: None,
+            served_chars: 0,
+            window: crate::log::sessions::Window::Closed,
             charter_told_at: None,
-            key_trail: Default::default(),
+            key_trail: crate::log::sessions::KeyTrail {
+                retired: None,
+                taken_at: None,
+                displaced_by: None,
+            },
             entries: vec![
                 JournalEntry {
                     id: EntryId("e1".into()),
@@ -2365,7 +2369,7 @@ mod projection_tests {
             ],
         };
 
-        let doc = projected(&session);
+        let doc = projected(&session, &bot);
         let entity = doc.entity.as_ref().expect("a run is an object");
 
         assert_eq!(entity.id, EntityId("session:contract-gamma-run".into()));

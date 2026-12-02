@@ -403,9 +403,12 @@ pub fn tally_calls(
 }
 
 /// **What one run called**, by verb, from the counts of every run.
-pub fn run_verbs(calls: &[RunCall], run: &str) -> BTreeMap<String, VerbCalls> {
+pub fn run_verbs(
+    calls: &[crate::log::sessions::RunCount],
+    run: &crate::log::RunId,
+) -> BTreeMap<String, VerbCalls> {
     let mut verbs = BTreeMap::new();
-    for held in calls.iter().filter(|held| held.run == run) {
+    for held in calls.iter().filter(|held| &held.run == run) {
         tally_calls(&mut verbs, &held.verb, &held.outcome, held.count);
     }
     verbs

@@ -214,34 +214,41 @@ pub(super) fn a_run(bot: &str, id: &str, focus: &str, text: &str) -> DocScan {
     // kind set arrives the way a boot delivers it, and a session's own
     // subject is validated against it exactly as any other handle is.
     shipped_kinds();
-    use crate::session::{EntryId, JournalEntry, Session, SessionId, SessionState};
-    crate::session::projected(&Session {
-        agent: None,
-        key_hash: None,
-        id: SessionId(id.into()),
-        sid: None,
-        bot: EntityId(bot.into()),
-        focus: focus.into(),
-        started_at: "2026-07-24T09:00:00Z".parse().expect("a timestamp"),
-        state: SessionState::Active,
-        timezone: None,
-        started_on: None,
-        served_chars: 0,
-        stated_day: None,
-        wrap_window: None,
-        charter_told_at: None,
-        key_trail: Default::default(),
-        entries: vec![JournalEntry {
-            id: EntryId("e1".into()),
-            at: "2026-07-24T09:05:00Z".parse().expect("a timestamp"),
-            on: None,
-            text: text.into(),
-            touched: None,
-            beat: None,
-            closing_focus: None,
-            closing: false,
-        }],
-    })
+    use crate::session::{EntryId, JournalEntry, SessionState};
+    crate::session::projected(
+        &crate::log::sessions::Run {
+            run: crate::log::RunId(id.into()),
+            id: crate::log::SessionCardId(id.into()),
+            sid: None,
+            bot: crate::log::ObjectId(bot.into()),
+            agent: None,
+            focus: focus.into(),
+            started_at: "2026-07-24T09:00:00Z".parse().expect("a timestamp"),
+            state: SessionState::Active,
+            timezone: None,
+            started_on: None,
+            stated_day: None,
+            served_chars: 0,
+            window: crate::log::sessions::Window::Closed,
+            charter_told_at: None,
+            key_trail: crate::log::sessions::KeyTrail {
+                retired: None,
+                taken_at: None,
+                displaced_by: None,
+            },
+            entries: vec![JournalEntry {
+                id: EntryId("e1".into()),
+                at: "2026-07-24T09:05:00Z".parse().expect("a timestamp"),
+                on: None,
+                text: text.into(),
+                touched: None,
+                beat: None,
+                closing_focus: None,
+                closing: false,
+            }],
+        },
+        &EntityId(bot.into()),
+    )
 }
 
 /// The objects a selection answered with — what almost every case here

@@ -39,12 +39,12 @@ pub use jojobot_query_api::{
 /// handler, its teaching ledger, or the composition root's application state.
 pub fn handle(
     reads: Reads,
-    sessions: std::sync::Arc<dyn jojobot_domain::session::Sessions>,
+    sessions: jojobot_domain::log::command::Log,
     search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
 ) -> jojobot_query_api::QueryHandle {
     struct Reader {
         reads: Reads,
-        sessions: std::sync::Arc<dyn jojobot_domain::session::Sessions>,
+        sessions: jojobot_domain::log::command::Log,
         search: std::sync::Arc<dyn jojobot_domain::memory::search::Search>,
         carriers: Vec<Box<dyn attention::Carrier>>,
     }
@@ -56,7 +56,7 @@ pub fn handle(
             mut question: Question,
         ) -> Result<Answered, Failed> {
             let runs = match &question.runs {
-                Some(ask) => Some(read_runs(&*self.sessions, asker, ask).await),
+                Some(ask) => Some(read_runs(&self.sessions, asker, ask).await),
                 None => None,
             };
             // **A question about runs and nothing else walks nothing.**
@@ -98,8 +98,7 @@ pub fn handle(
                     ticks: Vec::new(),
                 });
             }
-            let stale =
-                super::working_on::stale_working_on_bots(&self.reads, &*self.sessions).await;
+            let stale = super::working_on::stale_working_on_bots(&self.reads, &self.sessions).await;
             question
                 .query
                 .masked
@@ -375,14 +374,38 @@ pub async fn answer(
 /// the chronologies of the newest few. They come in the one order of runs,
 /// newest first, as the port returns them.
 pub async fn read_runs(
-    sessions: &dyn jojobot_domain::session::Sessions,
+    sessions: &jojobot_domain::log::command::Log,
     asker: &jojobot_domain::actor::Actor,
     ask: &jojobot_query_api::RunsAsk,
 ) -> Result<jojobot_query_api::Runs, jojobot_query_api::RunsFailed> {
+    use jojobot_query_api::RunsFailed::Unreadable;
+    sessions
+        .read(|view| runs_in(view, asker, ask))
+        .unwrap_or_else(|| {
+            Err(Unreadable(
+                jojobot_domain::session::SessionError::Unreadable {
+                    what: "the sessions State is not available".into(),
+                },
+            ))
+        })
+}
+
+fn runs_in(
+    view: jojobot_domain::log::projection::FamilyView<'_>,
+    asker: &jojobot_domain::actor::Actor,
+    ask: &jojobot_query_api::RunsAsk,
+) -> Result<jojobot_query_api::Runs, jojobot_query_api::RunsFailed> {
+    use jojobot_domain::log::sessions as reads;
     use jojobot_query_api::RunsFailed::{NotYours, Unreadable};
     let mut read = jojobot_query_api::Runs::default();
     if ask.counts {
-        read.counts = sessions.run_counts().await.map_err(Unreadable)?;
+        for (bot, count) in reads::run_counts(view.sessions) {
+            let handle = view
+                .claims
+                .handle(&bot)
+                .unwrap_or_else(|| EntityId(bot.0.clone()));
+            read.counts.insert(handle, count);
+        }
     }
     let Some(bot) = ask.bot.as_ref() else {
         return Ok(read);
@@ -390,20 +413,27 @@ pub async fn read_runs(
     if !jojobot_query_api::may_read_runs(asker, bot) {
         return Err(NotYours);
     }
-    read.summaries = sessions.summaries_of(bot).await.map_err(Unreadable)?;
+    let Some(owner) = view.claims.resolve(bot.as_str()) else {
+        return Ok(read);
+    };
+    read.summaries = reads::summaries_of(view.sessions, owner).map_err(Unreadable)?;
+    read.unreadable = reads::unreadable_of(view.sessions, owner)
+        .into_iter()
+        .cloned()
+        .collect();
+    let held = |run: &jojobot_domain::log::RunId| read.summaries.iter().any(|s| &s.run == run);
     if ask.served {
-        read.served = sessions.served_days().await.map_err(Unreadable)?;
-        // The port keeps every run's days; the answer holds only the runs it returns.
-        read.served
-            .retain(|day| read.summaries.iter().any(|run| run.id == day.run));
+        // The State keeps every run's days; the answer holds only the runs it returns.
+        read.served = reads::served_days(view.sessions)
+            .into_iter()
+            .filter(|day| held(&day.run))
+            .collect();
     }
     if ask.calls {
-        let names: Vec<String> = read
-            .summaries
-            .iter()
-            .map(|run| run.run_name().to_string())
-            .collect();
-        read.calls = sessions.run_calls(Some(&names)).await.map_err(Unreadable)?;
+        for summary in &read.summaries {
+            read.calls
+                .extend(reads::run_calls(view.sessions, &summary.run).map_err(Unreadable)?);
+        }
     }
     for summary in read
         .summaries
@@ -411,12 +441,8 @@ pub async fn read_runs(
         .filter(|run| run.entry_count > 0)
         .take(ask.chronologies)
     {
-        read.chronologies.push(
-            sessions
-                .read_session(&summary.id)
-                .await
-                .map_err(Unreadable)?,
-        );
+        let run = reads::session(view.sessions, &summary.run).map_err(Unreadable)?;
+        read.chronologies.push(run);
     }
     Ok(read)
 }
@@ -425,12 +451,30 @@ pub async fn read_runs(
 /// refuse when it is another bot's. It is not part of [`read_runs`]: that answer
 /// holds only the runs its asker may read, and this one is handed to the walk
 /// alone, never to a renderer.
-pub async fn named_run(
-    sessions: &dyn jojobot_domain::session::Sessions,
+pub fn named_run(
+    sessions: &jojobot_domain::log::command::Log,
     named: &jojobot_domain::session::SessionId,
-) -> Result<Option<jojobot_domain::session::SessionSummary>, jojobot_domain::session::SessionError>
-{
-    sessions.summary_of(named).await
+) -> Result<
+    Option<(jojobot_domain::log::sessions::Summary, EntityId)>,
+    jojobot_domain::session::SessionError,
+> {
+    sessions
+        .read(|view| {
+            let found =
+                jojobot_domain::log::sessions::summary_named(view.sessions, named.as_str())?;
+            Ok(found.map(|summary| {
+                let owner = view
+                    .claims
+                    .handle(&summary.bot)
+                    .unwrap_or_else(|| EntityId(summary.bot.0.clone()));
+                (summary, owner)
+            }))
+        })
+        .unwrap_or_else(|| {
+            Err(jojobot_domain::session::SessionError::Unreadable {
+                what: "the sessions State is not available".into(),
+            })
+        })
 }
 
 /// **What an object owes, asked of its kind too**: a finished work item or

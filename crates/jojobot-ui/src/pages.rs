@@ -1031,27 +1031,27 @@ async fn operators_mailbox_section(
 }
 
 /// **One run's row of the runs table.** The row is an anchor, so a page that names
-/// the run can link to it (the past runs on a piece of work's page do). A run whose
-/// record could not be read says so where its start would be, with the reason, and
-/// shows no moment and no beat count (rule 130).
-fn run_row(run: &jojobot_domain::session::SessionSummary) -> String {
-    let name = run.sid.as_ref().map_or("", |sid| sid.as_str());
-    let (state, started, beats) = match &run.unreadable {
-        Some(why) => ("unreadable", format!("unreadable: {why}"), String::new()),
-        None => (
-            run.state.as_token(),
-            run.started_at.to_string(),
-            run.entry_count.to_string(),
-        ),
-    };
+/// the run can link to it (the past runs on a piece of work's page do).
+fn run_row(run: &jojobot_domain::log::sessions::Summary) -> String {
+    let name = run.sid.as_deref().unwrap_or("");
     format!(
         "<tr id=\"session-{}\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
         escape(name),
         escape(name),
-        escape(state),
+        escape(run.state.as_token()),
         escape(&run.focus),
-        escape(&started),
-        beats,
+        escape(&run.started_at.to_string()),
+        run.entry_count,
+    )
+}
+
+/// **A run whose imported record could not be read, named with why.** It shows no
+/// moment and no beat count, because the cells that held them are damaged (rule 130).
+fn unreadable_row(run: &jojobot_domain::log::sessions::Unreadable) -> String {
+    format!(
+        "<tr><td>{}</td><td>unreadable</td><td></td><td>unreadable: {}</td><td></td></tr>\n",
+        escape(&run.run.0),
+        escape(&run.why),
     )
 }
 
@@ -1093,7 +1093,7 @@ async fn sessions_section(queries: &jojobot_query_api::QueryHandle, bot: &Entity
         ) => return blind("Runs", "the session records", &error.to_string()),
     };
     let runs = read.summaries;
-    if runs.is_empty() {
+    if runs.is_empty() && read.unreadable.is_empty() {
         return "<h2>Runs</h2>\n<p>This bot has never run.</p>\n".to_string();
     }
 
@@ -1105,6 +1105,9 @@ async fn sessions_section(queries: &jojobot_query_api::QueryHandle, bot: &Entity
     for run in &runs {
         out.push_str(&run_row(run));
     }
+    for run in &read.unreadable {
+        out.push_str(&unreadable_row(run));
+    }
     out.push_str("</table>\n");
 
     // The chronology is the record of the run, so it is on the page rather
@@ -1113,7 +1116,7 @@ async fn sessions_section(queries: &jojobot_query_api::QueryHandle, bot: &Entity
     for run in &read.chronologies {
         out.push_str(&format!(
             "<h3>Chronology of {}</h3>\n<table>\n<tr><th>When</th><th>Beat</th><th>Entry</th></tr>\n",
-            escape(run.sid.as_ref().map_or("", |sid| sid.as_str())),
+            escape(run.sid.as_deref().unwrap_or("")),
         ));
         for entry in &run.entries {
             out.push_str(&format!(

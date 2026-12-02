@@ -17,7 +17,7 @@ use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::graph::Object;
 use jojobot_domain::memory::kinds::WORKING_ON;
 use jojobot_domain::memory::{FactAddress, FactPatch, Guarded, NewFact};
-use jojobot_domain::session::{SessionState, Sessions};
+use jojobot_domain::session::SessionState;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The words of the bot's one working-on record. The link is in its fields, so
@@ -49,7 +49,7 @@ pub enum WorkingOn {
 /// on its own.
 pub async fn working_on_of(
     reads: &Reads,
-    sessions: &dyn Sessions,
+    sessions: &jojobot_domain::log::command::Log,
     bot: &EntityId,
 ) -> Result<WorkingOn, MemoryError> {
     let Some(value) = reads.fields(bot).await?.remove(WORKING_ON) else {
@@ -64,10 +64,18 @@ pub async fn working_on_of(
     let Some(run) = chain.last().and_then(|write| write.session.clone()) else {
         return Ok(WorkingOn::Stale);
     };
-    match sessions.run_named(&run).await {
-        Ok(Some(summary)) if summary.state == SessionState::Active => Ok(WorkingOn::Live(value)),
-        Ok(_) => Ok(WorkingOn::Stale),
-        Err(e) => {
+    let named =
+        sessions.read(|view| jojobot_domain::log::sessions::summary_named(view.sessions, &run));
+    match named {
+        Some(Ok(Some(summary))) if summary.state == SessionState::Active => {
+            Ok(WorkingOn::Live(value))
+        }
+        Some(Ok(_)) => Ok(WorkingOn::Stale),
+        None => {
+            tracing::warn!(%bot, "the sessions State is not available to decide working_on");
+            Ok(WorkingOn::Stale)
+        }
+        Some(Err(e)) => {
             tracing::warn!(error = %e, %bot, "could not read the session behind working_on");
             Ok(WorkingOn::Stale)
         }
@@ -223,7 +231,7 @@ impl Jojobot {
     /// session cannot be decided is counted as gone, so the stored value is never
     /// the fallback.
     pub(crate) async fn stale_working_on_bots(&self) -> BTreeSet<EntityId> {
-        stale_working_on_bots(&self.reads, &*self.sessions).await
+        stale_working_on_bots(&self.reads, &self.session_log).await
     }
 }
 
@@ -247,7 +255,10 @@ pub use jojobot_query_api::{BotWrites, Declaration, declarations_from};
 
 /// **The bots whose stored `working_on` is not shown**, for any surface that
 /// holds the two ports.
-pub async fn stale_working_on_bots(reads: &Reads, sessions: &dyn Sessions) -> BTreeSet<EntityId> {
+pub async fn stale_working_on_bots(
+    reads: &Reads,
+    sessions: &jojobot_domain::log::command::Log,
+) -> BTreeSet<EntityId> {
     let mut stale = BTreeSet::new();
     let bots = match reads.list_entities(Some(EntityKind::BOT)).await {
         Ok(bots) => bots,
@@ -319,9 +330,28 @@ pub(crate) fn hidden_note(bots: &BTreeSet<EntityId>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jojobot_domain::log::sessions::Summary;
     use jojobot_domain::memory::{ClaimWrite, FieldWrite};
-    use jojobot_domain::session::testing::InMemorySessions;
-    use jojobot_domain::session::{NewSession, Sid};
+
+    /// A run of `bot` as the log reads it back: its card id and, when the card
+    /// had one stored, its public name.
+    fn summary(card: &str, sid: Option<&str>) -> Summary {
+        Summary {
+            run: jojobot_domain::log::RunId(sid.unwrap_or(card).to_string()),
+            id: jojobot_domain::log::SessionCardId(card.to_string()),
+            sid: sid.map(str::to_string),
+            bot: jojobot_domain::log::ObjectId("o-otto".to_string()),
+            focus: "an older run".to_string(),
+            started_at: jiff::Timestamp::UNIX_EPOCH,
+            started_on: None,
+            state: SessionState::Active,
+            entry_count: 0,
+            last_beat: jiff::Timestamp::UNIX_EPOCH,
+            served_chars: 0,
+            compactions: 0,
+            served_set_back: 0,
+        }
+    }
 
     /// **A declaration the store kept before it pointed each write at its claim
     /// write** takes its run from the declaration's own claim chain; a chain that
@@ -331,7 +361,6 @@ mod tests {
     async fn a_declaration_with_no_stored_origin_takes_its_run_from_its_claim_chain() {
         let memory = crate::harness::Served::bare();
         let reads = memory.reads.clone();
-        let sessions = InMemorySessions::default();
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
         for (handle, name) in [("bot:otto", "Otto"), ("work:sigma", "Sigma")] {
@@ -347,19 +376,6 @@ mod tests {
                 .written()
                 .expect("nothing collides with it");
         }
-        sessions
-            .begin(NewSession {
-                bot: bot.clone(),
-                sid: Sid("s001".to_string()),
-                focus: "an older run".to_string(),
-                started_at: jiff::Timestamp::UNIX_EPOCH,
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("the run begins");
         let mut declared = NewFact::about(bot.clone(), RECORD, jiff::civil::date(2026, 3, 1));
         declared.fields = [(WORKING_ON.to_string(), work.as_str().to_string())].into();
         declared.sets = [WORKING_ON.to_string()].into();
@@ -383,7 +399,7 @@ mod tests {
             .await
             .expect("the claim chain reads");
         let known = reads.list_entities(None).await.expect("the index reads");
-        let runs = sessions.summaries_of(&bot).await.expect("the runs read");
+        let runs = vec![summary("s001", Some("s001"))];
         let of = BTreeSet::from([work.clone()]);
         let run_of = |writes: &[FieldWrite], record: &[ClaimWrite]| {
             let found = declarations_from(
@@ -426,7 +442,6 @@ mod tests {
     async fn a_declaration_by_a_run_whose_id_is_not_its_name_lists_that_run() {
         let memory = crate::harness::Served::bare();
         let reads = memory.reads.clone();
-        let sessions = InMemorySessions::default();
         let bot = EntityId("bot:otto".to_string());
         let work = EntityId("work:sigma".to_string());
         for (handle, name) in [("bot:otto", "Otto"), ("work:sigma", "Sigma")] {
@@ -442,20 +457,8 @@ mod tests {
                 .written()
                 .expect("nothing collides with it");
         }
-        let run = sessions
-            .begin(NewSession {
-                bot: bot.clone(),
-                sid: Sid("s001".to_string()),
-                focus: "an older run".to_string(),
-                started_at: jiff::Timestamp::UNIX_EPOCH,
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("the run begins");
-        assert_ne!(run.id.as_str(), "s001", "the fixture's card id is minted");
+        let run = summary("c4r9x2", Some("s001"));
+        assert_ne!(run.id.0, "s001", "the fixture's card id is not its name");
         let mut declared = NewFact::about(bot.clone(), RECORD, jiff::civil::date(2026, 3, 1));
         declared.fields = [(WORKING_ON.to_string(), work.as_str().to_string())].into();
         declared.sets = [WORKING_ON.to_string()].into();
@@ -472,7 +475,7 @@ mod tests {
             .expect("the history reads");
         let known = reads.list_entities(None).await.expect("the index reads");
 
-        let runs = sessions.summaries_of(&bot).await.expect("the runs read");
+        let runs = vec![run];
         let found = declarations_from(
             &known,
             &[BotWrites {
@@ -527,10 +530,7 @@ mod tests {
             .expect("the history reads");
         let known = reads.list_entities(None).await.expect("the index reads");
 
-        let runs = InMemorySessions::default()
-            .summaries_of(&bot)
-            .await
-            .expect("the runs read");
+        let runs: Vec<Summary> = Vec::new();
         let found = declarations_from(
             &known,
             &[BotWrites {

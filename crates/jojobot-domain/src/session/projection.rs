@@ -16,7 +16,10 @@ use super::*;
 /// the build's own records are, so nothing is migrated and no session is
 /// duplicated into the entity table. The write gate refuses a memory write onto
 /// the handle, which is what keeps the projection read-only.
-pub fn projected(session: &Session) -> crate::memory::search::DocScan {
+pub fn projected(
+    session: &crate::log::sessions::Run,
+    bot: &EntityId,
+) -> crate::memory::search::DocScan {
     crate::memory::search::DocScan {
         // **The chronology is the run's prose**, oldest first, which is the
         // order it was written and the order it reads in.
@@ -27,13 +30,13 @@ pub fn projected(session: &Session) -> crate::memory::search::DocScan {
             .collect::<Vec<_>>()
             .join("\n\n"),
         ..projected_shell(
-            &session.id,
-            &session.bot,
+            session.id.0.as_str(),
+            bot,
             &session.focus,
             session.state,
             session.started_at,
             session.entries.len(),
-            session.sid.as_ref(),
+            session.sid.as_deref(),
         )
     }
 }
@@ -47,17 +50,20 @@ pub fn projected(session: &Session) -> crate::memory::search::DocScan {
 /// [`Sessions::read_session`] and [`projected`] — see
 /// [`crate::memory::graph::walk`]'s own doc on why this file draws that
 /// line rather than fetching the chronology here.
-pub fn projected_summary(summary: &SessionSummary) -> crate::memory::search::DocScan {
+pub fn projected_summary(
+    summary: &crate::log::sessions::Summary,
+    bot: &EntityId,
+) -> crate::memory::search::DocScan {
     let mut doc = crate::memory::search::DocScan {
         prose: String::new(),
         ..projected_shell(
-            &summary.id,
-            &summary.bot,
+            summary.id.0.as_str(),
+            bot,
             &summary.focus,
             summary.state,
             summary.started_at,
             summary.entry_count,
-            summary.sid.as_ref(),
+            summary.sid.as_deref(),
         )
     };
     // **What the run cost, from its own record.** The days it was served on ride
@@ -73,13 +79,6 @@ pub fn projected_summary(summary: &SessionSummary) -> crate::memory::search::Doc
         ),
         (COMPACTIONS.to_string(), summary.compactions.to_string()),
     ]);
-    // **A run that could not be read says so and shows no moment**: the start and
-    // the beat count it would otherwise carry are not to be trusted (rule 130).
-    if let Some(why) = &summary.unreadable {
-        doc.fields.remove("started_at");
-        doc.fields.remove("beats");
-        doc.fields.insert("unreadable".to_string(), why.clone());
-    }
     doc
 }
 
@@ -110,17 +109,17 @@ pub fn served_on_keys(days: impl IntoIterator<Item = (Date, u64)>) -> Vec<(Strin
 /// to fill in its own way, since that is the one thing they answer
 /// differently.
 fn projected_shell(
-    id: &SessionId,
+    id: &str,
     bot: &EntityId,
     focus: &str,
     state: SessionState,
     started_at: Timestamp,
     entry_count: usize,
-    sid: Option<&Sid>,
+    sid: Option<&str>,
 ) -> crate::memory::search::DocScan {
-    let entity_id = EntityId::new(crate::memory::EntityKind::SESSION, id.as_str());
+    let entity_id = EntityId::new(crate::memory::EntityKind::SESSION, id);
     crate::memory::search::DocScan {
-        doc_id: id.as_str().to_string(),
+        doc_id: id.to_string(),
         title: focus.to_string(),
         prose: String::new(),
         entity: Some(crate::memory::Entity {
@@ -154,7 +153,7 @@ fn projected_shell(
         // it and read it back, and the same value is what `start_here` takes
         // as `resume`. Absent on a run written before it was kept. Only the
         // owner ever reads this document, so it reaches nobody else.
-        .chain(sid.map(|sid| ("sid".to_string(), sid.as_str().to_string())))
+        .chain(sid.map(|sid| ("sid".to_string(), sid.to_string())))
         .collect(),
         owner: Some(bot.clone()),
         field_links: Default::default(),
