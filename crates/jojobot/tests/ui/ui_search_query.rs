@@ -9,7 +9,7 @@ async fn searched(words: &str) -> jojobot_query_api::Searched {
     let board = seeded_log_board().await;
     jojobot_mcp::memory::view_run::handle(
         board.reads(),
-        board.sessions.clone(),
+        board.stack.harness.sessions.clone(),
         board.stack.search.clone(),
     )
     .search(

@@ -60,7 +60,7 @@ async fn node_read_path_keeps_unreadable_parts_in_the_shared_answer_and_each_ren
     let reads = board.reads();
     let queries = jojobot_mcp::memory::view_run::handle(
         reads.clone(),
-        board.sessions.clone(),
+        board.stack.harness.sessions.clone(),
         board.stack.search.clone(),
     );
     let idp = support::TestIdp::new();
@@ -219,7 +219,7 @@ async fn node_read_path_backing_follows_rewrites_omits_sum_winners_and_keeps_cle
     }
     let queries = jojobot_mcp::memory::view_run::handle(
         board.reads(),
-        board.sessions.clone(),
+        board.stack.harness.sessions.clone(),
         board.stack.search.clone(),
     );
     let read = queries
@@ -427,36 +427,35 @@ async fn node_key_history_shows_a_clear_as_a_clear() {
 }
 
 /// A run of `bot` that began `n` minutes after the epoch, with `beats` beats.
-async fn begin_run(
-    sessions: &jojobot_domain::session::testing::InMemorySessions,
-    bot: &str,
-    n: i64,
-    beats: usize,
-) {
-    use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
+async fn begin_run(board: &support::ui_board::LogBoard, bot: &str, n: i64, beats: usize) {
+    // The bot is a thing a run belongs to; one that is already there answers blocked, which
+    // is fine here.
+    let _ = board
+        .stack
+        .harness
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
+            EntityId(bot.into()),
+            bot,
+            "the fixture roster",
+        ))
+        .await;
+    let sessions = &board.stack.harness.sessions;
     let at = |minute: i64| jiff::Timestamp::from_second(1_700_000_000 + minute * 60).unwrap();
-    let run = sessions
-        .begin(NewSession {
-            timezone: None,
-            bot: EntityId(bot.into()),
-            sid: Sid(format!("r{n:03}")),
-            focus: format!("focus-{n:02}"),
-            started_at: at(n),
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("the run begins");
-    for beat in 0..beats {
-        sessions
-            .append(
-                &run.id,
-                NewEntry::manual(format!("beat-{n:02}-{beat}"), at(n), None),
-            )
-            .await
-            .expect("the beat is recorded");
-    }
+    let texts: Vec<String> = (0..beats)
+        .map(|beat| format!("beat-{n:02}-{beat}"))
+        .collect();
+    let beats: Vec<(&str, jiff::Timestamp)> =
+        texts.iter().map(|text| (text.as_str(), at(n))).collect();
+    support::ui_board::seed_log_run(
+        sessions,
+        bot,
+        &format!("r{n:03}"),
+        &format!("focus-{n:02}"),
+        at(n),
+        &beats,
+    )
+    .await;
 }
 
 /// **Runs asked of the shared boundary** as the asker, the way the page asks.
@@ -488,13 +487,13 @@ async fn the_operator_reads_a_bots_runs_newest_first_with_the_chronologies_of_th
     use jojobot_domain::actor::Actor;
     let board = seeded_log_board().await;
     for n in 1..=5 {
-        begin_run(&board.sessions, "bot:lambda", n, 2).await;
+        begin_run(&board, "bot:lambda", n, 2).await;
     }
     // The newest run wrote nothing: it is in the table and has no chronology.
-    begin_run(&board.sessions, "bot:lambda", 6, 0).await;
+    begin_run(&board, "bot:lambda", 6, 0).await;
     let queries = jojobot_mcp::memory::view_run::handle(
         board.reads(),
-        board.sessions.clone(),
+        board.stack.harness.sessions.clone(),
         board.stack.search.clone(),
     );
 
@@ -538,11 +537,11 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
     use jojobot_domain::actor::Actor;
     use jojobot_query_api::RunsFailed;
     let board = seeded_log_board().await;
-    begin_run(&board.sessions, "bot:lambda", 1, 1).await;
-    begin_run(&board.sessions, "bot:omega", 2, 1).await;
+    begin_run(&board, "bot:lambda", 1, 1).await;
+    begin_run(&board, "bot:omega", 2, 1).await;
     let queries = jojobot_mcp::memory::view_run::handle(
         board.reads(),
-        board.sessions.clone(),
+        board.stack.harness.sessions.clone(),
         board.stack.search.clone(),
     );
     let lambda = EntityId("bot:lambda".into());
@@ -582,25 +581,18 @@ async fn a_bot_reads_its_own_runs_not_another_bots_and_an_app_reads_none() {
 #[tokio::test]
 async fn a_read_with_no_bot_counts_and_the_served_days_are_those_of_the_runs_returned() {
     use jojobot_domain::actor::Actor;
-    use jojobot_domain::session::Sessions;
     let board = seeded_log_board().await;
-    begin_run(&board.sessions, "bot:lambda", 1, 1).await;
-    begin_run(&board.sessions, "bot:omega", 2, 1).await;
+    begin_run(&board, "bot:lambda", 1, 1).await;
+    begin_run(&board, "bot:omega", 2, 1).await;
     let queries = jojobot_mcp::memory::view_run::handle(
         board.reads(),
-        board.sessions.clone(),
+        board.stack.harness.sessions.clone(),
         board.stack.search.clone(),
     );
     let lambda = EntityId("bot:lambda".into());
     let day = jiff::civil::date(2026, 9, 2);
-    for bot in ["bot:lambda", "bot:omega"] {
-        let run = board
-            .sessions
-            .summaries_of(&EntityId(bot.into()))
-            .await
-            .expect("the runs are read")
-            .remove(0);
-        board.sessions.add_served(&run.id, 100, day).await.unwrap();
+    for run in ["r001", "r002"] {
+        support::ui_board::seed_log_served(&board.stack.harness.sessions, run, day, 100).await;
     }
 
     let asked = |bot: Option<EntityId>| {
@@ -629,7 +621,7 @@ async fn a_read_with_no_bot_counts_and_the_served_days_are_those_of_the_runs_ret
         .runs
         .expect("the answer carries the runs")
         .unwrap_or_else(|_| panic!("a bot reads its own runs"));
-    let ids: Vec<_> = own.summaries.iter().map(|run| &run.id).collect();
+    let ids: Vec<_> = own.summaries.iter().map(|run| &run.run).collect();
     assert_eq!(ids.len(), 1, "only the bot's own run");
     assert_eq!(
         own.served.iter().map(|held| &held.run).collect::<Vec<_>>(),

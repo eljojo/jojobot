@@ -95,7 +95,7 @@ async fn view_read_path_invalid_default_substitution_is_refused_with_its_form() 
     .await;
     let queries = jojobot_mcp::memory::view_run::handle(
         board.reads(),
-        board.sessions.clone(),
+        board.stack.harness.sessions.clone(),
         board.stack.search.clone(),
     );
     let answer = queries
@@ -153,7 +153,7 @@ async fn fixture() -> (LogBoard, jojobot_query_api::QueryHandle) {
     }
     let queries = jojobot_mcp::memory::view_run::handle(
         board.reads(),
-        board.sessions.clone(),
+        board.stack.harness.sessions.clone(),
         board.stack.search.clone(),
     );
     (board, queries)

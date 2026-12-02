@@ -16,7 +16,6 @@ use jojobot_domain::log::mail::Mail;
 use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
-use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
 use tokio_util::sync::CancellationToken;
 
 #[path = "support/served_tools.rs"]
@@ -1223,28 +1222,15 @@ async fn a_bot_page_holds_the_newest_twenty_messages_and_counts_the_rest() {
 async fn otto_page_with_runs(n: usize) -> String {
     let board = otto_bare_over_the_log().await;
     for i in 1..=n {
-        let run = board
-            .sessions
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:otto".into()),
-                sid: Sid(format!("r{i:03}")),
-                focus: format!("focus-{i:02}"),
-                started_at: minute(i),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("the run begins");
-        board
-            .sessions
-            .append(
-                &run.id,
-                NewEntry::manual(format!("beat-{i:02}"), minute(i), None),
-            )
-            .await
-            .expect("the beat is recorded");
+        support::ui_board::seed_log_run(
+            &board.stack.harness.sessions,
+            "bot:otto",
+            &format!("r{i:03}"),
+            &format!("focus-{i:02}"),
+            minute(i),
+            &[(&format!("beat-{i:02}"), minute(i))],
+        )
+        .await;
     }
     page_over_the_log(&board, "/bot:otto/").await
 }
@@ -2186,9 +2172,11 @@ async fn rails(board: &LogBoard) -> Rails {
         .map(|message| format!("{message:?}"))
         .collect();
     let mut runs: Vec<String> = board
+        .stack
+        .harness
         .sessions
-        .sessions_of(&EntityId("bot:otto".into()))
-        .await
+        .read(|view| jojobot_domain::log::sessions::all_sessions(view.sessions))
+        .expect("the State is lent")
         .expect("the runs are readable")
         .iter()
         .map(|run| format!("{run:?}"))
@@ -6206,7 +6194,7 @@ async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
     let queries = QueryHandle::from(Arc::new(TimedQueries {
         inner: jojobot_mcp::memory::view_run::handle(
             board.reads(),
-            board.sessions.clone(),
+            board.stack.harness.sessions.clone(),
             board.stack.search.clone(),
         ),
         phases: phases.clone(),
