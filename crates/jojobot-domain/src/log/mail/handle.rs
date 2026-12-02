@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::clock::Clock;
 use crate::log::LogError;
 use crate::log::claims::{Serial, State as Claims};
-use crate::log::command::{enveloped, serially};
+use crate::log::command::Log;
 use crate::log::projection::{FamilyPort, FamilyView, Member};
 use crate::mailbox::{
     Acting, Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Message,
@@ -32,8 +32,7 @@ pub enum PushStart {
 
 #[derive(Clone)]
 pub struct Mail {
-    port: Arc<dyn FamilyPort>,
-    serial: Option<Serial>,
+    log: Log,
     clock: Clock,
     draw: Arc<dyn Fn() -> String + Send + Sync>,
     pushing: bool,
@@ -42,8 +41,7 @@ pub struct Mail {
 impl Mail {
     pub fn over_log(port: Arc<dyn FamilyPort>, clock: Clock) -> Self {
         Self {
-            port,
-            serial: None,
+            log: Log::new(port, "mail"),
             clock,
             draw: Arc::new(|| crate::handle::draw(16)),
             pushing: false,
@@ -51,7 +49,7 @@ impl Mail {
     }
 
     pub fn serialised_by(mut self, serial: Serial) -> Self {
-        self.serial = Some(serial);
+        self.log = self.log.serialised_by(serial);
         self
     }
 
@@ -75,20 +73,16 @@ impl Mail {
         &self,
         read: impl FnOnce(FamilyView<'_>) -> Result<T, MailboxError>,
     ) -> Result<T, MailboxError> {
-        let mut read = Some(read);
-        let mut answer = None;
-        if !self.port.lend(&mut |view| {
-            let claims = view.claims;
-            answer = Some(
-                read.take().expect("the State is lent once")(view)
-                    .map_err(|error| render_error(claims, error)),
-            );
-        }) {
-            return Err(MailboxError::Store(
-                "the mail State is not available".into(),
-            ));
-        }
-        answer.expect("the lender ran the read")
+        self.log
+            .read(|view| {
+                let claims = view.claims;
+                read(view).map_err(|error| render_error(claims, error))
+            })
+            .unwrap_or_else(|| {
+                Err(MailboxError::Store(
+                    "the mail State is not available".into(),
+                ))
+            })
     }
 
     /// The log position, rather than a second count of mail writes.
@@ -689,36 +683,16 @@ impl Mail {
         + Send
         + 'static,
     ) -> Result<T, MailboxError> {
-        if self.serial.is_none() && self.port.needs_the_writer() {
-            return Err(MailboxError::Store("the mail handle has no writer".into()));
-        }
-        let me = self.clone();
-        let work = async move {
-            me.port.settle().await.map_err(mail_error)?;
-            let prepared = me.read(|view| {
+        self.log
+            .execute(run, at, Member::Mail, |view| {
                 if !view.mail.import_completed() {
                     return Err(MailboxError::Store(
                         "mail writes wait until MailImportCompleted".into(),
                     ));
                 }
                 prepare(view)
-            })?;
-            let (answer, landed) = prepared.answer;
-            if prepared.events.is_empty() {
-                return Ok(answer);
-            }
-            let (events, reservation) = enveloped(prepared.events, run, at);
-            me.port
-                .submit(
-                    reservation.map(|held| (held, landed)),
-                    events.into_iter().map(Member::Mail).collect(),
-                    at,
-                )
-                .await
-                .map_err(mail_error)?;
-            Ok(answer)
-        };
-        serially(self.serial.as_ref(), work).await
+            })
+            .await
     }
 }
 
@@ -735,12 +709,14 @@ impl Handles for Names<'_> {
     }
 }
 
-fn mail_error(error: LogError) -> MailboxError {
-    match error {
-        LogError::Indeterminate => MailboxError::Indeterminate,
-        LogError::Conflict => MailboxError::Conflict,
-        LogError::Refused(reason) => MailboxError::Refused(reason),
-        other => MailboxError::Store(other.to_string()),
+impl From<LogError> for MailboxError {
+    fn from(error: LogError) -> Self {
+        match error {
+            LogError::Indeterminate => MailboxError::Indeterminate,
+            LogError::Conflict => MailboxError::Conflict,
+            LogError::Refused(reason) => MailboxError::Refused(reason),
+            other => MailboxError::Store(other.to_string()),
+        }
     }
 }
 

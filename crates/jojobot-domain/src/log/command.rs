@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use jiff::Timestamp;
 
 use super::claims::{Serial, job};
-use super::{Event, RequestId, RunId};
+use super::projection::{FamilyPort, FamilyView, Member};
+use super::{Event, LogError, RequestId, RunId};
 use crate::actor::Actor;
 use crate::request::{self, Reservation};
 
@@ -97,6 +98,78 @@ pub fn enveloped<P>(
         })
         .collect();
     (events, held)
+}
+
+/// **A family's one door to the log**: a read of the State the writer holds, and a write
+/// that settles, decides over the State, and submits one batch in the writer's queue.
+#[derive(Clone)]
+pub struct Log {
+    port: Arc<dyn FamilyPort>,
+    serial: Option<Serial>,
+    family: &'static str,
+}
+
+impl Log {
+    pub fn new(port: Arc<dyn FamilyPort>, family: &'static str) -> Self {
+        Log {
+            port,
+            serial: None,
+            family,
+        }
+    }
+
+    pub fn serialised_by(mut self, serial: Serial) -> Self {
+        self.serial = Some(serial);
+        self
+    }
+
+    /// Ask the State once; `None` when the writer cannot lend it.
+    pub fn read<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Option<T> {
+        let mut read = Some(read);
+        let mut answer = None;
+        self.port.lend(&mut |view| {
+            answer = Some(read.take().expect("the State is lent once")(view));
+        });
+        answer
+    }
+
+    /// Decide over the State and append what was decided. `prepare` answers with the events
+    /// and, besides the call's answer, the receipt text the request ledger keeps.
+    pub async fn execute<E, T, Er>(
+        &self,
+        run: Option<String>,
+        at: Timestamp,
+        member: fn(Event<E>) -> Member,
+        prepare: impl FnOnce(FamilyView<'_>) -> Result<Prepared<E, (T, String)>, Er> + Send + 'static,
+    ) -> Result<T, Er>
+    where
+        E: Send + 'static,
+        T: Send + 'static,
+        Er: From<LogError> + Send + 'static,
+    {
+        let family = self.family;
+        if self.serial.is_none() && self.port.needs_the_writer() {
+            return Err(LogError::Store(format!("the {family} handle has no writer")).into());
+        }
+        let me = self.clone();
+        let work = async move {
+            me.port.settle().await?;
+            let prepared = me
+                .read(prepare)
+                .ok_or_else(|| LogError::Store(format!("the {family} State is not available")))??;
+            let (answer, landed) = prepared.answer;
+            if prepared.events.is_empty() {
+                return Ok(answer);
+            }
+            let (events, reservation) = enveloped(prepared.events, run, at);
+            let members = events.into_iter().map(member).collect();
+            me.port
+                .submit(reservation.map(|held| (held, landed)), members, at)
+                .await?;
+            Ok(answer)
+        };
+        serially(self.serial.as_ref(), work).await
+    }
 }
 
 #[cfg(test)]
