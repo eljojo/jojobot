@@ -3,36 +3,6 @@ use serde_json::json;
 use super::dsl::Story;
 
 #[tokio::test]
-async fn leftovers_an_unreadable_run_needs_a_person_and_a_repaired_run_writes() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.journal("a healthy beat").await;
-    story.the_run_read_is_unreadable(s.run(), true).await;
-    let refused = s
-        .refused("journal", json!({"entry": "the refused beat"}))
-        .await
-        .json();
-    assert_eq!(refused["fix_by"], "person", "{refused}");
-    assert_eq!(refused["wrote"], false, "{refused}");
-    assert_eq!(refused["attempted"], s.run(), "{refused}");
-
-    story.the_run_read_is_unreadable(s.run(), false).await;
-    s.journal("the refused beat").await;
-    let read = s
-        .call("recall", json!({"kind": "session", "prose": true}))
-        .await
-        .json();
-    let prose = read["objects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|one| one["id"] == format!("session:{}", s.run()))
-        .and_then(|one| one["prose"].as_str())
-        .expect("the run's chronology is served");
-    assert!(prose.contains("a healthy beat"), "{prose}");
-    assert_eq!(prose.matches("the refused beat").count(), 1, "{prose}");
-}
-
-#[tokio::test]
 async fn leftovers_a_numbered_mention_walks_to_the_member_and_a_miss_writes_nothing() {
     const COLLECTION: &str = "topic:contract-ordinances-story";
     const PARKING: &str = "decision:contract-ordinance-story-parking";

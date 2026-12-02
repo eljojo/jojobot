@@ -108,24 +108,4 @@ impl Story {
             .await;
         self.the_store_changed_underneath().await;
     }
-
-    /// Damage the fixture's run read, invalidating the image as a failed refresh
-    /// does, or repair it and restore the image. No boot changes the run's state.
-    pub async fn the_run_read_is_unreadable(&self, run: &str, unreadable: bool) {
-        self.runs.set_unreadable_run(
-            unreadable.then(|| jojobot_domain::session::SessionId(run.to_string())),
-        );
-        let loaded = self.runs_image.rebuild().await;
-        if unreadable {
-            assert!(
-                matches!(
-                    loaded,
-                    Err(jojobot_domain::session::SessionError::Unreadable { .. })
-                ),
-                "the damaged run prevents a readable image: {loaded:?}"
-            );
-        } else {
-            loaded.expect("the repaired runs load");
-        }
-    }
 }

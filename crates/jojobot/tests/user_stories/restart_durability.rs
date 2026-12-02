@@ -7,8 +7,6 @@
 //! booted run that had not written yet lost its key. Each case below restarts
 //! the server over the same stores and asks the question the memory answered.
 
-use jojobot_domain::memory::EntityId;
-use jojobot_domain::session::{NewSession, Sessions, Sid};
 use serde_json::json;
 
 use super::dsl::Story;
@@ -312,7 +310,7 @@ async fn a_never_written_run_opens_as_the_renamed_bot_after_a_restart() {
 /// the board is listed from.
 #[tokio::test]
 async fn the_newest_retired_keys_are_the_ones_a_restart_keeps() {
-    use jojobot_domain::session::{KeyTrail, RetiredBy, RetiredKey, hash_key, mint_key};
+    use jojobot_domain::session::mint_key;
 
     const RUNS: usize = 1030;
     let (story, s) = Story::begin_with_session("bot:otto").await;
@@ -326,45 +324,18 @@ async fn the_newest_retired_keys_are_the_ones_a_restart_keeps() {
     let mut retired_keys = Vec::new();
     for n in 0..RUNS {
         let old = mint_key();
-        let card = story
-            .sessions_store()
-            .begin(NewSession {
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid(jojobot_domain::handle::draw(
-                    jojobot_domain::session::RUN_LEN,
-                )),
-                id: None,
-                key_hash: Some(hash_key(&mint_key())),
-                focus: "a run an earlier server left".into(),
-                started_at: at(n),
-                timezone: None,
-                started_on: None,
-            })
-            .await
-            .expect("the run is on the board");
+        let name = jojobot_domain::handle::draw(jojobot_domain::session::RUN_LEN);
+        story
+            .seed_run("bot:gamma", &name, "a run an earlier server left", at(n))
+            .await;
+        story.seed_run_key(&name, &old, at(n)).await;
         let retired_at = match n {
             0 => at(3 * RUNS),
             last if last == RUNS - 1 => at(3 * RUNS + 1),
             other => at(RUNS + other),
         };
-        story
-            .sessions_store()
-            .set_key_hash(
-                &card.id,
-                &hash_key(&mint_key()),
-                &KeyTrail {
-                    retired: Some(RetiredKey {
-                        hash: hash_key(&old),
-                        at: retired_at,
-                        by: RetiredBy::Resumed,
-                    }),
-                    taken_at: None,
-                    displaced_by: None,
-                },
-            )
-            .await
-            .expect("the key is replaced");
-        retired_keys.push((old, card.sid.clone().expect("a name")));
+        story.seed_run_key(&name, &mint_key(), retired_at).await;
+        retired_keys.push((old, name));
     }
 
     let again = story.restarted().await;

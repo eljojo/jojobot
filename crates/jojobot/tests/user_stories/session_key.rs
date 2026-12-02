@@ -6,7 +6,6 @@
 //! as it.
 
 use jojobot_domain::memory::{EntityId, Guarded, NewEntity, NewFact};
-use jojobot_domain::session::{NewSession, SessionState, Sessions, Sid};
 use serde_json::json;
 
 use super::dsl::{Session, Story};
@@ -440,23 +439,16 @@ async fn a_live_key_in_text_is_refused_on_every_verb_the_surface_serves() {
 }
 
 /// **The older build's run, put on the board the way it left it**: a name and no
-/// hash. Returns the card's id.
-async fn keyless_run(story: &Story, name: &str) -> jojobot_domain::session::SessionId {
+/// hash, admitted through the sessions log.
+async fn keyless_run(story: &Story, name: &str) {
     story
-        .sessions_store()
-        .begin(NewSession {
-            bot: EntityId("bot:gamma".into()),
-            sid: Sid(name.into()),
-            id: None,
-            key_hash: None,
-            focus: "a run the older build began".into(),
-            started_at: jiff::Timestamp::now(),
-            timezone: None,
-            started_on: None,
-        })
-        .await
-        .expect("the older build's run is on the board")
-        .id
+        .seed_run(
+            "bot:gamma",
+            name,
+            "a run the older build began",
+            jiff::Timestamp::now(),
+        )
+        .await;
 }
 
 /// **The refusal for the old name of an abandoned keyless run points at a way
@@ -467,12 +459,10 @@ async fn keyless_run(story: &Story, name: &str) -> jojobot_domain::session::Sess
 async fn the_refusal_for_an_abandoned_keyless_run_points_at_a_resume_that_works() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:gamma", "Gamma").await;
-    let card = keyless_run(&story, "jm7z").await;
+    keyless_run(&story, "jm7z").await;
     story
-        .sessions_store()
-        .close(&card, SessionState::Abandoned)
-        .await
-        .expect("the sweep ended the run");
+        .abandon_seeded_run("jm7z", jiff::Timestamp::now())
+        .await;
     let deployed = story.restarted().await;
     let holder = deployed.as_bot("bot:gamma").await;
 

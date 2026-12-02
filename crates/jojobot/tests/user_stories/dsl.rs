@@ -606,6 +606,65 @@ impl Story {
             .expect("fixture permission is accepted");
     }
 
+    /// The same sessions log the served handlers read and write.
+    pub fn session_log(&self) -> jojobot_domain::log::command::Log {
+        self.mail.door("sessions")
+    }
+
+    /// A historical run in the served State, with the bot resolved from claims.
+    pub async fn seed_run(&self, bot: &str, name: &str, focus: &str, at: jiff::Timestamp) {
+        crate::support::ui_board::seed_log_run(&self.session_log(), bot, name, focus, at, &[])
+            .await;
+    }
+
+    /// Issue or replace a fixture key through the same decision as a resume.
+    pub async fn seed_run_key(&self, name: &str, key: &str, at: jiff::Timestamp) {
+        use jojobot_domain::log::command::Prepared;
+        use jojobot_domain::log::projection::Member;
+        use jojobot_domain::log::sessions::{Verifier, prepare_rekey};
+        use jojobot_domain::log::{LogError, RunId};
+        use jojobot_domain::session::{RetiredBy, hash_key};
+        let run = RunId(name.to_string());
+        let verifier = Verifier::try_from(hash_key(key)).expect("a key verifier");
+        self.session_log()
+            .execute(None, at, Member::Sessions, move |view| {
+                let prepared = prepare_rekey(view.sessions, &run, RetiredBy::Resumed, verifier, at)
+                    .map_err(|e| LogError::Refused(e.to_string()))?;
+                Ok::<_, LogError>(Prepared {
+                    events: prepared.events,
+                    answer: ((), "seeded key".to_string()),
+                })
+            })
+            .await
+            .expect("the key is issued");
+    }
+
+    /// The sweep's close of a seeded run, kept in its log for a restart.
+    pub async fn abandon_seeded_run(&self, name: &str, at: jiff::Timestamp) {
+        use jojobot_domain::log::command::Prepared;
+        use jojobot_domain::log::projection::Member;
+        use jojobot_domain::log::sessions::prepare_close;
+        use jojobot_domain::log::{LogError, RunId};
+        let run = RunId(name.to_string());
+        self.session_log()
+            .execute(None, at, Member::Sessions, move |view| {
+                let prepared = prepare_close(
+                    view.sessions,
+                    &run,
+                    jojobot_domain::session::SessionState::Abandoned,
+                    None,
+                    at,
+                )
+                .map_err(|e| LogError::Refused(e.to_string()))?;
+                Ok::<_, LogError>(Prepared {
+                    events: prepared.events,
+                    answer: ((), "seeded abandonment".to_string()),
+                })
+            })
+            .await
+            .expect("the sweep closes the run");
+    }
+
     /// **The sessions store under this story's server**, for the one thing a
     /// story cannot do through the surface: begin a run that has been quiet for
     /// longer than the lease, without waiting for it.
