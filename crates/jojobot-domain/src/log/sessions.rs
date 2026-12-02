@@ -1,6 +1,7 @@
 //! Sessions as a pure event family. Prepare decides; apply interprets decided values.
 //! Projection and ledger membership belong to integration, not this family module.
 
+mod board;
 mod check;
 mod events;
 mod imported;
@@ -8,6 +9,7 @@ mod prepare;
 mod reads;
 mod state;
 
+pub use board::*;
 pub use events::*;
 pub use imported::*;
 pub use prepare::*;

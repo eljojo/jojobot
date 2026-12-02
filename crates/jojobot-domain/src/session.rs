@@ -490,13 +490,13 @@ pub const ABANDONED_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_hou
 /// written again: a session that goes quiet overnight is still that night's
 /// work, so a run whose newest stated day is yesterday is live and one older is
 /// not. Two constants for one judgement is how they come to disagree.
-fn keeps_working_until(last: Date) -> Date {
+pub(crate) fn keeps_working_until(last: Date) -> Date {
     last.checked_add(jiff::Span::new().hours(ABANDONED_AFTER.as_hours()))
         .unwrap_or(Date::MAX)
 }
 
 /// **The last day a stopped run is still offered back**, on the same rule.
-fn still_offered_until(last: Date) -> Date {
+pub(crate) fn still_offered_until(last: Date) -> Date {
     last.checked_add(jiff::Span::new().hours(OFFER_ABANDONED_WITHIN.as_hours()))
         .unwrap_or(Date::MAX)
 }

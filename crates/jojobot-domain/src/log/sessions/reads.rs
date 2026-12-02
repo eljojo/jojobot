@@ -65,6 +65,35 @@ impl Run {
         self.closing_entry()
             .map_or_else(|| self.last_beat(), |e| e.at)
     }
+    /// The newest day a beat states, or the day the run says it began on.
+    pub fn last_beat_on(&self) -> Option<jiff::civil::Date> {
+        self.entries
+            .iter()
+            .filter_map(|e| e.on)
+            .max()
+            .or(self.started_on)
+    }
+    /// Whether the run is far enough past its last beat to sweep. Only an active run is.
+    /// The day the caller states wins when both sides have one.
+    pub fn is_stale(&self, now: Timestamp, today: Option<jiff::civil::Date>) -> bool {
+        if self.state != SessionState::Active {
+            return false;
+        }
+        match (today, self.last_beat_on()) {
+            (Some(today), Some(last)) => today > crate::session::keeps_working_until(last),
+            _ => now.duration_since(self.last_beat()) >= crate::session::ABANDONED_AFTER,
+        }
+    }
+    /// Whether a boot should offer this run back: an abandoned one that stopped recently.
+    pub fn is_offerable(&self, now: Timestamp, today: Option<jiff::civil::Date>) -> bool {
+        if self.state != SessionState::Abandoned {
+            return false;
+        }
+        match (today, self.last_beat_on()) {
+            (Some(today), Some(last)) => today <= crate::session::still_offered_until(last),
+            _ => now.duration_since(self.last_beat()) < crate::session::OFFER_ABANDONED_WITHIN,
+        }
+    }
     pub fn takes_writes(&self) -> bool {
         self.state == SessionState::Active
             || (self.state == SessionState::Wrapped && matches!(self.window, Window::Open(_)))
