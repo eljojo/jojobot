@@ -904,6 +904,16 @@ mod real;
         );
     }
 
+    #[test]
+    fn an_absolute_path_attribute_gates_nothing() {
+        let declarations = "\
+#[cfg(test)]
+#[path = \"/real.rs\"]
+mod real;
+";
+        assert!(gated_test_paths("crates/a/src/lib.rs", declarations).is_empty());
+    }
+
     /// The shipped globs and fates, read from the shipped file and applied to
     /// real files in each pool, so an edit of a glob moves an entry's lines here.
     #[test]
