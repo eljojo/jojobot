@@ -1086,17 +1086,7 @@ mod tests {
         journal_entry(&jojobot, &key, "inside the window").await;
         let written = what_the_run_wrote(&jojobot);
         // The State will not end a window from here on.
-        faults.refuse(|event| {
-            matches!(
-                event,
-                jojobot_domain::log::sessions::SessionEvent::SessionChanged {
-                    change: jojobot_domain::log::sessions::Change::WrapWindow(
-                        jojobot_domain::log::sessions::Window::Closed
-                    ),
-                    ..
-                }
-            )
-        });
+        faults.refuse(crate::session::faults::ends_a_window);
 
         // A stated day's clock starts at its midnight, so only the day after
         // tomorrow is always more than two hours after a wrap made now.

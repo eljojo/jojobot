@@ -1014,12 +1014,7 @@ mod tests {
         let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
-        faults.refuse(|event| {
-            matches!(
-                event,
-                jojobot_domain::log::sessions::SessionEvent::JournalEntryWritten { .. }
-            )
-        });
+        faults.refuse(crate::session::faults::writes_an_entry);
 
         let body = json_of(
             &jojobot
@@ -1141,15 +1136,7 @@ mod tests {
         let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
-        faults.refuse(|event| {
-            matches!(
-                event,
-                jojobot_domain::log::sessions::SessionEvent::SessionChanged {
-                    change: jojobot_domain::log::sessions::Change::Focus(_),
-                    ..
-                }
-            )
-        });
+        faults.refuse(crate::session::faults::moves_focus);
 
         let body = json_of(
             &jojobot

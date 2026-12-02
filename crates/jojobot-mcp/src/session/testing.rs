@@ -250,15 +250,7 @@ pub(crate) async fn refusing_close_on_the_log() -> (
     let (jojobot, faults) = crate::session::faults::SessionFaults::over(&served, jojobot);
     make_bot(&jojobot, "gamma").await;
     let sid = booted(&jojobot, "gamma").await;
-    faults.refuse(|event| {
-        matches!(
-            event,
-            jojobot_domain::log::sessions::SessionEvent::SessionChanged {
-                change: jojobot_domain::log::sessions::Change::State { .. },
-                ..
-            }
-        )
-    });
+    faults.refuse(crate::session::faults::closes);
     (jojobot, faults, served, sid)
 }
 
