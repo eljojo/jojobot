@@ -715,7 +715,7 @@ mod tests {
             .await
             .expect("a healthy State reads the story back");
         assert_ne!(as_read, story, "the story reads back as other words");
-        tell_the_story(&jojobot, &card, &as_read).await;
+        tell_the_story(&jojobot, &card, story).await;
         let retrying = match failing {
             None => jojobot.clone(),
             Some(read) => {

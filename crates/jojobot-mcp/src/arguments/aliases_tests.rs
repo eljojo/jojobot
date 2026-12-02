@@ -140,11 +140,9 @@ async fn wrap_session_accepts_story_as_its_closing_text() {
     .await;
     assert_eq!(wrapped["session"]["state"], "wrapped", "{wrapped}");
     let run = jojobot
-        .sessions
-        .read_session(&jojobot_domain::session::SessionId(
+        .run_of_card(&jojobot_domain::session::SessionId(
             wrapped["session"]["id"].as_str().unwrap().to_string(),
         ))
-        .await
         .unwrap();
     assert_eq!(run.entries.last().unwrap().text, story);
 }
