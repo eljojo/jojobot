@@ -21,10 +21,6 @@
 //! reason this is authoritative rather than a guess. Add a second writer and
 //! this assumption breaks first.
 
-pub mod claims_view;
-pub mod sessions;
-mod uncertain;
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

@@ -10,7 +10,6 @@
 
 use jiff::Timestamp;
 use jojobot_adapters::claims_import::{ClaimsImportError, import_claims_once};
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::{Dolt, migrate};
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_adapters::writer::Writer;
@@ -31,7 +30,10 @@ async fn add(writer: &Writer, pool: &sqlx::MySqlPool, handle: &str) -> Result<()
     let writes = jojobot_adapters::follower::served_writes(
         writer,
         jojobot_domain::clock::Clock::Real,
-        &DoltMemory::open(pool.clone()).journaled(),
+        &jojobot_adapters::dolt::lease_note::HeartbeatHome::open(
+            pool.clone(),
+            jojobot_domain::clock::Clock::Real,
+        ),
     );
     jojobot_domain::log::claims::job::within(
         jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::Operator),

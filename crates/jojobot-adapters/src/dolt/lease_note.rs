@@ -4,9 +4,13 @@
 //! its events are what a write has to show for it, so the note is made from the
 //! events a decision admitted and from nothing a row says.
 
-use super::*;
-
-impl DoltMemory {}
+use super::memory_boot::store;
+use crate::writer::requests::commit_native;
+use jojobot_domain::{
+    clock::Clock,
+    memory::{EntityId, MemoryError},
+};
+use sqlx::{MySql, MySqlPool, Transaction};
 
 /// **HEARTBEAT (rule 743): the rows a role's renewals are kept in**, as the write
 /// bodies of the domain ask of them. Each write is its own transaction and follows the
@@ -19,6 +23,46 @@ pub struct HeartbeatHome {
 }
 
 impl HeartbeatHome {
+    /// Open the durable renewal home over the server's pool and clock.
+    pub fn open(pool: MySqlPool, clock: Clock) -> Self {
+        Self {
+            pool: pool.into(),
+            clock,
+        }
+    }
+
+    /// **Keep a renewal's moment in the heartbeat home**, one row per role,
+    /// replaced in place. Answers the instant the row was kept.
+    async fn set_lease_heartbeat(
+        tx: &mut Transaction<'_, MySql>,
+        role: &EntityId,
+        moment: &str,
+        clock: &Clock,
+    ) -> Result<jiff::Timestamp, MemoryError> {
+        let kept_at = clock.now();
+        sqlx::query(
+            "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
+        )
+        .bind(role.as_str())
+        .bind(moment)
+        .bind(kept_at.to_string())
+        .execute(&mut **tx)
+        .await
+        .map_err(store)?;
+        Ok(kept_at)
+    }
+
+    /// The session lookup used when a claim checks its writer.
+    pub fn run_bots(&self) -> std::sync::Arc<jojobot_domain::log::claims::job::RunBotsMeasure> {
+        let pool = self.pool.clone();
+        std::sync::Arc::new(move |runs| {
+            let pool = pool.clone();
+            Box::pin(async move {
+                super::run_bots::bots_of_the_runs_in(&pool, runs.into_iter().collect()).await
+            })
+        })
+    }
+
     fn named(role: &EntityId, what: &str, error: &MemoryError) {
         tracing::warn!(
             role = %role,
@@ -81,8 +125,7 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
     async fn keep(&self, role: &EntityId, moment: &str) -> Result<jiff::Timestamp, MemoryError> {
         let kept = async {
             let mut tx = self.pool.begin().await.map_err(store)?;
-            let kept_at =
-                DoltMemory::set_lease_heartbeat(&mut tx, role, moment, &self.clock).await?;
+            let kept_at = Self::set_lease_heartbeat(&mut tx, role, moment, &self.clock).await?;
             commit_native(tx).await.map_err(store)?;
             Ok(kept_at)
         }
@@ -101,7 +144,7 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
         _session: Option<&str>,
     ) -> Result<jiff::Timestamp, MemoryError> {
         let mut tx = self.pool.begin().await.map_err(store)?;
-        let kept_at = DoltMemory::set_lease_heartbeat(&mut tx, role, moment, &self.clock).await?;
+        let kept_at = Self::set_lease_heartbeat(&mut tx, role, moment, &self.clock).await?;
         crate::writer::requests::commit_emitted(tx, &self.clock)
             .await
             .map_err(store)?;
@@ -111,7 +154,11 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
     async fn clear(&self, role: &EntityId) -> Result<(), MemoryError> {
         let cleared = async {
             let mut tx = self.pool.begin().await.map_err(store)?;
-            DoltMemory::note_lease_write(&mut tx, role, None, "", &self.clock).await?;
+            sqlx::query("DELETE FROM role_lease_heartbeat WHERE role = ?")
+                .bind(role.as_str())
+                .execute(&mut *tx)
+                .await
+                .map_err(store)?;
             commit_native(tx).await.map_err(store)?;
             Ok(())
         }
@@ -120,6 +167,17 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
             Self::named(role, "clear the row", error);
         }
         cleared
+    }
+}
+
+fn parse_stamp(stamp: Option<String>, entity: &str) -> Option<jiff::Timestamp> {
+    let text = stamp?;
+    match text.parse::<jiff::Timestamp>() {
+        Ok(at) => Some(at),
+        Err(e) => {
+            tracing::warn!(error = %e, entity, "a write's stamp does not parse; it reads as unstamped");
+            None
+        }
     }
 }
 
@@ -138,7 +196,7 @@ mod tests {
             .await
             .expect("a database");
         crate::dolt::migrate::run(&pool).await.expect("the schema");
-        let home = DoltMemory::open(pool.clone()).heartbeat_home();
+        let home = HeartbeatHome::open(pool.clone(), Clock::Real);
         let role = EntityId("badge-r".into());
         let moment_of = || async {
             sqlx::query_scalar::<_, String>(

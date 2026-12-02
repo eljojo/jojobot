@@ -228,8 +228,11 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     crate::testing::open_seam(&writer, &source).await;
     image.rebuild().await.expect("published rail");
     let reads = image.reads();
-    let writes =
-        crate::follower::served_writes(&writer, jojobot_domain::clock::Clock::Real, &served);
+    let writes = crate::follower::served_writes(
+        &writer,
+        jojobot_domain::clock::Clock::Real,
+        &served.heartbeat_home(),
+    );
     let folded = crate::search::IndexedMemory::over_reads(reads.clone(), writer.clone())
         .expect("the production search decorator");
     folded.rebuild().await.expect("published index");

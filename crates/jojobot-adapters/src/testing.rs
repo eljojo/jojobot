@@ -400,7 +400,7 @@ impl TestStore {
 
     /// The handle a case writes through when the server acts out `clock`'s day.
     pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
-        crate::follower::served_writes(&self.folded.writer(), clock, &self.store)
+        crate::follower::served_writes(&self.folded.writer(), clock, &self.store.heartbeat_home())
     }
 
     /// A store that knows no supplied record.
@@ -470,7 +470,7 @@ impl TestStore {
         let writes = crate::follower::served_writes(
             &folded.writer(),
             jojobot_domain::clock::Clock::Real,
-            &store,
+            &store.heartbeat_home(),
         );
         let known = reads
             .list_entities(None)

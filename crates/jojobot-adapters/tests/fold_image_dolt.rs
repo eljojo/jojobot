@@ -142,7 +142,7 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     let writes = jojobot_adapters::follower::served_writes(
         &writer,
         jojobot_domain::clock::Clock::Real,
-        &store,
+        &store.heartbeat_home(),
     );
     Box::pin(jojobot_domain::log::claims::job::within(
         job,

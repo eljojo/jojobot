@@ -19,10 +19,16 @@ use sqlx::AssertSqlSafe;
 use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
 
 mod ids;
+pub mod lease_note;
 mod lifetime;
-pub mod memory;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing_memory;
+#[cfg(any(test, feature = "testing"))]
+pub use testing_memory as memory;
+pub mod memory_boot;
 pub mod migrate;
 mod ordinal;
+mod run_bots;
 pub mod sessions;
 mod start_gate;
 

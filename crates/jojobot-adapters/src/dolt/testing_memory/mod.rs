@@ -48,7 +48,7 @@ use jojobot_domain::memory::{
 };
 use jojobot_domain::memory::{
     EntityId, MemoryError,
-    types::{DeclaredType, Field, Fold, Origin, ValueType},
+    types::{DeclaredType, Origin},
 };
 #[cfg(any(test, feature = "testing"))]
 use jojobot_domain::memory::{
@@ -57,6 +57,9 @@ use jojobot_domain::memory::{
 use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
 
 use super::ids::{self, Draw};
+pub use super::lease_note;
+use super::memory_boot::{field_of_cells, gather_types};
+pub use super::memory_boot::{kind_table_rows, type_field_rows_by_key};
 #[cfg(any(test, feature = "testing"))]
 use super::ordinal;
 use crate::writer::requests::commit_native;
@@ -131,14 +134,6 @@ pub struct DoltMemory {
     /// warning that is new. Shared across a clone, like the pool.
     #[cfg(any(test, feature = "testing"))]
     warned: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, u64>>>,
-    /// **Whether this store takes part in the event log.** The one the server
-    /// serves is [`journaled`](Self::journaled): its entity and type writers emit
-    /// their claim events into the writer job's batch, and a write that reaches it
-    /// with no job is refused. Every other store is bare: boot passes, seeds and
-    /// direct-store cases write their rows and emit nothing. **Shared across a
-    /// clone**, so the boot serves one store and turns the journal on for all of
-    /// its clones in one step, after the passes that rewrite rows.
-    journaled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl DoltMemory {
@@ -163,7 +158,6 @@ impl DoltMemory {
             clock: Clock::default(),
             #[cfg(any(test, feature = "testing"))]
             warned: Default::default(),
-            journaled: Default::default(),
         }
     }
 
@@ -220,25 +214,10 @@ impl DoltMemory {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// **This store, taking part in the event log.** By value, so the store the
-    /// server serves is one made on purpose. See the field.
+    /// Retained fixture builder; writes already use the test log.
     #[must_use]
     pub fn journaled(self) -> Self {
-        self.start_journaling();
         self
-    }
-
-    /// **Turn the journal on for this store and every clone of it.** The boot
-    /// calls it once, after the passes that rewrite rows and the claims import, and
-    /// before anything serves.
-    pub fn start_journaling(&self) {
-        self.journaled
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// Whether this store, or any clone of it, takes part in the event log.
-    pub fn is_journaled(&self) -> bool {
-        self.journaled.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// **The store, told what the build supplies over it.** Only the existence
@@ -275,7 +254,6 @@ impl DoltMemory {
             clock: Clock::default(),
             #[cfg(any(test, feature = "testing"))]
             warned: Default::default(),
-            journaled: Default::default(),
         }
     }
 
@@ -502,11 +480,7 @@ impl DoltMemory {
     /// run with no bot, and the claim could be judged the thing's own (rule 130).
     /// TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the State answers this.
     pub fn run_bots(&self) -> std::sync::Arc<jojobot_domain::log::claims::job::RunBotsMeasure> {
-        let pool = self.pool.clone();
-        std::sync::Arc::new(move |runs| {
-            let pool = pool.clone();
-            Box::pin(async move { bots_of_the_runs_in(&pool, runs.into_iter().collect()).await })
-        })
+        self.heartbeat_home().run_bots()
     }
 
     #[cfg(any(test, feature = "testing"))]
@@ -1458,150 +1432,6 @@ pub async fn type_field_rows(pool: &MySqlPool) -> Result<Vec<DeclaredType>, Memo
     gather_types(&rows)
 }
 
-/// **A declaration as the type table holds it, with the origin each key's row says.** The
-/// boot keeps a key of a shipped name only when a caller added it, and a row says so key by
-/// key: a caller's key reads `Declared`, a key a build shipped reads `Shipped`. `owner` is
-/// `kind` for the keys of a kind and `type` for a declared schema, so the two halves of one
-/// name are never folded into one declaration.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StoredDeclaration {
-    /// The keys of the rows, in their order, as one declaration.
-    pub declaration: DeclaredType,
-    /// Which half owns the rows: `kind` or `type`.
-    pub owner: String,
-    /// The origin each key's own row says.
-    pub key_origins: std::collections::BTreeMap<String, Origin>,
-}
-
-/// **The type table, read by owner and gathered with each key's origin.** The boot's one
-/// reader of the declarations a store holds until they are events.
-pub async fn type_field_rows_by_key(
-    pool: &MySqlPool,
-) -> Result<Vec<StoredDeclaration>, MemoryError> {
-    let rows = sqlx::query(
-        "SELECT type_name, key_name, holds, folds, origin, owner, required, one_of, must FROM type_field
-         ORDER BY type_name, owner, ordinal",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(store)?;
-    let mut held: Vec<StoredDeclaration> = Vec::new();
-    let mut start = 0;
-    while start < rows.len() {
-        let name: String = rows[start].get("type_name");
-        let owner: String = rows[start].get("owner");
-        let end = rows[start..]
-            .iter()
-            .position(|row| {
-                row.get::<String, _>("type_name") != name || row.get::<String, _>("owner") != owner
-            })
-            .map_or(rows.len(), |at| start + at);
-        let group = &rows[start..end];
-        let declaration = gather_types(group)?
-            .into_iter()
-            .next()
-            .expect("a group of rows holds a declaration");
-        let key_origins = group
-            .iter()
-            .map(|row| {
-                (
-                    row.get::<String, _>("key_name"),
-                    read_origin(&row.get::<String, _>("origin")),
-                )
-            })
-            .collect();
-        held.push(StoredDeclaration {
-            declaration,
-            owner,
-            key_origins,
-        });
-        start = end;
-    }
-    Ok(held)
-}
-
-/// **The kind table, read.** The one reader of it: the boot reads it once, as the source
-/// of the kinds a caller declared that the claims State does not hold yet.
-pub async fn kind_table_rows(pool: &MySqlPool) -> Result<Vec<(String, Origin)>, MemoryError> {
-    let rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT token, origin FROM kind ORDER BY token")
-            .fetch_all(pool)
-            .await
-            .map_err(store)?;
-    Ok(rows.into_iter().map(kind_row).collect())
-}
-
-/// **A kind row as the port reports it.** A row whose origin names nothing this
-/// build knows reads as a caller's, which is the weaker claim: it says the
-/// software does not vouch for the kind rather than that it does.
-fn kind_row((token, origin): (String, String)) -> (String, Origin) {
-    (token, Origin::of_token(&origin).unwrap_or(Origin::Declared))
-}
-
-/// **One stored key, read back as the field it declares.**
-fn field_of_row(row: &sqlx::mysql::MySqlRow) -> Result<Field, MemoryError> {
-    field_of_cells(
-        &row.get::<String, _>("key_name"),
-        &row.get::<String, _>("holds"),
-        &row.get::<String, _>("folds"),
-        row.get::<bool, _>("required"),
-        row.get::<Option<String>, _>("one_of").as_deref(),
-    )
-}
-
-/// **A field out of the five cells a store keeps for it**, whether they sit in a
-/// `type_field` row or in a `type_write` account of one: the one decoder of both.
-fn field_of_cells(
-    key: &str,
-    holds_token: &str,
-    folds: &str,
-    required: bool,
-    one_of: Option<&str>,
-) -> Result<Field, MemoryError> {
-    let held = Field::of_token(key, holds_token);
-    Ok(Field {
-        folds: Fold::of_token(folds).unwrap_or_default(),
-        required,
-        one_of: Field::one_of_from_cell(one_of),
-        ..held.unwrap_or_else(|| Field::new(key, ValueType::Text))
-    })
-}
-
-/// Rows into the types they are — **one reader**, so the roster a write is
-/// screened against and the roster a caller lists cannot come to be assembled
-/// two different ways.
-///
-/// **A row whose `holds` names no value type reads as text** rather than
-/// dropping the key. Text holds anything, so the key still describes what a
-/// writer should fill and still matches a record — where dropping it would
-/// quietly shrink a type and report the key as one no record carries.
-///
-/// **A row whose `folds` names no fold reads as newest-wins**, which is the
-/// unconfigured behaviour and the one every key had before there was a choice.
-/// A token this build does not know must not turn a key into a counter.
-///
-/// **Refuses rather than retyping a reference this process cannot resolve
-/// because it has loaded no kinds.** The fallback above is for a token that
-/// is genuinely malformed; an unloaded set is a different failure; retyping
-/// it to text would silently hand back a type's schema as something other
-/// than what was declared, with nothing saying so.
-fn gather_types(rows: &[sqlx::mysql::MySqlRow]) -> Result<Vec<DeclaredType>, MemoryError> {
-    let mut types: Vec<DeclaredType> = Vec::new();
-    for row in rows {
-        let name: String = row.get("type_name");
-        let field = field_of_row(row)?;
-        match types.last_mut() {
-            Some(last) if last.name == name => last.fields.push(field),
-            _ => types.push(DeclaredType {
-                origin: read_origin(&row.get::<String, _>("origin")),
-                must: row.get::<Option<String>, _>("must"),
-                ..DeclaredType::new(&name, vec![field])
-            }),
-        }
-    }
-    Ok(types)
-}
-
 /// **A stored stamp as a moment**, or nothing when there is none or it does not
 /// parse. A write nobody stamped and a stamp nobody can read are the same answer
 /// to the question "when was this taken in".
@@ -1614,30 +1444,6 @@ fn parse_stamp(stamp: Option<String>, entity: &str) -> Option<jiff::Timestamp> {
             None
         }
     }
-}
-
-/// **The bot each of these runs belongs to**, read off the session rows. A run no row
-/// answers to is absent.
-async fn bots_of_the_runs_in(
-    pool: &crate::writer::sql::Pool,
-    asked: std::collections::BTreeSet<jojobot_domain::log::RunId>,
-) -> Result<std::collections::BTreeMap<jojobot_domain::log::RunId, EntityId>, MemoryError> {
-    let mut bots = std::collections::BTreeMap::new();
-    if asked.is_empty() {
-        return Ok(bots);
-    }
-    let marks = vec!["?"; asked.len()].join(", ");
-    let mut asking = sqlx::query_as::<_, (String, String)>(AssertSqlSafe(format!(
-        "SELECT sid, bot FROM ({}) r WHERE sid IN ({marks})",
-        write_origin::RUN_BOTS
-    )));
-    for run in &asked {
-        asking = asking.bind(run.0.clone());
-    }
-    for (sid, bot) in asking.fetch_all(&**pool).await.map_err(store)? {
-        bots.insert(jojobot_domain::log::RunId(sid), EntityId(bot));
-    }
-    Ok(bots)
 }
 
 /// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; owned by q-936-mail-as-events and q-936-sessions-as-events.
@@ -1728,10 +1534,9 @@ mod fold_reads;
 #[cfg(any(test, feature = "testing"))]
 pub mod import_rows;
 mod key_trails;
-pub mod lease_note;
 mod link_rule;
 #[cfg(any(test, feature = "testing"))]
-#[path = "memory/seed_numbered.rs"]
+#[path = "seed_numbered.rs"]
 mod numbered;
 mod rename_rows;
 #[cfg(test)]
@@ -1761,7 +1566,7 @@ mod seed_write_origin;
 #[cfg(test)]
 mod tests;
 #[cfg(any(test, feature = "testing"))]
-#[path = "memory/seed_walks.rs"]
+#[path = "seed_walks.rs"]
 mod walks;
 mod write_origin;
 mod writer;

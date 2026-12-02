@@ -23,7 +23,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use jojobot_adapters::deferred_counts::DeferredCounts;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
+use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::fold::sessions::FoldedSessions;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedSessions, Retrieval};
@@ -275,10 +275,6 @@ pub fn resolve_store_port() -> u16 {
 /// with it (`Dolt` kills its child on drop), so a caller holds it for the
 /// life of whatever serves through the ports beside it.
 pub struct Booted {
-    /// **The store the server serves**, a clone that shares its journal flag with the
-    /// store under `memory`. The binary hands it to [`require_journaled`] before it
-    /// builds the app.
-    pub served: DoltMemory,
     /// The store process and its pool. Kept alive rather than read from
     /// again — everything else here already holds the pool it needs.
     pub store: Dolt,
@@ -573,7 +569,7 @@ pub async fn boot_store_observed(
     // **The kind table is read once at boot**, here, as the source of the kinds a caller
     // declared: the first read of a stored row and the reconcile below are both given this
     // answer, and nothing writes the table.
-    let held_kinds = jojobot_adapters::dolt::memory::kind_table_rows(store.pool()).await;
+    let held_kinds = jojobot_adapters::dolt::memory_boot::kind_table_rows(store.pool()).await;
     open_provisioned(store.pool(), supplied.clone(), &held_kinds).await?;
     let writer = jojobot_adapters::writer::Writer::default();
     writer.set_boot_migrations(&applied);
@@ -651,9 +647,7 @@ pub async fn boot_store_observed(
         }
     };
 
-    let bare_memory = DoltMemory::open(store.pool().clone())
-        .knowing(supplied.clone())
-        .on_clock(clock);
+    let heartbeat = HeartbeatHome::open(store.pool().clone(), clock);
 
     // **Wrapped in the decorators the story harness shares too** — see this
     // module's own doc for why this is two stages rather than one. The search
@@ -662,17 +656,13 @@ pub async fn boot_store_observed(
     // scan is not fatal: the store is the truth, and refusing to start
     // because a projection couldn't be built is worse than a thin `search`.
     // It says so loudly instead.
-    let served = ServedState::new(writer, Arc::new(bare_memory.heartbeat_home()));
+    let served = ServedState::new(writer, Arc::new(heartbeat.clone()));
     let indexed = assemble_index(&served)?;
     // **The kinds are declared in the log before any pass reads the State for them**: the
     // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
     // a log written before the State held kind objects holds none until this runs.
     declare_the_kinds(&served, &store, &held_kinds, &clock).await?;
     fill_served(&served).await;
-    // **A boot write goes through a journaled store.** The log holds its first claims event
-    // by here, so the State exists, and every row the passes below write has an event.
-    bare_memory.start_journaling();
-
     // Activate mail before serving its shared State. Sessions retain their
     // SQL-backed port until their family switch.
     let known = served.reads().list_entities(None).await?;
@@ -822,7 +812,7 @@ pub async fn boot_store_observed(
     // **The layer that follows a write follows it here**: the follower publishes what
     // changed, so the search index reads it again. The verbs of the log path are timed by
     // the mcp layer, under the verb a caller named.
-    let writes = jojobot_adapters::follower::served_writes(&served.writer(), clock, &bare_memory);
+    let writes = jojobot_adapters::follower::served_writes(&served.writer(), clock, &heartbeat);
 
     let registry = timed(
         "startup-passes",
@@ -868,7 +858,6 @@ pub async fn boot_store_observed(
     fill_session_search(&wired.sessions_indexed).await;
 
     Ok(Booted {
-        served: bare_memory,
         store,
         writes,
         reads: served.reads(),
@@ -883,18 +872,6 @@ pub async fn boot_store_observed(
         writer: served.writer(),
         snapshots,
     })
-}
-
-/// **The door of the server: a store that does not take part in the event log is
-/// refused.** A bare store writes rows and emits no event, so every write served
-/// would leave the log short without a word. The binary calls this with the store
-/// that arrives from the boot, before it builds the app.
-pub fn require_journaled(store: &DoltMemory) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        store.is_journaled(),
-        "the store about to be served is not journaled, so its writes would leave no event"
-    );
-    Ok(())
 }
 
 /// **The passes that run after the stores are wired and before anything
@@ -1177,7 +1154,7 @@ async fn effective_shipped_declarations(
     store: &Dolt,
 ) -> anyhow::Result<Vec<jojobot_domain::memory::types::DeclaredType>> {
     let shipped = shipped_declarations();
-    let held = jojobot_adapters::dolt::memory::type_field_rows_by_key(store.pool())
+    let held = jojobot_adapters::dolt::memory_boot::type_field_rows_by_key(store.pool())
         .await
         .map_err(|e| anyhow::anyhow!("the declarations the store holds could not be read: {e}"))?;
     Ok(merged_with_the_callers_keys(&shipped, held))
@@ -1190,7 +1167,7 @@ async fn effective_shipped_declarations(
 /// takes the half this build ships it as.
 fn merged_with_the_callers_keys(
     shipped: &[jojobot_domain::memory::types::DeclaredType],
-    held: Vec<jojobot_adapters::dolt::memory::StoredDeclaration>,
+    held: Vec<jojobot_adapters::dolt::memory_boot::StoredDeclaration>,
 ) -> Vec<jojobot_domain::memory::types::DeclaredType> {
     use jojobot_domain::memory::types::Origin;
     let kinds_shipped: std::collections::BTreeSet<String> =
@@ -1253,7 +1230,7 @@ mod tests {
     /// **A stored declaration whose every row says a caller declared its key.**
     fn by_a_caller(
         declaration: jojobot_domain::memory::types::DeclaredType,
-    ) -> jojobot_adapters::dolt::memory::StoredDeclaration {
+    ) -> jojobot_adapters::dolt::memory_boot::StoredDeclaration {
         let key_origins = declaration
             .fields
             .iter()
@@ -1264,18 +1241,11 @@ mod tests {
                 )
             })
             .collect();
-        jojobot_adapters::dolt::memory::StoredDeclaration {
+        jojobot_adapters::dolt::memory_boot::StoredDeclaration {
             declaration,
             owner: "type".into(),
             key_origins,
         }
-    }
-
-    fn a_store_nobody_answers() -> DoltMemory {
-        let nowhere = sqlx::mysql::MySqlPoolOptions::new()
-            .connect_lazy("mysql://root@127.0.0.1:1/nothing-is-there")
-            .expect("a pool that will never answer");
-        DoltMemory::open(nowhere)
     }
 
     /// **A stored declaration of a shipped name is read as the build now ships it**, with the
@@ -1316,7 +1286,7 @@ mod tests {
     /// Sabotage: keep every stored key the build does not ship.
     #[test]
     fn a_key_an_older_build_shipped_and_this_one_does_not_is_gone_and_a_callers_stays() {
-        use jojobot_adapters::dolt::memory::StoredDeclaration;
+        use jojobot_adapters::dolt::memory_boot::StoredDeclaration;
         use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
         let shipped = vec![DeclaredType::new(
             "pledge",
@@ -1497,7 +1467,7 @@ mod tests {
     /// The keys of the declaration `merged_with_the_callers_keys` puts in force for `token`
     /// over what the store holds, and the keys the build ships for it.
     async fn in_force_for(pool: &sqlx::MySqlPool, token: &str) -> (Vec<String>, Vec<String>) {
-        let held = jojobot_adapters::dolt::memory::type_field_rows_by_key(pool)
+        let held = jojobot_adapters::dolt::memory_boot::type_field_rows_by_key(pool)
             .await
             .expect("the rows read");
         let shipped = shipped_declarations();
@@ -1557,17 +1527,6 @@ mod tests {
             in_force, shipped,
             "the build's keys alone: a caller's key whose row says shipped is dropped"
         );
-    }
-
-    /// **The server's door refuses a store with the journal off and admits one with
-    /// it on**, and the flag a clone turns on is the one the door reads.
-    #[tokio::test]
-    async fn the_door_refuses_a_store_with_the_journal_off() {
-        let store = a_store_nobody_answers();
-        assert!(require_journaled(&store).is_err());
-        let clone = store.clone();
-        clone.start_journaling();
-        assert!(require_journaled(&store).is_ok());
     }
 
     use jojobot_adapters::testing::log_harness::LogHarness;
