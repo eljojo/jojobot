@@ -13,6 +13,54 @@ fn sabotage_probe_keeps_qualified_statements_and_skips_type_positions() {
     let mut failures = Vec::new();
     for (source, old, new, verdict) in [
         (
+            "#[test]\nfn alpha() {\n    #[cfg(any())]\n    std::mem::drop(1);\n}\n",
+            "#[cfg(any())]\n    std::mem::drop(1);",
+            "#[cfg(any())]\n    std::mem::drop(2);",
+            "SABOTAGE PROBE: BLIND",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    #[cfg(any())]\n    let alpha = 41;\n}\n",
+            "#[cfg(any())]\n    let alpha = 41;",
+            "#[cfg(any())]\n    let alpha = 42;",
+            "SABOTAGE PROBE: BLIND",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    #[cfg(any())]\n    {\n        std::mem::drop(1);\n    }\n}\n",
+            "#[cfg(any())]\n    {\n        std::mem::drop(1);\n    }",
+            "#[cfg(any())]\n    {\n        std::mem::drop(2);\n    }",
+            "SABOTAGE PROBE: BLIND",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    {\n        #![allow(unused_variables)]\n        std::mem::drop(1);\n    }\n}\n",
+            "{\n        #![allow(unused_variables)]\n        std::mem::drop(1);\n    }",
+            "{\n        #![allow(unused_variables)]\n        std::mem::drop(2);\n    }",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "trait Alpha {\n    async fn alpha();\n}\n#[test]\nfn beta() {}\n",
+            "async fn alpha();",
+            "async fn beta();",
+            "SABOTAGE PROBE SKIPPED:",
+        ),
+        (
+            "trait Alpha {\n    unsafe fn alpha();\n}\n#[test]\nfn beta() {}\n",
+            "unsafe fn alpha();",
+            "unsafe fn beta();",
+            "SABOTAGE PROBE SKIPPED:",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    std::println! { \"alpha\" }\n}\n",
+            "std::println! { \"alpha\" }",
+            "std::println! { \"beta\" }",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "fn beta() {\n    std::println! { \"alpha\" }\n}\n#[test]\nfn alpha() {}\n",
+            "std::println! { \"alpha\" }",
+            "std::println! { \"beta\" }",
+            "SABOTAGE PROBE: BLIND",
+        ),
+        (
             "#[test]\nfn alpha() {\n    let alpha /* = */ = 41;\n    std::mem::drop(alpha);\n}\n",
             "let alpha /* = */ = 41;",
             "let alpha /* = */ = 42;",
@@ -92,7 +140,12 @@ fn sabotage_probe_keeps_qualified_statements_and_skips_type_positions() {
         ),
     ] {
         fs::write(&target, source).unwrap();
-        let formatted = support::output_fenced(Command::new("rustfmt").arg(&target)).unwrap();
+        let formatted = support::output_fenced(
+            Command::new("rustfmt")
+                .args(["--edition", "2024"])
+                .arg(&target),
+        )
+        .unwrap();
         assert!(formatted.status.success(), "{formatted:?}");
         let source = fs::read_to_string(&target).unwrap();
         let ran = support::output_fenced(
@@ -107,10 +160,10 @@ fn sabotage_probe_keeps_qualified_statements_and_skips_type_positions() {
 import pathlib, subprocess, sys
 source = pathlib.Path(sys.argv[1])
 binary = source.with_suffix('')
-formatted = subprocess.run(['rustfmt', '--check', str(source)])
+formatted = subprocess.run(['rustfmt', '--edition', '2024', '--check', str(source)])
 if formatted.returncode:
     sys.exit(formatted.returncode)
-compiled = subprocess.run(['rustc', '--test', str(source), '-o', str(binary)])
+compiled = subprocess.run(['rustc', '--edition=2024', '--test', str(source), '-o', str(binary)])
 if compiled.returncode:
     sys.exit(compiled.returncode)
 sys.exit(subprocess.run([str(binary), '--nocapture']).returncode)

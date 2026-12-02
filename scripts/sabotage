@@ -684,30 +684,60 @@ def probe_text(old, before):
     top = boundary_tokens(body)
     if not top:
         return None
-    arrows = [end for value, _, end in top if value == "=>"]
-    if len(arrows) == 1 and top[-1][0] in (",", "}"):
-        return f"{body[:arrows[0]]} {{\n{indent}    {PANIC}\n{indent}}}"
     shape = [token[0] for token in top]
-    if shape in (["{", "}"], ["{", "}", ";"]):
-        opening, closing = top[:2]
-        inner = body[opening[2]:closing[1]]
-        if "\n" in inner:
-            inner = f"\n{indent}    {PANIC};" + inner
-        else:
-            kept = f"\n{indent}    {inner.strip()}" if inner.strip() else ""
-            inner = f"\n{indent}    {PANIC};{kept}\n{indent}"
-        return body[:opening[2]] + inner + body[closing[1]:]
-    # Item declarations can also end in a semicolon, but are not statements to probe.
     item = 0
     while shape[item:item + 3] == ["#", "[", "]"]:
         item += 3
-    if item == len(top) or top[item][0] in (
+    if item == len(top):
+        return None
+    arrows = [end for value, _, end in top if value == "=>"]
+    if len(arrows) == 1 and top[-1][0] in (",", "}"):
+        return f"{body[:arrows[0]]} {{\n{indent}    {PANIC}\n{indent}}}"
+    if shape[item:] in (["{", "}"], ["{", "}", ";"]):
+        opening, closing = top[item:item + 2]
+        inner = body[opening[2]:closing[1]]
+        inside = boundary_tokens(inner) or []
+        inner_shape = [token[0] for token in inside]
+        attribute = 0
+        while inner_shape[attribute:attribute + 4] == ["#", "!", "[", "]"]:
+            attribute += 4
+        # An inner attribute must precede every statement in its block.
+        end = inside[attribute - 1][2] if attribute else 0
+        rest = inner[end:]
+        if "\n" in rest:
+            inner = inner[:end] + f"\n{indent}    {PANIC};" + rest
+        else:
+            kept = f"\n{indent}    {rest.strip()}" if rest.strip() else ""
+            inner = inner[:end] + f"\n{indent}    {PANIC};{kept}\n{indent}"
+        return body[:opening[2]] + inner + body[closing[1]:]
+    # Item declarations can also end in a semicolon, but are not statements to probe.
+    declaration = item
+    while declaration < len(top) and shape[declaration] in ("async", "unsafe", "default", "auto"):
+        declaration += 1
+    if declaration == len(top) or shape[declaration] in (
         "pub", "type", "const", "static", "use", "mod", "fn", "extern", "struct", "enum", "trait"
     ):
         return None
-    if top[-1][0] == ";":
-        # Keep bindings and their initializer syntax intact, including comments.
-        return f"{lead}{PANIC};\n{prefix}{body}"
+    braced_macro = (
+        shape[-3:] == ["!", "{", "}"] and item < len(top) - 3
+        and all(re.fullmatch(r"(?:r#)?\w+|:", value) for value in shape[item:-3])
+    )
+    if top[-1][0] == ";" or braced_macro:
+        attributes = body[:top[item][1]]
+        if shape[item] == "let":
+            # Both the panic and the binding keep the attributes that govern them.
+            external = ""
+            preceding = before[:start - len(prefix)]
+            for match in re.finditer(r"(?m)^[ \t]*#\[", preceding):
+                candidate = preceding[match.start():]
+                held = boundary_tokens(candidate)
+                if held:
+                    kinds = [token[0] for token in held]
+                    if kinds == ["#", "[", "]"] * (len(kinds) // 3):
+                        external = candidate
+                        break
+            return f"{attributes}{PANIC};\n{external}{prefix}{body}"
+        return f"{attributes}{PANIC};"
     return None
 
 
