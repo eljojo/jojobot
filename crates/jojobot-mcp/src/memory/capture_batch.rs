@@ -1341,7 +1341,6 @@ mod tests {
                 )
                 .serialised_by(world.writer().serial()),
             ),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         );

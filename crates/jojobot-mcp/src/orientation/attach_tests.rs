@@ -297,15 +297,53 @@ mod tests {
         let now = jiff::Timestamp::now();
 
         // Started Monday, worked all week, and is the run that wrapped LAST.
-        let long_running = seed_run(&jojobot, "gamma", "t001", "the week-long piece of work", now - jiff::SignedDuration::from_hours(96)).await;
-        seed_append(&jojobot, &long_running, "wrapped Friday evening — the story that must win", now - jiff::SignedDuration::from_hours(2)).await;
-        close_seeded(&jojobot, &long_running, SessionState::Wrapped, jiff::Timestamp::now()).await;
+        let long_running = seed_run(
+            &jojobot,
+            "gamma",
+            "t001",
+            "the week-long piece of work",
+            now - jiff::SignedDuration::from_hours(96),
+        )
+        .await;
+        seed_append(
+            &jojobot,
+            &long_running,
+            "wrapped Friday evening — the story that must win",
+            now - jiff::SignedDuration::from_hours(2),
+        )
+        .await;
+        close_seeded(
+            &jojobot,
+            &long_running,
+            SessionState::Wrapped,
+            jiff::Timestamp::now(),
+        )
+        .await;
 
         // Started Wednesday — AFTER the run above — and wrapped that same
         // evening, well BEFORE it: the newer start, the older close.
-        let short_run = seed_run(&jojobot, "gamma", "t002", "a same-day errand", now - jiff::SignedDuration::from_hours(48)).await;
-        seed_append(&jojobot, &short_run, "wrapped Wednesday evening — the older close", now - jiff::SignedDuration::from_hours(46)).await;
-        close_seeded(&jojobot, &short_run, SessionState::Wrapped, jiff::Timestamp::now()).await;
+        let short_run = seed_run(
+            &jojobot,
+            "gamma",
+            "t002",
+            "a same-day errand",
+            now - jiff::SignedDuration::from_hours(48),
+        )
+        .await;
+        seed_append(
+            &jojobot,
+            &short_run,
+            "wrapped Wednesday evening — the older close",
+            now - jiff::SignedDuration::from_hours(46),
+        )
+        .await;
+        close_seeded(
+            &jojobot,
+            &short_run,
+            SessionState::Wrapped,
+            jiff::Timestamp::now(),
+        )
+        .await;
 
         let body = boot(&jojobot, "gamma").await;
         let story = body["session"]["handover"]["story"]
@@ -349,28 +387,48 @@ mod tests {
 
         // Each run is wrapped, reopened and given its afterthought before the next
         // one starts: starting a run ends the windows of the bot's older runs.
-        let reopened = async |sid: &str,
-                              started: i64,
-                              story: &str,
-                              wrapped_at: i64,
-                              entry: &str,
-                              at: i64| {
-            let run = seed_run(&jojobot, "gamma", sid, "a piece of work", minutes(started)).await;
-            seed_entry(
-                &jojobot,
-                &run,
-                NewEntry::manual(story, minutes(wrapped_at), None).closing(None),
-            )
-            .await;
-            close_seeded(&jojobot, &run, SessionState::Wrapped, minutes(wrapped_at)).await;
-            seed_window(&jojobot, &run, "wc-testtesttest", true, minutes(wrapped_at - 1)).await;
-            seed_append(&jojobot, &run, entry, minutes(at)).await;
-        };
+        let reopened =
+            async |sid: &str, started: i64, story: &str, wrapped_at: i64, entry: &str, at: i64| {
+                let run =
+                    seed_run(&jojobot, "gamma", sid, "a piece of work", minutes(started)).await;
+                seed_entry(
+                    &jojobot,
+                    &run,
+                    NewEntry::manual(story, minutes(wrapped_at), None).closing(None),
+                )
+                .await;
+                close_seeded(&jojobot, &run, SessionState::Wrapped, minutes(wrapped_at)).await;
+                seed_window(
+                    &jojobot,
+                    &run,
+                    "wc-testtesttest",
+                    true,
+                    minutes(wrapped_at - 1),
+                )
+                .await;
+                seed_append(&jojobot, &run, entry, minutes(at)).await;
+            };
         // The older run's afterthought is the newest in the board; the newer run's
         // comes after its own wrap, so the handover's moment has to be the wrap and
         // not that entry.
-        reopened("t001", 300, "older story: wrapped first", 90, "an afterthought on the older run", 10).await;
-        reopened("t002", 200, "newer story: wrapped second", 60, "an afterthought on the newer run", 20).await;
+        reopened(
+            "t001",
+            300,
+            "older story: wrapped first",
+            90,
+            "an afterthought on the older run",
+            10,
+        )
+        .await;
+        reopened(
+            "t002",
+            200,
+            "newer story: wrapped second",
+            60,
+            "an afterthought on the newer run",
+            20,
+        )
+        .await;
 
         let body = boot(&jojobot, "gamma").await;
         let handover = &body["session"]["handover"];
@@ -510,8 +568,7 @@ mod tests {
         // **The card stays lazy.** A boot that does nothing leaves nothing
         // behind, handle or no handle.
         assert!(
-            runs_of(&jojobot, "gamma")
-                .is_empty(),
+            runs_of(&jojobot, "gamma").is_empty(),
             "the handle is minted here; the card waits for the first write"
         );
     }
@@ -588,7 +645,14 @@ mod tests {
         let store = Arc::new(InMemorySessions::new());
         let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
-        let begun = seed_run(&jojobot, "gamma", "t001", "reading the hand-off", jiff::Timestamp::now()).await;
+        let begun = seed_run(
+            &jojobot,
+            "gamma",
+            "t001",
+            "reading the hand-off",
+            jiff::Timestamp::now(),
+        )
+        .await;
         rebuild_into(&jojobot, &jojobot.registry);
 
         let offered = boot(&jojobot, "gamma").await;
@@ -879,7 +943,6 @@ mod tests {
             client.served.ports(),
             Arc::new(SpySearch::default()),
             client.mailboxes.clone(),
-            client.sessions.clone(),
             client.teachings.clone(),
             rebuilt,
         )
@@ -1135,7 +1198,8 @@ mod tests {
         let memory = crate::harness::Served::bare();
         let jojobot = connection_sharing(memory.clone(), store.clone(), registry.clone());
         seed_bot_in(&memory, "gamma").await;
-        let ancient = abandoned_seed(&jojobot, "gamma", "something from last winter", 24 * 240).await;
+        let ancient =
+            abandoned_seed(&jojobot, "gamma", "something from last winter", 24 * 240).await;
 
         let booted = boot(&jojobot, "gamma").await;
         assert!(
@@ -1145,7 +1209,10 @@ mod tests {
         assert!(sid_of(&booted).is_some());
 
         // The caller kept the handle from when this process issued it.
-        let held = registry.mint_on_card(&EntityId("bot:gamma".into()), jojobot_domain::session::SessionId(ancient.0.clone()));
+        let held = registry.mint_on_card(
+            &EntityId("bot:gamma".into()),
+            jojobot_domain::session::SessionId(ancient.0.clone()),
+        );
         let resumed = boot_answering(&jojobot, "gamma", held.name.as_str()).await;
         assert_eq!(
             resumed["session"]["resumed"], true,
@@ -1167,7 +1234,14 @@ mod tests {
         abandoned_seed(&jojobot, "gamma", "the oldest stop", 100).await;
         abandoned_seed(&jojobot, "gamma", "the middle stop", 70).await;
         abandoned_seed(&jojobot, "gamma", "the newest stop", 40).await;
-        seed_run(&jojobot, "gamma", "t001", "still going", jiff::Timestamp::now()).await;
+        seed_run(
+            &jojobot,
+            "gamma",
+            "t001",
+            "still going",
+            jiff::Timestamp::now(),
+        )
+        .await;
 
         let offered = boot(&jojobot, "gamma").await;
         let choices = offered["session"]["choices"].as_array().expect("the offer");
@@ -1198,8 +1272,21 @@ mod tests {
         let jojobot = connection_sharing(memory.clone(), store.clone(), registry.clone());
         seed_bot_in(&memory, "gamma").await;
 
-        let told = seed_run(&jojobot, "gamma", "t001", "a finished piece of work", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2)).await;
-        close_seeded(&jojobot, &told, SessionState::Wrapped, jiff::Timestamp::now()).await;
+        let told = seed_run(
+            &jojobot,
+            "gamma",
+            "t001",
+            "a finished piece of work",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2),
+        )
+        .await;
+        close_seeded(
+            &jojobot,
+            &told,
+            SessionState::Wrapped,
+            jiff::Timestamp::now(),
+        )
+        .await;
 
         let booted = boot(&jojobot, "gamma").await;
         assert!(
@@ -1207,7 +1294,10 @@ mod tests {
             "a told story is not on offer: {booted}"
         );
 
-        let held = registry.mint_on_card(&EntityId("bot:gamma".into()), jojobot_domain::session::SessionId(told.0.clone()));
+        let held = registry.mint_on_card(
+            &EntityId("bot:gamma".into()),
+            jojobot_domain::session::SessionId(told.0.clone()),
+        );
         let refused = blocked(
             &jojobot
                 .start_here(Parameters(OrientArgs {
@@ -1514,7 +1604,14 @@ mod tests {
         )
         .await;
         let code = jojobot_domain::session::mint_wrap_code();
-        seed_window(jojobot, &run, &code, false, at + jiff::SignedDuration::from_mins(1)).await;
+        seed_window(
+            jojobot,
+            &run,
+            &code,
+            false,
+            at + jiff::SignedDuration::from_mins(1),
+        )
+        .await;
         rebuild_into(jojobot, &jojobot.registry);
         (run, code)
     }
@@ -1531,7 +1628,14 @@ mod tests {
         let store = Arc::new(InMemorySessions::new());
         let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
-        let stale = seed_run(&jojobot, "gamma", "t001", "left open two days ago", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48)).await;
+        let stale = seed_run(
+            &jojobot,
+            "gamma",
+            "t001",
+            "left open two days ago",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
+        )
+        .await;
         let (wrapped, code) = wrapped_with_a_code(&jojobot, 1, "t002").await;
 
         let opened = json_of(
@@ -1605,11 +1709,17 @@ mod tests {
     async fn a_code_is_refused_when_a_newer_run_exists_even_if_its_window_could_not_be_cleared() {
         // On the log a newer run's start ends the windows of the bot's older runs in its own
         // batch, so the clear cannot fail apart from the start: the code is refused all the same.
-        let (jojobot, _served) =
-            with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, _served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         let (_, code) = wrapped_with_a_code(&jojobot, 5, "t003").await;
-        seed_run(&jojobot, "gamma", "t004", "the newer run", jiff::Timestamp::now()).await;
+        seed_run(
+            &jojobot,
+            "gamma",
+            "t004",
+            "the newer run",
+            jiff::Timestamp::now(),
+        )
+        .await;
         rebuild_into(&jojobot, &jojobot.registry);
 
         let refused = boot_answering(&jojobot, "gamma", &code).await;
@@ -1639,7 +1749,14 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
 
         // Begun two days ago and never touched since.
-        let stale = seed_run(&jojobot, "gamma", "t001", "something from the day before yesterday", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48)).await;
+        let stale = seed_run(
+            &jojobot,
+            "gamma",
+            "t001",
+            "something from the day before yesterday",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
+        )
+        .await;
         rebuild_into(&jojobot, &jojobot.registry);
 
         let booted = boot(&jojobot, "gamma").await;
@@ -1774,7 +1891,14 @@ mod tests {
 
         // A run was swept.
         make_bot(&jojobot, "delta").await;
-        let stale = seed_run(&jojobot, "delta", "t002", "something from the day before yesterday", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48)).await;
+        let stale = seed_run(
+            &jojobot,
+            "delta",
+            "t002",
+            "something from the day before yesterday",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
+        )
+        .await;
         let swept = boot_in_zone(&jojobot, "delta", zone, None).await;
         assert_eq!(
             swept["session"]["swept"],
@@ -1895,7 +2019,14 @@ mod tests {
         let store = Arc::new(InMemorySessions::new());
         let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
-        let recent = seed_run(&jojobot, "gamma", "t001", "still going", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1)).await;
+        let recent = seed_run(
+            &jojobot,
+            "gamma",
+            "t001",
+            "still going",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1),
+        )
+        .await;
         rebuild_into(&jojobot, &jojobot.registry);
 
         let booted = boot(&jojobot, "gamma").await;
@@ -2640,7 +2771,7 @@ mod tests {
     /// call goes through once the store answers.
     #[tokio::test]
     async fn a_wrap_code_whose_window_cannot_be_opened_leaves_no_live_key_and_goes_through_on_retry()
-    {
+     {
         let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
         let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         make_bot(&jojobot, "gamma").await;
@@ -2694,7 +2825,6 @@ mod tests {
             mail_world.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             mail_world.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         );
@@ -2727,7 +2857,6 @@ mod tests {
             mail_world.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             mail_world.mail.clone(),
-            store.clone(),
             Arc::new(CannotForget(
                 jojobot_domain::teaching::testing::InMemoryTeachings::new(),
             )),
@@ -2739,7 +2868,13 @@ mod tests {
         journal_entry(&jojobot, &key, "started").await;
         let name = run_name(&jojobot, &key);
         let card = runs_of(&jojobot, "gamma")[0].run.clone();
-        close_seeded(&jojobot, &card, SessionState::Abandoned, jiff::Timestamp::now()).await;
+        close_seeded(
+            &jojobot,
+            &card,
+            SessionState::Abandoned,
+            jiff::Timestamp::now(),
+        )
+        .await;
 
         let refused = boot_answering(&jojobot, "gamma", &name).await;
         assert_eq!(refused["status"], "blocked", "{refused}");
@@ -2771,7 +2906,13 @@ mod tests {
         journal_entry(&jojobot, &key, "started").await;
         let name = run_name(&jojobot, &key);
         let card = runs_of(&jojobot, "gamma")[0].run.clone();
-        close_seeded(&jojobot, &card, SessionState::Abandoned, jiff::Timestamp::now()).await;
+        close_seeded(
+            &jojobot,
+            &card,
+            SessionState::Abandoned,
+            jiff::Timestamp::now(),
+        )
+        .await;
         faults.refuse(crate::session::faults::reopens);
 
         let refused = boot_answering(&jojobot, "gamma", &name).await;
@@ -2855,7 +2996,6 @@ mod tests {
             mail_world.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             mail_world.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(CannotForget(
                 jojobot_domain::teaching::testing::InMemoryTeachings::new(),
             )),
@@ -2914,7 +3054,6 @@ mod tests {
             mail_world.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             mail_world.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(HoldsForget(
                 jojobot_domain::teaching::testing::InMemoryTeachings::new(),
                 hold.clone(),
@@ -2985,7 +3124,14 @@ mod tests {
         let jojobot = jojobot.quiet_after(jiff::SignedDuration::from_mins(45));
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
-        seed_run(&jojobot, "gamma", "bcd345", "a run the older build began", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(5)).await;
+        seed_run(
+            &jojobot,
+            "gamma",
+            "bcd345",
+            "a run the older build began",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(5),
+        )
+        .await;
         rebuild_into(&jojobot, &jojobot.registry);
 
         let first = boot_answering(&jojobot, "gamma", "bcd345").await;
@@ -3016,7 +3162,14 @@ mod tests {
         let jojobot = jojobot.quiet_after(jiff::SignedDuration::from_mins(45));
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
-        seed_run(&jojobot, "gamma", "bcd345", "a run the older build began", jiff::Timestamp::now()).await;
+        seed_run(
+            &jojobot,
+            "gamma",
+            "bcd345",
+            "a run the older build began",
+            jiff::Timestamp::now(),
+        )
+        .await;
         rebuild_into(&jojobot, &jojobot.registry);
 
         let keyless = boot_answering(&jojobot, "gamma", "bcd345").await;
@@ -3051,7 +3204,14 @@ mod tests {
         assert!(!how.contains("45"), "{how}");
 
         make_bot(&jojobot, "delta").await;
-        seed_run(&jojobot, "delta", "cde456", "a run that just wrote", jiff::Timestamp::now()).await;
+        seed_run(
+            &jojobot,
+            "delta",
+            "cde456",
+            "a run that just wrote",
+            jiff::Timestamp::now(),
+        )
+        .await;
         rebuild_into(&jojobot, &jojobot.registry);
         let refused = boot_answering(&jojobot, "delta", "cde456").await;
         assert_eq!(refused["status"], "blocked", "{refused}");
@@ -3093,10 +3253,36 @@ mod tests {
             capture_args("bot:gamma", "reports at the end of each piece of work"),
         )
         .await;
-        let wrapped = seed_run(jojobot, "gamma", fixture_sid(line!()).as_str(), "the run that wrapped", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3)).await;
-        seed_append(jojobot, &wrapped, "wrapped with the plan half done", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2)).await;
-        close_seeded(jojobot, &wrapped, SessionState::Wrapped, jiff::Timestamp::now()).await;
-        seed_run(jojobot, "gamma", fixture_sid(line!()).as_str(), "reading the hand-off", jiff::Timestamp::now()).await;
+        let wrapped = seed_run(
+            jojobot,
+            "gamma",
+            fixture_sid(line!()).as_str(),
+            "the run that wrapped",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3),
+        )
+        .await;
+        seed_append(
+            jojobot,
+            &wrapped,
+            "wrapped with the plan half done",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(2),
+        )
+        .await;
+        close_seeded(
+            jojobot,
+            &wrapped,
+            SessionState::Wrapped,
+            jiff::Timestamp::now(),
+        )
+        .await;
+        seed_run(
+            jojobot,
+            "gamma",
+            fixture_sid(line!()).as_str(),
+            "reading the hand-off",
+            jiff::Timestamp::now(),
+        )
+        .await;
     }
 
     /// An answer to the offer, naming a role and a zone on the same call, and

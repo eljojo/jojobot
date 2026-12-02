@@ -15,7 +15,6 @@ async fn room() -> Jojobot {
         served.ports(),
         Arc::new(Retrieval::new(index, vec![memory, mail])),
         boxes,
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         Arc::new(sid::SessionRegistry::new()),
     );
@@ -77,14 +76,7 @@ async fn room_harness_reads_mail_without_an_account_or_a_state_change() {
         handler.mailboxes.scan_messages().await.expect("mail"),
         before
     );
-    assert!(
-        handler
-            .sessions
-            .all_summaries()
-            .await
-            .expect("runs")
-            .is_empty()
-    );
+    assert!(crate::session::probes::all_runs(&handler).is_empty());
 }
 
 #[tokio::test]
@@ -100,7 +92,7 @@ async fn room_harness_reads_preserve_the_occupants_boot_both_ways() {
             .map(|run| run.name)
             .collect::<Vec<_>>()
     };
-    let before = handler.sessions.all_summaries().await.expect("runs");
+    let before = crate::session::probes::all_runs(&handler);
     assert!(held_names().is_empty());
     grader
         .read("start_here", json!({"bot":"assistant", "brief":true}))
@@ -110,10 +102,7 @@ async fn room_harness_reads_preserve_the_occupants_boot_both_ways() {
         held_names().is_empty(),
         "the grader minted a run before the occupant booted"
     );
-    assert_eq!(
-        handler.sessions.all_summaries().await.expect("runs"),
-        before
-    );
+    assert_eq!(crate::session::probes::all_runs(&handler), before);
     let boot = body(
         handler
             .start_here(Parameters(
@@ -223,14 +212,7 @@ async fn room_harness_seed_keeps_the_scenario_author_and_opens_no_harness_run() 
             .held_runs_of(&EntityId("bot:assistant".into()))
             .is_empty()
     );
-    assert!(
-        handler
-            .sessions
-            .all_summaries()
-            .await
-            .expect("runs")
-            .is_empty()
-    );
+    assert!(crate::session::probes::all_runs(&handler).is_empty());
 }
 
 #[tokio::test]
@@ -342,14 +324,7 @@ async fn room_harness_notices_resume_from_a_cursor_without_a_participant() {
             .held_runs_of(&EntityId("bot:assistant".into()))
             .is_empty()
     );
-    assert!(
-        handler
-            .sessions
-            .all_summaries()
-            .await
-            .expect("runs")
-            .is_empty()
-    );
+    assert!(crate::session::probes::all_runs(&handler).is_empty());
 }
 
 #[tokio::test]
@@ -375,7 +350,7 @@ async fn room_harness_creation_keeps_the_served_first_claim_writer() {
         "served creation keeps the writer on its run"
     );
     let mut without_run = handler.clone();
-    without_run.sessions = Arc::new(InMemorySessions::new());
+    without_run.session_log = crate::harness::Served::bare().sessions;
     assert!(
         without_run
             .record_writers(&thread)

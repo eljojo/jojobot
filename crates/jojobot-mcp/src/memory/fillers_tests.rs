@@ -84,25 +84,19 @@ async fn a_record_filed_under_the_run_of_a_folded_bot_names_its_survivor() {
         ))
         .await
         .expect("the thread is added");
-    let run = jojobot
-        .sessions
-        .begin(jojobot_domain::session::NewSession {
-            bot: EntityId("bot:gamma".into()),
-            sid: jojobot_domain::session::Sid("fr01".into()),
-            focus: "filing".into(),
-            started_at: jiff::Timestamp::now(),
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("a run is seeded");
+    let run = crate::session::testing::seed_run(
+        &jojobot,
+        "gamma",
+        "fr01",
+        "filing",
+        jiff::Timestamp::now(),
+    )
+    .await;
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     jojobot
         .writes
         .capture(NewFact {
-            session: Some(run.id.as_str().to_string()),
+            session: Some(run.0.clone()),
             ..NewFact::about(thread.clone(), "a record gamma's run filed", today)
         })
         .await

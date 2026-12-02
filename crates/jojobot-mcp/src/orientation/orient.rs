@@ -1485,7 +1485,6 @@ mod tests {
             served.ports(),
             Arc::new(SpySearch::default()),
             served.mail.clone(),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             Arc::new(crate::sid::SessionRegistry::new()),
         );
@@ -2502,7 +2501,6 @@ mod tests {
             served.ports(),
             Arc::new(SpySearch::default()),
             boxes.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
         )
@@ -2566,7 +2564,6 @@ mod tests {
                 world.ports(),
                 Arc::new(SpySearch::default()),
                 boxes.clone(),
-                Arc::new(InMemorySessions::new()),
                 Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
                 crate::harness::seeded_registry(),
             )
@@ -2612,7 +2609,6 @@ mod tests {
             mail_world.ports(),
             Arc::new(SpySearch::default()),
             mail_world.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
         )
@@ -2671,7 +2667,6 @@ mod tests {
             served.ports(),
             Arc::new(SpySearch::default()),
             boxes.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
         )
@@ -3739,7 +3734,6 @@ mod tests {
             world.ports(),
             Arc::new(SpySearch::default()),
             world.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             crate::harness::seeded_registry(),
         )

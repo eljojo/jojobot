@@ -39,7 +39,6 @@ async fn a_cycle_is_blocked_on_both_sides() {
         },
         Arc::new(SpySearch::default()),
         world.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     );

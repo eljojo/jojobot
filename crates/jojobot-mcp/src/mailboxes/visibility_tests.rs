@@ -23,7 +23,6 @@ async fn chart() -> (Jojobot, [String; 4]) {
         served.ports(),
         retrieval,
         boxes,
-        Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     )

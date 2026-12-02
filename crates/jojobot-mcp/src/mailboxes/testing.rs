@@ -20,7 +20,6 @@ pub(crate) fn mailbox_world() -> (Jojobot, Served) {
         served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
     )
@@ -379,7 +378,6 @@ fn handler_over_mail(served: &Served, mail: Arc<jojobot_domain::log::mail::Mail>
         served.ports(),
         Arc::new(SpySearch::default()),
         mail,
-        Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
     )

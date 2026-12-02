@@ -814,7 +814,6 @@ mod tests {
             served.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             served.mail.clone(),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         )
@@ -1426,11 +1425,7 @@ mod tests {
             assert_eq!(refused["revocation"]["failed"], step, "{step}: {refused}");
             let state = jojobot.reads.fields(&id).await.expect("fields")["state"].clone();
             assert_eq!(state, "held", "{step}: the voucher cannot have ended");
-            let runs = jojobot
-                .sessions
-                .all_sessions()
-                .await
-                .expect("the runs read");
+            let runs = crate::session::probes::all_runs(&jojobot);
             assert!(
                 runs.iter().all(|run| run.state == SessionState::Active),
                 "{step}: a refused wrap closed the run: {runs:?}"
@@ -1538,7 +1533,6 @@ mod tests {
             served.ports(),
             Arc::new(crate::memory::testing::SpySearch::default()),
             served.mail.clone(),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         )

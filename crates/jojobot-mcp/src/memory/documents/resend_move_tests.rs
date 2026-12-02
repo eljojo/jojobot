@@ -34,7 +34,6 @@ fn stops_after_the_first_edit(world: &jojobot_adapters::testing::TestStore) -> J
             )
             .serialised_by(world.writer().serial()),
         ),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -211,7 +210,6 @@ async fn over_dolt_a_forward_move_resent_without_an_id_writes_the_leads_the_firs
             )
             .serialised_by(world.writer().serial()),
         ),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     );

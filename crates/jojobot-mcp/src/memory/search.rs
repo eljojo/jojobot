@@ -3165,7 +3165,6 @@ mod tests {
             mail_world.ports(),
             retrieval,
             mail_world.mail.clone(),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
         );

@@ -140,11 +140,15 @@ impl Jojobot {
             // run no session row answers to still names its bot through the write.
             let behind = match (&first.bot, &first.session) {
                 (None, Some(run)) => self
-                    .sessions
-                    .run_named(run)
-                    .await
-                    .map_err(|e| MemoryError::Store(format!("the run behind a record: {e}")))?
-                    .map(|summary| summary.bot),
+                    .session_log
+                    .read(|view| {
+                        jojobot_domain::log::sessions::run_named(view.sessions, run)
+                            .map(|found| found.and_then(|run| view.claims.handle(&run.bot)))
+                    })
+                    .ok_or_else(|| {
+                        MemoryError::Store("the sessions State is not available".into())
+                    })?
+                    .map_err(|e| MemoryError::Store(format!("the run behind a record: {e}")))?,
                 _ => None,
             };
             let Some(writer) =

@@ -1196,7 +1196,6 @@ pub(crate) fn handler_on(served: &Served) -> Jojobot {
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -1217,7 +1216,6 @@ pub(crate) fn handler_on_registry(
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         registry,
     )
@@ -1235,7 +1233,6 @@ pub(crate) fn handler_on_searching(served: &Served, search: Arc<SpySearch>) -> J
         },
         search,
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -1271,7 +1268,6 @@ pub(crate) fn handler_staged() -> (Jojobot, Served) {
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     );
@@ -1289,7 +1285,6 @@ pub(crate) fn handler() -> Jojobot {
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -1310,7 +1305,6 @@ pub(crate) fn handler_bare() -> Jojobot {
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -1335,7 +1329,6 @@ pub(crate) fn handler_declaring(
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -1370,7 +1363,6 @@ pub(crate) fn handler_shipped() -> Jojobot {
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -1439,7 +1431,6 @@ pub(crate) async fn handler_shipped_over_stored_rows(handles: &[&str]) -> Jojobo
         },
         Arc::new(SpySearch::default()),
         harness.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -1509,7 +1500,6 @@ pub(crate) fn handler_field_provisioned(at: EntityId, key: &str, value: &str) ->
         },
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )
@@ -1585,7 +1575,6 @@ fn indexed_over_reads(
         },
         search,
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
         carriers,
@@ -1604,7 +1593,6 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
         },
         spy,
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )

@@ -2,7 +2,10 @@
 
 use super::*;
 use jojobot_domain::actor::Attribution;
-use jojobot_domain::session::{NewEntry, NewSession, SessionState};
+use jojobot_domain::log::command::Prepared;
+use jojobot_domain::log::projection::Member;
+use jojobot_domain::log::sessions as runs;
+use jojobot_domain::session::{NewEntry, SessionState};
 
 #[derive(serde::Deserialize)]
 pub enum SeedWrite {
@@ -21,6 +24,79 @@ pub enum SeedWrite {
 }
 
 impl Harness {
+    /// **One sitting of a house bot, written to the sessions log**: the run starts, tells its
+    /// entry as the closing one, and wraps. Each step is decided over the State the step
+    /// before it reached.
+    async fn sitting(
+        &self,
+        run: &jojobot_domain::log::RunId,
+        bot: &EntityId,
+        day: jiff::civil::Date,
+        at: jiff::Timestamp,
+        focus: &str,
+        entry: String,
+    ) -> Result<(), String> {
+        type Failed = jojobot_domain::session::SessionError;
+        let (started, bot, focus) = (run.clone(), bot.clone(), focus.to_string());
+        let log = &self.handler.session_log;
+        log.execute(None, at, Member::Sessions, {
+            let (run, focus) = (started.clone(), focus.clone());
+            move |view| {
+                let owner = view
+                    .claims
+                    .resolve(bot.as_str())
+                    .cloned()
+                    .ok_or_else(|| Failed::Refused(format!("no bot answers to {bot}")))?;
+                let decided = runs::prepare_start(
+                    view.sessions,
+                    runs::Started {
+                        card: jojobot_domain::log::SessionCardId(run.0.clone()),
+                        run,
+                        bot: owner,
+                        focus,
+                        started_at: at,
+                        timezone: None,
+                        started_on: Some(day),
+                    },
+                )?;
+                Ok::<_, Failed>(Prepared {
+                    events: decided.events,
+                    answer: ((), "house sitting began".to_string()),
+                })
+            }
+        })
+        .await
+        .map_err(err)?;
+        log.execute(None, at, Member::Sessions, {
+            let run = started.clone();
+            move |view| {
+                let decided = runs::prepare_append(
+                    view.sessions,
+                    &run,
+                    super::session::fresh_entry_id(),
+                    NewEntry::manual(entry, at, Some(day)).closing(Some(focus)),
+                )?;
+                Ok::<_, Failed>(Prepared {
+                    events: decided.events,
+                    answer: ((), "house sitting told".to_string()),
+                })
+            }
+        })
+        .await
+        .map_err(err)?;
+        log.execute(None, at, Member::Sessions, move |view| {
+            let decided =
+                runs::prepare_close(view.sessions, &started, SessionState::Wrapped, None, at)?;
+            Ok::<_, Failed>(Prepared {
+                events: decided.events,
+                answer: ((), "house sitting wrapped".to_string()),
+            })
+        })
+        .await
+        .map_err(err)?;
+        Ok(())
+    }
+
     pub async fn seed(&self, author: &str, writes: Vec<SeedWrite>) -> Result<Value, String> {
         let author = crate::memory::parse::bot_id(author).map_err(err)?;
         if !self
@@ -58,34 +134,8 @@ impl Harness {
                     let day: jiff::civil::Date = day.parse().map_err(err)?;
                     let at = jojobot_domain::clock::Clock::stating(day).now();
                     // This run is scenario history, never a harness login.
-                    let run = self
-                        .handler
-                        .sessions
-                        .begin(NewSession {
-                            bot,
-                            sid: sid::Sid(sid::draw()),
-                            id: None,
-                            key_hash: None,
-                            focus: focus.clone(),
-                            started_at: at,
-                            timezone: None,
-                            started_on: Some(day),
-                        })
-                        .await
-                        .map_err(err)?;
-                    self.handler
-                        .sessions
-                        .append(
-                            &run.id,
-                            NewEntry::manual(entry, at, Some(day)).closing(Some(focus)),
-                        )
-                        .await
-                        .map_err(err)?;
-                    self.handler
-                        .sessions
-                        .close(&run.id, SessionState::Wrapped)
-                        .await
-                        .map_err(err)?;
+                    let run = jojobot_domain::log::RunId(sid::draw());
+                    self.sitting(&run, &bot, day, at, &focus, entry).await?;
                     continue;
                 }
             };

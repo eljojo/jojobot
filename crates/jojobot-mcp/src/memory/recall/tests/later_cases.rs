@@ -1133,7 +1133,6 @@ async fn roots_beside_an_indexed_filter_find_a_parent_outside_the_candidates() {
         memory.ports(),
         Arc::new(Retrieval::new(indexed.index(), vec![indexed.clone()])),
         memory.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     );

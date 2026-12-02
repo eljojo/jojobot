@@ -95,7 +95,6 @@ impl World {
             self.served.ports(),
             Arc::new(SpySearch::default()),
             self.served.mail.clone(),
-            self.sessions.clone(),
             self.teachings.clone(),
             self.registry.clone(),
         )

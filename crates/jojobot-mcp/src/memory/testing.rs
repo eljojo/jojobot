@@ -632,7 +632,6 @@ fn pair_over(
             world.ports(),
             Arc::new(SpySearch::default()),
             boxes.clone(),
-            sessions.clone(),
             teachings.clone(),
             registry.clone(),
         )

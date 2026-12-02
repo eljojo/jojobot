@@ -6802,7 +6802,6 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
         },
         port.clone(),
         mailboxes,
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     );

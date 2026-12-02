@@ -46,7 +46,6 @@ pub(super) fn router(state: crate::AppState) -> Router<crate::AppState> {
         },
         state.search,
         state.mailboxes,
-        state.sessions,
         state.teachings,
         state.registry,
     )
@@ -140,7 +139,6 @@ mod tests {
                 vec![memory],
             )),
             world.mail.clone(),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
         )

@@ -3058,7 +3058,6 @@ pub(crate) mod tests {
             mail_world.ports(),
             Arc::new(SpySearch::default()),
             mail_world.mail.clone(),
-            Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         );

@@ -124,7 +124,6 @@ async fn a_batch_that_loses_one_note_row_ships_the_other_note() {
         served.ports(),
         std::sync::Arc::new(crate::memory::testing::SpySearch::default()),
         served.mail.clone(),
-        std::sync::Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         std::sync::Arc::new(AnotherCallWinsTheFirstNote::winning(0)),
         seeded_registry(),
     );

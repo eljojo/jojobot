@@ -2062,7 +2062,6 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
         );
@@ -2144,7 +2143,6 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
         );
@@ -2236,7 +2234,6 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
         );
@@ -2327,7 +2324,6 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
         );
@@ -2415,7 +2411,6 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             mailboxes.clone(),
-            sessions.clone(),
             teachings.clone(),
             registry.clone(),
         );
@@ -2437,7 +2432,6 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             mailboxes,
-            sessions,
             teachings,
             registry,
         );
@@ -2677,7 +2671,6 @@ mod tests {
             memory.ports(),
             Arc::new(SpySearch::default()),
             memory.mail.clone(),
-            Arc::new(InMemorySessions::new()),
             Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
         );

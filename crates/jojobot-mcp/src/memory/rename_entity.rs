@@ -1079,7 +1079,6 @@ mod tests {
             mail_world.ports(),
             std::sync::Arc::new(SpySearch::default()),
             mail_world.mail.clone(),
-            std::sync::Arc::new(InMemorySessions::new()),
             std::sync::Arc::new(InMemoryTeachings::new()),
             seeded_registry(),
         );
@@ -1192,7 +1191,6 @@ mod tests {
             memory.ports(),
             std::sync::Arc::new(SpySearch::default()),
             mailboxes,
-            std::sync::Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
             std::sync::Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             seeded_registry(),
         );

@@ -36,7 +36,6 @@ async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
         mail_world.ports(),
         Arc::new(Retrieval::new(index, vec![refresh])),
         mail_world.mail.clone(),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     );
@@ -244,7 +243,6 @@ fn indexed_on(hits: Vec<Hit>, home: EntityId) -> Jojobot {
         world.ports(),
         Arc::new(Retrieval::new(index, Vec::new())),
         world.mail.clone(),
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     )

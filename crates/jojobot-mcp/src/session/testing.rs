@@ -93,7 +93,6 @@ pub(crate) fn with_sessions_port_and_memory(
         served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        sessions,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
     )
@@ -129,7 +128,6 @@ pub(crate) fn connection_sharing(
         served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        sessions,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         registry,
     )
@@ -400,7 +398,6 @@ pub(crate) fn racing(store: Arc<InMemorySessions>) -> Jojobot {
         served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(Yielding(store)),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         crate::harness::seeded_registry(),
     )
@@ -431,7 +428,6 @@ impl NoAffinity {
             self.served.ports(),
             Arc::new(SpySearch::default()),
             self.mailboxes.clone(),
-            self.sessions.clone(),
             self.teachings.clone(),
             // **The one thing a reconnect must NOT rebuild.** A handle is
             // an address across connections or it is nothing.
@@ -743,7 +739,6 @@ pub(crate) fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) 
         served.ports(),
         Arc::new(SpySearch::default()),
         served.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         seeded_registry(),
     )

@@ -257,7 +257,6 @@ fn reference(store: &Served) -> Jojobot {
         store.ports(),
         Arc::new(SpySearch::over_memory(Coverage::Unread, Vec::new())),
         store.mail.clone(),
-        Arc::new(InMemorySessions::new()),
         Arc::new(InMemoryTeachings::new()),
         seeded_registry(),
     )

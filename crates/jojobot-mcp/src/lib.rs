@@ -192,11 +192,7 @@ pub struct Jojobot {
     /// Mail has its own vocabulary and borrows its family from the same writer
     /// State as claims.
     mailboxes: Arc<Mail>,
-    /// The Sessions port — a third context, on its own board.
-    sessions: Arc<dyn Sessions>,
-    /// The sessions the log holds, read and written through the writer's door. Unread until
-    /// the session verbs move onto it.
-    #[allow(dead_code)]
+    /// The sessions the log holds, read and written through the writer's door.
     pub(crate) session_log: jojobot_domain::log::command::Log,
     /// Where a call's count is queued.
     pub(crate) counting: Arc<dyn jojobot_domain::usage::Counter>,
@@ -391,7 +387,6 @@ impl Jojobot {
         memory: MemoryPorts,
         search: Arc<dyn Search>,
         mailboxes: Arc<Mail>,
-        sessions: Arc<dyn Sessions>,
         teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
         registry: Arc<sid::SessionRegistry>,
     ) -> Self {
@@ -399,7 +394,6 @@ impl Jojobot {
             memory,
             search,
             mailboxes,
-            sessions,
             teachings,
             registry,
             jojobot_domain::attention::shipped(),
@@ -415,7 +409,6 @@ impl Jojobot {
         memory: MemoryPorts,
         search: Arc<dyn Search>,
         mailboxes: Arc<Mail>,
-        sessions: Arc<dyn Sessions>,
         teachings: Arc<dyn jojobot_domain::teaching::Teachings>,
         registry: Arc<sid::SessionRegistry>,
         carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
@@ -430,7 +423,6 @@ impl Jojobot {
             counting: memory.counting,
             search,
             mailboxes,
-            sessions,
             teachings,
             requests: None,
             observer: None,

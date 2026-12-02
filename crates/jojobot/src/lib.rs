@@ -207,7 +207,6 @@ fn build_app_with(
             },
             search.clone(),
             mailboxes.clone(),
-            sessions.clone(),
             teachings.clone(),
             registry.clone(),
         )

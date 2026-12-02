@@ -1645,7 +1645,6 @@ mod tests {
                 served.ports(),
                 search.clone(),
                 mailboxes.clone(),
-                sessions.clone(),
                 teachings.clone(),
                 registry.clone(),
             )
@@ -1748,7 +1747,6 @@ mod tests {
                     served.ports(),
                     search.clone(),
                     mailboxes.clone(),
-                    sessions.clone(),
                     teachings.clone(),
                     registry.clone(),
                 )
@@ -1892,7 +1890,6 @@ mod tests {
                     self.served.ports(),
                     self.search.clone(),
                     self.mailboxes.clone(),
-                    self.sessions.clone(),
                     self.teachings.clone(),
                     self.registry.clone(),
                 )
@@ -2059,7 +2056,6 @@ mod tests {
                     self.served.ports(),
                     self.search.clone(),
                     self.mailboxes.clone(),
-                    self.sessions.clone(),
                     self.teachings.clone(),
                     self.registry.clone(),
                 )

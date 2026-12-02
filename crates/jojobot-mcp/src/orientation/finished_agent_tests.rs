@@ -216,7 +216,6 @@ async fn p1_every_host_is_refused_after_a_picked_up_run_wraps() {
         },
         jojobot.search.clone(),
         jojobot.mailboxes.clone(),
-        jojobot.sessions.clone(),
         jojobot.teachings.clone(),
         std::sync::Arc::new(crate::sid::SessionRegistry::new()),
     )
@@ -258,7 +257,6 @@ async fn finished_agent_journey(jojobot: &Jojobot) {
         },
         jojobot.search.clone(),
         jojobot.mailboxes.clone(),
-        jojobot.sessions.clone(),
         jojobot.teachings.clone(),
         std::sync::Arc::new(crate::sid::SessionRegistry::new()),
     )
