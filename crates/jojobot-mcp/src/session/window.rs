@@ -6,7 +6,7 @@
 //! this layer ends a window the clock has run out, in the one place each verb
 //! that writes to a run reaches, and says so in plain words.
 
-use jojobot_domain::session::{Session, SessionError, SessionId};
+use jojobot_domain::session::{SessionError, SessionId};
 
 use crate::*;
 
@@ -70,6 +70,49 @@ pub(crate) fn window_unjudged(card: &SessionId, what: &str) -> CallToolResult {
 }
 
 impl Jojobot {
+    /// **The run a card holds, read whole from the sessions State.**
+    pub(crate) fn run_of_card(&self, card: &SessionId) -> Result<Run, SessionError> {
+        let named = jojobot_domain::log::SessionCardId(card.as_str().to_string());
+        self.session_log
+            .read(|view| jojobot_domain::log::sessions::session_by_card(view.sessions, &named))
+            .unwrap_or_else(|| {
+                Err(SessionError::Unreadable {
+                    what: "the sessions State is not available".into(),
+                })
+            })
+    }
+
+    /// **The run a card belongs to**, by the card's id.
+    pub(crate) fn run_id_of_card(&self, card: &SessionId) -> Option<jojobot_domain::log::RunId> {
+        let named = card.as_str().to_string();
+        self.session_log
+            .read(|view| {
+                jojobot_domain::log::sessions::summary_named(view.sessions, &named)
+                    .ok()
+                    .flatten()
+                    .map(|summary| summary.run)
+            })
+            .flatten()
+    }
+
+    /// **When each of a bot's runs began and what state it reached**, the read the aging of a
+    /// bot's thoughts counts runs by. A bot no object answers to has none.
+    pub(crate) fn run_starts_of(
+        &self,
+        bot: &EntityId,
+    ) -> Result<Vec<jojobot_domain::session::RunStart>, SessionError> {
+        self.session_log
+            .read(|view| match view.claims.resolve(bot.as_str()) {
+                Some(owner) => {
+                    jojobot_domain::log::sessions::run_starts(view.sessions, Some(owner))
+                }
+                None => Vec::new(),
+            })
+            .ok_or_else(|| SessionError::Unreadable {
+                what: "the sessions State is not available".into(),
+            })
+    }
+
     /// **End the window of a wrapped run the clock has run out**, so the store's
     /// own check agrees with the clock. Returns whether it was ended.
     ///
@@ -99,36 +142,34 @@ impl Jojobot {
     pub(crate) async fn wrapped_run_for_write(
         &self,
         card: &SessionId,
-    ) -> Result<Option<(Session, bool)>, CallToolResult> {
-        match self.sessions.summary_of(card).await {
-            // **A run the store names as unreadable is a run it cannot read**, whatever
-            // state the store filed it under: a damaged wrapped run is filed as
-            // abandoned, and taken at that word it would take the write.
-            Ok(Some(summary)) if summary.unreadable.is_some() => {
-                let why = summary.unreadable.as_deref().expect("unreadable summary");
-                return Err(run_unreadable(card, why));
+    ) -> Result<Option<(Run, bool)>, CallToolResult> {
+        let named = jojobot_domain::log::SessionCardId(card.as_str().to_string());
+        let read = self.session_log.read(|view| {
+            // A run that is not wrapped is judged by its state alone, so a write on a live run
+            // reads no chronology.
+            let summary = jojobot_domain::log::sessions::summary_named(view.sessions, &named.0)?;
+            match summary {
+                Some(summary)
+                    if summary.state == jojobot_domain::session::SessionState::Wrapped =>
+                {
+                    jojobot_domain::log::sessions::session_by_card(view.sessions, &named).map(Some)
+                }
+                _ => Ok(None),
             }
-            Ok(Some(summary))
-                if summary.state == jojobot_domain::session::SessionState::Wrapped => {}
-            Ok(_) => return Ok(None),
+        });
+        let session = match read {
+            Some(Ok(Some(session))) => session,
+            Some(Ok(None)) | Some(Err(SessionError::UnknownSession { .. })) => return Ok(None),
             // **Damage the store names as a typed error is a person's** whichever
             // read met it; only a read that failed is retried.
-            Err(SessionError::Unreadable { what }) => return Err(run_unreadable(card, &what)),
-            Err(e) => {
+            Some(Err(SessionError::Unreadable { what })) => {
+                return Err(run_unreadable(card, &what));
+            }
+            Some(Err(e)) => {
                 tracing::warn!(error = %e, run = %card, "a run could not be read to judge its wrap window");
                 return Err(window_unjudged(card, "read this run"));
             }
-        }
-        let session = match self.sessions.read_session(card).await {
-            Ok(session) => session,
-            Err(SessionError::UnknownSession { .. }) => return Ok(None),
-            // **Damage the summary did not name** is a person's, as the summary's
-            // own is; only a read that failed is retried.
-            Err(SessionError::Unreadable { what }) => return Err(run_unreadable(card, &what)),
-            Err(e) => {
-                tracing::warn!(error = %e, run = %card, "a run could not be read to judge its wrap window");
-                return Err(window_unjudged(card, "read this run"));
-            }
+            None => return Err(window_unjudged(card, "read this run")),
         };
         let lapsed = self.end_the_window_if_lapsed(card, &session).await?;
         Ok(Some((session, lapsed)))
@@ -139,13 +180,27 @@ impl Jojobot {
     pub(crate) async fn end_the_window_if_lapsed(
         &self,
         card: &SessionId,
-        session: &Session,
+        session: &Run,
     ) -> Result<bool, CallToolResult> {
         if !session.window_lapsed_at(self.clock().now()) {
             return Ok(false);
         }
-        match self.sessions.set_wrap_window(card, None).await {
-            Ok(_) => Ok(true),
+        let ended = self
+            .write_to_run(&session.run, |view, run, at| {
+                let decided = jojobot_domain::log::sessions::prepare_wrap_window(
+                    view.sessions,
+                    run,
+                    jojobot_domain::log::sessions::Window::Closed,
+                    at,
+                )?;
+                Ok(jojobot_domain::log::command::Prepared {
+                    events: decided.events,
+                    answer: (),
+                })
+            })
+            .await;
+        match ended {
+            Ok(()) => Ok(true),
             Err(e) => {
                 tracing::warn!(error = %e, run = %card, "a lapsed wrap window could not be ended");
                 Err(window_unjudged(
@@ -177,7 +232,7 @@ impl Jojobot {
     /// **The one sentence that says what a window is**, for every answer that
     /// hands a code back, takes one or refuses one: until when, what the run may
     /// do, and what ends it sooner.
-    pub(crate) async fn window_sentence(&self, session: &Session, ends: jiff::Timestamp) -> String {
+    pub(crate) async fn window_sentence(&self, session: &Run, ends: jiff::Timestamp) -> String {
         let until = self
             .window_end_in_words(session.timezone.as_deref(), ends)
             .await;

@@ -217,17 +217,18 @@ impl Jojobot {
         {
             // The codes a wrap handed out and nobody has used. A read that
             // fails here lets the call through rather than inventing a refusal.
-            if let Ok(runs) = self.sessions.all_sessions().await {
+            if let Some(Ok(runs)) = self
+                .session_log
+                .read(|view| jojobot_domain::log::sessions::all_sessions(view.sessions))
+            {
                 'runs: for run in &runs {
-                    if let Some(window @ jojobot_domain::session::WrapWindow::Offered(_)) =
-                        &run.wrap_window
-                        && tokens.iter().any(|t| window.answers_to(t))
+                    if let jojobot_domain::log::sessions::Window::Offered(held) = &run.window
+                        && tokens
+                            .iter()
+                            .any(|t| held.as_str() == jojobot_domain::session::hash_key(t).as_str())
                     {
                         leaked = Some((
-                            run.sid
-                                .as_ref()
-                                .map_or(run.id.as_str(), |name| name.as_str())
-                                .to_string(),
+                            run.sid.as_deref().unwrap_or(run.id.0.as_str()).to_string(),
                             "wrap code",
                         ));
                         break 'runs;
@@ -565,7 +566,7 @@ impl Jojobot {
         // A card that failed to read back is an inconsistency this probe must
         // not invent an opinion about — falling back to `held` is the
         // existing, conservative answer rather than a new failure mode.
-        match self.sessions.read_session(&card).await {
+        match self.run_of_card(&card) {
             Ok(session) if session.state.is_terminal() => session.state.as_token().into(),
             _ => "held".into(),
         }
@@ -649,53 +650,62 @@ impl Jojobot {
             Some(theirs) => theirs.to_string(),
             None => display_line(derive_from.unwrap_or(FRESH_FOCUS)),
         };
-        let begun = self
-            .sessions
-            .begin(NewSession {
-                bot: caller.bot.clone(),
-                sid: caller.sid.clone(),
-                // **The name the boot minted is the card's id**, and the hash of
-                // the key lands on the card with it. A run of the older shape
-                // keeps the id the store mints and the key state it had.
-                id: jojobot_domain::session::is_run_name(caller.sid.as_str())
-                    .then(|| SessionId(caller.sid.as_str().to_string())),
-                key_hash: self
-                    .registry
-                    .lookup_name(caller.sid.as_str())
-                    .and_then(|held| held.key.to_stored()),
-                focus,
-                // **The run begins when it was minted, not when its first
-                // write made the record.** The write that makes the record is
-                // stamped before the record exists, so a start taken here would
-                // fall after that write and a thought it kept would read as
-                // older than the run that kept it. The clock never moves back,
-                // so the boot moment is at or before now.
-                started_at: self
-                    .registry
-                    .began_at(caller.sid.as_str())
-                    .map_or_else(|| self.clock().now(), |began| began.min(self.clock().now())),
-                timezone: caller.zone.clone(),
-                started_on: caller.day,
-            })
-            .await
-            .map_err(session_error)?;
-        // The registry learns the card here — this is the moment one exists.
-        self.registry.attach_card(&caller.sid, begun.id.clone());
-        // The charter this run was handed before it had a card is kept on the
-        // card, so that a restart does not forget it. **A run no call handed it
-        // to is kept as never told**: left empty, the card would read as one of
-        // an older build and be compared from its start.
+        // **The name the boot minted is the run's name and its card's id**, and the key the
+        // boot handed it was noted on the log when it was minted. The charter this run was
+        // handed before it had a card is kept on the card, so that a restart does not forget
+        // it. **A run no call handed it to is kept as never told**: left empty, the card would
+        // read as one of an older build and be compared from its start.
+        let now = self.clock().now();
+        let began = self
+            .registry
+            .began_at(caller.sid.as_str())
+            .map_or_else(|| now, |began| began.min(now));
         let told = self
             .registry
             .charter_told_at(caller.sid.as_str())
             .unwrap_or(jojobot_domain::session::NEVER_TOLD);
-        if let Err(e) = self.sessions.set_charter_told(&begun.id, told).await {
-            tracing::warn!(error = %e, "the moment a charter was handed over could not be kept");
-        }
-        // **A newer run of the bot has started**, which ends the wrap window of
-        // every run of it that wrapped before.
-        self.end_wrap_windows(&caller.bot).await;
-        Ok(begun.id)
+        let (bot, name, zone, day) = (
+            caller.bot.clone(),
+            caller.sid.as_str().to_string(),
+            caller.zone.clone(),
+            caller.day,
+        );
+        self.session_log
+            .execute(
+                Some(name.clone()),
+                now,
+                jojobot_domain::log::projection::Member::Sessions,
+                move |view| {
+                    let decided = jojobot_domain::log::sessions::prepare_begin(
+                        view.sessions,
+                        jojobot_domain::log::sessions::Started {
+                            run: jojobot_domain::log::RunId(name.clone()),
+                            card: jojobot_domain::log::SessionCardId(name),
+                            bot: crate::session::owner_of(&view, &bot)?,
+                            focus,
+                            // **The run begins when it was minted, not when its first
+                            // write made the record.** The write that makes the record is
+                            // stamped before the record exists, so a start taken here
+                            // would fall after that write and a thought it kept would read
+                            // as older than the run that kept it.
+                            started_at: began,
+                            timezone: zone,
+                            started_on: day,
+                        },
+                        told,
+                    )?;
+                    Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
+                        events: decided.events,
+                        answer: ((), "run started".to_string()),
+                    })
+                },
+            )
+            .await
+            .map_err(session_error)?;
+        // The registry learns the card here — this is the moment one exists.
+        let card = SessionId(caller.sid.as_str().to_string());
+        self.registry.attach_card(&caller.sid, card.clone());
+        Ok(card)
     }
 }
 

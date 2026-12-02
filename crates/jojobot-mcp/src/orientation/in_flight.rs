@@ -12,12 +12,8 @@ use super::*;
 
 /// **One run, as the door offers it.** The public name and never a key: a key
 /// is shown once, to the run it opens.
-pub(crate) fn choice_json(session: &Session) -> serde_json::Value {
-    let name = session
-        .sid
-        .as_ref()
-        .map(|name| name.as_str().to_string())
-        .unwrap_or_else(|| session.id.as_str().to_string());
+pub(crate) fn choice_json(session: &Run) -> serde_json::Value {
+    let name = session.sid.clone().unwrap_or_else(|| session.id.0.clone());
     let mut choice = serde_json::json!({
         "run": name,
         // **What it was working on is the whole point of the offer.** A bot may
@@ -64,12 +60,12 @@ pub(crate) enum Pickup {
 /// as a write, so a run taken over a moment ago is its new sitting's. A run that
 /// stopped is free to a name.
 pub(crate) fn pickup_of(
-    session: &Session,
+    session: &Run,
     taken_at: Option<Timestamp>,
     now: Timestamp,
     quiet_after: jiff::SignedDuration,
 ) -> Pickup {
-    if session.state.is_terminal() {
+    if session.state != SessionState::Active {
         return Pickup::Now;
     }
     let wrote = session.last_beat().max(taken_at.unwrap_or(Timestamp::MIN));
@@ -184,14 +180,25 @@ impl Jojobot {
     /// was.
     async fn in_flight_of(&self, bot: &EntityId, wrapped: bool) -> Option<serde_json::Value> {
         let now = self.clock().now();
-        let board = match jojobot_domain::session::find_without_sweeping(
-            self.sessions.as_ref(),
-            bot,
-            now,
-            None,
-        )
-        .await
-        {
+        let board = match self
+            .session_log
+            .read(|view| {
+                let owner = view
+                    .claims
+                    .resolve(bot.as_str())
+                    .ok_or_else(|| SessionError::Refused(format!("no object answers to {bot}")))?;
+                jojobot_domain::log::sessions::find_without_sweeping(
+                    view.sessions,
+                    owner,
+                    now,
+                    None,
+                )
+            })
+            .unwrap_or_else(|| {
+                Err(SessionError::Unreadable {
+                    what: "the sessions State is not available".into(),
+                })
+            }) {
             Ok(board) => board,
             Err(e) => {
                 tracing::warn!(error = %e, %bot, "the board could not be read for a refusal");

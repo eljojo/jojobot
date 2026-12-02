@@ -31,10 +31,13 @@ impl Jojobot {
         for held in self.registry.held_runs_of(bot) {
             let active = match &held.card {
                 Some(card) => self
-                    .sessions
-                    .read_session(card)
-                    .await
-                    .map(|session| session.state == SessionState::Active)
+                    .session_log
+                    .read(|view| {
+                        jojobot_domain::log::sessions::summary_named(view.sessions, card.as_str())
+                    })
+                    .and_then(Result::ok)
+                    .flatten()
+                    .map(|summary| summary.state == SessionState::Active)
                     // A card the store cannot read is not proof that the run ended.
                     .unwrap_or(true),
                 None => true,
@@ -152,7 +155,20 @@ impl Jojobot {
         // restart of the running total. A resend finds the mark written and does
         // not write a second.
         use jojobot_domain::request::{Part, part};
-        if let Part::Ran(Err(e)) = part("mark", None, self.sessions.append(&card, mark)).await {
+        let run_id = jojobot_domain::log::RunId(card.as_str().to_string());
+        let marked = self.write_to_run(&run_id, move |view, run, _at| {
+            let decided = jojobot_domain::log::sessions::prepare_append(
+                view.sessions,
+                run,
+                fresh_entry_id(),
+                mark,
+            )?;
+            Ok(jojobot_domain::log::command::Prepared {
+                events: decided.events,
+                answer: (),
+            })
+        });
+        if let Part::Ran(Err(e)) = part("mark", None, marked).await {
             tracing::warn!(error = %e, %run, "a compaction report could not write its mark");
             return Err(handle_declined(
                 "",
@@ -167,7 +183,15 @@ impl Jojobot {
         // fail. The answer to this call is counted by `finish` after this
         // returns, so the new total is what the run is handed from here on,
         // this answer included.
-        if let Part::Ran(Err(e)) = part("total", None, self.sessions.reset_served(&card)).await {
+        let total = self.write_to_run(&run_id, |view, run, at| {
+            let decided =
+                jojobot_domain::log::sessions::prepare_reset_served(view.sessions, run, &[], at)?;
+            Ok(jojobot_domain::log::command::Prepared {
+                events: decided.events,
+                answer: (),
+            })
+        });
+        if let Part::Ran(Err(e)) = part("total", None, total).await {
             tracing::warn!(error = %e, %run, "a compaction report could not restart the running total");
             return Err(handle_declined(
                 "",

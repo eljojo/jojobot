@@ -4473,7 +4473,20 @@ impl Jojobot {
             // Kept on the card too, so the notice stays ended across a restart.
             // A run with no card yet has it set when its card is made.
             if let Some(card) = &asking.card
-                && let Err(e) = self.sessions.set_charter_told(card, now).await
+                && let Some(run) = self.run_id_of_card(card)
+                && let Err(e) = self
+                    .write_to_run(&run, move |view, held, _at| {
+                        let decided = jojobot_domain::log::sessions::prepare_charter_told(
+                            view.sessions,
+                            held,
+                            now,
+                        )?;
+                        Ok(jojobot_domain::log::command::Prepared {
+                            events: decided.events,
+                            answer: (),
+                        })
+                    })
+                    .await
             {
                 tracing::warn!(error = %e, "the moment a charter was read could not be kept");
             }

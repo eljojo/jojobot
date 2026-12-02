@@ -26,7 +26,12 @@ impl Jojobot {
                 && let Some(id) = handle.card
                 // As in standing, an unreadable live card supplies no new
                 // state. A probe must not turn a recoverable boot into an error.
-                && let Ok(run) = self.sessions.read_session(&id).await
+                && let Some(Ok(run)) = self.session_log.read(|view| {
+                    jojobot_domain::log::sessions::session_by_card(
+                        view.sessions,
+                        &jojobot_domain::log::SessionCardId(id.as_str().to_string()),
+                    )
+                })
                 && run.state == jojobot_domain::session::SessionState::Wrapped
                 && (!run.takes_writes() || run.window_lapsed_at(self.clock().now()))
             {
@@ -43,16 +48,13 @@ impl Jojobot {
             .filter(|a| !a.is_empty())
             && !self.compaction_by_the_live_run_of(args, agent).await?
             && let Some(run) = self
-                .sessions
-                .wrapped_by_agent(agent)
-                .await
+                .session_log
+                .read(|view| jojobot_domain::log::sessions::wrapped_by_agent(view.sessions, agent))
+                .transpose()
                 .map_err(session_error)?
+                .flatten()
         {
-            let name = run
-                .sid
-                .as_ref()
-                .map(|sid| sid.as_str())
-                .unwrap_or(run.id.as_str());
+            let name = run.sid.as_deref().unwrap_or(run.id.0.as_str());
             return Ok(Some(crate::caller::finished_session_declined(
                 name,
                 run.wrapped_at(),
@@ -79,17 +81,17 @@ impl Jojobot {
             return Ok(false);
         };
         let Some(live) = self
-            .sessions
-            .live_by_agent(agent)
-            .await
+            .session_log
+            .read(|view| jojobot_domain::log::sessions::live_by_agent(view.sessions, agent))
+            .transpose()
             .map_err(session_error)?
+            .flatten()
         else {
             return Ok(false);
         };
-        Ok(self
-            .sole_live_run(&named)
-            .await
-            .is_ok_and(|selected| selected.card.as_ref() == Some(&live.id)))
+        Ok(self.sole_live_run(&named).await.is_ok_and(|selected| {
+            selected.card.as_ref().map(SessionId::as_str) == Some(live.id.0.as_str())
+        }))
     }
 
     pub(crate) async fn record_boot_agent(
@@ -114,16 +116,39 @@ impl Jojobot {
             Err(refused) => return Ok(Some(refused)),
         };
         let card = self.session_for(&held, &caller, None, None).await?;
+        let agent = agent.to_string();
+        self.write_to_run(
+            &jojobot_domain::log::RunId(caller.sid.as_str().to_string()),
+            move |view, run, at| {
+                let decided =
+                    jojobot_domain::log::sessions::prepare_agent(view.sessions, run, &agent, at)?;
+                Ok(jojobot_domain::log::command::Prepared {
+                    events: decided.events,
+                    answer: (),
+                })
+            },
+        )
+        .await
+        .map_err(session_error)?;
         let recorded = self
-            .sessions
-            .set_agent(&card, agent)
-            .await
+            .session_log
+            .read(|view| {
+                jojobot_domain::log::sessions::session_by_card(
+                    view.sessions,
+                    &jojobot_domain::log::SessionCardId(card.as_str().to_string()),
+                )
+            })
+            .ok_or_else(|| {
+                session_error(SessionError::Unreadable {
+                    what: "the sessions State is not available".into(),
+                })
+            })?
             .map_err(session_error)?;
         if session
             .get("session")
             .is_some_and(serde_json::Value::is_null)
         {
-            session["session"] = crate::session::session_json(&recorded);
+            session["session"] = crate::session::session_json(&recorded, &caller.bot);
             session["note"] = "A fresh session. Its runtime agent is recorded on the run. \
                 `sid` is its key: send it on every call and tell it to nobody. \
                 `run` is its public name and opens nothing."

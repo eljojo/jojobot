@@ -97,8 +97,8 @@ impl Jojobot {
         // The tally is read back off the session, never cached: caching it
         // on the connection would let a reconnect append a second beat for a
         // class that already has one.
-        let held = match self.sessions.read_session(&session).await {
-            Ok(read) => beats_of(&read).get(class).cloned(),
+        let held = match self.run_of_card(&session) {
+            Ok(read) => beats_of(&read.entries).get(class).cloned(),
             Err(e) => {
                 tracing::warn!(error = %e, class, "a session could not be read for its tally");
                 return;
@@ -113,10 +113,24 @@ impl Jojobot {
                     beat.examples.push(example.to_string());
                 }
                 let text = beat_text(phrase, &beat);
-                self.sessions
-                    .amend_beat(&session, &beat.entry, &text, self.clock().now())
-                    .await
-                    .map(|_| ())
+                let entry = beat.entry.clone();
+                self.write_to_run(
+                    &jojobot_domain::log::RunId(session.as_str().to_string()),
+                    move |view, run, at| {
+                        let decided = jojobot_domain::log::sessions::prepare_amend_beat(
+                            view.sessions,
+                            run,
+                            &entry,
+                            &text,
+                            at,
+                        )?;
+                        Ok(jojobot_domain::log::command::Prepared {
+                            events: decided.events,
+                            answer: (),
+                        })
+                    },
+                )
+                .await
             }
             None => {
                 let beat = Beat {
@@ -125,13 +139,23 @@ impl Jojobot {
                     examples: vec![example.to_string()],
                 };
                 let text = beat_text(phrase, &beat);
-                self.sessions
-                    .append(
-                        &session,
-                        NewEntry::beat(class, text, self.clock().now(), caller.day),
-                    )
-                    .await
-                    .map(|_| ())
+                let new = NewEntry::beat(class, text, self.clock().now(), caller.day);
+                self.write_to_run(
+                    &jojobot_domain::log::RunId(session.as_str().to_string()),
+                    move |view, run, _at| {
+                        let decided = jojobot_domain::log::sessions::prepare_append(
+                            view.sessions,
+                            run,
+                            fresh_entry_id(),
+                            new,
+                        )?;
+                        Ok(jojobot_domain::log::command::Prepared {
+                            events: decided.events,
+                            answer: (),
+                        })
+                    },
+                )
+                .await
             }
         };
         if let Err(e) = outcome {

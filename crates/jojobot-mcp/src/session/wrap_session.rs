@@ -80,7 +80,7 @@ impl Jojobot {
         //
         // Read before the guard below, so the retry looks for the story alone
         // — which is now the whole of what a retry could have written twice.
-        let before = self.sessions.read_session(&session).await.ok();
+        let before = self.run_of_card(&session).ok();
         let focus = match &before {
             Some(read) => jojobot_domain::session::normalize_entry(&read.focus),
             // Unreadable is not "no focus", but the append below fails in that
@@ -138,7 +138,7 @@ impl Jojobot {
         // happens to carry the same words is not the wrap's one closing entry, so
         // matching it would leave the run with no closing entry and lose the
         // focus that rides on it.
-        let already = match self.sessions.read_session(&session).await {
+        let already = match self.run_of_card(&session) {
             Ok(read) => read
                 .entries
                 .iter()
@@ -152,17 +152,48 @@ impl Jojobot {
         let story_is_new = already.is_none();
         let entry = match already {
             Some(told) => told,
-            None => match self
-                .sessions
-                .append(
-                    &session,
+            None => {
+                let (new, closing) = (
                     NewEntry::manual(&story, self.clock().now(), caller.day).closing(closing_focus),
-                )
-                .await
-            {
-                Ok(entry) => entry,
-                Err(e) => return session_declined(e, caller.sid.as_str()),
-            },
+                    fresh_entry_id(),
+                );
+                let id = closing.clone();
+                if let Err(e) = self
+                    .write_to_run(
+                        &jojobot_domain::log::RunId(session.as_str().to_string()),
+                        move |view, run, _at| {
+                            let decided = jojobot_domain::log::sessions::prepare_append(
+                                view.sessions,
+                                run,
+                                closing,
+                                new,
+                            )?;
+                            Ok(jojobot_domain::log::command::Prepared {
+                                events: decided.events,
+                                answer: (),
+                            })
+                        },
+                    )
+                    .await
+                {
+                    return session_declined(e, caller.sid.as_str());
+                }
+                match self
+                    .run_of_card(&session)
+                    .ok()
+                    .and_then(|run| run.entries.into_iter().find(|held| held.id == id))
+                {
+                    Some(entry) => entry,
+                    None => {
+                        return session_declined(
+                            SessionError::Unreadable {
+                                what: "the entry just written".into(),
+                            },
+                            caller.sid.as_str(),
+                        );
+                    }
+                }
+            }
         };
 
         // **A wrap ends every voucher its run holds, and fails closed.** Done
@@ -202,45 +233,39 @@ impl Jojobot {
         let already_closed = before
             .as_ref()
             .filter(|read| read.state == SessionState::Wrapped && !read.takes_writes());
+        let ended_at = self.clock().now();
         let wrapped = match already_closed {
             Some(closed) => closed.clone(),
-            None => match self.sessions.close(&session, SessionState::Wrapped).await {
-                Ok(wrapped) => wrapped,
-                Err(e) => return session_declined(e, caller.sid.as_str()),
-            },
+            // **A wrap takes the run's key away in the same batch that closes it**, so a
+            // restart cannot bring a closed run's key back.
+            None => {
+                if let Err(e) = self
+                    .write_to_run(
+                        &jojobot_domain::log::RunId(session.as_str().to_string()),
+                        |view, run, at| {
+                            let decided = jojobot_domain::log::sessions::prepare_close(
+                                view.sessions,
+                                run,
+                                SessionState::Wrapped,
+                                None,
+                                at,
+                            )?;
+                            Ok(jojobot_domain::log::command::Prepared {
+                                events: decided.events,
+                                answer: (),
+                            })
+                        },
+                    )
+                    .await
+                {
+                    return session_declined(e, caller.sid.as_str());
+                }
+                match self.run_of_card(&session) {
+                    Ok(wrapped) => wrapped,
+                    Err(e) => return session_declined(e, caller.sid.as_str()),
+                }
+            }
         };
-        // **A wrap takes the run's key away**, and the card is written before
-        // the call returns: a restart must not bring a closed run's key back.
-        // The wrap's story and close have landed, so a store that refuses this
-        // write is reported as the refusal it is and a retry finishes it.
-        let ended_at = self.clock().now();
-        let trail = self
-            .registry
-            .lookup_name(caller.sid.as_str())
-            .map(|held| held.trail_after(Some((ended_at, sid::RetiredBy::Wrapped))))
-            .unwrap_or_default();
-        if let Err(e) = self
-            .sessions
-            .set_key_hash(&session, jojobot_domain::session::KEY_VOID, &trail)
-            .await
-        {
-            tracing::warn!(error = %e, %session, "a wrapped run's key could not be ended");
-
-            return Ok(crate::answer::refuse(
-                "WrapSession",
-                WayForward::retry(
-                    "The story is recorded and the run is wrapped, but the store refused to end \
-                 the run's key, so the key still opens it. Call wrap_session again with the \
-                 same story to end the key. The story is not told twice.",
-                ),
-                Some(serde_json::json!(caller.sid.as_str())),
-                serde_json::json!({
-                    "wrote": true,
-                    "recorded": {"story_entry": entry.id.as_str(), "run_state": "wrapped"},
-                    "key_ended": false,
-                }),
-            ));
-        }
         self.registry.set_key(
             &caller.sid,
             sid::KeyState::Void,
@@ -263,7 +288,7 @@ impl Jojobot {
         // A bot continues after a wrap through a new runtime agent, which boots
         // fresh and reads the story. The wrapped agent cannot boot again.
         let mut receipt = serde_json::json!({
-            "session": session_json(&wrapped),
+            "session": session_json(&wrapped, &caller.bot),
             "entry": entry_receipt_json(&entry),
         });
         // **Only what this call did.** A retry that finds the story already
@@ -310,18 +335,30 @@ impl Jojobot {
         // cannot keep the window costs the caller the code, not the wrap.
         if !second_wrap {
             let code = jojobot_domain::session::mint_wrap_code();
+            let offered = jojobot_domain::log::sessions::Verifier::try_from(
+                jojobot_domain::session::hash_key(&code),
+            );
             match self
-                .sessions
-                .set_wrap_window(
-                    &session,
-                    Some(jojobot_domain::session::WrapWindow::Offered(
-                        jojobot_domain::session::hash_wrap_code(&code),
-                    )),
+                .write_to_run(
+                    &jojobot_domain::log::RunId(session.as_str().to_string()),
+                    move |view, run, at| {
+                        let offered = offered.map_err(SessionError::Refused)?;
+                        let decided = jojobot_domain::log::sessions::prepare_wrap_window(
+                            view.sessions,
+                            run,
+                            jojobot_domain::log::sessions::Window::Offered(offered),
+                            at,
+                        )?;
+                        Ok(jojobot_domain::log::command::Prepared {
+                            events: decided.events,
+                            answer: (),
+                        })
+                    },
                 )
                 .await
             {
-                Ok(_) => {
-                    let window = match self.sessions.read_session(&session).await {
+                Ok(()) => {
+                    let window = match self.run_of_card(&session) {
                         Ok(read) => match read.window_ends_at() {
                             Some(ends) => self.window_sentence(&read, ends).await,
                             None => String::new(),
@@ -355,8 +392,13 @@ impl Jojobot {
     /// the stories were. **A record that cannot be read counts as two**: the cost
     /// is a code not offered, never a window reopened that a second wrap had ended.
     async fn was_wrapped_twice(&self, card: &SessionId) -> bool {
-        match self.sessions.session_history(card).await {
-            Ok(changes) => {
+        let named = jojobot_domain::log::SessionCardId(card.as_str().to_string());
+        let changes = self.session_log.read(|view| {
+            let run = jojobot_domain::log::sessions::session_by_card(view.sessions, &named)?;
+            jojobot_domain::log::sessions::session_history(view.sessions, &run.run)
+        });
+        match changes {
+            Some(Ok(changes)) => {
                 changes
                     .iter()
                     .filter(|change| {
@@ -366,7 +408,7 @@ impl Jojobot {
                     .count()
                     >= 2
             }
-            Err(_) => true,
+            _ => true,
         }
     }
 }

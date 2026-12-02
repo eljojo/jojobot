@@ -148,9 +148,7 @@ impl Jojobot {
         let record_is_new = caller.card.is_none();
         let focus_was: Result<Option<String>, ()> = match (&caller.card, focus) {
             (Some(card), Some(_)) => self
-                .sessions
-                .read_session(card)
-                .await
+                .run_of_card(card)
                 .map(|read| Some(read.focus))
                 .map_err(|_| ()),
             _ => Ok(None),
@@ -162,15 +160,33 @@ impl Jojobot {
         // entry, the focus it moves, and the thing the bot says it is working on.
         // A resend finds the parts that landed and writes the rest.
         use jojobot_domain::request::{Part, part};
-        let appended = part(
-            "entry",
-            None,
-            self.sessions.append(
-                &session,
-                NewEntry::manual(args.entry, self.clock().now(), caller.day),
-            ),
-        )
-        .await;
+        let run_id = jojobot_domain::log::RunId(session.as_str().to_string());
+        let new_entry = NewEntry::manual(args.entry, self.clock().now(), caller.day);
+        let appending = async {
+            let entry_id = fresh_entry_id();
+            let written = self
+                .write_to_run(&run_id, move |view, run, _at| {
+                    let decided = jojobot_domain::log::sessions::prepare_append(
+                        view.sessions,
+                        run,
+                        entry_id,
+                        new_entry,
+                    )?;
+                    Ok(jojobot_domain::log::command::Prepared {
+                        events: decided.events,
+                        answer: decided.answer,
+                    })
+                })
+                .await?;
+            self.run_of_card(&session)?
+                .entries
+                .into_iter()
+                .find(|held| held.id == written)
+                .ok_or_else(|| SessionError::Unreadable {
+                    what: "the entry just written".into(),
+                })
+        };
+        let appended = part("entry", None, appending).await;
         let entry = match appended {
             Part::Ran(Ok(entry)) => entry,
             // **An earlier call wrote the entry**; it is read back by the id it
@@ -179,7 +195,7 @@ impl Jojobot {
                 let wanted = serde_json::from_str::<serde_json::Value>(&recorded.landed)
                     .ok()
                     .and_then(|landed| landed.get("entry")?.as_str().map(str::to_string));
-                let found = match (wanted, self.sessions.read_session(&session).await) {
+                let found = match (wanted, self.run_of_card(&session)) {
                     (Some(wanted), Ok(read)) => {
                         read.entries.into_iter().find(|e| e.id.as_str() == wanted)
                     }
@@ -255,10 +271,27 @@ impl Jojobot {
         let moved = match focus {
             None => None,
             Some(focus) => {
-                match part("focus", None, self.sessions.set_focus(&session, focus)).await {
+                let moving = async {
+                    let theirs = focus.to_string();
+                    self.write_to_run(&run_id, move |view, run, at| {
+                        let decided = jojobot_domain::log::sessions::prepare_focus(
+                            view.sessions,
+                            run,
+                            &theirs,
+                            at,
+                        )?;
+                        Ok(jojobot_domain::log::command::Prepared {
+                            events: decided.events,
+                            answer: (),
+                        })
+                    })
+                    .await?;
+                    self.run_of_card(&session)
+                };
+                match part("focus", None, moving).await {
                     Part::Ran(Ok(session)) => Some(session),
                     // An earlier call moved the focus: the session reads as it stands.
-                    Part::Recorded(_) => self.sessions.read_session(&session).await.ok(),
+                    Part::Recorded(_) => self.run_of_card(&session).ok(),
                     // **The entry is already recorded, so this is not a failed
                     // call — it is a call that half succeeded.**
                     //
@@ -380,12 +413,7 @@ impl Jojobot {
         // **A first beat that sends no focus still gives the record one**,
         // derived from the entry, so the focus moved from nothing to that line.
         let derived_focus = match (focus_now.as_deref(), record_is_new) {
-            (None, true) => Some(
-                self.sessions
-                    .read_session(&session)
-                    .await
-                    .map(|read| read.focus),
-            ),
+            (None, true) => Some(self.run_of_card(&session).map(|read| read.focus)),
             _ => None,
         };
         if let Some(derived) = derived_focus {
@@ -577,12 +605,22 @@ impl Jojobot {
         displaced_by: &str,
         role: &str,
     ) -> Result<Option<HolderTakenOver>, SessionError> {
-        let runs = self.sessions.sessions_of(bot).await?;
-        let Some(found) = runs
-            .iter()
-            .find(|r| r.sid.as_ref().is_some_and(|sid| sid.as_str() == run))
-        else {
-            return Ok(None);
+        let named = run.to_string();
+        let found = match self.session_log.read(|view| {
+            let owner = crate::session::owner_of(&view, bot)?;
+            jojobot_domain::log::sessions::summaries_of(view.sessions, &owner).map(|runs| {
+                runs.into_iter()
+                    .find(|r| r.sid.as_deref() == Some(named.as_str()))
+            })
+        }) {
+            Some(Ok(Some(found))) => found,
+            Some(Ok(None)) => return Ok(None),
+            Some(Err(e)) => return Err(e),
+            None => {
+                return Err(SessionError::Unreadable {
+                    what: "the sessions State is not available".into(),
+                });
+            }
         };
         // **The holder is closed as displaced once it has lost the CLAIMED role.**
         // A holder whose claimed role stayed held keeps it, the claimant is
@@ -599,12 +637,20 @@ impl Jojobot {
             // **A close that fails after the release does not undo it**: the
             // role is free and stays free. The failure is returned, so the claim
             // goes on and tells the claimant which holder is still active.
+            let displacing = jojobot_domain::log::RunId(displaced_by.to_string());
             if let Err(e) = self
-                .sessions
-                .close_displaced(
-                    &found.id,
-                    &jojobot_domain::session::Sid(displaced_by.into()),
-                )
+                .write_to_run(&found.run, move |view, held, at| {
+                    let decided = jojobot_domain::log::sessions::prepare_close_displaced(
+                        view.sessions,
+                        held,
+                        displacing,
+                        at,
+                    )?;
+                    Ok(jojobot_domain::log::command::Prepared {
+                        events: decided.events,
+                        answer: (),
+                    })
+                })
                 .await
             {
                 tracing::warn!(error = %e, %bot, run, "the run that lost its role could not be closed");
@@ -757,17 +803,15 @@ impl Jojobot {
     /// The length is read for this line and left out when the store cannot
     /// answer, since a number nothing backs is worse than the sentence alone.
     async fn what_a_beat_left_standing(&self, session: &SessionId) -> String {
-        let length =
-            self.sessions
-                .read_session(session)
-                .await
-                .ok()
-                .map_or_else(String::new, |run| {
-                    format!(
-                        " Its chronology is now {} long.",
-                        crate::answer::counted(run.entries.len(), "entry", "entries")
-                    )
-                });
+        let length = self
+            .run_of_card(session)
+            .ok()
+            .map_or_else(String::new, |run| {
+                format!(
+                    " Its chronology is now {} long.",
+                    crate::answer::counted(run.entries.len(), "entry", "entries")
+                )
+            });
         format!(
             "Recorded as a new entry at the end of this session's chronology.{length} No earlier \
              entry was rewritten; only the newest one can be amended."

@@ -114,6 +114,8 @@ mod surface;
 #[cfg(test)]
 mod switch;
 
+use jojobot_domain::log::sessions::{Board, Run};
+// The cases that still build state on the port name these through the crate root.
 use jojobot_domain::mailbox::{
     self, Delivered, Delivery, Mailbox, MailboxError, MailboxName, Message, MessageId, NewMessage,
     guard::MailboxMatch,
@@ -130,9 +132,11 @@ use jojobot_domain::memory::{
     validate_edge,
 };
 use jojobot_domain::session::{
-    BEAT_CLASSES, BEAT_EXAMPLES, Beat, Board, EntryId, JournalEntry, NewEntry, NewSession, Session,
-    SessionError, SessionId, SessionState, Sessions, beat_text, beats_of, sweep_and_find,
+    BEAT_CLASSES, BEAT_EXAMPLES, Beat, EntryId, JournalEntry, NewEntry, SessionError, SessionId,
+    SessionState, Sessions, beat_text, beats_of,
 };
+#[cfg(test)]
+use jojobot_domain::session::{NewSession, Session};
 use jojobot_domain::text::{self, FRESH_FOCUS, Kept};
 // **The args types keep their crate-root path.** They were `pub` here before
 // the split and something outside may name them; where a type LIVES is this

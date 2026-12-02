@@ -21,7 +21,7 @@ impl Jojobot {
     /// **Present with nothing in it rather than absent.** Most sittings never
     /// wrap, so "nobody left you anything" is the ordinary answer — and a
     /// missing key would make that read the same as a build that cannot say.
-    pub(crate) fn handover(wrapped: Option<&Session>) -> serde_json::Value {
+    pub(crate) fn handover(wrapped: Option<&Run>) -> serde_json::Value {
         let Some(run) = wrapped else {
             return serde_json::json!({
                 "story": serde_json::Value::Null,
@@ -43,7 +43,7 @@ impl Jojobot {
                 .or_else(|| run.entries.last())
                 .map(|e| e.text.clone()),
             "working_on": run.focus,
-            "session": run.id.to_string(),
+            "session": run.id.0,
             "wrapped_at": run.wrapped_at().to_string(),
             "note": "the last run of this identity that was wrapped up. It is here to READ: a \
                      wrapped run is read-only unless you hold its wrap_code, and it cannot be \
@@ -151,7 +151,8 @@ impl Jojobot {
     }
 
     pub(super) fn resumed_block(
-        session: &Session,
+        session: &Run,
+        bot: &EntityId,
         key: &str,
         handle: &sid::Sid,
         last_wrote: Option<jiff::Timestamp>,
@@ -162,7 +163,7 @@ impl Jojobot {
             "run": handle.as_str(),
             "resumed": true,
             "last_wrote": last_wrote.map(|at| at.to_string()),
-            "session": session_json(session),
+            "session": session_json(session, bot),
             "note": "you are resuming a session already in flight — its \
                      chronology is above. Read it before you start: somebody \
                      (you, before a disconnect) was part way through something. \
@@ -184,7 +185,8 @@ pub(super) fn mark_pickup(block: &mut serde_json::Value) {
 }
 
 pub(super) fn reopened_block(
-    opened: &Session,
+    opened: &Run,
+    bot: &EntityId,
     key: &str,
     name: &sid::Sid,
     window: &str,
@@ -194,7 +196,7 @@ pub(super) fn reopened_block(
         "sid": key,
         "run": name.as_str(),
         "resumed": true,
-        "session": session_json(opened),
+        "session": session_json(opened, bot),
         "note": format!(
             "This run was wrapped and is reopened. {window} A second wrap adds a closing \
              entry beside the first unless its story is identical to a closing story already told. No \

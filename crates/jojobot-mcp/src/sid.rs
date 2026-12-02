@@ -1448,11 +1448,14 @@ mod tests {
             .expect("the runs read");
         assert_eq!(
             rebuilt,
+            // The two runs seeded here and the fixture's own, which the write that made the
+            // bot began on the log.
             Rebuilt {
-                recovered: 2,
+                recovered: 3,
                 unreadable: 0
             }
         );
+        assert!(registry.holds(crate::harness::TEST_RUN));
 
         let own = registry
             .lookup_key(&written)

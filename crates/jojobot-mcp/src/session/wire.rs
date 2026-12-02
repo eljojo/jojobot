@@ -3,6 +3,32 @@
 
 use super::*;
 
+/// **The object a bot's handle names**, for a decision over the sessions State: a run is held
+/// under the permanent id of its bot, never under the handle the bot wears now.
+pub(crate) fn owner_of(
+    view: &jojobot_domain::log::projection::FamilyView<'_>,
+    bot: &EntityId,
+) -> Result<jojobot_domain::log::ObjectId, SessionError> {
+    view.claims
+        .resolve(bot.as_str())
+        .cloned()
+        .ok_or_else(|| SessionError::Refused(format!("no object answers to {bot}")))
+}
+
+/// **A fresh id for a journal entry**, drawn as every other record id is.
+pub(crate) fn fresh_entry_id() -> EntryId {
+    EntryId(jojobot_domain::handle::draw(12))
+}
+
+/// **The name a run answers to**: its public name, or its card id when it has none.
+pub(crate) fn run_name_of(
+    state: &jojobot_domain::log::sessions::State,
+    run: &jojobot_domain::log::RunId,
+) -> String {
+    jojobot_domain::log::sessions::public_name(state, run)
+        .map_or_else(|| run.0.clone(), str::to_string)
+}
+
 /// Prose reduced to one line a display field can carry.
 ///
 /// **A cut, never a refusal.** This is what a focus is derived from when the
@@ -63,10 +89,10 @@ pub(crate) fn served_json(served_chars: u64) -> serde_json::Value {
 /// dispatch: "not a per-answer change"). `list_runs` is the read built to
 /// report about sessions and is where [`served_json`] rides instead —
 /// adding it here grew a boot past its own cap on the day it was tried.
-pub(crate) fn session_json(session: &Session) -> serde_json::Value {
+pub(crate) fn session_json(session: &Run, bot: &EntityId) -> serde_json::Value {
     let mut body = serde_json::json!({
-        "id": session.id.as_str(),
-        "bot": session.bot.as_str(),
+        "id": session.id.0,
+        "bot": bot.as_str(),
         "focus": session.focus,
         "started_at": session.started_at.to_string(),
         "state": session.state.as_token(),
@@ -81,7 +107,7 @@ pub(crate) fn session_json(session: &Session) -> serde_json::Value {
         // does not spend. The rendering happens twice, which a chronology is far
         // too small for anybody to notice.
         obj.extend(chronology_json(
-            session.id.as_str(),
+            session.id.0.as_str(),
             &text::SESSION_CHRONOLOGY.tail(&session.entries, |e| {
                 entry_json(e).to_string().chars().count()
             }),

@@ -89,14 +89,20 @@ impl Harness {
             .await
             .map_err(|error| error.to_string())?
             .map_err(|_| "the observed bot does not exist")?;
-        let board = jojobot_domain::session::find_without_sweeping(
-            self.handler.sessions.as_ref(),
-            &bot,
-            self.handler.clock.now(),
-            today,
-        )
-        .await
-        .map_err(|error| error.to_string())?;
+        let board = self
+            .handler
+            .session_log
+            .read(|view| {
+                let owner = crate::session::owner_of(&view, &bot)?;
+                jojobot_domain::log::sessions::find_without_sweeping(
+                    view.sessions,
+                    &owner,
+                    self.handler.clock.now(),
+                    today,
+                )
+            })
+            .ok_or("the sessions State is not available")?
+            .map_err(|error| error.to_string())?;
         let choices: Vec<_> = board
             .live
             .iter()

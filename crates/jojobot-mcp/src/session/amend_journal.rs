@@ -72,8 +72,35 @@ impl Jojobot {
         let _ = &_serialized;
         // **The newest entry as it stands, read before the rewrite**, so the
         // receipt can name its size on each side.
-        let before = newest_entry(self.sessions.read_session(&session).await.ok());
-        match self.sessions.amend_last(&session, &args.entry).await {
+        let before = newest_entry(self.run_of_card(&session).ok());
+        let text = args.entry.clone();
+        let amended = async {
+            let amended = self
+                .write_to_run(
+                    &jojobot_domain::log::RunId(session.as_str().to_string()),
+                    move |view, run, at| {
+                        let decided = jojobot_domain::log::sessions::prepare_amend_last(
+                            view.sessions,
+                            run,
+                            &text,
+                            at,
+                        )?;
+                        Ok(jojobot_domain::log::command::Prepared {
+                            events: decided.events,
+                            answer: decided.answer,
+                        })
+                    },
+                )
+                .await?;
+            self.run_of_card(&session)?
+                .entries
+                .into_iter()
+                .find(|held| held.id == amended)
+                .ok_or_else(|| SessionError::Unreadable {
+                    what: "the entry just amended".into(),
+                })
+        };
+        match amended.await {
             Ok(entry) => {
                 // **An amend is a write, and a write renews the caller's claim**,
                 // as the beat it corrects does.
@@ -117,7 +144,7 @@ impl Jojobot {
 
 /// **The words of the newest entry the session wrote itself**, the one an amend
 /// rewrites, or nothing when the record could not be read or holds none.
-fn newest_entry(read: Option<jojobot_domain::session::Session>) -> Option<String> {
+fn newest_entry(read: Option<Run>) -> Option<String> {
     read?
         .entries
         .iter()
