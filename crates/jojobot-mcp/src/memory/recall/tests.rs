@@ -5450,16 +5450,9 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
 /// exists.
 #[tokio::test]
 async fn a_bots_room_read_says_what_aged_out_without_a_write() {
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let mail_world = crate::harness::Served::bare();
-    let jojobot = Jojobot::new(
-        mail_world.ports(),
-        Arc::new(SpySearch::default()),
-        mail_world.mail.clone(),
-        sessions.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
+        jojobot_domain::session::testing::InMemorySessions::new(),
+    ));
     let bot = "bot:mcp-thought-aging";
     ensure(&jojobot, bot).await;
     capture_ok(
@@ -5491,19 +5484,14 @@ async fn a_bots_room_read_says_what_aged_out_without_a_write() {
     let old_address = address_of(&old);
 
     for n in 0..20 {
-        sessions
-            .begin(jojobot_domain::session::NewSession {
-                bot: EntityId(bot.to_string()),
-                sid: jojobot_domain::session::Sid(format!("rr{n:02}")),
-                focus: "working".into(),
-                started_at: jiff::Timestamp::now(),
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("seeding a run");
+        crate::session::testing::seed_run(
+            &jojobot,
+            bot.trim_start_matches("bot:"),
+            &format!("rr{n:02}"),
+            "working",
+            jiff::Timestamp::now(),
+        )
+        .await;
     }
 
     // Nothing captured since the runs — a plain read, adding nothing.
@@ -5916,16 +5904,9 @@ async fn a_fits_type_that_reached_nothing_names_the_types_keys() {
 /// twenty times, and reads back the default and says so.
 #[tokio::test]
 async fn a_room_read_ages_on_the_bots_own_setting_and_names_where_it_came_from() {
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let mail_world = crate::harness::Served::bare();
-    let jojobot = Jojobot::new(
-        mail_world.ports(),
-        Arc::new(SpySearch::default()),
-        mail_world.mail.clone(),
-        sessions.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
+        jojobot_domain::session::testing::InMemorySessions::new(),
+    ));
     let set = "bot:mcp-thought-aging";
     let unset = "bot:mcp-seats-capture";
     for (bot, tag, ageing, runs) in [(set, "ar", Some("2"), 2), (unset, "rr", None, 20)] {
@@ -5959,19 +5940,14 @@ async fn a_room_read_ages_on_the_bots_own_setting_and_names_where_it_came_from()
         )
         .await;
         for n in 0..runs {
-            sessions
-                .begin(jojobot_domain::session::NewSession {
-                    bot: EntityId(bot.to_string()),
-                    sid: jojobot_domain::session::Sid(format!("{tag}{n:02}")),
-                    focus: "working".into(),
-                    started_at: jiff::Timestamp::now(),
-                    timezone: None,
-                    started_on: None,
-                    id: None,
-                    key_hash: None,
-                })
-                .await
-                .expect("seeding a run");
+            crate::session::testing::seed_run(
+                &jojobot,
+                bot.trim_start_matches("bot:"),
+                &format!("{tag}{n:02}"),
+                "working",
+                jiff::Timestamp::now(),
+            )
+            .await;
         }
     }
 

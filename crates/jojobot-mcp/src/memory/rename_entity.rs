@@ -724,26 +724,12 @@ mod tests {
     async fn a_renamed_bots_session_survives_a_restart() {
         use crate::session::testing::journal_entry;
 
-        use jojobot_domain::session::Sessions;
-        use jojobot_domain::session::mention::Mentioning;
         use jojobot_domain::session::testing::InMemorySessions;
 
-        let memory = crate::harness::Served::bare();
-        let bare_sessions = std::sync::Arc::new(InMemorySessions::new());
-        let sessions: std::sync::Arc<dyn Sessions> = std::sync::Arc::new(Mentioning::new(
-            bare_sessions.clone(),
-            std::sync::Arc::new(memory.reads.clone()),
-        ));
-        crate::harness::seed_bot_in(&memory, "gamma").await;
-        let registry = std::sync::Arc::new(sid::SessionRegistry::new());
-        let jojobot = Jojobot::new(
-            memory.ports(),
-            std::sync::Arc::new(SpySearch::default()),
-            memory.mail.clone(),
-            sessions.clone(),
-            std::sync::Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            registry,
+        let (jojobot, memory) = crate::session::testing::with_sessions_port_and_memory(
+            std::sync::Arc::new(InMemorySessions::new()),
         );
+        crate::harness::seed_bot_in(&memory, "gamma").await;
 
         let writer = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &writer, "before the rename").await;
@@ -753,25 +739,21 @@ mod tests {
             .await
             .expect("rename ok");
 
-        // A restart: same underlying board, a FRESH registry that never
-        // observed the rename — exactly what the composition root builds
-        // after a process restart, per `sid::SessionRegistry::rebuild_from`.
-        // Read through `sessions` (the Mentioning-wrapped port), matching
-        // `main.rs` exactly: the board a restart rebuilds from is rendered,
-        // never the bare badge the row itself carries.
-        let board = sessions.all_sessions().await.expect("all_sessions ok");
+        // A restart: the same log, a FRESH registry that never observed the rename — exactly
+        // what the composition root builds after a process restart, per
+        // `sid::SessionRegistry::rebuild_from_log`. The bot of each run is read back as the
+        // handle it wears now, never the bare badge the run itself carries.
         let rebuilt = std::sync::Arc::new(sid::SessionRegistry::new());
-        assert_eq!(
-            rebuilt.rebuild_from(&board).recovered,
-            1,
-            "one handle recovered"
-        );
-        let restarted = Jojobot::new(
-            memory.ports(),
-            std::sync::Arc::new(SpySearch::default()),
-            memory.mail.clone(),
-            sessions,
-            std::sync::Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
+        let recovered = jojobot
+            .session_log
+            .read(|view| rebuilt.rebuild_from_log(&view, jiff::Timestamp::now()))
+            .expect("the State is lent")
+            .expect("the log rebuilds the registry")
+            .recovered;
+        assert_eq!(recovered, 1, "one handle recovered");
+        let restarted = crate::session::testing::connection_sharing(
+            memory,
+            std::sync::Arc::new(InMemorySessions::new()),
             rebuilt,
         );
 

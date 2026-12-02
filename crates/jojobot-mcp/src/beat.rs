@@ -174,6 +174,7 @@ mod tests {
     use crate::memory::RenameEntityArgs;
     use crate::memory::merge_entities::MergeArgs;
     use crate::memory::testing::*;
+    use crate::session::probes::runs_of;
     use crate::session::testing::*;
     use rmcp::handler::server::wrapper::Parameters;
 
@@ -204,10 +205,7 @@ mod tests {
         ensure_as(&jojobot, &sid, "alpha").await;
         journal_entry(&jojobot, &sid, "scoped the slice").await;
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         let entries = &live[0].entries;
 
         let mine: Vec<&str> = entries
@@ -259,10 +257,7 @@ mod tests {
         capture_as(&jojobot, &sid, capture_args("milhouse", "plays chess")).await;
         journal_entry(&jojobot, &sid, "captured a couple of things").await;
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         let entries = &live[0].entries;
         let beats: Vec<(&str, &str)> = entries
             .iter()
@@ -328,10 +323,7 @@ mod tests {
         ensure_as(&second, &again, "milhouse").await;
         capture_as(&second, &again, capture_args("milhouse", "plays chess")).await;
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&second, "bot:gamma");
         let captures: Vec<&str> = live[0]
             .entries
             .iter()
@@ -387,12 +379,7 @@ mod tests {
         ensure_as(&jojobot, &sid, "alpha").await;
         capture_as(&jojobot, &sid, capture_args("alpha", "plays go")).await;
 
-        let named = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok")[0]
-            .focus
-            .clone();
+        let named = runs_of(&jojobot, "bot:gamma")[0].focus.clone();
         // ⚠️ **Equality, not "does not contain the capture phrase".** The
         // first write here is an `add_entity`, so the broken build named this
         // run "brought entities into being" and a check against the capture
@@ -419,11 +406,7 @@ mod tests {
             .await
             .expect("journal ok");
         assert_eq!(
-            store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok")[0]
-                .focus,
+            runs_of(&jojobot, "bot:gamma")[0].focus,
             theirs,
             "a focus somebody wrote was replaced",
         );
@@ -446,10 +429,7 @@ mod tests {
         ensure_as(&first, &sid, "alpha").await;
         capture_as(&first, &sid, capture_args("alpha", "plays go")).await;
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&first, "bot:gamma");
         let beat = live[0]
             .entries
             .iter()
@@ -459,8 +439,21 @@ mod tests {
 
         // Somebody edits that comment on the board, in their own words.
         let theirs = "I checked these myself — they are right";
-        store
-            .amend_beat(&live[0].id, &beat.id, theirs, jiff::Timestamp::now())
+        let entry = beat.id.clone();
+        first
+            .write_to_run(&live[0].run, move |view, run, at| {
+                let decided = jojobot_domain::log::sessions::prepare_amend_beat(
+                    view.sessions,
+                    run,
+                    &entry,
+                    theirs,
+                    at,
+                )?;
+                Ok(jojobot_domain::log::command::Prepared {
+                    events: decided.events,
+                    answer: (),
+                })
+            })
             .await
             .expect("amend ok");
 
@@ -471,10 +464,7 @@ mod tests {
         ensure_as(&second, &again, "milhouse").await;
         capture_as(&second, &again, capture_args("milhouse", "plays chess")).await;
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&second, "bot:gamma");
         let captures: Vec<&str> = live[0]
             .entries
             .iter()
@@ -522,10 +512,7 @@ mod tests {
         )
         .await;
         let chronology = || async {
-            let runs = store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok");
+            let runs = runs_of(&jojobot, "bot:gamma");
             assert_eq!(runs.len(), 1, "one run in flight: {runs:?}");
             runs[0]
                 .entries
@@ -632,10 +619,7 @@ mod tests {
             .await
             .expect("merge ok");
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         let classes: Vec<&str> = live[0]
             .entries
             .iter()
@@ -660,7 +644,7 @@ mod tests {
     #[tokio::test]
     async fn concurrent_same_class_verbs_leave_exactly_one_beat() {
         let store = Arc::new(InMemorySessions::new());
-        let jojobot = racing(store.clone());
+        let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "alpha").await;
@@ -679,10 +663,7 @@ mod tests {
         a.expect("capture ok");
         b.expect("capture ok");
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(
             live.len(),
             1,

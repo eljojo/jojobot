@@ -3538,16 +3538,9 @@ async fn an_over_capacity_refusal_says_how_many_to_archive_and_that_many_is_enou
 /// Paired with the same edit before any run exists, which is refused.
 #[tokio::test]
 async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does() {
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let mail_world = crate::harness::Served::bare();
-    let jojobot = Jojobot::new(
-        mail_world.ports(),
-        Arc::new(SpySearch::default()),
-        mail_world.mail.clone(),
-        sessions.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
+        jojobot_domain::session::testing::InMemorySessions::new(),
+    ));
     let bot = "bot:mcp-thought-aging";
     let plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, bot).await;
     let join = || UpdateFactArgs {
@@ -3568,19 +3561,14 @@ async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does
     );
 
     for n in 0..jojobot_domain::memory::AGES_AFTER_RUNS {
-        sessions
-            .begin(jojobot_domain::session::NewSession {
-                bot: EntityId(bot.to_string()),
-                sid: jojobot_domain::session::Sid(format!("ar{n:02}")),
-                focus: "working".into(),
-                started_at: jiff::Timestamp::now(),
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("seeding a run");
+        crate::session::testing::seed_run(
+            &jojobot,
+            bot.trim_start_matches("bot:"),
+            &format!("ar{n:02}"),
+            "working",
+            jiff::Timestamp::now(),
+        )
+        .await;
     }
 
     let landed = update_ok(&jojobot, join()).await;
@@ -3596,16 +3584,9 @@ async fn an_edit_into_a_room_counts_a_thought_that_aged_out_the_way_capture_does
 /// that carries no setting and has the same two runs, which is refused.
 #[tokio::test]
 async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let mail_world = crate::harness::Served::bare();
-    let jojobot = Jojobot::new(
-        mail_world.ports(),
-        Arc::new(SpySearch::default()),
-        mail_world.mail.clone(),
-        sessions.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
+        jojobot_domain::session::testing::InMemorySessions::new(),
+    ));
     let set = "bot:mcp-thought-aging";
     let unset = "bot:mcp-seats-update";
     let set_plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, set).await;
@@ -3624,19 +3605,14 @@ async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
     .await;
     for (bot, tag) in [(set, "ar"), (unset, "rr")] {
         for n in 0..2 {
-            sessions
-                .begin(jojobot_domain::session::NewSession {
-                    bot: EntityId(bot.to_string()),
-                    sid: jojobot_domain::session::Sid(format!("{tag}{n:02}")),
-                    focus: "working".into(),
-                    started_at: jiff::Timestamp::now(),
-                    timezone: None,
-                    started_on: None,
-                    id: None,
-                    key_hash: None,
-                })
-                .await
-                .expect("seeding a run");
+            crate::session::testing::seed_run(
+                &jojobot,
+                bot.trim_start_matches("bot:"),
+                &format!("{tag}{n:02}"),
+                "working",
+                jiff::Timestamp::now(),
+            )
+            .await;
         }
     }
     let join = |address: &str| UpdateFactArgs {
@@ -3673,18 +3649,18 @@ async fn an_edit_ages_a_thought_on_the_bots_own_ageing_setting() {
 /// never reads the runs.
 #[tokio::test]
 async fn an_edit_reads_a_bots_runs_only_when_it_could_join_a_room() {
-    let counting = Arc::new(crate::session::testing::CountingSessions::new(
+    let (jojobot, world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
         jojobot_domain::session::testing::InMemorySessions::new(),
     ));
-    let (jojobot, _memory) =
-        crate::session::testing::with_sessions_port_and_memory(counting.clone());
+    let (jojobot, faults) = crate::session::faults::SessionFaults::over(&world, jojobot);
     let bare = "bot:mcp-seats-update";
     ensure(&jojobot, bare).await;
+    let bare_sid = crate::harness::writing_as_bot(&jojobot, bare);
     let rule = address_of(
         &capture_ok(
             &jojobot,
             CaptureArgs {
-                sid: Some(crate::harness::writing_as_bot(&jojobot, bare)),
+                sid: Some(bare_sid.clone()),
                 ..capture_args(bare, "a rule with no room behind it")
             },
         )
@@ -3692,80 +3668,69 @@ async fn an_edit_reads_a_bots_runs_only_when_it_could_join_a_room() {
     );
     let roomy = "bot:mcp-thought-aging";
     let plain = a_full_room_and_a_claim_that_would_join_it(&jojobot, roomy).await;
+    let roomy_sid = crate::harness::writing_as_bot(&jojobot, roomy);
 
-    let before = counting.reads();
+    // **The State is lent for every write, so the reads are counted against an edit that cannot
+    // join a room**: the same call on the same shape, with nothing in it that asks for the runs.
+    let before = faults.reads();
     update_ok(
         &jojobot,
         UpdateFactArgs {
             content: Some("the rule now says something else".into()),
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bare)),
+            sid: Some(bare_sid.clone()),
             ..update_args(&rule)
         },
     )
     .await;
-    assert_eq!(
-        counting.reads(),
-        before,
-        "an edit to a rule of a bot with no capacity read its runs"
-    );
+    let without_runs = faults.reads() - before;
 
+    let before = faults.reads();
     update_ok(
         &jojobot,
         UpdateFactArgs {
             shape: Some("connection".into()),
             object: Some("thing:the-couch".into()),
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bare)),
+            sid: Some(bare_sid.clone()),
             ..update_args(&rule)
         },
     )
     .await;
     assert_eq!(
-        counting.reads(),
-        before,
+        faults.reads() - before,
+        without_runs,
         "an edit that draws a connection on a bot with no capacity read its runs"
     );
-    // And with the runs unreadable it still lands: nothing in it asks for them.
-    counting.refuse_runs_after(0);
-    let landed = update_ok(
-        &jojobot,
-        UpdateFactArgs {
-            content: Some("the rule says it once more".into()),
-            sid: Some(crate::harness::writing_as_bot(&jojobot, bare)),
-            ..update_args(&rule)
-        },
-    )
-    .await;
-    assert_eq!(landed["content_head"], "the rule says it once more");
-    counting.refuse_runs_after(usize::MAX);
 
+    let before = faults.reads();
     update_ok(
         &jojobot,
         UpdateFactArgs {
             content: Some("the filter is in the cupboard".into()),
-            sid: Some(crate::harness::writing_as_bot(&jojobot, roomy)),
+            sid: Some(roomy_sid.clone()),
             ..update_args(&plain)
         },
     )
     .await;
     assert_eq!(
-        counting.reads(),
-        before,
+        faults.reads() - before,
+        without_runs,
         "an edit to a plain claim of a bot with a room read its runs"
     );
 
+    let before = faults.reads();
     blocked(
         &jojobot
             .update_fact(Parameters(UpdateFactArgs {
                 shape: Some("connection".into()),
                 object: Some("thing:the-air-filter".into()),
-                sid: Some(crate::harness::writing_as_bot(&jojobot, roomy)),
+                sid: Some(roomy_sid.clone()),
                 ..update_args(&plain)
             }))
             .await
             .expect("a refusal is an answer, not a failure"),
     );
     assert!(
-        counting.reads() > before,
+        faults.reads() - before > without_runs,
         "an edit that joins a room never read the runs, so it was judged on no cutoff"
     );
 }

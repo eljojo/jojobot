@@ -271,6 +271,7 @@ async fn read_keys_written_back_other_write_doors() {
 #[tokio::test]
 async fn read_keys_written_back_preserves_setting_reuse() {
     let jojobot = handler();
+    crate::session::testing::stand_up_the_bot_of(&jojobot, TEST_SID).await;
     ensure(&jojobot, "thing:kettle").await;
     for copied in [false, true] {
         let mut sets = serde_json::json!({"colour": "blue"});
@@ -2806,16 +2807,9 @@ async fn a_multi_line_claim_is_told_where_the_rest_goes() {
 /// not counting.
 #[tokio::test]
 async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let mail_world = crate::harness::Served::bare();
-    let jojobot = Jojobot::new(
-        mail_world.ports(),
-        Arc::new(SpySearch::default()),
-        mail_world.mail.clone(),
-        sessions.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
+        jojobot_domain::session::testing::InMemorySessions::new(),
+    ));
     let bot = "bot:mcp-thought-aging";
     ensure(&jojobot, bot).await;
     capture_ok(
@@ -2853,19 +2847,14 @@ async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
     // question here is what `capture` does with the answer, not how a
     // run begins.
     for n in 0..20 {
-        sessions
-            .begin(jojobot_domain::session::NewSession {
-                bot: EntityId(bot.to_string()),
-                sid: jojobot_domain::session::Sid(format!("ar{n:02}")),
-                focus: "working".into(),
-                started_at: jiff::Timestamp::now(),
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("seeding a run");
+        crate::session::testing::seed_run(
+            &jojobot,
+            "mcp-thought-aging",
+            &format!("ar{n:02}"),
+            "working",
+            jiff::Timestamp::now(),
+        )
+        .await;
     }
 
     // The room nominally holds one, capacity is one — a plain count
@@ -2943,22 +2932,10 @@ async fn an_aged_thought_frees_the_room_and_the_refusal_still_counts_it() {
 /// its ageing setting by a different identity, or left off.
 async fn a_full_room_of_one_old_thought(
     threshold: Option<&str>,
-) -> (
-    Jojobot,
-    Arc<jojobot_domain::session::testing::InMemorySessions>,
-    &'static str,
-    String,
-) {
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let mail_world = crate::harness::Served::bare();
-    let jojobot = Jojobot::new(
-        mail_world.ports(),
-        Arc::new(SpySearch::default()),
-        mail_world.mail.clone(),
-        sessions.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        seeded_registry(),
-    );
+) -> (Jojobot, &'static str, String) {
+    let (jojobot, _world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
+        jojobot_domain::session::testing::InMemorySessions::new(),
+    ));
     let bot = "bot:mcp-thought-aging";
     ensure(&jojobot, bot).await;
     let mut fields: std::collections::BTreeMap<String, String> = [(
@@ -2990,30 +2967,20 @@ async fn a_full_room_of_one_old_thought(
         },
     )
     .await;
-    (jojobot, sessions, bot, address_of(&old))
+    (jojobot, bot, address_of(&old))
 }
 
 /// Seed `count` runs of `bot`, begun after everything captured so far.
-async fn seed_runs(
-    sessions: &jojobot_domain::session::testing::InMemorySessions,
-    bot: &str,
-    first: usize,
-    count: usize,
-) {
+async fn seed_runs(jojobot: &Jojobot, bot: &str, first: usize, count: usize) {
     for n in first..first + count {
-        sessions
-            .begin(jojobot_domain::session::NewSession {
-                bot: EntityId(bot.to_string()),
-                sid: jojobot_domain::session::Sid(format!("as{n:02}")),
-                focus: "working".into(),
-                started_at: jiff::Timestamp::now(),
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("seeding a run");
+        crate::session::testing::seed_run(
+            jojobot,
+            bot.trim_start_matches("bot:"),
+            &format!("as{n:02}"),
+            "working",
+            jiff::Timestamp::now(),
+        )
+        .await;
     }
 }
 
@@ -3039,8 +3006,8 @@ async fn a_second_thought(jojobot: &Jojobot, bot: &str) -> serde_json::Value {
 /// [`a_bot_with_no_ageing_setting_ages_on_twenty_runs_and_not_before`].
 #[tokio::test]
 async fn a_bot_with_an_ageing_setting_ages_a_thought_on_that_value() {
-    let (jojobot, sessions, bot, old_address) = a_full_room_of_one_old_thought(Some("2")).await;
-    seed_runs(&sessions, bot, 0, 2).await;
+    let (jojobot, bot, old_address) = a_full_room_of_one_old_thought(Some("2")).await;
+    seed_runs(&jojobot, bot, 0, 2).await;
 
     let landed = a_second_thought(&jojobot, bot).await;
     assert_ne!(
@@ -3070,9 +3037,9 @@ async fn a_bot_with_an_ageing_setting_ages_a_thought_on_that_value() {
 /// that reaches it lets the write land.
 #[tokio::test]
 async fn a_bot_with_no_ageing_setting_ages_on_twenty_runs_and_not_before() {
-    let (jojobot, sessions, bot, old_address) = a_full_room_of_one_old_thought(None).await;
+    let (jojobot, bot, old_address) = a_full_room_of_one_old_thought(None).await;
     // The bot's own run, which wrote the old thought, is the first of the twenty.
-    seed_runs(&sessions, bot, 0, 18).await;
+    seed_runs(&jojobot, bot, 0, 18).await;
 
     let refused = a_second_thought(&jojobot, bot).await;
     assert_eq!(refused["status"], "blocked", "{refused}");
@@ -3087,7 +3054,7 @@ async fn a_bot_with_no_ageing_setting_ages_on_twenty_runs_and_not_before() {
     );
     assert_eq!(refused["ageing"]["default"], 20, "{refused}");
 
-    seed_runs(&sessions, bot, 18, 1).await;
+    seed_runs(&jojobot, bot, 18, 1).await;
     let landed = a_second_thought(&jojobot, bot).await;
     assert_ne!(
         landed["status"], "blocked",
@@ -3512,55 +3479,69 @@ async fn a_borrow_lands_visibly_and_a_second_one_is_refused() {
 /// makes and refuses the next.
 #[tokio::test]
 async fn a_borrow_receipt_keeps_the_reserve_notice_when_the_runs_cannot_be_read() {
-    let counting = Arc::new(crate::session::testing::CountingSessions::new(
+    let (jojobot, world) = crate::session::testing::with_sessions_port_and_memory(Arc::new(
         jojobot_domain::session::testing::InMemorySessions::new(),
     ));
-    let (jojobot, _memory) =
-        crate::session::testing::with_sessions_port_and_memory(counting.clone());
-    let bot = "bot:mcp-thought-borrow";
-    ensure(&jojobot, bot).await;
-    let bot_sid = crate::harness::booted(&jojobot, bot).await;
+    let (jojobot, faults) = crate::session::faults::SessionFaults::over(&world, jojobot);
     ensure(&jojobot, "thing:jukebox").await;
     ensure(&jojobot, "thing:battery").await;
     ensure(&jojobot, "thing:the-fern").await;
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    "1".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(bot, "capacity is one")
-        },
-    )
-    .await;
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            sid: Some(bot_sid.clone()),
-            shape: Some("connection".into()),
-            object: Some("thing:jukebox".into()),
-            ..capture_args(bot, "the jukebox needs a needle")
-        },
-    )
-    .await;
-    let borrow = |object: &str, content: &str| CaptureArgs {
-        sid: Some(bot_sid.clone()),
+    // A bot with a room of one and one thought in it, ready to take a borrow.
+    let a_full_room = |bot: &'static str| {
+        let jojobot = &jojobot;
+        async move {
+            ensure(jojobot, bot).await;
+            let sid = crate::harness::booted(jojobot, bot).await;
+            capture_ok(
+                jojobot,
+                CaptureArgs {
+                    sets: Some(
+                        [(
+                            jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
+                            "1".to_string(),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                    ..capture_args(bot, "capacity is one")
+                },
+            )
+            .await;
+            capture_ok(
+                jojobot,
+                CaptureArgs {
+                    sid: Some(sid.clone()),
+                    shape: Some("connection".into()),
+                    object: Some("thing:jukebox".into()),
+                    ..capture_args(bot, "the jukebox needs a needle")
+                },
+            )
+            .await;
+            sid
+        }
+    };
+    let borrow = |bot: &str, sid: &str, object: &str, content: &str| CaptureArgs {
+        sid: Some(sid.to_string()),
         shape: Some("connection".into()),
         object: Some(object.into()),
         borrow: Some(true),
         ..capture_args(bot, content)
     };
 
+    let bot = "bot:mcp-thought-borrow";
+    let bot_sid = a_full_room(bot).await;
+    let before = faults.reads();
     let clean = capture_ok(
         &jojobot,
-        borrow("thing:battery", "the battery needs replacing"),
+        borrow(
+            bot,
+            &bot_sid,
+            "thing:battery",
+            "the battery needs replacing",
+        ),
     )
     .await;
+    let reads_of_a_borrow = faults.reads() - before;
     let clean_receipt = clean["postcondition"].as_str().expect("a postcondition");
     assert!(clean_receipt.contains("2 of 1"), "{clean_receipt}");
     assert!(
@@ -3568,55 +3549,43 @@ async fn a_borrow_receipt_keeps_the_reserve_notice_when_the_runs_cannot_be_read(
         "a readable store was reported unreadable: {clean_receipt}"
     );
 
-    // A fresh bot in the same state, so the second borrow is the first on its room.
-    let other = "bot:mcp-seats-update";
-    ensure(&jojobot, other).await;
-    let other_sid = crate::harness::booted(&jojobot, other).await;
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            sets: Some(
-                [(
-                    jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                    "1".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-            ),
-            ..capture_args(other, "capacity is one")
-        },
-    )
-    .await;
-    capture_ok(
-        &jojobot,
-        CaptureArgs {
-            sid: Some(other_sid.clone()),
-            shape: Some("connection".into()),
-            object: Some("thing:jukebox".into()),
-            ..capture_args(other, "the jukebox needs a needle")
-        },
-    )
-    .await;
-    counting.refuse_runs_after(1);
-    let unread = capture_ok(
-        &jojobot,
-        CaptureArgs {
-            sid: Some(other_sid.clone()),
-            shape: Some("connection".into()),
-            object: Some("thing:the-fern".into()),
-            borrow: Some(true),
-            ..capture_args(other, "the fern needs water")
-        },
-    )
-    .await;
-    let unread_receipt = unread["postcondition"].as_str().expect("a postcondition");
+    // **Refuse each read of the borrow in turn**, on a fresh bot each time: the write makes
+    // several reads of the State and only one of them is the runs the receipt counts, and which
+    // one it is is not this case's to know. A refused read that blocks the write is no answer
+    // here; the receipts that land must keep the notice, and at least one says why it counts the
+    // room without ageing.
+    let mut unreadable_receipts = 0;
+    for nth in 1..=reads_of_a_borrow {
+        let other: &'static str = Box::leak(format!("bot:mcp-seats-update-{nth}").into_boxed_str());
+        let other_sid = a_full_room(other).await;
+        faults.fail_after_reads(nth);
+        let answer = json_of(
+            &jojobot
+                .capture(Parameters(borrow(
+                    other,
+                    &other_sid,
+                    "thing:the-fern",
+                    "the fern needs water",
+                )))
+                .await
+                .expect("capture answers"),
+        );
+        faults.fail_after_reads(0);
+        let Some(receipt) = answer["postcondition"].as_str() else {
+            continue;
+        };
+        if !receipt.contains("could not be read") {
+            continue;
+        }
+        unreadable_receipts += 1;
+        assert!(
+            receipt.contains("2 of 1"),
+            "the reserve notice vanished with the runs: {receipt}"
+        );
+    }
     assert!(
-        unread_receipt.contains("2 of 1"),
-        "the reserve notice vanished with the runs: {unread_receipt}"
-    );
-    assert!(
-        unread_receipt.contains("could not be read"),
-        "the notice did not say it was counted without the runs: {unread_receipt}"
+        unreadable_receipts > 0,
+        "no refused read left a receipt that says the runs could not be read"
     );
 }
 

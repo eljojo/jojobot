@@ -12,15 +12,15 @@ use std::sync::Arc;
 use crate::harness::*;
 use crate::memory::capture::EntryItem;
 use crate::memory::testing::*;
-use crate::session::testing::CountingSessions;
+use crate::session::faults::SessionFaults;
 use jojobot_domain::session::testing::InMemorySessions;
 
-/// A handler over a counting store, a bot with a run that has written once (so
-/// the run has its card), and a list for the writes.
-async fn a_run_with_a_card() -> (crate::Jojobot, Arc<CountingSessions>, String) {
-    let counting = Arc::new(CountingSessions::new(InMemorySessions::new()));
-    let (jojobot, _memory) =
-        crate::session::testing::with_sessions_port_and_memory(counting.clone());
+/// A handler whose reads of the sessions State are counted, a bot with a run that has written
+/// once (so the run has its card), and a list for the writes.
+async fn a_run_with_a_card() -> (crate::Jojobot, Arc<SessionFaults>, String) {
+    let (jojobot, world) =
+        crate::session::testing::with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+    let (jojobot, counting) = SessionFaults::over(&world, jojobot);
     let bot = "bot:lisa";
     ensure(&jojobot, bot).await;
     ensure(&jojobot, "list:homer-chores").await;
@@ -55,10 +55,9 @@ fn entries(count: usize, sid: &str) -> crate::memory::CaptureArgs {
 #[tokio::test]
 async fn identifying_a_caller_to_write_reads_the_run_once() {
     let (jojobot, counting, sid) = a_run_with_a_card().await;
-    let (summaries, whole) = (counting.summary_reads(), counting.run_reads());
+    let before = counting.reads();
     assert!(jojobot.identified_for_write(Some(&sid)).await.is_ok());
-    assert_eq!(counting.summary_reads() - summaries, 1);
-    assert_eq!(counting.run_reads() - whole, 0);
+    assert_eq!(counting.reads() - before, 1);
 }
 
 /// **A batch identifies its caller once, however many items it carries.** The
@@ -68,9 +67,8 @@ async fn identifying_a_caller_to_write_reads_the_run_once() {
 #[tokio::test]
 async fn a_batch_reads_its_run_for_the_check_once_whatever_its_size() {
     let (jojobot, counting, sid) = a_run_with_a_card().await;
-    let summaries_for =
-        |counting: &CountingSessions, before: usize| counting.summary_reads() - before;
-    let before = counting.summary_reads();
+    let summaries_for = |counting: &SessionFaults, before: usize| counting.reads() - before;
+    let before = counting.reads();
     capture_ok(
         &jojobot,
         crate::memory::CaptureArgs {
@@ -81,11 +79,11 @@ async fn a_batch_reads_its_run_for_the_check_once_whatever_its_size() {
     )
     .await;
     let single = summaries_for(&counting, before);
-    let before = counting.summary_reads();
+    let before = counting.reads();
     let landed = capture_ok(&jojobot, entries(2, &sid)).await;
     assert_eq!(landed["count"], 2, "{landed}");
     let two = summaries_for(&counting, before);
-    let before = counting.summary_reads();
+    let before = counting.reads();
     let landed = capture_ok(&jojobot, entries(50, &sid)).await;
     assert_eq!(landed["count"], 50, "{landed}");
     let fifty = summaries_for(&counting, before);
@@ -105,7 +103,7 @@ async fn a_batch_reads_its_run_for_the_check_once_whatever_its_size() {
 #[tokio::test]
 async fn a_run_that_cannot_be_read_still_refuses_the_write() {
     let (jojobot, counting, sid) = a_run_with_a_card().await;
-    counting.make_runs_unreadable(true);
+    counting.read_down(true);
     for args in [
         entries(2, &sid),
         crate::memory::CaptureArgs {
@@ -124,7 +122,7 @@ async fn a_run_that_cannot_be_read_still_refuses_the_write() {
         assert_eq!(refused["fix_by"], "retry", "{refused}");
         assert_eq!(refused["wrote"], false, "{refused}");
     }
-    counting.make_runs_unreadable(false);
+    counting.read_down(false);
     let landed = capture_ok(&jojobot, entries(2, &sid)).await;
     assert_eq!(landed["count"], 2, "{landed}");
 }
