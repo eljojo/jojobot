@@ -39,16 +39,6 @@ test_file_bytes = 100000
 base = "deploy-9.2.4"
 
 [[retirement]]
-paths = ["crates/jojobot-adapters/src/dolt/memory/import_rows.rs", "crates/jojobot-adapters/src/dolt/memory/adopt.rs"]
-step = "9.3.6"
-fate = "delete"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/fold.rs"]
-step = "9.3.6"
-fate = "delete"
-
-[[retirement]]
 paths = ["crates/jojobot-adapters/src/fold/sessions.rs"]
 step = "9.3.7"
 fate = "delete"
@@ -72,11 +62,6 @@ fate = "move"
 paths = ["crates/jojobot-adapters/src/dolt/sessions*"]
 step = "9.3.7"
 fate = "move"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/dolt/memory.rs", "crates/jojobot-adapters/src/dolt/memory/*"]
-step = "9.3.6"
-fate = "unsettled"
 
 [[retirement]]
 paths = ["crates/jojobot-adapters/src/writer/requests.rs"]

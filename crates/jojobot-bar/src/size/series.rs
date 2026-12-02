@@ -927,24 +927,25 @@ mod real;
         // Real production files and the entry each belongs to, read through
         // `held_from`'s gating. A file with no entry belongs to no pool.
         let files: Vec<(String, Option<usize>)> = [
-            ("fold.rs", Some(1)),
-            ("fold/sessions.rs", Some(2)),
-            ("observe/sessions.rs", Some(3)),
-            ("observe/teachings.rs", Some(3)),
-            ("search/decorators.rs", Some(3)),
-            ("fold/claims_view.rs", Some(5)),
-            ("dolt/sessions.rs", Some(6)),
-            ("dolt/sessions/moments.rs", Some(6)),
-            ("dolt/memory.rs", Some(7)),
-            ("dolt/memory/writer.rs", Some(7)),
-            ("writer/requests.rs", Some(8)),
+            ("fold/sessions.rs", Some(0)),
+            ("observe/sessions.rs", Some(1)),
+            ("observe/teachings.rs", Some(1)),
+            ("search/decorators.rs", Some(1)),
+            ("fold/claims_view.rs", Some(3)),
+            ("dolt/sessions.rs", Some(4)),
+            ("dolt/sessions/moments.rs", Some(4)),
+            ("writer/requests.rs", Some(5)),
+            ("fold/mod.rs", None),
+            ("dolt/lease_note.rs", None),
+            ("dolt/memory_boot.rs", None),
+            ("dolt/run_bots.rs", None),
             ("fold/uncertain.rs", None),
             ("observe.rs", None),
             ("dolt/ids.rs", None),
         ]
         .iter()
         .map(|(path, entry)| (format!("{a}/{path}"), *entry))
-        .chain([("crates/jojobot-forward/src/lib.rs".to_string(), Some(4))])
+        .chain([("crates/jojobot-forward/src/lib.rs".to_string(), Some(2))])
         .collect();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let texts: Vec<(String, String)> = files
@@ -973,13 +974,8 @@ mod real;
             assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
         }
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
-        let (delete, mv, unsettled) = (Fate::Delete, Fate::Move, Fate::Unsettled);
-        assert_eq!(
-            fates,
-            vec![
-                delete, delete, delete, delete, delete, mv, mv, unsettled, mv
-            ]
-        );
+        let (delete, mv) = (Fate::Delete, Fate::Move);
+        assert_eq!(fates, vec![delete, delete, delete, mv, mv, mv]);
     }
 
     /// A glob that matches nothing counts 0 without a word, so a typo in the
