@@ -662,7 +662,7 @@ async fn unstable_a_recall_never_returns_a_run_and_still_reads_a_card_beside_it(
     support::ui_board::seed_log_run(
         &served.session_log,
         "bot:assistant",
-        "rd01",
+        "gamma",
         "mowing",
         jiff::Timestamp::now(),
         &[],
@@ -677,7 +677,7 @@ async fn unstable_a_recall_never_returns_a_run_and_still_reads_a_card_beside_it(
 
     for body in [
         json!({"kind": "session"}),
-        json!({"subject": "session:rd01"}),
+        json!({"subject": "session:gamma"}),
     ] {
         let (status, runs) = call(&served, &token, "recall", body.clone()).await;
         assert!(
