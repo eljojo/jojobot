@@ -210,9 +210,11 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
         first.fields.get("settings_record").map(String::as_str),
         Some("true")
     );
+    let writer = writing_as(&jojobot);
+    crate::session::testing::stand_up_the_bot_of(&jojobot, &writer).await;
     for value in ["off", "on"] {
         let args: UpdateEntityArgs = serde_json::from_value(serde_json::json!({
-            "handle": "bot:gamma", "sets": {"example_mode": value}, "sid": writing_as(&jojobot)
+            "handle": "bot:gamma", "sets": {"example_mode": value}, "sid": writer
         }))
         .unwrap();
         let answer = json_of(&jojobot.update_entity(Parameters(args)).await.unwrap());
