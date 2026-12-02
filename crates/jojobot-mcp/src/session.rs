@@ -15,8 +15,12 @@ use crate::*;
 pub mod amend_journal;
 pub mod challenge;
 pub mod declined;
+#[cfg(test)]
+pub(crate) mod faults;
 pub mod journal;
 pub mod list_runs;
+#[cfg(test)]
+pub(crate) mod probes;
 pub(crate) mod renewals;
 pub mod role_write;
 #[cfg(test)]

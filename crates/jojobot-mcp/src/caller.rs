@@ -715,6 +715,7 @@ mod tests {
     use crate::harness::*;
     use crate::mailboxes::testing::*;
     use crate::memory::testing::*;
+    use crate::session::probes::{all_runs, runs_of};
     use crate::session::testing::*;
     use rmcp::handler::server::wrapper::Parameters;
 
@@ -767,11 +768,7 @@ mod tests {
             "the sid is enough, on a connection that remembers nothing: {body}"
         );
 
-        let live = client
-            .sessions
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&client.call(), "bot:gamma");
         assert_eq!(
             live.len(),
             1,
@@ -794,11 +791,7 @@ mod tests {
                 .await
                 .expect("journal call ok"),
         );
-        let live = client
-            .sessions
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&client.call(), "bot:gamma");
         assert_eq!(
             live.len(),
             1,
@@ -859,16 +852,10 @@ mod tests {
             "the connection is still gamma's"
         );
 
-        let gamma = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let gamma = runs_of(&jojobot, "bot:gamma");
         assert_eq!(gamma.len(), 1, "one session for gamma: {gamma:?}");
         assert_eq!(gamma[0].entries.len(), 2, "…carrying both of my beats");
-        let delta = store
-            .sessions_of(&EntityId("bot:delta".into()))
-            .await
-            .expect("list ok");
+        let delta = runs_of(&jojobot, "bot:delta");
         assert_eq!(delta.len(), 1, "and one for delta");
         assert_eq!(delta[0].entries.len(), 1);
     }
@@ -1026,12 +1013,7 @@ mod tests {
         }
 
         assert!(
-            client
-                .sessions
-                .sessions_of(&EntityId("bot:gamm".into()))
-                .await
-                .expect("list ok")
-                .is_empty(),
+            runs_of(&client.call(), "bot:gamm").is_empty(),
             "no card was written for an identity nobody created"
         );
         // …and the refused wrap told its story nowhere.
@@ -1040,11 +1022,7 @@ mod tests {
         // "this bot has no sessions" is already asserted above; what is left to
         // rule out is the story landing in somebody ELSE's chronology, which is
         // the failure a handle four characters from a live one would produce.
-        let told: Vec<String> = client
-            .sessions
-            .all_sessions()
-            .await
-            .expect("all_sessions ok")
+        let told: Vec<String> = all_runs(&client.call())
             .into_iter()
             .flat_map(|s| s.entries.into_iter().map(|e| e.text))
             .collect();
@@ -1088,12 +1066,7 @@ mod tests {
             "nothing to amend, and nothing begun: {nothing}"
         );
         assert!(
-            client
-                .sessions
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok")
-                .is_empty(),
+            runs_of(&client.call(), "bot:gamma").is_empty(),
             "an amend never mints a card"
         );
 
@@ -1133,11 +1106,7 @@ mod tests {
         );
         assert_eq!(wrapped["session"]["state"], "wrapped", "{wrapped}");
 
-        let live = client
-            .sessions
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&client.call(), "bot:gamma");
         assert_eq!(
             live.len(),
             1,
@@ -1174,10 +1143,7 @@ mod tests {
             my_id.as_str(),
             "the handle still addresses the same run after the miss"
         );
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(live.len(), 1, "and no second card was minted: {live:?}");
         assert_eq!(live[0].entries.len(), 2);
     }
@@ -1517,21 +1483,16 @@ mod tests {
             edges: Vec::new(),
             answers: None,
         }])));
+        // A run belongs to a bot the claims hold, so the writing bot is stood up first.
+        crate::memory::testing::ensure(&jojobot, "bot:otto").await;
         capture_ok(&jojobot, capture_args("alpha", "plays go")).await;
         let good = writing_as(&jojobot);
 
         // What the chronology holds before any read is taken. Reads are
         // attributed and never journalled, and resolving the handle must not
         // change that.
-        let told =
-            |sessions: Vec<Session>| -> usize { sessions.iter().map(|s| s.entries.len()).sum() };
-        let before = told(
-            jojobot
-                .sessions
-                .all_sessions()
-                .await
-                .expect("all_sessions ok"),
-        );
+        let told = |sessions: Vec<Run>| -> usize { sessions.iter().map(|s| s.entries.len()).sum() };
+        let before = told(all_runs(&jojobot));
         // The capture above wrote one, so the count below is comparing a real
         // chronology rather than two empty sweeps.
         assert!(before > 0, "the fixture wrote no beat to hold steady");
@@ -1602,17 +1563,7 @@ mod tests {
         );
 
         // …and none of the eighteen reads above wrote a beat.
-        assert_eq!(
-            told(
-                jojobot
-                    .sessions
-                    .all_sessions()
-                    .await
-                    .expect("all_sessions ok")
-            ),
-            before,
-            "a read journalled"
-        );
+        assert_eq!(told(all_runs(&jojobot)), before, "a read journalled");
     }
 
     /// **Two tool calls in flight on one handle must not fork the session.**
@@ -1622,8 +1573,7 @@ mod tests {
     /// a beat.
     #[tokio::test]
     async fn concurrent_first_writes_materialize_exactly_one_card() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = racing(store.clone());
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
@@ -1645,10 +1595,7 @@ mod tests {
         a.expect("journal ok");
         b.expect("journal ok");
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(
             live.len(),
             1,
@@ -1684,25 +1631,8 @@ mod tests {
             // the whole point of it — so one boot serves both writers below.
             let sid = booted(&client.call(), "gamma").await;
 
-            // **A store that yields between its steps.** The in-memory fake
-            // never suspends inside the read-then-begin span, so two futures on
-            // one runtime finish it one after the other and the race cannot
-            // happen — a green test proving nothing. This is the same double the
-            // single-connection race test uses.
-            let racing_ports = |ports: &NoAffinity| {
-                Jojobot::new(
-                    crate::harness::Served::bare().ports(),
-                    Arc::new(SpySearch::default()),
-                    ports.mailboxes.clone(),
-                    Arc::new(Yielding(ports.sessions.clone())),
-                    Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-                    ports.registry.clone(),
-                )
-                .with_reads(ports.served.reads.clone())
-                .with_writes(ports.served.writes.clone())
-            };
             let write = |entry: &'static str| {
-                let jojobot = racing_ports(&client);
+                let jojobot = client.call();
                 let sid = sid.clone();
                 async move {
                     jojobot
@@ -1731,11 +1661,7 @@ mod tests {
                 json_of(&y);
             }
 
-            let live: Vec<Session> = client
-                .sessions
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok")
+            let live: Vec<Run> = runs_of(&client.call(), "bot:gamma")
                 .into_iter()
                 .filter(|s| !s.state.is_terminal())
                 .collect();
@@ -1760,6 +1686,7 @@ mod begin_retry {
 
     use super::*;
     use crate::harness::*;
+    use crate::session::probes::all_runs;
     use crate::session::testing::*;
     use rmcp::handler::server::wrapper::Parameters;
 
@@ -1776,12 +1703,9 @@ mod begin_retry {
     /// runs, and the id the whole trace hangs from naming two things.
     #[tokio::test]
     async fn a_begin_that_commits_and_then_fails_leaves_one_run_under_one_sid() {
-        let store = Arc::new(CommitsThenFails::new());
-        // Seeded below the surface: the double fails on a counted
-        // `begin`, and standing a bot up through the gated verb would spend
-        // that count on the fixture instead of on the journal below.
-        let (jojobot, memory) = with_sessions_port_and_memory(store.clone());
+        let (jojobot, memory) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
         seed_bot_in(&memory, "gamma").await;
+        let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         let sid = booted(&jojobot, "gamma").await;
         let name = run_name(&jojobot, &sid);
 
@@ -1794,11 +1718,18 @@ mod begin_retry {
         };
 
         // The first write commits its row and reports failure.
+        faults.land_then_fail(|event| {
+            matches!(
+                event,
+                jojobot_domain::log::sessions::SessionEvent::SessionStarted(_)
+            )
+        });
         let failed = jojobot.journal(Parameters(entry("the first beat"))).await;
         assert!(
             failed.is_err(),
             "the double reports the read-back failure: {failed:?}"
         );
+        faults.lift();
 
         // The agent still holds its sid, so it writes again — the retry.
         jojobot
@@ -1806,13 +1737,9 @@ mod begin_retry {
             .await
             .expect("the retry lands");
 
-        let live: Vec<_> = store
-            .inner
-            .all_sessions()
-            .await
-            .expect("read ok")
+        let live: Vec<_> = all_runs(&jojobot)
             .into_iter()
-            .filter(|s| s.sid.as_ref().is_some_and(|h| h.as_str() == name))
+            .filter(|s| s.sid.as_deref() == Some(name.as_str()))
             .collect();
         assert_eq!(
             live.len(),

@@ -175,43 +175,6 @@ pub(crate) async fn journal_entry(jojobot: &Jojobot, sid: &str, entry: &str) -> 
     body
 }
 
-/// A session store whose **first `begin` commits and then fails** — the shape
-/// a real store takes when its write lands and its read-back does not.
-///
-/// `put` is a write followed by a read: a dropped response or a transient fault
-/// on the second call returns `Err` with the row already on the page. Nothing
-/// distinguishes that from a write that never happened, so the caller retries
-/// with the handle it still holds. This double is the only way to see it.
-pub(crate) struct CommitsThenFails {
-    pub(crate) inner: Arc<InMemorySessions>,
-    pub(crate) failed_once: Mutex<bool>,
-}
-
-impl CommitsThenFails {
-    pub(crate) fn new() -> Self {
-        Self {
-            inner: Arc::new(InMemorySessions::new()),
-            failed_once: Mutex::new(false),
-        }
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_sessions, via = inner)]
-impl Sessions for CommitsThenFails {
-    async fn begin(&self, new: NewSession) -> Result<Session, SessionError> {
-        // The write lands either way — that is the whole point.
-        let begun = self.inner.begin(new).await?;
-        let mut failed = self.failed_once.lock().expect("lock");
-        if !*failed {
-            *failed = true;
-            return Err(SessionError::Store(
-                "the row committed and the read-back did not".into(),
-            ));
-        }
-        Ok(begun)
-    }
-}
-
 /// A session store whose `close` refuses until it is told not to — the
 /// transient failure a wrap is most likely to meet, and the only one that
 /// leaves both writes already done.
