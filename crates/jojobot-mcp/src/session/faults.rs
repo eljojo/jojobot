@@ -43,6 +43,21 @@ impl SessionFaults {
         (jojobot, faults)
     }
 
+    /// How many times the State has been lent so far.
+    pub(crate) fn reads(&self) -> usize {
+        self.reads.load(SeqCst)
+    }
+
+    /// Refuse to lend the State on the `n`th read from now, once.
+    pub(crate) fn fail_after_reads(&self, n: usize) {
+        self.fail_at.store(self.reads() + n, SeqCst);
+    }
+
+    /// Whether every read is refused.
+    pub(crate) fn read_down(&self, on: bool) {
+        self.down.store(on, SeqCst);
+    }
+
     /// Refuse every batch that holds an event this picks out.
     pub(crate) fn refuse(&self, kind: impl Fn(&SessionEvent) -> bool + Send + Sync + 'static) {
         *self.refusing.lock().expect("the refusal") = Some(Box::new(kind));
@@ -114,5 +129,41 @@ impl FamilyPort for SessionFaults {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::testing::*;
+
+    /// **The wrapper counts the reads the State is lent for, refuses the one it is told to,
+    /// and refuses all of them while it is down.** Each is asserted beside the read that goes
+    /// through, so a wrapper that refuses everything or nothing fails here.
+    #[tokio::test]
+    async fn the_wrapper_counts_reads_and_refuses_the_one_it_is_told_to() {
+        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, faults) = SessionFaults::over(&served, jojobot);
+        let lend = || jojobot.session_log.read(|_| ());
+
+        let before = faults.reads();
+        assert!(lend().is_some());
+        assert_eq!(faults.reads(), before + 1, "a read is counted");
+
+        faults.fail_after_reads(2);
+        assert!(
+            lend().is_some(),
+            "the read before the named one goes through"
+        );
+        assert!(lend().is_none(), "the named read is refused");
+        assert!(lend().is_some(), "and only that one");
+
+        faults.read_down(true);
+        assert!(
+            lend().is_none() && lend().is_none(),
+            "every read while it is down"
+        );
+        faults.read_down(false);
+        assert!(lend().is_some(), "and they answer again when it is not");
     }
 }
