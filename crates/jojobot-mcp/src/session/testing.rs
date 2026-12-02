@@ -1302,3 +1302,203 @@ pub(crate) async fn seed_key(jojobot: &Jojobot, bot: &str, run: &str, hash: &str
         .await
         .expect("the key is issued");
 }
+
+/// **One batch put on the sessions log by a fixture**, decided by `decide` over the State the
+/// log holds, and refused loudly: a fixture that cannot put its state down is a broken case.
+async fn seed_with(
+    jojobot: &Jojobot,
+    at: jiff::Timestamp,
+    what: &'static str,
+    decide: impl FnOnce(
+        &jojobot_domain::log::sessions::State,
+    ) -> Result<
+        Vec<jojobot_domain::log::sessions::SessionEvent>,
+        jojobot_domain::session::SessionError,
+    > + Send
+    + 'static,
+) {
+    use jojobot_domain::log::{LogError, command::Prepared};
+    jojobot
+        .session_log
+        .execute(
+            None,
+            at,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |view| {
+                let events = decide(view.sessions).map_err(|e| LogError::Refused(e.to_string()))?;
+                Ok::<_, LogError>(Prepared {
+                    events,
+                    answer: ((), what.to_string()),
+                })
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{what}: {e}"));
+}
+
+/// **A beat on a run at the moment a case chose**, not now: the cases that order runs by what
+/// they wrote need it. The entry takes the next free id.
+pub(crate) async fn seed_append(
+    jojobot: &Jojobot,
+    run: &jojobot_domain::log::RunId,
+    text: &str,
+    at: jiff::Timestamp,
+) {
+    use jojobot_domain::log::sessions as reads;
+    let (run, text) = (run.clone(), text.to_string());
+    seed_with(jojobot, at, "seeded beat", move |state| {
+        let held = reads::session(state, &run)?.entries.len();
+        Ok(reads::prepare_append(
+            state,
+            &run,
+            jojobot_domain::session::EntryId(format!("e{}", held + 1)),
+            jojobot_domain::session::NewEntry::manual(text, at, None),
+        )?
+        .events)
+    })
+    .await;
+}
+
+/// **A wrapped run's wrap window**, offered with `code` and, when `open`, used. The log holds
+/// the hash of a code, so the case keeps the code it submits. The run must be wrapped and the
+/// window not yet past its two hours at `at`.
+pub(crate) async fn seed_window(
+    jojobot: &Jojobot,
+    run: &jojobot_domain::log::RunId,
+    code: &str,
+    open: bool,
+    at: jiff::Timestamp,
+) {
+    use jojobot_domain::log::sessions::{Verifier, Window, prepare_wrap_window};
+    let verifier = Verifier::try_from(jojobot_domain::session::hash_key(code))
+        .expect("a hash of a code is a verifier");
+    let mut windows = vec![Window::Offered(verifier.clone())];
+    if open {
+        windows.push(Window::Open(verifier));
+    }
+    // One write for each step, as the verbs make them: the Offered state is what admits Open.
+    for window in windows {
+        let run = run.clone();
+        seed_with(jojobot, at, "seeded wrap window", move |state| {
+            Ok(prepare_wrap_window(state, &run, window, at)?.events)
+        })
+        .await;
+    }
+}
+
+/// **A run whose key was taken away**: a key issued and retired by the wrap that took it, so
+/// the run holds none and its trail says it was wrapped. The run must exist.
+pub(crate) async fn seed_key_taken(
+    jojobot: &Jojobot,
+    run: &jojobot_domain::log::RunId,
+    at: jiff::Timestamp,
+) {
+    use jojobot_domain::log::sessions::{self as reads, IssueKey, Verifier};
+    let verifier = Verifier::try_from("2".repeat(64)).expect("a lowercase hash");
+    let (issued_to, issuing) = (run.clone(), verifier.clone());
+    seed_with(jojobot, at, "seeded key", move |state| {
+        let bot = reads::session(state, &issued_to)?.bot;
+        Ok(reads::prepare_issue_key(
+            state,
+            IssueKey {
+                run: issued_to,
+                bot,
+                verifier: issuing,
+                minted_at: at,
+                timezone: None,
+                day: None,
+            },
+        )?
+        .events)
+    })
+    .await;
+    let run = run.clone();
+    seed_with(jojobot, at, "seeded key retired", move |state| {
+        Ok(reads::prepare_retire_key(
+            state,
+            &run,
+            &verifier,
+            jojobot_domain::session::RetiredBy::Wrapped,
+            at,
+            None,
+        )?
+        .events)
+    })
+    .await;
+}
+
+/// **Every run of a bot the log holds**, newest start first, as the reads give them.
+pub(crate) fn runs_of(jojobot: &Jojobot, bot: &str) -> Vec<jojobot_domain::log::sessions::Run> {
+    let handle = format!("bot:{bot}");
+    jojobot
+        .session_log
+        .read(|view| {
+            let owner = view
+                .claims
+                .resolve(&handle)
+                .cloned()
+                .unwrap_or_else(|| panic!("the world holds no {handle}"));
+            jojobot_domain::log::sessions::sessions_of(view.sessions, &owner)
+        })
+        .expect("the State is lent")
+        .expect("the runs read")
+}
+
+/// **The run a name opens**, by the card or the stored handle the name is.
+pub(crate) fn run_named(jojobot: &Jojobot, name: &str) -> jojobot_domain::log::sessions::Run {
+    jojobot
+        .session_log
+        .read(|view| jojobot_domain::log::sessions::run_named(view.sessions, name))
+        .expect("the State is lent")
+        .expect("the run reads")
+        .unwrap_or_else(|| panic!("the log holds no run named {name}"))
+}
+
+/// **Each seed puts down what its name says**, read back through the reads a verb uses: a
+/// beat at the moment given, a wrap window that is the hash of its code, and a key taken by a
+/// wrap.
+#[tokio::test]
+async fn the_seeds_put_down_what_their_names_say() {
+    use jojobot_domain::log::sessions::{Verifier, Window};
+    let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
+    make_bot(&jojobot, "gamma").await;
+    let wrote = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1);
+    let started = wrote - jiff::SignedDuration::from_hours(3);
+
+    let wrapped = seed_run(&jojobot, "gamma", "t001", "the work", started).await;
+    seed_append(&jojobot, &wrapped, "the last word", wrote).await;
+    close_seeded(&jojobot, &wrapped, SessionState::Wrapped, wrote).await;
+    seed_window(
+        &jojobot,
+        &wrapped,
+        "wc-testtesttest",
+        true,
+        wrote + jiff::SignedDuration::from_mins(1),
+    )
+    .await;
+    let run = run_named(&jojobot, "t001");
+    assert_eq!(run.entries.len(), 1);
+    assert_eq!(run.entries[0].text, "the last word");
+    assert_eq!(
+        run.entries[0].at, wrote,
+        "the beat is at the moment the case gave"
+    );
+    let hash = Verifier::try_from(jojobot_domain::session::hash_key("wc-testtesttest"))
+        .expect("a hash of a code is a verifier");
+    assert_eq!(
+        run.window,
+        Window::Open(hash),
+        "the log holds the hash of the code"
+    );
+
+    let keyless = seed_run(&jojobot, "gamma", "t002", "no key now", started).await;
+    seed_key_taken(&jojobot, &keyless, wrote).await;
+    let retired = run_named(&jojobot, "t002").key_trail.retired;
+    assert_eq!(
+        retired.map(|retired| retired.by),
+        Some(jojobot_domain::session::RetiredBy::Wrapped),
+        "the key was taken by a wrap"
+    );
+
+    assert_eq!(runs_of(&jojobot, "gamma").len(), 2);
+}
