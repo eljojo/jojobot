@@ -1079,6 +1079,7 @@ async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
         held.projection.apply(&members[0], range.first).unwrap();
     }
     seam.applied_commit(&[], &[], &members, range.first.0, false, range.last);
+    assert_eq!(seam.lock().applied, before);
     assert!(seam.behind(), "a failed apply must require recovery");
     assert!(!seam.lend_families(&mut |_, _| panic!("partial image was lent")));
     assert!(!seam.read_claims_served(&mut |_| panic!("partial claims were lent")));
