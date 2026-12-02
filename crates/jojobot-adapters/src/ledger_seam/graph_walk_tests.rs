@@ -16,7 +16,7 @@ use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{EntityId, EntityKind, Guarded, NewEntity, NewFact};
-use jojobot_domain::session::{EntryId, JournalEntry, Session, SessionId, SessionState};
+use jojobot_domain::session::{EntryId, JournalEntry, SessionState};
 
 use super::logstore_tests::{booted, reads_of};
 use super::{Seam, SeamPort};
@@ -86,33 +86,41 @@ fn handles(found: &[Object]) -> Vec<&str> {
 
 /// A minimal run, projected as the sessions a caller hands a walk are.
 fn a_run(bot: &str, id: &str, focus: &str, text: &str) -> DocScan {
-    jojobot_domain::session::projected(&Session {
-        agent: None,
-        key_hash: None,
-        id: SessionId(id.into()),
-        sid: None,
-        bot: EntityId(bot.into()),
-        focus: focus.into(),
-        started_at: "2026-07-24T09:00:00Z".parse().expect("a timestamp"),
-        state: SessionState::Active,
-        timezone: None,
-        started_on: None,
-        served_chars: 0,
-        stated_day: None,
-        wrap_window: None,
-        charter_told_at: None,
-        key_trail: Default::default(),
-        entries: vec![JournalEntry {
-            id: EntryId("e1".into()),
-            at: "2026-07-24T09:05:00Z".parse().expect("a timestamp"),
-            on: None,
-            text: text.into(),
-            touched: None,
-            beat: None,
-            closing_focus: None,
-            closing: false,
-        }],
-    })
+    use jojobot_domain::log::sessions::{KeyTrail, Run, Window};
+    jojobot_domain::session::projected(
+        &Run {
+            run: jojobot_domain::log::RunId(id.into()),
+            id: jojobot_domain::log::SessionCardId(id.into()),
+            sid: None,
+            bot: jojobot_domain::log::ObjectId(bot.into()),
+            agent: None,
+            focus: focus.into(),
+            started_at: "2026-07-24T09:00:00Z".parse().expect("a timestamp"),
+            state: SessionState::Active,
+            timezone: None,
+            started_on: None,
+            stated_day: None,
+            served_chars: 0,
+            window: Window::Closed,
+            charter_told_at: None,
+            key_trail: KeyTrail {
+                retired: None,
+                taken_at: None,
+                displaced_by: None,
+            },
+            entries: vec![JournalEntry {
+                id: EntryId("e1".into()),
+                at: "2026-07-24T09:05:00Z".parse().expect("a timestamp"),
+                on: None,
+                text: text.into(),
+                touched: None,
+                beat: None,
+                closing_focus: None,
+                closing: false,
+            }],
+        },
+        &EntityId(bot.into()),
+    )
 }
 
 /// **A browse by one kind answers that kind alone.** The objects, what archival and a
