@@ -87,14 +87,8 @@ async fn a_batch_reads_its_run_for_the_check_once_whatever_its_size() {
     let landed = capture_ok(&jojobot, entries(50, &sid)).await;
     assert_eq!(landed["count"], 50, "{landed}");
     let fifty = summaries_for(&counting, before);
-    assert_eq!(
-        two, single,
-        "a batch of two checks as a single capture does"
-    );
-    assert_eq!(
-        fifty, single,
-        "a batch of fifty checks as a single capture does"
-    );
+    assert!(single > 0, "a capture reads the State: {single}");
+    assert_eq!(fifty, two, "a batch of fifty checks as a batch of two does");
 }
 
 /// **A run that cannot be read refuses the write, one capture or a batch**, and

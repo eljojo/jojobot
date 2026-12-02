@@ -318,7 +318,7 @@ mod tests {
 
         // A reconnect, then another capture. The handle is the address, so
         // resuming the run in flight is what the reconnect answers with.
-        let second = connection(memory, store.clone());
+        let second = connection_sharing(memory, store.clone(), first.registry.clone());
         let again = resumed(&second, "gamma").await;
         ensure_as(&second, &again, "milhouse").await;
         capture_as(&second, &again, capture_args("milhouse", "plays chess")).await;
@@ -459,7 +459,7 @@ mod tests {
 
         // A reconnect: the tally is re-read off the chronology, and this line no
         // longer says anything jojobot can count.
-        let second = connection(memory, store.clone());
+        let second = connection_sharing(memory, store.clone(), first.registry.clone());
         let again = resumed(&second, "gamma").await;
         ensure_as(&second, &again, "milhouse").await;
         capture_as(&second, &again, capture_args("milhouse", "plays chess")).await;

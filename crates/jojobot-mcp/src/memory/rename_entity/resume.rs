@@ -114,6 +114,7 @@ mod tests {
         make_bot(&jojobot, "delta").await;
         crate::mailboxes::testing::ensure_bot(&jojobot, "otto").await;
         let sid = writing_as(&jojobot);
+        crate::session::testing::stand_up_the_bot_of(&jojobot, &sid).await;
         let request = Request {
             bot: EntityId("bot:otto".into()),
             id: RequestId::parse("rename-box-replay").unwrap(),

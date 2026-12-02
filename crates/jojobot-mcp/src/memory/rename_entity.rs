@@ -410,7 +410,7 @@ mod tests {
         // **And what survives is the actual mail, not just the box's
         // name.** Read as sigma now — the same identity, the handle it
         // answers to today.
-        let reader = booted(&jojobot, "sigma").await;
+        let reader = crate::session::testing::resumed(&jojobot, "sigma").await;
         let mail = json_of(
             &jojobot
                 .read_mailbox(Parameters(ReadMailboxArgs {
