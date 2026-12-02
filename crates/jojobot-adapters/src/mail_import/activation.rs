@@ -2,15 +2,12 @@
 
 use super::*;
 use crate::writer::{Writer, sql};
-use jojobot_domain::log::{BatchId, Event, Position, SealedBatch};
+use jojobot_domain::log::Position;
 
-const BATCH_SIZE: usize = 256;
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum ImportOutcome {
-    Done { events: usize },
-    AlreadyDone,
-}
+pub use crate::import_activation::ImportOutcome;
+#[cfg(test)]
+use crate::import_activation::imported_event;
+use crate::import_activation::{Family, activate, logged};
 
 impl crate::writer::recovery::StoreError for ImportError {
     fn store(why: String) -> Self {
@@ -24,46 +21,33 @@ impl crate::writer::recovery::StoreError for ImportError {
     }
 }
 
-// The payload is its own wire form; no mirror of M1's types is maintained here.
-fn imported_event(payload: MailEvent, at: Timestamp) -> Event<MailEvent> {
-    Event {
-        written_at: Some(at),
-        ..Event::bare(payload)
+fn decode_and_apply(
+    state: &mut State,
+    bytes: &[u8],
+    position: Position,
+) -> Result<bool, ImportError> {
+    let event =
+        crate::family_codec::decode_own::<MailEvent>(bytes).map_err(|error| match error {
+            crate::family_codec::CodecError::Unknown(_, _) => ImportError::Row(error.to_string()),
+            _ => failed(error),
+        })?;
+    if let Some(event) = event {
+        state
+            .apply_in_run(
+                &event.payload,
+                event.run.as_ref().map(|run| run.0.as_str()),
+                position,
+            )
+            .map_err(failed)?;
     }
+    Ok(state.import_completed())
 }
 
-async fn logged(writer: &Writer, pool: &sql::Pool) -> Result<State, ImportError> {
-    let log = writer.shared_log(pool);
-    let mut from = Position::default();
-    let mut state = State::default();
-    loop {
-        let batches = log.read_from(from, 256).await.map_err(failed)?;
-        if batches.is_empty() {
-            return Ok(state);
-        }
-        for batch in batches {
-            for (index, bytes) in batch.members().iter().enumerate() {
-                let event = crate::family_codec::decode_own::<MailEvent>(bytes).map_err(
-                    |error| match error {
-                        crate::family_codec::CodecError::Unknown(_, _) => {
-                            ImportError::Row(error.to_string())
-                        }
-                        _ => failed(error),
-                    },
-                )?;
-                if let Some(event) = event {
-                    state
-                        .apply_in_run(
-                            &event.payload,
-                            event.run.as_ref().map(|run| run.0.as_str()),
-                            Position(batch.range().first.0 + index as u64),
-                        )
-                        .map_err(failed)?;
-                }
-            }
-            from = batch.range().last;
-        }
-    }
+fn is_partial(state: &State) -> Option<ImportError> {
+    state
+        .boxes()
+        .next()
+        .map(|_| ImportError::Row("the log holds an incomplete mail import".into()))
 }
 
 /// Completion gate for mail write jobs preparing against the replayed State.
@@ -83,7 +67,7 @@ pub async fn mail_import_done(
     let owner = writer.clone();
     let pool = sql::Pool::from(pool.clone());
     writer
-        .run(async move { Ok(logged(&owner, &pool).await?.import_completed()) })
+        .run(async move { Ok(logged(&owner, &pool, decode_and_apply).await?.1) })
         .await
 }
 
@@ -101,67 +85,25 @@ pub async fn import_mail_once(
     let former = former.to_vec();
     writer
         .run(async move {
-            let log = owner.shared_log(&pool);
-            let mut tx = pool.writer().begin().await.map_err(failed)?;
-            log.settle_on(&mut tx).await.map_err(failed)?;
-            let before = logged(&owner, &pool).await?;
-            if before.import_completed() {
-                return Ok(ImportOutcome::AlreadyDone);
-            }
-            if before.boxes().next().is_some() {
-                return Err(ImportError::Row(
-                    "the log holds an incomplete mail import".into(),
-                ));
-            }
-            let rows = read_rows(&mut tx).await?;
-            let events = map_rows(&rows, &known, &former)?;
-            let mut head = Position(log.head_in(&mut tx).await.map_err(failed)?);
-            let mut staged = Vec::new();
-            for (index, chunk) in events.chunks(BATCH_SIZE).enumerate() {
-                let members = chunk
-                    .iter()
-                    .map(|event| {
-                        crate::family_codec::encode(&imported_event(event.clone(), at))
-                            .map_err(failed)
+            activate(
+                &owner,
+                &pool,
+                at,
+                Family {
+                    prefix: "mail-import-v1",
+                    decode_and_apply,
+                    is_partial,
+                    #[cfg(test)]
+                    failure: None,
+                },
+                move |tx| {
+                    Box::pin(async move {
+                        let rows = read_rows(tx).await?;
+                        map_rows(&rows, &known, &former)
                     })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let batch = SealedBatch::seal(
-                    BatchId(format!("mail-import-v1:{index}")),
-                    head,
-                    at,
-                    1,
-                    members,
-                )
-                .map_err(failed)?;
-                staged.push(
-                    if index == 0 {
-                        log.stage(&mut tx, head, &batch).await
-                    } else {
-                        log.stage_after(&mut tx, head, &batch).await
-                    }
-                    .map_err(failed)?,
-                );
-                head = batch.range().last;
-            }
-            match sql::commit(tx).await {
-                Ok(()) => {
-                    for batch in staged {
-                        batch.committed();
-                    }
-                    if let Some(seam) = owner.seam() {
-                        seam.catch_up().await.map_err(failed)?;
-                    }
-                    Ok(ImportOutcome::Done {
-                        events: events.len(),
-                    })
-                }
-                Err(error) => {
-                    for batch in staged {
-                        batch.unknown();
-                    }
-                    Err(sql::store_error(error))
-                }
-            }
+                },
+            )
+            .await
         })
         .await
 }

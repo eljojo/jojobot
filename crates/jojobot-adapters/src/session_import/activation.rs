@@ -3,22 +3,12 @@
 use super::*;
 use crate::writer::{Writer, sql};
 use jiff::Timestamp;
+use jojobot_domain::log::Position;
 use jojobot_domain::log::sessions::{SessionEvent, State};
-use jojobot_domain::log::{BatchId, Event, Position, SealedBatch};
 use jojobot_domain::memory::{Entity, FormerHandle};
 
-const BATCH_SIZE: usize = 256;
-
-#[cfg(test)]
-tokio::task_local! {
-    static FAIL_AFTER_BATCH: (usize, std::sync::Arc<std::sync::atomic::AtomicUsize>);
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum ImportOutcome {
-    Done { events: usize },
-    AlreadyDone,
-}
+pub use crate::import_activation::ImportOutcome;
+use crate::import_activation::{Family, activate, logged};
 
 impl crate::writer::recovery::StoreError for ImportError {
     fn store(why: String) -> Self {
@@ -32,44 +22,33 @@ impl crate::writer::recovery::StoreError for ImportError {
     }
 }
 
-fn imported_event(payload: SessionEvent, at: Timestamp) -> Event<SessionEvent> {
-    Event {
-        written_at: Some(at),
-        ..Event::bare(payload)
-    }
+#[cfg(test)]
+tokio::task_local! {
+    static FAIL_AFTER_BATCH: (usize, std::sync::Arc<std::sync::atomic::AtomicUsize>);
 }
 
-async fn logged(writer: &Writer, pool: &sql::Pool) -> Result<(State, usize), ImportError> {
-    let log = writer.shared_log(pool);
-    let mut from = Position::default();
-    let mut state = State::default();
-    let mut count = 0;
-    loop {
-        let batches = log.read_from(from, 256).await.map_err(failed)?;
-        if batches.is_empty() {
-            return Ok((state, count));
-        }
-        for batch in batches {
-            for bytes in batch.members() {
-                let event =
-                    crate::family_codec::decode_own::<SessionEvent>(bytes).map_err(|error| {
-                        match error {
-                            crate::family_codec::CodecError::Unknown(_, _) => {
-                                ImportError::Row(error.to_string())
-                            }
-                            _ => failed(error),
-                        }
-                    })?;
-                if let Some(event) = event {
-                    state
-                        .apply(&event.payload)
-                        .map_err(|error| ImportError::Row(error.to_string()))?;
-                    count += 1;
-                }
-            }
-            from = batch.range().last;
-        }
+fn decode_and_apply(
+    state: &mut (State, usize),
+    bytes: &[u8],
+    _: Position,
+) -> Result<bool, ImportError> {
+    let event =
+        crate::family_codec::decode_own::<SessionEvent>(bytes).map_err(|error| match error {
+            crate::family_codec::CodecError::Unknown(_, _) => ImportError::Row(error.to_string()),
+            _ => failed(error),
+        })?;
+    if let Some(event) = event {
+        state
+            .0
+            .apply(&event.payload)
+            .map_err(|error| ImportError::Row(error.to_string()))?;
+        state.1 += 1;
     }
+    Ok(state.0.import_completed())
+}
+
+fn is_partial(state: &(State, usize)) -> Option<ImportError> {
+    (state.1 != 0).then(|| ImportError::Row("the log holds an incomplete sessions import".into()))
 }
 
 pub fn require_sessions_import(state: &State) -> Result<(), ImportError> {
@@ -87,7 +66,7 @@ pub async fn sessions_import_done(
     let owner = writer.clone();
     let pool = sql::Pool::from(pool.clone());
     writer
-        .run(async move { Ok(logged(&owner, &pool).await?.0.import_completed()) })
+        .run(async move { Ok(logged(&owner, &pool, decode_and_apply).await?.1) })
         .await
 }
 
@@ -104,77 +83,37 @@ pub async fn import_sessions_once(
     let known = known.to_vec();
     let former = former.to_vec();
     #[cfg(test)]
-    let failure = FAIL_AFTER_BATCH.try_with(Clone::clone).ok();
+    let failure = FAIL_AFTER_BATCH
+        .try_with(Clone::clone)
+        .ok()
+        .map(|(limit, seen)| {
+            (
+                limit,
+                seen,
+                ImportError::Row("injected import failure".into()),
+            )
+        });
     writer
         .run(async move {
-            let log = owner.shared_log(&pool);
-            let mut tx = pool.writer().begin().await.map_err(failed)?;
-            log.settle_on(&mut tx).await.map_err(failed)?;
-            let (before, count) = logged(&owner, &pool).await?;
-            if before.import_completed() {
-                return Ok(ImportOutcome::AlreadyDone);
-            }
-            if count != 0 {
-                return Err(ImportError::Row(
-                    "the log holds an incomplete sessions import".into(),
-                ));
-            }
-            let rows = read_rows(&mut tx).await?;
-            let events = map_rows(&rows, &known, &former)?;
-            let mut head = Position(log.head_in(&mut tx).await.map_err(failed)?);
-            let mut staged = Vec::new();
-            for (index, chunk) in events.chunks(BATCH_SIZE).enumerate() {
-                let members = chunk
-                    .iter()
-                    .map(|event| {
-                        crate::family_codec::encode(&imported_event(event.clone(), at))
-                            .map_err(failed)
+            activate(
+                &owner,
+                &pool,
+                at,
+                Family {
+                    prefix: "sessions-import-v1",
+                    decode_and_apply,
+                    is_partial,
+                    #[cfg(test)]
+                    failure,
+                },
+                move |tx| {
+                    Box::pin(async move {
+                        let rows = read_rows(tx).await?;
+                        map_rows(&rows, &known, &former)
                     })
-                    .collect::<Result<Vec<_>, _>>()?;
-                let batch = SealedBatch::seal(
-                    BatchId(format!("sessions-import-v1:{index}")),
-                    head,
-                    at,
-                    1,
-                    members,
-                )
-                .map_err(failed)?;
-                staged.push(
-                    if index == 0 {
-                        log.stage(&mut tx, head, &batch).await
-                    } else {
-                        log.stage_after(&mut tx, head, &batch).await
-                    }
-                    .map_err(failed)?,
-                );
-                head = batch.range().last;
-                #[cfg(test)]
-                if let Some((limit, seen)) = &failure {
-                    let count = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                    if count == *limit {
-                        return Err(ImportError::Row("injected import failure".into()));
-                    }
-                }
-            }
-            match sql::commit(tx).await {
-                Ok(()) => {
-                    for batch in staged {
-                        batch.committed();
-                    }
-                    if let Some(seam) = owner.seam() {
-                        seam.catch_up().await.map_err(failed)?;
-                    }
-                    Ok(ImportOutcome::Done {
-                        events: events.len(),
-                    })
-                }
-                Err(error) => {
-                    for batch in staged {
-                        batch.unknown();
-                    }
-                    Err(sql::store_error(error))
-                }
-            }
+                },
+            )
+            .await
         })
         .await
 }
