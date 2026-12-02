@@ -933,6 +933,115 @@ impl SessionRegistry {
         }
     }
 
+    /// **Rebuild from the sessions State the log holds**: every run, with the key it holds,
+    /// and the runs a boot handed a key that have not written yet. The bot of a run is read
+    /// back as the handle it wears now. A run whose bot has no handle, and a run whose name
+    /// fails the shape check, count as `unreadable`.
+    pub fn rebuild_from_log(
+        &self,
+        view: &jojobot_domain::log::projection::FamilyView<'_>,
+        now: jiff::Timestamp,
+    ) -> Result<Rebuilt, jojobot_domain::session::SessionError> {
+        use jojobot_domain::log::sessions as reads;
+        let runs = reads::all_sessions(view.sessions)?;
+        let keys: HashMap<_, _> = reads::key_verifiers(view.sessions, now)
+            .into_iter()
+            .map(|key| (key.run.clone(), key))
+            .collect();
+        let mut held = self.held.write().expect("the registry is poisoned");
+        let mut unreadable = 0;
+        let mut retired_keys = Vec::new();
+        for run in &runs {
+            let name = run.sid.clone().unwrap_or_else(|| run.id.0.clone());
+            let Some(bot) = view.claims.handle(&run.bot) else {
+                unreadable += 1;
+                continue;
+            };
+            if !is_readable_sid(&name) {
+                unreadable += 1;
+                continue;
+            }
+            let name = Sid(name);
+            let key = keys.get(&run.run).map_or(KeyState::Void, |key| {
+                KeyState::Held(key.verifier.as_str().to_string())
+            });
+            if let KeyState::Held(hash) = &key {
+                held.by_hash.insert(hash.clone(), name.0.clone());
+            }
+            let last_retired =
+                run.key_trail
+                    .retired
+                    .as_ref()
+                    .map(|retired| jojobot_domain::session::RetiredKey {
+                        hash: retired.verifier.as_str().to_string(),
+                        at: retired.at,
+                        by: retired.by,
+                    });
+            if let Some(retired) = &last_retired {
+                retired_keys.push((
+                    retired.hash.clone(),
+                    Retired {
+                        name: name.clone(),
+                        bot: bot.clone(),
+                        at: retired.at,
+                        by: retired.by,
+                    },
+                ));
+            }
+            held.by_name.insert(
+                name.0.clone(),
+                Handle {
+                    bot,
+                    name,
+                    card: Some(SessionId(run.id.0.clone())),
+                    key,
+                    zone: run.timezone.clone(),
+                    day: run.stated_day.or(run.started_on),
+                    taken_at: run.key_trail.taken_at,
+                    last_retired,
+                },
+            );
+        }
+        retired_keys.sort_by_key(|(_, retired)| retired.at);
+        for (hash, retired) in retired_keys {
+            held.remember_retired(hash, retired);
+        }
+        // **The runs a boot handed a key and that have not written yet**: no card holds
+        // them, and the State keeps the key's own record.
+        for key in reads::minted_without_a_card(view.sessions, now) {
+            let name = key.run.0.clone();
+            let hash = key.verifier.as_str().to_string();
+            let Some(bot) = view.claims.handle(&key.bot) else {
+                unreadable += 1;
+                continue;
+            };
+            if held.by_name.contains_key(&name)
+                || held.by_hash.contains_key(&hash)
+                || !is_readable_sid(&name)
+            {
+                continue;
+            }
+            held.by_hash.insert(hash.clone(), name.clone());
+            held.by_name.insert(
+                name.clone(),
+                Handle {
+                    bot,
+                    name: Sid(name),
+                    card: None,
+                    key: KeyState::Held(hash),
+                    zone: key.zone.clone(),
+                    day: key.day,
+                    taken_at: None,
+                    last_retired: None,
+                },
+            );
+        }
+        Ok(Rebuilt {
+            recovered: held.by_name.len(),
+            unreadable,
+        })
+    }
+
     /// **Put back the runs a boot handed a key and that have not written yet.**
     /// A run with a card is put back by [`rebuild_from`](Self::rebuild_from), so a
     /// name the registry already holds is left as it is. Returns how many it put
@@ -1308,5 +1417,53 @@ mod tests {
                 .knows(run.name.as_str()),
             "a held run was not remembered, so the negative above proves nothing"
         );
+    }
+
+    /// **A restart brings back, from the sessions log, each run's name and the key it held,
+    /// and the run a boot gave a key that has not written yet.** The bot of each comes back
+    /// as the handle it wears.
+    #[tokio::test]
+    async fn the_log_puts_back_each_runs_name_and_the_key_it_held() {
+        use crate::session::testing::{seed_key, seed_run};
+        let jojobot = crate::harness::handler();
+        crate::harness::make_bot(&jojobot, "otto").await;
+        let written = mint_key();
+        let unwritten = mint_key();
+        seed_run(
+            &jojobot,
+            "otto",
+            "abc234",
+            "shelving",
+            jiff::Timestamp::now(),
+        )
+        .await;
+        seed_key(&jojobot, "otto", "abc234", &hash_key(&written)).await;
+        seed_key(&jojobot, "otto", "bcd345", &hash_key(&unwritten)).await;
+
+        let registry = SessionRegistry::new();
+        let rebuilt = jojobot
+            .session_log
+            .read(|view| registry.rebuild_from_log(&view, jiff::Timestamp::now()))
+            .expect("the State is lent")
+            .expect("the runs read");
+        assert_eq!(
+            rebuilt,
+            Rebuilt {
+                recovered: 2,
+                unreadable: 0
+            }
+        );
+
+        let own = registry
+            .lookup_key(&written)
+            .expect("the key of a run that wrote opens it");
+        assert_eq!(own.name.as_str(), "abc234");
+        assert_eq!(own.bot, EntityId("bot:otto".into()));
+        assert_eq!(own.card, Some(SessionId("abc234".into())));
+        let minted = registry
+            .lookup_key(&unwritten)
+            .expect("the key of a run that has not written opens it");
+        assert_eq!(minted.name.as_str(), "bcd345");
+        assert_eq!(minted.card, None, "no card holds it yet");
     }
 }

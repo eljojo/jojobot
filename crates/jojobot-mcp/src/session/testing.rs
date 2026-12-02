@@ -1298,3 +1298,48 @@ pub(crate) async fn seeded_wrap(jojobot: &Jojobot, sid: &str) {
         .await
         .expect("the run is wrapped");
 }
+
+/// **A key issued on the log for a run**, as a boot leaves it: the run is a card already when
+/// it has written, and has none yet when it has not. `hash` is the key's hash, never the key.
+pub(crate) async fn seed_key(jojobot: &Jojobot, bot: &str, run: &str, hash: &str) {
+    use jojobot_domain::log::sessions::{IssueKey, Verifier, prepare_issue_key};
+    use jojobot_domain::log::{LogError, RunId, command::Prepared};
+    let (handle, run, hash) = (
+        format!("bot:{bot}"),
+        RunId(run.to_string()),
+        hash.to_string(),
+    );
+    let at = jiff::Timestamp::now();
+    jojobot
+        .session_log
+        .execute(
+            None,
+            at,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |view| {
+                let owner = view
+                    .claims
+                    .resolve(&handle)
+                    .cloned()
+                    .ok_or_else(|| LogError::Refused(format!("the world holds no {handle}")))?;
+                let prepared = prepare_issue_key(
+                    view.sessions,
+                    IssueKey {
+                        run,
+                        bot: owner,
+                        verifier: Verifier::try_from(hash).expect("a lowercase hash"),
+                        minted_at: at,
+                        timezone: Some("America/Toronto".to_string()),
+                        day: None,
+                    },
+                )
+                .map_err(|e| LogError::Refused(e.to_string()))?;
+                Ok::<_, LogError>(Prepared {
+                    events: prepared.events,
+                    answer: ((), "seeded key".to_string()),
+                })
+            },
+        )
+        .await
+        .expect("the key is issued");
+}
