@@ -124,6 +124,47 @@ pub(crate) struct WrittenCharter {
 }
 
 impl Jojobot {
+    /// **Keep that `author` rewrote the charter of `bot`**, on the sessions log, so the bot's
+    /// running sessions are told of it. A rewrite by the bot itself decides no event.
+    async fn note_charter_change(
+        &self,
+        bot: &EntityId,
+        author: &EntityId,
+        by_session: Option<&str>,
+    ) -> Result<(), jojobot_domain::session::SessionError> {
+        let (bot, author) = (bot.clone(), author.clone());
+        let at = self.clock().now();
+        self.session_log
+            .execute(
+                by_session.map(str::to_string),
+                at,
+                jojobot_domain::log::projection::Member::Sessions,
+                move |view| {
+                    let known = |handle: &EntityId| {
+                        view.claims
+                            .resolve(handle.as_str())
+                            .cloned()
+                            .ok_or_else(|| {
+                                jojobot_domain::session::SessionError::Refused(format!(
+                                    "no object answers to {handle}"
+                                ))
+                            })
+                    };
+                    let prepared = jojobot_domain::log::sessions::prepare_charter_change(
+                        view.sessions,
+                        known(&bot)?,
+                        known(&author)?,
+                        at,
+                    )?;
+                    Ok(jojobot_domain::log::command::Prepared {
+                        events: prepared.events,
+                        answer: ((), "charter change noted".to_string()),
+                    })
+                },
+            )
+            .await
+    }
+
     pub(crate) async fn set_charter_write(
         &self,
         actor: &Actor,
@@ -177,14 +218,7 @@ impl Jojobot {
         let noted = part(
             "charter_change",
             None,
-            self.sessions.note_charter_change(
-                bot,
-                jojobot_domain::session::CharterChange {
-                    by: author.clone(),
-                    at: self.clock().now(),
-                },
-                by_session,
-            ),
+            self.note_charter_change(bot, author, by_session),
         )
         .await;
         if let Part::Ran(Err(e)) = noted {

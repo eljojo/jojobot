@@ -113,8 +113,16 @@ impl Jojobot {
     /// Reading the charter is what ends it and nothing else does.
     async fn charter_changed(&self, sid: Option<&str>) -> Option<serde_json::Value> {
         let asking = self.caller(sid).ok()??;
-        let change = self.sessions.charter_change_of(&asking.bot).await.ok()??;
-        if change.by == asking.bot {
+        let (by, at) = self.session_log.read(|view| {
+            let own = view.claims.resolve(asking.bot.as_str())?;
+            let notice = jojobot_domain::log::sessions::charter_change(view.sessions, own)?;
+            let by = view
+                .claims
+                .handle(&notice.by)
+                .unwrap_or_else(|| EntityId(notice.by.0.clone()));
+            Some((by, notice.at))
+        })??;
+        if by == asking.bot {
             return None;
         }
         let told = match self.registry.charter_told_at(asking.sid.as_str()) {
@@ -126,16 +134,22 @@ impl Jojobot {
             // code), so any rewrite by another identity is news to it.
             None => match asking.card.as_ref() {
                 Some(card) => {
-                    let card = self.sessions.read_session(card).await.ok()?;
+                    let card = self.session_log.read(|view| {
+                        jojobot_domain::log::sessions::session_by_card(
+                            view.sessions,
+                            &jojobot_domain::log::SessionCardId(card.as_str().to_string()),
+                        )
+                        .ok()
+                    })??;
                     card.charter_told_at.unwrap_or(card.started_at)
                 }
                 None => jojobot_domain::session::NEVER_TOLD,
             },
         };
-        (change.at > told).then(|| {
+        (at > told).then(|| {
             serde_json::json!({
-                "by": change.by.as_str(),
-                "at": change.at.to_string(),
+                "by": by.as_str(),
+                "at": at.to_string(),
                 "read_with": {
                     "verb": "recall",
                     "arguments": { "subject": asking.bot.as_str(), "charter": true },
