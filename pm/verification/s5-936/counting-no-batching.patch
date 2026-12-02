@@ -1,0 +1,13 @@
+diff --git a/crates/jojobot-adapters/src/counting.rs b/crates/jojobot-adapters/src/counting.rs
+index 10d432230..3cc80829e 100644
+--- a/crates/jojobot-adapters/src/counting.rs
++++ b/crates/jojobot-adapters/src/counting.rs
+@@ -65,7 +65,7 @@ impl Counting {
+             tokio::spawn(async move {
+                 while let Some(first) = queued.recv().await {
+                     let mut batch = vec![first];
+-                    while batch.len() < BATCH
++                    while batch.len() < 1
+                         && let Ok(next) = queued.try_recv()
+                     {
+                         batch.push(next);
