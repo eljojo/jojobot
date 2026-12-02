@@ -74,3 +74,26 @@ fn a_wrap_code_opens_the_window_and_gives_the_run_a_key_together() {
     assert_eq!(resolve_verifier(&state, &hash('b'), at(4)), Some(&run));
     assert!(session(&state, &run).unwrap().takes_writes());
 }
+
+/// **A run's first write starts it and keeps the charter it was handed**, and the same call
+/// again decides nothing: the run exists and is not started twice.
+#[test]
+fn a_first_write_starts_the_run_and_keeps_its_charter_and_a_second_decides_nothing() {
+    let (mut state, mut events) = ready();
+    let told = at(5);
+    let plan = prepare_begin(&state, started(), told).unwrap();
+    assert_eq!(plan.events.len(), 2, "the start and the charter moment");
+    let run = keep(&mut state, &mut events, plan);
+    assert_eq!(session(&state, &run).unwrap().charter_told_at, Some(told));
+
+    let again = prepare_begin(&state, started(), at(9)).unwrap();
+    assert!(
+        again.events.is_empty(),
+        "a run already started decides nothing"
+    );
+    assert_eq!(
+        session(&state, &run).unwrap().charter_told_at,
+        Some(told),
+        "and the charter moment stands"
+    );
+}
