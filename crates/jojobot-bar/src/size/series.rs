@@ -360,7 +360,10 @@ pub fn gated_test_paths(path: &str, text: &str) -> Vec<String> {
             .iter()
             .find_map(|line| path_attribute(line))
         {
-            found.extend(resolve_dots(&format!("{parent}/{moved}")));
+            // An absolute value names no file below this directory.
+            if !moved.starts_with('/') {
+                found.extend(resolve_dots(&format!("{parent}/{moved}")));
+            }
             continue;
         }
         found.push(format!("{dir}/{name}.rs"));
