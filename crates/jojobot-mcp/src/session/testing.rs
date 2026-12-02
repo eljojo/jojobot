@@ -1344,15 +1344,31 @@ pub(crate) async fn seed_append(
     text: &str,
     at: jiff::Timestamp,
 ) {
+    seed_entry(
+        jojobot,
+        run,
+        jojobot_domain::session::NewEntry::manual(text, at, None),
+    )
+    .await;
+}
+
+/// [`seed_append`] for an entry a case builds whole: a closing entry, or one that carries the
+/// focus a wrap recorded.
+pub(crate) async fn seed_entry(
+    jojobot: &Jojobot,
+    run: &jojobot_domain::log::RunId,
+    entry: jojobot_domain::session::NewEntry,
+) {
     use jojobot_domain::log::sessions as reads;
-    let (run, text) = (run.clone(), text.to_string());
+    let run = run.clone();
+    let at = entry.at;
     seed_with(jojobot, at, "seeded beat", move |state| {
         let held = reads::session(state, &run)?.entries.len();
         Ok(reads::prepare_append(
             state,
             &run,
             jojobot_domain::session::EntryId(format!("e{}", held + 1)),
-            jojobot_domain::session::NewEntry::manual(text, at, None),
+            entry,
         )?
         .events)
     })
@@ -1452,6 +1468,49 @@ pub(crate) fn run_named(jojobot: &Jojobot, name: &str) -> jojobot_domain::log::s
         .expect("the State is lent")
         .expect("the run reads")
         .unwrap_or_else(|| panic!("the log holds no run named {name}"))
+}
+
+/// **A run that stopped `hours_ago` hours ago**: started then, closed abandoned, with no beat
+/// after it, so it reads as that old.
+pub(crate) async fn abandoned_seed(
+    jojobot: &Jojobot,
+    bot: &str,
+    focus: &str,
+    hours_ago: i64,
+) -> jojobot_domain::log::RunId {
+    let at = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(hours_ago);
+    let run = seed_run(
+        jojobot,
+        bot,
+        &format!("t{:03}", hours_ago.rem_euclid(1000)),
+        focus,
+        at,
+    )
+    .await;
+    close_seeded(jojobot, &run, SessionState::Abandoned, at).await;
+    run
+}
+
+/// **The handle registry rebuilt from the runs the log holds**, as a restart rebuilds it.
+pub(crate) fn rebuild_registry(jojobot: &Jojobot, registry: &sid::SessionRegistry) -> sid::Rebuilt {
+    jojobot
+        .session_log
+        .read(|view| registry.rebuild_from_log(&view, jiff::Timestamp::now()))
+        .expect("the State is lent")
+        .expect("the registry rebuilds")
+}
+
+/// **The hash of the key a run holds**, read from the log, or nothing for a run that holds none.
+pub(crate) fn key_of(jojobot: &Jojobot, run: &str) -> Option<String> {
+    jojobot
+        .session_log
+        .read(|view| {
+            jojobot_domain::log::sessions::key_verifiers(view.sessions, jiff::Timestamp::now())
+                .into_iter()
+                .find(|key| key.run.0 == run)
+                .map(|key| key.verifier.as_str().to_string())
+        })
+        .expect("the State is lent")
 }
 
 /// **Each seed puts down what its name says**, read back through the reads a verb uses: a
