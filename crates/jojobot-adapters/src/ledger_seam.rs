@@ -134,6 +134,8 @@ struct Held {
     /// A commit's outcome was not known: the log may hold a batch `state` has not
     /// applied.
     behind: bool,
+    /// A committed apply failed: no read may use the partial image before replay.
+    replay_required: bool,
     /// **The ledger and claims members a catch-up has applied**, counted. A write built on
     /// this State and met by a moved head reads the count to learn whether what moved the
     /// head was another family's (the State it was built on is the same) or this one's
@@ -146,6 +148,11 @@ struct Held {
 }
 
 impl Held {
+    fn invalidate(&mut self) {
+        self.replay_required = true;
+        self.behind = true;
+    }
+
     /// **Apply the claims members of the batch that ends at `last`**, all of them or
     /// none. A batch at or before `claims_applied` was applied already (the claims
     /// state may have read ahead of the ledgers' cursor). While the claims state is
@@ -353,6 +360,8 @@ impl Seam {
                 // The events were built from this state, so this does not happen;
                 // the log holds them and a restart replays them the same way.
                 tracing::error!(%error, "a committed ledger event could not be applied");
+                held.invalidate();
+                return;
             }
         }
         // A write that carries claims is refused while the claims state is behind
@@ -373,6 +382,8 @@ impl Seam {
             let position = Position(claims_from + claims.len() as u64 + index as u64);
             if let Err(error) = held.projection.apply(member, position) {
                 tracing::error!(%error, "a committed family member could not be applied");
+                held.invalidate();
+                return;
             }
         }
         held.applied = last;
@@ -674,6 +685,7 @@ impl Seam {
                 claims_applied,
                 claims_unreadable,
                 behind: false,
+                replay_required: false,
                 caught_up_members: 0,
                 claims_import,
             }),
@@ -709,6 +721,18 @@ impl Seam {
 
     /// Apply every committed batch after the position applied through.
     pub(crate) async fn catch_up(&self) -> Result<(), LedgerError> {
+        {
+            let mut held = self.lock();
+            if held.replay_required {
+                // A failed batch may have changed any family. Replaying its tail over
+                // that partial image can apply an event twice.
+                held.projection = Projection::default();
+                held.applied = Position(0);
+                held.claims_applied = Position(0);
+                held.claims_unreadable = None;
+                held.claims_import = false;
+            }
+        }
         loop {
             let from = self.lock().applied;
             let batches = self
@@ -717,7 +741,9 @@ impl Seam {
                 .await
                 .map_err(refused)?;
             if batches.is_empty() {
-                self.lock().behind = false;
+                let mut held = self.lock();
+                held.behind = false;
+                held.replay_required = false;
                 return Ok(());
             }
             let mut held = self.lock();
@@ -1152,7 +1178,7 @@ impl Seam {
 
     pub(crate) fn lend_families(&self, read: &mut dyn FnMut(&Projection, Position)) -> bool {
         let held = self.lock();
-        if held.claims_unreadable.is_some() || !held.claims_import {
+        if held.replay_required || held.claims_unreadable.is_some() || !held.claims_import {
             return false;
         }
         read(&held.projection, held.applied);
@@ -1170,7 +1196,7 @@ impl Seam {
         read: &mut dyn FnMut(&jojobot_domain::log::claims::State),
     ) -> bool {
         let held = self.lock();
-        if held.claims_unreadable.is_some() || !held.claims_import {
+        if held.replay_required || held.claims_unreadable.is_some() || !held.claims_import {
             return false;
         }
         read(&held.projection.claims);

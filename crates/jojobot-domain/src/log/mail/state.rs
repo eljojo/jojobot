@@ -20,6 +20,7 @@ use super::events::{
 use crate::log::{ObjectId, Position};
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 
+mod admit;
 mod check;
 
 /// Why an event cannot apply: it names something the State does not hold. Prepare never
@@ -181,18 +182,13 @@ impl State {
         run: Option<&str>,
         position: Position,
     ) -> Result<(), ApplyError> {
+        admit::admit(self, event)?;
         match event {
             MailEvent::MailboxCreated {
                 box_id,
                 name,
                 owner,
             } => {
-                if self.boxes.contains_key(box_id) {
-                    return Err(ApplyError::BoxHeld(box_id.clone()));
-                }
-                if self.names.contains_key(name) {
-                    return Err(ApplyError::NameHeld(name.clone()));
-                }
                 self.names.insert(name.clone(), box_id.clone());
                 self.box_order.push(box_id.clone());
                 self.boxes.insert(
@@ -210,10 +206,7 @@ impl State {
                 name_after,
                 ..
             } => {
-                let row = self
-                    .boxes
-                    .get_mut(box_id)
-                    .ok_or_else(|| ApplyError::UnknownBox(box_id.clone()))?;
+                let row = self.boxes.get_mut(box_id).expect("admitted box");
                 self.names.remove(&row.name);
                 row.name = name_after.clone();
                 row.owner = to_owner.clone();
@@ -226,7 +219,6 @@ impl State {
                 self.transition(transition, run, position)?
             }
             MailEvent::PushQueued { message, due_at } => {
-                self.held(message)?;
                 self.outbox.insert(
                     message.clone(),
                     PushRow {
@@ -246,10 +238,7 @@ impl State {
                 next_due,
                 ..
             } => {
-                let row = self
-                    .outbox
-                    .get_mut(message)
-                    .ok_or_else(|| ApplyError::UnknownMessage(message.clone()))?;
+                let row = self.outbox.get_mut(message).expect("admitted push");
                 if let Some(was) = row.due.take() {
                     self.due.remove(&(was, message.clone()));
                 }
@@ -265,10 +254,7 @@ impl State {
                 outcome,
                 at,
             } => {
-                let row = self
-                    .outbox
-                    .get_mut(message)
-                    .ok_or_else(|| ApplyError::UnknownMessage(message.clone()))?;
+                let row = self.outbox.get_mut(message).expect("admitted push");
                 if let Some(was) = row.due.take() {
                     self.due.remove(&(was, message.clone()));
                 }
@@ -276,14 +262,8 @@ impl State {
             }
             MailEvent::MessageImported(imported) => self.import(imported, position)?,
             MailEvent::UnreadableImported(card) => {
-                if self.holds(&card.card) {
-                    return Err(ApplyError::MessageHeld(card.card.clone()));
-                }
                 if let Some(box_id) = &card.box_id {
-                    let row = self
-                        .boxes
-                        .get_mut(box_id)
-                        .ok_or_else(|| ApplyError::UnknownBox(box_id.clone()))?;
+                    let row = self.boxes.get_mut(box_id).expect("admitted box");
                     row.counts.unreadable += 1;
                 }
                 self.unreadable.insert(card.card.clone(), (**card).clone());
@@ -302,12 +282,6 @@ impl State {
         Ok(state)
     }
 
-    fn held(&self, message: &MessageId) -> Result<&Row, ApplyError> {
-        self.messages
-            .get(message)
-            .ok_or_else(|| ApplyError::UnknownMessage(message.clone()))
-    }
-
     /// Hold a message, in the state it arrives in, and link what it replaces and answers.
     fn take_in(
         &mut self,
@@ -318,12 +292,6 @@ impl State {
         set_aside: Option<SetAside>,
         history: Vec<Step>,
     ) -> Result<(), ApplyError> {
-        if !self.boxes.contains_key(&posted.box_id) {
-            return Err(ApplyError::UnknownBox(posted.box_id.clone()));
-        }
-        if self.messages.contains_key(&posted.message) {
-            return Err(ApplyError::MessageHeld(posted.message.clone()));
-        }
         let seq = self.next_seq;
         self.next_seq += 1;
         self.messages.insert(
@@ -410,17 +378,7 @@ impl State {
         run: Option<&str>,
         position: Position,
     ) -> Result<(), ApplyError> {
-        let row = self.held(&t.message)?;
-        let expected = Stored::of(t.from).ok_or_else(|| ApplyError::WrongState {
-            message: t.message.clone(),
-            held: "a state no message is stored in".to_string(),
-        })?;
-        if row.state != expected {
-            return Err(ApplyError::WrongState {
-                message: t.message.clone(),
-                held: format!("{:?}", row.state),
-            });
-        }
+        let row = &self.messages[&t.message];
         // Setting a replacement aside gives its original back, so the original moves too.
         let replaces = match t.to {
             To::Quarantined => row.posted.supersedes.clone(),
