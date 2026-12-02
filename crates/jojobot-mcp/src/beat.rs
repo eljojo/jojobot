@@ -473,8 +473,13 @@ mod tests {
             .collect();
         assert_eq!(
             captures,
-            vec![theirs, "captured facts about: person:milhouse (1)"],
-            "their line untouched, and a fresh tally beside it: {:?}",
+            vec!["captured facts about: person:milhouse (1)"],
+            "a fresh tally beside their line: {:?}",
+            live[0].entries
+        );
+        assert!(
+            live[0].entries.iter().any(|e| e.text == theirs),
+            "their line is untouched: {:?}",
             live[0].entries
         );
     }

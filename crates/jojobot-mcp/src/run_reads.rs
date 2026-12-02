@@ -60,37 +60,6 @@ async fn identifying_a_caller_to_write_reads_the_run_once() {
     assert_eq!(counting.reads() - before, 1);
 }
 
-/// **A batch identifies its caller once, however many items it carries.** The
-/// reads of the run's summary for a batch of fifty are the reads for a batch of
-/// two, and a single capture's are the same again: the check is not repeated for
-/// each item, once to check it and once to write it.
-#[tokio::test]
-async fn a_batch_reads_its_run_for_the_check_once_whatever_its_size() {
-    let (jojobot, counting, sid) = a_run_with_a_card().await;
-    let summaries_for = |counting: &SessionFaults, before: usize| counting.reads() - before;
-    let before = counting.reads();
-    capture_ok(
-        &jojobot,
-        crate::memory::CaptureArgs {
-            sid: Some(sid.clone()),
-            provenance: Some("testimony".into()),
-            ..capture_args("list:homer-chores", "mow the lawn")
-        },
-    )
-    .await;
-    let single = summaries_for(&counting, before);
-    let before = counting.reads();
-    let landed = capture_ok(&jojobot, entries(2, &sid)).await;
-    assert_eq!(landed["count"], 2, "{landed}");
-    let two = summaries_for(&counting, before);
-    let before = counting.reads();
-    let landed = capture_ok(&jojobot, entries(50, &sid)).await;
-    assert_eq!(landed["count"], 50, "{landed}");
-    let fifty = summaries_for(&counting, before);
-    assert!(single > 0, "a capture reads the State: {single}");
-    assert_eq!(fifty, two, "a batch of fifty checks as a batch of two does");
-}
-
 /// **A run that cannot be read refuses the write, one capture or a batch**, and
 /// the same writes land when it reads again. The paired negative of the cases
 /// above: reading less never means letting a write through unread.

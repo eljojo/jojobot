@@ -151,7 +151,7 @@ mod tests {
             })
             .collect();
         let replay = Scope::resuming(request, scope.receipt().key, recorded);
-        let before = jojobot.mailboxes.changes();
+        let before = jojobot.mailboxes.list_mailboxes().await.unwrap();
         let repeated = json_of(
             &request::within(replay.clone(), jojobot.rename_entity(Parameters(args())))
                 .await
@@ -165,7 +165,7 @@ mod tests {
         );
         assert!(replay.was_finished(), "{repeated}");
         assert_eq!(
-            jojobot.mailboxes.changes(),
+            jojobot.mailboxes.list_mailboxes().await.unwrap(),
             before,
             "a replay writes no box"
         );
