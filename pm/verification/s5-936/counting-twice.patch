@@ -1,13 +1,16 @@
 diff --git a/crates/jojobot-adapters/src/counting.rs b/crates/jojobot-adapters/src/counting.rs
-index 10d432230..b07a8cc5f 100644
+index 10d432230..47bfc9b48 100644
 --- a/crates/jojobot-adapters/src/counting.rs
 +++ b/crates/jojobot-adapters/src/counting.rs
-@@ -116,7 +116,7 @@ async fn flush(log: &Log, clock: Clock, batch: Vec<Work>) {
+@@ -116,7 +116,10 @@ async fn flush(log: &Log, clock: Clock, batch: Vec<Work>) {
                          Work::Settle(_) => continue,
                      };
                      match decided {
 -                        Ok(decided) => events.extend(decided.events),
-+                        Ok(decided) => { events.extend(decided.events.clone()); events.extend(decided.events) }
++                        Ok(decided) => {
++                            events.extend(decided.events.clone());
++                            events.extend(decided.events)
++                        }
                          Err(error) => {
                              tracing::warn!(%error, "a count was refused by the sessions State")
                          }
