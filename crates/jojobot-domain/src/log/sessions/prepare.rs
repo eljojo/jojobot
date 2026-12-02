@@ -734,3 +734,78 @@ pub fn prepare_import_complete(state: &State) -> Result<Prepared<()>, SessionErr
         answer: (),
     })
 }
+
+/// **A resume takes the run over with a new key.** The key the run holds retires with `by` and
+/// the new one replaces it in one event. A run that holds none, a card from before keys
+/// existed, is given the new key. The run need not take writes: a stopped run is rekeyed
+/// before it is reopened.
+pub fn prepare_rekey(
+    state: &State,
+    run: &RunId,
+    by: RetiredBy,
+    new: Verifier,
+    at: Timestamp,
+) -> Result<Prepared<()>, SessionError> {
+    ready(state)?;
+    let row = held(state, run)?;
+    match state.keys.get(run).and_then(|key| key.verifier.clone()) {
+        Some(current) => prepare_retire_key(state, run, &current, by, at, Some(new)),
+        None => {
+            if state.verifiers.contains_key(&new) {
+                return Err(refused("the verifier already belongs to a run"));
+            }
+            Ok(Prepared {
+                events: vec![SessionEvent::SessionKeyIssued {
+                    run: run.clone(),
+                    bot: row.started.bot.clone(),
+                    verifier: new,
+                    minted_at: at,
+                }],
+                answer: (),
+            })
+        }
+    }
+}
+
+/// **The use of a wrap code**: the window of the wrapped run opens and the run takes the key
+/// the call hands out, together, so a refusal leaves the window offered and the code good.
+pub fn prepare_reopen_by_wrap_code(
+    state: &State,
+    run: &RunId,
+    code: Verifier,
+    key: Verifier,
+    at: Timestamp,
+) -> Result<Prepared<()>, SessionError> {
+    let mut events = prepare_wrap_window(state, run, Window::Open(code), at)?.events;
+    let row = held(state, run)?;
+    if state.verifiers.contains_key(&key) {
+        return Err(refused("the verifier already belongs to a run"));
+    }
+    events.push(SessionEvent::SessionKeyIssued {
+        run: run.clone(),
+        bot: row.started.bot.clone(),
+        verifier: key,
+        minted_at: at,
+    });
+    Ok(Prepared { events, answer: () })
+}
+
+/// **A run's first write makes its record**: the run starts, and the charter it was handed
+/// before it had a record is kept on it, so a restart does not forget it. A run already
+/// started decides nothing. The wrap windows of the bot's earlier runs end with the start.
+pub fn prepare_begin(
+    state: &State,
+    started: Started,
+    charter_told: Timestamp,
+) -> Result<Prepared<RunId>, SessionError> {
+    let run = started.run.clone();
+    let mut decided = prepare_start(state, started)?;
+    if !decided.events.is_empty() {
+        decided.events.push(SessionEvent::SessionChanged {
+            run,
+            change: Change::CharterTold(charter_told),
+            at: charter_told,
+        });
+    }
+    Ok(decided)
+}

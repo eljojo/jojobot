@@ -2129,9 +2129,9 @@ pub fn parse_beat(phrase: &str, entry: &JournalEntry) -> Option<Beat> {
 /// The tally this session already has, read off its chronology — what makes the
 /// one-beat-per-class rule belong to the SESSION rather than to whichever
 /// connection happens to be holding it.
-pub fn beats_of(session: &Session) -> std::collections::HashMap<&'static str, Beat> {
+pub fn beats_of(entries: &[JournalEntry]) -> std::collections::HashMap<&'static str, Beat> {
     let mut found = std::collections::HashMap::new();
-    for entry in &session.entries {
+    for entry in entries {
         let Some(class) = entry.beat.as_deref() else {
             continue;
         };
@@ -2783,7 +2783,7 @@ mod tests {
             ],
         };
 
-        let found = beats_of(&session);
+        let found = beats_of(&session.entries);
         assert_eq!(found.len(), 2, "two tallies, not four: {found:?}");
         assert_eq!(found["capture"].count, 2);
         assert_eq!(found["capture"].entry, EntryId("e2".into()));

@@ -35,4 +35,6 @@ mod check_tests;
 #[cfg(test)]
 mod prepare_tests;
 #[cfg(test)]
+mod rekey_tests;
+#[cfg(test)]
 mod tests;

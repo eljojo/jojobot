@@ -1,0 +1,76 @@
+use super::tests::{at, hash, issue, keep, ready, started};
+use super::*;
+use crate::log::RunId;
+use crate::session::{RetiredBy, SessionState};
+
+fn keyed() -> (State, Vec<SessionEvent>, RunId) {
+    let (mut state, mut events) = ready();
+    let plan = prepare_issue_key(&state, issue("abc123", "alpha", 'a')).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_start(&state, started()).unwrap();
+    keep(&mut state, &mut events, plan);
+    (state, events, RunId("abc123".into()))
+}
+
+/// **A resume rekeys a stopped run in one event**: the old key stops opening it, the new one
+/// opens it, and the trail says it was a resume. The run is closed, so the rekey does not wait
+/// for it to take writes.
+#[test]
+fn a_resume_rekeys_a_stopped_run_and_the_old_key_stops_opening_it() {
+    let (mut state, mut events, run) = keyed();
+    let plan = prepare_close(&state, &run, SessionState::Abandoned, None, at(1)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(2)).unwrap();
+    assert_eq!(plan.events.len(), 1, "one event rotates the key");
+    keep(&mut state, &mut events, plan);
+    assert_eq!(resolve_verifier(&state, &hash('a'), at(3)), None);
+    assert_eq!(resolve_verifier(&state, &hash('b'), at(3)), Some(&run));
+    let view = session(&state, &run).unwrap();
+    assert_eq!(view.key_trail.retired.unwrap().by, RetiredBy::Resumed);
+    assert_eq!(view.key_trail.taken_at, Some(at(2)));
+    // The key a run already holds is never handed to a second run.
+    assert!(prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(4)).is_err());
+}
+
+/// **A card from before keys existed holds none, and a resume gives it one.**
+#[test]
+fn a_run_that_holds_no_key_is_given_the_new_one() {
+    let (mut state, mut events) = ready();
+    let plan = prepare_start(&state, started()).unwrap();
+    keep(&mut state, &mut events, plan);
+    let run = RunId("abc123".into());
+    let plan = prepare_rekey(&state, &run, RetiredBy::Resumed, hash('b'), at(2)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(resolve_verifier(&state, &hash('b'), at(3)), Some(&run));
+}
+
+/// **The use of a wrap code opens the window and hands the run a key together.** A wrong code
+/// refuses the whole of it and leaves the window offered, so the right code is still good.
+#[test]
+fn a_wrap_code_opens_the_window_and_gives_the_run_a_key_together() {
+    let (mut state, mut events, run) = keyed();
+    let plan = prepare_close(&state, &run, SessionState::Wrapped, None, at(1)).unwrap();
+    keep(&mut state, &mut events, plan);
+    let plan = prepare_wrap_window(&state, &run, Window::Offered(hash('c')), at(2)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(
+        resolve_verifier(&state, &hash('a'), at(3)),
+        None,
+        "the wrap took the key away"
+    );
+
+    assert!(prepare_reopen_by_wrap_code(&state, &run, hash('d'), hash('b'), at(3)).is_err());
+    assert_eq!(
+        session(&state, &run).unwrap().window,
+        Window::Offered(hash('c'))
+    );
+
+    let plan = prepare_reopen_by_wrap_code(&state, &run, hash('c'), hash('b'), at(3)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(
+        session(&state, &run).unwrap().window,
+        Window::Open(hash('c'))
+    );
+    assert_eq!(resolve_verifier(&state, &hash('b'), at(4)), Some(&run));
+    assert!(session(&state, &run).unwrap().takes_writes());
+}

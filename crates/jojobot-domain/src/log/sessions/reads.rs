@@ -98,6 +98,18 @@ impl Run {
         self.state == SessionState::Active
             || (self.state == SessionState::Wrapped && matches!(self.window, Window::Open(_)))
     }
+    /// When a wrap's window ends: the window's hours after the wrap. `None` on a run that holds
+    /// no window.
+    pub fn window_ends_at(&self) -> Option<Timestamp> {
+        if self.window == Window::Closed {
+            return None;
+        }
+        self.wrapped_at()
+            .checked_add(jiff::SignedDuration::from_hours(
+                crate::session::WRAP_WINDOW_HOURS,
+            ))
+            .ok()
+    }
     pub fn window_lapsed_at(&self, now: Timestamp) -> bool {
         self.state == SessionState::Wrapped
             && self.window != Window::Closed
