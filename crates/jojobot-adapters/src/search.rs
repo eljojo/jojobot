@@ -54,7 +54,45 @@ mod decorators;
 mod distinct;
 mod passages;
 mod ranked;
-pub use decorators::{IndexedMailboxes, IndexedMemory, IndexedSessions, Refresh};
+pub use decorators::{IndexedMailboxes, IndexedMemory, IndexedRuns, IndexedSessions, Refresh};
+
+/// **A run as the index holds it**: what it ranks and shows of a run, and nothing else. Built
+/// from the log's run in the refresh that feeds the index, and private to this module's
+/// own halves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunDoc {
+    pub id: jojobot_domain::session::SessionId,
+    pub bot: jojobot_domain::memory::EntityId,
+    pub focus: String,
+    pub entries: Vec<RunEntry>,
+}
+
+/// One journal beat of a [`RunDoc`]: its id, and the words that are searched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunEntry {
+    pub id: jojobot_domain::session::EntryId,
+    pub text: String,
+}
+
+impl RunDoc {
+    /// TEMPORARY(9.3.6) `q-936-s5-sessions-on-the-corrected-shape`: the port's run, for the
+    /// SQL-fed refresh that goes with the port in the same landing.
+    pub fn of_port(session: &jojobot_domain::session::Session) -> Self {
+        RunDoc {
+            id: session.id.clone(),
+            bot: session.bot.clone(),
+            focus: session.focus.clone(),
+            entries: session
+                .entries
+                .iter()
+                .map(|entry| RunEntry {
+                    id: entry.id.clone(),
+                    text: entry.text.clone(),
+                })
+                .collect(),
+        }
+    }
+}
 
 /// The bounded candidate page per class, before pins and type annotations combine.
 fn candidate_depth(limit: usize) -> usize {
@@ -553,7 +591,7 @@ pub struct FullTextIndex {
     /// are for the other two halves. This half is refreshed before every
     /// answer, so what it is compared against decides whether an ordinary
     /// search commits the shared index or touches nothing.
-    sessions: RwLock<Vec<jojobot_domain::session::Session>>,
+    sessions: RwLock<Vec<RunDoc>>,
     /// How many session-entry documents [`ingest_sessions`](Self::ingest_sessions)
     /// has written, test-only. Counts a write regardless of whether the entry
     /// was new or a replacement — see [`session_entries_deleted`](Self::session_entries_deleted)
@@ -1160,7 +1198,19 @@ impl FullTextIndex {
         sessions: &[jojobot_domain::session::Session],
     ) -> Result<usize, MemoryError> {
         let began = self.reading_begins();
-        self.ingest_sessions_changes(sessions, began)
+        self.ingest_port_sessions_changes(sessions, began)
+    }
+
+    /// [`ingest_sessions_changes`](Self::ingest_sessions_changes) over the port's sessions,
+    /// for the cases written before the index took its own run.
+    #[cfg(test)]
+    pub fn ingest_port_sessions_changes(
+        &self,
+        sessions: &[jojobot_domain::session::Session],
+        began: ReadingPoint,
+    ) -> Result<usize, MemoryError> {
+        let runs: Vec<RunDoc> = sessions.iter().map(RunDoc::of_port).collect();
+        self.ingest_sessions_changes(&runs, began)
     }
 
     /// Bring the sessions half to what this read of the runs says, and return
@@ -1181,14 +1231,14 @@ impl FullTextIndex {
     /// one row per run id — never from concatenating two reads.
     pub fn ingest_sessions_changes(
         &self,
-        sessions: &[jojobot_domain::session::Session],
+        sessions: &[RunDoc],
         began: ReadingPoint,
     ) -> Result<usize, MemoryError> {
         use std::collections::{HashMap, HashSet};
 
         enum EntryChange {
-            Add(jojobot_domain::session::JournalEntry),
-            Replace(jojobot_domain::session::JournalEntry),
+            Add(RunEntry),
+            Replace(RunEntry),
             Remove(String),
         }
 
@@ -1204,20 +1254,19 @@ impl FullTextIndex {
                     .map(|s| (s.id.0.as_str(), s))
                     .collect::<Vec<_>>(),
             );
-            let old_by_id: HashMap<&str, &jojobot_domain::session::Session> =
+            let old_by_id: HashMap<&str, &RunDoc> =
                 mirror.iter().map(|s| (s.id.0.as_str(), s)).collect();
             let evicted_entry_counts: Vec<usize> = evict
                 .iter()
                 .map(|id| old_by_id.get(id.as_str()).map_or(0, |s| s.entries.len()))
                 .collect();
-            let entry_changes: Vec<(jojobot_domain::session::Session, Vec<EntryChange>)> = rewrite
+            let entry_changes: Vec<(RunDoc, Vec<EntryChange>)> = rewrite
                 .iter()
                 .map(|session| {
-                    let old_entries: HashMap<&str, &jojobot_domain::session::JournalEntry> =
-                        old_by_id
-                            .get(session.id.0.as_str())
-                            .map(|s| s.entries.iter().map(|e| (e.id.0.as_str(), e)).collect())
-                            .unwrap_or_default();
+                    let old_entries: HashMap<&str, &RunEntry> = old_by_id
+                        .get(session.id.0.as_str())
+                        .map(|s| s.entries.iter().map(|e| (e.id.0.as_str(), e)).collect())
+                        .unwrap_or_default();
                     let new_ids: HashSet<&str> =
                         session.entries.iter().map(|e| e.id.0.as_str()).collect();
                     // **A run that changed owner has every entry rewritten**:
@@ -2489,6 +2538,8 @@ mod mail_fixtures;
 mod mail_state;
 #[cfg(test)]
 mod reload_tests;
+#[cfg(test)]
+mod runs_state_tests;
 #[cfg(test)]
 mod scope_tests;
 #[cfg(test)]

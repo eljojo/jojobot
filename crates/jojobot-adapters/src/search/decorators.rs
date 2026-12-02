@@ -660,13 +660,111 @@ impl IndexedSessions {
         let began = self.index.reading_begins();
         let sessions = self.inner.all_sessions().await?;
         self.index
-            .ingest_sessions_changes(&sessions, began)
+            .ingest_sessions_changes(
+                &sessions
+                    .iter()
+                    .map(super::RunDoc::of_port)
+                    .collect::<Vec<_>>(),
+                began,
+            )
             .map_err(|e| jojobot_domain::session::SessionError::Store(e.to_string()))?;
         if let Some(summary) = summary {
             *self.last_scan.write().expect("session scan cache poisoned") =
                 Some((summary, epoch, sessions.clone()));
         }
         Ok(sessions)
+    }
+}
+
+/// **The session half of the index, fed from the log's State.** A refresh reads every run the
+/// sessions State holds, renders its words through the claims, and brings the index to it.
+/// A State and a names epoch it has already indexed cost no read of the runs.
+pub struct IndexedRuns {
+    log: jojobot_domain::log::command::Log,
+    index: Arc<FullTextIndex>,
+    /// The log position and the names epoch the last landed reading was taken under.
+    last: RwLock<Option<(u64, u64)>>,
+}
+
+impl IndexedRuns {
+    pub fn new(log: jojobot_domain::log::command::Log, index: Arc<FullTextIndex>) -> Self {
+        IndexedRuns {
+            log,
+            index,
+            last: RwLock::new(None),
+        }
+    }
+
+    /// Load every bot's runs. Returns how many had to be written or evicted.
+    ///
+    /// Every bot's, not the asker's: who may read a run is decided when a query asks.
+    pub fn rebuild(&self) -> Result<usize, jojobot_domain::session::SessionError> {
+        use jojobot_domain::session::SessionError;
+        let epoch = self.index.names_epoch();
+        let began = self.index.reading_begins();
+        let held = *self.last.read().expect("run scan cache poisoned");
+        let read = self
+            .log
+            .read(|view| {
+                if held == Some((view.position.0, epoch)) {
+                    return Ok(None);
+                }
+                let runs = jojobot_domain::log::sessions::all_sessions(view.sessions)?;
+                Ok::<_, SessionError>(Some((view.position.0, run_docs(view.claims, runs))))
+            })
+            .ok_or_else(|| SessionError::Store("the sessions State is not available".into()))??;
+        let Some((position, docs)) = read else {
+            return Ok(0);
+        };
+        let changed = self
+            .index
+            .ingest_sessions_changes(&docs, began)
+            .map_err(|e| SessionError::Store(e.to_string()))?;
+        *self.last.write().expect("run scan cache poisoned") = Some((position, epoch));
+        Ok(changed)
+    }
+}
+
+/// The runs as the index holds them: words rendered, the bot by the handle it wears.
+fn run_docs(
+    claims: &jojobot_domain::log::claims::State,
+    runs: Vec<jojobot_domain::log::sessions::Run>,
+) -> Vec<RunDoc> {
+    let texts: Vec<&str> = runs
+        .iter()
+        .flat_map(|run| {
+            std::iter::once(run.focus.as_str()).chain(run.entries.iter().map(|e| e.text.as_str()))
+        })
+        .collect();
+    let roster = claims.roster_for(&texts);
+    let render =
+        |text: &str| jojobot_domain::memory::mention::rendered(&roster.kinds, text, &roster);
+    runs.iter()
+        .map(|run| RunDoc {
+            id: jojobot_domain::session::SessionId(run.id.0.clone()),
+            bot: claims
+                .handle(&run.bot)
+                .unwrap_or_else(|| jojobot_domain::memory::EntityId(run.bot.0.clone())),
+            focus: render(&run.focus),
+            entries: run
+                .entries
+                .iter()
+                .map(|entry| RunEntry {
+                    id: entry.id.clone(),
+                    text: render(&entry.text),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+#[async_trait]
+impl Refresh for IndexedRuns {
+    async fn refresh(&self) {
+        // A read the State cannot answer leaves the last good one standing, and says so.
+        if self.rebuild().is_err() {
+            self.index.session_refresh_failed();
+        }
     }
 }
 

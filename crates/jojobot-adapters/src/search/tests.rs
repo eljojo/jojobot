@@ -2921,7 +2921,7 @@ async fn a_session_read_in_flight_does_not_clear_a_failure_it_predates() {
     // Loaded once, so the failure below reaches `Stale` rather than
     // `Unread` — the same reason the coverage test above rebuilds first.
     index
-        .ingest_sessions_changes(&[], index.reading_begins())
+        .ingest_port_sessions_changes(&[], index.reading_begins())
         .expect("the empty read still counts as having reached the store");
 
     // The reading begins — its point is taken here, before the failure.
@@ -2937,7 +2937,7 @@ async fn a_session_read_in_flight_does_not_clear_a_failure_it_predates() {
     // the failure — it was in flight when the store went down and never
     // saw that.
     index
-        .ingest_sessions_changes(&sessions, began)
+        .ingest_port_sessions_changes(&sessions, began)
         .expect("the read that began earlier still writes what it saw");
     assert_eq!(
         index.session_coverage(),
@@ -4544,7 +4544,7 @@ async fn a_failed_reload_after_a_session_ingest_is_made_up_by_the_retry() {
     };
     let board = |beat: &str| vec![run("s-gamma", "bot:gamma", "the kiln slice", beat)];
     index
-        .ingest_sessions_changes(
+        .ingest_port_sessions_changes(
             &board("the damper is hand cut ferretonly"),
             index.reading_begins(),
         )
@@ -4552,14 +4552,14 @@ async fn a_failed_reload_after_a_session_ingest_is_made_up_by_the_retry() {
     assert!(found("ferretonly"), "findable before anything goes wrong");
 
     index.fail_next_reload();
-    let failed = index.ingest_sessions_changes(
+    let failed = index.ingest_port_sessions_changes(
         &board("the kiln is relined tortoiseonly"),
         index.reading_begins(),
     );
     assert!(failed.is_err(), "the reload fault must surface: {failed:?}");
 
     index
-        .ingest_sessions_changes(
+        .ingest_port_sessions_changes(
             &board("the kiln is relined tortoiseonly"),
             index.reading_begins(),
         )
@@ -4589,7 +4589,7 @@ async fn a_reload_begun_before_a_commit_does_not_clear_that_commits_failed_reloa
     let board_runs = runs();
     index.during_next_reload(move || {
         other.fail_next_reload();
-        let failed = other.ingest_sessions_changes(&board_runs, other.reading_begins());
+        let failed = other.ingest_port_sessions_changes(&board_runs, other.reading_begins());
         assert!(failed.is_err(), "the other half's reload must fail");
     });
     index
@@ -4601,7 +4601,7 @@ async fn a_reload_begun_before_a_commit_does_not_clear_that_commits_failed_reloa
     );
 
     index
-        .ingest_sessions_changes(&runs(), index.reading_begins())
+        .ingest_port_sessions_changes(&runs(), index.reading_begins())
         .expect("the retry reloads");
     assert!(!index.owes_a_reload(), "the retry covers the commit");
 }

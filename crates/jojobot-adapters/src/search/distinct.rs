@@ -172,8 +172,8 @@ impl FullTextIndex {
     pub(super) fn write_session_entry(
         &self,
         writer: &IndexWriter,
-        session: &jojobot_domain::session::Session,
-        entry: &jojobot_domain::session::JournalEntry,
+        session: &super::RunDoc,
+        entry: &super::RunEntry,
     ) -> Result<(), MemoryError> {
         if self.should_fail_this_write() {
             return Err(store_err("test fault: add_document"));

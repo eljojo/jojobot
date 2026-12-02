@@ -726,19 +726,9 @@ impl From<LogError> for MailboxError {
     }
 }
 
-fn known(claims: &Claims, texts: &[&str]) -> mention::Roster {
-    let kinds = claims.kind_set();
-    let wanted = mention::wanted_by(&kinds, texts);
-    mention::Roster {
-        known: claims.names_read(&wanted).known,
-        kinds,
-        ..Default::default()
-    }
-}
-
 fn render_error(claims: &Claims, mut error: MailboxError) -> MailboxError {
     if let MailboxError::QuarantinedOnPurpose { reason, .. } = &mut error {
-        let roster = known(claims, &[reason]);
+        let roster = claims.roster_for(&[reason]);
         *reason = mention::rendered(&roster.kinds, reason, &roster);
     }
     error
@@ -755,7 +745,7 @@ fn render_messages<'a>(claims: &Claims, messages: impl Iterator<Item = &'a mut M
                     .chain(message.notes.as_deref())
             })
             .collect();
-        known(claims, &texts)
+        claims.roster_for(&texts)
     };
     for message in &mut messages {
         message.body = mention::rendered(&roster.kinds, &message.body, &roster);
@@ -782,7 +772,7 @@ fn render_history(claims: &Claims, history: &mut [MessageEvent]) {
                     .chain(event.reason.as_deref())
             })
             .collect();
-        known(claims, &texts)
+        claims.roster_for(&texts)
     };
     for event in history {
         event.notes = event
