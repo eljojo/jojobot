@@ -179,7 +179,7 @@ pub fn hash_key(key: &str) -> String {
 pub const KEY_VOID: &str = "void";
 
 /// **Why a key stopped opening its run.**
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum RetiredBy {
     /// Another session resumed the run and was handed a new key.
     Resumed,
@@ -264,7 +264,9 @@ pub struct MintedRun {
 pub const MINTED_NOTE_KEPT: jiff::SignedDuration = jiff::SignedDuration::from_hours(7 * 24);
 
 /// One chronology entry's id — minted by the store (a comment id).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct EntryId(pub String);
 
 impl EntryId {
@@ -282,7 +284,19 @@ impl std::fmt::Display for EntryId {
 
 /// Where a session sits. **The column is the state**, exactly as it is for a
 /// message — no second field to disagree with it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionState {
     /// Running, or at least never closed.
@@ -792,7 +806,7 @@ pub fn normalize_entry(entry: &str) -> String {
 }
 
 /// One entry in a session's chronology.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct JournalEntry {
     /// The store-minted id — what an amend targets.
     pub id: EntryId,

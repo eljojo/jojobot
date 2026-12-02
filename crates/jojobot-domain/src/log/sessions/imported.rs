@@ -5,14 +5,14 @@ use crate::session::{JournalEntry, RetiredBy, SessionState};
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImportedKey {
     pub verifier: Option<Verifier>,
     pub retired: Option<(Verifier, RetiredBy, Timestamp)>,
     pub taken_at: Option<Timestamp>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImportedHistory {
     pub ordinal: u64,
     pub kind: Option<String>,
@@ -20,7 +20,7 @@ pub struct ImportedHistory {
     pub at: Option<Timestamp>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImportedWording {
     pub ordinal: u64,
     pub text: String,
@@ -28,14 +28,14 @@ pub struct ImportedWording {
     pub at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImportedEntry {
     pub ordinal: u64,
     pub entry: JournalEntry,
     pub wordings: Vec<ImportedWording>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Imported {
     pub started: Started,
     pub stored_sid: Option<String>,
@@ -54,7 +54,7 @@ pub struct Imported {
     pub served_days: Vec<(Date, u64)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImportedRunUsage {
     pub run: crate::log::RunId,
     pub verb: String,
@@ -64,7 +64,7 @@ pub struct ImportedRunUsage {
     pub calls: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImportedCharterChange {
     pub ordinal: u64,
     pub by: crate::log::ObjectId,
@@ -72,7 +72,7 @@ pub struct ImportedCharterChange {
     pub at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ImportedCharter {
     pub source: String,
     pub bot: crate::log::ObjectId,

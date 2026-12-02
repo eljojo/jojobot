@@ -16,6 +16,8 @@ pub struct State {
     /// so it is not a member of [`State::apply`].
     pub claims: crate::log::claims::State,
     pub mail: crate::log::mail::State,
+    #[serde(default)]
+    pub sessions: crate::log::sessions::State,
     /// **The log holds a ledger event.** The ledger State evicts, so it cannot say. A State
     /// read back from a snapshot carries it. Nothing reads it now that no import follows a
     /// boot; it stays because the snapshot shape holds it.
@@ -27,6 +29,7 @@ pub enum Member {
     Teaching(TeachingEvent),
     Ledger(LedgerEvent),
     Mail(crate::log::Event<crate::log::mail::MailEvent>),
+    Sessions(crate::log::Event<crate::log::sessions::SessionEvent>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,6 +38,8 @@ pub enum ApplyError {
     Ledger(#[from] crate::request::events::MissingPart),
     #[error(transparent)]
     Mail(#[from] crate::log::mail::ApplyError),
+    #[error(transparent)]
+    Sessions(#[from] crate::log::sessions::ApplyError),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -43,12 +48,15 @@ pub enum CheckError {
     Ledger(#[from] crate::request::events::Unsealable),
     #[error(transparent)]
     Mail(#[from] crate::log::mail::ApplyError),
+    #[error(transparent)]
+    Sessions(#[from] crate::log::sessions::ApplyError),
 }
 
 /// The shared families and the claims they name, borrowed at one applied position.
 pub struct FamilyView<'a> {
     pub claims: &'a crate::log::claims::State,
     pub mail: &'a crate::log::mail::State,
+    pub sessions: &'a crate::log::sessions::State,
     pub position: super::Position,
 }
 
@@ -77,6 +85,7 @@ impl State {
         FamilyView {
             claims: &self.claims,
             mail: &self.mail,
+            sessions: &self.sessions,
             position,
         }
     }
@@ -92,6 +101,13 @@ impl State {
         }))?;
         self.mail.check(members.iter().filter_map(|member| {
             if let Member::Mail(event) = member {
+                Some(&event.payload)
+            } else {
+                None
+            }
+        }))?;
+        self.sessions.check(members.iter().filter_map(|member| {
+            if let Member::Sessions(event) = member {
                 Some(&event.payload)
             } else {
                 None
@@ -113,6 +129,7 @@ impl State {
                 event.run.as_ref().map(|run| run.0.as_str()),
                 position,
             )?,
+            Member::Sessions(event) => self.sessions.apply(&event.payload)?,
         }
         Ok(())
     }

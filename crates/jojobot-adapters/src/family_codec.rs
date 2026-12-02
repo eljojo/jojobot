@@ -93,8 +93,11 @@ pub fn decode_own<P: FamilyEvent>(bytes: &[u8]) -> Result<Option<Event<P>>, Code
 pub fn decode_member(
     bytes: &[u8],
 ) -> Result<Option<jojobot_domain::log::projection::Member>, CodecError> {
-    Ok(decode_own::<jojobot_domain::log::mail::MailEvent>(bytes)?
-        .map(jojobot_domain::log::projection::Member::Mail))
+    use jojobot_domain::log::projection::Member;
+    if let Some(event) = decode_own::<jojobot_domain::log::mail::MailEvent>(bytes)? {
+        return Ok(Some(Member::Mail(event)));
+    }
+    Ok(decode_own::<jojobot_domain::log::sessions::SessionEvent>(bytes)?.map(Member::Sessions))
 }
 
 /// The member's own codec. The established families keep their existing wire forms.
@@ -106,6 +109,7 @@ pub fn encode_member(
         Member::Teaching(event) => Ok(crate::teaching_log::codec::encode(event)),
         Member::Ledger(event) => Ok(crate::ledger_log::codec::encode(event)),
         Member::Mail(event) => encode(event),
+        Member::Sessions(event) => encode(event),
     }
 }
 

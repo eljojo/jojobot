@@ -6,8 +6,11 @@ use crate::log::{RunId, SessionCardId};
 use crate::session::{EntryId, RetiredBy, SessionState};
 
 /// A verifier is a hash, never a key or a wrap code. Serde uses the same admission.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(try_from = "String", into = "String")]
+#[schemars(with = "String")]
 pub struct Verifier(String);
 
 impl Verifier {
@@ -37,7 +40,7 @@ impl From<Verifier> for String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Started {
     pub run: RunId,
     pub card: SessionCardId,
@@ -48,14 +51,14 @@ pub struct Started {
     pub started_on: Option<Date>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum Window {
     Offered(Verifier),
     Open(Verifier),
     Closed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum Change {
     Focus(String),
     Timezone(Option<String>),
@@ -71,7 +74,9 @@ pub enum Change {
 }
 
 /// Counts retain the permanent bot id and the caller's day, never a server day.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct UsageKey {
     pub bot: Option<ObjectId>,
     pub run: Option<RunId>,
@@ -82,14 +87,14 @@ pub struct UsageKey {
     pub code: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RawCell {
     pub column: String,
     pub value: Option<String>,
 }
 
 /// The import keeps observations whose old NULL values cannot be reconstructed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Unreadable {
     pub run: RunId,
     pub ordinal: u64,
@@ -99,7 +104,7 @@ pub struct Unreadable {
 }
 
 /// The enum is its serde wire form. Times are passed in by the caller.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum SessionEvent {
     SessionKeyIssued {
         run: RunId,

@@ -22,7 +22,7 @@ pub enum ApplyError {
     Overflow,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub(super) struct Key {
     pub bot: ObjectId,
     pub verifier: Option<Verifier>,
@@ -33,7 +33,7 @@ pub(super) struct Key {
     pub day: Option<Date>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub(super) struct History {
     pub ordinal: u64,
     pub kind: Option<String>,
@@ -41,7 +41,7 @@ pub(super) struct History {
     pub at: Option<Timestamp>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub(super) struct Wording {
     pub ordinal: u64,
     pub text: String,
@@ -49,7 +49,7 @@ pub(super) struct Wording {
     pub at: Timestamp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub(super) struct Row {
     pub started: Started,
     pub stored_sid: Option<String>,
@@ -69,7 +69,7 @@ pub(super) struct Row {
 }
 
 /// Runtime facts only. The family is not a member of projection::State in S1.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct State {
     pub(super) runs: BTreeMap<RunId, Row>,
     pub(super) cards: BTreeMap<SessionCardId, RunId>,
@@ -78,6 +78,7 @@ pub struct State {
     pub(super) agents: BTreeMap<String, BTreeSet<RunId>>,
     pub(super) charters: BTreeMap<ObjectId, (ObjectId, Timestamp)>,
     #[serde(with = "usage_entries")]
+    #[schemars(with = "Vec<(UsageKey, u64)>")]
     pub(super) usage: BTreeMap<UsageKey, u64>,
     pub(super) served: BTreeMap<RunId, BTreeMap<Date, u64>>,
     pub(super) baselines: BTreeMap<RunId, u64>,
