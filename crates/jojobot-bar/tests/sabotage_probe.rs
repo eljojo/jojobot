@@ -5,6 +5,87 @@ mod support;
 use std::{fs, path::Path, process::Command};
 
 #[test]
+fn sabotage_probe_keeps_qualified_statements_and_skips_type_positions() {
+    let root = std::env::temp_dir().join(jojobot_bar::scratch::name("sabotage-qualified"));
+    fs::create_dir_all(&root).unwrap();
+    let target = root.join("alpha.rs");
+    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/sabotage");
+    let mut failures = Vec::new();
+    for (source, old, new, verdict) in [
+        (
+            "enum ImportedState { Read }\nenum Stored { New, Read }\n#[test]\nfn alpha() {\n    let _state = match ImportedState::Read {\n        ImportedState::Read => Stored::Read,\n    };\n}\n",
+            "ImportedState::Read => Stored::Read,",
+            "ImportedState::Read => Stored::New,",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    std::mem::drop(1);\n}\n",
+            "std::mem::drop(1);",
+            "std::mem::drop(2);",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "fn beta() {\n    std::mem::drop(1);\n}\n#[test]\nfn alpha() {}\n",
+            "std::mem::drop(1);",
+            "std::mem::drop(2);",
+            "SABOTAGE PROBE: BLIND",
+        ),
+        (
+            "fn beta(_: std::path::PathBuf) {}\n#[test]\nfn alpha() {}\n",
+            "std::path::PathBuf",
+            "String",
+            "SABOTAGE PROBE SKIPPED:",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    std::mem::drop(1);\n}\n",
+            "mem::drop",
+            "mem::forget",
+            "SABOTAGE PROBE SKIPPED:",
+        ),
+    ] {
+        fs::write(&target, source).unwrap();
+        let formatted = support::output_fenced(Command::new("rustfmt").arg(&target)).unwrap();
+        assert!(formatted.status.success(), "{formatted:?}");
+        let source = fs::read_to_string(&target).unwrap();
+        let ran = support::output_fenced(
+            Command::new(&tool)
+                .current_dir(&root)
+                .env("SABOTAGE_STATE_DIR", root.join("state"))
+                .args([target.to_str().unwrap(), old, new, "--"])
+                .args([
+                    "python3",
+                    "-c",
+                    r#"
+import pathlib, subprocess, sys
+source = pathlib.Path(sys.argv[1])
+binary = source.with_suffix('')
+formatted = subprocess.run(['rustfmt', '--check', str(source)])
+if formatted.returncode:
+    sys.exit(formatted.returncode)
+compiled = subprocess.run(['rustc', '--test', str(source), '-o', str(binary)])
+if compiled.returncode:
+    sys.exit(compiled.returncode)
+sys.exit(subprocess.run([str(binary), '--nocapture']).returncode)
+"#,
+                ])
+                .arg(&target),
+        )
+        .unwrap();
+        let said = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        if !ran.status.success() || !said.contains("VERDICT GREEN") || !said.contains(verdict) {
+            failures.push(format!("{old}: wanted {verdict}\n{said}"));
+        }
+        assert_eq!(fs::read_to_string(&target).unwrap(), source);
+    }
+    fs::remove_dir_all(root).unwrap();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn sabotage_probe_reads_its_named_log_and_keeps_unmeasured_runs_unmeasured() {
     let root = std::env::temp_dir().join(format!("sabotage-probe-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();

@@ -710,7 +710,7 @@ fn a_run_that_stopped_before_any_test_ran_is_refused_not_called_red() {
 /// so and does not call the site blind.
 #[test]
 fn a_probe_run_where_no_test_ran_is_not_called_blind() {
-    let held = "the answer is 41\nand a second line\n";
+    let held = "let alpha = 41;\n";
     let path = a_file("probe-empty", held);
     let one = a_file("probe-empty-one", ONE_TEST_MATCHED);
     let none = a_file("probe-empty-none", NO_TEST_MATCHED);
@@ -722,8 +722,8 @@ fn a_probe_run_where_no_test_ran_is_not_called_blind() {
     let (said, code) = sabotage_with_state(
         &private_state("probe-empty"),
         &path,
-        "41",
-        "42",
+        "let alpha = 41;",
+        "let alpha = 42;",
         &[
             "sh",
             "-c",

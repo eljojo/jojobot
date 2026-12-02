@@ -614,31 +614,33 @@ MARKER = "SABOTAGE-PROBE-REACHED-THIS-SITE"
 PANIC = f'panic!("{MARKER}")'
 
 
-def probe_text(old):
+def probe_text(old, before):
     """**A `panic!` that can stand where `old` stood**, or `None`.
 
-    Two shapes, because two cover nearly every site a sabotage names and a
-    third rule would be guessing at Rust with a regular expression.
-
-    `key: value,` keeps its key and its comma: a struct field replaced whole
-    leaves the field missing and the literal broken. Anything else becomes the
-    panic alone, keeping a trailing comma or semicolon if there was one.
-
-    **Neither shape is checked for sense here.** Whether it compiles is the
-    compiler's answer, and the run below reports it as one.
+    Only complete statement lines and match arms have a known replacement
+    boundary here. A colon alone cannot distinguish a value field from a type
+    field, and the first colon of a qualified path is neither.
     """
     body = old.rstrip()
-    if not body.strip():
+    if not body.strip() or "\n" in body:
+        return None
+    start = before.index(old)
+    prefix = before[:start].rsplit("\n", 1)[-1]
+    suffix = before[start + len(body):].split("\n", 1)[0]
+    if prefix.strip() or suffix.strip():
         return None
     lead = body[: len(body) - len(body.lstrip())]
-    tail = body[-1] if body[-1:] in ",;" else ""
-    inner = body.strip().rstrip(",;")
-    key, colon, _ = inner.partition(":")
-    if colon and key.strip().replace("_", "").isalnum() and "\n" not in key:
-        return f"{lead}{key.strip()}: {PANIC}{tail or ','}"
-    if "\n" in body:
-        return None
-    return f"{lead}{PANIC}{tail}"
+    inner = body.strip()
+    arm = re.fullmatch(r"([\w:]+(?:\s*\{[^{}]*\})?\s*=>)\s*.+,", inner)
+    if arm:
+        indent = prefix + lead
+        return f"{lead}{arm[1]} {{\n{indent}    {PANIC}\n{indent}}}"
+    statement = re.match(r"(?:let\s+.+?=|return\b|(?:\w+::)*\w+!?\s*\()", inner)
+    if statement and inner.endswith(";"):
+        if inner.startswith("let "):
+            return f"{lead}{statement[0]} {PANIC};"
+        return f"{lead}{PANIC};"
+    return None
 
 
 DEPENDED_ON = "DEPENDED ON"
@@ -860,10 +862,10 @@ def self_check():
 
 def probe(path, before, old, command, stop):
     """**Which kind of green that was**, printed and never enforced."""
-    text = probe_text(old)
+    text = probe_text(old, before)
     if text is None:
         print(
-            "SABOTAGE PROBE SKIPPED: no panic can be written at this site, so which kind of "
+            f"SABOTAGE PROBE SKIPPED: {path}: {old!r}: no panic can be written at this site, so which kind of "
             "green this is was not measured",
             flush=True,
         )
