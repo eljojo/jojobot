@@ -19,8 +19,6 @@ use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact, Provenance};
-use jojobot_domain::session::Sessions;
-use jojobot_domain::session::testing::InMemorySessions;
 use tokio_util::sync::CancellationToken;
 
 use super as support;
@@ -379,7 +377,6 @@ pub async fn seed_log_served(
 pub struct LogBoard {
     pub stack: support::log_stack::LogStack,
     pub mailboxes: Arc<Mail>,
-    pub sessions: Arc<InMemorySessions>,
     /// **Set to make the State unable to answer**: the reads of [`LogBoard::reads`] are held
     /// behind a gate that is closed while this is set.
     pub state_down: Arc<std::sync::atomic::AtomicBool>,
@@ -519,9 +516,7 @@ pub async fn seeded_log_board_at(clock: jojobot_domain::clock::Clock) -> LogBoar
 /// **Otto without a box**: the seeded roster and the bot, with no mailbox, no message and no
 /// run, for a case that builds the bot's box up from nothing.
 pub async fn otto_without_mail_over_the_log_at(clock: jojobot_domain::clock::Clock) -> LogBoard {
-    let sessions = Arc::new(InMemorySessions::new());
-    let stack =
-        support::log_stack::LogStack::boot(clock, &(sessions.clone() as Arc<dyn Sessions>)).await;
+    let stack = support::log_stack::LogStack::boot(clock).await;
     let mailboxes = stack.harness.mail.clone();
     seed_over_writes(&stack.harness.writes).await;
     let bot = EntityId("bot:otto".into());
@@ -534,7 +529,6 @@ pub async fn otto_without_mail_over_the_log_at(clock: jojobot_domain::clock::Clo
     LogBoard {
         stack,
         mailboxes,
-        sessions,
         state_down: Default::default(),
         instance_fields_down: Default::default(),
         failed_read: Default::default(),
@@ -585,12 +579,7 @@ pub async fn spawn_log_jojobot_searching(
         idp.validator_for(CLIENT_ID, allowed),
         reqwest::Client::new(),
     );
-    let served = board.stack.app_state(
-        addr,
-        board.mailboxes.clone(),
-        board.sessions.clone() as Arc<dyn Sessions>,
-        clock,
-    );
+    let served = board.stack.app_state(addr, board.mailboxes.clone(), clock);
     let search: Arc<dyn Search> = match behind {
         Some(behind) => Arc::new(BehindSearch {
             inner: served.search.clone(),

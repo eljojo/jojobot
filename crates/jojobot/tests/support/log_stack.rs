@@ -41,12 +41,7 @@ impl Opened {
     /// **Run the startup passes the binary runs** over the decorated ports: the handle
     /// registry, the shipped identities with their boxes, the instance record and the
     /// shipped types.
-    pub async fn start(
-        self,
-        clock: Clock,
-        _sessions: &Arc<dyn Sessions>,
-        mailboxes: &Arc<Mail>,
-    ) -> LogStack {
+    pub async fn start(self, clock: Clock, mailboxes: &Arc<Mail>) -> LogStack {
         let registry = jojobot::wiring::run_startup_passes(
             &self.harness.writes,
             &self.harness.reads,
@@ -67,10 +62,10 @@ impl LogStack {
     /// **A stack booted the way the binary boots one**: the kinds and the declarations the
     /// build ships, the records it supplies, then the startup passes (the handle registry,
     /// the shipped identities with their boxes, the instance record, the shipped types).
-    pub async fn boot(clock: Clock, sessions: &Arc<dyn Sessions>) -> LogStack {
+    pub async fn boot(clock: Clock) -> LogStack {
         let opened = Self::open(clock, None).await;
         let mail = opened.harness.mail.clone();
-        opened.start(clock, sessions, &mail).await
+        opened.start(clock, &mail).await
     }
 
     /// **The harness, the index over its State and the search over that index**, with no
@@ -109,13 +104,7 @@ impl LogStack {
     /// **The state a case serves from**: every memory read answers from the log's State, every
     /// write commits to it, and `search` is the index the follower keeps. `memory` is the port
     /// that still stands beside them.
-    pub fn app_state(
-        &self,
-        addr: SocketAddr,
-        mailboxes: Arc<Mail>,
-        sessions: Arc<dyn Sessions>,
-        clock: Clock,
-    ) -> AppState {
+    pub fn app_state(&self, addr: SocketAddr, mailboxes: Arc<Mail>, clock: Clock) -> AppState {
         AppState {
             apps: Default::default(),
             metrics: None,
@@ -132,7 +121,6 @@ impl LogStack {
                 jojobot_domain::clock::Clock::Real,
             )),
             mailboxes,
-            sessions,
             teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
             requests: None,
             registry: self.registry.clone(),

@@ -241,7 +241,6 @@ async fn an_old_bot(story: &Story, slug: &str, name: &str) {
         .create_mailbox(&MailboxName(slug.to_string()), &id, None)
         .await
         .expect("its box opens");
-    story.the_store_changed_underneath().await;
 }
 
 #[tokio::test]
@@ -458,7 +457,6 @@ async fn set_told_underneath(story: &Story, bot: &str, told: &[String], what: &s
         )
         .await
         .expect(what);
-    story.the_store_changed_underneath().await;
 }
 
 /// **A bot made now is told every note this build ships and sent none.** What it

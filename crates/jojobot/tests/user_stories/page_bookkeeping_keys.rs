@@ -30,7 +30,6 @@ async fn an_old_bot(story: &Story, slug: &str, name: &str) {
         .create_mailbox(&MailboxName(slug.to_string()), &id, None)
         .await
         .expect("its box opens");
-    story.the_store_changed_underneath().await;
 }
 
 /// **A bot's page holds no row for the release notes it was told.** One bot is

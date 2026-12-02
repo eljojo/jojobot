@@ -213,7 +213,7 @@ async fn main() -> anyhow::Result<()> {
         metrics.watch_reads(booted.reads.clone());
     }
     let scraped = jojobot::metrics::Ports {
-        sessions: booted.sessions.clone(),
+        sessions: booted.mailboxes.door("sessions"),
         mailboxes: booted.mailboxes.clone(),
     };
     // **The grants are resolved here, not when the configuration is read**: they
@@ -235,7 +235,6 @@ async fn main() -> anyhow::Result<()> {
         session_log: booted.mailboxes.door("sessions"),
         counting: booted.counting.clone(),
         mailboxes: booted.mailboxes,
-        sessions: booted.sessions,
         teachings: booted.teachings,
         requests: Some(booted.requests),
         registry: booted.registry,
@@ -406,9 +405,12 @@ async fn main() -> anyhow::Result<()> {
     );
     // **The counts of the calls just answered are queued, not awaited, so they
     // reach the store before it stops.** A count still queued past the grace is lost.
-    if tokio::time::timeout(TASK_GRACE, booted.counts.settle())
-        .await
-        .is_err()
+    if tokio::time::timeout(
+        TASK_GRACE,
+        jojobot_domain::usage::Counter::settle(booted.counting.as_ref()),
+    )
+    .await
+    .is_err()
     {
         tracing::warn!("queued call counts were still unsaved at the grace; they are dropped");
     }

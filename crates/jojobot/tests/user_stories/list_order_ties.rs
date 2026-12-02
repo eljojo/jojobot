@@ -42,7 +42,6 @@ async fn entries_with_one_order_key_read_by_claim_number_not_by_text() {
         };
         ids.push(fact.id.0.clone());
     }
-    story.the_store_changed_underneath().await;
     assert_eq!(
         ids[7..],
         ["f9".to_string(), "f10".to_string()],
@@ -89,7 +88,6 @@ async fn document_sections_with_one_order_key_read_by_claim_number_not_by_text()
         };
         ids.push(fact.id.0.clone());
     }
-    story.the_store_changed_underneath().await;
     assert_eq!(
         ids[8..],
         ["f9".to_string(), "f10".to_string()],

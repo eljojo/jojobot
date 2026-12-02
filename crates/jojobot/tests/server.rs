@@ -35,23 +35,17 @@ type TestPorts = (
     jojobot_domain::log::claims::Writes,
     Arc<dyn Search>,
     Arc<Mail>,
-    Arc<dyn Sessions>,
     Arc<dyn jojobot_domain::teaching::Teachings>,
 );
 
 async fn test_ports() -> TestPorts {
-    let sessions: Arc<dyn Sessions> =
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let stack =
-        support::log_stack::LogStack::boot(jojobot_domain::clock::Clock::default(), &sessions)
-            .await;
+    let stack = support::log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
     let mailboxes = stack.harness.mail.clone();
     (
         stack.harness.reads.clone(),
         stack.harness.writes.clone(),
         stack.search.clone(),
         mailboxes,
-        sessions,
         Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
     )
 }
@@ -105,7 +99,7 @@ async fn spawn_server_with<Fut: std::future::Future<Output = AppState>>(
 }
 
 async fn no_auth_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, search, mailboxes, sessions, teachings) = test_ports().await;
+    let (reads, writes, search, mailboxes, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -122,7 +116,6 @@ async fn no_auth_state(addr: SocketAddr) -> AppState {
             jojobot_domain::clock::Clock::Real,
         )),
         mailboxes,
-        sessions,
         teachings,
         requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
@@ -136,7 +129,7 @@ async fn no_auth_state(addr: SocketAddr) -> AppState {
 /// mounts and rejects unauthenticated requests. Token *acceptance* is covered by
 /// the unit golden tests in `auth.rs`.
 async fn auth_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, search, mailboxes, sessions, teachings) = test_ports().await;
+    let (reads, writes, search, mailboxes, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -157,7 +150,6 @@ async fn auth_state(addr: SocketAddr) -> AppState {
             jojobot_domain::clock::Clock::Real,
         )),
         mailboxes,
-        sessions,
         teachings,
         requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
@@ -285,7 +277,7 @@ fn allowlist_state(
 ) -> impl FnOnce(SocketAddr) -> std::pin::Pin<Box<dyn std::future::Future<Output = AppState>>> {
     move |addr| {
         Box::pin(async move {
-            let (reads, writes, search, mailboxes, sessions, teachings) = test_ports().await;
+            let (reads, writes, search, mailboxes, teachings) = test_ports().await;
             AppState {
                 apps: Default::default(),
                 metrics: None,
@@ -302,7 +294,6 @@ fn allowlist_state(
                     jojobot_domain::clock::Clock::Real,
                 )),
                 mailboxes,
-                sessions,
                 teachings,
                 requests: None,
                 registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
@@ -382,7 +373,7 @@ async fn mcp_is_open_when_auth_disabled() {
 /// Auth-off state whose resource is a *public* URL, so the transport's Host
 /// allowlist must accept that hostname rather than only loopback.
 async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
-    let (reads, writes, search, mailboxes, sessions, teachings) = test_ports().await;
+    let (reads, writes, search, mailboxes, teachings) = test_ports().await;
     AppState {
         apps: Default::default(),
         metrics: None,
@@ -399,7 +390,6 @@ async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
             jojobot_domain::clock::Clock::Real,
         )),
         mailboxes,
-        sessions,
         teachings,
         requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),
@@ -462,8 +452,8 @@ async fn mcp_accepts_public_host_but_still_guards_dns_rebinding() {
 /// is a legitimate scenario and it is `no_auth_state`'s, where losing
 /// writes is the correct behaviour rather than a gap.
 async fn searchable_state(addr: SocketAddr) -> AppState {
-    let (reads, writes, search, mailboxes, sessions, _) = test_ports().await;
-    support::app_state::app_state(addr, reads, writes, search, mailboxes, sessions)
+    let (reads, writes, search, mailboxes, _) = test_ports().await;
+    support::app_state::app_state(addr, reads, writes, search, mailboxes)
 }
 
 /// **The front door, over the wire.** A fact captured through the `capture` tool

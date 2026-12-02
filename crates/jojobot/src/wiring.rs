@@ -21,21 +21,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
-use jojobot_adapters::deferred_counts::DeferredCounts;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::sessions::DoltSessions;
-use jojobot_adapters::fold::sessions::FoldedSessions;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedRuns, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::MemoryError;
-use jojobot_domain::memory::mention::roster::NameSource;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::Search;
-use jojobot_domain::session::Sessions;
 use jojobot_domain::session::history::WriteStamp;
-use jojobot_domain::session::mention as session_mention;
 use jojobot_domain::teaching::Teachings;
 
 /// **Run one startup step and log what it cost, on its own line.** Every step
@@ -154,56 +149,20 @@ pub struct Wired {
     /// The mail half of the search index, which reads the changes the writer
     /// publishes. Concrete, so a caller can call its own `rebuild` on it.
     pub mail_index: Arc<IndexedMailboxes>,
-    /// Mention-resolving — what `AppState.sessions` is directly. Never
-    /// further indexed: see `session_runs`.
-    pub sessions: Arc<dyn Sessions>,
-    /// The same port as `sessions`, concrete: a call's counts are queued and not
-    /// awaited, and a caller that stops the store settles them first.
-    pub counts: Arc<DeferredCounts>,
     /// **The runs of the sessions State, indexed for `search`**: a bot's own runs, owner-scoped
     /// when a query asks. Concrete, for a caller's own `rebuild`.
     pub session_runs: Arc<IndexedRuns>,
     /// The lane a call's count and served characters are queued on, written to the
-    /// sessions log as one batch: what replaces `counts` with the port.
+    /// sessions log as one batch.
     pub counting: Arc<jojobot_adapters::counting::Counting>,
     /// The one port over all three halves, refreshed from its own store on
     /// every answer.
     pub search: Arc<dyn Search>,
-    /// The image of the runs that `sessions` reads from, under the change
-    /// count. A caller fills it with `rebuild` before anything reads.
-    pub sessions_image: Arc<FoldedSessions>,
 }
 
-/// **Stage two: wrap mail and sessions, and open `search` over all three.**
-///
-/// `bare_mail` and `bare_sessions` are otherwise unwrapped — no index, no
-/// mention resolution — the shape a caller's own boot-time migration, if it
-/// runs one, needs them in.
-pub fn assemble_ports(
-    indexed: Arc<IndexedMemory>,
-    names: Arc<dyn NameSource + Send + Sync>,
-    bare_mail: Arc<Mail>,
-    bare_sessions: Arc<dyn Sessions>,
-    stamp: WriteStamp,
-    clock: Clock,
-) -> Wired {
-    let writer = indexed.writer();
-    // **Mentions resolve above the raw store and below the index here too**
-    // — the same placement as memory's own `Mentioning`.
-    //
-    // **Both images count their writes**, so search can tell that nothing
-    // changed without asking the store: every write to mail and to a run goes
-    // through these ports.
-    //
-    // **And both are held in memory underneath that, closest to the store**
-    // (decision log 292): the image answers every read once its `rebuild` has
-    // run, and each image counts every write it takes on its way to the store.
-    let sessions_image =
-        Arc::new(FoldedSessions::new(bare_sessions, stamp, clock).with_writer(writer));
-    let bare_sessions: Arc<dyn Sessions> = sessions_image.clone();
+/// **Stage two: index mail and the runs, and open `search` over all three.**
+pub fn assemble_ports(indexed: Arc<IndexedMemory>, bare_mail: Arc<Mail>, clock: Clock) -> Wired {
     let mail_mentioned = bare_mail;
-    let sessions_mentioned: Arc<dyn Sessions> =
-        Arc::new(session_mention::Mentioning::new(bare_sessions, names));
 
     // Mail goes through the search index too: the index reads each message the
     // writer publishes as changed, and boot loads the board once (the caller's
@@ -225,9 +184,6 @@ pub fn assemble_ports(
         vec![indexed, mail_index.clone(), session_runs.clone()],
     ));
 
-    // **The last wrap on the runs, so the web pages and the verbs hold one port.**
-    // Counting a call is queued and the call is answered; see [`DeferredCounts`].
-    let counts = Arc::new(DeferredCounts::new(sessions_mentioned));
     let counting = Arc::new(jojobot_adapters::counting::Counting::new(
         session_log,
         clock,
@@ -236,12 +192,9 @@ pub fn assemble_ports(
     Wired {
         mailboxes: mail_mentioned,
         mail_index,
-        sessions: counts.clone(),
-        counts,
         session_runs,
         counting,
         search,
-        sessions_image,
     }
 }
 
@@ -288,11 +241,7 @@ pub struct Booted {
     pub search: Arc<dyn Search>,
     /// What `AppState.mailboxes` is.
     pub mailboxes: Arc<Mail>,
-    /// What `AppState.sessions` is.
-    pub sessions: Arc<dyn Sessions>,
-    /// The same port, concrete, to settle the queued counts before the store stops.
-    pub counts: Arc<DeferredCounts>,
-    /// The counting lane over the sessions log, beside `counts` until the port goes.
+    /// The counting lane over the sessions log, settled before the store stops.
     pub counting: Arc<jojobot_adapters::counting::Counting>,
     /// What `AppState.teachings` is.
     pub teachings: Arc<dyn Teachings>,
@@ -772,34 +721,8 @@ pub async fn boot_store_observed(
 
     // **Wrapped in the same decorators the story harness shares** — see this
     // module's own doc.
-    let wired = assemble_ports(
-        indexed.clone(),
-        Arc::new(served.reads()),
-        bare_mail_store,
-        observation.sessions(bare_sessions),
-        session_stamp,
-        clock,
-    );
-    let sessions = wired.sessions.clone();
+    let wired = assemble_ports(indexed.clone(), bare_mail_store, clock);
 
-    // **Mail, runs and the teaching ledger are held in memory too, before
-    // anything reads them** (decision log 292). Each fill is a full read of its
-    // own store, once; a failed fill is not fatal, because the store is the
-    // truth and every read answers from it until a write fills the image again.
-    let filling = std::time::Instant::now();
-    match wired.sessions_image.rebuild().await {
-        Ok(runs) => tracing::info!(
-            runs,
-            elapsed_ms = filling.elapsed().as_millis() as u64,
-            "fold: every run is held in memory, from a full read"
-        ),
-        Err(e) => tracing::warn!(
-            error = %e,
-            "RUNS NOT HELD IN MEMORY — the boot read failed, so every read of a run goes to the \
-             store until a write through this process fills the image again. Nothing is wrong; \
-             every read stays correct and only slower until then."
-        ),
-    }
     // Mail goes into the SAME index — one front door, one ranked list. The board is
     // read once at boot, after the supply reconcile (see `fill_mail_search`).
     let mailboxes: Arc<Mail> = wired.mailboxes;
@@ -879,8 +802,6 @@ pub async fn boot_store_observed(
         reads: served.reads(),
         search,
         mailboxes,
-        sessions,
-        counts: wired.counts.clone(),
         counting: wired.counting.clone(),
         teachings,
         registry,
@@ -1610,7 +1531,6 @@ mod tests {
         };
         use jojobot_domain::log::{RunId, SessionCardId};
         use jojobot_domain::memory::search::{Hit, SearchQuery};
-        use jojobot_domain::session::testing::InMemorySessions;
         use jojobot_domain::session::{EntryId, NewEntry};
         use std::future::Future;
 
@@ -1625,15 +1545,7 @@ mod tests {
             .expect("not blocked");
         let indexed = Arc::new(world.indexed().await);
         let writer = indexed.writer();
-        let bare = Arc::new(InMemorySessions::new());
-        let wired = assemble_ports(
-            indexed,
-            Arc::new(world.reads.clone()),
-            world.mail.clone(),
-            bare.clone(),
-            bare.write_stamp(),
-            Clock::Real,
-        );
+        let wired = assemble_ports(indexed, world.mail.clone(), Clock::Real);
         let log = wired.mailboxes.door("sessions");
         let run = RunId("ab12".into());
         let at = jiff::Timestamp::UNIX_EPOCH;
@@ -2017,27 +1929,15 @@ mod tests {
         store.stop().await;
     }
 
-    /// Mail reads share the writer State through every handle. Runs still read their
-    /// image until their event-family switch, so a direct run-store write stays outside it.
+    /// Mail reads share the writer State through every handle.
     #[tokio::test]
-    async fn mail_uses_the_shared_state_and_runs_keep_their_image_inside_the_assembled_stack() {
+    async fn mail_uses_the_shared_state_inside_the_assembled_stack() {
         use jojobot_domain::mailbox::{MailboxName, NewMessage};
-        use jojobot_domain::session::testing::InMemorySessions;
-        use jojobot_domain::session::{NewSession, Sessions, Sid};
 
         let world = LogHarness::boot(&Default::default(), &[]).await;
         let indexed = Arc::new(world.indexed().await);
         let mail = world.mail.clone();
-        let runs = Arc::new(InMemorySessions::new());
-        let wired = assemble_ports(
-            indexed,
-            Arc::new(world.reads.clone()),
-            mail.clone(),
-            runs.clone(),
-            runs.write_stamp(),
-            Clock::Real,
-        );
-        wired.sessions_image.rebuild().await.expect("the runs fill");
+        let wired = assemble_ports(indexed, mail.clone(), Clock::Real);
 
         for (handle, name) in [("bot:gamma", "Gamma"), ("bot:delta", "Delta")] {
             world
@@ -2053,16 +1953,6 @@ mod tests {
                 .unwrap();
         }
 
-        let new_run = |id: &str, sid: &str| NewSession {
-            bot: EntityId("bot:gamma".into()),
-            sid: Sid(sid.into()),
-            id: Some(jojobot_domain::session::SessionId(id.into())),
-            key_hash: None,
-            focus: "a sitting".into(),
-            started_at: "2026-01-01T00:00:00Z".parse().expect("a fixed instant"),
-            timezone: None,
-            started_on: None,
-        };
         let post = |body: &str| NewMessage {
             mailbox: MailboxName("gamma".into()),
             body: body.into(),
@@ -2094,40 +1984,22 @@ mod tests {
             .expect("post ok")
             .written()
             .expect("not blocked");
-        wired
-            .sessions
-            .begin(new_run("through", "th01"))
-            .await
-            .expect("begin ok");
         assert_eq!(
             wired.mailboxes.scan_messages().await.expect("scan").len(),
             1,
             "a post through the outermost port is visible from it"
         );
-        assert_eq!(
-            wired.sessions.all_sessions().await.expect("list").len(),
-            1,
-            "a run begun through the outermost port is visible from it"
-        );
 
-        // A second Mail handle still uses this State; the session store remains beneath its image.
+        // A second Mail handle still uses this State.
         mail.post_message(post("around the stack"))
             .await
             .expect("post ok")
             .written()
             .expect("not blocked");
-        runs.begin(new_run("around", "ar01"))
-            .await
-            .expect("begin ok");
         assert_eq!(
             wired.mailboxes.scan_messages().await.expect("scan").len(),
             2,
             "both Mail handles read the State their shared writer applied"
-        );
-        assert_eq!(
-            wired.sessions.all_sessions().await.expect("list").len(),
-            1,
-            "the runs are answered from memory, so a write around the stack is not seen"
         );
     }
 }

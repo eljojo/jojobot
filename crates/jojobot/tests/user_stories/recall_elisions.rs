@@ -104,7 +104,6 @@ async fn with_a_page(story: &Story, handle: &str, page: &str) {
         .set_prose(&EntityId(handle.into()), page, None)
         .await
         .expect("the page is set");
-    story.the_store_changed_underneath().await;
 }
 
 /// **A thing with a page, read without prose, says once that its prose was

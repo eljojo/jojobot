@@ -158,7 +158,6 @@ async fn the_assistant_reads_each_bots_weeks_and_a_bot_reads_only_the_weeks_it_m
     // ── the same read after the store changed underneath is the same ────────
     // Every record but the reader's own: reading is served to the reader, so its
     // own weeks grow with each answer it is handed.
-    later.the_store_changed_underneath().await;
     let again = assistant
         .call("recall", json!({"view": "usage"}))
         .await

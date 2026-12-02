@@ -115,7 +115,6 @@ async fn a_run_served_across_a_week_boundary_is_counted_exactly_on_each_day() {
     missing.says("\"fix_by\":\"change\"");
 
     // ── the reading is the same after the store changed underneath ──────────
-    later.the_store_changed_underneath().await;
     let again = week(&assistant, "usage:bart-2026-w41").await;
     assert_eq!(number(&again, "served_chars"), on_sunday, "{again}");
 }

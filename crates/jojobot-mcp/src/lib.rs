@@ -133,7 +133,7 @@ use jojobot_domain::memory::{
 };
 use jojobot_domain::session::{
     BEAT_CLASSES, BEAT_EXAMPLES, Beat, EntryId, JournalEntry, NewEntry, SessionError, SessionId,
-    SessionState, Sessions, beat_text, beats_of,
+    SessionState, beat_text, beats_of,
 };
 #[cfg(test)]
 use jojobot_domain::session::{NewSession, Session};

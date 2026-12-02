@@ -40,7 +40,6 @@ struct Served {
 /// An instance whose record names `operator`, with a person and a bot that each
 /// own a box holding one message. `homer_boxes` is how many boxes the person owns.
 async fn serve(operator: &str, homer_boxes: usize) -> Served {
-    let sessions: Arc<dyn Sessions> = Arc::new(InMemorySessions::new());
     let opened =
         support::log_stack::LogStack::open(jojobot_domain::clock::Clock::default(), None).await;
     let mailboxes = opened.harness.mail.clone();
@@ -86,11 +85,7 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
         }
     }
     let stack = opened
-        .start(
-            jojobot_domain::clock::Clock::default(),
-            &sessions,
-            &mailboxes,
-        )
+        .start(jojobot_domain::clock::Clock::default(), &mailboxes)
         .await;
 
     let homers = MailboxName::named_for(&homer);

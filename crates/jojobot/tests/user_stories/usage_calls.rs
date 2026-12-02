@@ -158,7 +158,6 @@ async fn each_bots_week_counts_its_calls_and_refusals_per_verb() {
     );
 
     // ── the counts are the same after the store changed underneath ──────────
-    story.the_store_changed_underneath().await;
     let kept = assistant
         .call("recall", json!({"subject": "usage:bart-2026-w40"}))
         .await

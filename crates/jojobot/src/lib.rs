@@ -25,7 +25,6 @@ use rmcp::transport::streamable_http_server::{
 use tokio_util::sync::CancellationToken;
 
 use jojobot_domain::memory::search::Search;
-use jojobot_domain::session::Sessions;
 use jojobot_mcp::Jojobot;
 
 use crate::auth::Validator;
@@ -61,10 +60,6 @@ pub struct AppState {
     /// The Mail handle backing the mailbox tools. It borrows the mail family
     /// from the shared writer State and appends through that same writer.
     pub mailboxes: Arc<Mail>,
-    /// The Sessions port backing `journal`, `amend_journal`, `wrap_session` and
-    /// the session half of `start_here`. A third bounded context, in **its own
-    /// tables in the same SQL store** — never the mailbox ones.
-    pub sessions: Arc<dyn Sessions>,
     /// **The door to the sessions the log holds**, on the writer's port and queue.
     pub session_log: jojobot_domain::log::command::Log,
     /// **The lane a call's count and served characters are queued on**, written to the
@@ -182,7 +177,6 @@ fn build_app_with(
     let writes = state.writes.clone();
     let search = state.search.clone();
     let mailboxes = state.mailboxes.clone();
-    let sessions = state.sessions.clone();
     let session_log = state.session_log.clone();
     let counting = state.counting.clone();
     let teachings = state.teachings.clone();

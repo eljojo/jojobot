@@ -88,12 +88,7 @@ async fn serve_over(
     let addr = listener.local_addr().unwrap();
     // **The views the build ships are served by the store, as in the binary**, so
     // an app that asks the view `ready` meets the one a bot meets.
-    let sessions = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let stack = support::log_stack::LogStack::boot(
-        jojobot_domain::clock::Clock::default(),
-        &(sessions.clone() as Arc<dyn Sessions>),
-    )
-    .await;
+    let stack = support::log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
     let mailboxes = stack.harness.mail.clone();
     let state = AppState {
         resource: format!("http://{addr}/mcp"),
@@ -118,7 +113,6 @@ async fn serve_over(
             jojobot_domain::clock::Clock::Real,
         )),
         mailboxes: mailboxes.clone(),
-        sessions: sessions.clone(),
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),

@@ -37,7 +37,7 @@ use prometheus_client::registry::Registry;
 use jojobot_domain::app::AppPrincipal;
 use jojobot_domain::mailbox::{Mailbox, MailboxName};
 use jojobot_domain::memory::{EntityId, kinds};
-use jojobot_domain::session::{SessionState, Sessions};
+use jojobot_domain::session::SessionState;
 use jojobot_mcp::observe::{CallEnd, CallObserver};
 
 /// The one path the metrics listener serves.
@@ -523,9 +523,12 @@ impl Metrics {
     /// **Read the store once for every gauge a scrape serves.**
     async fn read_gauges(&self, ports: &Ports) {
         self.sessions_live.clear();
-        let sessions = tokio::time::timeout(READ_TIMEOUT, ports.sessions.run_starts(None)).await;
-        let read = match sessions {
-            Ok(Ok(runs)) => {
+        // The runs the sessions State holds; a State the writer cannot lend gives no sample.
+        let read = match ports
+            .sessions
+            .read(|view| jojobot_domain::log::sessions::run_starts(view.sessions, None))
+        {
+            Some(runs) => {
                 let live = runs
                     .iter()
                     .filter(|run| run.state == SessionState::Active)
@@ -535,7 +538,7 @@ impl Metrics {
                     .set(i64::try_from(live).unwrap_or(i64::MAX));
                 true
             }
-            _ => false,
+            None => false,
         };
         self.answered(READ_SESSIONS, read);
 
@@ -704,7 +707,7 @@ pub async fn track_app_write(
 /// The ports a scrape reads its gauges from.
 #[derive(Clone)]
 pub struct Ports {
-    pub sessions: Arc<dyn Sessions>,
+    pub sessions: jojobot_domain::log::command::Log,
     pub mailboxes: Arc<Mail>,
 }
 
@@ -779,7 +782,7 @@ mod tests {
             .written()
             .expect("not blocked");
         let ports = Ports {
-            sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            sessions: memory.mail.door("sessions"),
             mailboxes: memory.mail.clone(),
         };
         let closed = Metrics::new();
@@ -828,7 +831,7 @@ mod tests {
         );
         metrics.call_answered("recall", CallEnd::Answered, "", Duration::ZERO);
         let ports = Ports {
-            sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            sessions: memory.mail.door("sessions"),
             mailboxes: memory.mail.clone(),
         };
         let text = metrics.scrape(&ports).await;
@@ -873,7 +876,7 @@ mod tests {
         let memory = LogHarness::boot(&Default::default(), &[]).await;
         let metrics = Metrics::new().with_allocator(answers_once);
         let ports = Ports {
-            sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            sessions: memory.mail.door("sessions"),
             mailboxes: memory.mail.clone(),
         };
         let line = |text: &str, name: &str| -> String {
@@ -934,7 +937,7 @@ mod tests {
     async fn a_scrape_says_the_payload_beside_the_resident_bytes() {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
-            sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            sessions: memory.mail.door("sessions"),
             mailboxes: memory.mail.clone(),
         };
         let subject = EntityId("person:milhouse".into());
@@ -1021,7 +1024,7 @@ mod tests {
             .written()
             .expect("not blocked");
         let ports = Ports {
-            sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            sessions: served.mail.door("sessions"),
             mailboxes: served.mail.clone(),
         };
         let count = |lender: Arc<dyn jojobot_domain::log::claims::ClaimsLender>| {
@@ -1079,7 +1082,7 @@ mod tests {
     async fn a_scrape_inside_the_interval_serves_the_last_read() {
         let memory = Arc::new(LogHarness::boot(&Default::default(), &[]).await);
         let ports = Ports {
-            sessions: Arc::new(jojobot_domain::session::testing::InMemorySessions::new()),
+            sessions: memory.mail.door("sessions"),
             mailboxes: memory.mail.clone(),
         };
         let people = |text: &str| {

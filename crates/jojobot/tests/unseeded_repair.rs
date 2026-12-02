@@ -33,9 +33,7 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
     // exists to find missing. Seeding an identity is a write that parses a
     // handle, so the store is booted for it — and the set is emptied before
     // the call under test, which is the state this case is about.
-    let sessions: Arc<dyn jojobot_domain::session::Sessions> =
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let stack = log_stack::LogStack::boot(jojobot_domain::clock::Clock::default(), &sessions).await;
+    let stack = log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
     let mailboxes = stack.harness.mail.clone();
     let state = app_state::app_state(
         addr,
@@ -43,7 +41,6 @@ async fn the_never_loaded_refusal_does_not_send_the_caller_back_into_the_same_ca
         stack.harness.writes.clone(),
         stack.search.clone(),
         mailboxes,
-        sessions,
     );
     // The store is fine and the set is not loaded — what `main` tolerates when
     // the store was unreachable at startup, and serves anyway.

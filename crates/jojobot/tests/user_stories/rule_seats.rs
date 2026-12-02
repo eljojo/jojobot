@@ -33,7 +33,6 @@ async fn starred_beneath(
             .collect();
         addresses.push(story.claim_past_the_guard(bot, content, &keys).await);
     }
-    story.the_store_changed_underneath().await;
     addresses
 }
 
@@ -1622,7 +1621,6 @@ async fn a_bot_over_its_seats_boots_with_the_newest_and_takes_no_star_until_it_f
                 .await,
         );
     }
-    story.the_store_changed_underneath().await;
     let [oldest, middle, newest] = [&starred[0], &starred[1], &starred[2]];
 
     let (boot, _) = story
@@ -1686,7 +1684,6 @@ async fn a_bot_five_rules_over_two_seats_can_follow_the_refusal_with_only_the_ru
             .claim_past_the_guard("bot:sigma", content, &[("starred", "true")])
             .await;
     }
-    story.the_store_changed_underneath().await;
 
     let star = json!({"subject": "bot:sigma", "content": "sigma rule six",
                       "provenance": "testimony", "fields": {"starred": "true"}});

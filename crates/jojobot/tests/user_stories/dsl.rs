@@ -12,7 +12,6 @@ use std::sync::Arc;
 
 use jojobot::AppState;
 use jojobot_domain::log::mail::Mail;
-use jojobot_domain::session::testing::InMemorySessions;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientInfo, Implementation};
 use rmcp::service::RunningService;
@@ -47,13 +46,9 @@ pub struct Story {
     /// restart rebuilds, and rebuilding them is the point.
     world: World,
     mail: Arc<Mail>,
-    runs: Arc<InMemorySessions>,
     /// **The counting lane and the sessions log** the server counts its calls through.
     counting: Arc<jojobot_adapters::counting::Counting>,
     session_log: jojobot_domain::log::command::Log,
-    /// The session image, rebuilt when its store changes beneath the server.
-    /// Claims and mail read the shared log State directly.
-    runs_image: Arc<jojobot_adapters::fold::sessions::FoldedSessions>,
     /// **The commit faults a story arms** on the writes the server serves over the log.
     faults: Arc<commit_faults::CommitFaults>,
     log_ledger: Option<Arc<jojobot_domain::request::Ledger>>,
@@ -183,7 +178,6 @@ impl Story {
         let story = Self::spawn_with(
             name,
             World::fresh(),
-            Arc::new(InMemorySessions::new()),
             Timing {
                 clock: jojobot_domain::clock::Clock::default(),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
@@ -204,7 +198,7 @@ impl Story {
     /// stood up the bare store would serve a jojobot poorer than the deployment
     /// it stands for, and would report the fixture's limits as the software's.
     pub async fn begin(bot: &str) -> Self {
-        Self::serve_over_runs(bot, World::fresh(), Arc::new(InMemorySessions::new())).await
+        Self::serve_over_runs(bot, World::fresh()).await
     }
 
     /// **Serve a fresh jojobot over a list of skills other than the shipped one**,
@@ -221,7 +215,6 @@ impl Story {
         let story = Self::spawn_serving(
             bot,
             World::fresh(),
-            Arc::new(InMemorySessions::new()),
             Timing {
                 after: None,
                 hand: None,
@@ -269,7 +262,6 @@ impl Story {
         let story = Self::spawn_serving(
             bare,
             World::fresh(),
-            Arc::new(InMemorySessions::new()),
             Timing {
                 after: None,
                 hand: None,
@@ -318,14 +310,12 @@ impl Story {
         notifier: Arc<dyn jojobot_domain::push::Notifier>,
         policy: jojobot_domain::push::Policy,
     ) -> Self {
-        let runs = Arc::new(InMemorySessions::new());
         let bare = bot
             .strip_prefix("bot:")
             .expect("a bot handle carries its kind prefix");
         let story = Self::spawn(
             bare,
             World::fresh(),
-            runs,
             jojobot_domain::clock::Clock::default(),
             Some((notifier, policy)),
         )
@@ -354,7 +344,6 @@ impl Story {
         Self::spawn(
             &self.bot,
             self.world.clone(),
-            self.runs.clone(),
             jojobot_domain::clock::Clock::default(),
             Some((notifier, policy)),
         )
@@ -367,14 +356,12 @@ impl Story {
     /// one skips the stand-up, and a boot writes no run until the first write,
     /// so the index holds no session at all.
     pub async fn begin_with_nothing_written() -> Self {
-        let runs = Arc::new(InMemorySessions::new());
         let bot = jojobot_mcp::seed::DEFAULT_BOT
             .strip_prefix("bot:")
             .expect("a bot handle carries its kind prefix");
         Self::spawn(
             bot,
             World::fresh(),
-            runs,
             jojobot_domain::clock::Clock::default(),
             None,
         )
@@ -488,7 +475,6 @@ impl Story {
         let story = Self::spawn_with(
             bot,
             World::fresh(),
-            Arc::new(InMemorySessions::new()),
             Timing {
                 clock: jojobot_domain::clock::Clock::stating(day),
                 quiet_after: Some(jiff::SignedDuration::ZERO),
@@ -512,7 +498,6 @@ impl Story {
         let story = Self::spawn_with(
             bot,
             World::fresh(),
-            Arc::new(InMemorySessions::new()),
             Timing {
                 after: None,
                 hand: None,
@@ -537,7 +522,6 @@ impl Story {
         let story = Self::spawn_with(
             bot,
             World::fresh(),
-            Arc::new(InMemorySessions::new()),
             Timing {
                 after: None,
                 hand: None,
@@ -665,13 +649,6 @@ impl Story {
             .expect("the sweep closes the run");
     }
 
-    /// **The sessions store under this story's server**, for the one thing a
-    /// story cannot do through the surface: begin a run that has been quiet for
-    /// longer than the lease, without waiting for it.
-    pub fn sessions_store(&self) -> Arc<InMemorySessions> {
-        self.runs.clone()
-    }
-
     /// **Every count the server has kept**, by verb and how the call ended, for the calls of
     /// no bot. A usage week belongs to a bot, so no reader can see these; the log is the only
     /// place the count shows. The counting lane settles first.
@@ -718,7 +695,6 @@ impl Story {
         Self::spawn(
             &self.bot,
             self.world.clone(),
-            self.runs.clone(),
             jojobot_domain::clock::Clock::default(),
             None,
         )
@@ -736,14 +712,7 @@ impl Story {
     /// it would across a real restart.
     pub async fn restarted_pretending_it_is(&self, day: &str) -> Self {
         let clock = jojobot_domain::clock::Clock::stating(day.parse().expect("a story's day"));
-        Self::spawn(
-            &self.bot,
-            self.world.clone(),
-            self.runs.clone(),
-            clock,
-            None,
-        )
-        .await
+        Self::spawn(&self.bot, self.world.clone(), clock, None).await
     }
 
     /// **The same world served again on a clock that reads `after` past midnight
@@ -759,14 +728,7 @@ impl Story {
                 .checked_sub(after)
                 .expect("a moment a story can state"),
         };
-        Self::spawn(
-            &self.bot,
-            self.world.clone(),
-            self.runs.clone(),
-            clock,
-            None,
-        )
-        .await
+        Self::spawn(&self.bot, self.world.clone(), clock, None).await
     }
 
     /// **The same world served again on the lease an instance really runs
@@ -778,7 +740,6 @@ impl Story {
         Self::spawn_with(
             &self.bot,
             self.world.clone(),
-            self.runs.clone(),
             Timing {
                 after: None,
                 hand: None,
@@ -804,25 +765,23 @@ impl Story {
     }
 
     async fn serve_on_clock(bot: &str, world: World, clock: jojobot_domain::clock::Clock) -> Self {
-        Self::serve_over_runs_on_clock(bot, world, Arc::new(InMemorySessions::new()), clock).await
+        Self::serve_over_runs_on_clock(bot, world, clock).await
     }
 
-    async fn serve_over_runs(bot: &str, world: World, runs: Arc<InMemorySessions>) -> Self {
-        Self::serve_over_runs_on_clock(bot, world, runs, jojobot_domain::clock::Clock::default())
-            .await
+    async fn serve_over_runs(bot: &str, world: World) -> Self {
+        Self::serve_over_runs_on_clock(bot, world, jojobot_domain::clock::Clock::default()).await
     }
 
     async fn serve_over_runs_on_clock(
         bot: &str,
         world: World,
-        runs: Arc<InMemorySessions>,
         clock: jojobot_domain::clock::Clock,
     ) -> Self {
         let bot = bot
             .strip_prefix("bot:")
             .expect("a bot handle carries its kind prefix");
         // Sessions keep their current store; mail restarts from the shared log.
-        let story = Self::spawn(bot, world, runs, clock, None).await;
+        let story = Self::spawn(bot, world, clock, None).await;
         story.stand_up_the_bot().await;
         story
     }
@@ -836,7 +795,6 @@ impl Story {
     async fn spawn(
         bot: &str,
         world: World,
-        runs: Arc<InMemorySessions>,
         clock: jojobot_domain::clock::Clock,
         push: Option<(
             Arc<dyn jojobot_domain::push::Notifier>,
@@ -846,7 +804,6 @@ impl Story {
         Self::spawn_with(
             bot,
             world,
-            runs,
             Timing {
                 after: None,
                 hand: None,
@@ -863,7 +820,6 @@ impl Story {
     async fn spawn_with(
         bot: &str,
         world: World,
-        runs: Arc<InMemorySessions>,
         timing: Timing,
         // **Where pushes to the operator go**, when this server is set up to
         // push: the sender, and how long a failed push is chased.
@@ -875,7 +831,6 @@ impl Story {
         Self::spawn_serving(
             bot,
             world,
-            runs,
             timing,
             push,
             jojobot_mcp::orientation::skills::SKILLS,
@@ -895,7 +850,6 @@ impl Story {
     async fn spawn_serving(
         bot: &str,
         world: World,
-        runs: Arc<InMemorySessions>,
         timing: Timing,
         push: Option<(
             Arc<dyn jojobot_domain::push::Notifier>,
@@ -927,25 +881,15 @@ impl Story {
             raw_mail
         });
         let indexed = opened.indexed.clone();
-        let names = opened.harness.reads.clone();
         let index = indexed.index();
         let memory_index = indexed.clone();
         let wired = jojobot::wiring::assemble_ports(
             indexed.clone(),
-            Arc::new(names),
             mail_store.clone(),
-            runs.clone(),
-            runs.write_stamp(),
             // **The server's own clock, as the binary wires it**: a run's history
             // is stamped on the day the server is acting out.
             clock,
         );
-        // **Mail and runs are held in memory here exactly as the binary holds
-        // them**, filled before anything is served, so a story reads through the
-        // image and not past it.
-        wired.sessions_image.rebuild().await.expect("the runs load");
-        let runs_image = wired.sessions_image.clone();
-        let sessions_mentioned = wired.sessions.clone();
         let search = wired.search;
         let boxes: Arc<Mail> = wired.mailboxes;
         let boxes_for_seed = boxes.clone();
@@ -957,9 +901,7 @@ impl Story {
         // store that already holds runs from an earlier spawn, so the registry
         // must be filled as a real restart fills it. Run before anything serves,
         // as the binary does.
-        let stack = opened
-            .start(clock, &sessions_mentioned, &boxes_for_seed)
-            .await;
+        let stack = opened.start(clock, &boxes_for_seed).await;
         let served_stack = &stack;
         let seed_writes = served_stack.harness.writes.clone();
         let seed_reads = served_stack.harness.reads.clone();
@@ -1005,7 +947,6 @@ impl Story {
         let log_requests = stack
             .harness
             .requests_over(faults.over(stack.harness.port()));
-        runs.attach_requests(log_requests.clone());
         let (reads, writes, search, ledger): (_, _, _, Arc<jojobot_domain::request::Ledger>) = {
             let stack = served_stack;
             (
@@ -1040,7 +981,6 @@ impl Story {
             session_log: session_log.clone(),
             counting: counting.clone(),
             mailboxes: boxes,
-            sessions: sessions_mentioned,
             teachings: Arc::new(
                 jojobot_adapters::teaching_log::LoggedTeachings::open(
                     Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
@@ -1073,10 +1013,8 @@ impl Story {
             bot: bot.to_string(),
             world: world_for_restart,
             mail: mail_store,
-            runs,
             counting,
             session_log,
-            runs_image,
             faults,
             log_ledger: Some(log_requests),
             stack: Some(Arc::new(stack)),

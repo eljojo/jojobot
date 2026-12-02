@@ -36,9 +36,7 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
     // write that parses a handle, so it needs the set — the state this case is
     // about is a process that LOST the set, not one that never had it while
     // its store was being filled.
-    let sessions: Arc<dyn jojobot_domain::session::Sessions> =
-        Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-    let stack = log_stack::LogStack::boot(jojobot_domain::clock::Clock::default(), &sessions).await;
+    let stack = log_stack::LogStack::boot(jojobot_domain::clock::Clock::default()).await;
     let mailboxes = stack.harness.mail.clone();
     let state = app_state::app_state(
         addr,
@@ -46,7 +44,6 @@ async fn an_unseeded_surface_says_so_and_recites_no_kinds() {
         stack.harness.writes.clone(),
         stack.search.clone(),
         mailboxes,
-        sessions,
     );
     // **A store with its records, and a process that loses the set.** That is the
     // state `main` tolerates and logs: the kinds could not be reached, and it serves

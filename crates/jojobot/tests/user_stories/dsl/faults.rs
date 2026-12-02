@@ -85,13 +85,6 @@ impl Story {
         format!("{handle}#{label}")
     }
 
-    /// **Read the stores again, as a restart would.** A story that wrote to the
-    /// session store past the server changed something its session image did
-    /// not see. Claims and mail writes already update the shared State.
-    pub async fn the_store_changed_underneath(&self) {
-        self.runs_image.rebuild().await.expect("the runs load");
-    }
-
     /// **A message in a box the store cannot read**, planted past the served
     /// surface and then seen by the server, as a restart would see it: the card
     /// is quarantined, so no verb lists it and a count reports it.
@@ -106,6 +99,5 @@ impl Story {
                 "its row on the page cannot be read",
             )
             .await;
-        self.the_store_changed_underneath().await;
     }
 }

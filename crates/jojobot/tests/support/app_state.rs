@@ -13,7 +13,6 @@ use jojobot::AppState;
 use jojobot_domain::log::claims::{Reads, Writes};
 use jojobot_domain::log::mail::Mail;
 use jojobot_domain::memory::search::Search;
-use jojobot_domain::session::Sessions;
 
 pub fn app_state(
     addr: SocketAddr,
@@ -21,7 +20,6 @@ pub fn app_state(
     writes: Writes,
     search: Arc<dyn Search>,
     mailboxes: Arc<Mail>,
-    sessions: Arc<dyn Sessions>,
 ) -> AppState {
     AppState {
         apps: Default::default(),
@@ -39,7 +37,6 @@ pub fn app_state(
             jojobot_domain::clock::Clock::Real,
         )),
         mailboxes,
-        sessions,
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         requests: None,
         registry: Arc::new(jojobot_mcp::sid::SessionRegistry::new()),

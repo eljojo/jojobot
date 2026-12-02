@@ -11,13 +11,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use jiff::civil::date;
-use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{EntityId, EntityPatch, FactPatch, FactStatus, NewEntity, NewFact};
-use jojobot_domain::session::history::WriteStamp;
-use jojobot_domain::session::{NewEntry, NewSession, Sid};
 
 fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -166,48 +163,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         assert_eq!(history[1].notes.as_deref(), Some("done"));
     }));
 
-    // ── the session summaries: a renamed bot's runs, served by the store's cheap reads ──
-    let began = |sid: &str, focus: String, at: &str| NewSession {
-        bot: gamma.clone(),
-        sid: Sid(sid.into()),
-        focus,
-        started_at: at.parse().expect("a fixed instant"),
-        timezone: None,
-        started_on: None,
-        id: None,
-        key_hash: None,
-    };
-    let busy = booted
-        .sessions
-        .begin(began(
-            "pr01",
-            format!("tuning @{piano}"),
-            "2026-01-01T00:00:00Z",
-        ))
-        .await
-        .expect("begin ok");
-    booted
-        .sessions
-        .append(
-            &busy.id,
-            NewEntry::manual(
-                "a beat",
-                "2026-01-01T00:05:00Z".parse().expect("a fixed instant"),
-                None,
-            ),
-        )
-        .await
-        .expect("append ok");
-    let quiet = booted
-        .sessions
-        .begin(began(
-            "pr02",
-            "nothing journalled".to_string(),
-            "2026-01-02T00:00:00Z",
-        ))
-        .await
-        .expect("begin ok");
-
     let delta = EntityId("bot:delta".into());
     booted
         .writes
@@ -223,157 +178,6 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
         .expect("rename ok")
         .written()
         .expect("the rename is not blocked");
-
-    for asked_as in [&gamma, &delta] {
-        let mine = booted
-            .sessions
-            .summaries_of(asked_as)
-            .await
-            .expect("summaries answer");
-        let ids: Vec<_> = mine.iter().map(|s| s.id.clone()).collect();
-        assert_eq!(
-            ids,
-            vec![quiet.id.clone(), busy.id.clone()],
-            "a renamed bot's runs are counted under either name ({asked_as}): {mine:?}"
-        );
-        assert!(
-            mine.iter().all(|s| s.bot == delta),
-            "a summary names the bot as it is called now: {mine:?}"
-        );
-        let busy_summary = mine.iter().find(|s| s.id == busy.id).expect("listed");
-        assert_eq!(busy_summary.entry_count, 1, "{busy_summary:?}");
-        assert_eq!(busy_summary.focus, "tuning @thing:piano");
-        let quiet_summary = mine.iter().find(|s| s.id == quiet.id).expect("listed");
-        assert_eq!(quiet_summary.entry_count, 0);
-        assert_eq!(quiet_summary.focus, "nothing journalled");
-    }
-    let everyone = booted
-        .sessions
-        .all_summaries()
-        .await
-        .expect("all summaries answer");
-    assert_eq!(everyone.len(), 2, "{everyone:?}");
-    assert!(everyone.iter().all(|s| s.bot == delta), "{everyone:?}");
-    let one = booted
-        .sessions
-        .summary_of(&busy.id)
-        .await
-        .expect("a summary answers")
-        .expect("the run exists");
-    assert_eq!(one.bot, delta, "{one:?}");
-    assert!(
-        one.focus.contains(piano.as_str()),
-        "a mention in a focus reads as the handle, not a stored id: {one:?}"
-    );
-    assert_eq!(
-        booted
-            .sessions
-            .run_counts()
-            .await
-            .expect("the counts answer"),
-        [(delta.clone(), 2)].into_iter().collect(),
-        "a renamed bot's runs are one count, under the handle it answers to now"
-    );
-    assert!(
-        booted
-            .sessions
-            .write_summary()
-            .await
-            .expect("the signal answers")
-            .is_some(),
-        "the store offers a cheap change signal"
-    );
-
-    // A filled image can hide a fallback to full runs below it. Keep a second production
-    // assembly unfilled so the real store's full-read counter observes every session route.
-    let claims = ServedState::new(
-        booted.writer.clone(),
-        Arc::new(jojobot_adapters::dolt::lease_note::HeartbeatHome::open(
-            booted.store.pool().clone(),
-            Clock::Real,
-        )),
-    );
-    let stamp = WriteStamp::new();
-    let counted =
-        Arc::new(DoltSessions::open(booted.store.pool().clone()).stamped_by(stamp.clone()));
-    let observed = jojobot::wiring::assemble_ports(
-        jojobot::wiring::assemble_index(&claims).expect("the production index opens"),
-        Arc::new(booted.reads.clone()),
-        booted.mailboxes.clone(),
-        counted.clone(),
-        stamp,
-        Clock::Real,
-    );
-    let before = counted.full_reads();
-    for asked_as in [&gamma, &delta] {
-        let summaries = observed
-            .sessions
-            .summaries_of(asked_as)
-            .await
-            .expect("summaries");
-        assert_eq!(
-            summaries
-                .iter()
-                .map(|run| run.id.clone())
-                .collect::<Vec<_>>(),
-            vec![quiet.id.clone(), busy.id.clone()],
-        );
-        assert!(summaries.iter().all(|run| run.bot == delta));
-        let run = summaries
-            .iter()
-            .find(|run| run.id == busy.id)
-            .expect("the busy run");
-        assert_eq!(
-            (run.entry_count, run.focus.as_str()),
-            (1, "tuning @thing:piano")
-        );
-    }
-    let summaries = observed
-        .sessions
-        .all_summaries()
-        .await
-        .expect("all summaries");
-    assert_eq!(summaries.len(), 2);
-    assert!(summaries.iter().all(|run| run.bot == delta));
-    let one = observed
-        .sessions
-        .summary_of(&busy.id)
-        .await
-        .expect("one summary")
-        .expect("the run");
-    assert_eq!(
-        (one.bot, one.entry_count, one.focus.as_str()),
-        (delta.clone(), 1, "tuning @thing:piano")
-    );
-    assert_eq!(
-        observed.sessions.run_counts().await.expect("counts"),
-        [(delta.clone(), 2)].into_iter().collect()
-    );
-    assert!(
-        observed
-            .sessions
-            .write_summary()
-            .await
-            .expect("signal")
-            .is_some()
-    );
-    assert_eq!(
-        counted.full_reads(),
-        before,
-        "no assembled summary, count or change signal may read a full run"
-    );
-
-    let full = observed
-        .sessions
-        .sessions_of(&delta)
-        .await
-        .expect("full runs");
-    assert_eq!(full.len(), 2);
-    assert_eq!(
-        counted.full_reads(),
-        before + 2,
-        "the full-run control reads both runs and proves the counter is live"
-    );
 
     // ── the claim histories and the kept pages: a mention reads as the handle it answers to
     //    now, and the batched read renders what the single one does ──

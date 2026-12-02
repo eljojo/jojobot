@@ -174,7 +174,6 @@ async fn a_thing_the_old_build_left_holding_both_runs_out_and_ended_is_not_owed(
         .expect("the old build's record lands")
         .written()
         .expect("nothing blocks it");
-    story.the_store_changed_underneath().await;
 
     assert!(
         overdue(&s).await.is_empty(),

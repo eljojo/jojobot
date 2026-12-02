@@ -29,7 +29,6 @@ async fn a_boot_opens_no_box_for_a_folded_bot_and_one_for_an_unfolded_bot() {
     s.add("bot:marge", "Marge").await;
     without_a_box(&story, "bot:lisa", "Lisa").await;
     without_a_box(&story, "bot:delta", "Delta").await;
-    story.the_store_changed_underneath().await;
     s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
 
@@ -83,7 +82,6 @@ async fn mail_to_a_folded_bot_reaches_the_survivor_and_the_receipt_names_the_fol
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:marge", "Marge").await;
     without_a_box(&story, "bot:lisa", "Lisa").await;
-    story.the_store_changed_underneath().await;
     s.merge_entities("bot:lisa", "bot:marge", "one bot, two records", None)
         .await;
     assert_eq!(box_as::counts_as(&story, "bot:marge").await, (0, 0, 0));

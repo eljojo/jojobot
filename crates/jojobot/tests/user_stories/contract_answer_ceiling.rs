@@ -445,7 +445,6 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
             .expect("the note is handled");
         }
         // The server holds its mail in memory, so it reads the board again.
-        story.the_store_changed_underneath().await;
     }
     let otto = story.as_bot("bot:otto").await;
     let sigma = story.as_bot("bot:sigma").await;
