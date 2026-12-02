@@ -87,6 +87,25 @@ fn a_batch_is_admitted_when_and_only_when_it_applies() {
             ],
         ),
         (
+            "an imported run after the import completed",
+            vec![SessionEvent::SessionImported(Box::new(Imported {
+                started: started(),
+                stored_sid: None,
+                state: crate::session::SessionState::Active,
+                agent: None,
+                stated_day: None,
+                window: Window::Closed,
+                charter_told: None,
+                displaced_by: None,
+                key: None,
+                entries: Vec::new(),
+                history: Vec::new(),
+                unreadable: Vec::new(),
+                served_total: 0,
+                served_days: Vec::new(),
+            }))],
+        ),
+        (
             "an unknown run",
             vec![SessionEvent::ServedCounted {
                 run: RunId("zzz999".into()),

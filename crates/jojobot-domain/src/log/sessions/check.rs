@@ -1,6 +1,7 @@
 //! **Admission of a batch of session events**: what [`State::apply`] would refuse, asked of
 //! the State and the events before the batch is sealed. It borrows the State and keeps only
-//! what the batch itself changes. Imported events are the boot's and are not checked here.
+//! what the batch itself changes. Of the imported events only a whole run is checked: the others
+//! are the boot's, written before the import completes, and apply never refuses them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -210,9 +211,19 @@ impl<'a> Check<'a> {
                 self.baselines.insert(run);
                 self.served_total.insert(run, total + i128::from(*chars));
             }
+            // An imported run is the boot's, before the import completes: after it, or over a
+            // run or card already held, apply refuses it, so admission does.
+            SessionEvent::SessionImported(image) => {
+                let card_held = self.cards.contains(&image.started.card)
+                    || base.cards.contains_key(&image.started.card);
+                if base.imported || self.known(base, &image.started.run) || card_held {
+                    return Err(ApplyError::IdentityHeld);
+                }
+                self.runs.insert(&image.started.run);
+                self.cards.insert(&image.started.card);
+            }
             SessionEvent::CharterChangeNoted { .. }
             | SessionEvent::UnreadableSessionImported(_)
-            | SessionEvent::SessionImported(_)
             | SessionEvent::RunUsageImported(_)
             | SessionEvent::CharterImported(_)
             | SessionEvent::SessionsImportCompleted => {}
