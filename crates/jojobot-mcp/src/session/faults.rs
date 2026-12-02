@@ -43,6 +43,11 @@ impl SessionFaults {
         (jojobot, faults)
     }
 
+    /// Refuse every batch that holds an event this picks out.
+    pub(crate) fn refuse(&self, kind: impl Fn(&SessionEvent) -> bool + Send + Sync + 'static) {
+        *self.refusing.lock().expect("the refusal") = Some(Box::new(kind));
+    }
+
     /// Let every batch that holds an event this picks out land, and tell its caller it failed.
     pub(crate) fn land_then_fail(
         &self,

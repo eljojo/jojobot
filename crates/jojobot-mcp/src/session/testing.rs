@@ -159,7 +159,39 @@ pub(crate) struct NoAffinity {
     pub(crate) registry: Arc<sid::SessionRegistry>,
 }
 
+/// **The bot a handle opens, stood up in the claims** when the case never did: a run belongs to
+/// a bot the claims hold.
+pub(crate) async fn stand_up_the_bot_of(jojobot: &Jojobot, sid: &str) {
+    let Some(held) = jojobot.registry.lookup_key(sid) else {
+        return;
+    };
+    let bot = held.bot.0.clone();
+    let known = jojobot
+        .session_log
+        .read(|view| view.claims.resolve(&bot).is_some())
+        .expect("the State is lent");
+    if !known {
+        stand_up_bot(jojobot, &bot).await;
+    }
+}
+
+/// **A bot put straight into the claims**, by the writes the handler holds and not by a verb, so
+/// no beat of the fixture lands on a run beside the entries a case counts.
+pub(crate) async fn stand_up_bot(jojobot: &Jojobot, bot: &str) {
+    let handle = EntityId(bot.to_string());
+    let name = handle.slug().to_string();
+    let _ = jojobot
+        .writes
+        .add_entity(jojobot_domain::memory::NewEntity::new(
+            handle,
+            &name,
+            "the fixture roster",
+        ))
+        .await;
+}
+
 pub(crate) async fn journal_entry(jojobot: &Jojobot, sid: &str, entry: &str) -> serde_json::Value {
+    stand_up_the_bot_of(jojobot, sid).await;
     let result = jojobot
         .journal(Parameters(JournalArgs {
             request_id: None,
@@ -233,26 +265,6 @@ pub(crate) async fn refusing_close_mentioned()
     make_bot(&jojobot, "gamma").await;
     let sid = booted(&jojobot, "gamma").await;
     (jojobot, store, served, sid)
-}
-
-/// **A session store whose `set_focus` fails while `append` works** — the
-/// exact half-success a journal call met in production, and the only failure
-/// on this surface that leaves the caller holding a committed write behind an
-/// error.
-pub(crate) struct RefusingFocus(pub(crate) InMemorySessions);
-
-#[jojobot_domain::forward(jojobot_domain::forward_sessions, via = 0)]
-impl Sessions for RefusingFocus {
-    async fn set_focus(&self, _: &SessionId, _: &str) -> Result<Session, SessionError> {
-        Err(SessionError::Store(
-            "the focus cell on the page could not be written".into(),
-        ))
-    }
-    async fn set_timezone(&self, _: &SessionId, _: Option<&str>) -> Result<Session, SessionError> {
-        Err(SessionError::Store(
-            "the timezone cell on the page could not be written".into(),
-        ))
-    }
 }
 
 /// **A session store that cannot clear a wrap window** while everything else
@@ -549,19 +561,6 @@ impl Sessions for CountingSessions {
     async fn read_session(&self, id: &SessionId) -> Result<Session, SessionError> {
         self.read_of_one_run(&self.run_reads)?;
         self.inner.read_session(id).await
-    }
-}
-
-/// **A session store whose `append` fails** — the earlier half of a journal
-/// call, and the one whose failure cannot say whether the write landed.
-pub(crate) struct RefusingAppend(pub(crate) InMemorySessions);
-
-#[jojobot_domain::forward(jojobot_domain::forward_sessions, via = 0)]
-impl Sessions for RefusingAppend {
-    async fn append(&self, _: &SessionId, _: NewEntry) -> Result<JournalEntry, SessionError> {
-        Err(SessionError::Store(
-            "the entry row on the page could not be written".into(),
-        ))
     }
 }
 
@@ -1113,7 +1112,7 @@ pub(crate) async fn seeded_journal(
         .read(|view| view.claims.resolve(&bot).is_some())
         .expect("the State is lent");
     if !known {
-        crate::memory::testing::ensure(jojobot, &bot).await;
+        stand_up_bot(jojobot, &bot).await;
     }
     // A run with no focus of its own begins on what its first entry says.
     let began_on: String = focus.unwrap_or(entry).chars().take(200).collect();

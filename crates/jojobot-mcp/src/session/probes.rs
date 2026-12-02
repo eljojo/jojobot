@@ -33,3 +33,19 @@ pub(crate) fn all_runs(jojobot: &Jojobot) -> Vec<Run> {
         })
         .expect("the State is lent")
 }
+
+/// **A run on the log that has reached an end**, begun `hours_ago` hours ago: what a case that
+/// writes to a stopped or told run needs. Its name is its card's id.
+pub(crate) async fn seeded_closed(
+    jojobot: &Jojobot,
+    bot: &str,
+    name: &str,
+    focus: &str,
+    to: jojobot_domain::session::SessionState,
+    hours_ago: i64,
+) -> SessionId {
+    let began = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(hours_ago);
+    let run = super::testing::seed_run(jojobot, bot, name, focus, began).await;
+    super::testing::close_seeded(jojobot, &run, to, jiff::Timestamp::now()).await;
+    SessionId(name.to_string())
+}

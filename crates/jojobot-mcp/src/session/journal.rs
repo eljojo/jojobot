@@ -824,8 +824,8 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
+    use crate::session::probes::{runs_of, seeded_closed};
     use crate::session::testing::*;
-    use jojobot_domain::session::Sid;
 
     /// **A beat names the entry it added, the focus it moved and the record it
     /// brought into being** (card 1333), all on the run's public name.
@@ -1010,20 +1010,16 @@ mod tests {
     /// and sends the caller to look rather than guessing for them.
     #[tokio::test]
     async fn a_journal_whose_entry_fails_says_it_cannot_tell() {
-        let store = Arc::new(RefusingAppend(InMemorySessions::new()));
-        let served = crate::harness::Served::bare();
-        let jojobot = Jojobot::new(
-            crate::harness::Served::bare().ports(),
-            Arc::new(crate::memory::testing::SpySearch::default()),
-            served.mail.clone(),
-            store.clone(),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            crate::harness::seeded_registry(),
-        )
-        .with_reads(served.reads)
-        .with_writes(served.writes);
+        let (jojobot, memory) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
+        faults.refuse(|event| {
+            matches!(
+                event,
+                jojobot_domain::log::sessions::SessionEvent::JournalEntryWritten { .. }
+            )
+        });
 
         let body = json_of(
             &jojobot
@@ -1141,20 +1137,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_journal_whose_focus_fails_says_the_entry_landed() {
-        let store = Arc::new(RefusingFocus(InMemorySessions::new()));
-        let served = crate::harness::Served::bare();
-        let jojobot = Jojobot::new(
-            crate::harness::Served::bare().ports(),
-            Arc::new(crate::memory::testing::SpySearch::default()),
-            served.mail.clone(),
-            store.clone(),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            crate::harness::seeded_registry(),
-        )
-        .with_reads(served.reads)
-        .with_writes(served.writes);
+        let (jojobot, memory) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
+        faults.refuse(|event| {
+            matches!(
+                event,
+                jojobot_domain::log::sessions::SessionEvent::SessionChanged {
+                    change: jojobot_domain::log::sessions::Change::Focus(_),
+                    ..
+                }
+            )
+        });
 
         let body = json_of(
             &jojobot
@@ -1205,15 +1200,13 @@ mod tests {
 
         // The entry really is on the record, which is what makes a repeat a
         // duplicate rather than a retry.
-        let session = store
-            .0
-            .read_session(&SessionId(
+        let session = jojobot
+            .run_of_card(&SessionId(
                 body["session"]
                     .as_str()
                     .expect("the answer names it")
                     .into(),
             ))
-            .await
             .expect("the session reads");
         assert_eq!(session.entries.len(), 1, "{session:?}");
     }
@@ -1228,24 +1221,24 @@ mod tests {
         let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
 
-        let stopped = abandoned_run(&store, "gamma", "reading the hand-off", 30).await;
-        let told = store
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("t001".into()),
-                focus: "a finished piece of work".into(),
-                started_at: jiff::Timestamp::now(),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-        store
-            .close(&told.id, SessionState::Wrapped)
-            .await
-            .expect("close ok");
+        let stopped = seeded_closed(
+            &jojobot,
+            "gamma",
+            "t030",
+            "reading the hand-off",
+            SessionState::Abandoned,
+            30,
+        )
+        .await;
+        let told = seeded_closed(
+            &jojobot,
+            "gamma",
+            "t001",
+            "a finished piece of work",
+            SessionState::Wrapped,
+            1,
+        )
+        .await;
 
         let advice = |session: &SessionId| {
             let jojobot = &jojobot;
@@ -1267,7 +1260,7 @@ mod tests {
             }
         };
 
-        let on_stopped = advice(&stopped.id).await;
+        let on_stopped = advice(&stopped).await;
         assert!(
             on_stopped.contains("resume") && on_stopped.contains("start_here"),
             "a run that stopped is picked back up, not replaced: {on_stopped}"
@@ -1298,7 +1291,7 @@ mod tests {
             "the exception rides in the sentence that states the rule: {sentence}"
         );
 
-        let on_told = advice(&told.id).await;
+        let on_told = advice(&told).await;
         assert!(
             on_told.contains("story has been told"),
             "a told story names the reason this end is the last word: {on_told}"
@@ -1331,24 +1324,16 @@ mod tests {
         let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
 
-        let told = store
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("t002".into()),
-                focus: "a finished piece of work".into(),
-                started_at: jiff::Timestamp::now(),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-        store
-            .close(&told.id, SessionState::Wrapped)
-            .await
-            .expect("close ok");
-        let sid = as_run(&jojobot, "gamma", &told.id);
+        let told = seeded_closed(
+            &jojobot,
+            "gamma",
+            "t002",
+            "a finished piece of work",
+            SessionState::Wrapped,
+            1,
+        )
+        .await;
+        let sid = as_run(&jojobot, "gamma", &told);
 
         let body = blocked(
             &jojobot
@@ -1374,7 +1359,7 @@ mod tests {
         );
         assert_ne!(
             body["attempted"],
-            told.id.as_str(),
+            told.as_str(),
             "…and not the store's internal session id, which the caller never carries: {body}"
         );
     }
@@ -1396,23 +1381,16 @@ mod tests {
             "…and no card was written"
         );
         assert!(
-            store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok")
-                .is_empty(),
+            runs_of(&jojobot, "bot:gamma").is_empty(),
             "a boot that never works must leave no card at all"
         );
 
         // The first beat is what brings it into being.
         let sid = sid_of(&booted).expect("a handle");
         let journalled = journal_entry(&jojobot, &sid, "read the hand-off").await;
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(live.len(), 1, "the first entry materializes the card");
-        assert_eq!(journalled["session"], live[0].id.as_str());
+        assert_eq!(journalled["session"], live[0].id.0.as_str());
         assert_eq!(live[0].entries.len(), 1);
         assert_eq!(live[0].entries[0].text, "read the hand-off");
         assert_eq!(
@@ -1474,10 +1452,7 @@ mod tests {
             );
             assert_ne!(body["status"], "blocked", "{shape}: {body}");
 
-            let live = store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok");
+            let live = runs_of(&jojobot, "bot:gamma");
             assert_eq!(live.len(), 1, "{shape}: the card must materialize");
             assert_eq!(
                 live[0].entries[0].text,
@@ -1549,10 +1524,7 @@ mod tests {
             "the refusal names the fault.\n  wanted: {said}\n  got: {advice}"
         );
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         let texts: Vec<&str> = live[0].entries.iter().map(|e| e.text.as_str()).collect();
         assert_eq!(
             texts,
@@ -1598,11 +1570,7 @@ mod tests {
                 "{blank:?}: the call itself must change: {first}"
             );
             assert!(
-                store
-                    .sessions_of(&EntityId("bot:gamma".into()))
-                    .await
-                    .expect("list ok")
-                    .is_empty(),
+                runs_of(&jojobot, "bot:gamma").is_empty(),
                 "{blank:?}: a refused call brought no record into being"
             );
 
@@ -1615,10 +1583,7 @@ mod tests {
             let second = journal("moved on", Some(blank)).await;
             assert_eq!(second["status"], "blocked", "{blank:?}: {second}");
             assert!(second.get("recorded").is_none(), "{blank:?}: {second}");
-            let live = store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok");
+            let live = runs_of(&jojobot, "bot:gamma");
             let texts: Vec<&str> = live[0].entries.iter().map(|e| e.text.as_str()).collect();
             assert_eq!(
                 texts,
@@ -1700,11 +1665,10 @@ mod tests {
             "…and no shared Journal document was brought into being"
         );
 
-        let read = store
-            .read_session(&SessionId(
+        let read = jojobot
+            .run_of_card(&SessionId(
                 first["session"].as_str().expect("a session id").to_string(),
             ))
-            .await
             .expect("read ok");
         let texts: Vec<&str> = read.entries.iter().map(|e| e.text.as_str()).collect();
         // The story is stored exactly as written; the closing entry's own
