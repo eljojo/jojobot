@@ -360,13 +360,29 @@ pub fn gated_test_paths(path: &str, text: &str) -> Vec<String> {
             .iter()
             .find_map(|line| path_attribute(line))
         {
-            found.push(format!("{parent}/{moved}"));
+            found.push(resolve_dots(&format!("{parent}/{moved}")));
             continue;
         }
         found.push(format!("{dir}/{name}.rs"));
         found.push(format!("{dir}/{name}/"));
     }
     found
+}
+
+/// A repository path with its `.` and `..` components resolved, so it equals the
+/// path the tree lists for the same file.
+fn resolve_dots(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
 }
 
 /// The file a `#[path = "..."]` attribute line names.
@@ -837,6 +853,31 @@ mod plain;
         );
         // `walks.rs` is the module's default name, which the path attribute displaced.
         assert_eq!(found.get("crates/a/src/dolt/memory/walks.rs"), Some(&1));
+    }
+
+    #[test]
+    fn a_path_attribute_with_dot_components_names_the_same_file() {
+        // `./` and `../` components name the repository path of a file that has none.
+        let declarations = "\
+#[cfg(test)]
+#[path = \"./memory/dot_tests.rs\"]
+mod dot;
+#[cfg(test)]
+#[path = \"../shared/up_tests.rs\"]
+mod up;
+#[cfg(test)]
+#[path = \"memory/../memory/mid_tests.rs\"]
+mod mid;
+";
+        let found = gated_test_paths("crates/a/src/dolt/memory.rs", declarations);
+        assert_eq!(
+            found,
+            vec![
+                "crates/a/src/dolt/memory/dot_tests.rs".to_string(),
+                "crates/a/src/shared/up_tests.rs".to_string(),
+                "crates/a/src/dolt/memory/mid_tests.rs".to_string(),
+            ]
+        );
     }
 
     /// The shipped globs and fates, read from the shipped file and applied to
