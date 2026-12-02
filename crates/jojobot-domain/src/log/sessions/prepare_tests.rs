@@ -458,3 +458,69 @@ fn sessions_family_agent_reassignment_keeps_only_the_current_host_live() {
     assert_eq!(wrapped_by_agent(&state, "alpha").unwrap().unwrap().run, run);
     assert_eq!(wrapped_by_agent(&state, "beta").unwrap().unwrap().run, run);
 }
+
+/// **A person's edit of a beat is never overwritten.** The line a person rewrote still carries
+/// its class, and no longer reads back as jojobot's tally, so the next beat of the class opens a
+/// fresh line beside it. Paired with a line that still reads back, which the beat amends as it
+/// always did.
+#[test]
+fn sessions_family_a_beat_does_not_amend_a_line_a_person_rewrote() {
+    let (mut state, mut events) = began();
+    let run = RunId("abc123".into());
+    let beat = |entry: &str, text: &str, secs: i64| {
+        (
+            EntryId(entry.into()),
+            NewEntry::beat("capture", text, at(secs), None),
+        )
+    };
+    let (id, new) = beat("alpha", "captured facts about: person:alpha (1)", 1);
+    let plan = prepare_append(&state, &run, id, new).unwrap();
+    keep(&mut state, &mut events, plan);
+
+    // A line that reads back is amended, as before.
+    let (id, new) = beat(
+        "beta",
+        "captured facts about: person:alpha, person:beta (2)",
+        2,
+    );
+    let plan = prepare_append(&state, &run, id, new).unwrap();
+    assert!(matches!(
+        plan.events[..],
+        [SessionEvent::JournalEntryRevised { .. }]
+    ));
+    assert_eq!(plan.answer, EntryId("alpha".into()));
+    keep(&mut state, &mut events, plan);
+
+    // A person rewrites it: the class stays on the entry, the words no longer read back.
+    let plan = prepare_amend_beat(
+        &state,
+        &run,
+        &EntryId("alpha".into()),
+        "I checked these myself",
+        at(3),
+    )
+    .unwrap();
+    keep(&mut state, &mut events, plan);
+
+    let (id, new) = beat("gamma", "captured facts about: person:gamma (1)", 4);
+    let plan = prepare_append(&state, &run, id, new).unwrap();
+    assert!(matches!(
+        plan.events[..],
+        [SessionEvent::JournalEntryWritten { .. }]
+    ));
+    assert_eq!(plan.answer, EntryId("gamma".into()));
+    keep(&mut state, &mut events, plan);
+    let texts: Vec<_> = session(&state, &run)
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| e.text)
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "I checked these myself",
+            "captured facts about: person:gamma (1)"
+        ]
+    );
+}

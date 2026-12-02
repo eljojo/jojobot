@@ -427,8 +427,16 @@ pub fn prepare_append(
 ) -> Result<Prepared<EntryId>, SessionError> {
     validate_entry(&new.text)?;
     let row = writable(state, run, new.at)?;
+    // **Only a line jojobot can still read back is its tally to amend.** A line a person
+    // rewrote keeps its class and stops parsing; the beat then opens a fresh line beside it.
     if let Some(class) = &new.beat
-        && let Some(held) = row.entries.iter().find(|e| e.beat.as_ref() == Some(class))
+        && let Some(held) = row.entries.iter().find(|e| {
+            e.beat.as_ref() == Some(class)
+                && crate::session::BEAT_CLASSES
+                    .iter()
+                    .find(|(known, _)| *known == class.as_str())
+                    .is_none_or(|(_, phrase)| crate::session::parse_beat(phrase, e).is_some())
+        })
     {
         return prepare_amend_beat(state, run, &held.id, &new.text, new.at);
     }
