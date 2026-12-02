@@ -29,8 +29,6 @@ pub enum ImportError {
     Store(String),
     #[error("session import cannot map a stored row: {0}")]
     Row(String),
-    #[error("session writes wait until SessionsImportCompleted")]
-    Inactive,
     #[error("session import commit outcome is unknown")]
     Indeterminate,
 }

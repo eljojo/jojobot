@@ -37,8 +37,6 @@ pub enum ImportError {
     Store(String),
     #[error("mail import cannot map a stored row: {0}")]
     Row(String),
-    #[error("mail writes wait until MailImportCompleted")]
-    Inactive,
     #[error("mail import commit outcome is unknown")]
     Indeterminate,
 }
