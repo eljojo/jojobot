@@ -324,8 +324,26 @@ mod tests {
 
         // Abandoned: the other terminal end reads as itself too, not as
         // `held` and not as `wrapped`.
-        let stopped = abandoned_run(&store, "gamma", "reading the hand-off", 30).await;
-        let abandoned_sid = as_run(&jojobot, "gamma", &stopped.id);
+        let stopped = seed_run(
+            &jojobot,
+            "gamma",
+            "t030",
+            "reading the hand-off",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(30),
+        )
+        .await;
+        close_seeded(
+            &jojobot,
+            &stopped,
+            SessionState::Abandoned,
+            jiff::Timestamp::now(),
+        )
+        .await;
+        let abandoned_sid = as_run(
+            &jojobot,
+            "gamma",
+            &jojobot_domain::session::SessionId(stopped.0.clone()),
+        );
         let abandoned_body = json_of(
             &jojobot
                 .ping(Parameters(PingArgs {
