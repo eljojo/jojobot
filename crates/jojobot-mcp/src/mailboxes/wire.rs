@@ -324,7 +324,7 @@ pub(crate) fn delivered_json(delivered: &Delivered) -> serde_json::Value {
 impl Jojobot {
     /// **Whether `message` was posted by a different run than `viewer`'s
     /// own**, and if so, by which — and whether that run has since ended,
-    /// read cheaply through [`Sessions::read_session`] rather than a listing
+    /// read cheaply off the sessions State rather than a listing
     /// of every run a bot has had. `None` when the message carries no stamp
     /// at all, or the stamp names `viewer` itself: neither is "a different
     /// run", and both must read the same as the other.
@@ -338,11 +338,9 @@ impl Jojobot {
             return None;
         }
         let ended = self
-            .sessions
-            .read_session(&SessionId(posted.to_string()))
-            .await
+            .run_of_card(&SessionId(posted.to_string()))
             .ok()
-            .map(|session| session.state.is_terminal());
+            .map(|run| run.state.is_terminal());
         Some((posted.to_string(), ended))
     }
 
