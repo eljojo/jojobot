@@ -201,5 +201,9 @@ async fn a_carried_role_is_claimed_on_the_call_that_answers_the_offer() {
         answer.json()
     );
 
-    s.wrap("claimed on the answer").await;
+    later
+        .session_carried_from(&s)
+        .await
+        .wrap("claimed on the answer")
+        .await;
 }
