@@ -412,6 +412,93 @@ mod tests {
         );
     }
 
+    /// **A beat line a person rewrote stays theirs, and the class starts over
+    /// beside it.** jojobot reads its tally back out of the line it rendered, so
+    /// a hand-edited one no longer parses — and the deliberate answer is to
+    /// leave their words alone and open a fresh tally rather than overwrite what
+    /// somebody wrote on the card. The cost is the one case where a session
+    /// carries two beat lines of one class, which is why the rule is "at most
+    /// one per class that jojobot itself is still keeping".
+    #[tokio::test]
+    async fn a_hand_edited_beat_is_left_alone_and_the_class_starts_a_fresh_tally() {
+        let store = Arc::new(InMemorySessions::new());
+        let memory = crate::harness::Served::bare();
+        let first = connection(memory.clone(), store.clone());
+        make_bot(&first, "gamma").await;
+        let sid = booted(&first, "gamma").await;
+        ensure_as(&first, &sid, "alpha").await;
+        capture_as(&first, &sid, capture_args("alpha", "plays go")).await;
+
+        let live = runs_of(&first, "bot:gamma");
+        let beat = live[0]
+            .entries
+            .iter()
+            .find(|e| e.beat.as_deref() == Some("capture"))
+            .expect("a capture beat")
+            .clone();
+
+        // Somebody edits that comment on the board, in their own words.
+        let theirs = "I checked these myself — they are right";
+        let entry = beat.id.clone();
+        first
+            .write_to_run(&live[0].run, move |view, run, at| {
+                let decided = jojobot_domain::log::sessions::prepare_amend_beat(
+                    view.sessions,
+                    run,
+                    &entry,
+                    theirs,
+                    at,
+                )?;
+                Ok(jojobot_domain::log::command::Prepared {
+                    events: decided.events,
+                    answer: (),
+                })
+            })
+            .await
+            .expect("amend ok");
+
+        let after_the_edit = runs_of(&first, "bot:gamma");
+        assert!(
+            after_the_edit[0].entries.iter().any(|e| e.text == theirs),
+            "the edit landed: {:?}",
+            after_the_edit[0]
+                .entries
+                .iter()
+                .map(|e| (&e.text, &e.beat))
+                .collect::<Vec<_>>()
+        );
+
+        // A reconnect: the tally is re-read off the chronology, and this line no
+        // longer says anything jojobot can count.
+        let second = connection_sharing(memory, store.clone(), first.registry.clone());
+        let again = resumed(&second, "gamma").await;
+        ensure_as(&second, &again, "milhouse").await;
+        capture_as(&second, &again, capture_args("milhouse", "plays chess")).await;
+
+        let live = runs_of(&second, "bot:gamma");
+        let captures: Vec<&str> = live[0]
+            .entries
+            .iter()
+            .filter(|e| e.beat.as_deref() == Some("capture"))
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(
+            captures,
+            vec!["captured facts about: person:milhouse (1)"],
+            "a fresh tally beside their line: {:?}",
+            live[0].entries
+        );
+        assert!(
+            live[0].entries.iter().any(|e| e.text == theirs),
+            "their line is untouched: {:?}",
+            live[0]
+                .entries
+                .iter()
+                .map(|e| (&e.text, &e.beat))
+                .collect::<Vec<_>>()
+        );
+    }
+
     /// **A call carrying no identity auto-journals nothing** — not even when
     /// there is exactly one live session it could obviously have meant.
     ///
