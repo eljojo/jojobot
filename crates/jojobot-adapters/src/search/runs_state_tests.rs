@@ -72,10 +72,10 @@ fn beat(id: &str, ordinal: u64, text: &str) -> SessionEvent {
     }
 }
 
-/// **A beat written to the log is found, under the handle its bot wears, with no read of a
-/// store.** And a second refresh over the same State costs no read of the runs.
+/// **A beat written to the log is held under the handle its bot wears.** A second refresh over
+/// the same State changes nothing, and a new beat is one change.
 #[tokio::test]
-async fn a_beat_in_the_sessions_state_is_found_and_an_unchanged_state_costs_no_read() {
+async fn a_beat_in_the_sessions_state_is_held_under_its_bots_handle_and_a_new_beat_is_one_change() {
     let world = a_world_with_a_bot("bot:milhouse").await;
     let bot = owner_of(&world, "bot:milhouse");
     let index = Arc::new(FullTextIndex::open().expect("index opens"));

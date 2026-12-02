@@ -1,0 +1,13 @@
+diff --git a/crates/jojobot-adapters/src/search/decorators.rs b/crates/jojobot-adapters/src/search/decorators.rs
+index a5d97c9a2..9edfa9542 100644
+--- a/crates/jojobot-adapters/src/search/decorators.rs
++++ b/crates/jojobot-adapters/src/search/decorators.rs
+@@ -743,7 +743,7 @@ fn run_docs(
+         .map(|run| RunDoc {
+             id: jojobot_domain::session::SessionId(run.id.0.clone()),
+             bot: claims
+-                .handle(&run.bot)
++                .handle(&jojobot_domain::log::ObjectId("nobody".into()))
+                 .unwrap_or_else(|| jojobot_domain::memory::EntityId(run.bot.0.clone())),
+             focus: render(&run.focus),
+             entries: run

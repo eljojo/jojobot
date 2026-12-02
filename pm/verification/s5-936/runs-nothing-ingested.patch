@@ -1,0 +1,13 @@
+diff --git a/crates/jojobot-adapters/src/search/decorators.rs b/crates/jojobot-adapters/src/search/decorators.rs
+index a5d97c9a2..85f0c019f 100644
+--- a/crates/jojobot-adapters/src/search/decorators.rs
++++ b/crates/jojobot-adapters/src/search/decorators.rs
+@@ -718,7 +718,7 @@ impl IndexedRuns {
+         };
+         let changed = self
+             .index
+-            .ingest_sessions_changes(&docs, began)
++            .ingest_sessions_changes(&docs[..0], began)
+             .map_err(|e| SessionError::Store(e.to_string()))?;
+         *self.last.write().expect("run scan cache poisoned") = Some((position, epoch));
+         Ok(changed)
