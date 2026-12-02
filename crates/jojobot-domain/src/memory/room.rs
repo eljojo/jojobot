@@ -2,33 +2,6 @@
 
 use super::*;
 
-/// **Whether a thought that joins a room, or comes back into it, has no slot to
-/// take.**
-///
-/// `count` is the room as it stands, from [`count_room`]: every OTHER active
-/// connection-edged fact the subject carries, with the quiet ones outside the
-/// count and counted in `aged_out`. The edited record is not in it, so a refusal
-/// lists only thoughts a caller could archive to make way, and `live` is what the
-/// room holds now, exactly as a capture's refusal reports it.
-///
-/// An edit has no drop and no borrow: an edit that finds the room full is
-/// refused outright, and the way forward is archiving a live thought or
-/// writing the thought through [`capture`](crate::log::claims::Writes::capture),
-/// which can name a drop.
-pub fn refuses_room_overflow(home: &EntityId, count: RoomCount) -> Option<MemoryError> {
-    if count.full() {
-        Some(MemoryError::RoomFull {
-            subject: home.to_string(),
-            live: count.live.len(),
-            capacity: count.capacity,
-            aged_out: count.aged_out.len(),
-            room: count.live,
-        })
-    } else {
-        None
-    }
-}
-
 /// **Whether a thought's content and details together leave it over its own
 /// container's body cap.** `details` is the thought's details as they are stored
 /// (see [`normalize_details`]): a thought is a pointer, and details that were

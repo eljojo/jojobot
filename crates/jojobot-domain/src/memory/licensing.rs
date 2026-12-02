@@ -305,29 +305,6 @@ pub fn ceiling_keys() -> impl Iterator<Item = &'static GuardedKey> {
     })
 }
 
-/// **The bots that have written a thought into `thread`**, read off the claims
-/// the bots hold: one on the bot that draws a `connection` edge at the thread,
-/// that the bot wrote itself ([`Fact::written_by_another`]), whatever has become
-/// of it. Nearest-written first, each once. The one reading
-/// every store's [`Lineage::writers`] comes from.
-pub fn writers_in(thread: &EntityId, claims: &[Fact]) -> Vec<EntityId> {
-    let mut writers: Vec<EntityId> = Vec::new();
-    for claim in claims {
-        let points_at_it = claim
-            .edge
-            .as_ref()
-            .is_some_and(|edge| edge.shape == EdgeShape::Connection && &edge.object == thread);
-        if points_at_it
-            && !claim.written_by_another
-            && claim.home.kind() == Some(EntityKind::BOT)
-            && !writers.contains(&claim.home)
-        {
-            writers.push(claim.home.clone());
-        }
-    }
-    writers
-}
-
 /// **How far up a chain is read.** A chart deeper than this is a loop or a
 /// mistake, and a read that ran on would never return.
 pub const MAX_CHAIN: usize = 32;
@@ -839,14 +816,6 @@ pub(super) fn refusal(
 /// caller asks before it spends a read on resolving who the write is about.
 pub fn names_a_guarded_key(fields: &BTreeMap<String, String>) -> bool {
     !guarded_keys_in(fields).is_empty()
-}
-
-/// **Whether a bag of fields names a key that binds a ceiling or the chart**,
-/// which is every guarded key but the rows that guard a bot request. A thought
-/// that is no request and holds a request's word (`model`, `machine`) is no
-/// setting of either.
-pub fn names_a_ceiling_key(fields: &BTreeMap<String, String>) -> bool {
-    ceiling_keys().any(|rule| fields.contains_key(rule.key))
 }
 
 /// **The guarded keys a bag of fields names**, in the table's order.
