@@ -165,6 +165,12 @@ pub struct Wired {
     /// are indexed for `search` alone, the same asymmetry `main.rs` always
     /// had.
     pub sessions_indexed: Arc<IndexedSessions>,
+    /// The runs of the sessions State, indexed for `search`: what replaces
+    /// `sessions_indexed` when the session verbs move onto the log.
+    pub session_runs: Arc<jojobot_adapters::search::IndexedRuns>,
+    /// The lane a call's count and served characters are queued on, written to the
+    /// sessions log as one batch: what replaces `counts` with the port.
+    pub counting: Arc<jojobot_adapters::counting::Counting>,
     /// The one port over all three halves, refreshed from its own store on
     /// every answer.
     pub search: Arc<dyn Search>,
@@ -215,9 +221,10 @@ pub fn assemble_ports(
     // **A bot's own runs, indexed for search alone.** `sessions` above stays
     // the mention-resolving port directly, and this wrapped copy is only a
     // source `Retrieval` reads from — and a caller's own `rebuild` target.
+    let indexed_index = indexed.index();
     let sessions_indexed = Arc::new(IndexedSessions::new(
         sessions_mentioned.clone(),
-        indexed.index(),
+        indexed_index.clone(),
     ));
 
     // **The retrieval port over all three halves.** Each refreshes itself
@@ -231,6 +238,15 @@ pub fn assemble_ports(
     // **The last wrap on the runs, so the web pages and the verbs hold one port.**
     // Counting a call is queued and the call is answered; see [`DeferredCounts`].
     let counts = Arc::new(DeferredCounts::new(sessions_mentioned));
+    let session_log = mail_mentioned.door("sessions");
+    let session_runs = Arc::new(jojobot_adapters::search::IndexedRuns::new(
+        session_log.clone(),
+        indexed_index,
+    ));
+    let counting = Arc::new(jojobot_adapters::counting::Counting::new(
+        session_log,
+        clock,
+    ));
 
     Wired {
         mailboxes: mail_mentioned,
@@ -238,6 +254,8 @@ pub fn assemble_ports(
         sessions: counts.clone(),
         counts,
         sessions_indexed,
+        session_runs,
+        counting,
         search,
         sessions_image,
     }
@@ -290,6 +308,8 @@ pub struct Booted {
     pub sessions: Arc<dyn Sessions>,
     /// The same port, concrete, to settle the queued counts before the store stops.
     pub counts: Arc<DeferredCounts>,
+    /// The counting lane over the sessions log, beside `counts` until the port goes.
+    pub counting: Arc<jojobot_adapters::counting::Counting>,
     /// What `AppState.teachings` is.
     pub teachings: Arc<dyn Teachings>,
     /// What `AppState.registry` is.
@@ -877,6 +897,7 @@ pub async fn boot_store_observed(
         mailboxes,
         sessions,
         counts: wired.counts.clone(),
+        counting: wired.counting.clone(),
         teachings,
         registry,
         requests: Arc::new(served.writer().requests(clock)),
