@@ -165,21 +165,27 @@ impl Jojobot {
         let appending = async {
             let entry_id = fresh_entry_id();
             let written = self
-                .write_to_run(&run_id, move |view, run, _at| {
-                    let mut new_entry = new_entry;
-                    new_entry.text =
-                        jojobot_domain::session::mention::stored_in(view.claims, &new_entry.text)?;
-                    let decided = jojobot_domain::log::sessions::prepare_append(
-                        view.sessions,
-                        run,
-                        entry_id,
-                        new_entry,
-                    )?;
-                    Ok(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: decided.answer,
-                    })
-                })
+                .write_to_run_landing(
+                    &run_id,
+                    |entry: &EntryId| serde_json::json!({ "entry": entry.as_str() }).to_string(),
+                    move |view, run, _at| {
+                        let mut new_entry = new_entry;
+                        new_entry.text = jojobot_domain::session::mention::stored_in(
+                            view.claims,
+                            &new_entry.text,
+                        )?;
+                        let decided = jojobot_domain::log::sessions::prepare_append(
+                            view.sessions,
+                            run,
+                            entry_id,
+                            new_entry,
+                        )?;
+                        Ok(jojobot_domain::log::command::Prepared {
+                            events: decided.events,
+                            answer: decided.answer,
+                        })
+                    },
+                )
                 .await?;
             self.run_of_card(&session)?
                 .entries
@@ -1352,6 +1358,35 @@ mod tests {
         let told = wrapped.to_string();
         assert!(told.contains("@thing:teapot again"), "{told}");
         assert!(!told.contains("@thing:kettle"), "{told}");
+    }
+
+    /// **The way a link is stored belongs to jojobot**: a beat that carries it is refused
+    /// with nothing written, and the same words as a handle land.
+    #[tokio::test]
+    async fn a_beat_written_the_way_a_link_is_stored_is_refused_and_writes_nothing() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted(&jojobot, "gamma").await;
+        let refused = blocked(
+            &jojobot
+                .journal(Parameters(JournalArgs {
+                    request_id: None,
+                    working_on: None,
+                    entry: "found @#k7h2mn".into(),
+                    focus: None,
+                    sid: sid.clone(),
+                }))
+                .await
+                .expect("a refusal is an answer"),
+        );
+        assert!(refused.to_string().contains("@#"), "{refused}");
+        assert!(
+            runs_of(&jojobot, "bot:gamma").into_iter().all(|run| run
+                .entries
+                .iter()
+                .all(|entry| !entry.text.contains("k7h2mn"))),
+            "nothing was written"
+        );
     }
 
     /// **The refusal must name the identifier the caller actually carries.**

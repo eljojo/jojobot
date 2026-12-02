@@ -89,6 +89,7 @@ fn roster_in(
 /// **The text as it is stored**: each mention resolved to the badge its row wears.
 /// The twin of what [`Mentioning`] did on a write, over the claims State.
 pub fn stored_in(claims: &crate::log::claims::State, text: &str) -> Result<String, SessionError> {
+    refuse_forged(&[text])?;
     let roster = roster_in(claims, &[text])?;
     mention::resolved(&roster.kinds, text, &roster.known)
         .map_err(|_| SessionError::KindsNeverLoaded)

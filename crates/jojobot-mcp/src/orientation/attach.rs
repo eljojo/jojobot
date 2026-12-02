@@ -398,6 +398,25 @@ impl Jojobot {
         + Send
         + 'static,
     ) -> Result<T, SessionError> {
+        self.write_to_run_landing(run, |_| "run written".to_string(), decide)
+            .await
+    }
+
+    /// **The same write, with the receipt a repeat of the call reads back.** `landed` names what
+    /// the write made; a call sent again under the same request id is handed that text instead
+    /// of writing twice.
+    pub(crate) async fn write_to_run_landing<T: Send + 'static>(
+        &self,
+        run: &jojobot_domain::log::RunId,
+        landed: impl FnOnce(&T) -> String + Send + 'static,
+        decide: impl FnOnce(
+            jojobot_domain::log::projection::FamilyView<'_>,
+            &jojobot_domain::log::RunId,
+            jiff::Timestamp,
+        ) -> Result<jojobot_domain::log::sessions::Prepared<T>, SessionError>
+        + Send
+        + 'static,
+    ) -> Result<T, SessionError> {
         let (run, at) = (run.clone(), self.clock().now());
         self.session_log
             .execute(
@@ -406,9 +425,10 @@ impl Jojobot {
                 jojobot_domain::log::projection::Member::Sessions,
                 move |view| {
                     let decided = decide(view, &run, at)?;
+                    let receipt = landed(&decided.answer);
                     Ok(jojobot_domain::log::command::Prepared {
                         events: decided.events,
-                        answer: (decided.answer, "run written".to_string()),
+                        answer: (decided.answer, receipt),
                     })
                 },
             )
