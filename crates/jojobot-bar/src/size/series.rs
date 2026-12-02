@@ -360,7 +360,7 @@ pub fn gated_test_paths(path: &str, text: &str) -> Vec<String> {
             .iter()
             .find_map(|line| path_attribute(line))
         {
-            found.push(resolve_dots(&format!("{parent}/{moved}")));
+            found.extend(resolve_dots(&format!("{parent}/{moved}")));
             continue;
         }
         found.push(format!("{dir}/{name}.rs"));
@@ -369,20 +369,21 @@ pub fn gated_test_paths(path: &str, text: &str) -> Vec<String> {
     found
 }
 
-/// A repository path with its `.` and `..` components resolved, so it equals the
-/// path the tree lists for the same file.
-fn resolve_dots(path: &str) -> String {
+/// A repository path with its `.`, `..` and empty components resolved, so it
+/// equals the path the tree lists for the same file. A path that climbs out of
+/// the repository names no file in it, so it gives `None`.
+fn resolve_dots(path: &str) -> Option<String> {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {
-            "." => {}
+            "" | "." => {}
             ".." => {
-                parts.pop();
+                parts.pop()?;
             }
             _ => parts.push(part),
         }
     }
-    parts.join("/")
+    Some(parts.join("/"))
 }
 
 /// The file a `#[path = "..."]` attribute line names.
