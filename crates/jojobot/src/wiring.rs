@@ -663,8 +663,8 @@ pub async fn boot_store_observed(
     // a log written before the State held kind objects holds none until this runs.
     declare_the_kinds(&served, &store, &held_kinds, &clock).await?;
     fill_served(&served).await;
-    // Activate mail before serving its shared State. Sessions retain their
-    // SQL-backed port until their family switch.
+    // Activate mail and sessions before serving their shared State. The SQL-backed sessions
+    // port still answers callers until each moves onto the log.
     let known = served.reads().list_entities(None).await?;
     let former = served.reads().former_handles().await?;
     Box::pin(timed(
@@ -679,6 +679,18 @@ pub async fn boot_store_observed(
     ))
     .await
     .map_err(|error| anyhow::anyhow!("MAIL IMPORT UNAVAILABLE — {error}"))?;
+    Box::pin(timed(
+        "sessions-import",
+        jojobot_adapters::session_import::import_sessions_once(
+            &served.writer(),
+            store.pool(),
+            &known,
+            &former,
+            clock.now(),
+        ),
+    ))
+    .await
+    .map_err(|error| anyhow::anyhow!("SESSIONS IMPORT UNAVAILABLE — {error}"))?;
     let mail = Mail::over_log(served.writer().family_port(), clock)
         .serialised_by(served.writer().serial());
     let bare_mail_store = Arc::new(if pushing { mail.pushing() } else { mail });
