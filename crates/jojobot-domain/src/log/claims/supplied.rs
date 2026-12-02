@@ -441,15 +441,7 @@ fn event(payload: ClaimEvent) -> Event<ClaimEvent> {
     Event {
         event_kind: "claim".into(),
         meaning_version: 1,
-        actor: None,
-        run: None,
-        session_card: None,
-        request: None,
-        part: None,
-        occurred_at: None,
-        written_at: None,
-        imported_source_time: None,
-        payload,
+        ..Event::bare(payload)
     }
 }
 

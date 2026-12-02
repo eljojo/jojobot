@@ -184,17 +184,12 @@ pub fn stage(
             payload
         })
         .map(|payload| Event {
-            event_kind: String::new(),
             meaning_version: 1,
             actor: Some(actor.clone()),
             run: run.clone(),
-            session_card: None,
-            request: None,
-            part: None,
             occurred_at: Some(at),
             written_at: Some(at),
-            imported_source_time: None,
-            payload,
+            ..Event::bare(payload)
         })
         .collect();
     Ok(Ok(Staged { events }))

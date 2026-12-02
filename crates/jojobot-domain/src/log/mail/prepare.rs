@@ -20,20 +20,7 @@ use crate::memory::{EntityId, kinds::KindSet};
 use crate::push::Policy;
 
 /// What a call decided: the events to append, possibly none, and its answer.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Prepared<T> {
-    pub events: Vec<MailEvent>,
-    pub answer: T,
-}
-
-impl<T> Prepared<T> {
-    fn nothing(answer: T) -> Self {
-        Prepared {
-            events: Vec::new(),
-            answer,
-        }
-    }
-}
+pub type Prepared<T> = crate::log::command::Prepared<MailEvent, T>;
 
 /// A box as the port reads it, from the State.
 pub fn mailbox_view(state: &State, handles: &dyn Handles, id: &BoxId) -> Option<Mailbox> {

@@ -34,17 +34,8 @@ impl crate::writer::recovery::StoreError for ImportError {
 
 fn imported_event(payload: SessionEvent, at: Timestamp) -> Event<SessionEvent> {
     Event {
-        event_kind: String::new(),
-        meaning_version: 0,
-        actor: None,
-        run: None,
-        session_card: None,
-        request: None,
-        part: None,
-        occurred_at: None,
         written_at: Some(at),
-        imported_source_time: None,
-        payload,
+        ..Event::bare(payload)
     }
 }
 

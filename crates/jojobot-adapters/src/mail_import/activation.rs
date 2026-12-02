@@ -27,17 +27,8 @@ impl crate::writer::recovery::StoreError for ImportError {
 // The payload is its own wire form; no mirror of M1's types is maintained here.
 fn imported_event(payload: MailEvent, at: Timestamp) -> Event<MailEvent> {
     Event {
-        event_kind: String::new(),
-        meaning_version: 0,
-        actor: None,
-        run: None,
-        session_card: None,
-        request: None,
-        part: None,
-        occurred_at: None,
         written_at: Some(at),
-        imported_source_time: None,
-        payload,
+        ..Event::bare(payload)
     }
 }
 

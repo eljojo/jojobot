@@ -1,12 +1,13 @@
 //! The concrete mail handle. Reads borrow the writer's State; a command settles,
 //! prepares and appends inside one job of that writer.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::clock::Clock;
+use crate::log::LogError;
 use crate::log::claims::{Serial, State as Claims};
+use crate::log::command::{enveloped, serially};
 use crate::log::projection::{FamilyPort, FamilyView, Member};
-use crate::log::{Event, LogError, RequestId, RunId};
 use crate::mailbox::{
     Acting, Delivered, Delivery, Guarded, Mailbox, MailboxError, MailboxName, Message,
     MessageEvent, MessageId, NewMessage, OwnerLookup, Quarantined, TakenBy,
@@ -706,62 +707,18 @@ impl Mail {
             if prepared.events.is_empty() {
                 return Ok(answer);
             }
-            let reservation = crate::request::take();
-            let actor = Some(
-                crate::log::claims::job::current()
-                    .map(|job| job.actor)
-                    .or_else(|| {
-                        reservation
-                            .as_ref()
-                            .map(|held| crate::actor::Actor::Bot(held.request().bot.clone()))
-                    })
-                    .unwrap_or_else(|| crate::actor::Actor::System("jojobot".into())),
-            );
-            let request = reservation
-                .as_ref()
-                .map(|held| RequestId(held.request().id.as_str().to_string()));
-            let part = reservation
-                .as_ref()
-                .and_then(|held| held.part().map(str::to_string));
-            let members = prepared
-                .events
-                .into_iter()
-                .map(|payload| {
-                    Member::Mail(Event {
-                        event_kind: String::new(),
-                        meaning_version: 0,
-                        actor: actor.clone(),
-                        run: run.clone().map(RunId),
-                        session_card: None,
-                        request: request.clone(),
-                        part: part.clone(),
-                        occurred_at: None,
-                        written_at: Some(at),
-                        imported_source_time: None,
-                        payload,
-                    })
-                })
-                .collect();
+            let (events, reservation) = enveloped(prepared.events, run, at);
             me.port
-                .submit(reservation.map(|held| (held, landed)), members, at)
+                .submit(
+                    reservation.map(|held| (held, landed)),
+                    events.into_iter().map(Member::Mail).collect(),
+                    at,
+                )
                 .await
                 .map_err(mail_error)?;
             Ok(answer)
         };
-        let Some(serial) = &self.serial else {
-            return work.await;
-        };
-        let slot = Arc::new(Mutex::new(None));
-        let put = slot.clone();
-        serial(Box::pin(async move {
-            let answer = work.await;
-            *put.lock().expect("the mail answer slot") = Some(answer);
-        }))
-        .await;
-        slot.lock()
-            .expect("the mail answer slot")
-            .take()
-            .expect("the writer ran the mail command")
+        serially(self.serial.as_ref(), work).await
     }
 }
 

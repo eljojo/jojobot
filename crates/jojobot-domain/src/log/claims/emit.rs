@@ -44,13 +44,8 @@ fn event(origin: &Origin, payload: ClaimEvent) -> Event<ClaimEvent> {
         meaning_version: MEANING_VERSION,
         actor: origin.actor.clone(),
         run: origin.run.clone().map(RunId),
-        session_card: None,
-        request: None,
-        part: None,
-        occurred_at: None,
         written_at: origin.written_at,
-        imported_source_time: None,
-        payload,
+        ..Event::bare(payload)
     }
 }
 

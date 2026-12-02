@@ -1,0 +1,103 @@
+//! **One entry for a write of any log family**: the writer's queue, the event envelope
+//! and what a call decided. A family keeps its own events, State and submit.
+
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+
+use jiff::Timestamp;
+
+use super::claims::{Serial, job};
+use super::{Event, RequestId, RunId};
+use crate::actor::Actor;
+use crate::request::{self, Reservation};
+
+/// What a call decided: the events to append, possibly none, and its answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared<E, T> {
+    pub events: Vec<E>,
+    pub answer: T,
+}
+
+impl<E, T> Prepared<E, T> {
+    pub fn nothing(answer: T) -> Self {
+        Prepared {
+            events: Vec::new(),
+            answer,
+        }
+    }
+}
+
+/// Run `work` in the writer's queue, or in place when there is none.
+pub async fn serially<T: Send + 'static>(
+    serial: Option<&Serial>,
+    work: impl Future<Output = T> + Send + 'static,
+) -> T {
+    let work = Box::pin(work); // the caller's future holds a pointer, not the work
+    let Some(serial) = serial else {
+        return work.await;
+    };
+    let slot = Arc::new(Mutex::new(None));
+    let put = Arc::clone(&slot);
+    serial(Box::pin(async move {
+        *put.lock().expect("the answer slot") = Some(work.await);
+    }))
+    .await;
+    let answer = slot.lock().expect("the answer slot").take();
+    answer.expect("the writer ran the work it was given")
+}
+
+impl<P> Event<P> {
+    /// An envelope that names nothing but its payload.
+    pub fn bare(payload: P) -> Self {
+        Event {
+            event_kind: String::new(),
+            meaning_version: 0,
+            actor: None,
+            run: None,
+            session_card: None,
+            request: None,
+            part: None,
+            occurred_at: None,
+            written_at: None,
+            imported_source_time: None,
+            payload,
+        }
+    }
+}
+
+/// The envelopes of one call's payloads, and the request it took. The actor is the
+/// job's, else the request's bot, else the engine's.
+pub fn enveloped<P>(
+    payloads: Vec<P>,
+    run: Option<String>,
+    at: Timestamp,
+) -> (Vec<Event<P>>, Option<Reservation>) {
+    let held = request::take();
+    let actor = job::current().map(|job| job.actor).unwrap_or_else(|| {
+        held.as_ref().map_or_else(
+            || Actor::System("jojobot".into()),
+            |held| Actor::Bot(held.request().bot.clone()),
+        )
+    });
+    let request = held
+        .as_ref()
+        .map(|held| RequestId(held.request().id.as_str().into()));
+    let part = held
+        .as_ref()
+        .and_then(|held| held.part().map(str::to_string));
+    let events = payloads
+        .into_iter()
+        .map(|payload| Event {
+            actor: Some(actor.clone()),
+            run: run.clone().map(RunId),
+            request: request.clone(),
+            part: part.clone(),
+            written_at: Some(at),
+            ..Event::bare(payload)
+        })
+        .collect();
+    (events, held)
+}
+
+#[cfg(test)]
+mod tests;

@@ -671,26 +671,12 @@ impl Writes {
     }
 
     /// **The one place a log-path verb enters the writer's queue**, with the call it owns.
-    /// The queue captures the task-local context of the caller (the request, the job)
-    /// and restores it in the work, and a verb already inside the queue runs in place.
     async fn serially<T: Send + 'static>(
         &self,
         work: impl std::future::Future<Output = T> + Send + 'static,
     ) -> T {
-        let Some(serial) = self.log.as_ref().and_then(|log| log.serial.clone()) else {
-            return work.await;
-        };
-        let slot = Arc::new(std::sync::Mutex::new(None));
-        let put = Arc::clone(&slot);
-        serial(Box::pin(async move {
-            let answer = work.await;
-            *put.lock().expect("the answer slot") = Some(answer);
-        }))
-        .await;
-        slot.lock()
-            .expect("the answer slot")
-            .take()
-            .expect("the writer ran the work it was given")
+        let serial = self.log.as_ref().and_then(|log| log.serial.as_ref());
+        crate::log::command::serially(serial, work).await
     }
 
     // ── entities ──────────────────────────────────────────────────────────

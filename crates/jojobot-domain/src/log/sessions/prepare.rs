@@ -10,20 +10,7 @@ use crate::session::{
     normalize_entry, validate_entry, validate_focus, validate_session_id,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Prepared<T> {
-    pub events: Vec<SessionEvent>,
-    pub answer: T,
-}
-
-impl<T> Prepared<T> {
-    fn nothing(answer: T) -> Self {
-        Self {
-            events: Vec::new(),
-            answer,
-        }
-    }
-}
+pub type Prepared<T> = crate::log::command::Prepared<SessionEvent, T>;
 
 fn refused(reason: &str) -> SessionError {
     SessionError::Refused(reason.into())

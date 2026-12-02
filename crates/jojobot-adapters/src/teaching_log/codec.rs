@@ -52,15 +52,9 @@ pub fn encode(event: &TeachingEvent) -> Vec<u8> {
     let envelope = Event {
         event_kind: kind.to_string(),
         meaning_version: MEANING_VERSION,
-        actor: None,
         run: Some(jojobot_domain::log::RunId(run.0.clone())),
-        session_card: None,
-        request: None,
-        part: None,
         occurred_at: source,
-        written_at: None,
-        imported_source_time: None,
-        payload,
+        ..Event::bare(payload)
     };
     serde_json::to_vec(&envelope).expect("a teaching event is plain data")
 }
