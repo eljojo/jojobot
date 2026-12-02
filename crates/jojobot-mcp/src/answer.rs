@@ -1611,6 +1611,8 @@ mod tests {
     #[tokio::test]
     async fn several_answers_total_and_an_untouched_session_reads_zero() {
         let jojobot = handler();
+        crate::mailboxes::testing::ensure_bot(&jojobot, "milhouse").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "gamma").await;
         let handed_sid = jojobot
             .registry
             .mint_with(
@@ -1671,16 +1673,9 @@ mod tests {
             .card
             .expect("materialized by the journal write above");
 
-        let handed = jojobot
-            .sessions
-            .read_session(&handed_card)
-            .await
-            .expect("read ok");
-        let untouched = jojobot
-            .sessions
-            .read_session(&untouched_card)
-            .await
-            .expect("read ok");
+        jojobot.counting.settle().await;
+        let handed = crate::session::testing::run_named(&jojobot, handed_card.as_str());
+        let untouched = crate::session::testing::run_named(&jojobot, untouched_card.as_str());
         assert_eq!(
             handed.served_chars, 460,
             "the two recorded answers total: {handed:?}"
