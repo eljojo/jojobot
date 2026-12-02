@@ -75,7 +75,6 @@ mod tests {
         let jojobot = acting();
         // The box a post lands in opens with the bot that owns it.
         make_bot(&jojobot, "gamma").await;
-        crate::harness::make_bot(&jojobot, "gamma").await;
         let sid = as_bot(&jojobot, "gamma");
 
         let beat = json_of(
@@ -143,6 +142,7 @@ mod tests {
     #[tokio::test]
     async fn a_run_on_the_real_clock_stamps_today() {
         let jojobot = handler();
+        crate::harness::make_bot(&jojobot, "gamma").await;
         let sid = as_bot(&jojobot, "gamma");
 
         let beat = json_of(

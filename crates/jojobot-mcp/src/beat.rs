@@ -480,7 +480,11 @@ mod tests {
         assert!(
             live[0].entries.iter().any(|e| e.text == theirs),
             "their line is untouched: {:?}",
-            live[0].entries
+            live[0]
+                .entries
+                .iter()
+                .map(|e| (&e.text, &e.beat))
+                .collect::<Vec<_>>()
         );
     }
 
