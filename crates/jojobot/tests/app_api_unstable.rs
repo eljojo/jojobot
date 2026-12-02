@@ -63,7 +63,7 @@ struct Served {
     memory: jojobot_domain::log::claims::Reads,
     writes: jojobot_domain::log::claims::Writes,
     mailboxes: Arc<jojobot_domain::log::mail::Mail>,
-    sessions: Arc<jojobot_domain::session::testing::InMemorySessions>,
+    session_log: jojobot_domain::log::command::Log,
     _stop: CancellationToken,
 }
 
@@ -178,8 +178,8 @@ async fn serve_over(
         addr,
         memory: reads,
         writes,
+        session_log: mailboxes.door("sessions"),
         mailboxes,
-        sessions,
         _stop: ct,
     }
 }
@@ -659,20 +659,15 @@ async fn unstable_a_recall_never_returns_a_run_and_still_reads_a_card_beside_it(
     let (app, token) = reader();
     let served = serve(vec![app], Registry::shipped()).await;
     work_with_status(&served, "work:omega", "Mow the lawn", "now").await;
-    let run = served
-        .sessions
-        .begin(jojobot_domain::session::NewSession {
-            bot: EntityId("bot:assistant".into()),
-            sid: jojobot_domain::session::Sid("rd01".into()),
-            focus: "mowing".into(),
-            started_at: jiff::Timestamp::now(),
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("a run is seeded");
+    support::ui_board::seed_log_run(
+        &served.session_log,
+        "bot:assistant",
+        "rd01",
+        "mowing",
+        jiff::Timestamp::now(),
+        &[],
+    )
+    .await;
 
     // The positive, in the same case: an unowned card reads, so an empty answer
     // below is not an app that reads nothing.
@@ -682,7 +677,7 @@ async fn unstable_a_recall_never_returns_a_run_and_still_reads_a_card_beside_it(
 
     for body in [
         json!({"kind": "session"}),
-        json!({"subject": format!("session:{}", run.id.as_str())}),
+        json!({"subject": "session:rd01"}),
     ] {
         let (status, runs) = call(&served, &token, "recall", body.clone()).await;
         assert!(
