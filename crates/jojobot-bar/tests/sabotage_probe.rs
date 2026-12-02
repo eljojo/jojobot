@@ -13,6 +13,54 @@ fn sabotage_probe_keeps_qualified_statements_and_skips_type_positions() {
     let mut failures = Vec::new();
     for (source, old, new, verdict) in [
         (
+            "#[test]\nfn alpha() {\n    let alpha /* = */ = 41;\n    std::mem::drop(alpha);\n}\n",
+            "let alpha /* = */ = 41;",
+            "let alpha /* = */ = 42;",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    let alpha = {\n        std::mem::drop(1);\n        41\n    };\n    std::mem::drop(alpha);\n}\n",
+            "let alpha = {\n        std::mem::drop(1);\n        41\n    };",
+            "let alpha = {\n        std::mem::drop(1);\n        42\n    };",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    std::mem::drop::<u8>(1);\n}\n",
+            "std::mem::drop::<u8>(1);",
+            "std::mem::drop::<u8>(2);",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    {\n        std::mem::drop(1);\n    }\n}\n",
+            "{\n        std::mem::drop(1);\n    }",
+            "{\n        std::mem::drop(2);\n    }",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "fn beta() {\n    {\n        panic!(\"alpha\");\n    }\n}\n#[test]\nfn alpha() {}\n",
+            "{\n        panic!(\"alpha\");\n    }",
+            "{\n        panic!(\"beta\");\n    }",
+            "SABOTAGE PROBE: BLIND",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    let _ = match Some(1) {\n        Some(alpha) => alpha,\n        _ => 0,\n    };\n}\n",
+            "Some(alpha) => alpha,",
+            "Some(alpha) => alpha + 1,",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    let _ = match 1 {\n        1 | 2 => 41,\n        _ => 0,\n    };\n}\n",
+            "1 | 2 => 41,",
+            "1 | 2 => 42,",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
+            "#[test]\nfn alpha() {\n    let _ = match Some(1) {\n        Some(alpha) if alpha > 0 => alpha,\n        _ => 0,\n    };\n}\n",
+            "Some(alpha) if alpha > 0 => alpha,",
+            "Some(alpha) if alpha > 0 => alpha + 1,",
+            "SABOTAGE PROBE: DEPENDED ON",
+        ),
+        (
             "enum ImportedState { Read }\nenum Stored { New, Read }\n#[test]\nfn alpha() {\n    let _state = match ImportedState::Read {\n        ImportedState::Read => Stored::Read,\n    };\n}\n",
             "ImportedState::Read => Stored::Read,",
             "ImportedState::Read => Stored::New,",

@@ -614,15 +614,65 @@ MARKER = "SABOTAGE-PROBE-REACHED-THIS-SITE"
 PANIC = f'panic!("{MARKER}")'
 
 
-def probe_text(old, before):
-    """**A `panic!` that can stand where `old` stood**, or `None`.
+def boundary_tokens(body):
+    """Top-level Rust tokens and their spans, excluding comments and group contents.
 
-    Only complete statement lines and match arms have a known replacement
-    boundary here. A colon alone cannot distinguish a value field from a type
-    field, and the first colon of a qualified path is neither.
+    Separators inside literals, nested comments, or delimiter groups cannot
+    divide a statement or a match arm. Lifetimes are not character literals.
     """
+    tokens = re.compile(
+        r'''(?s)(?P<space>\s+|//[^\n]*)|(?P<comment>/\*)'''
+        r'''|(?P<raw>(?:br|cr|r)(?P<hashes>\#*)")'''
+        r'''|(?P<literal>(?:b|c)?"(?:\\.|[^"\\])*"|b?'(?:\\(?:u\{[^}]*\}|x..|.)|[^'\\])')'''
+        r'''|(?P<word>(?:r\#)?\w+)|(?P<symbol>=>|.)'''
+    )
+    top, stack = [], []
+    closing = {')': '(', ']': '[', '}': '{'}
+    at = 0
+    while at < len(body):
+        token = tokens.match(body, at)
+        start, at = token.span()
+        if token.lastgroup == "space":
+            continue
+        if token.lastgroup == "comment":
+            depth = 1
+            for delimiter in re.finditer(r"/\*|\*/", body[at:]):
+                depth += 1 if delimiter[0] == "/*" else -1
+                if depth == 0:
+                    at += delimiter.end()
+                    break
+            else:
+                return None
+            continue
+        if token.group("raw") is not None:
+            end = '"' + token.group("hashes")
+            stop = body.find(end, at)
+            if stop < 0:
+                return None
+            at = stop + len(end)
+            value = "literal"
+        elif token.lastgroup == "literal":
+            value = "literal"
+        else:
+            value = token[0]
+        if value in ("(", "[", "{"):
+            if not stack:
+                top.append((value, start, at))
+            stack.append(value)
+        elif value in closing:
+            if not stack or stack.pop() != closing[value]:
+                return None
+            if not stack:
+                top.append((value, start, at))
+        elif not stack:
+            top.append((value, start, at))
+    return None if stack else top
+
+
+def probe_text(old, before):
+    """A panic at a complete statement, block, or match-arm body boundary."""
     body = old.rstrip()
-    if not body.strip() or "\n" in body:
+    if not body.strip():
         return None
     start = before.index(old)
     prefix = before[:start].rsplit("\n", 1)[-1]
@@ -630,16 +680,34 @@ def probe_text(old, before):
     if prefix.strip() or suffix.strip():
         return None
     lead = body[: len(body) - len(body.lstrip())]
-    inner = body.strip()
-    arm = re.fullmatch(r"([\w:]+(?:\s*\{[^{}]*\})?\s*=>)\s*.+,", inner)
-    if arm:
-        indent = prefix + lead
-        return f"{lead}{arm[1]} {{\n{indent}    {PANIC}\n{indent}}}"
-    statement = re.match(r"(?:let\s+.+?=|return\b|(?:\w+::)*\w+!?\s*\()", inner)
-    if statement and inner.endswith(";"):
-        if inner.startswith("let "):
-            return f"{lead}{statement[0]} {PANIC};"
-        return f"{lead}{PANIC};"
+    indent = prefix + lead
+    top = boundary_tokens(body)
+    if not top:
+        return None
+    arrows = [end for value, _, end in top if value == "=>"]
+    if len(arrows) == 1 and top[-1][0] in (",", "}"):
+        return f"{body[:arrows[0]]} {{\n{indent}    {PANIC}\n{indent}}}"
+    shape = [token[0] for token in top]
+    if shape in (["{", "}"], ["{", "}", ";"]):
+        opening, closing = top[:2]
+        inner = body[opening[2]:closing[1]]
+        if "\n" in inner:
+            inner = f"\n{indent}    {PANIC};" + inner
+        else:
+            kept = f"\n{indent}    {inner.strip()}" if inner.strip() else ""
+            inner = f"\n{indent}    {PANIC};{kept}\n{indent}"
+        return body[:opening[2]] + inner + body[closing[1]:]
+    # Item declarations can also end in a semicolon, but are not statements to probe.
+    item = 0
+    while shape[item:item + 3] == ["#", "[", "]"]:
+        item += 3
+    if item == len(top) or top[item][0] in (
+        "pub", "type", "const", "static", "use", "mod", "fn", "extern", "struct", "enum", "trait"
+    ):
+        return None
+    if top[-1][0] == ";":
+        # Keep bindings and their initializer syntax intact, including comments.
+        return f"{lead}{PANIC};\n{prefix}{body}"
     return None
 
 
