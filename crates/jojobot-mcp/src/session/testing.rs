@@ -207,35 +207,6 @@ pub(crate) async fn journal_entry(jojobot: &Jojobot, sid: &str, entry: &str) -> 
     body
 }
 
-/// A session store whose `close` refuses until it is told not to — the
-/// transient failure a wrap is most likely to meet, and the only one that
-/// leaves both writes already done.
-pub(crate) struct RefusingClose {
-    pub(crate) inner: InMemorySessions,
-    pub(crate) refuse: std::sync::atomic::AtomicBool,
-}
-
-/// A handler over a store whose close refuses, and the handle a boot as
-/// `gamma` hands back — the fixture both wrap-retry specs start from.
-pub(crate) async fn refusing_close() -> (Jojobot, Arc<RefusingClose>, crate::harness::Served, String)
-{
-    let store = Arc::new(RefusingClose::new());
-    let served = crate::harness::Served::bare();
-    let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        store.clone(),
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        crate::harness::seeded_registry(),
-    )
-    .with_reads(served.reads.clone())
-    .with_writes(served.writes.clone());
-    make_bot(&jojobot, "gamma").await;
-    let sid = booted(&jojobot, "gamma").await;
-    (jojobot, store, served, sid)
-}
-
 /// **A handler whose sessions door refuses to close a run until told not to** — the transient
 /// failure a wrap is most likely to meet, and the only one that leaves its story already told.
 /// Returns the handler, the wrapper that refuses, the world and the handle a boot as `gamma`
@@ -252,138 +223,6 @@ pub(crate) async fn refusing_close_on_the_log() -> (
     let sid = booted(&jojobot, "gamma").await;
     faults.refuse(crate::session::faults::closes);
     (jojobot, faults, served, sid)
-}
-
-/// **A session store that cannot clear a wrap window** while everything else
-/// works — the failure that leaves a window standing after a newer run began.
-pub(crate) struct RefusingWindowClear(pub(crate) InMemorySessions);
-
-#[jojobot_domain::forward(jojobot_domain::forward_sessions, via = 0)]
-impl Sessions for RefusingWindowClear {
-    async fn set_wrap_window(
-        &self,
-        id: &SessionId,
-        window: Option<WrapWindow>,
-    ) -> Result<Session, SessionError> {
-        if window.is_none() {
-            return Err(SessionError::Store(
-                "the window cell on the page could not be cleared".into(),
-            ));
-        }
-        self.0.set_wrap_window(id, window).await
-    }
-}
-
-/// **A session store that refuses one kind of write while everything else
-/// works**, each refusal switched on and off by the case: a run's key, or the
-/// reopening of a stopped run. Writing the word that voids a key still lands
-/// while the key refusal is on, because taking a key away is what a failed
-/// issue falls back to.
-pub(crate) struct Refusing {
-    pub(crate) inner: InMemorySessions,
-    pub(crate) key_fails: std::sync::atomic::AtomicBool,
-    pub(crate) reopen_fails: std::sync::atomic::AtomicBool,
-    /// Whether the write that takes a run's key away is refused too.
-    pub(crate) void_fails: std::sync::atomic::AtomicBool,
-    /// Whether opening a wrap window is refused.
-    pub(crate) open_fails: std::sync::atomic::AtomicBool,
-    /// Whether reading a run's change history is refused.
-    pub(crate) history_fails: std::sync::atomic::AtomicBool,
-}
-
-impl Refusing {
-    /// A store that refuses every key write from the start.
-    pub(crate) fn refusing_keys() -> Self {
-        Refusing {
-            inner: InMemorySessions::new(),
-            key_fails: true.into(),
-            reopen_fails: false.into(),
-            void_fails: false.into(),
-            open_fails: false.into(),
-            history_fails: false.into(),
-        }
-    }
-
-    /// A store that refuses to reopen a stopped run from the start.
-    pub(crate) fn refusing_reopens() -> Self {
-        Refusing {
-            inner: InMemorySessions::new(),
-            key_fails: false.into(),
-            reopen_fails: true.into(),
-            void_fails: false.into(),
-            open_fails: false.into(),
-            history_fails: false.into(),
-        }
-    }
-
-    /// A store that refuses nothing until the case switches a refusal on.
-    pub(crate) fn refusing_nothing() -> Self {
-        Refusing {
-            inner: InMemorySessions::new(),
-            key_fails: false.into(),
-            reopen_fails: false.into(),
-            void_fails: false.into(),
-            open_fails: false.into(),
-            history_fails: false.into(),
-        }
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_sessions, via = inner)]
-impl Sessions for Refusing {
-    async fn set_wrap_window(
-        &self,
-        id: &SessionId,
-        window: Option<WrapWindow>,
-    ) -> Result<Session, SessionError> {
-        if matches!(window, Some(WrapWindow::Open(_)))
-            && self.open_fails.load(std::sync::atomic::Ordering::SeqCst)
-        {
-            return Err(SessionError::Store(
-                "the window cell on the page could not be written".into(),
-            ));
-        }
-        self.inner.set_wrap_window(id, window).await
-    }
-    async fn reopen(&self, id: &SessionId) -> Result<Session, SessionError> {
-        if self.reopen_fails.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(SessionError::Store(
-                "the state cell on the page could not be written".into(),
-            ));
-        }
-        self.inner.reopen(id).await
-    }
-
-    async fn session_history(
-        &self,
-        id: &SessionId,
-    ) -> Result<Vec<jojobot_domain::session::history::SessionChange>, SessionError> {
-        if self.history_fails.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(SessionError::Store(
-                "the history of the run could not be read".into(),
-            ));
-        }
-        self.inner.session_history(id).await
-    }
-
-    async fn set_key_hash(
-        &self,
-        id: &SessionId,
-        hash: &str,
-        trail: &jojobot_domain::session::KeyTrail,
-    ) -> Result<(), SessionError> {
-        let voiding = hash == jojobot_domain::session::KEY_VOID;
-        let refusing = match voiding {
-            true => self.void_fails.load(std::sync::atomic::Ordering::SeqCst),
-            false => self.key_fails.load(std::sync::atomic::Ordering::SeqCst),
-        };
-        if !refusing {
-            return self.inner.set_key_hash(id, hash, trail).await;
-        }
-        Err(SessionError::Store(
-            "the key cell on the page could not be written".into(),
-        ))
-    }
 }
 
 /// **A session store that says how often the runs were read.** `sessions_of`
@@ -457,12 +296,6 @@ impl CountingSessions {
     pub(crate) fn refuse_runs_after(&self, reads: usize) {
         self.reads_left
             .store(reads, std::sync::atomic::Ordering::Release);
-    }
-
-    /// The store the fixtures stage runs in; staging is not counted by the
-    /// reads below, which a test takes either side of the call it measures.
-    pub(crate) fn store(&self) -> &InMemorySessions {
-        &self.inner
     }
 
     /// How many whole-run reads there have been so far.
@@ -606,35 +439,6 @@ impl NoAffinity {
         )
         .with_reads(self.served.reads.clone())
         .with_writes(self.served.writes.clone())
-    }
-}
-
-impl RefusingClose {
-    pub(crate) fn new() -> Self {
-        RefusingClose {
-            inner: InMemorySessions::new(),
-            refuse: std::sync::atomic::AtomicBool::new(true),
-        }
-    }
-}
-
-#[jojobot_domain::forward(jojobot_domain::forward_sessions, via = inner)]
-impl Sessions for RefusingClose {
-    async fn close(&self, id: &SessionId, to: SessionState) -> Result<Session, SessionError> {
-        if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(SessionError::Store("the close failed in flight".into()));
-        }
-        self.inner.close(id, to).await
-    }
-    async fn close_displaced(
-        &self,
-        id: &SessionId,
-        by: &jojobot_domain::session::Sid,
-    ) -> Result<Session, SessionError> {
-        if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(SessionError::Store("the close failed in flight".into()));
-        }
-        self.inner.close_displaced(id, by).await
     }
 }
 
@@ -1492,7 +1296,7 @@ pub(crate) async fn abandoned_seed(
 }
 
 /// **The handle registry rebuilt from the runs the log holds**, as a restart rebuilds it.
-pub(crate) fn rebuild_registry(jojobot: &Jojobot, registry: &sid::SessionRegistry) -> sid::Rebuilt {
+pub(crate) fn rebuild_into(jojobot: &Jojobot, registry: &sid::SessionRegistry) -> sid::Rebuilt {
     jojobot
         .session_log
         .read(|view| registry.rebuild_from_log(&view, jiff::Timestamp::now()))

@@ -50,6 +50,17 @@ pub(crate) fn ends_a_window(event: &SessionEvent) -> bool {
     )
 }
 
+/// A wrap window opened.
+pub(crate) fn opens_a_window(event: &SessionEvent) -> bool {
+    matches!(
+        event,
+        SessionEvent::SessionChanged {
+            change: Change::WrapWindow(Window::Open(_)),
+            ..
+        }
+    )
+}
+
 /// A key issued to a run, or retired from it.
 pub(crate) fn changes_a_key(event: &SessionEvent) -> bool {
     matches!(

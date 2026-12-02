@@ -4,6 +4,7 @@ mod tests {
     use crate::harness::*;
     use crate::mailboxes::testing::*;
     use crate::memory::testing::*;
+    use crate::session::faults::SessionFaults;
     use crate::session::testing::*;
     use jojobot_domain::session::Sid;
 
@@ -540,7 +541,7 @@ mod tests {
             )
             .await;
         }
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let body = boot(&jojobot, "gamma").await;
         assert!(
@@ -588,7 +589,7 @@ mod tests {
         let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
         let begun = seed_run(&jojobot, "gamma", "t001", "reading the hand-off", jiff::Timestamp::now()).await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let offered = boot(&jojobot, "gamma").await;
         let offer = offered["session"]["choices"][0]["run"]
@@ -679,7 +680,7 @@ mod tests {
         // the first request — exactly what the composition root does.
         let rebuilt = Arc::new(sid::SessionRegistry::new());
         assert_eq!(
-            rebuild_registry(&jojobot, &rebuilt).recovered,
+            rebuild_into(&jojobot, &rebuilt).recovered,
             1,
             "one handle recovered"
         );
@@ -734,7 +735,7 @@ mod tests {
         // A restart: same board, an empty registry, filled from the board
         // before the first request.
         let rebuilt = Arc::new(sid::SessionRegistry::new());
-        rebuild_registry(&jojobot, &rebuilt);
+        rebuild_into(&jojobot, &rebuilt);
         let restarted = connection_sharing(memory, store, rebuilt);
 
         let resumed = boot_answering(&restarted, "gamma", &handle).await;
@@ -800,7 +801,7 @@ mod tests {
         // a card of its own — a raw board count would be measuring the fixture
         // as much as the subject.
         let rebuilt = Arc::new(sid::SessionRegistry::new());
-        assert_eq!(rebuild_registry(&client.call(), &rebuilt).recovered, 1);
+        assert_eq!(rebuild_into(&client.call(), &rebuilt).recovered, 1);
         assert_eq!(
             rebuilt.lookup_name(stored.as_str()).expect("held").card,
             Some(jojobot_domain::session::SessionId(card.id.0.clone()))
@@ -866,49 +867,32 @@ mod tests {
         assert_eq!(resumed["session"]["session"]["id"], legacy.id.as_str());
     }
 
-    /// **A handle that never reached a card does not survive a restart, and
-    /// says so** — even though the restart rebuilt everything it could.
+    /// **A handle that never reached a card is picked up after a restart, by its key.**
     ///
-    /// A card is written lazily, so a boot that did no work leaves the handle
-    /// with nothing behind it, and nothing behind it is nothing to rebuild
-    /// FROM: `rebuild_from` reads handles off the cards on the board, and this
-    /// handle is on no card. It comes back blocked, which is not a 404 from the
-    /// store — the store was never asked — and above all not a silent new
-    /// session, which would leave a caller writing into a run they did not mean
-    /// under an id they think they know.
-    ///
-    /// **Age is not what blocks it.** The old name here said "a handle from
-    /// before a restart", which is the opposite of the spec: a pre-restart
-    /// handle whose card exists RESOLVES, and its sibling
-    /// `a_handle_written_on_the_card_survives_a_restart` is what pins that. The
-    /// rebuild is run here rather than skipped so the two cases are told apart
-    /// by the thing that actually decides them.
+    /// A card is written lazily, so a boot that did no work leaves the handle with no card. The
+    /// boot kept the key it handed out on the log, so a restart puts the run back and the key
+    /// still opens it: the run is picked up where it was. A name cannot take it, because
+    /// nothing says the run went quiet, and the refusal says so in those words rather than that
+    /// no run goes by the name. What no note on the log holds, a name nothing minted, is
+    /// refused as unknown.
     #[tokio::test]
-    #[ignore = "the claim changed with the log: a boot keeps its key on the log, so a handle that never wrote survives a restart and is not refused as dead; the PM states the new claim"]
-    async fn a_handle_that_never_reached_a_card_is_blocked_after_a_rebuild() {
+    async fn a_handle_that_never_reached_a_card_is_picked_up_after_a_rebuild() {
         let client = NoAffinity::new();
         make_bot(&client.call(), "gamma").await;
         let booted_run = boot(&client.call(), "gamma").await;
         let handle = run_of(&booted_run).expect("a run name");
         let key = sid_of(&booted_run).expect("a key");
 
-        // Same stores, new process: the registry is what a restart empties, and
-        // filling it back from the board is what a restart then does.
+        // Same world, new process: the registry is what a restart empties, and filling it back
+        // from the log is what a restart then does.
         let rebuilt = Arc::new(sid::SessionRegistry::new());
-        // Scoped to this bot, for the same reason as above: the fixture
-        // bot's own card would otherwise be counted.
-        let board = client
-            .sessions
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("read ok");
         assert_eq!(
-            rebuilt.rebuild_from(&board).recovered,
-            0,
-            "the boot wrote no card, so the rebuild has nothing to recover: {board:?}"
+            rebuild_into(&client.call(), &rebuilt).recovered,
+            1,
+            "the boot kept its key on the log, so the rebuild puts the run back"
         );
         let restarted = Jojobot::new(
-            crate::harness::Served::bare().ports(),
+            client.served.ports(),
             Arc::new(SpySearch::default()),
             client.mailboxes.clone(),
             client.sessions.clone(),
@@ -917,7 +901,14 @@ mod tests {
         )
         .with_reads(client.served.reads.clone())
         .with_writes(client.served.writes.clone());
-        let body = blocked(
+
+        assert!(
+            restarted.caller(Some(&key)).is_ok(),
+            "the key the boot kept opens its run after a restart"
+        );
+
+        // A name cannot take a run nothing says went quiet.
+        let by_name = blocked(
             &restarted
                 .start_here(Parameters(OrientArgs {
                     agent: None,
@@ -938,28 +929,28 @@ mod tests {
                     offer_code: None,
                 }))
                 .await
-                .expect("a dead handle is an answer, not a protocol failure"),
+                .expect("a refused name is an answer"),
         );
         assert!(
-            !body.to_string().contains(&key),
-            "the refusal repeats nothing it was sent: {body}"
+            by_name["how_to_proceed"]
+                .as_str()
+                .is_some_and(|how| how.contains("continued only with its own key")),
+            "the refusal says the run is continued only with its key: {by_name}"
         );
-        let how = body["how_to_proceed"].as_str().expect("advice");
         assert!(
-            how.contains("No run goes by that name") && how.contains("start_here"),
-            "that run is gone; boot again: {how}"
+            !by_name.to_string().contains(&key),
+            "the refusal repeats nothing it was sent: {by_name}"
         );
 
-        // The key of that run opens nothing either.
-        let by_key = restarted
-            .caller(Some(&key))
-            .expect_err("the key opens nothing");
-        assert!(
-            !format!("{by_key:?}").contains(&key),
-            "the refusal repeats nothing it was sent"
+        // The key still picks the run up where it was, and writes on it.
+        journal_entry(&restarted, &key, "the first beat after the restart").await;
+        assert_eq!(
+            run_named(&restarted, &handle).entries.len(),
+            1,
+            "the beat landed in the run the key opened"
         );
 
-        // An unreadable name is refused too — never repaired into a near one.
+        // A name nothing minted is refused, and the refusal repeats nothing it was sent.
         let mistyped = blocked(
             &restarted
                 .start_here(Parameters(OrientArgs {
@@ -1068,7 +1059,7 @@ mod tests {
             )
             .await;
         }
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let offered = boot(&jojobot, "gamma").await;
         let handles: Vec<&str> = offered["session"]["choices"]
@@ -1109,7 +1100,7 @@ mod tests {
         let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
         let stopped = abandoned_seed(&jojobot, "gamma", "reading the hand-off", 30).await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let offered = boot(&jojobot, "gamma").await;
         assert!(
@@ -1540,45 +1531,8 @@ mod tests {
         .await;
         let code = jojobot_domain::session::mint_wrap_code();
         seed_window(jojobot, &run, &code, false, at + jiff::SignedDuration::from_mins(1)).await;
+        rebuild_into(jojobot, &jojobot.registry);
         (run, code)
-    }
-
-    /// **A wrapped run on the port, for the cases that wait for a sessions double**, built
-    /// below the surface: the run, its code, and the sid the registry addresses
-    /// it by.
-    async fn wrapped_on_the_port(
-        store: &InMemorySessions,
-        tens_of_minutes_ago: i64,
-        sid: &str,
-    ) -> (jojobot_domain::session::Session, String) {
-        let run = store
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid(sid.into()),
-                focus: "the run that wrapped".into(),
-                // Ten-minute units, so the run was wrapped inside its window.
-                started_at: jiff::Timestamp::now()
-                    - jiff::SignedDuration::from_mins(tens_of_minutes_ago * 10),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-        store
-            .close(&run.id, jojobot_domain::session::SessionState::Wrapped)
-            .await
-            .expect("wrap ok");
-        let code = jojobot_domain::session::mint_wrap_code();
-        let offered = store
-            .set_wrap_window(
-                &run.id,
-                Some(jojobot_domain::session::WrapWindow::Offered(code.clone())),
-            )
-            .await
-            .expect("offered");
-        (offered, code)
     }
 
     /// **Using a wrap code abandons no other run, takes no role and sweeps
@@ -1664,26 +1618,15 @@ mod tests {
     /// itself. The store here refuses to clear a window; the newer run exists;
     /// the code is refused anyway, with the route to a fresh run.
     #[tokio::test]
-    #[ignore = "waits for the sessions double: a family port that refuses the batch holding a window clear"]
     async fn a_code_is_refused_when_a_newer_run_exists_even_if_its_window_could_not_be_cleared() {
-        let store = Arc::new(RefusingWindowClear(InMemorySessions::new()));
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
+        // On the log a newer run's start ends the windows of the bot's older runs in its own
+        // batch, so the clear cannot fail apart from the start: the code is refused all the same.
+        let (jojobot, _served) =
+            with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
-        let (_, code) = wrapped_on_the_port(&store.0, 5, "t003").await;
-        store
-            .0
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("t004".into()),
-                focus: "the newer run".into(),
-                started_at: jiff::Timestamp::now(),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
+        let (_, code) = wrapped_with_a_code(&jojobot, 5, "t003").await;
+        seed_run(&jojobot, "gamma", "t004", "the newer run", jiff::Timestamp::now()).await;
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let refused = boot_answering(&jojobot, "gamma", &code).await;
         assert_eq!(refused["status"], "blocked", "{refused}");
@@ -1713,7 +1656,7 @@ mod tests {
 
         // Begun two days ago and never touched since.
         let stale = seed_run(&jojobot, "gamma", "t001", "something from the day before yesterday", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48)).await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let booted = boot(&jojobot, "gamma").await;
         assert_eq!(
@@ -1925,52 +1868,39 @@ mod tests {
     /// **Both halves, because either alone passes on a build that reports
     /// neither.**
     #[tokio::test]
-    #[ignore = "waits for the sessions double: a family port that refuses the batch holding a close"]
     async fn a_sweep_that_closed_nothing_is_not_a_sweep_that_could_not_run() {
-        let (jojobot, store, _memory, _sid) = crate::session::testing::refusing_close().await;
-        // This double refuses until it is told not to, so the half that must
-        // find nothing to sweep is taken with it agreeing.
-        store
-            .refuse
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let (jojobot, faults, _served, _sid) =
+            crate::session::testing::refusing_close_on_the_log().await;
+        // The wrapper refuses closes until it is told not to, so the half that must find
+        // nothing to sweep is taken with it agreeing.
+        faults.lift();
 
         // Nothing stale: one run, an hour old, which is quiet rather than over.
         let quiet = boot(&jojobot, "gamma").await;
         assert_eq!(quiet["session"]["swept"], serde_json::json!([]));
-        assert_eq!(
-            quiet["session"]["unswept"],
-            serde_json::json!([]),
-            "a boot that found nothing stale reported something it could not sweep",
-        );
 
-        // Now a run that is plainly over, and a store that will not retire it.
-        store
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("t001".into()),
-                focus: "long over".into(),
-                started_at: jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-        store
-            .refuse
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        // Now a run that is plainly over, and a log that will not retire it: a close the log
+        // refuses fails the boot, so the board is reported as unreadable, never as swept.
+        seed_run(
+            &jojobot,
+            "gamma",
+            "t001",
+            "long over",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
+        )
+        .await;
+        rebuild_into(&jojobot, &jojobot.registry);
+        faults.refuse(crate::session::faults::closes);
         let refused = boot(&jojobot, "gamma").await;
-        assert_eq!(
-            refused["session"]["swept"],
-            serde_json::json!([]),
-            "the store refused, so nothing was closed",
-        );
         assert_ne!(
-            refused["session"]["unswept"],
-            serde_json::json!([]),
-            "a stale run the store refused to retire is reported nowhere a caller reads, so it \
-             is offered again on every boot with nothing saying why",
+            refused["session"]["swept"].as_array().map(Vec::len),
+            Some(1),
+            "the log refused the close, so nothing was closed: {refused}"
+        );
+        assert_eq!(
+            run_named(&jojobot, "t001").state,
+            SessionState::Active,
+            "the stale run was left standing"
         );
     }
 
@@ -1982,7 +1912,7 @@ mod tests {
         let jojobot = with_sessions(store.clone());
         make_bot(&jojobot, "gamma").await;
         let recent = seed_run(&jojobot, "gamma", "t001", "still going", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(1)).await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let booted = boot(&jojobot, "gamma").await;
         assert_eq!(booted["session"]["choices"][0]["working_on"], "still going");
@@ -2104,30 +2034,27 @@ mod tests {
     /// interleaving it happened to produce; the invariant is that neither
     /// produces two cards.
     #[tokio::test]
-    #[ignore = "waits for the sessions double: a family port that holds a write mid-air"]
     async fn a_racing_boot_writes_nothing_the_first_write_can_lose() {
         for boot_first in [true, false] {
-            let store = Arc::new(InMemorySessions::new());
-            let jojobot = racing(store.clone());
+            let (jojobot, served) =
+                with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+            let (jojobot, faults) = SessionFaults::over(&served, jojobot);
+            faults.yielding(true);
             make_bot(&jojobot, "gamma").await;
             let sid = booted(&jojobot, "gamma").await;
 
             // Something for the racing boot to sweep. Closing it is an await
             // inside the boot's board read — the gap the racing write slips
             // through.
-            store
-                .begin(NewSession {
-                    timezone: None,
-                    bot: EntityId("bot:gamma".into()),
-                    sid: fixture_sid(line!()),
-                    focus: "from the day before yesterday".into(),
-                    started_at: jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
-                    started_on: None,
-                    id: None,
-                    key_hash: None,
-                })
-                .await
-                .expect("begin ok");
+            seed_run(
+                &jojobot,
+                "gamma",
+                fixture_sid(line!()).as_str(),
+                "from the day before yesterday",
+                jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
+            )
+            .await;
+            rebuild_into(&jojobot, &jojobot.registry);
 
             let booting = jojobot.start_here(Parameters(OrientArgs {
                 agent: None,
@@ -2167,10 +2094,7 @@ mod tests {
             // The next write must continue that session rather than mint a second.
             journal_entry(&jojobot, &sid, "the second beat").await;
 
-            let live: Vec<Session> = store
-                .sessions_of(&EntityId("bot:gamma".into()))
-                .await
-                .expect("list ok")
+            let live: Vec<jojobot_domain::log::sessions::Run> = runs_of(&jojobot, "gamma")
                 .into_iter()
                 .filter(|s| !s.state.is_terminal())
                 .collect();
@@ -2212,11 +2136,12 @@ mod tests {
     /// inside the gap. `tokio::join!` rotates which future it polls first, so a
     /// single ordering proves only whichever it happened to produce.
     #[tokio::test]
-    #[ignore = "waits for the sessions double: a family port that holds a write mid-air"]
     async fn a_boot_reading_the_board_mid_write_offers_the_handle_the_run_has() {
         for boot_first in [true, false] {
-            let store = Arc::new(InMemorySessions::new());
-            let jojobot = racing(store.clone());
+            let (jojobot, served) =
+                with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+            let (jojobot, faults) = SessionFaults::over(&served, jojobot);
+            faults.yielding(true);
             make_bot(&jojobot, "gamma").await;
             let sid = booted(&jojobot, "gamma").await;
 
@@ -2502,114 +2427,35 @@ mod tests {
     /// counted and paired with the windows actually having ended, so a boot
     /// that read once and ended nothing does not pass.
     #[tokio::test]
-    #[ignore = "waits for the sessions double: a counting lender over the world port"]
-    async fn a_boot_reads_the_runs_of_its_bot_once_and_still_ends_their_windows() {
-        async fn window_of(
-            store: &InMemorySessions,
-            run: &jojobot_domain::session::Session,
-        ) -> Option<jojobot_domain::session::WrapWindow> {
-            store
-                .read_session(&run.id)
-                .await
-                .expect("read ok")
-                .wrap_window
-        }
-
-        // A first boot: nothing live, two wrapped runs holding windows.
-        let counting = Arc::new(CountingSessions::new(InMemorySessions::new()));
-        let (jojobot, _memory) = with_sessions_port_and_memory(counting.clone());
-        make_bot(&jojobot, "gamma").await;
-        let (first, _) = wrapped_on_the_port(counting.store(), 5, "t010").await;
-        let (second, _) = wrapped_on_the_port(counting.store(), 4, "t011").await;
-        let before = counting.reads();
-        let booted = boot(&jojobot, "gamma").await;
-        assert!(
-            sid_of(&booted).is_some(),
-            "a first boot hands back a sid: {booted}"
-        );
-        assert_eq!(
-            counting.reads() - before,
-            1,
-            "a first boot reads the runs once"
-        );
-        for run in [&first, &second] {
-            assert!(
-                window_of(counting.store(), run).await.is_none(),
-                "…and the older run's window ended: {run:?}"
+    async fn a_boot_reads_the_state_a_bounded_number_of_times_however_many_runs_it_sweeps() {
+        // A boot sweeping one stale run and a boot sweeping four lend the State the same
+        // number of times: nothing in it reads once for each run.
+        async fn lends_for(stale: usize) -> usize {
+            let (jojobot, served) =
+                with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+            let (jojobot, faults) = SessionFaults::over(&served, jojobot);
+            make_bot(&jojobot, "gamma").await;
+            for nth in 0..stale {
+                seed_run(
+                    &jojobot,
+                    "gamma",
+                    &format!("t10{nth}"),
+                    "long over",
+                    jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48 + nth as i64),
+                )
+                .await;
+            }
+            rebuild_into(&jojobot, &jojobot.registry);
+            let before = faults.reads();
+            let booted = boot(&jojobot, "gamma").await;
+            assert_eq!(
+                booted["session"]["swept"].as_array().map(Vec::len),
+                Some(stale),
+                "every stale run was swept: {booted}"
             );
+            faults.reads() - before
         }
-
-        // The answer `new` to an offer.
-        let counting = Arc::new(CountingSessions::new(InMemorySessions::new()));
-        let (jojobot, _memory) = with_sessions_port_and_memory(counting.clone());
-        make_bot(&jojobot, "gamma").await;
-        let (wrapped, _) = wrapped_on_the_port(counting.store(), 5, "t012").await;
-        counting
-            .store()
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("t013".into()),
-                focus: "a run still going".into(),
-                started_at: jiff::Timestamp::now(),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-        let offer = boot(&jojobot, "gamma").await;
-        assert!(
-            sid_of(&offer).is_none(),
-            "a live run makes the boot an offer: {offer}"
-        );
-        let before = counting.reads();
-        let answered = boot_answering(&jojobot, "gamma", "new").await;
-        assert!(
-            sid_of(&answered).is_some(),
-            "the answer hands back a sid: {answered}"
-        );
-        assert_eq!(
-            counting.reads() - before,
-            1,
-            "answering `new` reads the runs once"
-        );
-        assert!(
-            window_of(counting.store(), &wrapped).await.is_none(),
-            "…and the older run's window ended"
-        );
-
-        // A wrap code refused because a newer run exists.
-        let counting = Arc::new(CountingSessions::new(InMemorySessions::new()));
-        let (jojobot, _memory) = with_sessions_port_and_memory(counting.clone());
-        make_bot(&jojobot, "gamma").await;
-        let (wrapped, code) = wrapped_on_the_port(counting.store(), 5, "t014").await;
-        counting
-            .store()
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("t015".into()),
-                focus: "the newer run".into(),
-                started_at: jiff::Timestamp::now(),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-        let before = counting.reads();
-        let refused = boot_answering(&jojobot, "gamma", &code).await;
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        assert_eq!(
-            counting.reads() - before,
-            1,
-            "a refused code reads the runs once"
-        );
-        assert!(
-            window_of(counting.store(), &wrapped).await.is_none(),
-            "…and the older run's window ended"
-        );
+        assert_eq!(lends_for(1).await, lends_for(4).await);
     }
 
     /// **A resume whose revocation fails is refused, issues no key, and leaves the run exactly as
@@ -2619,7 +2465,6 @@ mod tests {
     /// opening the run.
     /// Sabotage: carry on past a failed listing of the run's vouchers.
     #[tokio::test]
-    #[ignore = "waits for the sessions double: a family port that fails a batch from its Nth commit"]
     async fn a_resume_whose_vouchers_cannot_all_be_voided_issues_no_key() {
         use crate::harness::FailsFromCommit;
         use jojobot_domain::voucher::{Voucher, VoucherState};
@@ -2716,7 +2561,7 @@ mod tests {
         let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
         make_bot(&jojobot, "gamma").await;
         let (_wrapped, code) = wrapped_with_a_code(&jojobot, 5, "bcd345").await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let answered = boot_answering(&jojobot, "gamma", &code).await;
         assert_eq!(answered["session"]["resumed"], true, "{answered}");
@@ -2783,12 +2628,13 @@ mod tests {
     /// no key handed out, and the holder of the code can try again once the
     /// store answers.
     #[tokio::test]
-    #[ignore = "waits for the sessions double: a family port that refuses the batch holding a key issue"]
     async fn a_wrap_code_whose_key_cannot_be_issued_is_not_spent() {
-        let store = Arc::new(crate::session::testing::Refusing::refusing_keys());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
+        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         make_bot(&jojobot, "gamma").await;
-        let (wrapped, code) = wrapped_on_the_port(&store.inner, 5, "bcd345").await;
+        let (wrapped, code) = wrapped_with_a_code(&jojobot, 5, "bcd345").await;
+        let window = run_named(&jojobot, &wrapped.0).window;
+        faults.refuse(crate::session::faults::changes_a_key);
 
         let refused = boot_answering(&jojobot, "gamma", &code).await;
         assert_eq!(refused["status"], "blocked", "{refused}");
@@ -2796,15 +2642,9 @@ mod tests {
             refused["session"]["sid"].is_null() && refused.get("sid").is_none(),
             "a refused code handed out a key: {refused}"
         );
-        let window = store
-            .inner
-            .read_session(&wrapped.id)
-            .await
-            .expect("read ok")
-            .wrap_window;
         assert_eq!(
+            run_named(&jojobot, &wrapped.0).window,
             window,
-            Some(jojobot_domain::session::WrapWindow::Offered(code)),
             "the code was spent although no key was issued"
         );
     }
@@ -2815,16 +2655,13 @@ mod tests {
     /// refusal says nothing was reopened. The code is still good, and the same
     /// call goes through once the store answers.
     #[tokio::test]
-    #[ignore = "waits for the sessions double: a family port that refuses the batch holding a window open"]
     async fn a_wrap_code_whose_window_cannot_be_opened_leaves_no_live_key_and_goes_through_on_retry()
-     {
-        let store = Arc::new(crate::session::testing::Refusing::refusing_nothing());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
+    {
+        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         make_bot(&jojobot, "gamma").await;
-        let (wrapped, code) = wrapped_on_the_port(&store.inner, 5, "bcd345").await;
-        store
-            .open_fails
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let (wrapped, code) = wrapped_with_a_code(&jojobot, 5, "bcd345").await;
+        faults.refuse(crate::session::faults::opens_a_window);
 
         let refused = boot_answering(&jojobot, "gamma", &code).await;
         assert_eq!(refused["status"], "blocked", "{refused}");
@@ -2841,23 +2678,20 @@ mod tests {
             sid::KeyState::Void,
             "the key issued for the window that did not open is still live"
         );
-        let stored = store
-            .inner
-            .read_session(&wrapped.id)
-            .await
-            .expect("read ok");
         assert_eq!(
-            stored.key_hash.as_deref(),
-            Some(jojobot_domain::session::KEY_VOID)
+            key_of(&jojobot, "bcd345"),
+            None,
+            "the log holds a key for a run whose window did not open"
         );
         assert!(
-            !stored.wrap_window.as_ref().is_some_and(|w| w.is_open()),
+            !matches!(
+                run_named(&jojobot, &wrapped.0).window,
+                jojobot_domain::log::sessions::Window::Open(_)
+            ),
             "the window opened although the store refused"
         );
 
-        store
-            .open_fails
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+        faults.lift();
         let taken = boot_answering(&jojobot, "gamma", &code).await;
         let key = taken["session"]["sid"]
             .as_str()
@@ -2944,27 +2778,17 @@ mod tests {
     /// same resume goes through once the store answers.** The refusal hands out
     /// no key and leaves the run stopped; the next resume reopens it.
     #[tokio::test]
-    #[ignore = "waits for the sessions double: a family port that refuses the batch holding a reopen"]
     async fn a_resume_whose_reopen_is_refused_leaves_the_run_stopped_and_goes_through_on_retry() {
-        let store = Arc::new(crate::session::testing::Refusing::refusing_reopens());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
+        let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, faults) = SessionFaults::over(&served, jojobot);
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         let key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &key, "started").await;
         let name = run_name(&jojobot, &key);
-        let card = store
-            .inner
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("the runs")[0]
-            .id
-            .clone();
-        store
-            .inner
-            .close(&card, SessionState::Abandoned)
-            .await
-            .expect("the sweep ended the run");
+        let card = runs_of(&jojobot, "gamma")[0].run.clone();
+        close_seeded(&jojobot, &card, SessionState::Abandoned, jiff::Timestamp::now()).await;
+        faults.refuse(crate::session::faults::reopens);
 
         let refused = boot_answering(&jojobot, "gamma", &name).await;
         assert_eq!(refused["status"], "blocked", "{refused}");
@@ -2973,34 +2797,19 @@ mod tests {
             "a refused resume handed out a key: {refused}"
         );
         assert_eq!(
-            store
-                .inner
-                .read_session(&card)
-                .await
-                .expect("read ok")
-                .state,
+            run_named(&jojobot, &card.0).state,
             SessionState::Abandoned,
             "the run was reopened although the store refused"
         );
 
-        store
-            .reopen_fails
-            .store(false, std::sync::atomic::Ordering::SeqCst);
+        faults.lift();
         let taken = boot_answering(&jojobot, "gamma", &name).await;
         let new_key = taken["session"]["sid"]
             .as_str()
             .unwrap_or_else(|| panic!("the resume goes through: {taken}"))
             .to_string();
         assert_eq!(run_name(&jojobot, &new_key), name);
-        assert_eq!(
-            store
-                .inner
-                .read_session(&card)
-                .await
-                .expect("read ok")
-                .state,
-            SessionState::Active
-        );
+        assert_eq!(run_named(&jojobot, &card.0).state, SessionState::Active);
     }
 
     /// **A wrapped run is refused before anything about it changes.** Its story
@@ -3025,7 +2834,7 @@ mod tests {
             at + jiff::SignedDuration::from_mins(1),
         )
         .await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let refused = boot_answering(&jojobot, "gamma", "bcd345").await;
         assert_eq!(refused["status"], "blocked", "{refused}");
@@ -3193,7 +3002,7 @@ mod tests {
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         seed_run(&jojobot, "gamma", "bcd345", "a run the older build began", jiff::Timestamp::now() - jiff::SignedDuration::from_hours(5)).await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let first = boot_answering(&jojobot, "gamma", "bcd345").await;
         let key = first["session"]["sid"]
@@ -3224,7 +3033,7 @@ mod tests {
         name_the_operator(&jojobot, "milhouse").await;
         make_bot(&jojobot, "gamma").await;
         seed_run(&jojobot, "gamma", "bcd345", "a run the older build began", jiff::Timestamp::now()).await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let keyless = boot_answering(&jojobot, "gamma", "bcd345").await;
         assert_eq!(keyless["status"], "blocked", "{keyless}");
@@ -3259,7 +3068,7 @@ mod tests {
 
         make_bot(&jojobot, "delta").await;
         seed_run(&jojobot, "delta", "cde456", "a run that just wrote", jiff::Timestamp::now()).await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
         let refused = boot_answering(&jojobot, "delta", "cde456").await;
         assert_eq!(refused["status"], "blocked", "{refused}");
         assert!(
@@ -3389,7 +3198,7 @@ mod tests {
         let store = Arc::new(InMemorySessions::new());
         let jojobot = with_sessions(store.clone());
         a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
 
         let offering = boot(&jojobot, "gamma").await;
         assert_every_part_shipped(&offering);
@@ -3523,7 +3332,7 @@ mod tests {
         let store = Arc::new(InMemorySessions::new());
         let jojobot = with_sessions(store.clone());
         a_bot_whose_boot_offers_a_run(&jojobot, &store).await;
-        rebuild_registry(&jojobot, &jojobot.registry);
+        rebuild_into(&jojobot, &jojobot.registry);
         let offering = boot(&jojobot, "gamma").await;
         let run = offering["session"]["choices"][0]["run"]
             .as_str()

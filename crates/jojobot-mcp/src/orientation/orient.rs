@@ -2499,7 +2499,7 @@ mod tests {
         let served = crate::harness::Served::bare();
         let boxes = served.mail.clone();
         let reading = Jojobot::new(
-            crate::harness::Served::bare().ports(),
+            served.ports(),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             Arc::new(InMemorySessions::new()),
@@ -2668,7 +2668,7 @@ mod tests {
         let served = crate::harness::Served::bare();
         let boxes = served.mail.clone();
         let seeded = Jojobot::new(
-            crate::harness::Served::bare().ports(),
+            served.ports(),
             Arc::new(SpySearch::default()),
             boxes.clone(),
             Arc::new(InMemorySessions::new()),
@@ -3736,7 +3736,7 @@ mod tests {
         // is refused, so this bot could not have been created below.
         let world = crate::harness::Served::bare();
         let healthy = Jojobot::new(
-            crate::harness::Served::bare().ports(),
+            world.ports(),
             Arc::new(SpySearch::default()),
             world.mail.clone(),
             Arc::new(InMemorySessions::new()),
