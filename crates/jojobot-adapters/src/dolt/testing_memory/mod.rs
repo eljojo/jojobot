@@ -46,10 +46,7 @@ use jojobot_domain::memory::{
     kinds::{self, KindSet, NotAKind},
     merge_account, standing_of,
 };
-use jojobot_domain::memory::{
-    EntityId, MemoryError,
-    types::{DeclaredType, Origin},
-};
+use jojobot_domain::memory::{EntityId, MemoryError, types::DeclaredType};
 #[cfg(any(test, feature = "testing"))]
 use jojobot_domain::memory::{
     FactId, FactStatus, FormerHandle, KeyWrite, Provenance, Standing, folded_fields,
@@ -656,27 +653,6 @@ impl DoltMemory {
         Ok(())
     }
 
-    /// **Keep a renewal's moment in the heartbeat home**, one row per role,
-    /// replaced in place. Answers the instant the row was kept.
-    async fn set_lease_heartbeat(
-        tx: &mut Transaction<'_, MySql>,
-        role: &EntityId,
-        moment: &str,
-        clock: &Clock,
-    ) -> Result<jiff::Timestamp, MemoryError> {
-        let kept_at = clock.now();
-        sqlx::query(
-            "REPLACE INTO role_lease_heartbeat (role, moment, written_at) VALUES (?, ?, ?)",
-        )
-        .bind(role.as_str())
-        .bind(moment)
-        .bind(kept_at.to_string())
-        .execute(&mut **tx)
-        .await
-        .map_err(store)?;
-        Ok(kept_at)
-    }
-
     /// **The heartbeat home as the write bodies ask of it** (rule 743): the same rows
     /// this store keeps them in, written outside any write's transaction.
     /// **The renewals the heartbeat home holds**. The State
@@ -715,34 +691,6 @@ impl DoltMemory {
         lease_note::HeartbeatHome {
             pool: self.pool.clone(),
             clock: self.clock,
-        }
-    }
-
-    /// **What a write of a role's `claimed_at` does to the heartbeat home.** A
-    /// renewal that carries more than the lease keeps its moment there. A claim and
-    /// a release write the field and clear the home, so the row never holds a
-    /// previous claimant's moment.
-    async fn note_lease_write(
-        tx: &mut Transaction<'_, MySql>,
-        role: &EntityId,
-        kind: Option<jojobot_domain::session::RoleMoveKind>,
-        moment: &str,
-        clock: &Clock,
-    ) -> Result<(), MemoryError> {
-        match kind {
-            Some(jojobot_domain::session::RoleMoveKind::Renew) => {
-                Self::set_lease_heartbeat(tx, role, moment, clock)
-                    .await
-                    .map(|_| ())
-            }
-            _ => {
-                sqlx::query("DELETE FROM role_lease_heartbeat WHERE role = ?")
-                    .bind(role.as_str())
-                    .execute(&mut **tx)
-                    .await
-                    .map_err(store)?;
-                Ok(())
-            }
         }
     }
 
@@ -1556,9 +1504,6 @@ mod serial_tests;
 mod serial_verbs_tests;
 #[cfg(any(test, feature = "testing"))]
 pub(super) use walks::Moment;
-
-mod origin;
-use origin::read_origin;
 
 #[cfg(any(test, feature = "testing"))]
 mod seed_write_origin;

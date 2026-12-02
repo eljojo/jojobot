@@ -288,7 +288,10 @@ async fn the_stack_the_binary_builds_answers_what_the_layer_beneath_implements()
     // assembly unfilled so the real store's full-read counter observes every session route.
     let claims = ServedState::new(
         booted.writer.clone(),
-        Arc::new(booted.served.heartbeat_home()),
+        Arc::new(jojobot_adapters::dolt::lease_note::HeartbeatHome::open(
+            booted.store.pool().clone(),
+            Clock::Real,
+        )),
     );
     let stamp = WriteStamp::new();
     let counted =
