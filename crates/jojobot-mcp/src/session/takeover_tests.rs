@@ -7,7 +7,7 @@ use crate::harness::*;
 use crate::memory::testing::{Down, healthy_and_down};
 use crate::orientation::OrientArgs;
 use crate::session::testing::{InMemorySessions, with_sessions};
-use jojobot_domain::session::{SessionState, Sessions};
+use jojobot_domain::session::SessionState;
 use std::sync::Arc;
 
 /// A new run of `bot` that claims `role` at the door: the whole boot answer.

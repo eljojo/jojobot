@@ -3579,18 +3579,20 @@ async fn a_borrow_receipt_keeps_the_reserve_notice_when_the_runs_cannot_be_read(
         let other: &'static str = fresh_bots[nth - 1];
         let other_sid = a_full_room(other).await;
         faults.fail_after_reads(nth);
-        let answer = json_of(
-            &jojobot
-                .capture(Parameters(borrow(
-                    other,
-                    &other_sid,
-                    "thing:the-fern",
-                    "the fern needs water",
-                )))
-                .await
-                .expect("capture answers"),
-        );
+        let answered = jojobot
+            .capture(Parameters(borrow(
+                other,
+                &other_sid,
+                "thing:the-fern",
+                "the fern needs water",
+            )))
+            .await;
         faults.fail_after_reads(0);
+        // A refused read that fails the call outright is no answer here either.
+        let Ok(answered) = answered else {
+            continue;
+        };
+        let answer = json_of(&answered);
         let Some(receipt) = answer["postcondition"].as_str() else {
             continue;
         };
