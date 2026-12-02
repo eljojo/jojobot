@@ -155,6 +155,25 @@ impl LogHarness {
         Self::boot_at(Clock::Real, supplied, shipped).await
     }
 
+    /// **A log whose sessions import has not completed**, as a store is before the boot's
+    /// import ends. A case imports the runs an older build left, then completes the import
+    /// with a `SessionsImportCompleted` batch.
+    pub async fn boot_before_the_sessions_import(
+        supplied: &Provisions,
+        shipped: &[DeclaredType],
+    ) -> LogHarness {
+        let log = InMemoryLog::default();
+        Self::boot_store_at(
+            Clock::Real,
+            Arc::new(log.clone()),
+            Some(log),
+            supplied,
+            shipped,
+            false,
+        )
+        .await
+    }
+
     /// [`LogHarness::boot`] on a stated clock: the day a write reads and the moment
     /// each batch is sealed at are the clock's.
     pub async fn boot_at(
@@ -182,7 +201,15 @@ impl LogHarness {
         supplied: &Provisions,
         shipped: &[DeclaredType],
     ) -> LogHarness {
-        Self::boot_store_at(clock, Arc::new(log.clone()), Some(log), supplied, shipped).await
+        Self::boot_store_at(
+            clock,
+            Arc::new(log.clone()),
+            Some(log),
+            supplied,
+            shipped,
+            true,
+        )
+        .await
     }
 
     /// **[`LogHarness::boot_at`] over whatever the seam wraps.** A case that fails an append,
@@ -196,7 +223,7 @@ impl LogHarness {
         supplied: &Provisions,
         shipped: &[DeclaredType],
     ) -> LogHarness {
-        Self::boot_store_at(clock, store, None, supplied, shipped).await
+        Self::boot_store_at(clock, store, None, supplied, shipped, true).await
     }
 
     async fn boot_store_at(
@@ -205,6 +232,7 @@ impl LogHarness {
         log: Option<InMemoryLog>,
         supplied: &Provisions,
         shipped: &[DeclaredType],
+        complete_sessions_import: bool,
     ) -> LogHarness {
         if store
             .read_from(Position(0), 1)
@@ -265,7 +293,7 @@ impl LogHarness {
         assert!(
             seam.lend_families(&mut |state, _| sessions_ready = state.sessions.import_completed())
         );
-        if !sessions_ready {
+        if !sessions_ready && complete_sessions_import {
             let marker = jojobot_domain::log::projection::Member::Sessions(Event {
                 written_at: Some(at),
                 ..Event::bare(jojobot_domain::log::sessions::SessionEvent::SessionsImportCompleted)

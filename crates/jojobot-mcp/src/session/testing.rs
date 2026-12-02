@@ -1365,3 +1365,66 @@ async fn the_seeds_put_down_what_their_names_say() {
 
     assert_eq!(runs_of(&jojobot, "gamma").len(), 2);
 }
+
+/// **A run an older build left, imported with no public name and no key**, then the import
+/// completed: what a card written before handles were stored looks like on the log. The
+/// world is one made by [`crate::harness::Served::before_the_sessions_import`], and the bot
+/// is one of its claims.
+pub(crate) async fn import_legacy_run(
+    served: &crate::harness::Served,
+    bot: &str,
+    name: &str,
+    focus: &str,
+) {
+    use jojobot_domain::log::sessions::{Imported, SessionEvent, Started, Window};
+    use jojobot_domain::log::{RunId, SessionCardId, command::Prepared};
+    let (handle, name, focus) = (format!("bot:{bot}"), name.to_string(), focus.to_string());
+    let at = jiff::Timestamp::now();
+    served
+        .sessions
+        .execute(
+            None,
+            at,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |view| {
+                let owner = view
+                    .claims
+                    .resolve(&handle)
+                    .cloned()
+                    .ok_or_else(|| SessionError::Refused(format!("no {handle}")))?;
+                let image = Imported {
+                    started: Started {
+                        run: RunId(name.clone()),
+                        card: SessionCardId(name),
+                        bot: owner,
+                        focus,
+                        started_at: at,
+                        timezone: None,
+                        started_on: None,
+                    },
+                    stored_sid: None,
+                    state: SessionState::Active,
+                    agent: None,
+                    stated_day: None,
+                    window: Window::Closed,
+                    charter_told: None,
+                    displaced_by: None,
+                    key: None,
+                    entries: Vec::new(),
+                    history: Vec::new(),
+                    unreadable: Vec::new(),
+                    served_total: 0,
+                    served_days: Vec::new(),
+                };
+                Ok::<_, SessionError>(Prepared {
+                    events: vec![
+                        SessionEvent::SessionImported(Box::new(image)),
+                        SessionEvent::SessionsImportCompleted,
+                    ],
+                    answer: ((), "a legacy run imported".to_string()),
+                })
+            },
+        )
+        .await
+        .expect("the legacy run imports");
+}

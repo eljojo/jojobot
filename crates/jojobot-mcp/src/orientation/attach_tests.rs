@@ -814,41 +814,25 @@ mod tests {
     /// a public name — stated here so nobody later "simplifies" the offer into
     /// requiring a stored name.
     #[tokio::test]
-    #[ignore = "waits for a world booted before its sessions import completes (seed_legacy_run)"]
     async fn a_card_with_no_stored_handle_is_offered_one_on_the_spot() {
-        let store = Arc::new(InMemorySessions::new());
         let registry = Arc::new(sid::SessionRegistry::new());
-        let memory = crate::harness::Served::bare();
-        let jojobot = connection_sharing(memory.clone(), store.clone(), registry.clone());
+        let memory = crate::harness::Served::before_the_sessions_import();
+        let jojobot = connection_sharing(
+            memory.clone(),
+            Arc::new(InMemorySessions::new()),
+            registry.clone(),
+        );
         seed_bot_in(&memory, "gamma").await;
-
-        let legacy = store
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("t900".into()),
-                focus: "from before handles were stored".into(),
-                started_at: jiff::Timestamp::now(),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-        // Strip the handle, which is what an older jojobot's card looks like.
-        store.forget_sid(&legacy.id);
-        let board = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("read ok");
+        // What an older jojobot's card looks like: it carries no stored handle.
+        import_legacy_run(&memory, "gamma", "t900", "from before handles were stored").await;
         assert_eq!(
-            registry.rebuild_from(&board).recovered,
+            rebuild_into(&jojobot, &registry).recovered,
             1,
             "a card with no stored name is taken in under its own id"
         );
         assert_eq!(
             registry
-                .lookup_name(legacy.id.as_str())
+                .lookup_name("t900")
                 .expect("held under its id")
                 .key,
             sid::KeyState::Void,
@@ -864,7 +848,7 @@ mod tests {
         assert_eq!(choice["working_on"], "from before handles were stored");
 
         let resumed = boot_answering(&jojobot, "gamma", minted).await;
-        assert_eq!(resumed["session"]["session"]["id"], legacy.id.as_str());
+        assert_eq!(resumed["session"]["session"]["id"], "t900");
     }
 
     /// **A handle that never reached a card is picked up after a restart, by its key.**

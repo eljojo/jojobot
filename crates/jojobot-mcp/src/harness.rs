@@ -170,6 +170,27 @@ impl Served {
         ))
     }
 
+    /// A bare world whose sessions import has not completed: a case imports the runs an older
+    /// build left with [`crate::session::testing::import_legacy_run`] and completes it.
+    pub(crate) fn before_the_sessions_import() -> Served {
+        use jojobot_adapters::testing::log_harness::LogHarness;
+        Served::of(std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("a runtime for the boot")
+                        .block_on(LogHarness::boot_before_the_sessions_import(
+                            &jojobot_domain::memory::owned::Provisions::default(),
+                            &[],
+                        ))
+                })
+                .join()
+                .expect("the boot of the served stack does not panic")
+        }))
+    }
+
     /// A world that declares the shipped kinds and no keys for them, and holds the records
     /// the build supplies, as a bare store that was told what the build supplies.
     pub(crate) fn bare_supplying(supplied: &jojobot_domain::memory::owned::Provisions) -> Served {
