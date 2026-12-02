@@ -167,8 +167,7 @@ async fn journalled(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
 /// an active run.
 #[tokio::test]
 async fn a_swept_run_is_refused_naming_no_displacing_run() {
-    let store = Arc::new(InMemorySessions::new());
-    let jojobot = with_sessions(store.clone());
+    let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
     make_bot(&jojobot, "gamma").await;
     // Another run of the bot holds a role, so there is a run a refusal could name.
     let holder = claiming(&jojobot, "gamma", "dev-dispatch").await;
@@ -178,10 +177,7 @@ async fn a_swept_run_is_refused_naming_no_displacing_run() {
     // A run the sweep closed: no displacing run, so no run is named.
     let quiet = sid_of(&boot_new(&jojobot, "gamma", None).await).expect("a handle");
     journalled(&jojobot, &quiet).await;
-    let card = store
-        .sessions_of(&jojobot_domain::memory::EntityId("bot:gamma".into()))
-        .await
-        .expect("list ok")
+    let quiet_run = crate::session::probes::runs_of(&jojobot, "bot:gamma")
         .into_iter()
         .find(|run| {
             run.sid
@@ -189,10 +185,13 @@ async fn a_swept_run_is_refused_naming_no_displacing_run() {
                 .is_some_and(|sid| sid.as_str() == run_name(&jojobot, &quiet))
         })
         .expect("the quiet run has a card");
-    store
-        .close(&card.id, SessionState::Abandoned)
-        .await
-        .expect("the sweep closes it");
+    crate::session::testing::close_seeded(
+        &jojobot,
+        &quiet_run.run,
+        SessionState::Abandoned,
+        jiff::Timestamp::now(),
+    )
+    .await;
     let swept = journalled(&jojobot, &quiet).await;
     assert_eq!(swept["status"], "blocked", "{swept}");
     let refusal = swept.to_string();
@@ -301,13 +300,25 @@ async fn a_holder_that_lost_only_the_claimed_role_is_told_at_once() {
 /// so, because the holder still runs and has no other way to learn it.
 #[tokio::test]
 async fn a_holder_whose_close_cannot_be_kept_is_named_to_the_claimant() {
-    let store = Arc::new(InMemorySessions::new());
-    let jojobot = with_sessions(store.clone());
+    let (jojobot, world) =
+        crate::session::testing::with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+    let (jojobot, faults) = crate::session::faults::SessionFaults::over(&world, jojobot);
     make_bot(&jojobot, "gamma").await;
 
     let first = claiming(&jojobot, "gamma", "dev-dispatch").await;
     let first_run = run_of(&first).expect("a run");
-    store.refuse_displaced_close(true);
+    faults.refuse(|event| {
+        matches!(
+            event,
+            jojobot_domain::log::sessions::SessionEvent::SessionChanged {
+                change: jojobot_domain::log::sessions::Change::State {
+                    displaced_by: Some(_),
+                    ..
+                },
+                ..
+            }
+        )
+    });
     let second = claiming_at_the_operators_word(&jojobot, "gamma", "dev-dispatch").await;
     assert_eq!(
         second["session"]["claim"]["status"], "taken",

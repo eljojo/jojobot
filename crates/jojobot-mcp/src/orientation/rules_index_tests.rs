@@ -6,8 +6,8 @@ use crate::harness::{Served, boot, handler_on, json_of, make_bot, text_of};
 use crate::memory::testing::{capture_args, capture_ok};
 use crate::session::testing::{fixture_sid, with_sessions};
 use jojobot_domain::memory::{EntityId, Fact};
+use jojobot_domain::session::SessionState;
 use jojobot_domain::session::testing::InMemorySessions;
-use jojobot_domain::session::{NewEntry, NewSession, SessionState, Sessions};
 use std::sync::Arc;
 
 async fn unseated_rule() -> Fact {
@@ -268,51 +268,41 @@ async fn rules_index_engine_settings_are_marked_but_authored_sets_remain_rules()
 /// a bot with no rules none of it.
 #[tokio::test]
 async fn the_off_the_tree_warning_rides_every_named_boot_ahead_of_the_charter() {
-    let store = Arc::new(InMemorySessions::new());
-    let jojobot = with_sessions(store.clone());
+    let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
     make_bot(&jojobot, "gamma").await;
     for content in ["checks the board first", "reports at the end of each piece"] {
         capture_ok(&jojobot, capture_args("bot:gamma", content)).await;
     }
-    let begun = |sid, focus: &str| {
-        store.begin(NewSession {
-            timezone: None,
-            bot: EntityId("bot:gamma".into()),
-            sid,
-            focus: focus.into(),
-            started_at: jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3),
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-    };
-    let wrapped = begun(fixture_sid(line!()), "the run that wrapped")
-        .await
-        .expect("begin ok");
-    store
-        .append(
-            &wrapped.id,
-            NewEntry::manual("wrapped half done", jiff::Timestamp::now(), None),
-        )
-        .await
-        .expect("append ok");
-    store
-        .close(&wrapped.id, SessionState::Wrapped)
-        .await
-        .expect("close ok");
-    store
-        .begin(NewSession {
-            timezone: None,
-            bot: EntityId("bot:gamma".into()),
-            sid: fixture_sid(line!()),
-            focus: "reading the hand-off".into(),
-            started_at: jiff::Timestamp::now(),
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
+    let wrapped = crate::session::testing::seed_run(
+        &jojobot,
+        "gamma",
+        fixture_sid(line!()).as_str(),
+        "the run that wrapped",
+        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(3),
+    )
+    .await;
+    crate::session::testing::seed_append(
+        &jojobot,
+        &wrapped,
+        "wrapped half done",
+        jiff::Timestamp::now(),
+    )
+    .await;
+    crate::session::testing::close_seeded(
+        &jojobot,
+        &wrapped,
+        SessionState::Wrapped,
+        jiff::Timestamp::now(),
+    )
+    .await;
+    crate::session::testing::seed_run(
+        &jojobot,
+        "gamma",
+        fixture_sid(line!()).as_str(),
+        "reading the hand-off",
+        jiff::Timestamp::now(),
+    )
+    .await;
     let key = "attention_rules_off_the_tree";
 
     let offering = boot(&jojobot, "gamma").await;
