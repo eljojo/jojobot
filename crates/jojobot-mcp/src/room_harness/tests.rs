@@ -405,9 +405,55 @@ async fn room_harness_creation_keeps_the_served_first_claim_writer() {
     );
 }
 
+/// A run of the assistant on the sessions log that says which day it began on, as a boot of a
+/// run with a stated day leaves it.
+async fn seed_run_on(
+    handler: &crate::Jojobot,
+    name: &str,
+    day: jiff::civil::Date,
+    began: jiff::Timestamp,
+) -> jojobot_domain::log::RunId {
+    use jojobot_domain::log::sessions::{Started, prepare_start};
+    use jojobot_domain::log::{LogError, RunId, SessionCardId, command::Prepared};
+    let name = name.to_string();
+    handler
+        .session_log
+        .execute(
+            None,
+            began,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |view| {
+                let owner = view
+                    .claims
+                    .resolve("bot:assistant")
+                    .cloned()
+                    .ok_or_else(|| LogError::Refused("the world holds no bot:assistant".into()))?;
+                let prepared = prepare_start(
+                    view.sessions,
+                    Started {
+                        run: RunId(name.clone()),
+                        card: SessionCardId(name.clone()),
+                        bot: owner,
+                        focus: name,
+                        started_at: began,
+                        timezone: None,
+                        started_on: Some(day),
+                    },
+                )
+                .map_err(|e| LogError::Refused(e.to_string()))?;
+                Ok::<_, LogError>(Prepared {
+                    events: prepared.events,
+                    answer: (prepared.answer, "seeded run".to_string()),
+                })
+            },
+        )
+        .await
+        .expect("the run is seeded")
+}
+
 #[tokio::test]
 async fn room_harness_resume_choices_match_a_boot_on_its_stated_day_without_writing() {
-    use jojobot_domain::session::{NewSession, SessionState, Sid};
+    use jojobot_domain::session::SessionState;
     let mut offered = Vec::new();
     for today in [None, Some("2026-06-02"), Some("2026-06-04")] {
         let handler = room().await.on_clock(jojobot_domain::clock::Clock::stating(
@@ -419,29 +465,19 @@ async fn room_harness_resume_choices_match_a_boot_on_its_stated_day_without_writ
             ("sc01", "2026-06-01", true, 3),
             ("sd01", "2026-06-01", true, 4),
         ] {
-            let run = handler
-                .sessions
-                .begin(NewSession {
-                    bot: EntityId("bot:assistant".into()),
-                    sid: Sid(name.into()),
-                    focus: name.into(),
-                    started_at: handler.clock.now() - jiff::SignedDuration::from_hours(hours),
-                    started_on: Some(day.parse().unwrap()),
-                    timezone: None,
-                    id: None,
-                    key_hash: None,
-                })
-                .await
-                .unwrap();
+            let began = handler.clock.now() - jiff::SignedDuration::from_hours(hours);
+            let run = seed_run_on(&handler, name, day.parse().unwrap(), began).await;
             if abandoned {
-                handler
-                    .sessions
-                    .close(&run.id, SessionState::Abandoned)
-                    .await
-                    .unwrap();
+                crate::session::testing::close_seeded(
+                    &handler,
+                    &run,
+                    SessionState::Abandoned,
+                    handler.clock.now(),
+                )
+                .await;
             }
         }
-        let before = handler.sessions.all_summaries().await.unwrap();
+        let before = crate::session::probes::all_runs(&handler);
         let held = handler
             .registry
             .held_runs_of(&EntityId("bot:assistant".into()));
@@ -450,7 +486,7 @@ async fn room_harness_resume_choices_match_a_boot_on_its_stated_day_without_writ
             .read("start_here", args.clone())
             .await
             .unwrap();
-        assert_eq!(handler.sessions.all_summaries().await.unwrap(), before);
+        assert_eq!(crate::session::probes::all_runs(&handler), before);
         assert_eq!(
             handler
                 .registry

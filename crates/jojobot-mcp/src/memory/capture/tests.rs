@@ -3555,8 +3555,28 @@ async fn a_borrow_receipt_keeps_the_reserve_notice_when_the_runs_cannot_be_read(
     // here; the receipts that land must keep the notice, and at least one says why it counts the
     // room without ageing.
     let mut unreadable_receipts = 0;
+    let fresh_bots = [
+        "bot:alpha",
+        "bot:gamma",
+        "bot:kappa",
+        "bot:omega",
+        "bot:sigma",
+        "bot:lambda",
+        "bot:epsilon",
+        "bot:rho",
+        "bot:chi",
+        "bot:psi",
+        "bot:phi",
+        "bot:tau",
+        "bot:mu",
+        "bot:nu",
+    ];
+    assert!(
+        reads_of_a_borrow <= fresh_bots.len(),
+        "the borrow reads the State {reads_of_a_borrow} times; name more bots"
+    );
     for nth in 1..=reads_of_a_borrow {
-        let other: &'static str = Box::leak(format!("bot:mcp-seats-update-{nth}").into_boxed_str());
+        let other: &'static str = fresh_bots[nth - 1];
         let other_sid = a_full_room(other).await;
         faults.fail_after_reads(nth);
         let answer = json_of(
