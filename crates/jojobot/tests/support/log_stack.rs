@@ -44,11 +44,10 @@ impl Opened {
     pub async fn start(
         self,
         clock: Clock,
-        sessions: &Arc<dyn Sessions>,
+        _sessions: &Arc<dyn Sessions>,
         mailboxes: &Arc<Mail>,
     ) -> LogStack {
         let registry = jojobot::wiring::run_startup_passes(
-            sessions,
             &self.harness.writes,
             &self.harness.reads,
             mailboxes,

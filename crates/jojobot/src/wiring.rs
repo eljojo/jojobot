@@ -848,7 +848,7 @@ pub async fn boot_store_observed(
 
     let registry = timed(
         "startup-passes",
-        run_startup_passes(&sessions, &writes, &served.reads(), &mailboxes, &clock),
+        run_startup_passes(&writes, &served.reads(), &mailboxes, &clock),
     )
     .await;
     // **A later boot binds the records a new build supplies**, after the startup
@@ -916,7 +916,6 @@ pub async fn boot_store_observed(
 /// What stays out is what needs the real store: the old role claims, which want
 /// the pool, and the kinds, which the store opens with.
 pub async fn run_startup_passes(
-    sessions: &Arc<dyn Sessions>,
     writes: &jojobot_domain::log::claims::Writes,
     reads: &jojobot_domain::log::claims::Reads,
     mailboxes: &Arc<Mail>,
@@ -932,46 +931,20 @@ pub async fn run_startup_passes(
     // restart come back "that session is gone", the work on the board is
     // untouched, and booting again offers it back by what it was working on.
     let registry = Arc::new(jojobot_mcp::sid::SessionRegistry::new());
-    match sessions.all_sessions().await {
-        Ok(board) => {
-            let rebuilt = registry.rebuild_from(&board);
+    // **The runs a boot handed a key and that have not written yet** come back in the same
+    // read: their key is an event of the log, and one past its keep window opens nothing.
+    match mailboxes
+        .door("sessions")
+        .read(|view| registry.rebuild_from_log(&view, clock.now()))
+    {
+        Some(Ok(rebuilt)) => {
             tracing::info!(
                 recovered = rebuilt.recovered,
-                cards = board.len(),
-                "sessions: handle registry rebuilt from the board"
+                "sessions: handle registry rebuilt from the log"
             );
-            // **The notes a card has spent, and the notes past their keep
-            // window, go first.** What is read next is then only the notes of
-            // runs that have not written and are still inside the window, so a
-            // key past its window opens nothing at the first start that finds it.
-            if let Err(e) = sessions
-                .prune_minted(clock.now() - jojobot_domain::session::MINTED_NOTE_KEPT)
-                .await
-            {
-                tracing::warn!(error = %e, "spent notes of minted runs could not be pruned");
-            }
-            // **The runs a boot handed a key and that have not written yet**
-            // have no card, so only their note can bring them back.
-            match sessions.minted_without_a_card().await {
-                Ok(minted) => {
-                    let put_back = registry.rebuild_minted(&minted);
-                    tracing::info!(
-                        put_back,
-                        "sessions: keys of runs that had not written put back"
-                    );
-                }
-                Err(e) => tracing::warn!(
-                    error = %e,
-                    "RUN KEYS NOT RECOVERED — the notes of runs that had not written could \
-                     not be read at startup, so those runs' keys answer 'opens no session'. \
-                     Booting again begins a run; nothing on the board was lost."
-                ),
-            }
-            // **Only when there is something to say.** A clean rebuild — every
-            // gap between `cards` and `recovered` explained by a card with no
-            // `sid` at all — reports nothing further: the routine gap already
-            // has its own count, and a line that fired on every boot would
-            // stop meaning anything the day it fired on one that mattered.
+            // **Only when there is something to say.** A clean rebuild reports nothing
+            // further: a line that fired on every boot would stop meaning anything the day
+            // it fired on one that mattered.
             if rebuilt.unreadable > 0 {
                 tracing::warn!(
                     unreadable = rebuilt.unreadable,
@@ -983,12 +956,16 @@ pub async fn run_startup_passes(
                 );
             }
         }
-        Err(e) => tracing::warn!(
+        Some(Err(e)) => tracing::warn!(
             error = %e,
-            "SESSION HANDLES NOT RECOVERED — the board could not be read at startup, so every \
+            "SESSION HANDLES NOT RECOVERED — the runs could not be read at startup, so every \
              handle issued before this restart now answers 'that session is gone'. Nothing on the \
              board was lost: booting an identity still offers its runs back by what they were \
              working on. Restart once the store is reachable to recover the handles."
+        ),
+        None => tracing::warn!(
+            "SESSION HANDLES NOT RECOVERED — the sessions State could not be lent at startup, \
+             so every handle issued before this restart now answers 'that session is gone'."
         ),
     }
 
