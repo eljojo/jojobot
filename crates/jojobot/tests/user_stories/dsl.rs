@@ -48,6 +48,9 @@ pub struct Story {
     world: World,
     mail: Arc<Mail>,
     runs: Arc<InMemorySessions>,
+    /// **The counting lane and the sessions log** the server counts its calls through.
+    counting: Arc<jojobot_adapters::counting::Counting>,
+    session_log: jojobot_domain::log::command::Log,
     /// The session image, rebuilt when its store changes beneath the server.
     /// Claims and mail read the shared log State directly.
     runs_image: Arc<jojobot_adapters::fold::sessions::FoldedSessions>,
@@ -610,6 +613,27 @@ impl Story {
         self.runs.clone()
     }
 
+    /// **Every count the server has kept**, by verb and how the call ended, for the calls of
+    /// no bot. A usage week belongs to a bot, so no reader can see these; the log is the only
+    /// place the count shows. The counting lane settles first.
+    pub async fn counted_under_no_bot(&self) -> Vec<(String, bool, u64)> {
+        jojobot_domain::usage::Counter::settle(self.counting.as_ref()).await;
+        self.session_log
+            .read(|view| jojobot_domain::log::sessions::call_counts(view.sessions))
+            .expect("the log is lent")
+            .expect("the counts read")
+            .into_iter()
+            .filter(|held| held.key.bot.is_none())
+            .map(|held| (held.key.verb, held.key.outcome == "refused", held.count))
+            .collect()
+    }
+
+    /// **Refuse every count of a call from now on, or take them again**: the log stops
+    /// taking the batches of the counting lane.
+    pub fn refuse_counts(&self, refuse: bool) {
+        self.faults.refuse_session_counts(refuse);
+    }
+
     /// **The write verbs this story's server writes memory through**, for a fixture too big
     /// to write through the served surface: each served write costs a commit of the index,
     /// so a world of thousands of records is seeded here and a restart indexes it in one
@@ -866,6 +890,8 @@ impl Story {
         let search = wired.search;
         let boxes: Arc<Mail> = wired.mailboxes;
         let boxes_for_seed = boxes.clone();
+        let session_log = boxes.door("sessions");
+        let counting = wired.counting.clone();
         // **The startup passes the binary runs, by the same function** —
         // the handle registry filled from the board, and the default identity,
         // the instance record and the shipped types seeded. A restart inherits a
@@ -952,11 +978,8 @@ impl Story {
             reads: reads.clone(),
             writes: writes.clone(),
             search,
-            session_log: boxes.door("sessions"),
-            counting: Arc::new(jojobot_adapters::counting::Counting::new(
-                boxes.door("sessions"),
-                jojobot_domain::clock::Clock::Real,
-            )),
+            session_log: session_log.clone(),
+            counting: counting.clone(),
             mailboxes: boxes,
             sessions: sessions_mentioned,
             teachings: Arc::new(
@@ -992,6 +1015,8 @@ impl Story {
             world: world_for_restart,
             mail: mail_store,
             runs,
+            counting,
+            session_log,
             runs_image,
             faults,
             log_ledger: Some(log_requests),

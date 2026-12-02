@@ -7,7 +7,6 @@
 //! not a second call. The counts ride on the same `usage` record that holds the
 //! compactions, so one read answers both.
 
-use jojobot_domain::session::Sessions;
 use serde_json::{Value, json};
 
 use super::dsl::{Session, Story};
@@ -171,31 +170,12 @@ async fn each_bots_week_counts_its_calls_and_refusals_per_verb() {
     );
 }
 
-/// What the store beneath the server holds for calls that belong to no bot, by
-/// verb and how the call ended.
+/// What the log holds for calls that belong to no bot, by verb and how the call ended.
 ///
-/// **This reads the store because no reader can see it.** A usage week belongs to
-/// a bot, so a call counted under no bot is in no week, and no agent can read
-/// it. The store is the only place the count shows.
+/// **This reads the log because no reader can see it.** A usage week belongs to a bot, so a
+/// call counted under no bot is in no week, and no agent can read it.
 async fn counted_under_no_bot(story: &Story) -> Vec<(String, bool, u64)> {
-    story
-        .sessions_store()
-        .call_counts()
-        .await
-        .expect("the counts read")
-        .into_iter()
-        .filter(|held| held.key.bot.is_none())
-        .map(|held| {
-            (
-                held.key.verb,
-                matches!(
-                    held.key.outcome,
-                    jojobot_domain::usage::CallOutcome::Refused { .. }
-                ),
-                held.count,
-            )
-        })
-        .collect()
+    story.counted_under_no_bot().await
 }
 
 #[tokio::test]
@@ -276,12 +256,12 @@ async fn a_count_the_store_cannot_keep_never_fails_the_call() {
     assert_eq!(field(&before, "calls_recall"), None, "{before}");
     assert_eq!(field(&before, "calls_capture"), None, "{before}");
 
-    story.sessions_store().refuse_counts(true);
+    story.refuse_counts(true);
     let answered = s.call("recall", json!({"subject": "person:lisa"})).await;
     answered.says("person:lisa");
     s.fact("person:lisa", "plays the saxophone").await;
 
-    story.sessions_store().refuse_counts(false);
+    story.refuse_counts(false);
     s.call("recall", json!({"subject": "person:lisa", "facts": true}))
         .await
         .says("plays the saxophone");

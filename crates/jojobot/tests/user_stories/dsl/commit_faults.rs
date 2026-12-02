@@ -26,6 +26,7 @@ pub struct CommitFaults {
     next_whole: AtomicBool,
     refused_wholes: Mutex<Option<String>>,
     failed_mail: Mutex<Vec<Vec<&'static str>>>,
+    refusing_counts: AtomicBool,
 }
 
 impl CommitFaults {
@@ -41,6 +42,11 @@ impl CommitFaults {
                 "{kind} was not in the failed append: {events:?}"
             );
         }
+    }
+
+    /// Every batch of session counts fails from now on, or is taken again.
+    pub fn refuse_session_counts(&self, refuse: bool) {
+        self.refusing_counts.store(refuse, Ordering::SeqCst);
     }
 
     /// The next commit of `part` fails once and stores nothing.
@@ -203,6 +209,22 @@ impl jojobot_domain::log::projection::FamilyPort for FaultingFamilyPort {
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
     ) -> Result<(), jojobot_domain::log::LogError> {
+        let counts = members.iter().any(|member| {
+            matches!(
+                member,
+                jojobot_domain::log::projection::Member::Sessions(event)
+                    if matches!(
+                        event.payload,
+                        jojobot_domain::log::sessions::SessionEvent::UsageCounted { .. }
+                            | jojobot_domain::log::sessions::SessionEvent::ServedCounted { .. }
+                    )
+            )
+        });
+        if counts && self.faults.refusing_counts.load(Ordering::SeqCst) {
+            return Err(jojobot_domain::log::LogError::Store(
+                "the store stopped taking counts".into(),
+            ));
+        }
         if let Some(error) = receipt
             .as_ref()
             .and_then(|(held, _)| self.faults.meets(held))

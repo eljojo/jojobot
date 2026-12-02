@@ -1599,57 +1599,101 @@ mod tests {
         }
     }
 
-    /// Queue admission survives the caller; the search signal must survive too.
+    /// A write that reached the writer survives its caller; the search signal must survive
+    /// too.
     #[tokio::test]
     async fn a_cancelled_session_append_stays_findable_through_the_assembled_stack() {
-        use jojobot_adapters::counted_rails::CountedSessions;
+        use jojobot_domain::log::command::Prepared;
+        use jojobot_domain::log::projection::Member;
+        use jojobot_domain::log::sessions::{
+            Started, prepare_amend_last, prepare_append, prepare_start,
+        };
+        use jojobot_domain::log::{RunId, SessionCardId};
         use jojobot_domain::memory::search::{Hit, SearchQuery};
         use jojobot_domain::session::testing::InMemorySessions;
-        use jojobot_domain::session::{NewEntry, NewSession, Sid};
+        use jojobot_domain::session::{EntryId, NewEntry};
         use std::future::Future;
 
         let world = LogHarness::boot(&Default::default(), &[]).await;
+        let bot = EntityId("bot:alpha".into());
+        world
+            .writes
+            .add_entity(NewEntity::new(bot.clone(), "Alpha", "test"))
+            .await
+            .expect("add ok")
+            .written()
+            .expect("not blocked");
         let indexed = Arc::new(world.indexed().await);
         let writer = indexed.writer();
         let bare = Arc::new(InMemorySessions::new());
-        let counted = Arc::new(CountedSessions::new(bare.clone()));
         let wired = assemble_ports(
             indexed,
             Arc::new(world.reads.clone()),
             world.mail.clone(),
-            counted.clone(),
+            bare.clone(),
             bare.write_stamp(),
             Clock::Real,
         );
-        wired.sessions_image.rebuild().await.unwrap();
-        let run = wired
-            .sessions
-            .begin(NewSession {
-                bot: EntityId("bot:alpha".into()),
-                sid: Sid("ab12".into()),
-                focus: "cobalt".into(),
-                started_at: jiff::Timestamp::UNIX_EPOCH,
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .unwrap();
-        wired
-            .sessions
-            .append(&run.id, NewEntry::manual("cobalt", run.started_at, None))
-            .await
-            .unwrap();
+        let log = wired.mailboxes.door("sessions");
+        let run = RunId("ab12".into());
+        let at = jiff::Timestamp::UNIX_EPOCH;
+        let write = |text: &'static str, amend: bool| {
+            let (log, run) = (log.clone(), run.clone());
+            let bot = bot.clone();
+            async move {
+                log.execute(Some(run.0.clone()), at, Member::Sessions, move |view| {
+                    let events =
+                        if jojobot_domain::log::sessions::session(view.sessions, &run).is_ok() {
+                            let decided = if amend {
+                                prepare_amend_last(view.sessions, &run, text, at)?
+                            } else {
+                                prepare_append(
+                                    view.sessions,
+                                    &run,
+                                    EntryId(format!("entry-{text}")),
+                                    NewEntry::manual(text, at, None),
+                                )?
+                            };
+                            decided.events
+                        } else {
+                            let owner =
+                                view.claims.resolve(bot.as_str()).cloned().ok_or_else(|| {
+                                    jojobot_domain::session::SessionError::Refused("no bot".into())
+                                })?;
+                            prepare_start(
+                                view.sessions,
+                                Started {
+                                    run: run.clone(),
+                                    card: SessionCardId(run.0.clone()),
+                                    bot: owner,
+                                    focus: text.into(),
+                                    started_at: at,
+                                    timezone: None,
+                                    started_on: None,
+                                },
+                            )?
+                            .events
+                        };
+                    Ok::<_, jojobot_domain::session::SessionError>(Prepared {
+                        events,
+                        answer: ((), "session write".to_string()),
+                    })
+                })
+                .await
+            }
+        };
+        write("cobalt", false).await.unwrap();
+        write("cobalt", false).await.unwrap();
         wired.session_runs.rebuild().unwrap();
         let query = |word| SearchQuery {
-            asked_by: Some(run.bot.clone()),
+            asked_by: Some(bot.clone()),
             ..SearchQuery::text(word)
         };
-        assert_eq!(
-            wired.search.search(&query("cobalt")).await.unwrap().len(),
-            1
-        );
+        let finds = |hits: &[Hit]| {
+            hits.iter()
+                .any(|hit| matches!(hit, Hit::Session { session, .. } if session.as_str() == run.0))
+        };
+        assert!(finds(&wired.search.search(&query("cobalt")).await.unwrap()));
         assert!(
             wired
                 .search
@@ -1659,18 +1703,8 @@ mod tests {
                 .is_empty()
         );
 
-        counted.calls.hang_after_next("set_timezone");
-        let first = {
-            let sessions = wired.sessions.clone();
-            let id = run.id.clone();
-            tokio::spawn(async move { sessions.set_timezone(&id, Some("UTC")).await })
-        };
-        counted.calls.hung().await;
         let before = writer.submitted_jobs();
-        let mut append = Box::pin(wired.sessions.append(
-            &run.id,
-            NewEntry::manual("periwinkle", run.started_at, None),
-        ));
+        let mut append = Box::pin(write("periwinkle", false));
         std::future::poll_fn(|cx| {
             assert!(append.as_mut().poll(cx).is_pending());
             assert_eq!(writer.submitted_jobs(), before + 1, "append is accepted");
@@ -1678,31 +1712,17 @@ mod tests {
         })
         .await;
         drop(append);
-        counted.calls.release_hung();
-        first.await.unwrap().unwrap();
         writer.drain().await;
 
-        let held = wired.sessions.read_session(&run.id).await.unwrap();
-        assert_eq!(held.entries.last().unwrap().text, "periwinkle");
-        let hits = wired.search.search(&query("periwinkle")).await.unwrap();
-        assert!(matches!(hits.as_slice(), [Hit::Session { session, .. }] if session == &run.id));
-        assert!(
-            wired
-                .search
-                .search(&query("cobalt"))
-                .await
-                .unwrap()
-                .iter()
-                .any(|hit| matches!(hit, Hit::Session { session, .. } if session == &run.id))
-        );
+        assert!(finds(
+            &wired.search.search(&query("periwinkle")).await.unwrap()
+        ));
+        assert!(finds(&wired.search.search(&query("cobalt")).await.unwrap()));
         // A completed edit remains an ordinary, independently published write.
-        wired
-            .sessions
-            .amend_last(&run.id, "cerulean")
-            .await
-            .unwrap();
-        let hits = wired.search.search(&query("cerulean")).await.unwrap();
-        assert!(matches!(hits.as_slice(), [Hit::Session { session, .. }] if session == &run.id));
+        write("cerulean", true).await.unwrap();
+        assert!(finds(
+            &wired.search.search(&query("cerulean")).await.unwrap()
+        ));
     }
 
     /// Whether `now` is within five minutes of a midnight in UTC or in either zone
