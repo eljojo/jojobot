@@ -5,13 +5,12 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use jojobot::auth::Validator;
 use jojobot::{AppState, build_app};
 use jojobot_domain::log::mail::Mail;
 use jojobot_domain::memory::search::Search;
-use jojobot_domain::session::Sessions;
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 mod support;

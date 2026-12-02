@@ -582,100 +582,6 @@ impl IndexedMailboxes {
     }
 }
 
-/// **The session half of the index, over the sessions store.**
-///
-/// It decorates nothing: sessions are written through their own port and this
-/// only reads them, so there is no verb to wrap. What it owns is the same job
-/// the other two halves own — filling its share of the index at boot, and
-/// refreshing it before an answer, from its own store.
-/// The signal [`jojobot_domain::session::Sessions::write_summary`] answers,
-/// paired with the read it was taken beside.
-///
-/// **And the names epoch it was taken under**, because a rename changes what the
-/// runs read as without moving the signal.
-type CachedSessionScan = (
-    (i64, Option<jiff::Timestamp>),
-    u64,
-    Vec<jojobot_domain::session::Session>,
-);
-
-pub struct IndexedSessions {
-    inner: Arc<dyn jojobot_domain::session::Sessions>,
-    index: Arc<FullTextIndex>,
-    /// **What the last real read saw, and the signal it saw it under.**
-    /// `None` until the first real read lands. Compared against a fresh
-    /// [`jojobot_domain::session::Sessions::write_summary`] on every call so
-    /// an unchanged store can be answered from here instead of paying for
-    /// [`jojobot_domain::session::Sessions::all_sessions`] again — the same
-    /// mechanism [`IndexedMemory::rescan`] uses, on this port's own signal.
-    last_scan: RwLock<Option<CachedSessionScan>>,
-}
-
-impl IndexedSessions {
-    pub fn new(
-        inner: Arc<dyn jojobot_domain::session::Sessions>,
-        index: Arc<FullTextIndex>,
-    ) -> Self {
-        IndexedSessions {
-            inner,
-            index,
-            last_scan: RwLock::new(None),
-        }
-    }
-
-    /// Load every bot's runs — the boot path. Returns how many were indexed.
-    ///
-    /// **Every bot's, not the asker's.** Who may read a run is decided when a
-    /// query asks; an index built per caller would let the first bot to search
-    /// decide what the second one could find.
-    pub async fn rebuild(&self) -> Result<usize, jojobot_domain::session::SessionError> {
-        Ok(self.sync().await?.len())
-    }
-
-    /// Replace the projection from a full read of the sessions store, and
-    /// hand back what it saw — skipping the read entirely when nothing has
-    /// changed. The one refresh: the boot path and the read path run the
-    /// same one, exactly as the memory half's `rescan` does.
-    async fn sync(
-        &self,
-    ) -> Result<Vec<jojobot_domain::session::Session>, jojobot_domain::session::SessionError> {
-        let summary = self.inner.write_summary().await?;
-        // Taken before the read, so a rename that lands while the read is in
-        // flight leaves the next refresh to read again rather than being
-        // absorbed into this one.
-        let epoch = self.index.names_epoch();
-        if let Some(summary) = &summary {
-            let cached = self.last_scan.read().expect("session scan cache poisoned");
-            if let Some((last_summary, last_epoch, sessions)) = cached.as_ref()
-                && last_summary == summary
-                && *last_epoch == epoch
-            {
-                return Ok(sessions.clone());
-            }
-        }
-
-        // Taken before the read that can fail, so a failure that lands while
-        // it is in flight is not cleared by this reading's own success — see
-        // [`FullTextIndex::ingest_sessions_changes`].
-        let began = self.index.reading_begins();
-        let sessions = self.inner.all_sessions().await?;
-        self.index
-            .ingest_sessions_changes(
-                &sessions
-                    .iter()
-                    .map(super::RunDoc::of_port)
-                    .collect::<Vec<_>>(),
-                began,
-            )
-            .map_err(|e| jojobot_domain::session::SessionError::Store(e.to_string()))?;
-        if let Some(summary) = summary {
-            *self.last_scan.write().expect("session scan cache poisoned") =
-                Some((summary, epoch, sessions.clone()));
-        }
-        Ok(sessions)
-    }
-}
-
 /// **The session half of the index, fed from the log's State.** A refresh reads every run the
 /// sessions State holds, renders its words through the claims, and brings the index to it.
 /// A State and a names epoch it has already indexed cost no read of the runs.
@@ -763,19 +669,6 @@ impl Refresh for IndexedRuns {
     async fn refresh(&self) {
         // A read the State cannot answer leaves the last good one standing, and says so.
         if self.rebuild().is_err() {
-            self.index.session_refresh_failed();
-        }
-    }
-}
-
-/// TEMPORARY(9.3.6) `q-936-sessions-as-events` the session refresh. A read-path catch-up, not a write reaction: search as a subscriber and a query replaces it in 9.3.8.
-#[async_trait]
-impl Refresh for IndexedSessions {
-    async fn refresh(&self) {
-        // A read that cannot reach the store leaves the last good one
-        // standing, and now says so: `session_coverage` is what lets an
-        // answer tell that from having searched and found nothing.
-        if self.sync().await.is_err() {
             self.index.session_refresh_failed();
         }
     }

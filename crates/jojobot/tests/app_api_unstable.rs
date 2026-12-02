@@ -15,7 +15,6 @@ use jojobot::{AppState, build_app_operating};
 use jojobot_domain::app::operations::OperationSpec;
 use jojobot_domain::app::{AppPrincipal, AppSpec, hash_token, mint_token};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, Provenance};
-use jojobot_domain::session::Sessions;
 use jojobot_mcp::app_ops::{Answer, Entry, Registry};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;

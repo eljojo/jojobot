@@ -17,7 +17,6 @@
 //! about a state it is not in.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use jojobot::build_app;
 use tokio_util::sync::CancellationToken;

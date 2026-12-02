@@ -54,7 +54,7 @@ mod decorators;
 mod distinct;
 mod passages;
 mod ranked;
-pub use decorators::{IndexedMailboxes, IndexedMemory, IndexedRuns, IndexedSessions, Refresh};
+pub use decorators::{IndexedMailboxes, IndexedMemory, IndexedRuns, Refresh};
 
 /// **A run as the index holds it**: what it ranks and shows of a run, and nothing else. Built
 /// from the log's run in the refresh that feeds the index, and private to this module's

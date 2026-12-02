@@ -348,31 +348,9 @@ fn live(text: &str) -> Option<f64> {
 #[tokio::test]
 async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     use jojobot_domain::log::command::Prepared;
-    use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
+    use jojobot_domain::log::projection::Member;
     use jojobot_domain::log::sessions::{Started, prepare_start};
     use jojobot_domain::log::{RunId, SessionCardId};
-
-    /// A sessions family whose State the writer cannot lend.
-    struct Unlent;
-    impl FamilyLender for Unlent {
-        fn lend(&self, _: &mut dyn FnMut(FamilyView<'_>)) -> bool {
-            false
-        }
-    }
-    #[async_trait::async_trait]
-    impl FamilyPort for Unlent {
-        async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
-            Ok(())
-        }
-        async fn submit(
-            &self,
-            _: Option<(jojobot_domain::request::Reservation, String)>,
-            _: Vec<Member>,
-            _: jiff::Timestamp,
-        ) -> Result<(), jojobot_domain::log::LogError> {
-            Err(jojobot_domain::log::LogError::Store("no writer".into()))
-        }
-    }
 
     let world =
         jojobot_adapters::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
@@ -388,7 +366,7 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
     let at: jiff::Timestamp = "2026-10-24T12:00:00Z".parse().unwrap();
     world
         .sessions
-        .execute(None, at, Member::Sessions, |view| {
+        .execute(None, at, Member::Sessions, move |view| {
             let owner = view
                 .claims
                 .resolve("bot:marge")
@@ -418,7 +396,7 @@ async fn metrics_store_failed_session_refresh_clears_the_previous_sample() {
         mailboxes: world.mail.clone(),
     };
     let failed = Ports {
-        sessions: jojobot_domain::log::command::Log::new(Arc::new(Unlent), "sessions"),
+        sessions: jojobot_domain::log::testing::unlent_door("sessions"),
         ..ports.clone()
     };
     let metrics = Arc::new(Metrics::new().refreshing_every(Duration::ZERO));

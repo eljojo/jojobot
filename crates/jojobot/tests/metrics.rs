@@ -283,11 +283,10 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                     matches!(value.as_str(), "ok" | "refused" | "store_error")
                 }
                 "outcome" => ends.contains(value.as_str()),
-                "rail" => matches!(value.as_str(), "sessions" | "teachings"),
+                "rail" => matches!(value.as_str(), "teachings"),
                 "operation" => {
-                    use jojobot_adapters::observe::{SessionOperation, TeachingOperation};
-                    SessionOperation::ALL.iter().any(|op| op.as_str() == value)
-                        || TeachingOperation::ALL.iter().any(|op| op.as_str() == value)
+                    use jojobot_adapters::observe::TeachingOperation;
+                    TeachingOperation::ALL.iter().any(|op| op.as_str() == value)
                 }
                 "kind" => {
                     jojobot_domain::memory::kinds::SHIPPED.contains(&value.as_str())

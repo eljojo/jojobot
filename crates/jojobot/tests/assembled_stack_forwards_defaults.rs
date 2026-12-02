@@ -8,10 +8,8 @@
 //! refuses a second call.**
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use jiff::civil::date;
-use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{EntityId, EntityPatch, FactPatch, FactStatus, NewEntity, NewFact};

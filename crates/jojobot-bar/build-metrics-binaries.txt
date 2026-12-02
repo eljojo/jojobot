@@ -49,7 +49,6 @@ test-bundle_run
 test-cargo_sees_no_make_flags
 test-carried
 test-changes_cursor
-test-changes_dolt
 test-check_owed_commits
 test-check_report
 test-checks
@@ -109,7 +108,6 @@ test-fold_agreement_dolt
 test-fold_agreement_fake
 test-fold_dropped_dolt
 test-fold_image_dolt
-test-fold_rails_image_dolt
 test-fold_read_statements
 test-formatting
 test-furnace_lock

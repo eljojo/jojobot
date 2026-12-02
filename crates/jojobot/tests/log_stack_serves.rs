@@ -6,11 +6,9 @@
 //! searches with no refresh of its own does.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 
 use jojobot::build_app;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::session::Sessions;
 use tokio_util::sync::CancellationToken;
 
 #[path = "support/log_stack.rs"]

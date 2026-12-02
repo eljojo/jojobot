@@ -1,4 +1,4 @@
-//! **Every write verb of the run and teaching folds, dropped after the store committed,
+//! **Every write verb of the teaching fold, dropped after the store committed,
 //! leaves the next read correct (decision log 292, rule 498).** The memory verbs are held over
 //! the log in `testing/log_cancel_twins.rs`.
 //!
@@ -17,19 +17,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use jiff::civil::date;
-use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::EntityId;
-use jojobot_domain::session::history::WriteStamp;
-use jojobot_domain::session::testing::InMemorySessions;
-use jojobot_domain::session::{
-    CharterChange, NewEntry, NewSession, SessionId, SessionState, Sessions, Sid, WrapWindow,
-};
+use jojobot_domain::session::Sid;
 use jojobot_domain::teaching::Teachings;
-
-use crate::counted_rails::CountedSessions;
-use crate::fold::sessions::FoldedSessions;
-use crate::fold_rails_battery::SessionRails;
 
 /// **Drops a call once it has committed and hung.** `hung` resolves when the
 /// wrapper in front of the store has let the store commit and stopped answering.
@@ -55,226 +44,8 @@ pub(crate) async fn cancelled_after_commit<T>(
     }
 }
 
-fn id(handle: &str) -> EntityId {
-    EntityId(handle.to_string())
-}
-
 fn at(second: i64) -> Timestamp {
     Timestamp::from_second(1_790_000_000 + second).expect("a valid instant")
-}
-
-// ── runs ─────────────────────────────────────────────────────────────────────
-
-/// Everything the sessions store answers that a write can change.
-async fn runs_hold(direct: &dyn Sessions) -> String {
-    format!(
-        "{:?}|{:?}|{:?}|{:?}",
-        direct.all_sessions().await,
-        direct.charter_changes().await,
-        direct.call_counts().await,
-        direct.served_days().await
-    )
-}
-
-struct RunRow<'a> {
-    folded: &'a FoldedSessions,
-    counted: &'a CountedSessions,
-    rails: &'a SessionRails<'a>,
-}
-
-impl RunRow<'_> {
-    async fn dropped<T>(&self, verb: &'static str, call: impl Future<Output = T>) {
-        self.folded
-            .rebuild()
-            .await
-            .expect("the image is full before the write");
-        let before = runs_hold(self.rails.direct).await;
-        self.counted.calls.hang_after_next(verb);
-        let cancelled = dropped_once_hung(self.counted.calls.hung(), call).await;
-        assert!(cancelled, "{verb}: the call is cancelled");
-        self.counted.calls.release_hung();
-        self.folded.wait_for_writes().await;
-        assert_ne!(
-            before,
-            runs_hold(self.rails.direct).await,
-            "{verb}: the call did not commit in the store"
-        );
-        self.rails.agree(&format!("after a dropped {verb}")).await;
-    }
-}
-
-fn new_run(slug: &str, sid: &str, run: &str, second: i64) -> NewSession {
-    NewSession {
-        bot: id(&format!("bot:{slug}")),
-        sid: Sid(sid.into()),
-        id: Some(SessionId(run.into())),
-        key_hash: Some(format!("hash-of-{sid}")),
-        focus: format!("{slug} starts"),
-        started_at: at(second),
-        timezone: Some("America/New_York".into()),
-        started_on: Some(date(2026, 9, 1)),
-    }
-}
-
-/// **Each of the fifteen write verbs of the runs image, dropped after the store
-/// committed.**
-#[tokio::test]
-async fn a_run_write_dropped_after_the_store_committed_leaves_the_image_correct() {
-    let store = Arc::new(InMemorySessions::new());
-    every_run_write_dropped(
-        store.clone(),
-        store.write_stamp(),
-        crate::writer::Writer::default(),
-    )
-    .await;
-}
-
-/// The runs table over any store, given the stamp the store reads its moment from.
-async fn every_run_write_dropped(
-    store: Arc<dyn Sessions>,
-    stamp: WriteStamp,
-    writer: crate::writer::Writer,
-) {
-    let counted = Arc::new(CountedSessions::new(store.clone()));
-    let folded = FoldedSessions::new(counted.clone(), stamp, Clock::Real).with_writer(writer);
-    folded.rebuild().await.expect("the image loads");
-    let rails = SessionRails {
-        folded: &folded,
-        direct: &*store,
-        counted: &counted,
-        switched: &[],
-    };
-    let row = RunRow {
-        folded: &folded,
-        counted: &counted,
-        rails: &rails,
-    };
-
-    // The runs the rows work on, begun and followed in full.
-    let gamma = folded
-        .begin(new_run("gamma", "g4mm", "ggggg1", 10))
-        .await
-        .expect("begin");
-    folded
-        .begin(new_run("marge", "m4rg", "mmmmm1", 11))
-        .await
-        .expect("begin");
-    folded
-        .begin(new_run("bart", "b4rt", "bbbbb1", 12))
-        .await
-        .expect("begin");
-
-    row.dropped("begin", folded.begin(new_run("lisa", "k15a", "lllll1", 15)))
-        .await;
-
-    row.dropped(
-        "append",
-        folded.append(
-            &gamma.id,
-            NewEntry::manual("homer eats a donut", at(30), Some(date(2026, 9, 1))),
-        ),
-    )
-    .await;
-
-    row.dropped(
-        "amend_last",
-        folded.amend_last(&gamma.id, "homer eats two donuts"),
-    )
-    .await;
-
-    let beat = folded
-        .append(
-            &gamma.id,
-            NewEntry::beat("memory", "homer wrote 1 time", at(40), None),
-        )
-        .await
-        .expect("append a beat");
-    row.dropped(
-        "amend_beat",
-        folded.amend_beat(&gamma.id, &beat.id, "homer wrote 3 times", at(50)),
-    )
-    .await;
-
-    row.dropped("set_focus", folded.set_focus(&gamma.id, "homer naps"))
-        .await;
-    row.dropped(
-        "set_timezone",
-        folded.set_timezone(&gamma.id, Some("Europe/Berlin")),
-    )
-    .await;
-    row.dropped(
-        "set_stated_day",
-        folded.set_stated_day(&gamma.id, Some(date(2026, 9, 2))),
-    )
-    .await;
-    row.dropped(
-        "add_served",
-        folded.add_served(&gamma.id, 120, jiff::civil::date(2026, 9, 2)),
-    )
-    .await;
-    row.dropped("reset_served", folded.reset_served(&gamma.id))
-        .await;
-    row.dropped(
-        "count_call",
-        folded.count_call(&jojobot_domain::usage::CallKey {
-            bot: Some(id("bot:gamma")),
-            day: date(2026, 9, 2),
-            verb: "recall".to_string(),
-            outcome: jojobot_domain::usage::CallOutcome::Landed,
-            run: None,
-        }),
-    )
-    .await;
-    row.dropped(
-        "set_key_hash",
-        folded.set_key_hash(
-            &gamma.id,
-            "another-hash",
-            &jojobot_domain::session::KeyTrail::default(),
-        ),
-    )
-    .await;
-    row.dropped(
-        "set_charter_told",
-        folded.set_charter_told(&gamma.id, at(70)),
-    )
-    .await;
-    row.dropped(
-        "note_charter_change",
-        folded.note_charter_change(
-            &id("bot:gamma"),
-            CharterChange {
-                by: id("bot:lisa"),
-                at: at(80),
-            },
-            None,
-        ),
-    )
-    .await;
-
-    // A run abandoned and taken back, then one wrapped with its window opened.
-    let marge = SessionId("mmmmm1".into());
-    row.dropped("close", folded.close(&marge, SessionState::Abandoned))
-        .await;
-    row.dropped("reopen", folded.reopen(&marge)).await;
-
-    let bart = SessionId("bbbbb1".into());
-    folded
-        .append(
-            &bart,
-            NewEntry::manual("bart wraps", at(100), None).closing(Some("bart starts".into())),
-        )
-        .await
-        .expect("closing entry");
-    folded
-        .close(&bart, SessionState::Wrapped)
-        .await
-        .expect("wrap");
-    row.dropped(
-        "set_wrap_window",
-        folded.set_wrap_window(&bart, Some(WrapWindow::Open("wc-code".into()))),
-    )
-    .await;
 }
 
 // ── teachings ────────────────────────────────────────────────────────────────
@@ -400,7 +171,6 @@ async fn every_teaching_write_dropped(
 /// answers rather than to a fake's.
 mod over_the_real_store {
     use super::*;
-    use crate::dolt::sessions::DoltSessions;
     use crate::dolt::tests::free_port;
     use crate::dolt::{Dolt, migrate};
     use crate::testing::{Scratch, migrated_database};
@@ -412,28 +182,6 @@ mod over_the_real_store {
             .expect("a database of its own");
         migrate::run(&pool).await.expect("the schema");
         pool
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn a_run_write_dropped_after_the_real_store_committed_leaves_the_image_correct() {
-        let scratch = Scratch::new("dropped-runs");
-        let mut server = Dolt::start(&scratch.0, free_port())
-            .await
-            .expect("the store comes up");
-        let pool = database(&server, "dropped_runs").await;
-        let stamp = WriteStamp::new();
-        let writer = crate::writer::Writer::default();
-        every_run_write_dropped(
-            Arc::new(
-                DoltSessions::open(pool)
-                    .stamped_by(stamp.clone())
-                    .with_writer(writer.clone()),
-            ),
-            stamp,
-            writer,
-        )
-        .await;
-        server.stop().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

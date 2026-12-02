@@ -500,51 +500,6 @@ async fn writer_recovery_rail_mail_waits_for_teaching_publication() {
     .await;
 }
 
-#[tokio::test]
-async fn writer_recovery_rail_sessions_waits_for_teaching_publication() {
-    use jojobot_domain::clock::Clock;
-    use jojobot_domain::session::testing::InMemorySessions;
-    use jojobot_domain::session::{NewSession, Sessions};
-    behind_teaching(|writer| async move {
-        let store = Arc::new(InMemorySessions::new());
-        let sessions = crate::fold::sessions::FoldedSessions::new(
-            store.clone(),
-            store.write_stamp(),
-            Clock::Real,
-        )
-        .with_writer(writer);
-        sessions
-            .begin(NewSession {
-                bot: EntityId("bot:alpha".into()),
-                sid: Sid("w001".into()),
-                focus: "writer queue".into(),
-                started_at: Timestamp::UNIX_EPOCH,
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("session write");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn writer_recovery_rebuild_sessions_uses_the_process_writer() {
-    behind_teaching(|writer| async move {
-        let store = Arc::new(jojobot_domain::session::testing::InMemorySessions::new());
-        let sessions = crate::fold::sessions::FoldedSessions::new(
-            store.clone(),
-            store.write_stamp(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .with_writer(writer);
-        sessions.rebuild().await.expect("session reload");
-    })
-    .await;
-}
-
 // A closed pool makes an unowned native operation finish immediately. These
 // cases assert queue acceptance before any I/O, without starting a store.
 async fn closed_pool() -> sqlx::MySqlPool {

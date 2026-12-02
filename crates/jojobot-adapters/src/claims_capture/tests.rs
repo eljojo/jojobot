@@ -438,8 +438,6 @@ async fn a_capture_with_no_job_is_refused_when_the_bot_of_its_run_cannot_be_read
 /// with no bot, so the claim is not decided as the thing's own (rule 130).
 #[tokio::test]
 async fn a_capture_with_a_job_is_refused_when_the_sessions_cannot_name_its_run() {
-    use jojobot_domain::session::Sessions;
-
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-sessions-down").await;
     let memory = declared(
         &writer,
@@ -447,14 +445,8 @@ async fn a_capture_with_a_job_is_refused_when_the_sessions_cannot_name_its_run()
         Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
     )
     .await;
-    // The sessions are the real ones over a store whose session table is gone, so
-    // the read of a run fails as a store's read does.
-    let sessions: Arc<dyn Sessions> =
-        Arc::new(crate::dolt::sessions::DoltSessions::open(store.clone()));
-    sqlx::query("DROP TABLE session")
-        .execute(&store)
-        .await
-        .expect("the session table is gone");
+    // The sessions State cannot be lent, so the read of a run fails as a read does.
+    let sessions = jojobot_domain::log::testing::unlent_door("sessions");
     let job = CaptureJob::new(
         &Actor::Bot(EntityId("person:homer".into())),
         Some(sessions),

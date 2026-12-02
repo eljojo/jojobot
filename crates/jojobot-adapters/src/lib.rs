@@ -13,7 +13,6 @@ pub mod claims_log;
 pub(crate) mod claims_patch;
 pub use claims_patch::report_must;
 pub mod counting;
-pub mod deferred_counts;
 pub mod dolt;
 pub mod dolt_log;
 pub mod family_codec;
@@ -47,16 +46,10 @@ pub mod fold_agreement;
 pub mod testing;
 
 #[cfg(any(test, feature = "testing"))]
-pub mod fold_rails_battery;
-
-#[cfg(any(test, feature = "testing"))]
 mod log_capture;
 
 #[cfg(test)]
 mod fold_image_tests;
-
-#[cfg(test)]
-mod fold_rails_image_tests;
 
 #[cfg(test)]
 mod fold_dropped_tests;

@@ -123,7 +123,6 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
-use jojobot_adapters::fold::sessions::FoldedSessions;
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
 use jojobot_domain::request::{Request, RequestId, Scope, armed, digest_of, within};
@@ -1523,109 +1522,6 @@ async fn each_part_is_stored_with_its_own_row_and_the_id_is_spent_when_the_verb_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_note_of_a_charter_change_is_a_part_of_its_own_in_the_real_store() {
-    use jojobot_adapters::dolt::sessions::DoltSessions;
-    use jojobot_domain::session::{CharterChange, Sessions};
-
-    let pool = shared_database("requests_charter")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    let memory = Store::of(
-        jojobot_adapters::testing::TestStore::open(&pool)
-            .await
-            .into_folded(),
-    );
-    let sessions = FoldedSessions::new(
-        Arc::new(DoltSessions::open(pool.clone()).with_writer(memory.writer())),
-        jojobot_domain::session::history::WriteStamp::new(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .with_writer(memory.writer());
-    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
-    let gamma = thing(&memory, "bot:gamma", "Gamma").await;
-    thing(&memory, "bot:sigma", "Sigma").await;
-    let first = request_on("set_charter", "charter-part-1");
-    let scope = Scope::new(first.clone());
-
-    // The prose is part one, in the memory store.
-    within(
-        Arc::clone(&scope),
-        jojobot_domain::request::armed_part(
-            "charter",
-            None,
-            memory.writes.set_prose(&gamma, "Holds the plan.", None),
-        ),
-    )
-    .await
-    .expect("the charter is set");
-    // The note is part two, in the sessions store, in a transaction of its own.
-    within(
-        Arc::clone(&scope),
-        jojobot_domain::request::armed_part(
-            "charter_change",
-            None,
-            sessions.note_charter_change(
-                &gamma,
-                CharterChange {
-                    by: EntityId("bot:sigma".into()),
-                    at: Timestamp::now(),
-                },
-                None,
-            ),
-        ),
-    )
-    .await
-    .expect("the change is noted");
-
-    let names: Vec<String> = ledger
-        .parts(&first.bot, &first.id)
-        .await
-        .expect("readable")
-        .into_iter()
-        .map(|row| row.part)
-        .collect();
-    assert_eq!(names, ["charter", "charter_change"]);
-    let noted: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM charter_change_write")
-        .fetch_one(&pool)
-        .await
-        .expect("readable");
-    assert_eq!(noted, 1);
-
-    // The same part sent again stores nothing: its row refuses it, and the
-    // note it would have written is rolled back with the row.
-    let again = Scope::new(first.clone());
-    let refused = within(
-        Arc::clone(&again),
-        jojobot_domain::request::armed_part(
-            "charter_change",
-            None,
-            sessions.note_charter_change(
-                &gamma,
-                CharterChange {
-                    by: EntityId("bot:sigma".into()),
-                    at: Timestamp::now(),
-                },
-                None,
-            ),
-        ),
-    )
-    .await;
-    assert!(
-        matches!(
-            refused,
-            Err(jojobot_domain::session::SessionError::Conflict)
-        ),
-        "the part another call wrote is a conflict: {refused:?}"
-    );
-    let noted: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM charter_change_write")
-        .fetch_one(&pool)
-        .await
-        .expect("readable");
-    assert_eq!(noted, 1, "the repeated note was rolled back with its row");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restore_as_a_part_keeps_what_it_cleared_for_the_claim_that_records_it() {
     let pool = shared_database("requests_restore")
         .await
@@ -1862,99 +1758,6 @@ async fn the_mail_a_post_took_for_its_sender_is_kept_with_the_part_that_took_it(
     assert_eq!(rows(&pool).await, 0, "the whole write waits for the verb");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_entry_of_a_beat_and_the_focus_it_moves_are_two_parts_in_the_real_store() {
-    use jojobot_adapters::dolt::sessions::DoltSessions;
-    use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
-
-    let pool = shared_database("requests_beat")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    let memory = Store::of(
-        jojobot_adapters::testing::TestStore::open(&pool)
-            .await
-            .into_folded(),
-    );
-    let sessions = FoldedSessions::new(
-        Arc::new(DoltSessions::open(pool.clone()).with_writer(memory.writer())),
-        jojobot_domain::session::history::WriteStamp::new(),
-        jojobot_domain::clock::Clock::Real,
-    )
-    .with_writer(memory.writer());
-    let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
-    thing(&memory, "bot:sigma", "Sigma").await;
-    let now = Timestamp::now();
-    let run = sessions
-        .begin(NewSession {
-            bot: EntityId("bot:sigma".into()),
-            sid: Sid("brt1".into()),
-            focus: "working".into(),
-            started_at: now,
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin")
-        .id;
-    let first = request_on("journal", "beat-part-1");
-    let scope = Scope::new(first.clone());
-
-    let entry = within(
-        Arc::clone(&scope),
-        jojobot_domain::request::armed_part(
-            "entry",
-            None,
-            sessions.append(&run, NewEntry::manual("found the cause", now, None)),
-        ),
-    )
-    .await
-    .expect("appended");
-    within(
-        Arc::clone(&scope),
-        jojobot_domain::request::armed_part(
-            "focus",
-            None,
-            sessions.set_focus(&run, "writing the fix"),
-        ),
-    )
-    .await
-    .expect("focus moved");
-
-    let held = ledger.parts(&first.bot, &first.id).await.expect("readable");
-    assert_eq!(
-        held.iter().map(|row| row.part.as_str()).collect::<Vec<_>>(),
-        ["entry", "focus"]
-    );
-    let landed: serde_json::Value =
-        serde_json::from_str(&held[0].recorded.landed).expect("the row holds JSON");
-    assert_eq!(landed["entry"], entry.id.as_str());
-    assert!(held[1].recorded.landed.contains("writing the fix"));
-
-    // The entry sent again under the id is a conflict, and nothing is appended.
-    let again = Scope::new(first.clone());
-    let refused = within(
-        Arc::clone(&again),
-        jojobot_domain::request::armed_part(
-            "entry",
-            None,
-            sessions.append(&run, NewEntry::manual("found it twice", now, None)),
-        ),
-    )
-    .await;
-    assert!(
-        matches!(
-            refused,
-            Err(jojobot_domain::session::SessionError::Conflict)
-        ),
-        "{refused:?}"
-    );
-    let read = sessions.read_session(&run).await.expect("readable");
-    assert_eq!(read.entries.len(), 1, "the repeated entry was rolled back");
-}
-
 /// **A log that holds a kind of the ledger's own family this build does not know
 /// stops the writer.** A later build wrote it; this build cannot read what the log
 /// holds, so it must not serve a ledger that has it wrong. The first write is
@@ -2006,6 +1809,32 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
     assert_eq!(behind, 0, "nothing was appended behind the unknown member");
 }
 
+/// One entry appended to a run on the sessions log, as a write that spends a request's part.
+async fn append(
+    sessions: &jojobot_domain::log::command::Log,
+    run: &jojobot_domain::log::RunId,
+    text: &'static str,
+    at: Timestamp,
+) -> Result<(), jojobot_domain::session::SessionError> {
+    use jojobot_domain::log::projection::Member;
+    use jojobot_domain::log::sessions as runs;
+    let run = run.clone();
+    sessions
+        .execute(None, at, Member::Sessions, move |view| {
+            let decided = runs::prepare_append(
+                view.sessions,
+                &run,
+                jojobot_domain::session::EntryId(format!("entry-{text}")),
+                jojobot_domain::session::NewEntry::manual(text, at, None),
+            )?;
+            Ok::<_, jojobot_domain::session::SessionError>(jojobot_domain::log::command::Prepared {
+                events: decided.events,
+                answer: ((), "appended".to_string()),
+            })
+        })
+        .await
+}
+
 /// **A restart recognises the ids a memory write, a mail write and a session
 /// write each spent, from the log alone, and a resend of each stores nothing.**
 /// The first process writes through the three rails under three ids; the second
@@ -2015,8 +1844,10 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
 /// entry.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
-    use jojobot_adapters::dolt::sessions::DoltSessions;
-    use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
+    use jojobot_domain::log::projection::Member;
+    use jojobot_domain::log::sessions as runs;
+    use jojobot_domain::log::{RunId, SessionCardId};
+    use jojobot_domain::session::SessionError;
 
     let pool = shared_database("requests_restart_rails")
         .await
@@ -2033,12 +1864,9 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
             .into_folded(),
         );
         let mail = mail_over(&memory);
-        let sessions = FoldedSessions::new(
-            Arc::new(DoltSessions::open(pool.clone()).with_writer(memory.writer())),
-            jojobot_domain::session::history::WriteStamp::new(),
-            jojobot_domain::clock::Clock::Real,
-        )
-        .with_writer(memory.writer());
+        let sessions =
+            jojobot_domain::log::command::Log::new(memory.writer().family_port(), "sessions")
+                .serialised_by(memory.writer().serial());
         let ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
         (memory, mail, sessions, ledger)
     };
@@ -2068,20 +1896,36 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
             .expect("a box")
             .written()
             .expect("not blocked");
-        run = sessions
-            .begin(NewSession {
-                bot: EntityId("bot:sigma".into()),
-                sid: Sid("rst1".into()),
-                focus: "working".into(),
-                started_at: now,
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
+        run = RunId("rst1".into());
+        sessions
+            .execute(None, now, Member::Sessions, {
+                let run = run.clone();
+                move |view| {
+                    let owner = view
+                        .claims
+                        .resolve("bot:sigma")
+                        .cloned()
+                        .ok_or_else(|| SessionError::Refused("no bot".into()))?;
+                    let decided = runs::prepare_start(
+                        view.sessions,
+                        runs::Started {
+                            card: SessionCardId(run.0.clone()),
+                            run,
+                            bot: owner,
+                            focus: "working".into(),
+                            started_at: now,
+                            timezone: None,
+                            started_on: None,
+                        },
+                    )?;
+                    Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
+                        events: decided.events,
+                        answer: ((), "begun".to_string()),
+                    })
+                }
             })
             .await
-            .expect("begin")
-            .id;
+            .expect("begin");
 
         let (landed, spent) = spending(
             "capture",
@@ -2104,7 +1948,7 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
             jojobot_domain::request::armed_part(
                 "entry",
                 None,
-                sessions.append(&run, NewEntry::manual("found the cause", now, None)),
+                append(&sessions, &run, "found the cause", now),
             ),
         )
         .await
@@ -2184,18 +2028,16 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
         jojobot_domain::request::armed_part(
             "entry",
             None,
-            sessions.append(&run, NewEntry::manual("found it twice", now, None)),
+            append(&sessions, &run, "found it twice", now),
         ),
     )
     .await;
     assert!(refused.is_err(), "the session resend is refused");
     assert_eq!(
         sessions
-            .read_session(&run)
-            .await
-            .expect("readable")
-            .entries
-            .len(),
+            .read(|view| runs::session(view.sessions, &run).map(|held| held.entries.len()))
+            .expect("the State is lent")
+            .expect("readable"),
         1,
         "the second entry was rolled back"
     );

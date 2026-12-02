@@ -15,8 +15,6 @@ use jojobot::{AppState, build_app};
 use jojobot_domain::log::mail::Mail;
 use jojobot_domain::mailbox::{MailboxName, MessageId, NewMessage};
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact, Provenance};
-use jojobot_domain::session::Sessions;
-use jojobot_domain::session::testing::InMemorySessions;
 use tokio_util::sync::CancellationToken;
 
 use crate::support;
@@ -165,7 +163,6 @@ async fn serve(operator: &str, homer_boxes: usize) -> Served {
             jojobot_domain::clock::Clock::Real,
         )),
         mailboxes: mailboxes.clone(),
-        sessions,
         teachings: Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
         requests: None,
         registry: stack.registry.clone(),

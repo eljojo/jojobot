@@ -21,49 +21,6 @@ macro_rules! operations {
     };
 }
 
-operations!(SessionOperation {
-    SessionsOf => "sessions_of",
-    SummariesOf => "summaries_of",
-    AllSummaries => "all_summaries",
-    SummaryOf => "summary_of",
-    RunCounts => "run_counts",
-    RunTotals => "run_totals",
-    ServedDays => "served_days",
-    CountCall => "count_call",
-    RunCalls => "run_calls",
-    CallCounts => "call_counts",
-    AllSessions => "all_sessions",
-    WriteSummary => "write_summary",
-    ReadSession => "read_session",
-    Begin => "begin",
-    Append => "append",
-    AmendLast => "amend_last",
-    AmendBeat => "amend_beat",
-    SetFocus => "set_focus",
-    SetTimezone => "set_timezone",
-    SetAgent => "set_agent",
-    WrappedByAgent => "wrapped_by_agent",
-    LiveByAgent => "live_by_agent",
-    SetStatedDay => "set_stated_day",
-    SetWrapWindow => "set_wrap_window",
-    Close => "close",
-    CloseDisplaced => "close_displaced",
-    AddServed => "add_served",
-    ResetServed => "reset_served",
-    Reopen => "reopen",
-    SetCharterTold => "set_charter_told",
-    ScanSessionHistory => "scan_session_history",
-    SessionHistory => "session_history",
-    JournalHistory => "journal_history",
-    SetKeyHash => "set_key_hash",
-    NoteMinted => "note_minted",
-    MintedWithoutACard => "minted_without_a_card",
-    PruneMinted => "prune_minted",
-    NoteCharterChange => "note_charter_change",
-    CharterChangeOf => "charter_change_of",
-    CharterChanges => "charter_changes",
-});
-
 operations!(TeachingOperation {
     FirstContact => "first_contact",
     HasContact => "has_contact",
@@ -73,21 +30,18 @@ operations!(TeachingOperation {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
-    Sessions(SessionOperation),
     Teachings(TeachingOperation),
 }
 
 impl Operation {
     pub fn rail(self) -> &'static str {
         match self {
-            Self::Sessions(_) => "sessions",
             Self::Teachings(_) => "teachings",
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Sessions(operation) => operation.as_str(),
             Self::Teachings(operation) => operation.as_str(),
         }
     }
@@ -124,19 +78,6 @@ impl Observation {
         Self(Some(observer))
     }
 
-    pub fn sessions(
-        &self,
-        inner: Arc<dyn jojobot_domain::session::Sessions>,
-    ) -> Arc<dyn jojobot_domain::session::Sessions> {
-        match &self.0 {
-            Some(observer) => Arc::new(Observed {
-                inner,
-                observer: observer.clone(),
-            }),
-            None => inner,
-        }
-    }
-
     pub fn teachings(
         &self,
         inner: Arc<dyn jojobot_domain::teaching::Teachings>,
@@ -151,7 +92,6 @@ impl Observation {
     }
 }
 
-mod sessions;
 mod teachings;
 
 struct Observed<T: ?Sized> {

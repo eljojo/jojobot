@@ -19,7 +19,6 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::mail::Mail;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::search::Search;
-use jojobot_domain::session::Sessions;
 
 /// The log, the index over its State, and the search over that index.
 pub struct LogStack {
