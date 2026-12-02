@@ -953,6 +953,10 @@ impl Story {
             writes: writes.clone(),
             search,
             session_log: boxes.door("sessions"),
+            counting: Arc::new(jojobot_adapters::counting::Counting::new(
+                boxes.door("sessions"),
+                jojobot_domain::clock::Clock::Real,
+            )),
             mailboxes: boxes,
             sessions: sessions_mentioned,
             teachings: Arc::new(

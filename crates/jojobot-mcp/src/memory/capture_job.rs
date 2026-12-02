@@ -47,7 +47,7 @@ impl Jojobot {
         });
         CaptureJob::new(
             actor,
-            Some(Arc::clone(&self.sessions)),
+            Some(self.session_log.clone()),
             size_measure(self.clock()),
             Some(boot),
         )

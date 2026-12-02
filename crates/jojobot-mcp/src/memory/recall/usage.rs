@@ -11,7 +11,7 @@ use jojobot_domain::memory::graph::UsageReach;
 use jojobot_domain::memory::search::DocScan;
 use jojobot_domain::memory::{EntityId, MemoryError, is_the_assistant};
 use jojobot_domain::session::SessionError;
-use jojobot_domain::usage::{RunUsage, weeks};
+use jojobot_domain::usage::{CallCount, CallKey, RunUsage, ServedDay, weeks};
 
 use super::DayFrame;
 use crate::Jojobot;
@@ -23,6 +23,37 @@ pub(super) enum Unread {
     Runs(SessionError),
     /// The chart could not be read.
     Chart(MemoryError),
+}
+
+/// **The counts of calls as the usage weeks take them**: the bot by the handle it wears, the
+/// outcome by its words. A count whose outcome words no call makes is left out.
+pub(crate) fn call_counts_of(
+    claims: &jojobot_domain::log::claims::State,
+    held: Vec<jojobot_domain::log::sessions::UsageCount>,
+) -> Vec<CallCount> {
+    held.into_iter()
+        .filter_map(|held| {
+            let key = held.key;
+            Some(CallCount {
+                key: CallKey {
+                    bot: key.bot.as_ref().map(|bot| {
+                        claims
+                            .handle(bot)
+                            .unwrap_or_else(|| EntityId(bot.0.clone()))
+                    }),
+                    day: key.day,
+                    verb: key.verb,
+                    outcome: jojobot_domain::usage::CallOutcome::from_tokens(
+                        &key.outcome,
+                        key.fix_by.as_deref().unwrap_or(""),
+                        key.code.as_deref().unwrap_or(""),
+                    )?,
+                    run: None,
+                },
+                count: held.count,
+            })
+        })
+        .collect()
 }
 
 impl Jojobot {
@@ -39,19 +70,45 @@ impl Jojobot {
         frame: DayFrame<'_>,
         today: Date,
     ) -> Result<(Vec<DocScan>, UsageReach), Unread> {
-        let totals = self.sessions.run_totals().await.map_err(Unread::Runs)?;
-        let runs: Vec<RunUsage> = totals
-            .iter()
-            .map(|run| RunUsage {
-                bot: run.bot.clone(),
-                began: run.started_on.unwrap_or_else(|| frame.day(run.started_at)),
-                served_chars: run.served_chars,
-                resets: run.resets.clone(),
-                dated_from: run.dated_from,
+        // A read that shows a count waits for the counts queued before it.
+        self.counting.settle().await;
+        let (runs, calls, served) = self
+            .session_log
+            .read(|view| {
+                use jojobot_domain::log::sessions as reads;
+                let handle = |bot: &jojobot_domain::log::ObjectId| {
+                    view.claims
+                        .handle(bot)
+                        .unwrap_or_else(|| EntityId(bot.0.clone()))
+                };
+                let runs: Vec<RunUsage> = reads::run_totals(view.sessions)?
+                    .iter()
+                    .map(|run| RunUsage {
+                        bot: handle(&run.bot),
+                        began: run.started_on.unwrap_or_else(|| frame.day(run.started_at)),
+                        served_chars: run.served_chars,
+                        resets: run.resets.clone(),
+                        dated_from: run.dated_from,
+                    })
+                    .collect();
+                let calls = call_counts_of(view.claims, reads::call_counts(view.sessions)?);
+                let served: Vec<ServedDay> = reads::served_days(view.sessions)
+                    .into_iter()
+                    .map(|day| ServedDay {
+                        run: jojobot_domain::session::SessionId(day.card.0),
+                        bot: handle(&day.bot),
+                        day: day.day,
+                        chars: day.chars,
+                    })
+                    .collect();
+                Ok::<_, jojobot_domain::session::SessionError>((runs, calls, served))
             })
-            .collect();
-        let calls = self.sessions.call_counts().await.map_err(Unread::Runs)?;
-        let served = self.sessions.served_days().await.map_err(Unread::Runs)?;
+            .ok_or_else(|| {
+                Unread::Runs(jojobot_domain::session::SessionError::Store(
+                    "the sessions State is not available".into(),
+                ))
+            })?
+            .map_err(Unread::Runs)?;
         let docs = weeks(&runs, &calls, &served, &|moment| frame.day(moment), today)
             .iter()
             .map(jojobot_domain::usage::Week::projected)

@@ -714,9 +714,9 @@ impl Jojobot {
         let Ok(Some(caller)) = self.caller(sid) else {
             return;
         };
-        let Some(card) = caller.card else {
+        if caller.card.is_none() {
             return;
-        };
+        }
         let CallToolResponse::Complete(result) = answered else {
             return;
         };
@@ -734,7 +734,7 @@ impl Jojobot {
         let Ok(day) = self.dated(None, sid).await else {
             return;
         };
-        let _ = self.sessions.add_served(&card, chars, day).await;
+        self.counting.add_served(caller.sid.as_str(), chars, day);
     }
 }
 

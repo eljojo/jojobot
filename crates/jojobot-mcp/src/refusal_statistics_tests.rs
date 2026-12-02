@@ -4,6 +4,13 @@ use jojobot_domain::usage::{call_fields, run_verbs, weeks};
 use rmcp::{RoleServer, model::*, service::serve_directly, transport::OneshotTransport};
 use serde_json::{Value, json};
 
+/// A handler whose bot exists: a count lands under a bot the claims hold.
+async fn served_by_otto() -> Jojobot {
+    let server = handler();
+    crate::memory::testing::ensure(&server, "bot:otto").await;
+    server
+}
+
 async fn served(server: &Jojobot, verb: &str, mut args: Value) -> Value {
     args["sid"] = TEST_SID.into();
     let request = serde_json::from_value(json!({
@@ -40,7 +47,24 @@ async fn call(server: &Jojobot, verb: &str, args: Value) -> Value {
 }
 
 async fn counted(server: &Jojobot, verb: &str, code: &str) {
-    let counts = server.sessions.call_counts().await.unwrap();
+    server.counting.settle().await;
+    let (counts, runs) = server
+        .session_log
+        .read(|view| {
+            use jojobot_domain::log::sessions as reads;
+            (
+                crate::memory::recall::usage::call_counts_of(
+                    view.claims,
+                    reads::call_counts(view.sessions).expect("the counts read"),
+                ),
+                reads::run_calls(
+                    view.sessions,
+                    &jojobot_domain::log::RunId(TEST_RUN.to_string()),
+                )
+                .expect("the run's counts read"),
+            )
+        })
+        .expect("the State is lent");
     let today = counts[0].key.day;
     let week = weeks(
         &[],
@@ -50,17 +74,6 @@ async fn counted(server: &Jojobot, verb: &str, code: &str) {
         today,
     );
     let fields = &week[0].projected().fields;
-    let runs = server.sessions.run_calls(None).await.unwrap();
-    // TEMPORARY(9.3.6): the counts still live on the port, whose rows name the run by text.
-    let runs: Vec<_> = runs
-        .into_iter()
-        .map(|held| jojobot_domain::log::sessions::RunCount {
-            run: jojobot_domain::log::RunId(held.run),
-            verb: held.verb,
-            outcome: held.outcome,
-            count: held.count,
-        })
-        .collect();
     let run_fields: std::collections::BTreeMap<_, _> = call_fields(&run_verbs(
         &runs,
         &jojobot_domain::log::RunId(TEST_RUN.to_string()),
@@ -85,7 +98,7 @@ async fn counted(server: &Jojobot, verb: &str, code: &str) {
 
 #[tokio::test]
 async fn refusal_statistics_invalid_fact_is_served_and_counted() {
-    let server = handler();
+    let server = served_by_otto().await;
     call(
         &server,
         "add_entity",
@@ -104,7 +117,7 @@ async fn refusal_statistics_invalid_fact_is_served_and_counted() {
 
 #[tokio::test]
 async fn refusal_statistics_unknown_argument_is_served_and_counted() {
-    let server = handler();
+    let server = served_by_otto().await;
     let body = call(
         &server,
         "recall",
@@ -117,7 +130,7 @@ async fn refusal_statistics_unknown_argument_is_served_and_counted() {
 
 #[tokio::test]
 async fn refusal_statistics_near_name_is_served_and_counted() {
-    let server = handler();
+    let server = served_by_otto().await;
     call(
         &server,
         "add_entity",
@@ -136,7 +149,7 @@ async fn refusal_statistics_near_name_is_served_and_counted() {
 
 #[tokio::test]
 async fn refusal_statistics_unlisted_code_never_becomes_a_count_key() {
-    let server = handler();
+    let server = served_by_otto().await;
     let result = Ok(crate::answer::json_result(
         &json!({"status":"blocked","fix_by":"change","refusal_code":"caller-chose-this"}),
     )
@@ -242,7 +255,7 @@ fn context_refusal_codes_are_declared(root: &std::path::Path) -> usize {
 
 #[tokio::test]
 async fn refusal_statistics_protocol_errors_also_have_a_bounded_code() {
-    let server = handler();
+    let server = served_by_otto().await;
     let body = call(&server, "not_a_verb", json!({})).await;
     assert_eq!(body["refusal_code"], "ProtocolError", "{body}");
     counted(&server, "unserved", "ProtocolError").await;
@@ -263,6 +276,7 @@ async fn refusal_statistics_sdk_type_errors_are_served_counted_and_observed() {
     let observed = Arc::new(Observed::default());
     let server = handler().with_call_observer(observed.clone());
     crate::memory::testing::ensure(&server, "person:alpha").await;
+    crate::memory::testing::ensure(&server, "bot:otto").await;
     call(
         &server,
         "capture",

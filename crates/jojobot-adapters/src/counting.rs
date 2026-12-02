@@ -20,7 +20,7 @@ use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::sessions::{UsageKey, prepare_served, prepare_usage};
 use jojobot_domain::log::{ObjectId, RunId};
 use jojobot_domain::session::SessionError;
-use jojobot_domain::usage::CallKey;
+use jojobot_domain::usage::{CallKey, Counter};
 use tokio::sync::{mpsc, oneshot};
 
 /// The most one batch holds, so a long lane cannot hold the writer for long.
@@ -46,16 +46,6 @@ impl Counting {
             clock,
             lane: OnceLock::new(),
         }
-    }
-
-    /// Count one call; answered at once.
-    pub fn count_call(&self, key: CallKey) {
-        self.queue(Work::Count(key));
-    }
-
-    /// Add what a run's answer served on `day`; answered at once.
-    pub fn add_served(&self, run: &str, chars: u64, day: Date) {
-        self.queue(Work::Served(run.to_string(), chars, day));
     }
 
     fn queue(&self, work: Work) {
@@ -84,9 +74,20 @@ impl Counting {
         // The worker holds the receiver until every sender is gone.
         let _ = lane.send(work);
     }
+}
+
+#[async_trait::async_trait]
+impl Counter for Counting {
+    fn count_call(&self, key: CallKey) {
+        self.queue(Work::Count(key));
+    }
+
+    fn add_served(&self, run: &str, chars: u64, day: Date) {
+        self.queue(Work::Served(run.to_string(), chars, day));
+    }
 
     /// Wait until every count queued so far has reached the log.
-    pub async fn settle(&self) {
+    async fn settle(&self) {
         let Some(lane) = self.lane.get() else {
             return;
         };

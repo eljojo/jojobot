@@ -1328,6 +1328,10 @@ mod tests {
                 reads: world.reads.clone(),
                 writes: world.writes.clone(),
                 sessions: world.mail.door("sessions"),
+                counting: Arc::new(jojobot_adapters::counting::Counting::new(
+                    world.mail.door("sessions"),
+                    jojobot_domain::clock::Clock::Real,
+                )),
             },
             Arc::new(SpySearch::default()),
             Arc::new(

@@ -42,6 +42,7 @@ pub(super) fn router(state: crate::AppState) -> Router<crate::AppState> {
             reads: state.reads.clone(),
             writes: state.writes.clone(),
             sessions: state.session_log.clone(),
+            counting: state.counting.clone(),
         },
         state.search,
         state.mailboxes,
@@ -132,6 +133,7 @@ mod tests {
                 reads: world.reads.clone(),
                 writes: world.writes.clone(),
                 sessions: world.sessions.clone(),
+                counting: world.counting.clone(),
             },
             Arc::new(jojobot_adapters::search::Retrieval::new(
                 index,

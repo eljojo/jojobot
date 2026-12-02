@@ -141,6 +141,19 @@ impl CallKey {
     }
 }
 
+/// **Where a call's count and what it served are queued.** Both answer at once; the reads that
+/// show a count wait for what was queued with [`Counter::settle`], so a count is never read
+/// before it lands.
+#[async_trait::async_trait]
+pub trait Counter: Send + Sync {
+    /// Count one call.
+    fn count_call(&self, key: CallKey);
+    /// Add what a run's answer served on `day`; `run` is the run's public name.
+    fn add_served(&self, run: &str, chars: u64, day: Date);
+    /// Wait until everything queued so far has been written.
+    async fn settle(&self);
+}
+
 /// **How many calls one run made to a verb and how they ended.** The input of the
 /// calls a read of a run shows.
 #[derive(Debug, Clone, PartialEq, Eq)]

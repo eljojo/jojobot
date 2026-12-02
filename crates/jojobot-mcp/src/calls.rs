@@ -179,9 +179,7 @@ impl Jojobot {
             outcome,
             run,
         };
-        if let Err(error) = self.sessions.count_call(&key).await {
-            tracing::warn!(verb = %key.verb, %error, "a call was not counted: the store refused the count");
-        }
+        self.counting.count_call(key);
     }
 }
 

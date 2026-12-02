@@ -233,6 +233,7 @@ async fn main() -> anyhow::Result<()> {
         reads: booted.reads,
         search: booted.search,
         session_log: booted.mailboxes.door("sessions"),
+        counting: booted.counting.clone(),
         mailboxes: booted.mailboxes,
         sessions: booted.sessions,
         teachings: booted.teachings,

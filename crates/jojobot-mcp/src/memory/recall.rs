@@ -5019,7 +5019,7 @@ mod story_only;
 #[cfg(test)]
 mod tests;
 use entity_history::entity_history_json;
-mod usage;
+pub(crate) mod usage;
 
 /// **What a caller with no identity is told about the runs or weeks it was
 /// shown none of**: it owns none, and the way to read its own is the door.

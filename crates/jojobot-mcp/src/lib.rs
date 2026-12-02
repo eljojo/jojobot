@@ -198,6 +198,8 @@ pub struct Jojobot {
     /// the session verbs move onto it.
     #[allow(dead_code)]
     pub(crate) session_log: jojobot_domain::log::command::Log,
+    /// Where a call's count is queued.
+    pub(crate) counting: Arc<dyn jojobot_domain::usage::Counter>,
     /// The Teachings port — a fourth context: whether a session's handle has
     /// already been taught how a domain behaves. See
     /// [`jojobot_domain::teaching`].
@@ -272,6 +274,10 @@ pub struct MemoryPorts {
     /// **The door to the sessions the log holds**, which a handler reads and writes
     /// through without a port in between.
     pub sessions: jojobot_domain::log::command::Log,
+    /// **The lane a call's count and served characters are queued on**, written to the
+    /// sessions log as one batch. One for the process, so a read that shows a count waits
+    /// for every handler's counts.
+    pub counting: Arc<dyn jojobot_domain::usage::Counter>,
 }
 
 /// **`budget` moved by a share of itself between minus and plus
@@ -421,6 +427,7 @@ impl Jojobot {
             reads: memory.reads,
             writes: memory.writes,
             session_log: memory.sessions,
+            counting: memory.counting,
             search,
             mailboxes,
             sessions,

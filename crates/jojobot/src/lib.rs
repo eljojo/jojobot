@@ -67,6 +67,9 @@ pub struct AppState {
     pub sessions: Arc<dyn Sessions>,
     /// **The door to the sessions the log holds**, on the writer's port and queue.
     pub session_log: jojobot_domain::log::command::Log,
+    /// **The lane a call's count and served characters are queued on**, written to the
+    /// sessions log as one batch.
+    pub counting: Arc<dyn jojobot_domain::usage::Counter>,
     /// The Teachings port — whether a session's handle has already been
     /// taught how a domain behaves. Always the real adapter; no toy store
     /// ships.
@@ -181,6 +184,7 @@ fn build_app_with(
     let mailboxes = state.mailboxes.clone();
     let sessions = state.sessions.clone();
     let session_log = state.session_log.clone();
+    let counting = state.counting.clone();
     let teachings = state.teachings.clone();
     let requests = state.requests.clone();
     // **One registry per process, never per connection** — a session handle is
@@ -199,6 +203,7 @@ fn build_app_with(
                 reads: reads.clone(),
                 writes: writes.clone(),
                 sessions: session_log.clone(),
+                counting: counting.clone(),
             },
             search.clone(),
             mailboxes.clone(),

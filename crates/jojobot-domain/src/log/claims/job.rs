@@ -21,7 +21,6 @@ use super::{BootFloor, CaptureRequest, ClaimSize, Door, Measures, State};
 use crate::actor::Actor;
 use crate::log::RunId;
 use crate::memory::{MemoryError, NewFact, types::DeclaredType};
-use crate::session::Sessions;
 
 /// Fills the door for `fact` from the held State and the declarations in force.
 pub type FillDoor =
@@ -103,7 +102,7 @@ impl CaptureJob {
     /// count is the verb's, and the engine's own writes are neither.
     pub fn new(
         actor: &Actor,
-        sessions: Option<Arc<dyn Sessions>>,
+        sessions: Option<crate::log::command::Log>,
         size: Arc<SizeMeasure>,
         boot: Option<Arc<BootRender>>,
     ) -> Self {
@@ -140,14 +139,25 @@ impl CaptureJob {
                         // A run no card answers to names nobody. A read that fails
                         // refuses the write: a run whose bot was never read is not
                         // a run with no bot (rule 130).
-                        match sessions.run_named(&run.0).await {
-                            Ok(Some(summary)) => {
-                                bots.insert(run, summary.bot);
+                        let read = sessions.read(|view| {
+                            crate::log::sessions::run_named(view.sessions, &run.0)
+                                .map(|found| found.and_then(|found| view.claims.handle(&found.bot)))
+                        });
+                        match read {
+                            Some(Ok(Some(bot))) => {
+                                bots.insert(run, bot);
                             }
-                            Ok(None) => {}
-                            Err(error) => {
+                            Some(Ok(None)) => {}
+                            Some(Err(error)) => {
                                 return Err(crate::memory::MemoryError::Store(format!(
                                     "the bot of the run {} could not be read: {error}",
+                                    run.0
+                                )));
+                            }
+                            None => {
+                                return Err(crate::memory::MemoryError::Store(format!(
+                                    "the bot of the run {} could not be read: the sessions \
+                                     State is not available",
                                     run.0
                                 )));
                             }

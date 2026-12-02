@@ -6819,6 +6819,10 @@ async fn a_field_filtered_recall_asks_for_the_carriers(
             reads: reads.clone(),
             writes: writes.clone(),
             sessions: mailboxes.door("sessions"),
+            counting: Arc::new(jojobot_adapters::counting::Counting::new(
+                mailboxes.door("sessions"),
+                jojobot_domain::clock::Clock::Real,
+            )),
         },
         port.clone(),
         mailboxes,

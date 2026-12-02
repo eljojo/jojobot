@@ -117,6 +117,10 @@ async fn no_auth_state(addr: SocketAddr) -> AppState {
         writes,
         search,
         session_log: mailboxes.door("sessions"),
+        counting: Arc::new(jojobot_adapters::counting::Counting::new(
+            mailboxes.door("sessions"),
+            jojobot_domain::clock::Clock::Real,
+        )),
         mailboxes,
         sessions,
         teachings,
@@ -148,6 +152,10 @@ async fn auth_state(addr: SocketAddr) -> AppState {
         writes,
         search,
         session_log: mailboxes.door("sessions"),
+        counting: Arc::new(jojobot_adapters::counting::Counting::new(
+            mailboxes.door("sessions"),
+            jojobot_domain::clock::Clock::Real,
+        )),
         mailboxes,
         sessions,
         teachings,
@@ -289,6 +297,10 @@ fn allowlist_state(
                 writes,
                 search,
                 session_log: mailboxes.door("sessions"),
+                counting: Arc::new(jojobot_adapters::counting::Counting::new(
+                    mailboxes.door("sessions"),
+                    jojobot_domain::clock::Clock::Real,
+                )),
                 mailboxes,
                 sessions,
                 teachings,
@@ -382,6 +394,10 @@ async fn public_no_auth_state(_addr: SocketAddr) -> AppState {
         writes,
         search,
         session_log: mailboxes.door("sessions"),
+        counting: Arc::new(jojobot_adapters::counting::Counting::new(
+            mailboxes.door("sessions"),
+            jojobot_domain::clock::Clock::Real,
+        )),
         mailboxes,
         sessions,
         teachings,

@@ -21,6 +21,10 @@ fn stops_after_the_first_edit(world: &jojobot_adapters::testing::TestStore) -> J
             )
             .serialised_by(rail.serial()),
             sessions: world.mail.door("sessions"),
+            counting: Arc::new(jojobot_adapters::counting::Counting::new(
+                world.mail.door("sessions"),
+                jojobot_domain::clock::Clock::Real,
+            )),
         },
         Arc::new(SpySearch::default()),
         Arc::new(
@@ -194,6 +198,10 @@ async fn over_dolt_a_forward_move_resent_without_an_id_writes_the_leads_the_firs
             reads: world.reads.clone(),
             writes: world.writes.clone(),
             sessions: world.mail.door("sessions"),
+            counting: Arc::new(jojobot_adapters::counting::Counting::new(
+                world.mail.door("sessions"),
+                jojobot_domain::clock::Clock::Real,
+            )),
         },
         Arc::new(SpySearch::default()),
         Arc::new(

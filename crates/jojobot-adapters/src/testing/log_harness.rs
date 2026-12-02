@@ -142,6 +142,8 @@ pub struct LogHarness {
     pub mail: Arc<jojobot_domain::log::mail::Mail>,
     /// The door sessions read and write the log through.
     pub sessions: jojobot_domain::log::command::Log,
+    /// The lane a call's count is queued on, written to the sessions log.
+    pub counting: Arc<crate::counting::Counting>,
 }
 
 impl LogHarness {
@@ -274,6 +276,7 @@ impl LogHarness {
         }
         let sessions = jojobot_domain::log::command::Log::new(writer.family_port(), "sessions")
             .serialised_by(writer.serial());
+        let counting = Arc::new(crate::counting::Counting::new(sessions.clone(), clock));
         let mail = Arc::new(
             jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
                 .serialised_by(writer.serial()),
@@ -298,6 +301,7 @@ impl LogHarness {
             reads,
             mail,
             sessions,
+            counting,
         }
     }
 
