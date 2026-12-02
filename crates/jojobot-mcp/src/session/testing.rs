@@ -236,35 +236,30 @@ pub(crate) async fn refusing_close() -> (Jojobot, Arc<RefusingClose>, crate::har
     (jojobot, store, served, sid)
 }
 
-/// [`refusing_close`] with the sessions port wrapped in the mention wrapper, as
-/// the served stack wraps it: a handle written into an entry is resolved on the
-/// way in and rendered on the way out, so the chronology reads back differently
-/// from what was sent. The store handle is the bare one beneath, to read what is
-/// stored and to let the close through.
-pub(crate) async fn refusing_close_mentioned()
--> (Jojobot, Arc<RefusingClose>, crate::harness::Served, String) {
-    let store = Arc::new(RefusingClose::new());
-    let served = crate::harness::Served::bare();
-    // The wrapper looks handles up in the reads of the served world, as the boot gives
-    // them: the case names a handle that exists nowhere, so the world answers it as
-    // the served stack does.
-    let mentioned = Arc::new(jojobot_domain::session::mention::Mentioning::new(
-        store.clone(),
-        Arc::new(served.reads.clone()),
-    ));
-    let jojobot = Jojobot::new(
-        crate::harness::Served::bare().ports(),
-        Arc::new(SpySearch::default()),
-        served.mail.clone(),
-        mentioned,
-        Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-        crate::harness::seeded_registry(),
-    )
-    .with_reads(served.reads.clone())
-    .with_writes(served.writes.clone());
+/// **A handler whose sessions door refuses to close a run until told not to** — the transient
+/// failure a wrap is most likely to meet, and the only one that leaves its story already told.
+/// Returns the handler, the wrapper that refuses, the world and the handle a boot as `gamma`
+/// hands back.
+pub(crate) async fn refusing_close_on_the_log() -> (
+    Jojobot,
+    Arc<crate::session::faults::SessionFaults>,
+    crate::harness::Served,
+    String,
+) {
+    let (jojobot, served) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+    let (jojobot, faults) = crate::session::faults::SessionFaults::over(&served, jojobot);
     make_bot(&jojobot, "gamma").await;
     let sid = booted(&jojobot, "gamma").await;
-    (jojobot, store, served, sid)
+    faults.refuse(|event| {
+        matches!(
+            event,
+            jojobot_domain::log::sessions::SessionEvent::SessionChanged {
+                change: jojobot_domain::log::sessions::Change::State { .. },
+                ..
+            }
+        )
+    });
+    (jojobot, faults, served, sid)
 }
 
 /// **A session store that cannot clear a wrap window** while everything else
@@ -628,10 +623,6 @@ impl RefusingClose {
             inner: InMemorySessions::new(),
             refuse: std::sync::atomic::AtomicBool::new(true),
         }
-    }
-    pub(crate) fn allow_close(&self) {
-        self.refuse
-            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 

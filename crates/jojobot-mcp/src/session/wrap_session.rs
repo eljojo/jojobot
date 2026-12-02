@@ -90,23 +90,13 @@ impl Jojobot {
         };
         // **A wrap on a run whose window is open is the SECOND wrap**: it adds
         // its closing entry beside the first and ends the window. It mints no
-        // code, because the one the first wrap handed back is spent by it.
-        // **So is its retry.** A second wrap that landed its story and could not
-        // end the key leaves the run wrapped with the window already ended, which
-        // reads like a first wrap that failed at the same step. The two differ
-        // by how many entries a wrap closed the run with: a run that holds two
-        // has been wrapped before, and its retry offers no new window.
-        // **A second wrap with the same story adds no entry**, so the entries
-        // cannot tell its retry from a first wrap's: the run's own record of
-        // closes can ([`Jojobot::was_wrapped_twice`]).
-        let second_wrap = match before.as_ref() {
-            Some(read) if read.state == SessionState::Wrapped => {
-                read.takes_writes()
-                    || read.entries.iter().filter(|e| e.closing).count() >= 2
-                    || self.was_wrapped_twice(&session).await
-            }
-            _ => false,
-        };
+        // code, because the one the first wrap handed back is spent by it. The
+        // close that wraps a run retires its key in the same batch, so a wrapped
+        // run whose window is not open holds no key and no call reaches it: the
+        // window is the one thing that tells a second wrap from a first.
+        let second_wrap = before
+            .as_ref()
+            .is_some_and(|read| read.state == SessionState::Wrapped && read.takes_writes());
         // **A focus DERIVED from this same story carries nothing new.** A
         // wrap that is the session's first write creates the card with a
         // focus made out of the story itself (`display_line`), so keeping it
@@ -226,45 +216,33 @@ impl Jojobot {
                 ));
             }
         };
-        // **A run the first attempt already closed is not closed again.** The
-        // attempt that landed the close and then could not end the key left the
-        // run wrapped with a live key; closing a wrapped run is refused, so the
-        // retry would never reach the key without this.
-        let already_closed = before
-            .as_ref()
-            .filter(|read| read.state == SessionState::Wrapped && !read.takes_writes());
         let ended_at = self.clock().now();
-        let wrapped = match already_closed {
-            Some(closed) => closed.clone(),
-            // **A wrap takes the run's key away in the same batch that closes it**, so a
-            // restart cannot bring a closed run's key back.
-            None => {
-                if let Err(e) = self
-                    .write_to_run(
-                        &jojobot_domain::log::RunId(session.as_str().to_string()),
-                        |view, run, at| {
-                            let decided = jojobot_domain::log::sessions::prepare_close(
-                                view.sessions,
-                                run,
-                                SessionState::Wrapped,
-                                None,
-                                at,
-                            )?;
-                            Ok(jojobot_domain::log::command::Prepared {
-                                events: decided.events,
-                                answer: (),
-                            })
-                        },
-                    )
-                    .await
-                {
-                    return session_declined(e, caller.sid.as_str());
-                }
-                match self.run_of_card(&session) {
-                    Ok(wrapped) => wrapped,
-                    Err(e) => return session_declined(e, caller.sid.as_str()),
-                }
-            }
+        // **A wrap takes the run's key away in the same batch that closes it**, so a
+        // restart cannot bring a closed run's key back.
+        if let Err(e) = self
+            .write_to_run(
+                &jojobot_domain::log::RunId(session.as_str().to_string()),
+                |view, run, at| {
+                    let decided = jojobot_domain::log::sessions::prepare_close(
+                        view.sessions,
+                        run,
+                        SessionState::Wrapped,
+                        None,
+                        at,
+                    )?;
+                    Ok(jojobot_domain::log::command::Prepared {
+                        events: decided.events,
+                        answer: (),
+                    })
+                },
+            )
+            .await
+        {
+            return session_declined(e, caller.sid.as_str());
+        }
+        let wrapped = match self.run_of_card(&session) {
+            Ok(wrapped) => wrapped,
+            Err(e) => return session_declined(e, caller.sid.as_str()),
         };
         self.registry.set_key(
             &caller.sid,
@@ -386,31 +364,6 @@ impl Jojobot {
         }
         json_result(&receipt)
     }
-
-    /// **Whether the run's own record says it was closed as wrapped twice.** Every
-    /// close writes a change, so two changes to `wrapped` are two wraps whatever
-    /// the stories were. **A record that cannot be read counts as two**: the cost
-    /// is a code not offered, never a window reopened that a second wrap had ended.
-    async fn was_wrapped_twice(&self, card: &SessionId) -> bool {
-        let named = jojobot_domain::log::SessionCardId(card.as_str().to_string());
-        let changes = self.session_log.read(|view| {
-            let run = jojobot_domain::log::sessions::session_by_card(view.sessions, &named)?;
-            jojobot_domain::log::sessions::session_history(view.sessions, &run.run)
-        });
-        match changes {
-            Some(Ok(changes)) => {
-                changes
-                    .iter()
-                    .filter(|change| {
-                        change.changed == Some(jojobot_domain::session::history::ChangeKind::State)
-                            && change.value.as_deref() == Some(SessionState::Wrapped.as_token())
-                    })
-                    .count()
-                    >= 2
-            }
-            _ => true,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -424,8 +377,8 @@ mod tests {
     use crate::memory::{
         DeclareTypeArgs, RecallArgs, RenameEntityArgs, RetractArgs, SetCharterArgs,
     };
+    use crate::session::probes::{all_runs, runs_of};
     use crate::session::testing::*;
-    use jojobot_domain::session::Sid;
 
     /// **A wrap names the state the run left, the closing entry it added and,
     /// when the wrap is the run's first write, the record it brought into
@@ -733,62 +686,6 @@ mod tests {
         );
     }
 
-    /// **A wrap whose close landed but whose key could not be ended is finished
-    /// by the same call again.** The first attempt is put on the record the way
-    /// it leaves it: the story told, the run wrapped, the key still live. The
-    /// retry ends the key and hands back the code; without that it would be
-    /// refused for closing a run twice and the key would stay live for good.
-    #[tokio::test]
-    async fn a_wrap_that_closed_the_run_but_not_its_key_is_finished_by_a_retry() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
-        make_bot(&jojobot, "gamma").await;
-        let sid = booted(&jojobot, "gamma").await;
-        let card = SessionId(
-            journal_entry(&jojobot, &sid, "started").await["session"]
-                .as_str()
-                .expect("the run it landed in")
-                .to_string(),
-        );
-        store
-            .append(
-                &card,
-                NewEntry::manual("done", jiff::Timestamp::now(), None).closing(None),
-            )
-            .await
-            .expect("the first attempt told the story");
-        store
-            .close(&card, SessionState::Wrapped)
-            .await
-            .expect("…and closed the run");
-        assert!(
-            jojobot.caller(Some(&sid)).is_ok(),
-            "the first attempt left the key live"
-        );
-
-        let retried = json_of(
-            &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "done".into(),
-                    sid: sid.clone(),
-                }))
-                .await
-                .expect("wrap answers"),
-        );
-        assert_ne!(retried["status"], "blocked", "{retried}");
-        assert!(retried["wrap_code"].is_string(), "{retried}");
-        assert!(
-            jojobot.caller(Some(&sid)).is_err(),
-            "the retry ended the key"
-        );
-        let entries = store.read_session(&card).await.expect("read").entries;
-        assert_eq!(
-            entries.iter().filter(|e| e.text == "done").count(),
-            1,
-            "the story was told once"
-        );
-    }
-
     /// **The closing entries a wrap's retry leaves when the first attempt told the story
     /// and the run is still active (the close failed).** A closed run takes no entry.
     /// The story names a handle that names nothing, so the chronology reads it back as
@@ -813,18 +710,12 @@ mod tests {
             .await
             .expect("a healthy State reads the story back");
         assert_ne!(as_read, story, "the story reads back as other words");
-        store
-            .append(
-                &card,
-                NewEntry::manual(&as_read, jiff::Timestamp::now(), None).closing(None),
-            )
-            .await
-            .expect("the first attempt told the story");
+        tell_the_story(&jojobot, &card, &as_read).await;
         let retrying = match failing {
-            None => jojobot,
+            None => jojobot.clone(),
             Some(read) => {
                 let failing = crate::memory::testing::reads_failing_read(&jojobot, read);
-                jojobot.with_reads(failing)
+                jojobot.clone().with_reads(failing)
             }
         };
         let retried = json_of(
@@ -839,7 +730,7 @@ mod tests {
         if retried["status"] == "blocked" {
             return None;
         }
-        let entries = store.read_session(&card).await.expect("read").entries;
+        let entries = jojobot.run_of_card(&card).expect("read").entries;
         Some(entries.iter().filter(|e| e.closing && !e.is_auto()).count())
     }
 
@@ -866,231 +757,13 @@ mod tests {
         );
     }
 
-    /// **A retry whose run history cannot be read offers no code.** The run holds
-    /// one closing entry, so only its change history can tell a first wrap from an
-    /// identical second one. When that read fails, the answer is no code: a code
-    /// handed to a second wrap reopens a window it already ended.
-    #[tokio::test]
-    async fn a_retry_whose_run_history_cannot_be_read_offers_no_code() {
-        let store = Arc::new(Refusing::refusing_nothing());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
-        make_bot(&jojobot, "gamma").await;
-        let sid = booted(&jojobot, "gamma").await;
-        let card = SessionId(
-            journal_entry(&jojobot, &sid, "started").await["session"]
-                .as_str()
-                .expect("the run it landed in")
-                .to_string(),
-        );
-        store
-            .inner
-            .append(
-                &card,
-                NewEntry::manual("done", jiff::Timestamp::now(), None).closing(None),
-            )
-            .await
-            .expect("the first attempt told the story");
-        store
-            .inner
-            .close(&card, SessionState::Wrapped)
-            .await
-            .expect("…and closed the run");
-        store
-            .history_fails
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-
-        let retried = json_of(
-            &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "done".into(),
-                    sid: sid.clone(),
-                }))
-                .await
-                .expect("wrap answers"),
-        );
-        assert_ne!(retried["status"], "blocked", "{retried}");
-        assert!(
-            retried.get("wrap_code").is_none(),
-            "a retry that could not tell its wrap offered a code: {retried}"
-        );
-    }
-
-    /// **A second wrap whose key could not be ended says what landed, and its
-    /// retry carries no new wrap code.** The run was wrapped once and reopened by
-    /// its code. The second wrap told its story and closed the run, and the store
-    /// refused to end the key. The refusal says the story is recorded and the run
-    /// is wrapped, and not that the store failed. The same call again ends the
-    /// key. A second wrap offers no window, so the retry hands back no code.
-    #[tokio::test]
-    async fn a_second_wrap_whose_key_cannot_be_ended_says_what_landed_and_its_retry_offers_no_code()
-    {
-        let store = Arc::new(Refusing::refusing_nothing());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
-        make_bot(&jojobot, "gamma").await;
-        let first_key = booted(&jojobot, "gamma").await;
-        journal_entry(&jojobot, &first_key, "started").await;
-        let first = json_of(
-            &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "first story".into(),
-                    sid: first_key.clone(),
-                }))
-                .await
-                .expect("wrap answers"),
-        );
-        let code = first["wrap_code"].as_str().expect("a code").to_string();
-        let reopened = boot_answering(&jojobot, "gamma", &code).await;
-        let key = reopened["session"]["sid"]
-            .as_str()
-            .unwrap_or_else(|| panic!("the code reopens the run: {reopened}"))
-            .to_string();
-
-        store
-            .void_fails
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        let refused = json_of(
-            &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "second story".into(),
-                    sid: key.clone(),
-                }))
-                .await
-                .expect("wrap answers"),
-        );
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        assert_eq!(refused["wrote"], true, "{refused}");
-        assert!(
-            refused["recorded"]["story_entry"].is_string(),
-            "the refusal does not say the story landed: {refused}"
-        );
-        assert_eq!(refused["recorded"]["run_state"], "wrapped", "{refused}");
-        assert_eq!(refused["key_ended"], false, "{refused}");
-        assert!(
-            jojobot.caller(Some(&key)).is_ok(),
-            "the key is still live, as the refusal says"
-        );
-
-        store
-            .void_fails
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        let retried = json_of(
-            &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "second story".into(),
-                    sid: key.clone(),
-                }))
-                .await
-                .expect("wrap answers"),
-        );
-        assert_ne!(retried["status"], "blocked", "{retried}");
-        assert!(
-            retried.get("wrap_code").is_none(),
-            "a retried second wrap offered a new window: {retried}"
-        );
-        assert!(
-            jojobot.caller(Some(&key)).is_err(),
-            "the retry ended the key"
-        );
-    }
-
-    /// **An identical second wrap whose key cannot be ended offers no code on its
-    /// retry.** The second story equals the first, so it adds no closing entry and
-    /// the run holds one, as it does after a first wrap. The second close has still
-    /// ended the window, and the retry must not hand back a code that reopens it.
-    #[tokio::test]
-    async fn an_identical_second_wrap_whose_key_cannot_be_ended_offers_no_code_on_its_retry() {
-        let store = Arc::new(Refusing::refusing_nothing());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
-        make_bot(&jojobot, "gamma").await;
-        let first_key = booted(&jojobot, "gamma").await;
-        journal_entry(&jojobot, &first_key, "started").await;
-        let first = json_of(
-            &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "first story".into(),
-                    sid: first_key,
-                }))
-                .await
-                .expect("wrap answers"),
-        );
-        let code = first["wrap_code"].as_str().expect("a code").to_string();
-        let reopened = boot_answering(&jojobot, "gamma", &code).await;
-        let key = reopened["session"]["sid"]
-            .as_str()
-            .unwrap_or_else(|| panic!("the code reopens the run: {reopened}"))
-            .to_string();
-        let run = store
-            .inner
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("the runs")[0]
-            .id
-            .clone();
-
-        store
-            .void_fails
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        let refused = json_of(
-            &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "first story".into(),
-                    sid: key.clone(),
-                }))
-                .await
-                .expect("wrap answers"),
-        );
-        assert_eq!(refused["status"], "blocked", "{refused}");
-        assert_eq!(refused["key_ended"], false, "{refused}");
-        let stopped = store.inner.read_session(&run).await.expect("read ok");
-        assert!(
-            stopped.wrap_window.is_none(),
-            "the second close ended the window: {:?}",
-            stopped.wrap_window
-        );
-        assert_eq!(
-            stopped.entries.iter().filter(|e| e.closing).count(),
-            1,
-            "the identical story is not told twice"
-        );
-
-        store
-            .void_fails
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        let retried = json_of(
-            &jojobot
-                .wrap_session(Parameters(WrapSessionArgs {
-                    story: "first story".into(),
-                    sid: key.clone(),
-                }))
-                .await
-                .expect("wrap answers"),
-        );
-        assert_ne!(retried["status"], "blocked", "{retried}");
-        assert!(
-            retried.get("wrap_code").is_none(),
-            "a retried second wrap offered a new window: {retried}"
-        );
-        assert!(
-            jojobot.caller(Some(&key)).is_err(),
-            "the retry ended the key"
-        );
-        let ended = store.inner.read_session(&run).await.expect("read ok");
-        assert!(
-            ended.wrap_window.is_none(),
-            "the retry left a window: {:?}",
-            ended.wrap_window
-        );
-        assert_eq!(ended.entries.iter().filter(|e| e.closing).count(), 1);
-    }
-
     /// **A wrapped run whose wrap window is open takes `journal`,
     /// `amend_journal` and a second `wrap_session`**; once the second wrap ends
     /// the window, all three are blocked. The served sentences about a closed
     /// session carry this exception.
     #[tokio::test]
     async fn an_open_wrap_window_takes_all_three_session_writes_until_the_second_wrap() {
-        let store = Arc::new(Refusing::refusing_nothing());
-        let (jojobot, _memory) = with_sessions_port_and_memory(store);
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         let first_key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &first_key, "started").await;
@@ -1153,13 +826,73 @@ mod tests {
 
     /// The texts of the entries a run wrote itself, oldest first, and how many of
     /// them close the run.
-    async fn what_the_run_wrote(store: &InMemorySessions) -> (Vec<String>, usize) {
-        let runs = store
-            .sessions_of(&EntityId("bot:gamma".into()))
+    /// The first attempt of a wrap, put on the log the way it leaves it: the story told as a
+    /// closing entry.
+    async fn tell_the_story(jojobot: &Jojobot, card: &SessionId, text: &str) {
+        let run = jojobot_domain::log::RunId(card.as_str().to_string());
+        let text = text.to_string();
+        jojobot
+            .write_to_run(&run, move |view, run, at| {
+                let decided = jojobot_domain::log::sessions::prepare_append(
+                    view.sessions,
+                    run,
+                    fresh_entry_id(),
+                    NewEntry::manual(text, at, None).closing(None),
+                )?;
+                Ok(jojobot_domain::log::command::Prepared {
+                    events: decided.events,
+                    answer: (),
+                })
+            })
             .await
-            .expect("the runs");
-        let read = store.read_session(&runs[0].id).await.expect("read ok");
-        let own: Vec<_> = read.entries.iter().filter(|e| !e.is_auto()).collect();
+            .expect("the first attempt told the story");
+    }
+
+    /// A wrapped run's window offered under `code`, as a wrap leaves it.
+    async fn offer_window(jojobot: &Jojobot, run: &jojobot_domain::log::RunId, code: &str) {
+        let verifier = jojobot_domain::log::sessions::Verifier::try_from(
+            jojobot_domain::session::hash_key(code),
+        )
+        .expect("a hash");
+        jojobot
+            .write_to_run(run, move |view, run, at| {
+                let decided = jojobot_domain::log::sessions::prepare_wrap_window(
+                    view.sessions,
+                    run,
+                    jojobot_domain::log::sessions::Window::Offered(verifier),
+                    at,
+                )?;
+                Ok(jojobot_domain::log::command::Prepared {
+                    events: decided.events,
+                    answer: (),
+                })
+            })
+            .await
+            .expect("the window is offered");
+    }
+
+    async fn seeded_append(jojobot: &Jojobot, run: &jojobot_domain::log::RunId, text: &str) {
+        let text = text.to_string();
+        jojobot
+            .write_to_run(run, move |view, run, at| {
+                let decided = jojobot_domain::log::sessions::prepare_append(
+                    view.sessions,
+                    run,
+                    fresh_entry_id(),
+                    NewEntry::manual(text, at, None),
+                )?;
+                Ok(jojobot_domain::log::command::Prepared {
+                    events: decided.events,
+                    answer: (),
+                })
+            })
+            .await
+            .expect("the beat is appended");
+    }
+
+    fn what_the_run_wrote(jojobot: &Jojobot) -> (Vec<String>, usize) {
+        let runs = runs_of(jojobot, "bot:gamma");
+        let own: Vec<_> = runs[0].entries.iter().filter(|e| !e.is_auto()).collect();
         (
             own.iter().map(|e| e.text.clone()).collect(),
             own.iter().filter(|e| e.closing).count(),
@@ -1210,7 +943,7 @@ mod tests {
 
         let amended = amend("the story, rewritten").await;
         assert_ne!(amended["status"], "blocked", "{amended}");
-        let (texts, closings) = what_the_run_wrote(&store).await;
+        let (texts, closings) = what_the_run_wrote(&jojobot);
         assert_eq!(
             texts,
             ["started", "the story, rewritten"],
@@ -1221,7 +954,7 @@ mod tests {
         journal_entry(&jojobot, &key, "one last change").await;
         let amended = amend("one last change, amended").await;
         assert_ne!(amended["status"], "blocked", "{amended}");
-        let (texts, _) = what_the_run_wrote(&store).await;
+        let (texts, _) = what_the_run_wrote(&jojobot);
         assert_eq!(
             texts,
             [
@@ -1262,7 +995,7 @@ mod tests {
             .unwrap_or_else(|| panic!("the code reopens the run: {reopened}"))
             .to_string();
         journal_entry(&jojobot, &key, "inside the window").await;
-        let written = what_the_run_wrote(&store).await;
+        let written = what_the_run_wrote(&jojobot);
         assert_eq!(written.0, ["started", "first story", "inside the window"]);
 
         // A stated day's clock starts at its midnight, so only the day after
@@ -1293,12 +1026,9 @@ mod tests {
                 .expect("an answer"),
         ));
         assert!(
-            store
-                .all_sessions()
-                .await
-                .expect("the runs")
+            all_runs(&jojobot)
                 .iter()
-                .all(|run| run.wrap_window.is_none()),
+                .all(|run| run.window == jojobot_domain::log::sessions::Window::Closed),
             "the next write found the window run out and ended it"
         );
         blocked(json_of(
@@ -1320,7 +1050,7 @@ mod tests {
                 .expect("an answer"),
         ));
         assert_eq!(
-            what_the_run_wrote(&store).await,
+            what_the_run_wrote(&jojobot),
             written,
             "nothing was written after the window ran out"
         );
@@ -1333,8 +1063,8 @@ mod tests {
     /// written. Letting them through would land them after the window closed.
     #[tokio::test]
     async fn a_lapsed_window_the_store_cannot_end_refuses_every_write_with_retry() {
-        let store = Arc::new(RefusingWindowClear(InMemorySessions::new()));
-        let (jojobot, _memory) = with_sessions_port_and_memory(store.clone());
+        let (jojobot, memory) = with_sessions_port_and_memory(Arc::new(InMemorySessions::new()));
+        let (jojobot, faults) = crate::session::faults::SessionFaults::over(&memory, jojobot);
         make_bot(&jojobot, "gamma").await;
         let first_key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &first_key, "started").await;
@@ -1354,7 +1084,19 @@ mod tests {
             .unwrap_or_else(|| panic!("the code reopens the run: {reopened}"))
             .to_string();
         journal_entry(&jojobot, &key, "inside the window").await;
-        let written = what_the_run_wrote(&store.0).await;
+        let written = what_the_run_wrote(&jojobot);
+        // The State will not end a window from here on.
+        faults.refuse(|event| {
+            matches!(
+                event,
+                jojobot_domain::log::sessions::SessionEvent::SessionChanged {
+                    change: jojobot_domain::log::sessions::Change::WrapWindow(
+                        jojobot_domain::log::sessions::Window::Closed
+                    ),
+                    ..
+                }
+            )
+        });
 
         // A stated day's clock starts at its midnight, so only the day after
         // tomorrow is always more than two hours after a wrap made now.
@@ -1424,7 +1166,7 @@ mod tests {
             "capture",
         );
         assert_eq!(
-            what_the_run_wrote(&store.0).await,
+            what_the_run_wrote(&jojobot),
             written,
             "nothing was written after the window ran out"
         );
@@ -1473,7 +1215,7 @@ mod tests {
                     .expect("wrap answers"),
             );
             assert_ne!(second["status"], "blocked", "{second}");
-            let (_, closing) = what_the_run_wrote(&store).await;
+            let (_, closing) = what_the_run_wrote(&jojobot);
             assert_eq!(
                 closing, closings,
                 "a second wrap with {second_story:?} leaves {closings} closing entr(ies)"
@@ -1482,15 +1224,12 @@ mod tests {
     }
 
     /// **The wrap code is stored as a hash, like the key.** The wrap hands the
-    /// code back once. What the card keeps is something the code cannot be read
-    /// from, so a read of the store does not produce a code that reopens a run.
-    /// The code still reopens the run, and a window an older build stored in
-    /// plain still answers to its code and is written back hashed when it is
-    /// used.
+    /// code back once. What the log keeps is something the code cannot be read
+    /// from, so a read of the State does not produce a code that reopens a run.
+    /// The code still reopens the run, and the window it opens keeps the hash.
     #[tokio::test]
-    async fn the_wrap_code_is_stored_as_a_hash_and_an_older_plain_window_is_migrated_when_used() {
-        let store = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(store.clone());
+    async fn the_wrap_code_is_stored_as_a_hash() {
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
         let key = booted(&jojobot, "gamma").await;
         journal_entry(&jojobot, &key, "started").await;
@@ -1504,118 +1243,54 @@ mod tests {
                 .expect("wrap answers"),
         );
         let code = wrapped["wrap_code"].as_str().expect("a code").to_string();
-        let card = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("the runs")[0]
-            .id
-            .clone();
-        let stored = store
-            .read_session(&card)
-            .await
-            .expect("read ok")
-            .wrap_window
-            .expect("the wrap offered a window");
+        let card = runs_of(&jojobot, "bot:gamma")[0].id.clone();
+        let held = |jojobot: &Jojobot| {
+            let window = jojobot
+                .run_of_card(&SessionId(card.0.clone()))
+                .expect("read")
+                .window;
+            format!("{window:?}")
+        };
+        let offered = held(&jojobot);
         assert!(
-            !stored.code().contains(&code) && !stored.to_stored().contains(&code),
-            "the card keeps the wrap code it handed back: {stored:?}"
+            offered.contains("Offered") && !offered.contains(&code),
+            "the log keeps the wrap code it handed back, or no window was offered: {offered}"
         );
         // The positive the absence rests on: the code reopens the run, and the
         // window it opened is not plain either.
         let reopened = boot_answering(&jojobot, "gamma", &code).await;
         assert!(reopened["session"]["sid"].is_string(), "{reopened}");
-        let opened = store
-            .read_session(&card)
-            .await
-            .expect("read ok")
-            .wrap_window
-            .expect("the window is open");
-        assert!(opened.is_open());
+        let opened = held(&jojobot);
         assert!(
-            !opened.to_stored().contains(&code),
-            "the open window keeps the code: {opened:?}"
-        );
-
-        // An older build stored the code as it handed it out.
-        let older = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(older.clone());
-        make_bot(&jojobot, "gamma").await;
-        let run = older
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("bcd345".into()),
-                focus: "the run that wrapped".into(),
-                started_at: jiff::Timestamp::now() - jiff::SignedDuration::from_mins(30),
-                started_on: None,
-                id: None,
-                key_hash: Some(jojobot_domain::session::KEY_VOID.to_string()),
-            })
-            .await
-            .expect("begin ok");
-        older
-            .close(&run.id, SessionState::Wrapped)
-            .await
-            .expect("wrap ok");
-        let plain = jojobot_domain::session::mint_wrap_code();
-        older
-            .set_wrap_window(
-                &run.id,
-                Some(jojobot_domain::session::WrapWindow::Offered(plain.clone())),
-            )
-            .await
-            .expect("offered");
-        let reopened = boot_answering(&jojobot, "gamma", &plain).await;
-        assert!(
-            reopened["session"]["sid"].is_string(),
-            "a window stored plain by an older build no longer answers to its code: {reopened}"
-        );
-        let migrated = older
-            .read_session(&run.id)
-            .await
-            .expect("read ok")
-            .wrap_window
-            .expect("the window is open");
-        assert!(
-            !migrated.to_stored().contains(&plain),
-            "a plain window used by its code was written back plain: {migrated:?}"
+            opened.contains("Open") && !opened.contains(&code),
+            "the open window keeps the code, or did not open: {opened}"
         );
     }
 
-    /// **A window an older build left is over two hours after its wrap.** The
-    /// older build stored the code plain and no end; a server two days later (a stated
-    /// clock) refuses the code. The same code on the wrap's own day is the
+    /// **A window is over two hours after its wrap.** A server two days later (a
+    /// stated clock) refuses the code. The same code on the wrap's own day is the
     /// positive.
     #[tokio::test]
-    async fn a_window_an_older_build_left_is_closed_two_hours_after_its_wrap() {
-        let older = Arc::new(InMemorySessions::new());
-        let jojobot = with_sessions(older.clone());
+    async fn a_window_is_closed_two_hours_after_its_wrap() {
+        let jojobot = with_sessions(Arc::new(InMemorySessions::new()));
         make_bot(&jojobot, "gamma").await;
-        let run = older
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:gamma".into()),
-                sid: Sid("bcd345".into()),
-                focus: "the run that wrapped".into(),
-                started_at: jiff::Timestamp::now() - jiff::SignedDuration::from_mins(30),
-                started_on: None,
-                id: None,
-                key_hash: Some(jojobot_domain::session::KEY_VOID.to_string()),
-            })
-            .await
-            .expect("begin ok");
-        older
-            .close(&run.id, SessionState::Wrapped)
-            .await
-            .expect("wrap ok");
-        let plain = jojobot_domain::session::mint_wrap_code();
-        older
-            .set_wrap_window(
-                &run.id,
-                Some(jojobot_domain::session::WrapWindow::Offered(plain.clone())),
-            )
-            .await
-            .expect("stored");
+        let run = seed_run(
+            &jojobot,
+            "gamma",
+            "bcd345",
+            "the run that wrapped",
+            jiff::Timestamp::now() - jiff::SignedDuration::from_mins(30),
+        )
+        .await;
+        close_seeded(
+            &jojobot,
+            &run,
+            SessionState::Wrapped,
+            jiff::Timestamp::now(),
+        )
+        .await;
+        let code = jojobot_domain::session::mint_wrap_code();
+        offer_window(&jojobot, &run, &code).await;
 
         // A stated day's clock starts at its midnight, so only the day after
         // tomorrow is always more than two hours after a wrap made now.
@@ -1628,7 +1303,7 @@ mod tests {
         let later = jojobot
             .clone()
             .on_clock(jojobot_domain::clock::Clock::stating(two_days_on));
-        let refused = boot_answering(&later, "gamma", &plain).await;
+        let refused = boot_answering(&later, "gamma", &code).await;
         assert_eq!(refused["status"], "blocked", "{refused}");
         assert!(
             refused["session"]["sid"].is_null(),
@@ -1636,7 +1311,7 @@ mod tests {
         );
 
         // The positive: the same window on the wrap's own day reopens the run.
-        let reopened = boot_answering(&jojobot, "gamma", &plain).await;
+        let reopened = boot_answering(&jojobot, "gamma", &code).await;
         assert!(reopened["session"]["sid"].is_string(), "{reopened}");
     }
 
@@ -1690,7 +1365,7 @@ mod tests {
             "the receipt names it too, not only the stored record: {wrapped}"
         );
 
-        let read = store.read_session(&session).await.expect("read ok");
+        let read = jojobot.run_of_card(&session).expect("read ok");
         let told: Vec<&jojobot_domain::session::JournalEntry> =
             read.entries.iter().filter(|e| !e.is_auto()).collect();
         assert_eq!(
@@ -2019,11 +1694,7 @@ mod tests {
             "a new run, not the closed one: {next}"
         );
 
-        let all = client
-            .sessions
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let all = runs_of(&client.call(), "bot:gamma");
         assert_eq!(all.len(), 2, "two runs of one role: {all:?}");
         assert_eq!(
             all.iter().filter(|s| !s.state.is_terminal()).count(),
@@ -2056,10 +1727,7 @@ mod tests {
         );
         assert_eq!(body["session"]["state"], "wrapped");
 
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(live.len(), 1);
         assert_eq!(
             live[0].entries[0].text,
@@ -2536,26 +2204,16 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
 
         // Somebody else's session, on the same board.
-        let theirs = store
-            .begin(NewSession {
-                timezone: None,
-                bot: EntityId("bot:delta".into()),
-                sid: Sid("d001".into()),
-                focus: "their run".into(),
-                started_at: jiff::Timestamp::now(),
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-        store
-            .append(
-                &theirs.id,
-                NewEntry::manual("their beat", jiff::Timestamp::now(), None),
-            )
-            .await
-            .expect("append ok");
+        stand_up_bot(&jojobot, "bot:delta").await;
+        let theirs = seed_run(
+            &jojobot,
+            "delta",
+            "d001",
+            "their run",
+            jiff::Timestamp::now(),
+        )
+        .await;
+        seeded_append(&jojobot, &theirs, "their beat").await;
 
         let sid = booted(&jojobot, "gamma").await;
         let mine = journal_entry(&jojobot, &sid, "my first beat").await;
@@ -2564,19 +2222,16 @@ mod tests {
         jojobot
             .wrap_session(Parameters(WrapSessionArgs {
                 story: "wrapping theirs".into(),
-                sid: as_run(&jojobot, "delta", &theirs.id),
+                sid: as_run(&jojobot, "delta", &SessionId(theirs.0.clone())),
             }))
             .await
             .expect("wrap ok");
 
         // My next beat continues MY session rather than minting a second card.
         journal_entry(&jojobot, &sid, "my second beat").await;
-        let live = store
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(live.len(), 1, "one card for this run, not two: {live:?}");
-        assert_eq!(live[0].id.as_str(), my_id);
+        assert_eq!(live[0].id.0, my_id);
         assert_eq!(
             live[0].entries.len(),
             2,
@@ -2595,7 +2250,7 @@ mod tests {
     /// that each write asks whether its own half is already done.
     #[tokio::test]
     async fn a_wrap_retried_after_a_failed_close_tells_the_story_once() {
-        let (jojobot, store, _memory, sid) = refusing_close().await;
+        let (jojobot, faults, _memory, sid) = refusing_close_on_the_log().await;
         journal_entry(&jojobot, &sid, "read the hand-off").await;
 
         let story = "built the thing; the close is what failed";
@@ -2611,15 +2266,11 @@ mod tests {
         );
 
         // The retry, with the close working this time.
-        store.allow_close();
+        faults.lift();
         let second = json_of(&wrap().await.expect("the retry must land"));
         assert_eq!(second["session"]["state"], "wrapped");
 
-        let live = store
-            .inner
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         // **Counted as occurrences, not as whole entries.** A wrap folds the
         // session's unpublished focus into the story, so the closing entry is
         // the story plus that line — the guard is about telling the story once,
@@ -2643,8 +2294,7 @@ mod tests {
     /// sent, did not find it, and told it a second time.
     #[tokio::test]
     async fn a_wrap_retried_over_a_mention_that_names_nothing_tells_the_story_once() {
-        use super::super::testing::refusing_close_mentioned;
-        let (jojobot, store, _memory, sid) = refusing_close_mentioned().await;
+        let (jojobot, faults, _memory, sid) = refusing_close_on_the_log().await;
         journal_entry(&jojobot, &sid, "read the hand-off").await;
 
         let story = "looked at @thing:omega and found nothing";
@@ -2659,17 +2309,11 @@ mod tests {
             "the close refused, so the wrap failed"
         );
 
-        store.allow_close();
+        faults.lift();
         let second = json_of(&wrap().await.expect("the retry must land"));
         assert_eq!(second["session"]["state"], "wrapped");
 
-        // Read through the wrapped port: the run is stored under its bot's
-        // badge, which the bare store is not asked by handle.
-        let live = jojobot
-            .sessions
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         assert_eq!(
             live[0]
                 .entries
@@ -2689,7 +2333,7 @@ mod tests {
     /// the story off the tail and the retry told it a second time.
     #[tokio::test]
     async fn a_wrap_retried_after_an_intervening_entry_tells_the_story_once() {
-        let (jojobot, store, _memory, sid) = refusing_close().await;
+        let (jojobot, faults, _memory, sid) = refusing_close_on_the_log().await;
         journal_entry(&jojobot, &sid, "read the hand-off").await;
 
         let story = "built the thing; the close is what failed";
@@ -2707,15 +2351,11 @@ mod tests {
         // The natural next beat: saying so. It is now the tail, not the story.
         journal_entry(&jojobot, &sid, "the wrap failed at the close — retrying").await;
 
-        store.allow_close();
+        faults.lift();
         let second = json_of(&wrap().await.expect("the retry must land"));
         assert_eq!(second["session"]["state"], "wrapped");
 
-        let live = store
-            .inner
-            .sessions_of(&EntityId("bot:gamma".into()))
-            .await
-            .expect("list ok");
+        let live = runs_of(&jojobot, "bot:gamma");
         // **Counted as occurrences, not as whole entries.** A wrap folds the
         // session's unpublished focus into the story, so the closing entry is
         // the story plus that line — the guard is about telling the story once,
