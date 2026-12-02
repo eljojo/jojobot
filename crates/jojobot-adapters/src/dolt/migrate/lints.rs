@@ -627,9 +627,9 @@ mod tests {
     use super::*;
     use crate::dolt::migrate::MIGRATIONS;
 
-    const MEMORY_SOURCE: &str = include_str!("../memory.rs");
+    const MEMORY_SOURCE: &str = include_str!("../testing_memory/mod.rs");
     const STORE_SOURCE: &str = include_str!("../../dolt.rs");
-    const LINK_RULE_SOURCE: &str = include_str!("../memory/link_rule.rs");
+    const LINK_RULE_SOURCE: &str = include_str!("../testing_memory/link_rule.rs");
     const PASS_LOCK: &str = include_str!("pass-lock.txt");
 
     /// **The migration that carried thirteen columns under a check that named
