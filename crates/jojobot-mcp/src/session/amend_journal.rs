@@ -79,6 +79,7 @@ impl Jojobot {
                 .write_to_run(
                     &jojobot_domain::log::RunId(session.as_str().to_string()),
                     move |view, run, at| {
+                        let text = jojobot_domain::session::mention::stored_in(view.claims, &text)?;
                         let decided = jojobot_domain::log::sessions::prepare_amend_last(
                             view.sessions,
                             run,

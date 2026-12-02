@@ -166,6 +166,9 @@ impl Jojobot {
             let entry_id = fresh_entry_id();
             let written = self
                 .write_to_run(&run_id, move |view, run, _at| {
+                    let mut new_entry = new_entry;
+                    new_entry.text =
+                        jojobot_domain::session::mention::stored_in(view.claims, &new_entry.text)?;
                     let decided = jojobot_domain::log::sessions::prepare_append(
                         view.sessions,
                         run,
@@ -274,6 +277,8 @@ impl Jojobot {
                 let moving = async {
                     let theirs = focus.to_string();
                     self.write_to_run(&run_id, move |view, run, at| {
+                        let theirs =
+                            jojobot_domain::session::mention::stored_in(view.claims, &theirs)?;
                         let decided = jojobot_domain::log::sessions::prepare_focus(
                             view.sessions,
                             run,
@@ -1295,6 +1300,58 @@ mod tests {
             on_told.contains("new run") && on_told.contains("no resume"),
             "…and there the next run really is the way forward: {on_told}"
         );
+    }
+
+    /// **A handle written into a beat is stored as a link and served as the handle
+    /// the thing wears today.** The wrap's answer carries the chronology, so a
+    /// rename between the beat and the wrap shows in the answer.
+    #[tokio::test]
+    async fn a_beat_naming_a_thing_reads_under_the_name_the_thing_wears_after_a_rename() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted(&jojobot, "gamma").await;
+        jojobot
+            .add_entity(Parameters(AddEntityArgs {
+                sid: Some(sid.clone()),
+                ..add_args("thing", "kettle", "kettle")
+            }))
+            .await
+            .expect("the thing is added");
+        jojobot
+            .journal(Parameters(JournalArgs {
+                request_id: None,
+                working_on: None,
+                entry: "looked at @thing:kettle again".into(),
+                focus: None,
+                sid: sid.clone(),
+            }))
+            .await
+            .expect("journal answers");
+        jojobot
+            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
+                request_id: None,
+                handle: "thing:kettle".into(),
+                to: "thing:teapot".into(),
+                parent: None,
+                recorded_at: None,
+                override_token: None,
+                override_reason: None,
+                sid: Some(sid.clone()),
+            }))
+            .await
+            .expect("rename answers");
+        let wrapped = json_of(
+            &jojobot
+                .wrap_session(Parameters(crate::session::WrapSessionArgs {
+                    story: "done".into(),
+                    sid,
+                }))
+                .await
+                .expect("wrap answers"),
+        );
+        let told = wrapped.to_string();
+        assert!(told.contains("@thing:teapot again"), "{told}");
+        assert!(!told.contains("@thing:kettle"), "{told}");
     }
 
     /// **The refusal must name the identifier the caller actually carries.**

@@ -152,6 +152,11 @@ impl Jojobot {
                     .write_to_run(
                         &jojobot_domain::log::RunId(session.as_str().to_string()),
                         move |view, run, _at| {
+                            let mut new = new;
+                            new.text = jojobot_domain::session::mention::stored_in(
+                                view.claims,
+                                &new.text,
+                            )?;
                             let decided = jojobot_domain::log::sessions::prepare_append(
                                 view.sessions,
                                 run,

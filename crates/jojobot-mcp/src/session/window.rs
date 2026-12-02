@@ -74,7 +74,17 @@ impl Jojobot {
     pub(crate) fn run_of_card(&self, card: &SessionId) -> Result<Run, SessionError> {
         let named = jojobot_domain::log::SessionCardId(card.as_str().to_string());
         self.session_log
-            .read(|view| jojobot_domain::log::sessions::session_by_card(view.sessions, &named))
+            .read(|view| {
+                let mut run =
+                    jojobot_domain::log::sessions::session_by_card(view.sessions, &named)?;
+                // Stored as badges, served as the handles the things wear today.
+                run.focus = jojobot_domain::session::mention::rendered_in(view.claims, &run.focus);
+                for entry in &mut run.entries {
+                    entry.text =
+                        jojobot_domain::session::mention::rendered_in(view.claims, &entry.text);
+                }
+                Ok(run)
+            })
             .unwrap_or_else(|| {
                 Err(SessionError::Unreadable {
                     what: "the sessions State is not available".into(),

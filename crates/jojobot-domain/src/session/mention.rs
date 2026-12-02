@@ -62,6 +62,47 @@ pub async fn as_read(
     Ok(mention::rendered(&for_write.kinds, &stored, &for_read))
 }
 
+/// **The roster of some texts, read off the claims State in one pass**, for the
+/// callers that already hold the State (a closure over the family view).
+fn roster_in(
+    claims: &crate::log::claims::State,
+    texts: &[&str],
+) -> Result<mention::roster::Roster, SessionError> {
+    let kinds = crate::memory::kinds::KindSet::new(claims.declared_kinds());
+    let wanted = mention::roster::wanted_by(&kinds, texts);
+    if wanted.is_empty() {
+        return Ok(mention::roster::Roster {
+            kinds,
+            ..Default::default()
+        });
+    }
+    let names = claims.names_read(&wanted);
+    let mut known = names.known;
+    known.extend(names.members);
+    Ok(mention::roster::Roster {
+        known,
+        offers: names.offers,
+        kinds,
+    })
+}
+
+/// **The text as it is stored**: each mention resolved to the badge its row wears.
+/// The twin of what [`Mentioning`] did on a write, over the claims State.
+pub fn stored_in(claims: &crate::log::claims::State, text: &str) -> Result<String, SessionError> {
+    let roster = roster_in(claims, &[text])?;
+    mention::resolved(&roster.kinds, text, &roster.known)
+        .map_err(|_| SessionError::KindsNeverLoaded)
+}
+
+/// **The text as a reader sees it**: each stored mention becomes the handle its
+/// badge answers to today. Text that fails to read is served as stored.
+pub fn rendered_in(claims: &crate::log::claims::State, text: &str) -> String {
+    match roster_in(claims, &[text]) {
+        Ok(roster) => mention::rendered(&roster.kinds, text, &roster.known),
+        Err(_) => text.to_string(),
+    }
+}
+
 /// Wraps any [`Sessions`] so a handle written into a session's focus or its
 /// chronology is stored as the permanent id and served as the handle the
 /// thing wears today — **and so is `bot` itself**, the same rule applied to
