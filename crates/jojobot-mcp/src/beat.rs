@@ -484,8 +484,8 @@ mod tests {
             .collect();
         assert_eq!(
             captures,
-            vec!["captured facts about: person:milhouse (1)"],
-            "a fresh tally beside their line: {:?}",
+            vec![theirs, "captured facts about: person:milhouse (1)"],
+            "their line untouched, and a fresh tally beside it: {:?}",
             live[0].entries
         );
         assert!(
