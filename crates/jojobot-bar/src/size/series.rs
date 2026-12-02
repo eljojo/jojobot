@@ -349,10 +349,38 @@ pub fn gated_test_paths(path: &str, text: &str) -> Vec<String> {
         let Some(name) = module_name(declared).filter(|_| declared.ends_with(';')) else {
             continue;
         };
+        // A `#[path]` beside the gate moves the module's file, relative to this
+        // file's directory, and the default name then holds nothing of it.
+        let first = (0..at)
+            .rev()
+            .take_while(|&i| lines[i].trim_start().starts_with("#["))
+            .last()
+            .unwrap_or(at);
+        if let Some(moved) = lines[first..head]
+            .iter()
+            .find_map(|line| path_attribute(line))
+        {
+            found.push(format!("{parent}/{moved}"));
+            continue;
+        }
         found.push(format!("{dir}/{name}.rs"));
         found.push(format!("{dir}/{name}/"));
     }
     found
+}
+
+/// The file a `#[path = "..."]` attribute line names.
+fn path_attribute(line: &str) -> Option<&str> {
+    let value = line
+        .trim()
+        .strip_prefix("#[path")?
+        .trim_start()
+        .strip_prefix('=')?;
+    value
+        .trim_start()
+        .strip_prefix('"')?
+        .split_once('"')
+        .map(|(file, _)| file)
 }
 
 /// The name in a `mod name` item, with any `pub` or `pub(...)` before it.
@@ -760,6 +788,55 @@ mod optional;
             found,
             held(&[("crates/a/src/lib.rs", 1), ("crates/a/src/real.rs", 1)])
         );
+    }
+
+    #[test]
+    fn a_gated_module_held_in_a_path_file_counts_for_nothing() {
+        let text = |s: &str| s.to_string();
+        // The shapes the tree holds: the path attribute after the gate, and before it.
+        let declarations = "\
+#[cfg(any(test, feature = \"testing\"))]
+#[path = \"memory/seed_walks.rs\"]
+mod walks;
+#[path = \"memory/lean_tests.rs\"]
+#[cfg(test)]
+mod lean;
+#[path = \"memory/real_walks.rs\"]
+mod real;
+mod plain;
+";
+        let found = gated_test_paths("crates/a/src/dolt/memory.rs", declarations);
+        assert!(found.contains(&"crates/a/src/dolt/memory/seed_walks.rs".to_string()));
+        assert!(found.contains(&"crates/a/src/dolt/memory/lean_tests.rs".to_string()));
+        let texts = vec![
+            (text("crates/a/src/dolt/memory.rs"), text(declarations)),
+            (
+                text("crates/a/src/dolt/memory/seed_walks.rs"),
+                text("fn a() {}\nfn b() {}\n"),
+            ),
+            (
+                text("crates/a/src/dolt/memory/lean_tests.rs"),
+                text("fn c() {}\n"),
+            ),
+            // Included from production code, so it still counts.
+            (
+                text("crates/a/src/dolt/memory/real_walks.rs"),
+                text("fn d() {}\n"),
+            ),
+            (
+                text("crates/a/src/dolt/memory/walks.rs"),
+                text("fn e() {}\n"),
+            ),
+        ];
+        let found = held_from(&texts);
+        assert_eq!(found.get("crates/a/src/dolt/memory/seed_walks.rs"), None);
+        assert_eq!(found.get("crates/a/src/dolt/memory/lean_tests.rs"), None);
+        assert_eq!(
+            found.get("crates/a/src/dolt/memory/real_walks.rs"),
+            Some(&1)
+        );
+        // `walks.rs` is the module's default name, which the path attribute displaced.
+        assert_eq!(found.get("crates/a/src/dolt/memory/walks.rs"), Some(&1));
     }
 
     /// The shipped globs and fates, read from the shipped file and applied to
