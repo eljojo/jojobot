@@ -12,6 +12,7 @@ pub mod claims_import;
 pub mod claims_log;
 pub(crate) mod claims_patch;
 pub use claims_patch::report_must;
+pub mod counting;
 pub mod deferred_counts;
 pub mod dolt;
 pub mod dolt_log;

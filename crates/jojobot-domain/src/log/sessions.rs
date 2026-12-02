@@ -14,6 +14,18 @@ pub use prepare::*;
 pub use reads::*;
 pub use state::{ApplyError, State};
 
+impl From<crate::log::LogError> for crate::session::SessionError {
+    fn from(error: crate::log::LogError) -> Self {
+        use crate::log::LogError;
+        match error {
+            LogError::Indeterminate => Self::Indeterminate,
+            LogError::Conflict => Self::Conflict,
+            LogError::Refused(reason) => Self::Refused(reason),
+            other => Self::Store(other.to_string()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod agreement_tests;
 #[cfg(test)]
