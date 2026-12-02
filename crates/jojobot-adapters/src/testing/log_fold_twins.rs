@@ -62,7 +62,7 @@ async fn say(port: &Store, about: &EntityId, words: &str, day: i8, field: (&str,
         .expect("not blocked");
 }
 
-/// Judge report row: fold/tests.rs `merge_moves_the_fold_to_the_survivor`. **A merge moves
+/// Judge report row: fold/testing/tests.rs `merge_moves_the_fold_to_the_survivor`. **A merge moves
 /// fields, not only claims.** The survivor's key starts reading. The case no longer holds that
 /// the folded handle reads no key: over the log that handle forwards to the survivor.
 #[tokio::test]
@@ -118,14 +118,14 @@ async fn a_merge_moves_the_fields_to_the_survivor_over_the_log() {
     );
 }
 
-/// Judge report row: fold/tests.rs `the_fold_forwards_the_keys_a_switched_store_holds_off_a_thing`.
+/// Judge report row: fold/testing/tests.rs `the_fold_forwards_the_keys_a_switched_store_holds_off_a_thing`.
 #[tokio::test]
 async fn own_fields_stay_off_the_thing_and_settings_reach_it_over_the_log() {
     let (_world, port) = world().await;
     contract::own_fields_stay_while_settings_and_computed_keys_reach(&port.memory).await;
 }
 
-/// Judge report row: fold/tests.rs `declaring_a_counter_changes_what_the_same_two_writes_already_fold_to`.
+/// Judge report row: fold/testing/tests.rs `declaring_a_counter_changes_what_the_same_two_writes_already_fold_to`.
 /// Two writes read newest-only, then as their sum once the key is declared a counter, with no
 /// write after the declaration.
 #[tokio::test]
@@ -162,7 +162,7 @@ async fn declaring_a_counter_changes_what_the_same_two_writes_already_fold_to_ov
     );
 }
 
-/// Judge report row: fold/tests.rs `a_rename_drops_the_old_handles_entry_so_it_answers_current_data`.
+/// Judge report row: fold/testing/tests.rs `a_rename_drops_the_old_handles_entry_so_it_answers_current_data`.
 /// A read under the old handle after a rename and a later write answers what the thing holds
 /// now, not what it held before the rename.
 #[tokio::test]
@@ -204,7 +204,7 @@ async fn an_old_handle_answers_current_data_after_a_rename_over_the_log() {
     );
 }
 
-/// Judge report row: fold/tests.rs `a_rename_drops_the_cached_fields_that_name_the_old_handle`.
+/// Judge report row: fold/testing/tests.rs `a_rename_drops_the_cached_fields_that_name_the_old_handle`.
 /// A field that names a renamed thing is served under the handle the thing wears now.
 #[tokio::test]
 async fn a_field_naming_a_renamed_thing_reads_the_new_handle_over_the_log() {
@@ -303,7 +303,7 @@ async fn a_world_with_links() -> (LogHarness, Store) {
     (harness, port)
 }
 
-/// Judge report rows: fold/tests.rs `entity_writes_patch_referring_without_asking_for_unchanged_names`
+/// Judge report rows: fold/testing/tests.rs `entity_writes_patch_referring_without_asking_for_unchanged_names`
 /// and `entity_writes_keep_referring_lists_equal_to_the_store`. **An entity change keeps the
 /// records that point at a thing, and in the order they were held, in every list; a claim written
 /// with an entity change adds its links; a rename moves the list to the new handle.**
@@ -505,7 +505,7 @@ async fn a_world_that_is_heard() -> (LogHarness, Store, std::sync::Arc<Delivered
     (harness, port, seen)
 }
 
-/// Judge report row: fold/landed_tests.rs `a_merge_the_image_cannot_follow_publishes_both_things_and_a_moved_handle`.
+/// Judge report row: fold/testing/landed_tests.rs `a_merge_the_image_cannot_follow_publishes_both_things_and_a_moved_handle`.
 /// **A merge tells the subscribers once, naming both the folded thing and its survivor, and that a
 /// handle moved.** (The order of the two names is not held: the fold named the folded thing first,
 /// the log names them in the order of its events, and a subscriber reads each.)
@@ -539,7 +539,7 @@ async fn a_merge_publishes_both_things_once_and_a_moved_handle_over_the_log() {
     assert!(names_changed, "a merge says a handle moved");
 }
 
-/// Judge report row: fold/landed_tests.rs `a_rename_the_image_cannot_follow_publishes_both_handles_and_a_moved_handle`.
+/// Judge report row: fold/testing/landed_tests.rs `a_rename_the_image_cannot_follow_publishes_both_handles_and_a_moved_handle`.
 #[tokio::test]
 async fn a_rename_publishes_both_handles_once_and_a_moved_handle_over_the_log() {
     let (_world, port, seen) = a_world_that_is_heard().await;
@@ -564,7 +564,7 @@ async fn a_rename_publishes_both_handles_once_and_a_moved_handle_over_the_log() 
     assert!(names_changed, "a rename says a handle moved");
 }
 
-/// Judge report row: fold/landed_tests.rs `a_write_of_the_log_path_publishes_what_it_touched`.
+/// Judge report row: fold/testing/landed_tests.rs `a_write_of_the_log_path_publishes_what_it_touched`.
 /// A capture publishes the one thing it touched, says no handle moved, and moves the
 /// generation the write summary serves.
 #[tokio::test]
@@ -699,7 +699,7 @@ async fn a_graph_with_mentions(
     (vec![homer, marge, dog, snowball], claim.address())
 }
 
-/// Judge report row: fold/reads_differential_tests.rs `no_read_serves_a_badge_and_every_one_serves_the_handle`.
+/// Judge report row: fold/testing/reads_differential_tests.rs `no_read_serves_a_badge_and_every_one_serves_the_handle`.
 /// **After the target of a mention is renamed, every read that serves text serves the new handle
 /// and no raw mention mark**: recall, the claim chains, the key histories and trails, the
 /// backing, the fields, both scans, the entity versions, the claims built on a claim, the
@@ -1029,7 +1029,7 @@ async fn a_holder_query_finds_a_role_a_survivor_and_a_plain_holder_over_the_log(
     );
 }
 
-/// Judge report row: fold/reads_differential_tests.rs `reads_children_matches_the_port`.
+/// Judge report row: fold/testing/reads_differential_tests.rs `reads_children_matches_the_port`.
 /// The children of a thing are exactly the thing filed under it, not an empty or unrelated list.
 #[tokio::test]
 async fn the_children_of_a_thing_are_the_thing_filed_under_it_over_the_log() {
@@ -1050,7 +1050,7 @@ async fn the_children_of_a_thing_are_the_thing_filed_under_it_over_the_log() {
     );
 }
 
-/// Judge report row: fold/reads_differential_tests.rs `reads_thought_writers_matches_the_port`.
+/// Judge report row: fold/testing/reads_differential_tests.rs `reads_thought_writers_matches_the_port`.
 /// The writers of a thread are the exact bot whose thought points at it, not only a count.
 #[tokio::test]
 async fn the_writers_of_a_thread_are_the_bot_whose_thought_points_at_it_over_the_log() {
@@ -1075,7 +1075,7 @@ async fn the_writers_of_a_thread_are_the_bot_whose_thought_points_at_it_over_the
     );
 }
 
-/// Judge report row: fold/reads_differential_tests.rs `reads_numbering_matches_the_port_with_a_taken_back_number`.
+/// Judge report row: fold/testing/reads_differential_tests.rs `reads_numbering_matches_the_port_with_a_taken_back_number`.
 /// After a number 7 is issued, taken back, and 3 is assigned, the next number stays 8, the
 /// member keeps 7 as retired, and the rename history holds the numbered spelling `/3`.
 #[tokio::test]

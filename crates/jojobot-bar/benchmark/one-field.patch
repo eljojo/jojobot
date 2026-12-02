@@ -88,10 +88,10 @@ index a978a5ede..7c94294b5 100644
          "provenance": "testimony",
          "receipt": {"confirmed": {"at": "message m1", "on": "2026-11-05"}},
          "recorded_at": "2026-11-05", "refs": ["k3"], "stale_after": "2026-12-01",
-diff --git a/crates/jojobot-adapters/src/dolt/memory.rs b/crates/jojobot-adapters/src/dolt/memory.rs
+diff --git a/crates/jojobot-adapters/src/dolt/testing_memory/mod.rs b/crates/jojobot-adapters/src/dolt/testing_memory/mod.rs
 index 1fece186b..62b887b45 100644
---- a/crates/jojobot-adapters/src/dolt/memory.rs
-+++ b/crates/jojobot-adapters/src/dolt/memory.rs
+--- a/crates/jojobot-adapters/src/dolt/testing_memory/mod.rs
++++ b/crates/jojobot-adapters/src/dolt/testing_memory/mod.rs
 @@ -1577,10 +1577,10 @@ impl DoltMemory {
      ) -> Result<(), MemoryError> {
          sqlx::query(
@@ -168,10 +168,10 @@ index 1fece186b..62b887b45 100644
          edge,
          fields,
          refs,
-diff --git a/crates/jojobot-adapters/src/dolt/memory/import_rows.rs b/crates/jojobot-adapters/src/dolt/memory/import_rows.rs
+diff --git a/crates/jojobot-adapters/src/dolt/testing_memory/import_rows.rs b/crates/jojobot-adapters/src/dolt/testing_memory/import_rows.rs
 index ee4d336ac..14fdbf3db 100644
---- a/crates/jojobot-adapters/src/dolt/memory/import_rows.rs
-+++ b/crates/jojobot-adapters/src/dolt/memory/import_rows.rs
+--- a/crates/jojobot-adapters/src/dolt/testing_memory/import_rows.rs
++++ b/crates/jojobot-adapters/src/dolt/testing_memory/import_rows.rs
 @@ -788,6 +788,7 @@ impl DoltMemory {
              recorded_at: fact.recorded_at,
              happened_at: fact.happened_at,
@@ -180,10 +180,10 @@ index ee4d336ac..14fdbf3db 100644
              stale_after: fact.stale_after,
              edge,
              derived_from,
-diff --git a/crates/jojobot-adapters/src/dolt/memory/seed_merge.rs b/crates/jojobot-adapters/src/dolt/memory/seed_merge.rs
+diff --git a/crates/jojobot-adapters/src/dolt/testing_memory/seed_merge.rs b/crates/jojobot-adapters/src/dolt/testing_memory/seed_merge.rs
 index 068e05e27..6359c6a4a 100644
---- a/crates/jojobot-adapters/src/dolt/memory/seed_merge.rs
-+++ b/crates/jojobot-adapters/src/dolt/memory/seed_merge.rs
+--- a/crates/jojobot-adapters/src/dolt/testing_memory/seed_merge.rs
++++ b/crates/jojobot-adapters/src/dolt/testing_memory/seed_merge.rs
 @@ -76,6 +76,7 @@ impl DoltMemory {
              recorded_at: account.recorded_at,
              happened_at: account.happened_at,
@@ -192,10 +192,10 @@ index 068e05e27..6359c6a4a 100644
              edge: account.edge,
              fields: account.fields,
              refs: account.refs,
-diff --git a/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs b/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs
+diff --git a/crates/jojobot-adapters/src/dolt/testing_memory/seed_rows.rs b/crates/jojobot-adapters/src/dolt/testing_memory/seed_rows.rs
 index ab01d3df1..b4dc0736e 100644
---- a/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs
-+++ b/crates/jojobot-adapters/src/dolt/memory/seed_rows.rs
+--- a/crates/jojobot-adapters/src/dolt/testing_memory/seed_rows.rs
++++ b/crates/jojobot-adapters/src/dolt/testing_memory/seed_rows.rs
 @@ -67,6 +67,7 @@ impl DoltMemory {
              recorded_at: fact.recorded_at,
              happened_at: fact.happened_at,
