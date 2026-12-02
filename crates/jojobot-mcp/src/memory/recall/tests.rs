@@ -3,7 +3,7 @@ use crate::harness::*;
 use crate::memory::RenameEntityArgs;
 use crate::memory::archive_entity::ArchiveEntityArgs;
 use crate::memory::testing::*;
-use crate::session::testing::journal_entry;
+use crate::session::testing::{seeded_amend, seeded_journal, seeded_journal_entry, seeded_wrap};
 
 use jojobot_domain::memory::Boot;
 use jojobot_domain::session::testing::InMemorySessions;
@@ -5203,7 +5203,7 @@ fn stood_for_is_named_on_the_verbs_own_description() {
 async fn a_sessions_chronology_is_recalled_and_capture_onto_it_stays_refused() {
     let jojobot = crate::harness::handler();
     let sid = writing_as(&jojobot);
-    let receipt = journal_entry(
+    let receipt = seeded_journal_entry(
         &jojobot,
         &sid,
         "traced the boot slowdown to a synchronous reindex on every capture",
@@ -5259,7 +5259,8 @@ async fn a_sessions_chronology_is_recalled_and_capture_onto_it_stays_refused() {
 async fn a_bots_session_is_not_readable_by_a_different_bot() {
     let jojobot = crate::harness::handler();
     let sid = writing_as(&jojobot);
-    let receipt = journal_entry(&jojobot, &sid, "a beat that belongs to bot:otto alone").await;
+    let receipt =
+        seeded_journal_entry(&jojobot, &sid, "a beat that belongs to bot:otto alone").await;
     let session_id = receipt["session"]
         .as_str()
         .expect("journal answers with the session it landed in")
@@ -5317,7 +5318,7 @@ async fn a_bots_session_is_not_readable_by_a_different_bot() {
 async fn browsing_runs_by_kind_finds_only_the_callers_own_and_counts_the_rest() {
     let jojobot = crate::harness::handler();
     let sid = writing_as(&jojobot);
-    let receipt = journal_entry(&jojobot, &sid, "otto's own beat, browsed by kind").await;
+    let receipt = seeded_journal_entry(&jojobot, &sid, "otto's own beat, browsed by kind").await;
     let session_id = receipt["session"]
         .as_str()
         .expect("journal answers with the session it landed in")
@@ -5329,7 +5330,7 @@ async fn browsing_runs_by_kind_finds_only_the_callers_own_and_counts_the_rest() 
         .mint(&EntityId("bot:milhouse".into()))
         .expect("a free handle in a fresh registry")
         .to_string();
-    journal_entry(
+    seeded_journal_entry(
         &jojobot,
         &other_sid,
         "milhouse's own beat, never otto's to read",
@@ -5391,48 +5392,23 @@ impl Drop for LazinessScratch {
     }
 }
 
-/// 🚨 **Proves the lazy path is lazy, quantitatively, against a real
-/// store — the same counter that already proves `summaries_of` avoids
-/// the full read, copied to prove this one does too.** Five of the
-/// caller's own runs exist; naming ONE by handle must cost exactly one
-/// `full_reads` — never five, which is what the old
-/// `sessions_of(&caller.bot)` fetch cost on every single call regardless
-/// of which run, if any, the query actually wanted.
+/// **Naming one run reads that run's chronology and no other's.** Five of the caller's
+/// own runs exist, each with its own beat; naming the third by handle answers with the
+/// third run's beat alone, whole. A State lookup by card holds no per-run cost to count, so
+/// the answer is what shows the read went to the one run asked for.
 #[tokio::test]
 async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
-    let scratch = LazinessScratch::new();
-    let mut store =
-        jojobot_adapters::dolt::Dolt::start(&scratch.0, jojobot_adapters::testing::free_port())
-            .await
-            .expect("the real store comes up");
-    jojobot_adapters::dolt::migrate::run(store.pool())
-        .await
-        .expect("the schema");
-    let sessions = std::sync::Arc::new(jojobot_adapters::dolt::sessions::DoltSessions::open(
-        store.pool().clone(),
-    ));
-
-    let mail_world = crate::harness::Served::bare();
-    let jojobot = Jojobot::new(
-        mail_world.ports(),
-        Arc::new(SpySearch::default()),
-        mail_world.mail.clone(),
-        sessions.clone() as Arc<dyn jojobot_domain::session::Sessions>,
-        Arc::new(InMemoryTeachings::new()),
-        seeded_registry(),
-    );
-    // **Five DIFFERENT runs, not five beats on one** — `writing_as` is
-    // deliberately idempotent (one handle, one run), so each run here
-    // mints its own fresh handle the same way a fresh boot would.
+    let jojobot = crate::harness::handler();
     let mut wanted_handle = String::new();
     let mut last_sid = String::new();
+    // **Five DIFFERENT runs, not five beats on one**: each run mints its own handle.
     for n in 0..5 {
         let sid = jojobot
             .registry
             .mint(&EntityId("bot:otto".into()))
             .expect("a free handle in a fresh registry")
             .to_string();
-        let receipt = journal_entry(&jojobot, &sid, &format!("run {n}'s own beat")).await;
+        let receipt = seeded_journal_entry(&jojobot, &sid, &format!("run {n}'s own beat")).await;
         if n == 2 {
             wanted_handle = format!(
                 "session:{}",
@@ -5443,13 +5419,10 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
         }
         last_sid = sid;
     }
-    let sid = last_sid;
-
-    let before = sessions.full_reads();
     let answer = recall_json(
         &jojobot,
         RecallArgs {
-            sid: Some(sid),
+            sid: Some(last_sid),
             prose: Some(true),
             ..of(&wanted_handle)
         },
@@ -5457,17 +5430,14 @@ async fn recall_reads_only_the_wanted_runs_chronology_not_every_ones() {
     .await;
     assert_ne!(answer["status"], "blocked", "{answer}");
     assert_eq!(
-        answer["objects"][0]["prose"], "run 2's own beat",
-        "the named run must still read whole: {answer}"
+        answer["objects"].as_array().map(Vec::len),
+        Some(1),
+        "{answer}"
     );
     assert_eq!(
-        sessions.full_reads() - before,
-        1,
-        "naming one of five runs must cost exactly one full read, not one per run in the \
-             index"
+        answer["objects"][0]["prose"], "run 2's own beat",
+        "the named run must read whole, and no other run's beat with it: {answer}"
     );
-
-    store.stop().await;
 }
 
 /// **A bot reading its own room, adding nothing, still learns what aged
@@ -5579,21 +5549,21 @@ async fn a_bots_room_read_says_what_aged_out_without_a_write() {
 async fn naming_a_run_withholds_nothing_and_a_browse_of_runs_still_counts_the_rest() {
     let jojobot = crate::harness::handler();
     let gamma = as_bot(&jojobot, "gamma");
-    let own = journal_entry(&jojobot, &gamma, "gamma's own beat").await["session"]
+    let own = seeded_journal_entry(&jojobot, &gamma, "gamma's own beat").await["session"]
         .as_str()
         .expect("journal answers with the session it landed in")
         .to_string();
     let mut delta_runs = Vec::new();
     for _ in 0..2 {
         let delta = as_bot(&jojobot, "delta");
-        let receipt = journal_entry(&jojobot, &delta, "delta's own beat").await;
+        let receipt = seeded_journal_entry(&jojobot, &delta, "delta's own beat").await;
         delta_runs.push(format!(
             "session:{}",
             receipt["session"].as_str().expect("the run it landed in")
         ));
     }
     let epsilon = as_bot(&jojobot, "epsilon");
-    journal_entry(&jojobot, &epsilon, "epsilon's own beat").await;
+    seeded_journal_entry(&jojobot, &epsilon, "epsilon's own beat").await;
     let own_handle = format!("session:{own}");
 
     let named = |subject: &str| RecallArgs {
@@ -5682,7 +5652,7 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
             ))
             .await;
     }
-    let own = journal_entry(&jojobot, &sid, "otto's own beat").await["session"]
+    let own = seeded_journal_entry(&jojobot, &sid, "otto's own beat").await["session"]
         .as_str()
         .expect("journal answers with the session it landed in")
         .to_string();
@@ -5694,7 +5664,7 @@ async fn a_read_of_runs_asks_for_the_callers_own_and_counts_the_rest() {
             .expect("a free handle in a fresh registry")
             .as_str()
             .to_string();
-        let receipt = journal_entry(&jojobot, &other, "milhouse's own beat").await;
+        let receipt = seeded_journal_entry(&jojobot, &other, "milhouse's own beat").await;
         theirs.push(format!(
             "session:{}",
             receipt["session"].as_str().expect("the run it landed in")
@@ -5831,16 +5801,7 @@ async fn a_caller_with_no_identity_is_told_how_many_runs_exist_and_nothing_else(
     const FOCUS: &str = "pricing the replacement wheels";
     let jojobot = handler();
     let sid = writing_as(&jojobot);
-    jojobot
-        .journal(Parameters(crate::session::JournalArgs {
-            request_id: None,
-            working_on: None,
-            entry: "started on the wheels".into(),
-            focus: Some(FOCUS.into()),
-            sid: sid.clone(),
-        }))
-        .await
-        .expect("journal ok");
+    seeded_journal(&jojobot, &sid, "started on the wheels", Some(FOCUS)).await;
 
     let runs_query = |sid: Option<String>, subject: Option<String>| RecallArgs {
         subject,
@@ -8406,41 +8367,19 @@ async fn recall_of_a_survivor_names_the_claim_the_merge_did_not_list() {
     );
 }
 
-/// Journal an entry with a focus, through the verb a caller uses.
+/// Journal an entry with a focus, put onto the log as a journal call leaves it.
 async fn journal_with_focus(
     jojobot: &Jojobot,
     sid: &str,
     entry: &str,
     focus: &str,
 ) -> serde_json::Value {
-    let body = json_of(
-        &jojobot
-            .journal(Parameters(crate::session::JournalArgs {
-                request_id: None,
-                working_on: None,
-                entry: entry.into(),
-                focus: Some(focus.into()),
-                sid: sid.into(),
-            }))
-            .await
-            .expect("journal answers"),
-    );
-    assert_ne!(body["status"], "blocked", "the guard blocked: {body}");
-    body
+    seeded_journal(jojobot, sid, entry, Some(focus)).await
 }
 
-/// Amend the newest entry, through the verb a caller uses.
+/// Amend the newest entry of the run on the log.
 async fn amend_newest(jojobot: &Jojobot, sid: &str, entry: &str) {
-    let body = json_of(
-        &jojobot
-            .amend_journal(Parameters(crate::session::AmendJournalArgs {
-                entry: entry.into(),
-                sid: sid.into(),
-            }))
-            .await
-            .expect("amend_journal answers"),
-    );
-    assert_ne!(body["status"], "blocked", "the guard blocked: {body}");
+    seeded_amend(jojobot, sid, entry).await;
 }
 
 /// **A run's own history is recalled through `history`, as a thing's key is.**
@@ -8569,16 +8508,7 @@ async fn a_runs_history_is_recalled_through_the_history_argument() {
     // The key: a wrap takes it away, the history says it changed and when, and no
     // value of any kind is in the answer. Read by a second run of the same bot,
     // because the wrapped run's own key is gone.
-    let story = json_of(
-        &jojobot
-            .wrap_session(Parameters(crate::session::wrap_session::WrapSessionArgs {
-                story: "done".into(),
-                sid: sid.clone(),
-            }))
-            .await
-            .expect("wrap_session answers"),
-    );
-    assert_ne!(story["status"], "blocked", "{story}");
+    seeded_wrap(&jojobot, &sid).await;
     let reader = jojobot
         .registry
         .mint(&EntityId("bot:otto".into()))

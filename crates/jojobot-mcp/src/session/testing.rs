@@ -1116,3 +1116,185 @@ pub(crate) async fn seed_unreadable(
         .await
         .expect("the unreadable row is kept");
 }
+
+/// **A beat put straight onto the log for the run a handle opens**, as a journal call leaves
+/// it: the run is seeded under the name the registry holds for the handle when the log has
+/// none, and the answer carries the run it landed in, as `journal` does.
+pub(crate) async fn seeded_journal_entry(
+    jojobot: &Jojobot,
+    sid: &str,
+    entry: &str,
+) -> serde_json::Value {
+    seeded_journal(jojobot, sid, entry, None).await
+}
+
+/// [`seeded_journal_entry`] with the focus the call sets: the first one is what the run
+/// begins on, and each later one is a change of focus.
+pub(crate) async fn seeded_journal(
+    jojobot: &Jojobot,
+    sid: &str,
+    entry: &str,
+    focus: Option<&str>,
+) -> serde_json::Value {
+    use jojobot_domain::log::{LogError, RunId, command::Prepared};
+    let held = jojobot
+        .registry
+        .lookup_key(sid)
+        .expect("the registry holds the handle");
+    let (bot, name) = (held.bot.0.clone(), held.name.0.clone());
+    let at = jiff::Timestamp::now();
+    // A run belongs to a bot the claims hold, so the fixture stands the bot up when the case
+    // never did.
+    let known = jojobot
+        .session_log
+        .read(|view| view.claims.resolve(&bot).is_some())
+        .expect("the State is lent");
+    if !known {
+        crate::memory::testing::ensure(jojobot, &bot).await;
+    }
+    // A run with no focus of its own begins on what its first entry says.
+    let began_on: String = focus.unwrap_or(entry).chars().take(200).collect();
+    seed_run(
+        jojobot,
+        bot.strip_prefix("bot:").unwrap_or(&bot),
+        &name,
+        &began_on,
+        at,
+    )
+    .await;
+    let (run, text) = (RunId(name.clone()), entry.to_string());
+    let focus = focus.map(str::to_string);
+    jojobot
+        .session_log
+        .execute(
+            None,
+            at,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |view| {
+                use jojobot_domain::log::sessions as reads;
+                let refuse =
+                    |e: jojobot_domain::session::SessionError| LogError::Refused(e.to_string());
+                let mut events = Vec::new();
+                if let Some(focus) = &focus {
+                    events.extend(
+                        reads::prepare_focus(view.sessions, &run, focus, at)
+                            .map_err(refuse)?
+                            .events,
+                    );
+                }
+                let held = reads::session(view.sessions, &run)
+                    .map_err(refuse)?
+                    .entries
+                    .len();
+                events.extend(
+                    reads::prepare_append(
+                        view.sessions,
+                        &run,
+                        jojobot_domain::session::EntryId(format!("e{}", held + 1)),
+                        jojobot_domain::session::NewEntry::manual(text, at, None),
+                    )
+                    .map_err(refuse)?
+                    .events,
+                );
+                Ok::<_, LogError>(Prepared {
+                    events,
+                    answer: ((), "seeded beat".to_string()),
+                })
+            },
+        )
+        .await
+        .expect("the beat is seeded");
+    serde_json::json!({ "session": name })
+}
+
+/// **The newest entry of the run a handle opens, amended** on the log.
+pub(crate) async fn seeded_amend(jojobot: &Jojobot, sid: &str, entry: &str) {
+    use jojobot_domain::log::{LogError, RunId, command::Prepared};
+    let name = jojobot
+        .registry
+        .lookup_key(sid)
+        .expect("the registry holds the handle")
+        .name
+        .0;
+    let (run, text) = (RunId(name), entry.to_string());
+    let at = jiff::Timestamp::now();
+    jojobot
+        .session_log
+        .execute(
+            None,
+            at,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |view| {
+                let prepared = jojobot_domain::log::sessions::prepare_amend_last(
+                    view.sessions,
+                    &run,
+                    &text,
+                    at,
+                )
+                .map_err(|e| LogError::Refused(e.to_string()))?;
+                Ok::<_, LogError>(Prepared {
+                    events: prepared.events,
+                    answer: ((), "amended seeded beat".to_string()),
+                })
+            },
+        )
+        .await
+        .expect("the beat is amended");
+}
+
+/// **The run a handle opens, given a key and then wrapped**, on the log: the wrap retires the
+/// key, which is the change a run's key history shows.
+pub(crate) async fn seeded_wrap(jojobot: &Jojobot, sid: &str) {
+    use jojobot_domain::log::sessions::{IssueKey, Verifier, prepare_close, prepare_issue_key};
+    use jojobot_domain::log::{LogError, RunId, command::Prepared};
+    let held = jojobot
+        .registry
+        .lookup_key(sid)
+        .expect("the registry holds the handle");
+    let run = RunId(held.name.0.clone());
+    let at = jiff::Timestamp::now();
+    jojobot
+        .session_log
+        .execute(
+            None,
+            at,
+            jojobot_domain::log::projection::Member::Sessions,
+            move |view| {
+                let refuse =
+                    |e: jojobot_domain::session::SessionError| LogError::Refused(e.to_string());
+                let bot = jojobot_domain::log::sessions::session(view.sessions, &run)
+                    .map_err(refuse)?
+                    .bot;
+                let mut events = prepare_issue_key(
+                    view.sessions,
+                    IssueKey {
+                        run: run.clone(),
+                        bot,
+                        verifier: Verifier::try_from("1".repeat(64)).expect("a lowercase hash"),
+                        minted_at: at,
+                        timezone: None,
+                        day: None,
+                    },
+                )
+                .map_err(refuse)?
+                .events;
+                events.extend(
+                    prepare_close(
+                        view.sessions,
+                        &run,
+                        jojobot_domain::session::SessionState::Wrapped,
+                        None,
+                        at,
+                    )
+                    .map_err(refuse)?
+                    .events,
+                );
+                Ok::<_, LogError>(Prepared {
+                    events,
+                    answer: ((), "wrapped seeded run".to_string()),
+                })
+            },
+        )
+        .await
+        .expect("the run is wrapped");
+}

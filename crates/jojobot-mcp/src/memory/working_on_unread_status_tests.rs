@@ -35,6 +35,14 @@ fn blind_to_the_instance(healthy: &Jojobot) -> Jojobot {
 async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_so() {
     let healthy = handler();
     make_bot(&healthy, "otto").await;
+    crate::session::testing::seed_run(
+        &healthy,
+        "otto",
+        crate::harness::TEST_RUN,
+        "the fixture run",
+        jiff::Timestamp::now(),
+    )
+    .await;
     ensure(&healthy, "work:phi").await;
     ensure(&healthy, "work:kappa").await;
     capture_ok(
@@ -132,6 +140,14 @@ async fn a_status_word_that_cannot_be_read_leaves_working_on_unfilled_and_says_s
 async fn a_shipped_now_over_an_unreadable_instance_record_fills_working_on() {
     let healthy = handler();
     make_bot(&healthy, "otto").await;
+    crate::session::testing::seed_run(
+        &healthy,
+        "otto",
+        crate::harness::TEST_RUN,
+        "the fixture run",
+        jiff::Timestamp::now(),
+    )
+    .await;
     ensure(&healthy, "work:phi").await;
     capture_ok(
         &healthy,

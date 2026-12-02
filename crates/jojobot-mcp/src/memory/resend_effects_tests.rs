@@ -59,6 +59,14 @@ async fn working_on(jojobot: &Jojobot) -> Option<String> {
 /// Owned work with a due moment, waiting its turn, and the address of its claim.
 async fn owned_work_with_a_due_moment(jojobot: &Jojobot) -> String {
     make_bot(jojobot, "otto").await;
+    crate::session::testing::seed_run(
+        jojobot,
+        "otto",
+        crate::harness::TEST_RUN,
+        "the fixture run",
+        jiff::Timestamp::now(),
+    )
+    .await;
     ensure(jojobot, "work:phi").await;
     let made = capture_ok(
         jojobot,

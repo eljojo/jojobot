@@ -4668,31 +4668,39 @@ impl Jojobot {
                     }
                     let id =
                         jojobot_domain::session::SessionId(object.entity.id.slug().to_string());
-                    let traced = if field == JOURNAL {
-                        let run = match self.sessions.read_session(&id).await {
-                            Ok(run) => run,
-                            Err(e) => return Some(session_declined_for(e, &id, caller_sid)),
-                        };
-                        let mut entries = Vec::with_capacity(run.entries.len());
-                        for entry in &run.entries {
-                            match self.sessions.journal_history(&id, &entry.id).await {
-                                Ok(wordings) => entries.push((entry.id.clone(), wordings)),
-                                Err(e) => return Some(session_declined_for(e, &id, caller_sid)),
+                    let read = self.session_log.read(|view| {
+                        use jojobot_domain::log::sessions as reads;
+                        let run = reads::session_by_card(
+                            view.sessions,
+                            &jojobot_domain::log::SessionCardId(id.as_str().to_string()),
+                        )?;
+                        if field == JOURNAL {
+                            let mut entries = Vec::with_capacity(run.entries.len());
+                            for entry in &run.entries {
+                                entries.push((
+                                    entry.id.clone(),
+                                    reads::journal_history(view.sessions, &run.run, &entry.id)?,
+                                ));
                             }
+                            let (entries, total) = trace_journal(entries, most, skip);
+                            Ok(graph::RunHistory::Journal { entries, total })
+                        } else {
+                            let changes = reads::session_history(view.sessions, &run.run)?;
+                            let (changes, total) = trace_field(field, &changes, most, skip);
+                            Ok(graph::RunHistory::Field {
+                                field: field.to_string(),
+                                changes,
+                                total,
+                            })
                         }
-                        let (entries, total) = trace_journal(entries, most, skip);
-                        graph::RunHistory::Journal { entries, total }
-                    } else {
-                        let changes = match self.sessions.session_history(&id).await {
-                            Ok(changes) => changes,
-                            Err(e) => return Some(session_declined_for(e, &id, caller_sid)),
-                        };
-                        let (changes, total) = trace_field(field, &changes, most, skip);
-                        graph::RunHistory::Field {
-                            field: field.to_string(),
-                            changes,
-                            total,
-                        }
+                    });
+                    let traced = match read.unwrap_or_else(|| {
+                        Err(jojobot_domain::session::SessionError::Unreadable {
+                            what: "the sessions State is not available".into(),
+                        })
+                    }) {
+                        Ok(traced) => traced,
+                        Err(e) => return Some(session_declined_for(e, &id, caller_sid)),
                     };
                     object.run_history = Some(traced);
                 }
