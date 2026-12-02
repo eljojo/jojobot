@@ -880,6 +880,29 @@ mod mid;
         );
     }
 
+    #[test]
+    fn a_path_attribute_that_climbs_out_of_the_repository_gates_nothing() {
+        let declarations = "\
+#[cfg(test)]
+#[path = \"../../../../crates/b/src/real.rs\"]
+mod real;
+";
+        assert!(gated_test_paths("crates/a/src/lib.rs", declarations).is_empty());
+    }
+
+    #[test]
+    fn a_path_attribute_with_an_empty_component_resolves_as_if_it_had_none() {
+        let declarations = "\
+#[cfg(test)]
+#[path = \"memory//../real.rs\"]
+mod real;
+";
+        assert_eq!(
+            gated_test_paths("crates/a/src/lib.rs", declarations),
+            vec!["crates/a/src/real.rs".to_string()]
+        );
+    }
+
     /// The shipped globs and fates, read from the shipped file and applied to
     /// real files in each pool, so an edit of a glob moves an entry's lines here.
     #[test]
