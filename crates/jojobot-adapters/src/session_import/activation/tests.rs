@@ -79,22 +79,19 @@ async fn session_import_activation_records_empty_baselines_once_with_a_durable_m
 }
 
 async fn counted_pool(name: &str) -> (sqlx::MySqlPool, Writer) {
-    use jojobot_domain::session::Sessions;
     let pool = crate::testing::shared_database(name).await.unwrap();
     let writer = writer(&pool).await;
-    let legacy =
-        crate::dolt::sessions::DoltSessions::open(pool.clone()).with_writer(writer.clone());
+    let legacy = super::super::legacy_rows::LegacyRows::new(&pool, Timestamp::UNIX_EPOCH);
     for index in 0..300 {
         legacy
-            .count_call(&jojobot_domain::usage::CallKey {
+            .call(&jojobot_domain::usage::CallKey {
                 bot: None,
                 run: None,
                 day: jiff::civil::date(2026, 1, 1),
                 verb: format!("alpha{index}"),
                 outcome: jojobot_domain::usage::CallOutcome::Landed,
             })
-            .await
-            .unwrap();
+            .await;
     }
     (pool, writer)
 }

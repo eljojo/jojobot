@@ -1,9 +1,9 @@
+use super::legacy_rows::{LegacyRows, LegacyRun};
 use super::*;
-use crate::dolt::sessions::DoltSessions;
 use jiff::{Timestamp, civil::date};
-use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::EntityId;
-use jojobot_domain::session::{CharterChange, MintedRun, NewEntry, NewSession, Sessions, Sid};
+use jojobot_domain::session::history::ChangeKind;
+use jojobot_domain::session::{CharterChange, EntryId, MintedRun, NewEntry, Sid};
 use jojobot_domain::usage::{CallKey, CallOutcome};
 
 #[tokio::test]
@@ -12,7 +12,9 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
         .await
         .unwrap();
     let at: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
-    let sessions = DoltSessions::open(pool.clone()).on_clock(Clock::stating(date(2026, 1, 1)));
+    let legacy = LegacyRows::new(&pool, at);
+    let card = "abc123";
+    let entry = EntryId("alpha1".into());
     let bot = EntityId("bot:alpha".into());
     let minted = MintedRun {
         name: Sid("beta".into()),
@@ -22,67 +24,62 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
         day: Some(date(2026, 1, 1)),
         minted_at: at,
     };
-    sessions.note_minted(&minted).await.unwrap();
-    let run = sessions
-        .begin(NewSession {
-            bot: bot.clone(),
-            sid: Sid("k3f9".into()),
-            focus: "working".into(),
-            started_at: at,
-            timezone: Some("UTC".into()),
-            started_on: None,
-            id: None,
-            key_hash: Some("b".repeat(64)),
-        })
-        .await
-        .unwrap();
-    let entry = sessions
-        .append(&run.id, NewEntry::manual("first", at, None))
-        .await
-        .unwrap();
-    sessions.amend_last(&run.id, "second").await.unwrap();
-    sessions.set_agent(&run.id, "gamma").await.unwrap();
-    sessions
-        .note_charter_change(
-            &bot,
+    legacy.minted(&minted).await;
+    legacy
+        .run(
+            card,
+            LegacyRun {
+                sid: "k3f9",
+                bot: bot.as_str(),
+                focus: "working",
+                started_at: at,
+                timezone: Some("UTC"),
+                started_on: None,
+                key_hash: Some("b".repeat(64)),
+            },
+        )
+        .await;
+    legacy
+        .entry(card, entry.as_str(), NewEntry::manual("first", at, None))
+        .await;
+    legacy.reword(card, entry.as_str(), "second").await;
+    legacy.agent(card, "gamma").await;
+    legacy
+        .charter(
+            bot.as_str(),
             CharterChange {
                 by: EntityId("bot:beta".into()),
                 at,
             },
             Some("k3f9"),
         )
-        .await
-        .unwrap();
-    sessions
-        .count_call(&CallKey {
+        .await;
+    legacy
+        .call(&CallKey {
             bot: Some(bot),
             run: Some("k3f9".into()),
             day: date(2026, 1, 1),
             verb: "recall".into(),
             outcome: CallOutcome::Landed,
         })
-        .await
-        .unwrap();
-    sessions
-        .add_served(&run.id, 17, date(2026, 1, 1))
-        .await
-        .unwrap();
+        .await;
+    legacy.served(card, 17, date(2026, 1, 1)).await;
     // This is the nullable shape that migrations before 0084 actually left.
     sqlx::query("INSERT INTO session_write (session, ordinal) VALUES (?, 50)")
-        .bind(run.id.as_str())
+        .bind(card)
         .execute(&pool)
         .await
         .unwrap();
     let mut tx = pool.begin().await.unwrap();
     let rows = read_rows(&mut tx).await.unwrap();
     assert_eq!(rows.sessions.len(), 1);
-    assert_eq!(rows.sessions[0]["id"].as_deref(), Some(run.id.as_str()));
+    assert_eq!(rows.sessions[0]["id"].as_deref(), Some(card));
     assert_eq!(rows.sessions[0]["agent"].as_deref(), Some("gamma"));
     assert_eq!(rows.sessions[0]["served_chars"].as_deref(), Some("17"));
     assert_eq!(rows.keys.len(), 1);
     assert_eq!(rows.keys[0]["name"].as_deref(), Some("beta"));
     assert_eq!(rows.entries.len(), 1);
-    assert_eq!(rows.entries[0]["id"].as_deref(), Some(entry.id.as_str()));
+    assert_eq!(rows.entries[0]["id"].as_deref(), Some(entry.as_str()));
     assert_eq!(rows.entries[0]["text"].as_deref(), Some("second"));
     assert_eq!(rows.wordings.len(), 2);
     assert_eq!(rows.wordings[0]["text"].as_deref(), Some("first"));
@@ -126,19 +123,39 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
     let state = jojobot_domain::log::sessions::State::replay(&events).unwrap();
     let imported = jojobot_domain::log::sessions::all_sessions(&state).unwrap();
     assert_eq!(imported.len(), 1);
+    // **The rows as seeded come back as the run**: its one entry in its newest wording, both
+    // wordings in order, and the records of the begin, the entry, its rewording and the agent,
+    // then the record no reader could name.
+    let held = &imported[0].entries;
+    assert_eq!(held.len(), 1, "{held:?}");
     assert_eq!(
-        imported[0].entries,
-        sessions.read_session(&run.id).await.unwrap().entries
+        (held[0].id.clone(), held[0].text.as_str()),
+        (entry.clone(), "second")
     );
     assert_eq!(imported[0].served_chars, 17);
+    let wordings = jojobot_domain::log::sessions::journal_history(&state, &imported[0].run, &entry)
+        .unwrap()
+        .into_iter()
+        .map(|w| (w.revision, w.text))
+        .collect::<Vec<_>>();
     assert_eq!(
-        jojobot_domain::log::sessions::journal_history(&state, &imported[0].run, &entry.id)
-            .unwrap(),
-        sessions.journal_history(&run.id, &entry.id).await.unwrap()
+        wordings,
+        [(1, "first".to_string()), (2, "second".to_string())]
     );
+    let kinds = jojobot_domain::log::sessions::session_history(&state, &imported[0].run)
+        .unwrap()
+        .into_iter()
+        .map(|h| (h.ordinal, h.changed))
+        .collect::<Vec<_>>();
     assert_eq!(
-        jojobot_domain::log::sessions::session_history(&state, &imported[0].run).unwrap(),
-        sessions.session_history(&run.id).await.unwrap()
+        kinds,
+        [
+            (1, Some(ChangeKind::Begin)),
+            (2, Some(ChangeKind::Entry)),
+            (3, Some(ChangeKind::AmendLast)),
+            (4, Some(ChangeKind::Agent)),
+            (50, None),
+        ]
     );
     assert!(state.import_completed());
     tx.rollback().await.unwrap();
@@ -268,21 +285,17 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
         let renamed = family::State::replay(&map_rows(&renamed, &known, &former).unwrap()).unwrap();
         assert_eq!(family::all_sessions(&renamed).unwrap()[0].bot, owner);
     }
-    sessions.reset_served(&run.id).await.unwrap();
-    sessions
-        .add_served(&run.id, 3, date(2026, 1, 2))
-        .await
-        .unwrap();
-    sessions
-        .count_call(&CallKey {
+    legacy.reset_served(card).await;
+    legacy.served(card, 3, date(2026, 1, 2)).await;
+    legacy
+        .call(&CallKey {
             bot: Some(EntityId("bot:alpha".into())),
             run: Some("k3f9".into()),
             day: date(2026, 1, 2),
             verb: "recall".into(),
             outcome: CallOutcome::Landed,
         })
-        .await
-        .unwrap();
+        .await;
     let mut tx = pool.begin().await.unwrap();
     let compacted = read_rows(&mut tx).await.unwrap();
     let mut state = family::State::replay(&map_rows(&compacted, &known, &[]).unwrap()).unwrap();
@@ -328,7 +341,7 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
     };
     let mut state = family::State::replay(&map_rows(&no_wordings, &known, &[]).unwrap()).unwrap();
     assert!(
-        family::journal_history(&state, &held.run, &entry.id)
+        family::journal_history(&state, &held.run, &entry)
             .unwrap()
             .is_empty()
     );
@@ -337,7 +350,7 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
         state.apply(event).unwrap();
     }
     assert_eq!(
-        family::journal_history(&state, &held.run, &entry.id).unwrap()[0].revision,
+        family::journal_history(&state, &held.run, &entry).unwrap()[0].revision,
         1
     );
 }

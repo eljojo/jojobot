@@ -90,6 +90,8 @@ pub async fn read_rows(tx: &mut Transaction<'_, MySql>) -> Result<Rows, ImportEr
 }
 
 #[cfg(test)]
+mod legacy_rows;
+#[cfg(test)]
 mod tests;
 
 mod mapper;

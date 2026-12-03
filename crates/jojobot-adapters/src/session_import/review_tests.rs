@@ -1,10 +1,9 @@
+use super::legacy_rows::{LegacyRows, LegacyRun};
 use super::*;
-use crate::dolt::sessions::DoltSessions;
-use jiff::{Timestamp, civil::date};
-use jojobot_domain::clock::Clock;
+use jiff::Timestamp;
 use jojobot_domain::log::sessions as family;
 use jojobot_domain::memory::{Entity, EntityId, NewEntity};
-use jojobot_domain::session::{NewEntry, NewSession, SessionState, Sessions, Sid, WrapWindow};
+use jojobot_domain::session::{NewEntry, SessionState, WrapWindow};
 
 async fn known() -> Vec<Entity> {
     let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
@@ -22,15 +21,18 @@ async fn known() -> Vec<Entity> {
     world.reads.list_entities(None).await.unwrap()
 }
 
-fn new_run(sid: &str) -> NewSession {
-    NewSession {
-        bot: EntityId("bot:alpha".into()),
-        sid: Sid(sid.into()),
-        focus: "working".into(),
-        started_at: "2026-01-01T00:00:00Z".parse().unwrap(),
-        timezone: Some("UTC".into()),
+fn begun() -> Timestamp {
+    "2026-01-01T00:00:00Z".parse().unwrap()
+}
+
+fn new_run(sid: &str) -> LegacyRun<'_> {
+    LegacyRun {
+        sid,
+        bot: "bot:alpha",
+        focus: "working",
+        started_at: begun(),
+        timezone: Some("UTC"),
         started_on: None,
-        id: None,
         key_hash: None,
     }
 }
@@ -40,73 +42,61 @@ async fn session_import_keeps_wrapped_agent_order_without_a_closing_entry() {
     let pool = crate::testing::shared_database("session_import_wrap_order")
         .await
         .unwrap();
-    let legacy = DoltSessions::open(pool.clone()).on_clock(Clock::stating(date(2026, 1, 1)));
-    let first = legacy.begin(new_run("k3f9")).await.unwrap();
-    legacy.set_agent(&first.id, "gamma").await.unwrap();
+    let legacy = LegacyRows::new(&pool, begun());
+    legacy.run("first1", new_run("k3f9")).await;
+    legacy.agent("first1", "gamma").await;
     let first_beat: Timestamp = "2026-01-01T10:00:00Z".parse().unwrap();
     legacy
-        .append(&first.id, NewEntry::manual("first", first_beat, None))
-        .await
-        .unwrap();
-    let later_close = legacy.clone().on_clock(Clock::stating(date(2026, 1, 2)));
-    later_close
-        .close(&first.id, SessionState::Wrapped)
-        .await
-        .unwrap();
-    let second = legacy.begin(new_run("cd34")).await.unwrap();
-    legacy.set_agent(&second.id, "gamma").await.unwrap();
+        .entry(
+            "first1",
+            "alpha1",
+            NewEntry::manual("first", first_beat, None),
+        )
+        .await;
+    // The first run is closed on a later day than the second run is.
+    legacy
+        .at("2026-01-02T00:00:00Z".parse().unwrap())
+        .close("first1", SessionState::Wrapped)
+        .await;
+    legacy.run("second", new_run("cd34")).await;
+    legacy.agent("second", "gamma").await;
     let second_beat: Timestamp = "2026-01-01T20:00:00Z".parse().unwrap();
     legacy
-        .append(&second.id, NewEntry::manual("second", second_beat, None))
-        .await
-        .unwrap();
-    legacy
-        .close(&second.id, SessionState::Wrapped)
-        .await
-        .unwrap();
-    let expected = legacy.wrapped_by_agent("gamma").await.unwrap().unwrap();
-    assert_eq!(expected.id, second.id);
-    assert!(expected.closing_entry().is_none());
+        .entry(
+            "second",
+            "beta12",
+            NewEntry::manual("second", second_beat, None),
+        )
+        .await;
+    legacy.close("second", SessionState::Wrapped).await;
     let mut tx = pool.begin().await.unwrap();
     let rows = read_rows(&mut tx).await.unwrap();
     tx.rollback().await.unwrap();
     let state = family::State::replay(&map_rows(&rows, &known().await, &[]).unwrap()).unwrap();
     let actual = family::wrapped_by_agent(&state, "gamma").unwrap().unwrap();
-    assert_eq!(actual.id.0, expected.id.as_str());
-    assert_eq!(actual.wrapped_at(), expected.wrapped_at());
+    assert_eq!(actual.id.0, "second");
+    assert!(actual.closing_entry().is_none());
+    assert_eq!(actual.wrapped_at(), second_beat);
     agent_order_with_tied_times(true).await;
 }
 
 async fn agent_order_with_tied_times(wrapped: bool) {
-    use jojobot_domain::session::SessionId;
-
     let database = if wrapped {
         "session_import_wrap_ties"
     } else {
         "session_import_live_ties"
     };
     let pool = crate::testing::shared_database(database).await.unwrap();
-    let legacy = DoltSessions::open(pool.clone()).on_clock(Clock::stating(date(2026, 1, 1)));
+    let legacy = LegacyRows::new(&pool, begun());
     for (card, sid, hash) in [("aaaaaa", "zzzz", 'a'), ("zzzzzz", "aaaa", 'b')] {
         let mut input = new_run(sid);
-        input.id = Some(SessionId(card.into()));
         input.key_hash = Some(hash.to_string().repeat(64));
-        let run = legacy.begin(input).await.unwrap();
-        assert_eq!(run.id.as_str(), card);
-        assert_eq!(run.sid.as_ref().unwrap().as_str(), sid);
-        legacy.set_agent(&run.id, "gamma").await.unwrap();
+        legacy.run(card, input).await;
+        legacy.agent(card, "gamma").await;
         if wrapped {
-            legacy.close(&run.id, SessionState::Wrapped).await.unwrap();
+            legacy.close(card, SessionState::Wrapped).await;
         }
     }
-    let expected = if wrapped {
-        legacy.wrapped_by_agent("gamma").await.unwrap().unwrap()
-    } else {
-        legacy.live_by_agent("gamma").await.unwrap().unwrap()
-    };
-    assert_eq!(expected.id.as_str(), "zzzzzz");
-    assert_eq!(expected.sid.as_ref().unwrap().as_str(), "aaaa");
-    assert!(expected.entries.is_empty());
     let mut tx = pool.begin().await.unwrap();
     let rows = read_rows(&mut tx).await.unwrap();
     tx.rollback().await.unwrap();
@@ -116,8 +106,10 @@ async fn agent_order_with_tied_times(wrapped: bool) {
     } else {
         family::live_by_agent(&state, "gamma").unwrap().unwrap()
     };
-    assert_eq!(actual.id.0, expected.id.as_str());
-    assert_eq!(actual.run.0, expected.sid.as_ref().unwrap().as_str());
+    // Start times tie; the run under the later card is the one named.
+    assert_eq!(actual.id.0, "zzzzzz");
+    assert_eq!(actual.run.0, "aaaa");
+    assert!(actual.entries.is_empty());
 }
 
 #[tokio::test]
@@ -130,17 +122,21 @@ async fn session_import_requires_a_current_key_for_a_wrapped_open_window() {
     let pool = crate::testing::shared_database("session_import_open_key")
         .await
         .unwrap();
-    let legacy = DoltSessions::open(pool.clone());
-    let run = legacy.begin(new_run("k3f9")).await.unwrap();
-    legacy.close(&run.id, SessionState::Wrapped).await.unwrap();
+    let legacy = LegacyRows::new(&pool, begun());
+    legacy.run("abc123", new_run("k3f9")).await;
+    legacy.close("abc123", SessionState::Wrapped).await;
     legacy
-        .set_wrap_window(&run.id, Some(WrapWindow::Open("wc-alpha".into())))
-        .await
-        .unwrap();
-    assert!(legacy.read_session(&run.id).await.unwrap().takes_writes());
+        .window("abc123", Some(WrapWindow::Open("wc-alpha".into())))
+        .await;
     let mut tx = pool.begin().await.unwrap();
     let rows = read_rows(&mut tx).await.unwrap();
     tx.rollback().await.unwrap();
+    // The run is wrapped with its window open, which is a run that takes writes.
+    assert_eq!(rows.sessions[0]["state"].as_deref(), Some("wrapped"));
+    assert_eq!(
+        rows.sessions[0]["wrap_window"].as_deref(),
+        Some(WrapWindow::Open("wc-alpha".into()).to_stored().as_str())
+    );
     let known = known().await;
     assert!(
         map_rows(&rows, &known, &[]).is_err(),
@@ -160,11 +156,11 @@ async fn session_import_keeps_a_wrapped_void_key_and_its_retired_trail() {
     let pool = crate::testing::shared_database("session_import_void_key")
         .await
         .unwrap();
-    let legacy = DoltSessions::open(pool.clone());
+    let legacy = LegacyRows::new(&pool, begun());
     let mut input = new_run("k3f9");
     input.key_hash = Some("a".repeat(64));
-    let run = legacy.begin(input).await.unwrap();
-    legacy.close(&run.id, SessionState::Wrapped).await.unwrap();
+    legacy.run("abc123", input).await;
+    legacy.close("abc123", SessionState::Wrapped).await;
     let retired_at: Timestamp = "2026-01-01T01:00:00Z".parse().unwrap();
     let trail = KeyTrail {
         retired: Some(RetiredKey {
@@ -175,21 +171,16 @@ async fn session_import_keeps_a_wrapped_void_key_and_its_retired_trail() {
         ..Default::default()
     };
     // The served wrap closes the run, then persists the void sentinel and trail.
-    legacy
-        .set_key_hash(&run.id, KEY_VOID, &trail)
-        .await
-        .unwrap();
+    legacy.key_trail("abc123", KEY_VOID, &trail).await;
     let mut tx = pool.begin().await.unwrap();
     let rows = read_rows(&mut tx).await.unwrap();
     tx.rollback().await.unwrap();
     assert_eq!(rows.sessions[0]["key_hash"].as_deref(), Some("void"));
     let known = known().await;
     let state = family::State::replay(&map_rows(&rows, &known, &[]).unwrap()).unwrap();
-    let imported = family::session_by_card(
-        &state,
-        &jojobot_domain::log::SessionCardId(run.id.0.clone()),
-    )
-    .unwrap();
+    let imported =
+        family::session_by_card(&state, &jojobot_domain::log::SessionCardId("abc123".into()))
+            .unwrap();
     assert!(state.import_completed());
     assert!(family::key_verifiers(&state, retired_at).is_empty());
     let retired = imported.key_trail.retired.unwrap();
@@ -208,9 +199,8 @@ async fn session_import_keeps_a_wrapped_void_key_and_its_retired_trail() {
     invalid.sessions[0].insert("key_hash".into(), Some("invalid".into()));
     assert!(map_rows(&invalid, &known, &[]).is_err());
     legacy
-        .set_wrap_window(&run.id, Some(WrapWindow::Open("wc-alpha".into())))
-        .await
-        .unwrap();
+        .window("abc123", Some(WrapWindow::Open("wc-alpha".into())))
+        .await;
     let mut tx = pool.begin().await.unwrap();
     let open = read_rows(&mut tx).await.unwrap();
     tx.rollback().await.unwrap();
