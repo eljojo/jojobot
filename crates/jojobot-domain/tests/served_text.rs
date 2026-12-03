@@ -10,7 +10,7 @@
 //! written, so one place reaches them all. The adapters crate is not read: it holds SQL.
 //!
 //! Raw strings are skipped: the orientation essay is markdown, and markdown
-//! indents on purpose. Adjacent literal pieces may indent after an explicit
+//! indents on purpose. Adjacent `concat!` literal pieces may indent after an explicit
 //! newline, which is how Markdown lists wrap. A literal is read as the compiler reads it: after a
 //! backslash and a newline, the whitespace that follows is not part of it.
 
@@ -55,8 +55,25 @@ fn space_runs(source: &str) -> Vec<String> {
     let mut test_item = false;
     let mut test_depth = None;
     let mut previous_literal = None;
+    let mut groups = Vec::new();
     while at < chars.len() {
         let c = chars[at];
+        match c {
+            '(' | '[' | '{' => {
+                let end = chars[..at]
+                    .iter()
+                    .rposition(|c| !c.is_whitespace())
+                    .map_or(0, |last| last + 1);
+                let concat = c == '('
+                    && chars[..end].ends_with(&['c', 'o', 'n', 'c', 'a', 't', '!'])
+                    && (end == 7 || !(chars[end - 8].is_alphanumeric() || chars[end - 8] == '_'));
+                groups.push(concat);
+            }
+            ')' | ']' | '}' => {
+                groups.pop();
+            }
+            _ => {}
+        }
         match c {
             '#' if chars[at..]
                 .starts_with(&['#', '[', 'c', 'f', 'g', '(', 't', 'e', 's', 't', ')', ']']) =>
@@ -145,12 +162,13 @@ fn space_runs(source: &str) -> Vec<String> {
                 }
             }
             '"' => {
-                let continues_line = previous_literal.is_some_and(|(end, newline)| {
-                    newline
-                        && chars[end + 1..at]
-                            .iter()
-                            .all(|c| c.is_whitespace() || *c == ',')
-                });
+                let continues_line = groups.last() == Some(&true)
+                    && previous_literal.is_some_and(|(end, newline)| {
+                        newline
+                            && chars[end + 1..at]
+                                .iter()
+                                .all(|c| c.is_whitespace() || *c == ',')
+                    });
                 at += 1;
                 let mut literal = String::new();
                 let start_line = line;
@@ -276,6 +294,12 @@ fn the_scanner_allows_markdown_indentation_only_after_an_explicit_newline() {
     assert_eq!(space_runs(middle).len(), 1);
     let escaped = "concat!(\"a line\\\\n\", \"  its continuation\")";
     assert_eq!(space_runs(escaped).len(), 1);
+}
+
+#[test]
+fn the_scanner_keeps_separate_strings_independent() {
+    let separate = r#"["alpha\n", "  beta"]"#;
+    assert_eq!(space_runs(separate).len(), 1);
 }
 
 /// **No sentence runs into the next.** A full stop, `!` or `?` straight after a
