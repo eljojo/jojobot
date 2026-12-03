@@ -344,15 +344,7 @@ async fn unstable_an_app_posts_to_the_operators_box_from_itself_and_to_no_other(
 
     // **A box that exists**, so the refusal below can only be the grant: to a
     // name no box answers to, the verb refuses first and the guard is never met.
-    served
-        .mailboxes
-        .create_mailbox(
-            &jojobot_domain::mailbox::MailboxName("alpha".into()),
-            &EntityId("bot:alpha".into()),
-            None,
-        )
-        .await
-        .expect("a box for the bot");
+    open_box(&served, "alpha", "bot:alpha").await;
     let (status, refused) = call(
         &served,
         &token,
