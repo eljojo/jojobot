@@ -56,7 +56,7 @@ async fn operator_post_policy_sends_a_report_through_the_manager_and_only_the_li
     head.event_with(
         "topic:instance",
         "who may page the operator",
-        json!({"operator": "person:milhouse", "operator_posters": "bot:assistant"}),
+        json!({"operator": "person:milhouse"}),
         &[],
     )
     .await;
@@ -93,7 +93,27 @@ async fn operator_post_policy_sends_a_report_through_the_manager_and_only_the_li
             .any(|message| message["id"] == report && message["body"] == "kilnreport"),
         "{inbox}"
     );
-    head.post("person:milhouse", "Kiln", "kilnreport").await;
+    head.event_with(
+        "topic:instance",
+        "who may page the operator",
+        json!({"operator_posters": "bot:gamma"}),
+        &[],
+    )
+    .await;
+    let refused = head
+        .refused(
+            "post_message",
+            json!({"to": "person:milhouse", "body": "kilnreport"}),
+        )
+        .await
+        .json();
+    assert_eq!(refused["wrote"], false, "{refused}");
+    assert_eq!(
+        refused["refusal_code"], "OperatorPostNotAllowed",
+        "{refused}"
+    );
+    assert_eq!(story.mail_held_by("person:milhouse").await, (0, 0, 0));
+    dev.post("person:milhouse", "Kiln", "kilnreport").await;
     assert_eq!(story.mail_held_by("person:milhouse").await, (1, 0, 0));
     story.page("person:milhouse").await.says("Kiln");
 }
