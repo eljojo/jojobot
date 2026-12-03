@@ -91,6 +91,97 @@ fn ordinals(values: impl IntoIterator<Item = u64>) -> Result<(), ApplyError> {
     Ok(())
 }
 
+/// **What an imported run must hold whatever the State holds**: ordinals that only rise, one
+/// wording of an entry per ordinal, no history ordinal twice, unreadable rows of its own run and
+/// one count a day. Admission and apply refuse the same images by asking this.
+pub(super) fn image_is_whole(image: &Imported) -> Result<(), ApplyError> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let run = &image.started.run;
+    ordinals(image.entries.iter().map(|entry| entry.ordinal))?;
+    ordinals(image.history.iter().map(|history| history.ordinal))?;
+    ordinals(image.unreadable.iter().map(|history| history.ordinal))?;
+    let mut ids = BTreeSet::new();
+    for item in &image.entries {
+        if !ids.insert(&item.entry.id) {
+            return Err(ApplyError::IdentityHeld);
+        }
+        ordinals(item.wordings.iter().map(|wording| wording.ordinal))?;
+    }
+    let mut all_history = BTreeSet::new();
+    for ordinal in image
+        .history
+        .iter()
+        .map(|h| h.ordinal)
+        .chain(image.unreadable.iter().map(|h| h.ordinal))
+    {
+        if !all_history.insert(ordinal) {
+            return Err(ApplyError::Ordinal);
+        }
+    }
+    if image.unreadable.iter().any(|h| &h.run != run) {
+        return Err(ApplyError::UnknownRun(run.clone()));
+    }
+    let mut days = BTreeMap::new();
+    for (day, chars) in &image.served_days {
+        if days.insert(*day, *chars).is_some() {
+            return Err(ApplyError::Ordinal);
+        }
+    }
+    Ok(())
+}
+
+/// **Whether a run's imported usage would apply**: an outcome a call makes, before the import
+/// completes, once per run, verb and outcome, and within the range of the run's count.
+pub(super) fn usage_admits(state: &State, usage: &ImportedRunUsage) -> Result<(), ApplyError> {
+    let outcome = crate::usage::CallOutcome::from_tokens(
+        &usage.outcome,
+        usage.fix_by.as_deref().unwrap_or(""),
+        usage.code.as_deref().unwrap_or(""),
+    )
+    .ok_or(ApplyError::Ordinal)?;
+    if state.import_completed()
+        || state
+            .imported_run_usage
+            .get(&usage.run)
+            .into_iter()
+            .flatten()
+            .any(|held| same_usage(held, usage))
+    {
+        return Err(ApplyError::IdentityHeld);
+    }
+    for held in super::run_calls(state, &usage.run).map_err(|_| ApplyError::Overflow)? {
+        if held.verb == usage.verb && held.outcome == outcome {
+            held.count
+                .checked_add(usage.calls)
+                .ok_or(ApplyError::Overflow)?;
+        }
+    }
+    Ok(())
+}
+
+/// One run's usage of one verb with one outcome.
+pub(super) fn same_usage(held: &ImportedRunUsage, usage: &ImportedRunUsage) -> bool {
+    held.run == usage.run
+        && held.verb == usage.verb
+        && held.outcome == usage.outcome
+        && held.fix_by == usage.fix_by
+        && held.code == usage.code
+}
+
+/// **Whether an imported charter would apply**: before the import completes, once per bot and
+/// source, with its history's ordinals rising.
+pub(super) fn charter_admits(state: &State, charter: &ImportedCharter) -> Result<(), ApplyError> {
+    if state.import_completed()
+        || state
+            .imported_charters
+            .get(&charter.bot)
+            .is_some_and(|sources| sources.contains_key(&charter.source))
+    {
+        return Err(ApplyError::IdentityHeld);
+    }
+    ordinals(charter.history.iter().map(|h| h.ordinal))
+}
+
 pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), ApplyError> {
     use super::state::{History, Key, Row, Wording};
     use std::collections::{BTreeMap, BTreeSet};
@@ -107,9 +198,7 @@ pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), 
     {
         return Err(ApplyError::IdentityHeld);
     }
-    ordinals(image.entries.iter().map(|entry| entry.ordinal))?;
-    ordinals(image.history.iter().map(|history| history.ordinal))?;
-    ordinals(image.unreadable.iter().map(|history| history.ordinal))?;
+    image_is_whole(image)?;
     let mut entries = Vec::new();
     let mut entry_ordinals = BTreeMap::new();
     let mut wordings = BTreeMap::new();
@@ -249,34 +338,7 @@ pub(super) fn apply_run_usage(
     state: &mut State,
     usage: &ImportedRunUsage,
 ) -> Result<(), ApplyError> {
-    let outcome = crate::usage::CallOutcome::from_tokens(
-        &usage.outcome,
-        usage.fix_by.as_deref().unwrap_or(""),
-        usage.code.as_deref().unwrap_or(""),
-    )
-    .ok_or(ApplyError::Ordinal)?;
-    if state.import_completed()
-        || state
-            .imported_run_usage
-            .get(&usage.run)
-            .into_iter()
-            .flatten()
-            .any(|held| {
-                held.verb == usage.verb
-                    && held.outcome == usage.outcome
-                    && held.fix_by == usage.fix_by
-                    && held.code == usage.code
-            })
-    {
-        return Err(ApplyError::IdentityHeld);
-    }
-    for held in super::run_calls(state, &usage.run).map_err(|_| ApplyError::Overflow)? {
-        if held.verb == usage.verb && held.outcome == outcome {
-            held.count
-                .checked_add(usage.calls)
-                .ok_or(ApplyError::Overflow)?;
-        }
-    }
+    usage_admits(state, usage)?;
     state
         .imported_run_usage
         .entry(usage.run.clone())
@@ -289,15 +351,7 @@ pub(super) fn apply_charter(
     state: &mut State,
     charter: &ImportedCharter,
 ) -> Result<(), ApplyError> {
-    if state.import_completed()
-        || state
-            .imported_charters
-            .get(&charter.bot)
-            .is_some_and(|sources| sources.contains_key(&charter.source))
-    {
-        return Err(ApplyError::IdentityHeld);
-    }
-    ordinals(charter.history.iter().map(|h| h.ordinal))?;
+    charter_admits(state, charter)?;
     if let Some(current) = &charter.current
         && state
             .charters

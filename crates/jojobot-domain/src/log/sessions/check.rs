@@ -1,7 +1,6 @@
 //! **Admission of a batch of session events**: what [`State::apply`] would refuse, asked of
 //! the State and the events before the batch is sealed. It borrows the State and keeps only
-//! what the batch itself changes. Of the imported events only a whole run is checked: the others
-//! are the boot's, written before the import completes, and apply never refuses them.
+//! what the batch itself changes, imported events included.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,6 +22,10 @@ struct Check<'a> {
     served: BTreeMap<(&'a RunId, Date), u64>,
     served_total: BTreeMap<&'a RunId, i128>,
     baselines: BTreeSet<&'a RunId>,
+    /// Whether the batch completed the import before the event at hand.
+    imported: bool,
+    usage_imported: Vec<&'a super::ImportedRunUsage>,
+    charters_imported: BTreeSet<(&'a crate::log::ObjectId, &'a str)>,
 }
 
 impl State {
@@ -211,22 +214,58 @@ impl<'a> Check<'a> {
                 self.baselines.insert(run);
                 self.served_total.insert(run, total + i128::from(*chars));
             }
-            // An imported run is the boot's, before the import completes: after it, or over a
-            // run or card already held, apply refuses it, so admission does.
+            // The imported events are the boot's, before the import completes: each is refused
+            // exactly where apply refuses it.
             SessionEvent::SessionImported(image) => {
+                let run = &image.started.run;
                 let card_held = self.cards.contains(&image.started.card)
                     || base.cards.contains_key(&image.started.card);
-                if base.imported || self.known(base, &image.started.run) || card_held {
+                let key_held = self.keys.contains_key(run) || base.keys.contains_key(run);
+                let verifier = image.key.as_ref().and_then(|key| key.verifier.as_ref());
+                if base.imported
+                    || self.imported
+                    || self.known(base, run)
+                    || card_held
+                    || key_held
+                    || verifier.is_some_and(|verifier| self.held(base, verifier))
+                {
                     return Err(ApplyError::IdentityHeld);
                 }
-                self.runs.insert(&image.started.run);
+                super::imported::image_is_whole(image)?;
+                self.runs.insert(run);
                 self.cards.insert(&image.started.card);
+                if let Some(key) = &image.key {
+                    self.keys.insert(run, key.verifier.as_ref());
+                    if let Some(verifier) = &key.verifier {
+                        self.verifiers.insert(verifier, true);
+                    }
+                }
             }
+            SessionEvent::RunUsageImported(usage) => {
+                if self.imported
+                    || self
+                        .usage_imported
+                        .iter()
+                        .any(|held| super::imported::same_usage(held, usage))
+                {
+                    return Err(ApplyError::IdentityHeld);
+                }
+                super::imported::usage_admits(base, usage)?;
+                self.usage_imported.push(usage);
+            }
+            SessionEvent::CharterImported(charter) => {
+                if self.imported
+                    || !self
+                        .charters_imported
+                        .insert((&charter.bot, charter.source.as_str()))
+                {
+                    return Err(ApplyError::IdentityHeld);
+                }
+                super::imported::charter_admits(base, charter)?;
+            }
+            SessionEvent::SessionsImportCompleted => self.imported = true,
             SessionEvent::CharterChangeNoted { .. }
-            | SessionEvent::UnreadableSessionImported(_)
-            | SessionEvent::RunUsageImported(_)
-            | SessionEvent::CharterImported(_)
-            | SessionEvent::SessionsImportCompleted => {}
+            | SessionEvent::UnreadableSessionImported(_) => {}
         }
         Ok(())
     }

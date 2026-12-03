@@ -125,3 +125,141 @@ fn a_batch_is_admitted_when_and_only_when_it_applies() {
         );
     }
 }
+
+fn imported(run: &str, card: &str) -> SessionEvent {
+    let mut begun = started();
+    begun.run = RunId(run.into());
+    begun.card = crate::log::SessionCardId(card.into());
+    SessionEvent::SessionImported(Box::new(Imported {
+        started: begun,
+        stored_sid: None,
+        state: crate::session::SessionState::Active,
+        agent: None,
+        stated_day: None,
+        window: Window::Closed,
+        charter_told: None,
+        displaced_by: None,
+        key: None,
+        entries: Vec::new(),
+        history: Vec::new(),
+        unreadable: Vec::new(),
+        served_total: 0,
+        served_days: Vec::new(),
+    }))
+}
+
+fn keyed(run: &str, card: &str, letter: char) -> SessionEvent {
+    let SessionEvent::SessionImported(mut image) = imported(run, card) else {
+        unreachable!()
+    };
+    image.key = Some(ImportedKey {
+        verifier: Some(hash(letter)),
+        retired: None,
+        taken_at: None,
+    });
+    SessionEvent::SessionImported(image)
+}
+
+fn with_history(run: &str, card: &str, ordinals: &[u64]) -> SessionEvent {
+    let SessionEvent::SessionImported(mut image) = imported(run, card) else {
+        unreachable!()
+    };
+    image.history = ordinals
+        .iter()
+        .map(|ordinal| ImportedHistory {
+            ordinal: *ordinal,
+            kind: Some("focus".into()),
+            value: Some("working".into()),
+            at: Some(at(1)),
+        })
+        .collect();
+    SessionEvent::SessionImported(image)
+}
+
+fn usage(verb: &str, outcome: &str) -> SessionEvent {
+    SessionEvent::RunUsageImported(ImportedRunUsage {
+        run: RunId("abc123".into()),
+        verb: verb.into(),
+        outcome: outcome.into(),
+        fix_by: None,
+        code: None,
+        calls: 1,
+    })
+}
+
+fn charter(source: &str) -> SessionEvent {
+    SessionEvent::CharterImported(ImportedCharter {
+        source: source.into(),
+        bot: ObjectId("alpha".into()),
+        current: None,
+        history: Vec::new(),
+    })
+}
+
+/// **An import batch is admitted exactly when applying it would succeed**: the boot writes
+/// these before the import completes, and a batch that admission lets through and apply
+/// refuses would leave the State half applied.
+#[test]
+fn an_import_batch_is_admitted_when_and_only_when_it_applies() {
+    let state = State::default();
+    let completed = SessionEvent::SessionsImportCompleted;
+    let cases: Vec<(&str, Vec<SessionEvent>)> = vec![
+        ("one imported run", vec![imported("abc123", "alpha")]),
+        (
+            "two runs on one card",
+            vec![imported("abc123", "alpha"), imported("def456", "alpha")],
+        ),
+        (
+            "a run after the import completed in the batch",
+            vec![completed.clone(), imported("abc123", "alpha")],
+        ),
+        (
+            "two runs on one verifier",
+            vec![keyed("abc123", "alpha", 'a'), keyed("def456", "beta", 'a')],
+        ),
+        (
+            "a history whose ordinals go back",
+            vec![with_history("abc123", "alpha", &[2, 1])],
+        ),
+        (
+            "a run's usage",
+            vec![imported("abc123", "alpha"), usage("recall", "landed")],
+        ),
+        (
+            "a usage with an outcome no call makes",
+            vec![imported("abc123", "alpha"), usage("recall", "lost")],
+        ),
+        (
+            "one usage twice",
+            vec![
+                imported("abc123", "alpha"),
+                usage("recall", "landed"),
+                usage("recall", "landed"),
+            ],
+        ),
+        (
+            "a usage after the import completed",
+            vec![
+                imported("abc123", "alpha"),
+                completed.clone(),
+                usage("recall", "landed"),
+            ],
+        ),
+        ("a charter", vec![charter("one")]),
+        ("one charter twice", vec![charter("one"), charter("one")]),
+        (
+            "a charter after the import completed",
+            vec![completed.clone(), charter("one")],
+        ),
+    ];
+    for (name, events) in cases {
+        let mut applied = state.clone();
+        let applies = events.iter().try_for_each(|event| applied.apply(event));
+        assert_eq!(
+            state.check(events.iter()).is_ok(),
+            applies.is_ok(),
+            "{name}: check says {:?}, apply says {applies:?}",
+            state.check(events.iter())
+        );
+    }
+}
