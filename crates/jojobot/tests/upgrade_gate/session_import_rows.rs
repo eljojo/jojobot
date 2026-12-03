@@ -106,7 +106,7 @@ async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
             )
         })
         .collect();
-        let history = sqlx::query(
+        let mut history: Vec<OldChange> = sqlx::query(
             "SELECT CAST(ordinal AS CHAR) AS ordinal, written_at, changed, value \
              FROM session_write WHERE session = ? ORDER BY ordinal",
         )
@@ -124,6 +124,8 @@ async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
             )
         })
         .collect();
+        // The ordinal is read as text, so the order is the number's.
+        history.sort_by_key(|change| change.0);
         let mut wordings: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for wording in sqlx::query(
             "SELECT entry, CAST(ordinal AS CHAR) AS ordinal, text, touched, written_at \
@@ -143,6 +145,9 @@ async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
                     parsed(cell(&wording, "touched")),
                     parsed(cell(&wording, "written_at")).unwrap(),
                 ));
+        }
+        for held in wordings.values_mut() {
+            held.sort_by_key(|wording: &OldWording| wording.0);
         }
         let retired = match (
             cell(&row, "retired_key_hash").filter(|hash| !hash.is_empty()),
