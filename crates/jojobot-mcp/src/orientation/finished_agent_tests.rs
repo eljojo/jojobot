@@ -868,7 +868,7 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
         log.read_from(Position(0), 100_000).await.unwrap().len(),
         batches_before
     );
-    assert!(jojobot.sessions.sessions_of(&bot).await.unwrap().is_empty());
+    assert!(crate::session::probes::runs_of(&jojobot, bot.as_str()).is_empty());
     assert!(
         jojobot
             .mailboxes
