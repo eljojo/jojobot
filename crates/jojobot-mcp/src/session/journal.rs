@@ -1510,6 +1510,61 @@ mod tests {
         assert!(!recalled.contains("@#"), "{recalled}");
     }
 
+    /// **A beat's wordings in a run's journal history read a renamed thing under its new
+    /// handle**: the history recall shows is rendered, never the stored link.
+    #[tokio::test]
+    async fn a_journal_history_reads_a_renamed_thing_under_its_new_handle() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted(&jojobot, "gamma").await;
+        jojobot
+            .add_entity(Parameters(AddEntityArgs {
+                sid: Some(sid.clone()),
+                ..add_args("thing", "kettle", "kettle")
+            }))
+            .await
+            .expect("the thing is added");
+        journal_entry(&jojobot, &sid, "looked at @thing:kettle").await;
+        jojobot
+            .amend_journal(Parameters(crate::session::AmendJournalArgs {
+                entry: "looked at @thing:kettle twice".into(),
+                sid: sid.clone(),
+            }))
+            .await
+            .expect("amend answers");
+        jojobot
+            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
+                request_id: None,
+                handle: "thing:kettle".into(),
+                to: "thing:teapot".into(),
+                parent: None,
+                recorded_at: None,
+                override_token: None,
+                override_reason: None,
+                sid: Some(sid.clone()),
+            }))
+            .await
+            .expect("rename answers");
+        let run = run_named(
+            &jojobot,
+            &jojobot.registry.lookup_key(&sid).expect("the run").name.0,
+        );
+        let history = json_of(
+            &jojobot
+                .recall(Parameters(crate::memory::recall::RecallArgs {
+                    subject: Some(format!("session:{}", run.id.0)),
+                    history: Some("journal".into()),
+                    sid: Some(sid),
+                    ..Default::default()
+                }))
+                .await
+                .expect("recall answers"),
+        )
+        .to_string();
+        assert!(history.contains("@thing:teapot twice"), "{history}");
+        assert!(!history.contains("@#"), "{history}");
+    }
+
     /// **A run whose card id is not its public name takes a beat**: an older build wrote cards
     /// under ids of their own, and a beat lands in the run the card belongs to.
     #[tokio::test]
