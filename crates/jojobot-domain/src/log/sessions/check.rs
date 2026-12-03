@@ -156,7 +156,7 @@ impl<'a> Check<'a> {
                         .get(run)?
                         .wordings
                         .get(entry)
-                        .map(|held| held.last().map_or(1, |w| w.ordinal))
+                        .map(|held| held.last().map_or(0, |w| w.ordinal))
                 });
                 let last = last.ok_or(ApplyError::UnknownEntry)?;
                 if *wording_ordinal != last + 1 {
@@ -234,6 +234,14 @@ impl<'a> Check<'a> {
                 super::imported::image_is_whole(image)?;
                 self.runs.insert(run);
                 self.cards.insert(&image.started.card);
+                // The run's entries and wordings are the run's from here on, as apply keeps them.
+                if let Some(last) = image.entries.iter().map(|item| item.ordinal).max() {
+                    self.entries.insert(run, last);
+                }
+                for item in &image.entries {
+                    let wording = item.wordings.last().map_or(0, |w| w.ordinal);
+                    self.wordings.insert((run, &item.entry.id), wording);
+                }
                 if let Some(key) = &image.key {
                     self.keys.insert(run, key.verifier.as_ref());
                     if let Some(verifier) = &key.verifier {

@@ -176,6 +176,60 @@ fn with_history(run: &str, card: &str, ordinals: &[u64]) -> SessionEvent {
     SessionEvent::SessionImported(image)
 }
 
+fn with_entry(run: &str, card: &str, wordings: &[u64]) -> SessionEvent {
+    let SessionEvent::SessionImported(mut image) = imported(run, card) else {
+        unreachable!()
+    };
+    image.entries = vec![ImportedEntry {
+        ordinal: 1,
+        entry: crate::session::JournalEntry {
+            id: EntryId("e1".into()),
+            at: at(1),
+            on: None,
+            text: "words".into(),
+            touched: None,
+            beat: None,
+            closing_focus: None,
+            closing: false,
+        },
+        wordings: wordings
+            .iter()
+            .map(|ordinal| ImportedWording {
+                ordinal: *ordinal,
+                text: "words".into(),
+                touched: None,
+                at: at(1),
+            })
+            .collect(),
+    }];
+    SessionEvent::SessionImported(image)
+}
+
+fn written(run: &str, name: &str, ordinal: u64) -> SessionEvent {
+    SessionEvent::JournalEntryWritten {
+        run: RunId(run.into()),
+        entry: EntryId(name.into()),
+        ordinal,
+        at: at(1),
+        on: None,
+        text: "words".into(),
+        beat: None,
+        closing: false,
+        closing_focus: None,
+    }
+}
+
+fn revised(run: &str, wording_ordinal: u64) -> SessionEvent {
+    SessionEvent::JournalEntryRevised {
+        run: RunId(run.into()),
+        entry: EntryId("e1".into()),
+        wording_ordinal,
+        text: "other words".into(),
+        touched: None,
+        at: at(2),
+    }
+}
+
 fn usage(verb: &str, outcome: &str) -> SessionEvent {
     SessionEvent::RunUsageImported(ImportedRunUsage {
         run: RunId("abc123".into()),
@@ -244,6 +298,39 @@ fn an_import_batch_is_admitted_when_and_only_when_it_applies() {
                 completed.clone(),
                 usage("recall", "landed"),
             ],
+        ),
+        (
+            "an entry after an imported entry of the same ordinal",
+            vec![
+                with_entry("abc123", "alpha", &[1]),
+                written("abc123", "e2", 1),
+            ],
+        ),
+        (
+            "an entry after an imported entry",
+            vec![
+                with_entry("abc123", "alpha", &[1]),
+                written("abc123", "e2", 2),
+            ],
+        ),
+        (
+            "an imported entry written again",
+            vec![
+                with_entry("abc123", "alpha", &[1]),
+                written("abc123", "e1", 2),
+            ],
+        ),
+        (
+            "a wording after an imported wording",
+            vec![with_entry("abc123", "alpha", &[1]), revised("abc123", 2)],
+        ),
+        (
+            "a wording that repeats an imported wording",
+            vec![with_entry("abc123", "alpha", &[1]), revised("abc123", 1)],
+        ),
+        (
+            "a first wording of an imported entry that kept none",
+            vec![with_entry("abc123", "alpha", &[]), revised("abc123", 1)],
         ),
         ("a charter", vec![charter("one")]),
         ("one charter twice", vec![charter("one"), charter("one")]),
