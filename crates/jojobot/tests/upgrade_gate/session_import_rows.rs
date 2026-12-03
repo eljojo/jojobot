@@ -50,8 +50,10 @@ struct Old {
     stated_day: Option<jiff::civil::Date>,
     served_chars: u64,
     charter_told_at: Option<jiff::Timestamp>,
-    /// Each entry's id, moment, text and whether it closed the run, in order.
-    entries: Vec<(String, jiff::Timestamp, String, bool)>,
+    /// Each entry as recorded, in order.
+    entries: Vec<jojobot_domain::session::JournalEntry>,
+    /// The hash of the key the run holds now, when it holds one.
+    key_hash: Option<String>,
     /// The stored wrap window: its state word and its code or hash.
     window: Option<String>,
     /// The key the newest one replaced, why and when; when the run was taken; by which run.
@@ -79,7 +81,7 @@ where
 async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
     let mut runs = Vec::new();
     for row in sqlx::query(
-        "SELECT id, sid, agent, bot, focus, started_at, state, timezone, started_on, \
+        "SELECT id, sid, key_hash, agent, bot, focus, started_at, state, timezone, started_on, \
          CAST(served_chars AS CHAR) AS served_chars, stated_day, charter_told_at, wrap_window, \
          retired_key_hash, retired_at, retired_by, taken_at, displaced_by FROM session ORDER BY id",
     )
@@ -89,21 +91,23 @@ async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
     {
         let card = cell(&row, "id").unwrap();
         let entries = sqlx::query(
-            "SELECT id, at, text, CAST(closing AS CHAR) AS closing FROM journal_entry \
-             WHERE session = ? ORDER BY ordinal",
+            "SELECT id, at, text, touched, beat, happened_on, closing_focus, \
+             CAST(closing AS CHAR) AS closing FROM journal_entry WHERE session = ? ORDER BY ordinal",
         )
         .bind(&card)
         .fetch_all(pool)
         .await
         .unwrap()
         .iter()
-        .map(|entry| {
-            (
-                cell(entry, "id").unwrap(),
-                parsed(cell(entry, "at")).unwrap(),
-                cell(entry, "text").unwrap_or_default(),
-                cell(entry, "closing").as_deref() == Some("1"),
-            )
+        .map(|entry| jojobot_domain::session::JournalEntry {
+            id: jojobot_domain::session::EntryId(cell(entry, "id").unwrap()),
+            at: parsed(cell(entry, "at")).unwrap(),
+            on: parsed(cell(entry, "happened_on")),
+            text: cell(entry, "text").unwrap_or_default(),
+            touched: parsed(cell(entry, "touched")),
+            beat: cell(entry, "beat").filter(|beat| !beat.is_empty()),
+            closing_focus: cell(entry, "closing_focus").filter(|focus| !focus.is_empty()),
+            closing: cell(entry, "closing").as_deref() == Some("1"),
         })
         .collect();
         let mut history: Vec<OldChange> = sqlx::query(
@@ -158,6 +162,8 @@ async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
             _ => None,
         };
         runs.push(Old {
+            key_hash: cell(&row, "key_hash")
+                .filter(|hash| !hash.is_empty() && hash != jojobot_domain::session::KEY_VOID),
             window: cell(&row, "wrap_window").filter(|window| !window.is_empty()),
             retired,
             taken_at: parsed(cell(&row, "taken_at")),
@@ -346,31 +352,20 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
         assert_eq!(new.served_chars, old.served_chars);
         assert_eq!(new.charter_told_at, old.charter_told_at);
         assert_eq!(family::public_name(&state, &new.run), old.sid.as_deref());
-        let entries: Vec<_> = new
-            .entries
-            .iter()
-            .map(|entry| {
-                (
-                    entry.id.0.clone(),
-                    entry.at,
-                    entry.text.clone(),
-                    entry.closing,
-                )
-            })
-            .collect();
-        let expected: Vec<_> = old
-            .entries
-            .iter()
-            .map(|(id, at, text, closing)| {
-                (
-                    id.clone(),
-                    *at,
-                    mention::resolved(&kinds, text, &known).unwrap(),
-                    *closing,
-                )
-            })
-            .collect();
-        assert_eq!(entries, expected);
+        let mut expected = old.entries.clone();
+        for entry in &mut expected {
+            entry.text = mention::resolved(&kinds, &entry.text, &known).unwrap();
+        }
+        assert_eq!(new.entries, expected, "{}", old.card);
+        if let Some(hash) = &old.key_hash {
+            let verifier = family::Verifier::try_from(hash.clone()).unwrap();
+            assert_eq!(
+                family::resolve_verifier(&state, &verifier, old.started_at),
+                Some(&new.run),
+                "{}",
+                old.card
+            );
+        }
         let window = |window: &family::Window| match window {
             family::Window::Closed => None,
             family::Window::Offered(verifier) => Some(("offered", verifier.as_str().to_string())),
@@ -434,6 +429,58 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
             .collect();
             assert_eq!(&wordings, held, "{} {entry}", old.card);
         }
+    }
+    // **The newest wrapped run each agent hosted**, read off the recorded runs: an agent
+    // hosts a run it is the agent of, now or in a recorded change, and a run wrapped at its
+    // closing entry, else at its last beat.
+    let mut newest: BTreeMap<String, (jiff::Timestamp, String)> = BTreeMap::new();
+    for old in before.iter().filter(|old| old.state.trim() == "wrapped") {
+        let closing = old
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| entry.closing)
+            .or_else(|| {
+                old.entries
+                    .iter()
+                    .rev()
+                    .find(|entry| entry.closing_focus.is_some())
+            });
+        let wrapped = closing.map_or_else(
+            || {
+                old.entries
+                    .iter()
+                    .map(|entry| {
+                        entry
+                            .touched
+                            .map_or(entry.at, |touched| touched.max(entry.at))
+                    })
+                    .max()
+                    .unwrap_or(old.started_at)
+            },
+            |entry| entry.at,
+        );
+        let hosts = old.agent.iter().cloned().chain(
+            old.history
+                .iter()
+                .filter(|change| change.1.as_deref() == Some("agent"))
+                .filter_map(|change| change.2.clone()),
+        );
+        for agent in hosts {
+            let held = newest.entry(agent).or_insert((wrapped, old.card.clone()));
+            if (wrapped, &old.card) > (held.0, &held.1) {
+                *held = (wrapped, old.card.clone());
+            }
+        }
+    }
+    for (agent, (_, card)) in &newest {
+        assert_eq!(
+            family::wrapped_by_agent(&state, agent)
+                .unwrap()
+                .map(|run| run.id.0),
+            Some(card.clone()),
+            "{agent}"
+        );
     }
     let mut actual_runs = BTreeMap::new();
     for name in run_calls
