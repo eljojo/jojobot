@@ -1,9 +1,8 @@
 //! **Mailboxes' test fixtures** — the boxes a test needs standing, the mail it
 //! needs sent, and the doubles that make a store fail on purpose.
 //!
-//! Named for the context they belong to, mirroring `jojobot_domain::mailbox::
-//! testing`. What builds a handler lives in [`crate::harness`]; what is ABOUT
-//! mailboxes lives here.
+//! Named for the context they belong to. What builds a handler lives in
+//! [`crate::harness`]; what is ABOUT mailboxes lives here.
 
 use super::*;
 use crate::harness::*;

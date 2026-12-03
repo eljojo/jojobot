@@ -73,10 +73,9 @@ impl std::fmt::Display for MailboxName {
     }
 }
 
-/// A message's id — minted by the store, opaque to the domain. Digits in the
-/// store adapter; validated as a narrow token here so an id arriving from a
-/// client can never carry a path segment, a quote, or a newline into a URL or a
-/// card.
+/// A message's id — drawn by `Mail` as a 16-character handle. Validated as a
+/// narrow token here so an id arriving from a client can never carry a path
+/// segment, a quote, or a newline into a URL or a card.
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]

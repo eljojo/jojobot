@@ -756,13 +756,13 @@ fn indexing(e: MemoryError) -> MailboxError {
 }
 
 /// **The mail half of the index reads what the mail State changed.** The writer
-/// delivers, after a write, the messages it wrote or changed and the State's new
-/// count. The index re-reads those messages through the same render a reader
-/// gets, so search holds what a reader sees.
+/// publishes appended ranges after a write. The index reads their mail events
+/// and re-reads affected messages through the same render a reader gets, so
+/// search holds what a reader sees.
 ///
-/// A write that changes no message (a box created or repointed) carries only the
-/// count: the index may hold other messages once a box changes owner, so the
-/// next refresh reads the board.
+/// A box repoint can change which messages the index holds, so its event
+/// rebuilds the board immediately. Other batches with no affected messages
+/// advance the index's position without reading the board.
 #[async_trait]
 impl crate::writer::publish::Subscriber for IndexedMailboxes {
     async fn changed(&self, changes: &[crate::writer::publish::Change]) {

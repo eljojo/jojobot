@@ -357,12 +357,10 @@ impl Jojobot {
             Ok(destination) => destination,
             Err(refused) => return Ok(refused),
         };
-        // **Read before the write, and before delivered_with_the_post drains
-        // it.** This is the true count for the sender right now — the same
-        // number the status bar would show them — captured so it can travel
-        // with the message to a reader, rather than living only in the
-        // sender's own answer where it never reaches anybody who did not send
-        // this.
+        // **Read before the write.** This supplies the sender's count to the
+        // message audit; `Mail::post` recounts and delivers the sender's waiting
+        // mail in one shared-State operation, so the stored count describes
+        // the mail waiting at that operation.
         let sender_mail_waiting_at_send = self.own_new_count(&caller.bot).await;
         // **Stamped here, alongside `sender_mail_waiting_at_send`.** A run's
         // record is made lazily by its first write, and a post can BE that

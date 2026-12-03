@@ -720,9 +720,9 @@ async fn closing_many_that_loses_the_race_to_a_replacement_does_not_count_the_or
     );
 }
 
-/// **A reply does not name as answered a message that was replaced after the
-/// reply looked at it.** The store left it as it is, so no close happened. The
-/// original is still new: only a new message can be replaced.
+/// **A reply does not name an already-superseded parent as answered.** The
+/// replacement runs during the sender's count read, before the reply-parent
+/// decision. No close happens, and the original stays superseded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reply_that_loses_the_race_to_a_replacement_does_not_claim_to_close_it() {
     let (jojobot, store) = superseding_handler();

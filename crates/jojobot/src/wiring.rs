@@ -12,8 +12,8 @@
 //!
 //! The claims log supplies the State behind concrete read and write handles.
 //! [`assemble_index`] builds search over those reads and the writer's publication.
-//! [`assemble_ports`] adds the mailbox and session images, mention resolvers and
-//! indexes. Bootstrap reads retained SQL declarations before the State is available;
+//! [`assemble_ports`] indexes mail and session runs over the writer's shared State.
+//! Bootstrap reads retained SQL declarations before the State is available;
 //! serving reads use the State after the boot publishes it.
 
 use jojobot_domain::log::mail::Mail;
@@ -729,8 +729,8 @@ pub async fn boot_store_observed(
 
     // **The search index fills from the State once the reconcile above has bound what this
     // build supplies**, so every supplied record is in it. The ledgers are open and the State
-    // holds every claim. Mail and the runs fill beside it, because a mention in either is
-    // rendered from that State.
+    // holds every claim. The mail and run search indexes fill beside it, because a mention
+    // in either is rendered from that State.
     fill_search(&indexed).await;
     fill_mail_search(&wired.mail_index).await;
     fill_session_search(&wired.session_runs).await;

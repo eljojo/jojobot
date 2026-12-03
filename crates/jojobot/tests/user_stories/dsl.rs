@@ -842,10 +842,9 @@ impl Story {
     /// [`Story::spawn_with`] over a list of skills: the shipped one for every
     /// story but the one that watches a scope no shipped skill has.
     ///
-    /// **A story over the log serves from one [`LogStack`](crate::support::log_stack::LogStack)**:
-    /// the reads, the writes, the search and the names a mention resolves against are the
-    /// stack's, and a restart boots a stack over the same log. A story over the fake keeps
-    /// the memory stack the binary used to build.
+    /// **A story serves from one [`LogStack`](crate::support::log_stack::LogStack)**: the
+    /// reads, the writes, the search and the names a mention resolves against are the stack's,
+    /// and a restart boots a stack over the same log.
     #[allow(clippy::too_many_arguments)]
     async fn spawn_serving(
         bot: &str,
@@ -2628,8 +2627,9 @@ impl Session {
         .await;
     }
 
-    /// Leave work in another bot's box. The shape of a request: it writes
-    /// without reading, so it takes no delivery and obliges nobody.
+    /// Leave work in another bot's box, through the served `post_message`. The post
+    /// obliges nobody in that box, and it takes delivery of the sender's own waiting mail,
+    /// as every served post does.
     pub async fn post(&self, mailbox: &str, subject: &str, body: &str) -> String {
         let sent = self
             .write(
