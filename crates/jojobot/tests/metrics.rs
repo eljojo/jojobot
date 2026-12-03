@@ -325,7 +325,7 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
         has(
             &all,
             "jojobot_store_operation_duration_seconds",
-            &[("rail", "sessions"), ("outcome", "ok")]
+            &[("rail", "teachings"), ("outcome", "ok")]
         ),
         "the production assembly installed the observer: {text}"
     );
