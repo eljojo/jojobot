@@ -931,9 +931,9 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
+use jojobot_adapters::session_import::legacy_rows::{LegacyRows, LegacyRun};
 use jojobot_adapters::teaching_log::LoggedTeachings;
 use jojobot_adapters::testing::TestStore;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
@@ -947,8 +947,6 @@ use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, EntityPatch, FactAddress, FactPatch, MemoryError, NewEntity,
     NewFact, Provenance, Receipt, Standing,
 };
-use jojobot_domain::session::testing::contract as sessions;
-use jojobot_domain::session::{NewEntry, NewSession, SessionError, SessionState, Sessions, Sid};
 use jojobot_domain::teaching::testing::contract as teachings;
 
 /// The contract bridge over the log handles a served store uses.
@@ -977,275 +975,6 @@ async fn badge_of(pool: &sqlx::MySqlPool, handle: &str) -> String {
         .await
         .expect("the entity row is readable")
         .expect("a created entity is given a badge")
-}
-
-#[tokio::test]
-async fn dolt_names_the_writer_and_run_of_each_key_write() {
-    let pool = shared_database("keyorigin").await.unwrap();
-    booted(&pool).await;
-    memory::a_keys_history_names_the_writer_and_run_with_sessions(
-        &folded_over(&pool).await,
-        &DoltSessions::open(pool),
-    )
-    .await;
-}
-
-/// **The contract's cases, each against a store of its own.**
-///
-/// `fresh` is synchronous and opening a store is not, so the stores are opened
-/// up front and handed out one per case. The count is deliberately larger than
-/// the contract, and running out is a loud failure rather than a reused store:
-/// two cases sharing one store would let one case's rows satisfy another's
-/// assertions, which is the failure mode this isolation exists to prevent.
-#[tokio::test]
-async fn dolt_satisfies_the_session_contract() {
-    let scratch = Scratch::new("sessions");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-
-    // **More databases than `run_all` opens**: each case takes one, and a case
-    // added without raising this would run out of them. The room is the number of
-    // cases and room to add a dozen more.
-    const ROOM: usize = 56;
-    let mut prepared = Vec::with_capacity(ROOM);
-    for n in 0..ROOM {
-        let pool = migrated_database(&store, &format!("case{n}"))
-            .await
-            .expect("a database of this case's own");
-        migrate::run(&pool).await.expect("the schema");
-        booted(&pool).await;
-        booted(&pool).await;
-        prepared.push(DoltSessions::open(pool));
-    }
-
-    let handed = AtomicUsize::new(0);
-    let fresh = || {
-        let n = handed.fetch_add(1, Ordering::SeqCst);
-        prepared.get(n).cloned().unwrap_or_else(|| {
-            panic!(
-                "the contract has more cases than this suite prepared stores for \
-                 ({ROOM}). Raise ROOM — never let two cases share one store, or one \
-                 case's rows start satisfying another's assertions."
-            )
-        })
-    };
-
-    sessions::run_all(fresh).await;
-
-    store.stop().await;
-}
-
-/// TEMPORARY(9.3.6) `q-936-sessions-as-events` kept witness: W: counter bypass racer (calls).
-/// **The store keeps every add itself, whoever calls it.** No write gate sits
-/// above the store here: 24 calls counted at the same moment under one key are
-/// 24 in the row, because the real store alone would merge concurrent adds to
-/// one row by keeping one and refuse none.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn calls_counted_at_once_through_the_store_alone_are_all_counted() {
-    use jojobot_domain::usage::{CallKey, CallOutcome};
-    let pool = shared_database("counts_alone")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    let sessions = Arc::new(DoltSessions::open(pool));
-    let key = CallKey {
-        bot: Some(EntityId("bot:gamma".to_string())),
-        day: "2026-09-30".parse().expect("a day"),
-        verb: "recall".to_string(),
-        outcome: CallOutcome::Landed,
-        run: None,
-    };
-    let mut counting = tokio::task::JoinSet::new();
-    for _ in 0..24 {
-        let sessions = sessions.clone();
-        let key = key.clone();
-        counting.spawn(async move { sessions.count_call(&key).await });
-    }
-    while let Some(done) = counting.join_next().await {
-        done.expect("the task ran").expect("the count was kept");
-    }
-    let held = sessions.call_counts().await.expect("the counts read");
-    assert_eq!(held.len(), 1, "one row for the one key: {held:?}");
-    assert_eq!(held[0].key, key, "{held:?}");
-    assert_eq!(held[0].count, 24, "{held:?}");
-}
-
-/// TEMPORARY(9.3.6) `q-936-sessions-as-events` kept witness: W: counter bypass racer (served).
-/// **A served total is kept in full through the store alone.** 24 adds to one
-/// run at the same moment leave the run's total and the total of its day both
-/// at the sum of the 24, with no write gate above the store.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn served_added_at_once_through_the_store_alone_is_all_kept() {
-    let pool = shared_database("served_alone")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let sessions = Arc::new(DoltSessions::open(pool));
-    let run = sessions
-        .begin(NewSession {
-            bot: EntityId("bot:gamma".to_string()),
-            sid: Sid("sa01".into()),
-            focus: "being served".into(),
-            started_at: sessions::epoch(),
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
-    let day = date(2026, 9, 2);
-    let mut adding = tokio::task::JoinSet::new();
-    for _ in 0..24 {
-        let sessions = sessions.clone();
-        let id = run.id.clone();
-        adding.spawn(async move { sessions.add_served(&id, 10, day).await });
-    }
-    while let Some(done) = adding.join_next().await {
-        done.expect("the task ran").expect("the add was kept");
-    }
-    let read = sessions.read_session(&run.id).await.expect("read ok");
-    assert_eq!(read.served_chars, 240, "the run's total");
-    let days = sessions.served_days().await.expect("the days read");
-    assert_eq!(days.len(), 1, "one row for the one day: {days:?}");
-    assert_eq!(days[0].chars, 240, "the day's total: {days:?}");
-}
-
-/// TEMPORARY(9.3.6) `q-936-sessions-as-events` kept witness: W: counter bypass racer (reset).
-/// **A reset racing adds through the store alone loses nothing.** Adds and resets
-/// of one run are issued at the same moment, with no write gate above the store.
-/// What the resets recorded, plus what the run holds afterwards, is everything
-/// that was added: an add that lands between a reset's read of the total and its
-/// zeroing would be in neither.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_reset_racing_adds_through_the_store_alone_loses_nothing() {
-    let pool = shared_database("reset_racing")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let sessions = Arc::new(DoltSessions::open(pool));
-    let run = sessions
-        .begin(NewSession {
-            bot: EntityId("bot:gamma".to_string()),
-            sid: Sid("sa01".into()),
-            focus: "being served".into(),
-            started_at: sessions::epoch(),
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
-    let day = date(2026, 9, 2);
-    let mut racing = tokio::task::JoinSet::new();
-    for n in 0..60 {
-        let sessions = sessions.clone();
-        let id = run.id.clone();
-        if n % 6 == 5 {
-            racing.spawn(async move { sessions.reset_served(&id).await });
-        } else {
-            racing.spawn(async move { sessions.add_served(&id, 10, day).await });
-        }
-    }
-    while let Some(done) = racing.join_next().await {
-        done.expect("the task ran").expect("the write was kept");
-    }
-    let added = 50 * 10;
-    let read = sessions.read_session(&run.id).await.expect("read ok");
-    let history = sessions
-        .session_history(&run.id)
-        .await
-        .expect("the history reads");
-    let set_back: u64 = jojobot_domain::session::resets_of(&history, None)
-        .iter()
-        .map(|reset| reset.total)
-        .sum();
-    assert_eq!(
-        read.served_chars + set_back,
-        added,
-        "the resets set back {set_back} and the run holds {}",
-        read.served_chars
-    );
-}
-
-/// **Every charter change is kept, in the order it was made, whoever made it.**
-/// A change by another identity and then one by the bot itself leave two rows,
-/// each naming who changed it and from which run. The table the reads answer
-/// from still holds the change by another alone.
-#[tokio::test]
-async fn a_charter_changed_by_another_bot_and_then_by_the_bot_itself_leaves_two_rows() {
-    let pool = shared_database("charter_writes")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let sessions = DoltSessions::open(pool.clone());
-    let bart = EntityId("bot:bart".into());
-    let lisa = EntityId("bot:lisa".into());
-    let by_lisa = sessions::epoch() + jiff::SignedDuration::from_secs(100);
-    let by_homer = sessions::epoch() + jiff::SignedDuration::from_secs(200);
-
-    sessions
-        .note_charter_change(
-            &bart,
-            jojobot_domain::session::CharterChange {
-                by: lisa.clone(),
-                at: by_lisa,
-            },
-            Some("run-lisa"),
-        )
-        .await
-        .expect("another identity's change is kept");
-    sessions
-        .note_charter_change(
-            &bart,
-            jojobot_domain::session::CharterChange {
-                by: bart.clone(),
-                at: by_homer,
-            },
-            Some("run-bart"),
-        )
-        .await
-        .expect("the bot's own change is kept");
-
-    let rows: Vec<(String, i32, String, Option<String>, String)> = sqlx::query_as(
-        "SELECT bot, ordinal, changed_by, changed_by_session, changed_at
-         FROM charter_change_write ORDER BY bot, ordinal",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("the writes read");
-    let moments: Vec<jiff::Timestamp> = rows
-        .iter()
-        .map(|row| row.4.parse().expect("a stored moment"))
-        .collect();
-    assert_eq!(
-        rows.iter()
-            .map(|(bot, ordinal, by, session, _)| (
-                bot.as_str(),
-                *ordinal,
-                by.as_str(),
-                session.as_deref()
-            ))
-            .collect::<Vec<_>>(),
-        vec![
-            ("bot:bart", 1, "bot:lisa", Some("run-lisa")),
-            ("bot:bart", 2, "bot:bart", Some("run-bart")),
-        ]
-    );
-    assert_eq!(moments, vec![by_lisa, by_homer]);
-    assert_eq!(
-        sessions.charter_change_of(&bart).await.expect("read ok"),
-        Some(jojobot_domain::session::CharterChange {
-            by: lisa,
-            at: by_lisa
-        }),
-        "the read still answers with the change by another"
-    );
 }
 
 /// **Every declaration a caller makes of a type is kept, in the order it was
@@ -1368,77 +1097,6 @@ async fn a_type_declared_and_redeclared_twice_leaves_three_writes_in_order() {
             .collect::<Vec<_>>(),
         vec!["flavor", "glaze", "sprinkles"],
         "the declaration the reads answer with is the newest"
-    );
-}
-
-/// TEMPORARY(9.3.6) `q-936-sessions-as-events` kept witness: Session race (nondeterministic: harden or drop).
-/// 🚨 **A conflict is not a store failure, and the caller must be told
-/// which one happened — the session rail's own copy of the memory rail's
-/// case.** A batch of concurrent `set_focus` calls on one session's own
-/// card — the same row, every time. Dolt's own optimistic concurrency
-/// rejects every commit but the racers that do not overlap it, with
-/// SQLSTATE `40001`, and a rejected one must read back as
-/// [`SessionError::Conflict`], never [`SessionError::Store`].
-///
-/// **A batch, not a single pair.** `append` inserts a fresh row per call and
-/// does not reproduce this reliably even at high concurrency, because two
-/// inserts with nothing in common give Dolt's optimistic concurrency
-/// nothing to catch — proven empirically before this landed. `set_focus`
-/// writes the one row every racer shares, and a handful of them
-/// concurrently is enough to force a real commit-time collision.
-///
-/// **Against the real store on purpose** — see the memory rail's own case
-/// for why an in-memory double cannot exercise this branch.
-#[tokio::test]
-async fn a_session_write_that_conflicts_with_another_is_told_apart_from_a_failed_store() {
-    let pool = shared_database("session_conflict_not_a_failure")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let sessions_store = DoltSessions::open(pool);
-
-    let bot = EntityId("bot:conflict-not-a-failure".into());
-    let started = sessions::epoch();
-    let session = sessions_store
-        .begin(NewSession {
-            bot,
-            sid: Sid("cnf1".into()),
-            focus: "working".into(),
-            started_at: started,
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
-
-    let mut handles = Vec::new();
-    for i in 0..8 {
-        let racer = sessions_store.clone();
-        let id = session.id.clone();
-        handles.push(tokio::spawn(async move {
-            racer.set_focus(&id, &format!("racer {i}")).await
-        }));
-    }
-    let mut landed = 0;
-    let mut conflicted = 0;
-    for handle in handles {
-        match handle.await.expect("a racer task must not panic") {
-            Ok(_) => landed += 1,
-            Err(SessionError::Conflict) => conflicted += 1,
-            Err(other) => panic!(
-                "a racer failed with something other than Conflict, which is the one shape \
-                 this proves must not happen: {other:?}"
-            ),
-        }
-    }
-    assert!(landed >= 1, "at least one racer must land");
-    assert!(
-        conflicted >= 1,
-        "this case is supposed to exercise the real conflict, and without one there is \
-         nothing here for SessionError::Conflict to be proven against"
     );
 }
 
@@ -1682,127 +1340,6 @@ async fn an_alias_survives_a_rename_and_a_search_still_finds_it_by_nickname() {
             .iter()
             .any(|h| matches!(h, Hit::Entity { entity, .. } if entity.id == now)),
         "the nickname does not find the renamed entity: {after:?}",
-    );
-}
-
-/// 🚨 **An entry written before the closing mark existed reads as not
-/// closing.** The row is inserted the way an older build wrote it, without the
-/// column, so the store's default is what answers; a run whose entries are all
-/// from before the mark has no closing entry, and the reader keeps its last entry
-/// as its story.
-#[tokio::test]
-async fn a_journal_entry_written_before_the_closing_mark_reads_as_not_closing() {
-    let pool = shared_database("journal_entry_before_the_closing_mark")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let sessions_store = DoltSessions::open(pool.clone());
-    let session = sessions_store
-        .begin(NewSession {
-            bot: EntityId("bot:conflict-not-a-failure".into()),
-            sid: Sid("cnf2".into()),
-            focus: "a run from before".into(),
-            started_at: sessions::epoch(),
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
-    sqlx::query(
-        "INSERT INTO journal_entry (session, id, ordinal, at, text, touched, beat, happened_on, \
-         closing_focus) VALUES (?, 'legacy-1', 1, '2026-01-01T00:00:00Z', 'the story it ended on', \
-         NULL, NULL, NULL, NULL)",
-    )
-    .bind(session.id.as_str())
-    .execute(&pool)
-    .await
-    .expect("a row the way an older build wrote it");
-
-    let read = sessions_store
-        .read_session(&session.id)
-        .await
-        .expect("the run reads");
-    assert_eq!(read.entries.len(), 1, "the legacy entry is on the run");
-    assert!(!read.entries[0].closing, "it reads as not closing");
-    assert!(
-        read.closing_entry().is_none(),
-        "so the run has no closing entry"
-    );
-}
-
-/// **The same database through a pool that gives up on a connection sooner.**
-/// A case that proves a store that is gone reads as unreachable waits for the
-/// pool's acquire window to run out before the adapter says so, and the window a
-/// pool is given by default is thirty seconds. This pool has a window of its own,
-/// made from the connect options of the one it is given; the window of no other
-/// pool changes, and the case asserts what it asserted.
-async fn gives_up_within(pool: &sqlx::MySqlPool, within: std::time::Duration) -> sqlx::MySqlPool {
-    sqlx::mysql::MySqlPoolOptions::new()
-        .max_connections(4)
-        .acquire_timeout(within)
-        .connect_with((*pool.connect_options()).clone())
-        .await
-        .expect("a pool with a window of its own")
-}
-
-/// 🚨 **The session rail tells a write the store refused from a store that
-/// cannot be reached**, as the memory rail does: a unique index the store
-/// enforces, two runs begun on the same words, and then a store that is gone.
-#[tokio::test]
-async fn a_refused_session_write_is_not_reported_as_an_unreachable_store() {
-    // **A server of its own**: the case stops it before the last read, and a shared server
-    // cannot be stopped.
-    let scratch = Scratch::new("session-refused-write");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-    let pool = migrated_database(&store, "session_refused_write")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    let pool = gives_up_within(&pool, std::time::Duration::from_secs(5)).await;
-    booted(&pool).await;
-    let sessions_store = DoltSessions::open(pool.clone());
-    sqlx::query("ALTER TABLE session ADD UNIQUE INDEX one_focus (focus(100))")
-        .execute(&pool)
-        .await
-        .expect("the store takes a unique index");
-
-    let bot = EntityId("bot:conflict-not-a-failure".into());
-    let begin = |sid: &str| NewSession {
-        bot: bot.clone(),
-        sid: Sid(sid.into()),
-        focus: "the same words".into(),
-        started_at: sessions::epoch(),
-        timezone: None,
-        started_on: None,
-        id: None,
-        key_hash: None,
-    };
-    sessions_store
-        .begin(begin("rfs1"))
-        .await
-        .expect("the first run begins");
-
-    let refused = sessions_store.begin(begin("rfs2")).await;
-    match &refused {
-        Err(SessionError::Store(said)) => {
-            panic!("a write the store refused came back as the words for an outage: {said:?}")
-        }
-        other => assert!(
-            matches!(other, Err(SessionError::Refused(_))),
-            "a write the store refused came back as something else: {other:?}"
-        ),
-    }
-
-    store.stop().await;
-    let gone = sessions_store.sessions_of(&bot).await;
-    assert!(
-        matches!(gone, Err(SessionError::Store(_))),
-        "a store that cannot be reached did not read as one: {gone:?}"
     );
 }
 
@@ -4737,307 +4274,6 @@ async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_
     );
 }
 
-/// **The cheap signal `Sessions::write_summary` answers, against the real
-/// store.**
-///
-/// The pair a caller must be able to trust: unmoved across two calls with
-/// nothing written between them, and moved by every kind of write this
-/// slice wires the log into. The one pm's dispatch named by hand: a run
-/// swept from `active` to `abandoned` writes no journal entry at all, and
-/// the signal must still move for it.
-///
-/// **One exception, added later: `add_served` must NOT move it.** The
-/// signal exists to tell the session half of the search index when a full
-/// re-read is worth paying for, and `served_chars` is never part of what
-/// that index reads — moving the count for it would invalidate every bot's
-/// sessions, on every served answer, for a rescan with nothing new to find.
-#[tokio::test]
-async fn session_write_summary_answers_the_real_store() {
-    let pool = shared_database("session_write_summary")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let sessions_store = DoltSessions::open(pool);
-
-    let empty = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the dolt store offers the signal");
-    assert_eq!(empty.0, 0, "an empty store has written no session");
-
-    // **The unchanged half of the pair.** Nothing wrote between these two
-    // calls, so a caller comparing them must see no difference.
-    let still_empty = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert_eq!(
-        still_empty, empty,
-        "nothing was written, so the signal must not move"
-    );
-
-    // `begin` moves it.
-    let bot = EntityId("bot:gamma".into());
-    let started = sessions::epoch();
-    let session = sessions_store
-        .begin(NewSession {
-            bot: bot.clone(),
-            sid: Sid("wsm1".into()),
-            focus: "working".into(),
-            started_at: started,
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
-    let after_begin = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert!(
-        after_begin.0 > empty.0,
-        "begin did not move the count: {after_begin:?}"
-    );
-
-    // `append` moves it.
-    let entry = sessions_store
-        .append(
-            &session.id,
-            NewEntry {
-                text: "found the door".into(),
-                at: started,
-                beat: None,
-                on: None,
-                closing_focus: None,
-                closing: false,
-            },
-        )
-        .await
-        .expect("append ok");
-    let after_append = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert!(
-        after_append.0 > after_begin.0,
-        "append did not move the count: {after_append:?}"
-    );
-
-    // `amend_last` moves it.
-    sessions_store
-        .amend_last(&session.id, "found the door, the box and the route")
-        .await
-        .expect("amend_last ok");
-    let after_amend = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert!(
-        after_amend.0 > after_append.0,
-        "amend_last did not move the count: {after_amend:?}"
-    );
-
-    // `amend_beat` moves it — the auto-beat correction path. Append an
-    // entry that carries a beat (only those are eligible; `amend_last`
-    // already covered a plain entry), checkpoint the signal right there,
-    // then correct it: the assertion below isolates `amend_beat`'s own
-    // write from the setup `append`'s, which the earlier case already
-    // proved moves the count on its own.
-    let beat_entry = sessions_store
-        .append(
-            &session.id,
-            NewEntry {
-                text: "opened the box".into(),
-                at: started,
-                beat: Some("test-beat".into()),
-                on: None,
-                closing_focus: None,
-                closing: false,
-            },
-        )
-        .await
-        .expect("append ok");
-    let after_beat_entry = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    sessions_store
-        .amend_beat(
-            &session.id,
-            &beat_entry.id,
-            "opened the box and read the label",
-            started,
-        )
-        .await
-        .expect("amend_beat ok");
-    let after_amend_beat = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert!(
-        after_amend_beat.0 > after_beat_entry.0,
-        "amend_beat did not move the count: {after_amend_beat:?}"
-    );
-
-    // `set_focus` moves it.
-    sessions_store
-        .set_focus(&session.id, "idle, polling the box")
-        .await
-        .expect("set_focus ok");
-    let after_focus = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert!(
-        after_focus.0 > after_amend_beat.0,
-        "set_focus did not move the count: {after_focus:?}"
-    );
-
-    // `set_timezone` must NOT move it — a timezone is never indexed, the
-    // same reasoning `add_served` already established.
-    sessions_store
-        .set_timezone(&session.id, Some("America/New_York"))
-        .await
-        .expect("set_timezone ok");
-    let after_timezone = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert_eq!(
-        after_timezone.0, after_focus.0,
-        "set_timezone moved the count, and it must not: a timezone is never part of what the \
-         search index reads: {after_timezone:?}"
-    );
-
-    // `add_served` must NOT move it — `served_chars` is never indexed.
-    sessions_store
-        .add_served(&session.id, 42, jiff::civil::date(2026, 9, 2))
-        .await
-        .expect("add_served ok");
-    let after_served = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert_eq!(
-        after_served.0, after_timezone.0,
-        "add_served moved the count, and it must not: served_chars is never part of what the \
-         search index reads: {after_served:?}"
-    );
-
-    // **A sweep, with no entry of its own, must NOT move it.** `close` to
-    // `Abandoned` is exactly the write the staleness sweep makes (see
-    // `sweep_and_find` in jojobot-domain), and it inserts no `journal_entry`
-    // row — only `UPDATE session SET state = ?`, and `state` is never part
-    // of what the search index reads either.
-    sessions_store
-        .close(&session.id, SessionState::Abandoned)
-        .await
-        .expect("close ok");
-    let after_sweep = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert_eq!(
-        after_sweep.0, after_served.0,
-        "closing to abandoned moved the count, and it must not: state is never part of what \
-         the search index reads: {after_sweep:?}"
-    );
-
-    // `reopen` must NOT move it either — walking a run back to `active`
-    // writes no content of its own, same as the sweep's own close.
-    sessions_store.reopen(&session.id).await.expect("reopen ok");
-    let after_reopen = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert_eq!(
-        after_reopen.0, after_sweep.0,
-        "reopen moved the count, and it must not: {after_reopen:?}"
-    );
-
-    // **`wrap_session`'s own shape: an append, then a close to `Wrapped`.**
-    // The closing story is an ordinary entry, appended before `close` ever
-    // runs (see `wrap_session.rs`) — so the count must move exactly once
-    // here, from the append alone. A `close` that still signalled on top of
-    // that would not be WRONG in the sense of missing anything (the append
-    // already covers it), only wasteful — signalling twice for one logical
-    // write.
-    let wrap_bot = EntityId("bot:gamma".into());
-    let to_wrap = sessions_store
-        .begin(NewSession {
-            bot: wrap_bot,
-            sid: Sid("wsm2".into()),
-            focus: "working".into(),
-            started_at: started,
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
-    let before_wrap = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    sessions_store
-        .append(
-            &to_wrap.id,
-            NewEntry {
-                text: "wrapped: found the door".into(),
-                at: started,
-                beat: None,
-                on: None,
-                closing_focus: None,
-                closing: false,
-            },
-        )
-        .await
-        .expect("append ok");
-    let after_wrap_append = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert_eq!(
-        after_wrap_append.0,
-        before_wrap.0 + 1,
-        "the closing story's own append must move the count by exactly one: {after_wrap_append:?}"
-    );
-    sessions_store
-        .close(&to_wrap.id, SessionState::Wrapped)
-        .await
-        .expect("close ok");
-    let after_wrap_close = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal");
-    assert_eq!(
-        after_wrap_close.0, after_wrap_append.0,
-        "close moved the count on top of the append that already covered this write, and it \
-         must not: {after_wrap_close:?}"
-    );
-
-    let _ = entry;
-}
-
 /// TEMPORARY(9.3.6) `q-933-capture-witnesses-retire`: kept Last-slot race.
 /// 🚨 **Two captures racing for the last slot of a thread cannot both land.**
 /// The thread holds one record of the two its own number allows, and two
@@ -6029,196 +5265,6 @@ async fn dolt_takes_an_edit_back_with_the_claim_it_was_made_with() {
     store.stop().await;
 }
 
-/// **A change nothing searches for is recorded and moves no signal.** The
-/// history gains a record for each of them, and the count the search index
-/// reads stays where it was; the one change it does read moves it by one.
-/// Paired in one run, so a signal that stopped counting and a history that
-/// stopped recording both fail here.
-#[tokio::test]
-async fn a_change_nothing_searches_for_is_recorded_and_moves_no_signal() {
-    let pool = shared_database("session_history_signal")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let sessions_store = DoltSessions::open(pool);
-    let run = sessions_store
-        .begin(NewSession {
-            bot: EntityId("bot:gamma".into()),
-            sid: Sid("hs01".into()),
-            focus: "working".into(),
-            started_at: sessions::epoch(),
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
-    let signal = || async {
-        sessions_store
-            .write_summary()
-            .await
-            .expect("write_summary ok")
-            .expect("the signal")
-            .0
-    };
-    let before = signal().await;
-    let recorded_before = sessions_store
-        .session_history(&run.id)
-        .await
-        .expect("history reads")
-        .len();
-
-    sessions_store
-        .add_served(&run.id, 5, jiff::civil::date(2026, 9, 2))
-        .await
-        .expect("served");
-    sessions_store.reset_served(&run.id).await.expect("reset");
-    sessions_store
-        .set_timezone(&run.id, Some("Europe/Madrid"))
-        .await
-        .expect("zone");
-    sessions_store
-        .set_stated_day(&run.id, Some(date(2026, 3, 15)))
-        .await
-        .expect("day");
-    sessions_store
-        .set_key_hash(&run.id, "hash-one", &Default::default())
-        .await
-        .expect("rekey");
-    sessions_store
-        .set_charter_told(&run.id, sessions::epoch())
-        .await
-        .expect("charter");
-    sessions_store
-        .close(&run.id, SessionState::Abandoned)
-        .await
-        .expect("abandon");
-    sessions_store.reopen(&run.id).await.expect("reopen");
-
-    assert_eq!(
-        signal().await,
-        before,
-        "a change nothing searches for moved the signal"
-    );
-    let recorded = sessions_store
-        .session_history(&run.id)
-        .await
-        .expect("history reads");
-    assert_eq!(
-        recorded.len() - recorded_before,
-        7,
-        "each of the seven changes left a record: {recorded:?}"
-    );
-
-    sessions_store
-        .set_focus(&run.id, "reading")
-        .await
-        .expect("focus");
-    assert_eq!(
-        signal().await,
-        before + 1,
-        "the one change the index reads moves the signal by one"
-    );
-}
-
-/// **A record the store kept before it recorded what changed reads as
-/// unrecorded, and the history goes on from it.** Its kind, value and moment are
-/// NULL in the store and absent in the answer; it still counts toward the signal,
-/// as it did; the next change is numbered after it; and an entry written before
-/// its wordings were kept has none.
-#[tokio::test]
-async fn a_record_from_before_the_history_reads_as_unrecorded() {
-    let pool = shared_database("session_history_old")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let sessions_store = DoltSessions::open(pool.clone());
-    let run = sessions_store
-        .begin(NewSession {
-            bot: EntityId("bot:gamma".into()),
-            sid: Sid("hs02".into()),
-            focus: "working".into(),
-            started_at: sessions::epoch(),
-            timezone: None,
-            started_on: None,
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .expect("begin ok");
-    let entry = sessions_store
-        .append(
-            &run.id,
-            NewEntry::manual("written long ago", sessions::epoch(), None),
-        )
-        .await
-        .expect("append ok");
-    // The shape an older build left: a bare record, and no wordings.
-    sqlx::query(
-        "UPDATE session_write SET written_at = NULL, changed = NULL, value = NULL
-         WHERE session = ?",
-    )
-    .bind(run.id.as_str())
-    .execute(&pool)
-    .await
-    .expect("the records go back to the old shape");
-    sqlx::query("DELETE FROM journal_entry_write WHERE session = ?")
-        .bind(run.id.as_str())
-        .execute(&pool)
-        .await
-        .expect("the wordings go");
-    let before = sessions_store
-        .write_summary()
-        .await
-        .expect("write_summary ok")
-        .expect("the signal")
-        .0;
-
-    sessions_store
-        .set_focus(&run.id, "reading")
-        .await
-        .expect("focus");
-
-    let history = sessions_store
-        .session_history(&run.id)
-        .await
-        .expect("history reads");
-    assert_eq!(history.len(), 3, "{history:?}");
-    for old in &history[..2] {
-        assert_eq!(
-            (old.changed, old.value.as_deref(), old.written_at),
-            (None, None, None)
-        );
-    }
-    assert_eq!(
-        (history[2].ordinal, history[2].value.as_deref()),
-        (3, Some("reading")),
-        "the next change is numbered after the old records"
-    );
-    assert!(history[2].written_at.is_some());
-    assert_eq!(
-        sessions_store
-            .write_summary()
-            .await
-            .expect("write_summary ok")
-            .expect("the signal")
-            .0,
-        before + 1,
-        "the old records still count, and the focus adds one"
-    );
-    assert!(
-        sessions_store
-            .journal_history(&run.id, &entry.id)
-            .await
-            .expect("wordings read")
-            .is_empty(),
-        "an entry written before its wordings were kept has none"
-    );
-}
-
 /// How many statements a capture on a member of a numbered collection may cost
 /// for each member the collection holds, beyond what the same capture on a plain
 /// thing costs. A capture reads the whole collection to check its numbers, so some
@@ -7187,358 +6233,6 @@ async fn a_capture_reads_the_claims_of_its_home_only_where_a_ceiling_applies() {
     assert_eq!(
         on_a_thread, 0,
         "a thread has a ceiling, and the capture counts its claims in the State and reads no row"
-    );
-}
-
-/// **The real store counts only a bot's own connection claims as its thoughts.**
-/// A claim whose first write was another bot's run reads back as another's and
-/// takes no seat in the room; a claim whose run no row answers to counts, as one
-/// with no session does. The runs are rows in the store's own session table, one
-/// holding its bot as the handle it was begun under and the other as the key.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
-    use jojobot_domain::memory::thought_room;
-    let pool = shared_database("thoughtwriters")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let sessions = DoltSessions::open(pool.clone());
-    for (handle, name) in [
-        ("bot:milhouse", "Milhouse"),
-        ("bot:lisa", "Lisa"),
-        ("thing:the-fern", "The Fern"),
-        ("thing:the-couch", "The Couch"),
-        ("thing:jukebox", "The Jukebox"),
-        ("thing:battery", "The Battery"),
-    ] {
-        memory
-            .writes
-            .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
-            .await
-            .expect("added")
-            .written()
-            .expect("not blocked");
-    }
-    let milhouse = EntityId("bot:milhouse".into());
-    let lisa = EntityId("bot:lisa".into());
-    let lisa_key = memory
-        .reads
-        .at(|state| {
-            let object = state
-                .resolve("bot:lisa")
-                .expect("the State holds the bot")
-                .clone();
-            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
-        })
-        .expect("the State is read");
-    for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
-        sessions
-            .begin(NewSession {
-                bot,
-                sid: Sid(run.into()),
-                focus: "writing".into(),
-                started_at: sessions::epoch(),
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-    }
-    let thought = |on: &EntityId, to: &str, words: &str, run: Option<&str>| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, EntityId(to.into()))),
-        session: run.map(str::to_string),
-        ..NewFact::about(on.clone(), words, date(2026, 10, 1))
-    };
-
-    memory
-        .writes
-        .capture(memory::state(NewFact {
-            fields: [("thought_capacity".to_string(), "2".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(milhouse.clone(), "capacity is two", date(2026, 10, 1))
-        }))
-        .await
-        .expect("captured")
-        .written()
-        .expect("not blocked");
-    for (to, words) in [
-        ("thing:the-fern", "the fern needs water"),
-        ("thing:battery", "the battery needs replacing"),
-    ] {
-        memory
-            .writes
-            .capture(thought(&milhouse, to, words, Some("sa01")))
-            .await
-            .expect("the bot's own thought lands")
-            .written()
-            .expect("not blocked");
-    }
-
-    // ── another bot's claim lands in the full room, and takes no seat ────────
-    let foreign = memory
-        .writes
-        .capture(NewFact {
-            written_by_bot: Some(lisa.clone()),
-            ..thought(
-                &milhouse,
-                "thing:the-couch",
-                "the couch needs a leg",
-                Some("sb01"),
-            )
-        })
-        .await
-        .expect("a claim another bot writes is not refused for a full room")
-        .written()
-        .expect("not blocked");
-    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
-    let find = |id: &jojobot_domain::memory::FactId| {
-        read.iter()
-            .find(|f| &f.id == id)
-            .expect("the claim is read")
-            .clone()
-    };
-    assert!(
-        find(&foreign.id).written_by_another,
-        "read back as another bot's"
-    );
-    assert_eq!(
-        thought_room(&read).len(),
-        2,
-        "the room holds the bot's own two"
-    );
-    assert!(
-        thought_room(&read).iter().all(|f| !f.written_by_another),
-        "and none of them is another bot's"
-    );
-
-    // ── the bot's own third thought is still refused ─────────────────────────
-    let refused = memory
-        .writes
-        .capture(thought(
-            &milhouse,
-            "thing:jukebox",
-            "the kettle needs descaling",
-            Some("sa01"),
-        ))
-        .await
-        .expect_err("a full room refuses the bot's own thought");
-    assert!(
-        matches!(
-            refused,
-            MemoryError::RoomFull {
-                live: 2,
-                capacity: 2,
-                ..
-            }
-        ),
-        "{refused:?}"
-    );
-
-    // ── a run no row answers to counts as the bot's own ──────────────────────
-    let refused = memory
-        .writes
-        .capture(thought(
-            &milhouse,
-            "thing:jukebox",
-            "the kettle needs descaling",
-            Some("zz99"),
-        ))
-        .await
-        .expect_err("a claim whose run is unknown is weighed as a thought");
-    assert!(
-        matches!(refused, MemoryError::RoomFull { .. }),
-        "{refused:?}"
-    );
-
-    // ── an edit by the owner does not adopt it ───────────────────────────────
-    memory
-        .writes
-        .update_fact(
-            &FactAddress::new(milhouse.clone(), foreign.id.clone()),
-            FactPatch {
-                content: Some("the couch needs a new leg".into()),
-                provenance: Some(Provenance::Inference),
-                session: Some("sa01".into()),
-                ..FactPatch::default()
-            },
-            &lisa,
-        )
-        .await
-        .expect("the owner may edit the claim");
-    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
-    assert!(
-        read.iter()
-            .find(|f| f.id == foreign.id)
-            .expect("still there")
-            .written_by_another,
-        "an edit does not change who first wrote the claim"
-    );
-    assert_eq!(thought_room(&read).len(), 2);
-
-    // ── a merge counts a claim as the survivor's only if its bot wrote it ────
-    memory
-        .writes
-        .capture(thought(
-            &EntityId("thing:the-couch".into()),
-            "thing:the-fern",
-            "the couch frame is loose",
-            Some("sa01"),
-        ))
-        .await
-        .expect("captured")
-        .written()
-        .expect("not blocked");
-    let blocked = memory
-        .writes
-        .merge(
-            &EntityId("thing:the-couch".into()),
-            &milhouse,
-            None,
-            date(2026, 10, 2),
-            &lisa,
-            None,
-        )
-        .await
-        .expect_err("the bot's own claim on the duplicate would overfill the room");
-    assert!(
-        matches!(blocked, MemoryError::MergeOverfillsRoom { .. }),
-        "{blocked:?}"
-    );
-    memory
-        .writes
-        .capture(thought(
-            &EntityId("thing:jukebox".into()),
-            "thing:the-fern",
-            "the kettle is limed",
-            Some("sb01"),
-        ))
-        .await
-        .expect("captured")
-        .written()
-        .expect("not blocked");
-    memory
-        .writes
-        .merge(
-            &EntityId("thing:jukebox".into()),
-            &milhouse,
-            None,
-            date(2026, 10, 2),
-            &lisa,
-            None,
-        )
-        .await
-        .expect("another bot's claim on the duplicate takes no seat");
-    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
-    assert_eq!(
-        thought_room(&read).len(),
-        2,
-        "the room still holds the bot's own two"
-    );
-}
-
-/// **A bot is a writer of a thread only for a thought it wrote itself.** Another
-/// bot's connection claim on it, pointing at the thread, makes it none; its own
-/// thought makes it one. The runs are rows in the store's own session table.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
-    let pool = shared_database("threadwriters")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let sessions = DoltSessions::open(pool.clone());
-    for (handle, name) in [
-        ("bot:milhouse", "Milhouse"),
-        ("bot:lisa", "Lisa"),
-        ("thread:milhouse-moves", "Milhouse moves"),
-    ] {
-        memory
-            .writes
-            .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
-            .await
-            .expect("added")
-            .written()
-            .expect("not blocked");
-    }
-    let milhouse = EntityId("bot:milhouse".into());
-    let thread = EntityId("thread:milhouse-moves".into());
-    let lisa_key = memory
-        .reads
-        .at(|state| {
-            let object = state
-                .resolve("bot:lisa")
-                .expect("the State holds the bot")
-                .clone();
-            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
-        })
-        .expect("the State is read");
-    for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
-        sessions
-            .begin(NewSession {
-                bot,
-                sid: Sid(run.into()),
-                focus: "writing".into(),
-                started_at: sessions::epoch(),
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
-    }
-    let points_at_the_thread = |words: &str, run: &str| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
-        session: Some(run.to_string()),
-        ..NewFact::about(milhouse.clone(), words, date(2026, 10, 1))
-    };
-
-    // lisa's claim on milhouse is an ordinary claim: milhouse writes nothing here.
-    memory
-        .writes
-        .capture(NewFact {
-            written_by_bot: Some(EntityId("bot:lisa".into())),
-            ..points_at_the_thread("the move is on for spring", "sb01")
-        })
-        .await
-        .expect("captured")
-        .written()
-        .expect("not blocked");
-    assert_eq!(
-        memory
-            .reads
-            .thought_writers(&thread)
-            .await
-            .expect("writers read"),
-        Vec::<EntityId>::new(),
-        "another bot's claim makes no writer"
-    );
-
-    // milhouse's own thought makes milhouse one.
-    memory
-        .writes
-        .capture(points_at_the_thread(
-            "milhouse will carry the boxes",
-            "sa01",
-        ))
-        .await
-        .expect("captured")
-        .written()
-        .expect("not blocked");
-    assert_eq!(
-        memory
-            .reads
-            .thought_writers(&thread)
-            .await
-            .expect("writers read"),
-        vec![milhouse.clone()],
-        "its own thought does"
     );
 }
 
@@ -8679,4 +7373,360 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
         "refs rows filed under the handle's text follow the badge"
     );
     store.stop().await;
+}
+
+/// **The real store counts only a bot's own connection claims as its thoughts.**
+/// A claim whose first write was another bot's run reads back as another's and
+/// takes no seat in the room; a claim whose run no row answers to counts, as one
+/// with no session does. The runs are rows in the store's own session table, one
+/// holding its bot as the handle it was begun under and the other as the key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
+    use jojobot_domain::memory::thought_room;
+    let pool = shared_database("thoughtwriters")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let epoch = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
+    let sessions = LegacyRows::new(&pool, epoch);
+    for (handle, name) in [
+        ("bot:milhouse", "Milhouse"),
+        ("bot:lisa", "Lisa"),
+        ("thing:the-fern", "The Fern"),
+        ("thing:the-couch", "The Couch"),
+        ("thing:jukebox", "The Jukebox"),
+        ("thing:battery", "The Battery"),
+    ] {
+        memory
+            .writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
+            .await
+            .expect("added")
+            .written()
+            .expect("not blocked");
+    }
+    let milhouse = EntityId("bot:milhouse".into());
+    let lisa = EntityId("bot:lisa".into());
+    let lisa_key = memory
+        .reads
+        .at(|state| {
+            let object = state
+                .resolve("bot:lisa")
+                .expect("the State holds the bot")
+                .clone();
+            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+        })
+        .expect("the State is read");
+    for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
+        sessions
+            .run(
+                run,
+                LegacyRun {
+                    sid: run,
+                    bot: bot.as_str(),
+                    focus: "writing",
+                    started_at: epoch,
+                    timezone: None,
+                    started_on: None,
+                    key_hash: None,
+                },
+            )
+            .await;
+    }
+    let thought = |on: &EntityId, to: &str, words: &str, run: Option<&str>| NewFact {
+        edge: Some(Edge::new(EdgeShape::Connection, EntityId(to.into()))),
+        session: run.map(str::to_string),
+        ..NewFact::about(on.clone(), words, date(2026, 10, 1))
+    };
+
+    memory
+        .writes
+        .capture(memory::state(NewFact {
+            fields: [("thought_capacity".to_string(), "2".to_string())]
+                .into_iter()
+                .collect(),
+            ..NewFact::about(milhouse.clone(), "capacity is two", date(2026, 10, 1))
+        }))
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+    for (to, words) in [
+        ("thing:the-fern", "the fern needs water"),
+        ("thing:battery", "the battery needs replacing"),
+    ] {
+        memory
+            .writes
+            .capture(thought(&milhouse, to, words, Some("sa01")))
+            .await
+            .expect("the bot's own thought lands")
+            .written()
+            .expect("not blocked");
+    }
+
+    // ── another bot's claim lands in the full room, and takes no seat ────────
+    let foreign = memory
+        .writes
+        .capture(NewFact {
+            written_by_bot: Some(lisa.clone()),
+            ..thought(
+                &milhouse,
+                "thing:the-couch",
+                "the couch needs a leg",
+                Some("sb01"),
+            )
+        })
+        .await
+        .expect("a claim another bot writes is not refused for a full room")
+        .written()
+        .expect("not blocked");
+    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
+    let find = |id: &jojobot_domain::memory::FactId| {
+        read.iter()
+            .find(|f| &f.id == id)
+            .expect("the claim is read")
+            .clone()
+    };
+    assert!(
+        find(&foreign.id).written_by_another,
+        "read back as another bot's"
+    );
+    assert_eq!(
+        thought_room(&read).len(),
+        2,
+        "the room holds the bot's own two"
+    );
+    assert!(
+        thought_room(&read).iter().all(|f| !f.written_by_another),
+        "and none of them is another bot's"
+    );
+
+    // ── the bot's own third thought is still refused ─────────────────────────
+    let refused = memory
+        .writes
+        .capture(thought(
+            &milhouse,
+            "thing:jukebox",
+            "the kettle needs descaling",
+            Some("sa01"),
+        ))
+        .await
+        .expect_err("a full room refuses the bot's own thought");
+    assert!(
+        matches!(
+            refused,
+            MemoryError::RoomFull {
+                live: 2,
+                capacity: 2,
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+
+    // ── a run no row answers to counts as the bot's own ──────────────────────
+    let refused = memory
+        .writes
+        .capture(thought(
+            &milhouse,
+            "thing:jukebox",
+            "the kettle needs descaling",
+            Some("zz99"),
+        ))
+        .await
+        .expect_err("a claim whose run is unknown is weighed as a thought");
+    assert!(
+        matches!(refused, MemoryError::RoomFull { .. }),
+        "{refused:?}"
+    );
+
+    // ── an edit by the owner does not adopt it ───────────────────────────────
+    memory
+        .writes
+        .update_fact(
+            &FactAddress::new(milhouse.clone(), foreign.id.clone()),
+            FactPatch {
+                content: Some("the couch needs a new leg".into()),
+                provenance: Some(Provenance::Inference),
+                session: Some("sa01".into()),
+                ..FactPatch::default()
+            },
+            &lisa,
+        )
+        .await
+        .expect("the owner may edit the claim");
+    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
+    assert!(
+        read.iter()
+            .find(|f| f.id == foreign.id)
+            .expect("still there")
+            .written_by_another,
+        "an edit does not change who first wrote the claim"
+    );
+    assert_eq!(thought_room(&read).len(), 2);
+
+    // ── a merge counts a claim as the survivor's only if its bot wrote it ────
+    memory
+        .writes
+        .capture(thought(
+            &EntityId("thing:the-couch".into()),
+            "thing:the-fern",
+            "the couch frame is loose",
+            Some("sa01"),
+        ))
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+    let blocked = memory
+        .writes
+        .merge(
+            &EntityId("thing:the-couch".into()),
+            &milhouse,
+            None,
+            date(2026, 10, 2),
+            &lisa,
+            None,
+        )
+        .await
+        .expect_err("the bot's own claim on the duplicate would overfill the room");
+    assert!(
+        matches!(blocked, MemoryError::MergeOverfillsRoom { .. }),
+        "{blocked:?}"
+    );
+    memory
+        .writes
+        .capture(thought(
+            &EntityId("thing:jukebox".into()),
+            "thing:the-fern",
+            "the kettle is limed",
+            Some("sb01"),
+        ))
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+    memory
+        .writes
+        .merge(
+            &EntityId("thing:jukebox".into()),
+            &milhouse,
+            None,
+            date(2026, 10, 2),
+            &lisa,
+            None,
+        )
+        .await
+        .expect("another bot's claim on the duplicate takes no seat");
+    let read = memory.reads.recall(&milhouse).await.expect("recall ok");
+    assert_eq!(
+        thought_room(&read).len(),
+        2,
+        "the room still holds the bot's own two"
+    );
+}
+
+/// **A bot is a writer of a thread only for a thought it wrote itself.** Another
+/// bot's connection claim on it, pointing at the thread, makes it none; its own
+/// thought makes it one. The runs are rows in the store's own session table.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
+    let pool = shared_database("threadwriters")
+        .await
+        .expect("a database of its own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let epoch = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
+    let sessions = LegacyRows::new(&pool, epoch);
+    for (handle, name) in [
+        ("bot:milhouse", "Milhouse"),
+        ("bot:lisa", "Lisa"),
+        ("thread:milhouse-moves", "Milhouse moves"),
+    ] {
+        memory
+            .writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "case"))
+            .await
+            .expect("added")
+            .written()
+            .expect("not blocked");
+    }
+    let milhouse = EntityId("bot:milhouse".into());
+    let thread = EntityId("thread:milhouse-moves".into());
+    let lisa_key = memory
+        .reads
+        .at(|state| {
+            let object = state
+                .resolve("bot:lisa")
+                .expect("the State holds the bot")
+                .clone();
+            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
+        })
+        .expect("the State is read");
+    for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
+        sessions
+            .run(
+                run,
+                LegacyRun {
+                    sid: run,
+                    bot: bot.as_str(),
+                    focus: "writing",
+                    started_at: epoch,
+                    timezone: None,
+                    started_on: None,
+                    key_hash: None,
+                },
+            )
+            .await;
+    }
+    let points_at_the_thread = |words: &str, run: &str| NewFact {
+        edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
+        session: Some(run.to_string()),
+        ..NewFact::about(milhouse.clone(), words, date(2026, 10, 1))
+    };
+
+    // lisa's claim on milhouse is an ordinary claim: milhouse writes nothing here.
+    memory
+        .writes
+        .capture(NewFact {
+            written_by_bot: Some(EntityId("bot:lisa".into())),
+            ..points_at_the_thread("the move is on for spring", "sb01")
+        })
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+    assert_eq!(
+        memory
+            .reads
+            .thought_writers(&thread)
+            .await
+            .expect("writers read"),
+        Vec::<EntityId>::new(),
+        "another bot's claim makes no writer"
+    );
+
+    // milhouse's own thought makes milhouse one.
+    memory
+        .writes
+        .capture(points_at_the_thread(
+            "milhouse will carry the boxes",
+            "sa01",
+        ))
+        .await
+        .expect("captured")
+        .written()
+        .expect("not blocked");
+    assert_eq!(
+        memory
+            .reads
+            .thought_writers(&thread)
+            .await
+            .expect("writers read"),
+        vec![milhouse.clone()],
+        "its own thought does"
+    );
 }

@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+#[cfg(test)]
 use sqlx::{MySql, Transaction};
 
 /// How many characters a drawn id is on this store.
@@ -27,6 +28,7 @@ pub(super) const ID_LEN: usize = 6;
 /// Reaching it means the store holds a large fraction of a billion ids, which
 /// is not a state this server gets into — but the alternative to a bound is a
 /// loop with no way out, and an honest failure is better than a hang.
+#[cfg(test)]
 const ATTEMPTS: usize = 64;
 
 /// Where a candidate id comes from. **A value rather than a call**, so a test
@@ -49,6 +51,7 @@ pub(super) fn drawing() -> Draw {
 ///
 /// `Ok(None)` means the draws ran out. It is not an error here because each
 /// store says it in its own vocabulary.
+#[cfg(test)]
 pub(super) async fn draw_free(
     tx: &mut Transaction<'_, MySql>,
     draw: &Draw,

@@ -13,11 +13,10 @@ use std::process::Stdio;
 use jiff::Timestamp;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::dolt::sessions::DoltSessions;
+use jojobot_adapters::session_import::legacy_rows::{LegacyRows, LegacyRun};
 use jojobot_adapters::testing::{free_port, start_unhurried};
 use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::{EntityId, NewEntity};
-use jojobot_domain::session::{NewSession, Sessions, Sid};
 
 const DAY: &str = "2026-06-01";
 
@@ -173,23 +172,24 @@ async fn stamp_of_a_beat_over(
             .written()
             .unwrap();
         drop(writer);
-        DoltSessions::open(seeding.pool().clone())
-            .begin(NewSession {
-                bot: EntityId("bot:marge".into()),
-                sid: Sid("hmr1".into()),
-                focus: "working".into(),
-                started_at,
-                timezone: None,
-                started_on: None,
-                id: None,
-                // A run the server begins holds the key it was handed; the session import
-                // refuses a live run that holds none.
-                key_hash: Some(jojobot_domain::session::hash_key(
-                    "a key the earlier process minted",
-                )),
-            })
-            .await
-            .expect("the earlier process's run lands");
+        LegacyRows::new(seeding.pool(), started_at)
+            .run(
+                "hmr1",
+                LegacyRun {
+                    sid: "hmr1",
+                    bot: "bot:marge",
+                    focus: "working",
+                    started_at,
+                    timezone: None,
+                    started_on: None,
+                    // A run the server begins holds the key it was handed; the session import
+                    // refuses a live run that holds none.
+                    key_hash: Some(jojobot_domain::session::hash_key(
+                        "a key the earlier process minted",
+                    )),
+                },
+            )
+            .await;
         seeding.stop().await;
     }
 

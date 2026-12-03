@@ -47,7 +47,7 @@ pub fn projected(
 /// [`SessionSummary`] never read it. **Never hand this to a caller as the
 /// answer**: it exists so a run can join `resolve`'s selection cheaply, and
 /// whatever it selects is read whole afterwards, through
-/// [`Sessions::read_session`] and [`projected`] — see
+/// a read of the run and [`projected`] — see
 /// [`crate::memory::graph::walk`]'s own doc on why this file draws that
 /// line rather than fetching the chronology here.
 pub fn projected_summary(

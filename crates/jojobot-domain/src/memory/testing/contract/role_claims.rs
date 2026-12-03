@@ -126,7 +126,7 @@ pub async fn a_second_capture_racing_the_first_is_refused(store: &LogMemory) {
         "role:contract-capture-race",
     )
     .await;
-    let now = crate::session::testing::contract::epoch();
+    let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
 
     capture(
         store,
@@ -177,7 +177,7 @@ pub async fn a_rival_update_fact_claim_is_refused_while_the_lease_is_fresh(store
         "role:contract-update-race",
     )
     .await;
-    let now = crate::session::testing::contract::epoch();
+    let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
 
     let claimed = capture(
         store,
@@ -231,7 +231,7 @@ pub async fn two_concurrent_captures_race_and_exactly_one_wins(store: &LogMemory
         "role:contract-concurrent-race",
     )
     .await;
-    let now = crate::session::testing::contract::epoch();
+    let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
 
     let (a, b) = tokio::join!(
         store.capture(computed(NewFact {
@@ -289,7 +289,7 @@ pub async fn a_stale_holders_own_write_is_refused_once_a_rival_has_taken_over(st
         "role:contract-takeover-race",
     )
     .await;
-    let claimed_at = crate::session::testing::contract::epoch();
+    let claimed_at = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
     let stale = claimed_at + crate::session::LEASE_FRESHNESS + jiff::SignedDuration::from_secs(1);
 
     let claimed = capture(
@@ -369,7 +369,8 @@ pub async fn a_renewal_after_a_release_is_refused_and_the_role_stays_free(store:
         "role:contract-renew-after-release",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let later = t0 + jiff::SignedDuration::from_secs(60);
     let move_of = |kind| {
         Some(crate::session::RoleMove {
@@ -480,7 +481,8 @@ pub async fn a_released_role_object_is_not_read_past_to_the_old_keys(store: &Log
         "role:contract-released-over-old",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let soon = t0 + jiff::SignedDuration::from_secs(10);
 
     capture(
@@ -553,7 +555,7 @@ pub async fn a_role_objects_other_keys_land_without_moving_the_lease(store: &Log
         "role:contract-other-keys",
     )
     .await;
-    let now = crate::session::testing::contract::epoch();
+    let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
     capture(
         store,
         computed(NewFact {
@@ -609,7 +611,8 @@ pub async fn many_renewals_leave_the_lease_moment_at_one_write(store: &LogMemory
         "role:contract-many-renewals",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
         computed(NewFact {
@@ -725,7 +728,8 @@ pub async fn a_renewal_leaves_the_claims_own_write_as_it_was(store: &LogMemory) 
         "role:contract-claim-write",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
         computed(NewFact {
@@ -1008,7 +1012,8 @@ pub async fn a_renewal_that_carries_more_than_the_lease_is_applied_whole(store: 
         "role:contract-renew-whole",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
         computed(NewFact {
@@ -1133,7 +1138,8 @@ pub async fn a_renewal_that_carries_more_than_the_lease_is_applied_whole(store: 
 /// renewal finished.
 pub async fn a_renewal_is_a_write_on_the_thing(store: &LogMemory) {
     let seat = a_seat(store, "bot:contract-role-signal", "role:contract-signal").await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
         computed(NewFact {
@@ -1206,7 +1212,8 @@ pub async fn a_renewal_writes_the_lease_to_its_heartbeat_home<H: LeaseHeartbeat>
         "role:contract-heartbeat",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
         computed(NewFact {
@@ -1276,7 +1283,8 @@ pub async fn the_heartbeat_home_follows_a_plain_renewal_a_release_and_a_new_clai
         "role:contract-lease-turns",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
         computed(NewFact {
@@ -1422,7 +1430,8 @@ pub async fn a_refused_write_to_the_lease_leaves_the_heartbeat_home_as_it_was<H:
         "role:contract-lease-refused",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
         computed(NewFact {
@@ -1540,7 +1549,8 @@ pub async fn a_refused_companion_claim_leaves_the_heartbeat_home_as_it_was<H: Le
         "role:contract-lease-companion",
     )
     .await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
         computed(NewFact {
@@ -1659,7 +1669,8 @@ async fn a_renewed_seat<H: LeaseHeartbeat>(
     role: &str,
 ) -> (Seat, Fact, jiff::Timestamp) {
     let seat = a_seat(store, bot, role).await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = capture(
         store,
         computed(NewFact {
@@ -1873,7 +1884,8 @@ async fn merged(store: &LogMemory, seat: &Seat, folded: &EntityId, survivor: &En
 pub async fn a_claim_folded_in_after_the_survivors_renewal_is_the_lease(store: &LogMemory) {
     let alpha = a_seat(store, "bot:contract-fold-newer", "role:contract-fold-alpha").await;
     let beta = a_seat(store, "bot:contract-fold-newer", "role:contract-fold-beta").await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let t_beta = t0 + jiff::SignedDuration::from_mins(5);
     let claimed = claimed_at(store, &alpha, t0).await;
     renewed_at(
@@ -1961,7 +1973,8 @@ pub async fn a_read_of_the_survivor_before_a_folded_claim_leaves_that_claim_the_
 ) {
     let alpha = a_seat(store, "bot:contract-fold-read", "role:contract-read-alpha").await;
     let beta = a_seat(store, "bot:contract-fold-read", "role:contract-read-beta").await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let t_renewed = t0 + jiff::SignedDuration::from_mins(1);
     let t_beta = t0 + jiff::SignedDuration::from_mins(5);
     let claimed = claimed_at(store, &alpha, t0).await;
@@ -2011,7 +2024,8 @@ pub async fn a_claim_inherited_through_an_earlier_merge_is_not_hidden_by_a_renew
     .await;
     let homer = EntityId("person:contract-inherit-homer".to_string());
     ensure(store, &homer).await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let t_beta = t0 + jiff::SignedDuration::from_mins(5);
     let claimed = claimed_at(store, &alpha, t0).await;
     renewed_at(
@@ -2055,7 +2069,8 @@ pub async fn a_release_after_a_merge_into_a_non_role_is_not_hidden_by_a_renewal<
     .await;
     let homer = EntityId("person:contract-release-homer".to_string());
     ensure(store, &homer).await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = claimed_at(store, &alpha, t0).await;
     renewed_at(
         store,
@@ -2124,7 +2139,8 @@ pub async fn a_merge_keeps_the_survivors_renewal_and_drops_the_folded_roles<H: L
     )
     .await;
     let beta = a_seat(store, "bot:contract-fold-keeps", "role:contract-keeps-beta").await;
-    let t0 = crate::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let minute = |n| t0 + jiff::SignedDuration::from_mins(n);
     let beta_claim = claimed_at(store, &beta, t0).await;
     renewed_at(store, &beta, &beta_claim, minute(1)).await;
@@ -2213,7 +2229,7 @@ pub async fn p1_claim_replaces_or_clears_its_agent(store: &LogMemory) {
         "role:contract-agent-claim",
     )
     .await;
-    let now = crate::session::testing::contract::epoch();
+    let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
     let first = RoleWrite::Claim {
         claimant: "delta",
         now,
@@ -2355,7 +2371,7 @@ pub async fn p1_release_clears_its_agent(store: &LogMemory) {
         "role:contract-agent-release",
     )
     .await;
-    let now = crate::session::testing::contract::epoch();
+    let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
     let claimed = capture(
         store,
         computed(NewFact {

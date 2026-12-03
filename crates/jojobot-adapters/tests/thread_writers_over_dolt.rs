@@ -7,11 +7,9 @@
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::dolt::sessions::DoltSessions;
+use jojobot_adapters::session_import::legacy_rows::{LegacyRows, LegacyRun};
 use jojobot_adapters::testing::{booted, shared_database};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
-use jojobot_domain::session::testing::contract as sessions;
-use jojobot_domain::session::{NewSession, Sessions, Sid};
 
 /// The stable key the log holds for the bot named by a session row.
 async fn badge_of(reads: &jojobot_domain::log::claims::Reads, handle: &str) -> String {
@@ -39,7 +37,8 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = world.reads.clone();
     let memory = world.writes.clone();
-    let sessions = DoltSessions::open(pool.clone());
+    let epoch = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
+    let sessions = LegacyRows::new(&pool, epoch);
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
         ("bot:lisa", "Lisa"),
@@ -62,18 +61,19 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     let lisa_key = EntityId(badge_of(&reads, "bot:lisa").await);
     for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
         sessions
-            .begin(NewSession {
-                bot,
-                sid: Sid(run.into()),
-                focus: "writing".into(),
-                started_at: sessions::epoch(),
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("begin ok");
+            .run(
+                run,
+                LegacyRun {
+                    sid: run,
+                    bot: bot.as_str(),
+                    focus: "writing",
+                    started_at: epoch,
+                    timezone: None,
+                    started_on: None,
+                    key_hash: None,
+                },
+            )
+            .await;
     }
     // milhouse keeps a thought in the survivor, so milhouse is its writer and
     // lisa, who is not above milhouse, may not carry a ceiling onto it.

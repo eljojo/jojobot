@@ -8,7 +8,6 @@ use super::support::{capture, ensure};
 use super::*;
 use crate::actor::Actor;
 use crate::app::{AppId, AppStamp};
-use crate::session::{NewSession, Sessions, Sid};
 use std::collections::BTreeMap;
 
 fn stamp() -> AppStamp {
@@ -29,31 +28,6 @@ fn staged(value: &str) -> BTreeMap<String, String> {
 /// middle write is the one a join on the claim alone gets wrong: it would name
 /// alpha, the run of the claim's first write.
 pub async fn a_keys_history_names_the_writer_and_run_of_each_write(store: &LogMemory) {
-    key_history(store).await;
-}
-
-/// The same history with real session rows resolving the edit's writer.
-pub async fn a_keys_history_names_the_writer_and_run_with_sessions(
-    store: &LogMemory,
-    sessions: &impl Sessions,
-) {
-    let bot = EntityId("bot:contract-key-writer".into());
-    ensure(store, &bot).await;
-    for run in ["kwyj", "cnf1"] {
-        sessions
-            .begin(NewSession {
-                bot: bot.clone(),
-                sid: Sid(run.into()),
-                focus: "writing keys".into(),
-                started_at: crate::session::testing::contract::epoch(),
-                timezone: None,
-                started_on: None,
-                id: None,
-                key_hash: None,
-            })
-            .await
-            .expect("a real session row names the writer");
-    }
     key_history(store).await;
 }
 

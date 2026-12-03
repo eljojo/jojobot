@@ -18,25 +18,25 @@ use jojobot_domain::usage::CallKey;
 use sqlx::MySqlPool;
 
 /// **A run as it began**: the begin of the legacy adapter, less the card, which a case names.
-pub(crate) struct LegacyRun<'a> {
-    pub(crate) sid: &'a str,
-    pub(crate) bot: &'a str,
-    pub(crate) focus: &'a str,
-    pub(crate) started_at: Timestamp,
-    pub(crate) timezone: Option<&'a str>,
-    pub(crate) started_on: Option<Date>,
-    pub(crate) key_hash: Option<String>,
+pub struct LegacyRun<'a> {
+    pub sid: &'a str,
+    pub bot: &'a str,
+    pub focus: &'a str,
+    pub started_at: Timestamp,
+    pub timezone: Option<&'a str>,
+    pub started_on: Option<Date>,
+    pub key_hash: Option<String>,
 }
 
 /// The writer of legacy rows, stamping the records it keeps at `at`.
 #[derive(Clone)]
-pub(crate) struct LegacyRows {
+pub struct LegacyRows {
     pool: MySqlPool,
     at: Timestamp,
 }
 
 impl LegacyRows {
-    pub(crate) fn new(pool: &MySqlPool, at: Timestamp) -> Self {
+    pub fn new(pool: &MySqlPool, at: Timestamp) -> Self {
         Self {
             pool: pool.clone(),
             at,
@@ -44,7 +44,7 @@ impl LegacyRows {
     }
 
     /// The same writer, stamping its records at another moment.
-    pub(crate) fn at(&self, at: Timestamp) -> Self {
+    pub fn at(&self, at: Timestamp) -> Self {
         Self {
             pool: self.pool.clone(),
             at,
@@ -126,7 +126,7 @@ impl LegacyRows {
     }
 
     /// A run begun under `card`, active, with the record of its begin.
-    pub(crate) async fn run(&self, card: &str, run: LegacyRun<'_>) {
+    pub async fn run(&self, card: &str, run: LegacyRun<'_>) {
         let focus = run.focus.trim();
         self.run_sql(
             "INSERT INTO session (id, sid, key_hash, bot, focus, started_at, state, timezone, \
@@ -148,7 +148,7 @@ impl LegacyRows {
     }
 
     /// An entry appended to the run under `entry`, with its first wording.
-    pub(crate) async fn entry(&self, card: &str, entry: &str, new: NewEntry) {
+    pub async fn entry(&self, card: &str, entry: &str, new: NewEntry) {
         let highest = self.highest("journal_entry", &[("session", card)]).await;
         self.run_sql(
             "INSERT INTO journal_entry (session, id, ordinal, at, text, touched, beat, \
@@ -172,7 +172,7 @@ impl LegacyRows {
     }
 
     /// The text of an entry rewritten, as an amend of the newest entry kept it.
-    pub(crate) async fn reword(&self, card: &str, entry: &str, text: &str) {
+    pub async fn reword(&self, card: &str, entry: &str, text: &str) {
         self.run_sql(
             "UPDATE journal_entry SET text = ? WHERE session = ? AND id = ?",
             &[
@@ -188,7 +188,7 @@ impl LegacyRows {
     }
 
     /// The runtime agent that hosts the run.
-    pub(crate) async fn agent(&self, card: &str, agent: &str) {
+    pub async fn agent(&self, card: &str, agent: &str) {
         self.run_sql(
             "UPDATE session SET agent = ? WHERE id = ?",
             &[Some(agent.into()), Some(card.into())],
@@ -198,7 +198,7 @@ impl LegacyRows {
     }
 
     /// The run closed in `to`; a window it held goes with the close.
-    pub(crate) async fn close(&self, card: &str, to: SessionState) {
+    pub async fn close(&self, card: &str, to: SessionState) {
         let window: Option<String> =
             sqlx::query_scalar("SELECT wrap_window FROM session WHERE id = ?")
                 .bind(card)
@@ -217,7 +217,7 @@ impl LegacyRows {
     }
 
     /// The wrap window of a wrapped run, set or cleared.
-    pub(crate) async fn window(&self, card: &str, window: Option<WrapWindow>) {
+    pub async fn window(&self, card: &str, window: Option<WrapWindow>) {
         self.run_sql(
             "UPDATE session SET wrap_window = ? WHERE id = ?",
             &[
@@ -230,7 +230,7 @@ impl LegacyRows {
     }
 
     /// The key the run holds and the trail of the one it gave up.
-    pub(crate) async fn key_trail(&self, card: &str, hash: &str, trail: &KeyTrail) {
+    pub async fn key_trail(&self, card: &str, hash: &str, trail: &KeyTrail) {
         self.run_sql(
             "UPDATE session SET key_hash = ?, retired_key_hash = ?, retired_at = ?, \
              retired_by = ?, taken_at = ?, displaced_by = ? WHERE id = ?",
@@ -252,7 +252,7 @@ impl LegacyRows {
     }
 
     /// A key a boot minted for a run that had not written yet.
-    pub(crate) async fn minted(&self, run: &MintedRun) {
+    pub async fn minted(&self, run: &MintedRun) {
         self.run_sql(
             "INSERT IGNORE INTO session_key (name, key_hash, bot, zone, day, minted_at) \
              VALUES (?, ?, ?, ?, ?, ?)",
@@ -269,7 +269,7 @@ impl LegacyRows {
     }
 
     /// A rewrite of a bot's charter; one by another identity is the bot's newest notice.
-    pub(crate) async fn charter(&self, bot: &str, change: CharterChange, by_session: Option<&str>) {
+    pub async fn charter(&self, bot: &str, change: CharterChange, by_session: Option<&str>) {
         let highest = self.highest("charter_change_write", &[("bot", bot)]).await;
         self.run_sql(
             "INSERT INTO charter_change_write (bot, ordinal, changed_by, changed_by_session, \
@@ -299,7 +299,7 @@ impl LegacyRows {
     }
 
     /// One call counted for its bot, or under no bot, and for its run when it names one.
-    pub(crate) async fn call(&self, key: &CallKey) {
+    pub async fn call(&self, key: &CallKey) {
         let (outcome, fix_by, code) = key.outcome.tokens();
         self.run_sql(
             "INSERT INTO tool_call_count (bot_key, day, verb, outcome, fix_by, code, calls) \
@@ -331,7 +331,7 @@ impl LegacyRows {
     }
 
     /// Characters served to the run on `day`.
-    pub(crate) async fn served(&self, card: &str, chars: u64, day: Date) {
+    pub async fn served(&self, card: &str, chars: u64, day: Date) {
         self.run_sql(
             "UPDATE session SET served_chars = served_chars + ? WHERE id = ?",
             &[Some(chars.to_string()), Some(card.into())],
@@ -353,7 +353,7 @@ impl LegacyRows {
     }
 
     /// The run's served total set back to nothing, with the record of what it held.
-    pub(crate) async fn reset_served(&self, card: &str) {
+    pub async fn reset_served(&self, card: &str) {
         let total: i64 = sqlx::query_scalar("SELECT served_chars FROM session WHERE id = ?")
             .bind(card)
             .fetch_one(&self.pool)

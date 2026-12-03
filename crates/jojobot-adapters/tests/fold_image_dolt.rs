@@ -220,8 +220,8 @@ async fn renewal(
             .into_iter()
             .collect()
         };
-    let t0 =
-        jojobot_domain::session::testing::contract::epoch() + jiff::SignedDuration::from_secs(60);
+    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
+        + jiff::SignedDuration::from_secs(60);
     let claimed = writes
         .capture(computed(NewFact {
             fields: role_fields("delta", t0),

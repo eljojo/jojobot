@@ -502,34 +502,6 @@ async fn writer_recovery_rail_mail_waits_for_teaching_publication() {
 
 // A closed pool makes an unowned native operation finish immediately. These
 // cases assert queue acceptance before any I/O, without starting a store.
-async fn closed_pool() -> sqlx::MySqlPool {
-    let pool = sqlx::mysql::MySqlPoolOptions::new()
-        .connect_lazy_with(sqlx::mysql::MySqlConnectOptions::new());
-    pool.close().await;
-    pool
-}
-
-#[tokio::test]
-async fn writer_recovery_native_session_add_uses_the_process_writer() {
-    use jojobot_domain::session::Sessions;
-    use jojobot_domain::usage::{CallKey, CallOutcome};
-    let pool = closed_pool().await;
-    behind_teaching(move |writer| async move {
-        let sessions = crate::dolt::sessions::DoltSessions::open(pool).with_writer(writer);
-        let key = CallKey {
-            bot: None,
-            run: None,
-            verb: "recall".into(),
-            day: jiff::civil::date(2026, 8, 1),
-            outcome: CallOutcome::Landed,
-        };
-        assert!(
-            sessions.count_call(&key).await.is_err(),
-            "the pool is closed"
-        );
-    })
-    .await;
-}
 
 #[tokio::test]
 async fn writer_recovery_native_request_receipt_uses_the_process_writer() {

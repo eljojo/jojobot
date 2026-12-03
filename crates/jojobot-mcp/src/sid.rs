@@ -33,7 +33,7 @@ use std::sync::{Arc, RwLock};
 
 use jojobot_domain::memory::EntityId;
 use jojobot_domain::session::{
-    KEY_VOID, MintedRun, RUN_LEN, Session, SessionId, hash_key, is_readable_sid, mint_key,
+    KEY_VOID, MintedRun, RUN_LEN, SessionId, hash_key, is_readable_sid, mint_key,
 };
 
 // The name type, its alphabet and its shape rule are the domain's — a session
@@ -839,100 +839,6 @@ impl SessionRegistry {
         Some(retired)
     }
 
-    /// **Take one run off the board into the registry**, unless the registry
-    /// already holds a run by that name. What a restart does for every card,
-    /// done for the one card a boot is looking at: a card some other writer
-    /// began is still a run of this bot, and its name is public.
-    pub fn adopt(&self, session: &Session) {
-        let name = session
-            .sid
-            .clone()
-            .unwrap_or_else(|| Sid(session.id.as_str().to_string()));
-        if self.holds(name.as_str()) {
-            return;
-        }
-        self.rebuild_from(std::slice::from_ref(session));
-    }
-
-    /// **Rebuild from the board** — every run a card carries, put back.
-    ///
-    /// Called once at startup, eagerly, before the first request: a registry
-    /// filled lazily on the first miss would answer differently for the first
-    /// caller after a restart than for the second, which is the kind of
-    /// difference nobody can reproduce.
-    ///
-    /// A card written before names were persisted carries none and simply
-    /// contributes nothing here. **A card whose name fails the shape check is a
-    /// different thing and is counted separately** — see [`Rebuilt::unreadable`].
-    /// Nothing this process writes produces one:
-    /// `jojobot_adapters::dolt::sessions` proves the column round-trips
-    /// unvalidated, so its only source is damage on the board, never the
-    /// ordinary pre-handle gap.
-    pub fn rebuild_from(&self, sessions: &[Session]) -> Rebuilt {
-        let mut held = self.held.write().expect("the registry is poisoned");
-        let mut unreadable = 0;
-        let mut retired_keys = Vec::new();
-        for session in sessions {
-            // **A card written before names were kept goes by its own id**, which
-            // is a drawn id of the same shape, and holds no key.
-            let name = session
-                .sid
-                .clone()
-                .unwrap_or_else(|| Sid(session.id.as_str().to_string()));
-            if !is_readable_sid(name.as_str()) {
-                unreadable += 1;
-                continue;
-            }
-            let key = KeyState::from_stored(session.key_hash.as_deref());
-            if let KeyState::Held(hash) = &key {
-                held.by_hash.insert(hash.clone(), name.0.clone());
-            }
-            let run_name = name.clone();
-            held.by_name.insert(
-                name.0.clone(),
-                Handle {
-                    bot: session.bot.clone(),
-                    name,
-                    card: Some(session.id.clone()),
-                    key,
-                    // **Off the card, so a restart does not silently reframe a
-                    // run that survived it.** The registry is rebuilt from the
-                    // board; a zone kept only in the process would be gone
-                    // while the run it belongs to is still being worked.
-                    zone: session.timezone.clone(),
-                    // **`stated_day` first, `started_on` the fallback** — a
-                    // resume that moved the day writes the former and leaves
-                    // the latter as the creation day it always was.
-                    day: session.stated_day.or(session.started_on),
-                    taken_at: session.key_trail.taken_at,
-                    last_retired: session.key_trail.retired.clone(),
-                },
-            );
-            // **The key the run's newest key replaced comes back with it**, so a
-            // sitting that still sends it is told why it stopped opening the run.
-            if let Some(retired) = &session.key_trail.retired {
-                let named = Retired {
-                    name: run_name,
-                    bot: session.bot.clone(),
-                    at: retired.at,
-                    by: retired.by,
-                };
-                retired_keys.push((retired.hash.clone(), named));
-            }
-        }
-        // **Oldest first**, so the bound forgets the oldest and keeps the keys
-        // that stopped opening a run most recently, whatever order the board
-        // listed the runs in.
-        retired_keys.sort_by_key(|(_, retired)| retired.at);
-        for (hash, retired) in retired_keys {
-            held.remember_retired(hash, retired);
-        }
-        Rebuilt {
-            recovered: held.by_name.len(),
-            unreadable,
-        }
-    }
-
     /// **Rebuild from the sessions State the log holds**: every run, with the key it holds,
     /// and the runs a boot handed a key that have not written yet. The bot of a run is read
     /// back as the handle it wears now. A run whose bot has no handle, and a run whose name
@@ -1162,7 +1068,7 @@ impl SessionRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jojobot_domain::session::{SessionState, is_key};
+    use jojobot_domain::session::is_key;
 
     fn bot(slug: &str) -> EntityId {
         EntityId(format!("bot:{slug}"))
@@ -1214,27 +1120,6 @@ mod tests {
                 .is_some()
         );
         assert!(registry.take_offer(&codes[1], &bot("gamma")).is_some());
-    }
-
-    fn card(name: &str, key_hash: Option<&str>) -> Session {
-        Session {
-            agent: None,
-            id: SessionId(name.to_string()),
-            sid: Some(Sid(name.to_string())),
-            key_hash: key_hash.map(str::to_string),
-            bot: bot("gamma"),
-            focus: "reading".into(),
-            started_at: "2026-10-09T10:00:00Z".parse().expect("a moment"),
-            state: SessionState::Active,
-            entries: Vec::new(),
-            timezone: None,
-            started_on: None,
-            served_chars: 0,
-            stated_day: None,
-            wrap_window: None,
-            charter_told_at: None,
-            key_trail: Default::default(),
-        }
     }
 
     /// **The collision retry, watched.** Entropy will not produce a collision
@@ -1335,56 +1220,6 @@ mod tests {
         assert!(
             registry.holds(run.name.as_str()),
             "the run is still known by its name"
-        );
-    }
-
-    /// **A restart brings back the runs the board carries, with the keys they
-    /// held.** A card with a hash opens by it, a card with the void word holds
-    /// none, and a card from before keys existed is told apart from both.
-    #[test]
-    fn the_board_puts_back_each_runs_name_and_the_key_it_held() {
-        let key = mint_key();
-        let board = vec![
-            card("abc234", Some(&hash_key(&key))),
-            card("bcd345", Some(KEY_VOID)),
-            card("cdef", None),
-        ];
-        let registry = SessionRegistry::new();
-        let rebuilt = registry.rebuild_from(&board);
-        assert_eq!(
-            rebuilt,
-            Rebuilt {
-                recovered: 3,
-                unreadable: 0
-            }
-        );
-
-        assert_eq!(
-            registry.lookup_key(&key).expect("opens").name.as_str(),
-            "abc234"
-        );
-        assert_eq!(
-            registry.lookup_name("bcd345").expect("held").key,
-            KeyState::Void
-        );
-        assert_eq!(
-            registry.lookup_name("cdef").expect("held").key,
-            KeyState::Void
-        );
-    }
-
-    /// **A name that fails the shape check is counted, not restored.**
-    #[test]
-    fn a_card_with_a_name_this_build_never_minted_is_counted_apart() {
-        let mut broken = card("abc234", None);
-        broken.sid = Some(Sid("NOPE".into()));
-        let rebuilt = SessionRegistry::new().rebuild_from(&[broken]);
-        assert_eq!(
-            rebuilt,
-            Rebuilt {
-                recovered: 0,
-                unreadable: 1
-            }
         );
     }
 

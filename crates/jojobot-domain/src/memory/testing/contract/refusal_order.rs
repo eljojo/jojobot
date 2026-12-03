@@ -237,7 +237,7 @@ pub async fn a_missing_source_is_refused_before_a_held_role(store: &LogMemory) {
         },
     )
     .await;
-    let now = crate::session::testing::contract::epoch();
+    let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
     let claim = |claimant: &str| {
         super::support::computed(NewFact {
             fields: [

@@ -43,18 +43,6 @@ pub(super) async fn next(
     Ok(after(read(conn, table, key).await?))
 }
 
-/// **The highest ordinal `table` holds for `key`**, `None` when it holds none,
-/// whichever way the store said so. For a caller that numbers the next row by a
-/// rule of its own, shared with a store that is not this one (a run's history is
-/// numbered in the domain, for the fold image too), so it reads the same read.
-pub(super) async fn highest(
-    conn: &mut MySqlConnection,
-    table: &'static str,
-    key: &[(&'static str, &str)],
-) -> Result<Option<i64>, sqlx::Error> {
-    Ok(read(conn, table, key).await?.flatten())
-}
-
 /// The one ungrouped `MAX` both of the above ask, as the store answered it.
 async fn read(
     conn: &mut MySqlConnection,

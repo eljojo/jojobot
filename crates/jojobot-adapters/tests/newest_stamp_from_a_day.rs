@@ -3,18 +3,18 @@
 //!
 //! A stated clock continues from this at boot, so the answer has to be the
 //! newest of all of them and not of the first table looked at, and a stamp on a
-//! later day is newer than any on the day. Each case writes through the port
-//! that owns a table, then asks the store.
+//! later day is newer than any on the day. Each case writes the rows of the tables it
+//! needs, then asks the store.
 
 use jiff::Timestamp;
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::dolt::sessions::DoltSessions;
+use jojobot_adapters::session_import::legacy_rows::{LegacyRows, LegacyRun};
 use jojobot_adapters::testing::shared_database;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::mailbox::{MailboxName, NewMessage};
 use jojobot_domain::memory::EntityId;
-use jojobot_domain::session::{NewEntry, NewSession, Sessions, Sid};
+use jojobot_domain::session::NewEntry;
 
 fn at(raw: &str) -> Timestamp {
     raw.parse().expect("a moment")
@@ -45,17 +45,40 @@ async fn clock_writer(pool: &sqlx::MySqlPool) -> jojobot_adapters::writer::Write
     writer
 }
 
-fn run(sid: &str, started_at: Timestamp) -> NewSession {
-    NewSession {
-        bot: EntityId("bot:marge".into()),
-        sid: Sid(sid.into()),
-        focus: "working".into(),
-        started_at,
-        timezone: None,
-        started_on: None,
-        id: None,
-        key_hash: None,
-    }
+/// A legacy run of the store, begun at `started_at` with the record of its begin stamped then.
+async fn run(pool: &sqlx::MySqlPool, sid: &str, started_at: Timestamp) {
+    LegacyRows::new(pool, started_at)
+        .run(
+            sid,
+            LegacyRun {
+                sid,
+                bot: "bot:marge",
+                focus: "working",
+                started_at,
+                timezone: None,
+                started_on: None,
+                key_hash: None,
+            },
+        )
+        .await;
+}
+
+/// A legacy entry of the run under `card`, taken in at `at` and recorded then.
+async fn entry(pool: &sqlx::MySqlPool, card: &str, id: &str, text: &str, at: Timestamp) {
+    LegacyRows::new(pool, at)
+        .entry(
+            card,
+            id,
+            NewEntry {
+                text: text.into(),
+                at,
+                beat: None,
+                on: None,
+                closing_focus: None,
+                closing: false,
+            },
+        )
+        .await;
 }
 
 /// **The newest stamp on the day is found, wherever it sits.** The run began at
@@ -73,52 +96,27 @@ async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_da
     let writer = clock_writer(&pool).await;
     // **The store is clocked on the day the case writes on**, as a server acting
     // out that day is: the moment it stamps a record with is part of the answer.
-    let sessions = DoltSessions::open(pool.clone())
-        .with_writer(writer.clone())
-        .on_clock(Clock::stating(date(2026, 6, 1)));
-
-    let first = sessions
-        .begin(run("nss1", at("2026-06-01T10:00:00Z")))
-        .await
-        .expect("begin ok");
-    sessions
-        .begin(run("nss2", at("2026-06-01T09:00:00Z")))
-        .await
-        .expect("begin ok");
+    run(&pool, "nss1", at("2026-06-01T10:00:00Z")).await;
+    run(&pool, "nss2", at("2026-06-01T09:00:00Z")).await;
     // A fraction is the only thing that tells these two apart as text:
     // `…:00.5Z` sorts before `…:00Z`, and it is the later of the two.
-    sessions
-        .append(
-            &first.id,
-            NewEntry {
-                text: "found the door".into(),
-                at: at("2026-06-01T11:00:00.5Z"),
-                beat: None,
-                on: None,
-                closing_focus: None,
-                closing: false,
-            },
-        )
-        .await
-        .expect("append ok");
-    sessions
-        .append(
-            &first.id,
-            NewEntry {
-                text: "opened the box".into(),
-                at: at("2026-06-01T11:00:00Z"),
-                beat: None,
-                on: None,
-                closing_focus: None,
-                closing: false,
-            },
-        )
-        .await
-        .expect("append ok");
-    sessions
-        .begin(run("nss3", at("2026-05-31T23:30:00Z")))
-        .await
-        .expect("begin ok");
+    entry(
+        &pool,
+        "nss1",
+        "e1",
+        "found the door",
+        at("2026-06-01T11:00:00.5Z"),
+    )
+    .await;
+    entry(
+        &pool,
+        "nss1",
+        "e2",
+        "opened the box",
+        at("2026-06-01T11:00:00Z"),
+    )
+    .await;
+    run(&pool, "nss3", at("2026-05-31T23:30:00Z")).await;
     sqlx::query(
         "INSERT INTO schema_migration (version, applied_at) VALUES ('0000_ledger', '2026-06-01T23:59:59Z')",
     )
@@ -150,20 +148,11 @@ async fn a_stamp_on_a_later_day_is_the_newest_and_a_store_with_only_the_day_answ
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let writer = clock_writer(&pool).await;
-    let sessions = DoltSessions::open(pool.clone())
-        .with_writer(writer.clone())
-        .on_clock(Clock::stating(date(2026, 6, 1)));
-    sessions
-        .begin(run("nss5", at("2026-06-01T10:00:00Z")))
-        .await
-        .expect("begin ok");
+    run(&pool, "nss5", at("2026-06-01T10:00:00Z")).await;
     let only_the_day = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await
         .expect("the store answers");
-    sessions
-        .begin(run("nss6", at("2026-06-02T01:00:00Z")))
-        .await
-        .expect("begin ok");
+    run(&pool, "nss6", at("2026-06-02T01:00:00Z")).await;
 
     let with_a_later_day =
         jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
@@ -183,12 +172,7 @@ async fn a_store_stamped_only_before_the_day_has_no_newest_stamp() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let writer = clock_writer(&pool).await;
-    DoltSessions::open(pool.clone())
-        .with_writer(writer.clone())
-        .on_clock(Clock::stating(date(2026, 5, 31)))
-        .begin(run("nss4", at("2026-05-31T23:00:00Z")))
-        .await
-        .expect("begin ok");
+    run(&pool, "nss4", at("2026-05-31T23:00:00Z")).await;
 
     let newest = jojobot_adapters::dolt::newest_stamp_from(&pool, &writer, date(2026, 6, 1))
         .await

@@ -294,7 +294,6 @@ pub const ORDINARY: &[&str] = &[
     "view:upgrade-fixture-view",
     "view:names-no-kind",
     "view:the-old-loop",
-    "bot:conflict-not-a-failure",
     "bot:contract-ceiling-fold",
     "bot:contract-chart-apex",
     "bot:contract-chart-midway",

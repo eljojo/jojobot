@@ -435,7 +435,7 @@ pub fn started_ats(runs: &[crate::log::sessions::Summary]) -> Vec<Timestamp> {
     runs.iter().map(|run| run.started_at).collect()
 }
 
-/// **The moments the runs of a bot began**, read from [`Sessions::run_starts`]:
+/// **The moments the runs of a bot began**, read from the sessions State:
 /// the same answer as [`started_ats`], for a caller that holds no summaries.
 pub fn start_moments(runs: &[super::RunStart]) -> Vec<Timestamp> {
     runs.iter()
