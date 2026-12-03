@@ -64,7 +64,7 @@ It is aimed at two bots corresponding, each holding a reply it has not seen (*Th
 
 ## One reader per box
 
-**Where a bot has two live sessions, the newest takes delivery and closes mail; the older is fenced from both and told so.** Two readers of one box would each owe what the other took. Why two workers are two bots is *Sessions — one mortal run of a bot*.
+**Two live sessions of one bot share its box; the server applies no newest-run fence to delivery or closing.** Why two workers are two bots is *Sessions — one mortal run of a bot*.
 
 ## What it is not
 
