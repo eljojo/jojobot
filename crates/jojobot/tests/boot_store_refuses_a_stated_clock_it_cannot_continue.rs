@@ -86,8 +86,8 @@ async fn store_whose_newest_stamp_read_fails(path: &std::path::Path, port: u16) 
     let read = jojobot_adapters::dolt::newest_stamp_from(server.pool(), &writer, day()).await;
     server.stop().await;
     assert!(
-        read.is_err(),
-        "the store this case builds must fail the newest-stamp read, or it proves nothing"
+        matches!(&read, Err(sqlx::Error::Database(_))),
+        "the fixture must fail its SQL read, not an unopened writer: {read:?}"
     );
 }
 
