@@ -9,7 +9,7 @@ A journal call sent again under the same `request_id` writes nothing new and ret
 
 ## Example
 
-Ralph calls `journal` with `request_id` set to `beat-1`, and the answer is lost. He sends the same call again. The answer names the entry the first call wrote, and the chronology holds one entry for the beat.
+Ralph calls `journal` with `request_id` set to `beat-1`, and the answer is lost. Ralph sends the same call again. The answer names the entry the first call wrote, and the chronology holds one entry for the beat.
 
 ## What to do
 

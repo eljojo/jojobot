@@ -9,7 +9,7 @@ miss: A bot that was told to wrap again after a failed close would repeat a wrap
 
 ## Example
 
-Marge calls `wrap_session` with her story. The answer says the run is wrapped, and the key she held opens nothing. She does not call `wrap_session` a second time to finish it.
+Marge calls `wrap_session` with a story. The answer says the run is wrapped, and the key Marge held opens nothing. Marge does not call `wrap_session` a second time to finish it.
 
 ## What to do
 
