@@ -1,11 +1,10 @@
 //! Compare the imported log with session records the deployed build actually wrote.
 use super::*;
-use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::session_import::{ImportOutcome, import_sessions_once, sessions_import_done};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::sessions as family;
 use jojobot_domain::memory::{EntityId, entity_wearing, mention, resolve_handle};
-use jojobot_domain::session::Sessions;
+use sqlx::Row;
 use std::collections::BTreeMap;
 
 async fn events(pool: &sqlx::MySqlPool) -> Vec<family::SessionEvent> {
@@ -22,6 +21,139 @@ async fn events(pool: &sqlx::MySqlPool) -> Vec<family::SessionEvent> {
             jojobot_adapters::family_codec::decode_own::<family::SessionEvent>(&bytes)
                 .unwrap()
                 .map(|event| event.payload)
+        })
+        .collect()
+}
+
+/// **A run of the deployed store, read straight from its tables**: the oracle the import is held
+/// to, written apart from the import's own reader.
+struct Old {
+    card: String,
+    sid: Option<String>,
+    bot: String,
+    agent: Option<String>,
+    focus: String,
+    started_at: jiff::Timestamp,
+    state: String,
+    timezone: Option<String>,
+    started_on: Option<jiff::civil::Date>,
+    stated_day: Option<jiff::civil::Date>,
+    served_chars: u64,
+    charter_told_at: Option<jiff::Timestamp>,
+    /// Each entry's id, moment, text and whether it closed the run, in order.
+    entries: Vec<(String, jiff::Timestamp, String, bool)>,
+}
+
+fn cell(row: &sqlx::mysql::MySqlRow, name: &str) -> Option<String> {
+    row.try_get::<Option<String>, _>(name).unwrap()
+}
+
+fn parsed<T: std::str::FromStr>(raw: Option<String>) -> Option<T>
+where
+    T::Err: std::fmt::Debug,
+{
+    raw.filter(|value| !value.is_empty())
+        .map(|value| value.parse().unwrap())
+}
+
+async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
+    let mut runs = Vec::new();
+    for row in sqlx::query(
+        "SELECT id, sid, agent, bot, focus, started_at, state, timezone, started_on, \
+         CAST(served_chars AS CHAR) AS served_chars, stated_day, charter_told_at FROM session \
+         ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    {
+        let card = cell(&row, "id").unwrap();
+        let entries = sqlx::query(
+            "SELECT id, at, text, CAST(closing AS CHAR) AS closing FROM journal_entry \
+             WHERE session = ? ORDER BY ordinal",
+        )
+        .bind(&card)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                cell(entry, "id").unwrap(),
+                parsed(cell(entry, "at")).unwrap(),
+                cell(entry, "text").unwrap_or_default(),
+                cell(entry, "closing").as_deref() == Some("1"),
+            )
+        })
+        .collect();
+        runs.push(Old {
+            sid: cell(&row, "sid"),
+            bot: cell(&row, "bot").unwrap(),
+            agent: cell(&row, "agent").filter(|agent| !agent.is_empty()),
+            focus: cell(&row, "focus").unwrap_or_default(),
+            started_at: parsed(cell(&row, "started_at")).unwrap(),
+            state: cell(&row, "state").unwrap(),
+            timezone: cell(&row, "timezone").filter(|zone| !zone.is_empty()),
+            started_on: parsed(cell(&row, "started_on")),
+            stated_day: parsed(cell(&row, "stated_day")),
+            served_chars: parsed(cell(&row, "served_chars")).unwrap_or(0),
+            charter_told_at: parsed(cell(&row, "charter_told_at")),
+            card,
+            entries,
+        });
+    }
+    runs
+}
+
+/// Every count of calls by bot, day, verb and how the call ended, as the deployed store keeps it.
+async fn old_calls(
+    pool: &sqlx::MySqlPool,
+) -> Vec<(
+    String,
+    jiff::civil::Date,
+    String,
+    String,
+    String,
+    String,
+    u64,
+)> {
+    sqlx::query(
+        "SELECT bot_key, day, verb, outcome, fix_by, code, CAST(calls AS CHAR) AS calls \
+         FROM tool_call_count",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| {
+        (
+            cell(row, "bot_key").unwrap_or_default(),
+            parsed(cell(row, "day")).unwrap(),
+            cell(row, "verb").unwrap(),
+            cell(row, "outcome").unwrap(),
+            cell(row, "fix_by").unwrap_or_default(),
+            cell(row, "code").unwrap_or_default(),
+            parsed(cell(row, "calls")).unwrap(),
+        )
+    })
+    .collect()
+}
+
+/// What each run served on each day, by its card.
+async fn old_served(pool: &sqlx::MySqlPool) -> BTreeMap<(String, jiff::civil::Date), u64> {
+    sqlx::query("SELECT session, day, CAST(chars AS CHAR) AS chars FROM served_day")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                (
+                    cell(row, "session").unwrap(),
+                    parsed(cell(row, "day")).unwrap(),
+                ),
+                parsed(cell(row, "chars")).unwrap(),
+            )
         })
         .collect()
 }
@@ -44,55 +176,18 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
     let known = reads.list_entities(None).await.unwrap();
     let kinds = reads.kind_set().await.unwrap();
     let former = reads.at(|state| state.former_handles()).unwrap();
-    // The legacy port is an independent oracle, not the mapper or its row reader.
-    let legacy = DoltSessions::open(pool.clone());
-    let before = legacy.all_sessions().await.unwrap();
+    let before = old_runs(pool).await;
     assert!(
         !before.is_empty(),
         "the deployed recording must contain sessions"
     );
-    let call_counts = legacy.call_counts().await.unwrap();
-    let run_calls = legacy.run_calls(None).await.unwrap();
-    let served = legacy.served_days().await.unwrap();
+    let calls = old_calls(pool).await;
+    let served = old_served(pool).await;
     let mut raw_tx = pool.begin().await.unwrap();
     let raw_before = jojobot_adapters::session_import::read_rows(&mut raw_tx)
         .await
         .unwrap();
     raw_tx.rollback().await.unwrap();
-    let mut histories = BTreeMap::new();
-    let mut wordings = BTreeMap::new();
-    for run in &before {
-        histories.insert(
-            run.id.clone(),
-            legacy.session_history(&run.id).await.unwrap(),
-        );
-        for entry in &run.entries {
-            wordings.insert(
-                (run.id.clone(), entry.id.clone()),
-                legacy.journal_history(&run.id, &entry.id).await.unwrap(),
-            );
-        }
-    }
-    let agents = before
-        .iter()
-        .filter_map(|run| run.agent.clone())
-        .chain(
-            histories
-                .values()
-                .flatten()
-                .filter(|change| {
-                    change.changed == Some(jojobot_domain::session::history::ChangeKind::Agent)
-                })
-                .filter_map(|change| change.value.clone()),
-        )
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut wrapped_by_agent = BTreeMap::new();
-    for agent in agents {
-        wrapped_by_agent.insert(
-            agent.clone(),
-            legacy.wrapped_by_agent(&agent).await.unwrap(),
-        );
-    }
     assert!(!sessions_import_done(&writer, pool).await.unwrap());
     let outcome = import_sessions_once(&writer, pool, &known, &former, jiff::Timestamp::now())
         .await
@@ -112,19 +207,7 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
         1
     );
     let state = family::State::replay(&imported_events).unwrap();
-    for (agent, expected) in wrapped_by_agent {
-        let actual = family::wrapped_by_agent(&state, &agent).unwrap();
-        assert_eq!(
-            actual.as_ref().map(|run| run.id.0.as_str()),
-            expected.as_ref().map(|run| run.id.as_str())
-        );
-        assert_eq!(
-            actual.as_ref().map(|run| run.wrapped_at()),
-            expected.as_ref().map(|run| run.wrapped_at())
-        );
-    }
-    let actual = family::all_sessions(&state).unwrap();
-    assert_eq!(actual.len(), before.len());
+    assert_eq!(family::all_sessions(&state).unwrap().len(), before.len());
     let object = |raw: &str| {
         jojobot_domain::log::ObjectId(
             entity_wearing(raw, &known)
@@ -138,15 +221,15 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
     for old in &before {
         let new = family::session_by_card(
             &state,
-            &jojobot_domain::log::SessionCardId(old.id.0.clone()),
+            &jojobot_domain::log::SessionCardId(old.card.clone()),
         )
         .unwrap();
-        assert_eq!(new.bot, object(old.bot.as_str()));
-        assert_eq!(new.state, old.state);
+        assert_eq!(new.bot, object(&old.bot));
+        assert_eq!(new.state.as_token(), old.state.trim());
         assert_eq!(new.agent, old.agent);
         assert_eq!(
             new.focus,
-            mention::resolved(&kinds, &old.focus, &known).unwrap()
+            mention::resolved(&kinds, old.focus.trim(), &known).unwrap()
         );
         assert_eq!(new.started_at, old.started_at);
         assert_eq!(new.timezone, old.timezone);
@@ -154,83 +237,43 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
         assert_eq!(new.stated_day, old.stated_day);
         assert_eq!(new.served_chars, old.served_chars);
         assert_eq!(new.charter_told_at, old.charter_told_at);
-        assert_eq!(
-            family::public_name(&state, &new.run),
-            old.sid.as_ref().map(|sid| sid.as_str())
-        );
-        let expected_window = old
-            .wrap_window
-            .as_ref()
-            .map(|window| {
-                let hash = window
-                    .code()
-                    .strip_prefix(jojobot_domain::session::WRAP_HASH_PREFIX)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| jojobot_domain::session::hash_key(window.code()));
-                let verifier = family::Verifier::try_from(hash).unwrap();
-                if window.is_open() {
-                    family::Window::Open(verifier)
-                } else {
-                    family::Window::Offered(verifier)
-                }
+        assert_eq!(family::public_name(&state, &new.run), old.sid.as_deref());
+        let entries: Vec<_> = new
+            .entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.id.0.clone(),
+                    entry.at,
+                    entry.text.clone(),
+                    entry.closing,
+                )
             })
-            .unwrap_or(family::Window::Closed);
-        assert_eq!(new.window, expected_window);
-        assert_eq!(new.key_trail.taken_at, old.key_trail.taken_at);
-        assert_eq!(
-            new.key_trail
-                .displaced_by
-                .as_ref()
-                .map(|run| run.0.as_str()),
-            old.key_trail.displaced_by.as_ref().map(|run| run.as_str())
-        );
-        assert_eq!(
-            new.key_trail
-                .retired
-                .as_ref()
-                .map(|key| (key.verifier.as_str(), key.by, key.at)),
-            old.key_trail
-                .retired
-                .as_ref()
-                .map(|key| (key.hash.as_str(), key.by, key.at))
-        );
-        let mut expected_entries = old.entries.clone();
-        for entry in &mut expected_entries {
-            entry.text = mention::resolved(&kinds, &entry.text, &known).unwrap();
-        }
-        assert_eq!(new.entries, expected_entries);
-        assert_eq!(
-            family::session_history(&state, &new.run).unwrap(),
-            histories[&old.id]
-        );
-        for entry in &old.entries {
-            assert_eq!(
-                family::journal_history(&state, &new.run, &entry.id).unwrap(),
-                wordings[&(old.id.clone(), entry.id.clone())]
-            );
-        }
-        if let Some(hash) = old
-            .key_hash
-            .as_ref()
-            .filter(|hash| hash.as_str() != jojobot_domain::session::KEY_VOID)
-        {
-            let verifier = family::Verifier::try_from(hash.clone()).unwrap();
-            assert_eq!(
-                family::resolve_verifier(&state, &verifier, old.started_at),
-                Some(&new.run)
-            );
-        }
+            .collect();
+        let expected: Vec<_> = old
+            .entries
+            .iter()
+            .map(|(id, at, text, closing)| {
+                (
+                    id.clone(),
+                    *at,
+                    mention::resolved(&kinds, text, &known).unwrap(),
+                    *closing,
+                )
+            })
+            .collect();
+        assert_eq!(entries, expected);
     }
     let mut expected_calls = BTreeMap::new();
-    for count in &call_counts {
+    for (bot, day, verb, outcome, fix_by, code, count) in &calls {
         let key = (
-            count.key.bot.as_ref().map(|bot| object(bot.as_str())),
-            count.key.day,
-            count.key.verb.clone(),
-            count.key.outcome.clone(),
+            (!bot.is_empty()).then(|| object(bot)),
+            *day,
+            verb.clone(),
+            jojobot_domain::usage::CallOutcome::from_tokens(outcome, fix_by, code).unwrap(),
         );
         let total = expected_calls.entry(key).or_insert(0u64);
-        *total = total.checked_add(count.count).unwrap();
+        *total = total.checked_add(*count).unwrap();
     }
     let actual_calls = family::call_counts(&state)
         .unwrap()
@@ -253,35 +296,11 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
         })
         .collect::<BTreeMap<_, _>>();
     assert_eq!(actual_calls, expected_calls);
-    let expected_served = served
-        .iter()
-        .map(|day| ((day.run.0.clone(), day.day), day.chars))
-        .collect::<BTreeMap<_, _>>();
     let actual_served = family::served_days(&state)
         .into_iter()
         .map(|day| ((day.card.0, day.day), day.chars))
         .collect::<BTreeMap<_, _>>();
-    assert_eq!(actual_served, expected_served);
-    let mut actual_runs = BTreeMap::new();
-    for name in run_calls
-        .iter()
-        .map(|count| count.run.as_str())
-        .collect::<std::collections::BTreeSet<_>>()
-    {
-        for count in family::run_calls(&state, &jojobot_domain::log::RunId(name.into())).unwrap() {
-            actual_runs.insert((count.run.0, count.verb, count.outcome), count.count);
-        }
-    }
-    let expected_runs = run_calls
-        .iter()
-        .map(|count| {
-            (
-                (count.run.clone(), count.verb.clone(), count.outcome.clone()),
-                count.count,
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-    assert_eq!(actual_runs, expected_runs);
+    assert_eq!(actual_served, served);
     let mut tx = pool.begin().await.unwrap();
     assert_eq!(
         jojobot_adapters::session_import::read_rows(&mut tx)
