@@ -2224,15 +2224,9 @@ async fn one_beat_scanned_into_two_writes_of_a_run_answers_once() {
     // the two writes of the SAME beat stop matching, because that field
     // is the one thing that genuinely differs between them.
     fresh.focus = "found it, wrapping up".into();
-    fresh.entries.push(jojobot_domain::session::JournalEntry {
+    fresh.entries.push(super::RunEntry {
         id: jojobot_domain::session::EntryId("e2".into()),
-        at: jiff::Timestamp::from_second(1_780_000_100).expect("a fixed instant"),
         text: "found it".into(),
-        touched: None,
-        beat: None,
-        on: None,
-        closing_focus: None,
-        closing: false,
     });
 
     let index = FullTextIndex::open().expect("index opens");
@@ -2750,38 +2744,14 @@ fn a_retraction_with_no_retracts_partner_reads_as_archived_not_retracted() {
 
 /// One run with one beat, owned by `bot` — the fixture the owner-scoping
 /// cases are built from.
-pub(super) fn run(
-    id: &str,
-    bot: &str,
-    focus: &str,
-    beat: &str,
-) -> jojobot_domain::session::Session {
-    use jojobot_domain::session::{EntryId, JournalEntry, Session, SessionId, SessionState};
-    Session {
-        agent: None,
-        key_hash: None,
-        started_on: None,
-        timezone: None,
-        served_chars: 0,
-        stated_day: None,
-        wrap_window: None,
-        charter_told_at: None,
-        key_trail: Default::default(),
-        id: SessionId(id.into()),
-        sid: None,
+pub(super) fn run(id: &str, bot: &str, focus: &str, beat: &str) -> super::RunDoc {
+    super::RunDoc {
+        id: jojobot_domain::session::SessionId(id.into()),
         bot: EntityId(bot.into()),
         focus: focus.into(),
-        started_at: jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
-        state: SessionState::Active,
-        entries: vec![JournalEntry {
-            id: EntryId("e1".into()),
-            at: jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
+        entries: vec![super::RunEntry {
+            id: jojobot_domain::session::EntryId("e1".into()),
             text: beat.into(),
-            touched: None,
-            beat: None,
-            on: None,
-            closing_focus: None,
-            closing: false,
         }],
     }
 }
@@ -2937,35 +2907,16 @@ fn a_session_ingest_that_changes_nothing_writes_nothing() {
 }
 
 /// A run with three named beats, for the per-entry eviction cases below.
-fn run_of(id: &str, bot: &str, beats: &[(&str, &str)]) -> jojobot_domain::session::Session {
-    use jojobot_domain::session::{EntryId, JournalEntry, Session, SessionId, SessionState};
-    Session {
-        agent: None,
-        key_hash: None,
-        started_on: None,
-        timezone: None,
-        served_chars: 0,
-        stated_day: None,
-        wrap_window: None,
-        charter_told_at: None,
-        key_trail: Default::default(),
-        id: SessionId(id.into()),
-        sid: None,
+fn run_of(id: &str, bot: &str, beats: &[(&str, &str)]) -> super::RunDoc {
+    super::RunDoc {
+        id: jojobot_domain::session::SessionId(id.into()),
         bot: EntityId(bot.into()),
         focus: "the kiln slice".into(),
-        started_at: jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
-        state: SessionState::Active,
         entries: beats
             .iter()
-            .map(|(id, text)| JournalEntry {
-                id: EntryId((*id).into()),
-                at: jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant"),
+            .map(|(id, text)| super::RunEntry {
+                id: jojobot_domain::session::EntryId((*id).into()),
                 text: (*text).into(),
-                touched: None,
-                beat: None,
-                on: None,
-                closing_focus: None,
-                closing: false,
             })
             .collect(),
     }
@@ -3774,7 +3725,7 @@ fn mail_shown(index: &FullTextIndex) -> String {
     )
 }
 
-fn gamma_run(beat: &str) -> jojobot_domain::session::Session {
+fn gamma_run(beat: &str) -> super::RunDoc {
     run_of(
         "s-gamma",
         "bot:gamma",
@@ -4188,7 +4139,7 @@ async fn a_failed_reload_after_a_session_ingest_is_made_up_by_the_retry() {
     };
     let board = |beat: &str| vec![run("s-gamma", "bot:gamma", "the kiln slice", beat)];
     index
-        .ingest_port_sessions_changes(
+        .ingest_sessions_changes(
             &board("the damper is hand cut ferretonly"),
             index.reading_begins(),
         )
@@ -4196,14 +4147,14 @@ async fn a_failed_reload_after_a_session_ingest_is_made_up_by_the_retry() {
     assert!(found("ferretonly"), "findable before anything goes wrong");
 
     index.fail_next_reload();
-    let failed = index.ingest_port_sessions_changes(
+    let failed = index.ingest_sessions_changes(
         &board("the kiln is relined tortoiseonly"),
         index.reading_begins(),
     );
     assert!(failed.is_err(), "the reload fault must surface: {failed:?}");
 
     index
-        .ingest_port_sessions_changes(
+        .ingest_sessions_changes(
             &board("the kiln is relined tortoiseonly"),
             index.reading_begins(),
         )
@@ -4233,7 +4184,7 @@ async fn a_reload_begun_before_a_commit_does_not_clear_that_commits_failed_reloa
     let board_runs = runs();
     index.during_next_reload(move || {
         other.fail_next_reload();
-        let failed = other.ingest_port_sessions_changes(&board_runs, other.reading_begins());
+        let failed = other.ingest_sessions_changes(&board_runs, other.reading_begins());
         assert!(failed.is_err(), "the other half's reload must fail");
     });
     index
@@ -4245,7 +4196,7 @@ async fn a_reload_begun_before_a_commit_does_not_clear_that_commits_failed_reloa
     );
 
     index
-        .ingest_port_sessions_changes(&runs(), index.reading_begins())
+        .ingest_sessions_changes(&runs(), index.reading_begins())
         .expect("the retry reloads");
     assert!(!index.owes_a_reload(), "the retry covers the commit");
 }

@@ -60,7 +60,7 @@ pub use decorators::{IndexedMailboxes, IndexedMemory, IndexedRuns, Refresh};
 /// from the log's run in the refresh that feeds the index, and private to this module's
 /// own halves.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunDoc {
+pub(crate) struct RunDoc {
     pub id: jojobot_domain::session::SessionId,
     pub bot: jojobot_domain::memory::EntityId,
     pub focus: String,
@@ -69,29 +69,9 @@ pub struct RunDoc {
 
 /// One journal beat of a [`RunDoc`]: its id, and the words that are searched.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RunEntry {
+pub(crate) struct RunEntry {
     pub id: jojobot_domain::session::EntryId,
     pub text: String,
-}
-
-impl RunDoc {
-    /// TEMPORARY(9.3.6) `q-936-s5-sessions-on-the-corrected-shape`: the port's run, for the
-    /// SQL-fed refresh that goes with the port in the same landing.
-    pub fn of_port(session: &jojobot_domain::session::Session) -> Self {
-        RunDoc {
-            id: session.id.clone(),
-            bot: session.bot.clone(),
-            focus: session.focus.clone(),
-            entries: session
-                .entries
-                .iter()
-                .map(|entry| RunEntry {
-                    id: entry.id.clone(),
-                    text: entry.text.clone(),
-                })
-                .collect(),
-        }
-    }
 }
 
 /// The bounded candidate page per class, before pins and type annotations combine.
@@ -1193,24 +1173,9 @@ impl FullTextIndex {
     /// handed its sessions directly, so there is no read for a point to
     /// precede — [`ingest_mail`](Self::ingest_mail)'s own reason.
     #[cfg(test)]
-    pub fn ingest_sessions(
-        &self,
-        sessions: &[jojobot_domain::session::Session],
-    ) -> Result<usize, MemoryError> {
+    pub(crate) fn ingest_sessions(&self, sessions: &[RunDoc]) -> Result<usize, MemoryError> {
         let began = self.reading_begins();
-        self.ingest_port_sessions_changes(sessions, began)
-    }
-
-    /// [`ingest_sessions_changes`](Self::ingest_sessions_changes) over the port's sessions,
-    /// for the cases written before the index took its own run.
-    #[cfg(test)]
-    pub fn ingest_port_sessions_changes(
-        &self,
-        sessions: &[jojobot_domain::session::Session],
-        began: ReadingPoint,
-    ) -> Result<usize, MemoryError> {
-        let runs: Vec<RunDoc> = sessions.iter().map(RunDoc::of_port).collect();
-        self.ingest_sessions_changes(&runs, began)
+        self.ingest_sessions_changes(sessions, began)
     }
 
     /// Bring the sessions half to what this read of the runs says, and return
@@ -1229,7 +1194,7 @@ impl FullTextIndex {
     /// survives it. It holds in production because every real caller builds
     /// `sessions` from one plain read of the store — `Sessions::all_sessions`,
     /// one row per run id — never from concatenating two reads.
-    pub fn ingest_sessions_changes(
+    pub(crate) fn ingest_sessions_changes(
         &self,
         sessions: &[RunDoc],
         began: ReadingPoint,
