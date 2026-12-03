@@ -19,6 +19,8 @@ mod boot_block;
 mod carried_role;
 pub mod charter;
 pub mod compaction;
+#[cfg(test)]
+mod compaction_tests;
 pub mod essay;
 #[cfg(test)]
 mod finished_agent_tests;

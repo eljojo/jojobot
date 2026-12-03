@@ -183,6 +183,8 @@ impl Jojobot {
         // fail. The answer to this call is counted by `finish` after this
         // returns, so the new total is what the run is handed from here on,
         // this answer included.
+        // An answer counted before the report lands before the reset, never after it.
+        self.counting.settle().await;
         let total = self.write_to_run(&run_id, |view, run, at| {
             let decided =
                 jojobot_domain::log::sessions::prepare_reset_served(view.sessions, run, &[], at)?;

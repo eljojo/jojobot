@@ -91,6 +91,8 @@ impl Jojobot {
         // what state, and two numbers about their beats, never the chronology; a
         // caller asking what it has run is not the caller starting one. Read by the
         // shared reader, which says who may read a bot's runs (rule 444).
+        // A read that shows a count waits for the counts queued before it.
+        self.counting.settle().await;
         let read = match crate::memory::view_run::read_runs(
             &self.session_log,
             &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),

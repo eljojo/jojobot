@@ -1117,3 +1117,49 @@ pub(crate) async fn import_legacy_run_on_card(
         .await
         .expect("the legacy run imports");
 }
+
+/// **A counting lane that writes nothing until it is settled**: the latest moment the lane's
+/// contract lets a queued count land. A read or a reset that does not settle the lane first
+/// meets the counts queued before it only afterwards.
+pub(crate) struct HeldUntilSettled {
+    inner: Arc<dyn jojobot_domain::usage::Counter>,
+    calls: std::sync::Mutex<Vec<jojobot_domain::usage::CallKey>>,
+    served: std::sync::Mutex<Vec<(String, u64, jiff::civil::Date)>>,
+}
+
+impl HeldUntilSettled {
+    /// The handler's own lane, held.
+    pub(crate) fn over(jojobot: &mut Jojobot) -> Arc<Self> {
+        let held = Arc::new(Self {
+            inner: jojobot.counting.clone(),
+            calls: Default::default(),
+            served: Default::default(),
+        });
+        jojobot.counting = held.clone();
+        held
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::usage::Counter for HeldUntilSettled {
+    fn count_call(&self, key: jojobot_domain::usage::CallKey) {
+        self.calls.lock().expect("the calls").push(key);
+    }
+
+    fn add_served(&self, run: &str, chars: u64, day: jiff::civil::Date) {
+        self.served
+            .lock()
+            .expect("the served")
+            .push((run.to_string(), chars, day));
+    }
+
+    async fn settle(&self) {
+        for key in std::mem::take(&mut *self.calls.lock().expect("the calls")) {
+            self.inner.count_call(key);
+        }
+        for (run, chars, day) in std::mem::take(&mut *self.served.lock().expect("the served")) {
+            self.inner.add_served(&run, chars, day);
+        }
+        self.inner.settle().await;
+    }
+}
