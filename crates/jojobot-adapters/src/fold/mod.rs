@@ -1,6 +1,5 @@
-//! Session adapters and the test-only historical memory harness.
+//! The claims view and the test-only historical memory harness.
 pub mod claims_view;
-pub mod sessions;
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 mod uncertain;
