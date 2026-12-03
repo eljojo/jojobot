@@ -73,3 +73,43 @@ async fn a_list_of_runs_shows_the_calls_counted_before_it() {
         "the call counted before the list is not on it: {listed}"
     );
 }
+
+/// **A recall of a run shows every call counted before it**, so its accounting never reads
+/// behind the calls that came first.
+#[tokio::test]
+async fn a_recall_of_a_run_shows_the_calls_counted_before_it() {
+    let mut jojobot = handler();
+    make_bot(&jojobot, "gamma").await;
+    let sid = booted(&jojobot, "gamma").await;
+    journal_entry(&jojobot, &sid, "working").await;
+    let run = jojobot
+        .registry
+        .lookup_key(&sid)
+        .expect("the key opens the run")
+        .name
+        .0;
+    let held = HeldUntilSettled::over(&mut jojobot);
+    held.count_call(jojobot_domain::usage::CallKey {
+        bot: Some(jojobot_domain::memory::EntityId("bot:gamma".into())),
+        day: jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+        verb: "capture".into(),
+        outcome: jojobot_domain::usage::CallOutcome::Landed,
+        run: Some(run.clone()),
+    });
+    let card = run_named(&jojobot, &run).id.0;
+    let recalled = json_of(
+        &jojobot
+            .recall(Parameters(crate::memory::recall::RecallArgs {
+                subject: Some(format!("session:{card}")),
+                sid: Some(sid),
+                ..Default::default()
+            }))
+            .await
+            .expect("the recall answers"),
+    )
+    .to_string();
+    assert!(
+        recalled.contains("calls_capture"),
+        "the call counted before the recall is not on it: {recalled}"
+    );
+}
