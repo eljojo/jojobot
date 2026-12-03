@@ -1897,6 +1897,16 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
             .written()
             .expect("not blocked");
         run = RunId("rst1".into());
+        // A store without legacy runs has nothing to import, so its import is complete.
+        sessions
+            .execute(None, now, Member::Sessions, |_| {
+                Ok::<_, SessionError>(jojobot_domain::log::command::Prepared {
+                    events: vec![runs::SessionEvent::SessionsImportCompleted],
+                    answer: ((), "imported".to_string()),
+                })
+            })
+            .await
+            .expect("the import is complete");
         sessions
             .execute(None, now, Member::Sessions, {
                 let run = run.clone();
