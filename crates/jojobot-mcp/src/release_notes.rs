@@ -61,6 +61,34 @@ pub(crate) struct Note {
 /// fails for it.
 pub(crate) const SHIPPED: &[(&str, &str)] = &[
     (
+        "the-sessions-rail-of-the-store-metrics-is-gone",
+        include_str!(
+            "../release-notes/deploy-9.3.6/the-sessions-rail-of-the-store-metrics-is-gone.md"
+        ),
+    ),
+    (
+        "wrap-session-closes-the-run-and-retires-its-key-together",
+        include_str!(
+            "../release-notes/deploy-9.3.6/wrap-session-closes-the-run-and-retires-its-key-together.md"
+        ),
+    ),
+    (
+        "a-journal-resend-returns-the-entry-it-wrote",
+        include_str!(
+            "../release-notes/deploy-9.3.6/a-journal-resend-returns-the-entry-it-wrote.md"
+        ),
+    ),
+    (
+        "wrap-and-journal-answers-name-a-thing-by-the-handle-it-wears-now",
+        include_str!(
+            "../release-notes/deploy-9.3.6/wrap-and-journal-answers-name-a-thing-by-the-handle-it-wears-now.md"
+        ),
+    ),
+    (
+        "mail-says-whether-the-posting-run-ended",
+        include_str!("../release-notes/deploy-9.3.6/mail-says-whether-the-posting-run-ended.md"),
+    ),
+    (
         "a-run-that-never-wrote-is-picked-up-by-its-key-after-a-restart",
         include_str!(
             "../release-notes/deploy-9.3.6/a-run-that-never-wrote-is-picked-up-by-its-key-after-a-restart.md"
