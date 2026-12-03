@@ -445,7 +445,9 @@ fn runs_in(
         .filter(|run| run.entry_count > 0)
         .take(ask.chronologies)
     {
-        let run = reads::session(view.sessions, &summary.run).map_err(Unreadable)?;
+        let mut run = reads::session(view.sessions, &summary.run).map_err(Unreadable)?;
+        // Stored as badges, served as the handles the things wear today.
+        jojobot_domain::session::mention::rendered_run(view.claims, &mut run);
         read.chronologies.push(run);
     }
     Ok(read)

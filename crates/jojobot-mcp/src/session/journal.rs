@@ -1462,6 +1462,54 @@ mod tests {
         assert!(!listed.contains("@#"), "{listed}");
     }
 
+    /// **A run's chronology reads a renamed thing under its new handle**: the whole
+    /// chronology a recall of the run shows is rendered, never the stored link.
+    #[tokio::test]
+    async fn a_recalled_chronology_reads_a_renamed_thing_under_its_new_handle() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted(&jojobot, "gamma").await;
+        jojobot
+            .add_entity(Parameters(AddEntityArgs {
+                sid: Some(sid.clone()),
+                ..add_args("thing", "kettle", "kettle")
+            }))
+            .await
+            .expect("the thing is added");
+        journal_entry(&jojobot, &sid, "looked at @thing:kettle again").await;
+        jojobot
+            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
+                request_id: None,
+                handle: "thing:kettle".into(),
+                to: "thing:teapot".into(),
+                parent: None,
+                recorded_at: None,
+                override_token: None,
+                override_reason: None,
+                sid: Some(sid.clone()),
+            }))
+            .await
+            .expect("rename answers");
+        let run = run_named(
+            &jojobot,
+            &jojobot.registry.lookup_key(&sid).expect("the run").name.0,
+        );
+        let recalled = json_of(
+            &jojobot
+                .recall(Parameters(crate::memory::recall::RecallArgs {
+                    subject: Some(format!("session:{}", run.id.0)),
+                    prose: Some(true),
+                    sid: Some(sid),
+                    ..Default::default()
+                }))
+                .await
+                .expect("recall answers"),
+        )
+        .to_string();
+        assert!(recalled.contains("@thing:teapot again"), "{recalled}");
+        assert!(!recalled.contains("@#"), "{recalled}");
+    }
+
     /// **A run whose card id is not its public name takes a beat**: an older build wrote cards
     /// under ids of their own, and a beat lands in the run the card belongs to.
     #[tokio::test]

@@ -4618,11 +4618,13 @@ impl Jojobot {
                             view.sessions,
                             &jojobot_domain::log::SessionCardId(id.as_str().to_string()),
                         )
-                        .map(|run| {
+                        .map(|mut run| {
                             let owner = view
                                 .claims
                                 .handle(&run.bot)
                                 .unwrap_or_else(|| EntityId(run.bot.0.clone()));
+                            // Stored as badges, served as the handles the things wear today.
+                            jojobot_domain::session::mention::rendered_run(view.claims, &mut run);
                             jojobot_domain::session::projected(&run, &owner).prose
                         })
                     });
@@ -4690,10 +4692,15 @@ impl Jojobot {
                         if field == JOURNAL {
                             let mut entries = Vec::with_capacity(run.entries.len());
                             for entry in &run.entries {
-                                entries.push((
-                                    entry.id.clone(),
-                                    reads::journal_history(view.sessions, &run.run, &entry.id)?,
-                                ));
+                                let mut wordings =
+                                    reads::journal_history(view.sessions, &run.run, &entry.id)?;
+                                for wording in &mut wordings {
+                                    wording.text = jojobot_domain::session::mention::rendered_in(
+                                        view.claims,
+                                        &wording.text,
+                                    );
+                                }
+                                entries.push((entry.id.clone(), wordings));
                             }
                             let (entries, total) = trace_journal(entries, most, skip);
                             Ok(graph::RunHistory::Journal { entries, total })
