@@ -683,7 +683,7 @@ async fn a_stored_row_at_a_supplied_handle_takes_edit_rename_archive_and_restore
             .writes
             .archive_entity(&board, "x", None)
             .await,
-        Err(MemoryError::SuppliedHandle { .. })
+        Err(MemoryError::SuppliedHandle { attempted }) if attempted == board.as_str()
     ));
     assert!(matches!(
         still_supplied
