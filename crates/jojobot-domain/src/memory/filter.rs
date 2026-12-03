@@ -825,6 +825,7 @@ impl Leaf {
 
 /// **The call that licenses a comparison**, with a caller-owned type name that
 /// no kind or existing declaration holds, and what the key holds.
+/// A kind-owned field instead requires a comparison its declaration supports.
 fn declare_it(
     kinds: &super::kinds::KindSet,
     declared: &[DeclaredType],
@@ -832,6 +833,19 @@ fn declare_it(
     key: &str,
     holds: &str,
 ) -> String {
+    if let Some((kind, field)) = kind.and_then(|kind| {
+        declared
+            .iter()
+            .find(|d| d.name == kind)
+            .and_then(|d| d.field(key))
+            .map(|field| (kind, field))
+    }) {
+        return format!(
+            "Kind \"{kind}\" owns field key \"{key}\" holding \"{}\". \
+             Use a comparison supported by that field; a vocabulary type cannot override it",
+            field.holds_token(),
+        );
+    }
     let stem = format!("{}-fields", kind.unwrap_or("query"));
     let mut name = stem.clone();
     let mut suffix = 2;

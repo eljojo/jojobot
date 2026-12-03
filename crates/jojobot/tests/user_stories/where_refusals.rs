@@ -286,6 +286,48 @@ async fn a_licence_refusal_names_the_type_to_declare() {
     );
 }
 
+/// A kind-owned date needs a date comparison, and the refusal's advice leads
+/// to that query without a vocabulary declaration that cannot change the field.
+#[tokio::test]
+async fn a_kind_owned_field_refusal_names_the_comparison_to_use() {
+    let story = Story::begin("bot:otto").await;
+    let s = story.session_on("2026-10-09", None).await;
+    s.add("person:bart", "Bart").await;
+    for (handle, name, due) in [
+        ("promise:gamma", "Call the plumber", "2026-10-12"),
+        ("promise:delta", "Return the ladder", "2026-11-30"),
+    ] {
+        s.add_under("person:bart", handle, name).await;
+        s.event_with(handle, "due", json!({"promised_by": due}), &[])
+            .await;
+    }
+
+    let refused = s
+        .refused(
+            "recall",
+            json!({"kind": "promise", "where": "promised_by < 3"}),
+        )
+        .await;
+    let advice = advice(&refused);
+    assert!(!advice.contains("declare_type"), "{advice}");
+    assert!(!advice.contains('\n') && !advice.contains("  "), "{advice}");
+    let kind = between(&advice, "Kind \"", "\"");
+    let key = between(&advice, "field key \"", "\" holding");
+    let holds = between(&advice, "holding \"", "\"");
+    assert_eq!((kind, key, holds), ("promise", "promised_by", "date"));
+    let value = match holds {
+        "date" => "2026-10-15",
+        other => panic!("no date comparison advised: {other}"),
+    };
+    let fixed = s
+        .call(
+            "recall",
+            json!({"kind": kind, "where": format!("{key} < {value}")}),
+        )
+        .await;
+    assert_eq!(fixed.ids(), ["promise:gamma"], "{}", fixed.raw());
+}
+
 /// **An order on a key nothing holds is refused as a term on it is**, naming the
 /// keys that are held, and an order on a key some hold still puts the rest last.
 #[tokio::test]
