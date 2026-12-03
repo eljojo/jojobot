@@ -541,11 +541,11 @@ index 6531bdc04..597967fb8 100644
          stale_after: None,
          edge: None,
          derived_from: None,
-diff --git a/crates/jojobot-domain/src/memory.rs b/crates/jojobot-domain/src/memory.rs
-index c903cb99d..30dea6748 100644
---- a/crates/jojobot-domain/src/memory.rs
-+++ b/crates/jojobot-domain/src/memory.rs
-@@ -897,6 +897,9 @@ pub struct FactPatch {
+diff --git a/crates/jojobot-domain/src/memory/claim.rs b/crates/jojobot-domain/src/memory/claim.rs
+index e3d79c866..43a3da039 100644
+--- a/crates/jojobot-domain/src/memory/claim.rs
++++ b/crates/jojobot-domain/src/memory/claim.rs
+@@ -161,6 +161,9 @@ pub struct FactPatch {
      /// undated one, if [`FactPatch::clear_happened_at`] is also set) rather
      /// than a span. Its own flag for the reason `clear_happened_at` is one.
      pub clear_happened_through: bool,
@@ -555,7 +555,7 @@ index c903cb99d..30dea6748 100644
      /// New provenance. Promoting a claim to testimony additionally requires
      /// [`FactPatch::confirmed_by_user`].
      pub provenance: Option<Provenance>,
-@@ -2352,6 +2355,9 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
+@@ -1076,6 +1079,9 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
      } else if let Some(day) = patch.happened_through {
          fact.happened_through = Some(day);
      }
@@ -565,7 +565,7 @@ index c903cb99d..30dea6748 100644
      if let Some(provenance) = patch.provenance {
          fact.provenance = provenance;
      }
-@@ -4534,6 +4540,9 @@ pub struct NewFact {
+@@ -1259,6 +1265,9 @@ pub struct NewFact {
      /// days rather than one — see [`Fact::happened_through`]. `None` is the
      /// ordinary case, exactly as `happened_at` being `None` is.
      pub happened_through: Option<Date>,
@@ -575,7 +575,7 @@ index c903cb99d..30dea6748 100644
      /// The typed edge this fact draws, if it draws one. Written atomically with
      /// the fact: an edge is never a second, separately-failing write.
      ///
-@@ -4649,6 +4658,7 @@ impl NewFact {
+@@ -1374,6 +1383,7 @@ impl NewFact {
              recorded_at,
              happened_at: None,
              happened_through: None,
@@ -583,7 +583,7 @@ index c903cb99d..30dea6748 100644
              edge: None,
              fields: BTreeMap::new(),
              refs: Vec::new(),
-@@ -4731,6 +4741,9 @@ pub struct Fact {
+@@ -1456,6 +1466,9 @@ pub struct Fact {
      /// It is the caller's, exactly as `happened_at` is: never derived, never
      /// defaulted.
      pub happened_through: Option<Date>,
@@ -593,7 +593,11 @@ index c903cb99d..30dea6748 100644
      /// **When jojobot took this record in.** Written by the store, never by a
      /// caller, and never edited afterwards.
      ///
-@@ -5608,6 +5621,8 @@ pub struct ClaimWrite {
+diff --git a/crates/jojobot-domain/src/memory/events.rs b/crates/jojobot-domain/src/memory/events.rs
+index 4d48062d3..c69e15ec4 100644
+--- a/crates/jojobot-domain/src/memory/events.rs
++++ b/crates/jojobot-domain/src/memory/events.rs
+@@ -135,6 +135,8 @@ pub struct ClaimWrite {
      /// [`Fact::happened_through`]. Versioned for the same reason
      /// `happened_at` is.
      pub happened_through: Option<Date>,
@@ -602,7 +606,7 @@ index c903cb99d..30dea6748 100644
      /// The edge it drew then, if it drew one.
      pub edge: Option<Edge>,
      /// What it was worked out from, as this write had it.
-@@ -5650,6 +5665,7 @@ impl ClaimWrite {
+@@ -177,6 +179,7 @@ impl ClaimWrite {
              recorded_at: fact.recorded_at,
              happened_at: fact.happened_at,
              happened_through: fact.happened_through,

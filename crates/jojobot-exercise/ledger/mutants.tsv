@@ -2,8 +2,8 @@ file	from	to
 crates/jojobot-domain/src/memory/guard.rs	const NEAR: usize = 2;	const NEAR: usize = 1;
 crates/jojobot-domain/src/mailbox/guard.rs	const NEAR: usize = 2;	const NEAR: usize = 1;
 crates/jojobot-domain/src/mailbox/guard.rs	const CONTAINS_FLOOR: usize = 3;	const CONTAINS_FLOOR: usize = 2;
-crates/jojobot-domain/src/memory.rs	pub const MAX_KEY_CHARS: usize = 128;	pub const MAX_KEY_CHARS: usize = 8;
-crates/jojobot-domain/src/memory.rs	pub const MAX_CHAIN: usize = 32;	pub const MAX_CHAIN: usize = 2;
+crates/jojobot-domain/src/memory/validation.rs	pub const MAX_KEY_CHARS: usize = 128;	pub const MAX_KEY_CHARS: usize = 8;
+crates/jojobot-domain/src/memory/licensing.rs	pub const MAX_CHAIN: usize = 32;	pub const MAX_CHAIN: usize = 2;
 crates/jojobot-domain/src/memory/capacity.rs	pub const THREAD_RECORDS: usize = 3;	pub const THREAD_RECORDS: usize = 1;
 crates/jojobot-mcp/src/memory/capture.rs	pub(crate) const BATCH_CAP: usize = 50;	pub(crate) const BATCH_CAP: usize = 2;
 crates/jojobot-domain/src/memory/filter/expression.rs	pub const MAX_LENGTH: usize = 4096;	pub const MAX_LENGTH: usize = 8;
@@ -24,8 +24,8 @@ crates/jojobot-domain/src/memory/likeness.rs	pub const SHARED_WORDS_NEEDED: usiz
 crates/jojobot-domain/src/memory/graph.rs	pub const MAX_DEPTH: usize = 5;	pub const MAX_DEPTH: usize = 1;
 crates/jojobot-domain/src/memory/graph.rs	pub const WRITES_SHOWN: usize = 20;	pub const WRITES_SHOWN: usize = 1;
 crates/jojobot-domain/src/memory/graph.rs	pub const REPLACEMENT_CHAIN_BOUND: usize = 32;	pub const REPLACEMENT_CHAIN_BOUND: usize = 1;
-crates/jojobot-domain/src/memory.rs	pub const DEFAULT_THOUGHT_BODY_CAP: usize = 200;	pub const DEFAULT_THOUGHT_BODY_CAP: usize = 20;
-crates/jojobot-domain/src/memory.rs	pub const AGES_AFTER_RUNS: usize = 20;	pub const AGES_AFTER_RUNS: usize = 1;
+crates/jojobot-domain/src/memory/licensing.rs	pub const DEFAULT_THOUGHT_BODY_CAP: usize = 200;	pub const DEFAULT_THOUGHT_BODY_CAP: usize = 20;
+crates/jojobot-domain/src/memory/room.rs	pub const AGES_AFTER_RUNS: usize = 20;	pub const AGES_AFTER_RUNS: usize = 1;
 crates/jojobot-mcp/src/changed.rs	const CHANGES_SHOWN: usize = 20;	const CHANGES_SHOWN: usize = 1;
 crates/jojobot-mcp/src/app_ops.rs	const RECALL_DEFAULT_LIMIT: usize = 50;	const RECALL_DEFAULT_LIMIT: usize = 1;
 crates/jojobot-mcp/src/status_bar.rs	const MAIL_PILE_AT: usize = 20;	const MAIL_PILE_AT: usize = 1;

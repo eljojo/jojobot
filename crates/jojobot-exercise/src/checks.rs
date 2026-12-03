@@ -2567,7 +2567,7 @@ const OUTCOME: &str = "outcome";
 /// the handle is a word the occupant invents.
 ///
 /// `provenance` cannot be the needle. Inference is the enum's own default
-/// (`#[default]` on `Provenance`, `crates/jojobot-domain/src/memory.rs`), so a
+/// (`#[default]` on `Provenance`, `crates/jojobot-domain/src/memory/claim.rs`), so a
 /// capture that names no provenance gets the identical token a check-in
 /// writes — counting `"provenance":"inference"` cannot tell a caller who said
 /// nothing from a caller who ran the arithmetic.
