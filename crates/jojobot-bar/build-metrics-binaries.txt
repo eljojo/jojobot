@@ -102,6 +102,7 @@ test-entity_write_snapshot
 test-entrance
 test-exit_status
 test-failability_gate
+test-failed_test_tails
 test-fair_lock
 test-fixture_roster
 test-fold_agreement_dolt
