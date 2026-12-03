@@ -160,7 +160,7 @@ impl Jojobot {
         // entry, the focus it moves, and the thing the bot says it is working on.
         // A resend finds the parts that landed and writes the rest.
         use jojobot_domain::request::{Part, part};
-        let run_id = jojobot_domain::log::RunId(session.as_str().to_string());
+        let run_id = self.run_for_card(&session);
         let new_entry = NewEntry::manual(args.entry, self.clock().now(), caller.day);
         let appending = async {
             let entry_id = fresh_entry_id();
@@ -1385,6 +1385,30 @@ mod tests {
                 .iter()
                 .all(|entry| !entry.text.contains("k7h2mn"))),
             "nothing was written"
+        );
+    }
+
+    /// **A run whose card id is not its public name takes a beat**: an older build wrote cards
+    /// under ids of their own, and a beat lands in the run the card belongs to.
+    #[tokio::test]
+    async fn a_run_whose_card_is_not_its_name_takes_a_beat() {
+        let registry = Arc::new(crate::sid::SessionRegistry::new());
+        let memory = crate::harness::Served::before_the_sessions_import();
+        let jojobot = connection_sharing(memory.clone(), registry);
+        seed_bot_in(&memory, "gamma").await;
+        import_legacy_run_on_card(&memory, "gamma", "t901", "card-t901", "an older run").await;
+        let sid = as_run(
+            &jojobot,
+            "gamma",
+            &jojobot_domain::session::SessionId("card-t901".into()),
+        );
+        journal_entry(&jojobot, &sid, "one more beat").await;
+        assert!(
+            run_named(&jojobot, "t901")
+                .entries
+                .iter()
+                .any(|entry| entry.text == "one more beat"),
+            "the beat landed in the run the card belongs to"
         );
     }
 

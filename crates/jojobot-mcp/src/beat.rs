@@ -114,22 +114,19 @@ impl Jojobot {
                 }
                 let text = beat_text(phrase, &beat);
                 let entry = beat.entry.clone();
-                self.write_to_run(
-                    &jojobot_domain::log::RunId(session.as_str().to_string()),
-                    move |view, run, at| {
-                        let decided = jojobot_domain::log::sessions::prepare_amend_beat(
-                            view.sessions,
-                            run,
-                            &entry,
-                            &text,
-                            at,
-                        )?;
-                        Ok(jojobot_domain::log::command::Prepared {
-                            events: decided.events,
-                            answer: (),
-                        })
-                    },
-                )
+                self.write_to_run(&self.run_for_card(&session), move |view, run, at| {
+                    let decided = jojobot_domain::log::sessions::prepare_amend_beat(
+                        view.sessions,
+                        run,
+                        &entry,
+                        &text,
+                        at,
+                    )?;
+                    Ok(jojobot_domain::log::command::Prepared {
+                        events: decided.events,
+                        answer: (),
+                    })
+                })
                 .await
             }
             None => {
@@ -140,21 +137,18 @@ impl Jojobot {
                 };
                 let text = beat_text(phrase, &beat);
                 let new = NewEntry::beat(class, text, self.clock().now(), caller.day);
-                self.write_to_run(
-                    &jojobot_domain::log::RunId(session.as_str().to_string()),
-                    move |view, run, _at| {
-                        let decided = jojobot_domain::log::sessions::prepare_append(
-                            view.sessions,
-                            run,
-                            fresh_entry_id(),
-                            new,
-                        )?;
-                        Ok(jojobot_domain::log::command::Prepared {
-                            events: decided.events,
-                            answer: (),
-                        })
-                    },
-                )
+                self.write_to_run(&self.run_for_card(&session), move |view, run, _at| {
+                    let decided = jojobot_domain::log::sessions::prepare_append(
+                        view.sessions,
+                        run,
+                        fresh_entry_id(),
+                        new,
+                    )?;
+                    Ok(jojobot_domain::log::command::Prepared {
+                        events: decided.events,
+                        answer: (),
+                    })
+                })
                 .await
             }
         };

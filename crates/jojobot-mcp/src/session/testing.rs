@@ -1048,9 +1048,26 @@ pub(crate) async fn import_legacy_run(
     name: &str,
     focus: &str,
 ) {
+    import_legacy_run_on_card(served, bot, name, name, focus).await;
+}
+
+/// **The same, with a card id of its own**: a card an older build wrote under an id that is not
+/// the run's public name.
+pub(crate) async fn import_legacy_run_on_card(
+    served: &crate::harness::Served,
+    bot: &str,
+    name: &str,
+    card: &str,
+    focus: &str,
+) {
     use jojobot_domain::log::sessions::{Imported, SessionEvent, Started, Window};
     use jojobot_domain::log::{RunId, SessionCardId, command::Prepared};
-    let (handle, name, focus) = (format!("bot:{bot}"), name.to_string(), focus.to_string());
+    let (handle, name, card, focus) = (
+        format!("bot:{bot}"),
+        name.to_string(),
+        card.to_string(),
+        focus.to_string(),
+    );
     let at = jiff::Timestamp::now();
     served
         .sessions
@@ -1066,8 +1083,8 @@ pub(crate) async fn import_legacy_run(
                     .ok_or_else(|| SessionError::Refused(format!("no {handle}")))?;
                 let image = Imported {
                     started: Started {
-                        run: RunId(name.clone()),
-                        card: SessionCardId(name),
+                        run: RunId(name),
+                        card: SessionCardId(card),
                         bot: owner,
                         focus,
                         started_at: at,

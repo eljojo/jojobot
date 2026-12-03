@@ -155,7 +155,7 @@ impl Jojobot {
         // restart of the running total. A resend finds the mark written and does
         // not write a second.
         use jojobot_domain::request::{Part, part};
-        let run_id = jojobot_domain::log::RunId(card.as_str().to_string());
+        let run_id = self.run_for_card(&card);
         let marked = self.write_to_run(&run_id, move |view, run, _at| {
             let decided = jojobot_domain::log::sessions::prepare_append(
                 view.sessions,

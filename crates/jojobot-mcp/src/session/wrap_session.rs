@@ -149,26 +149,21 @@ impl Jojobot {
                 );
                 let id = closing.clone();
                 if let Err(e) = self
-                    .write_to_run(
-                        &jojobot_domain::log::RunId(session.as_str().to_string()),
-                        move |view, run, _at| {
-                            let mut new = new;
-                            new.text = jojobot_domain::session::mention::stored_in(
-                                view.claims,
-                                &new.text,
-                            )?;
-                            let decided = jojobot_domain::log::sessions::prepare_append(
-                                view.sessions,
-                                run,
-                                closing,
-                                new,
-                            )?;
-                            Ok(jojobot_domain::log::command::Prepared {
-                                events: decided.events,
-                                answer: (),
-                            })
-                        },
-                    )
+                    .write_to_run(&self.run_for_card(&session), move |view, run, _at| {
+                        let mut new = new;
+                        new.text =
+                            jojobot_domain::session::mention::stored_in(view.claims, &new.text)?;
+                        let decided = jojobot_domain::log::sessions::prepare_append(
+                            view.sessions,
+                            run,
+                            closing,
+                            new,
+                        )?;
+                        Ok(jojobot_domain::log::command::Prepared {
+                            events: decided.events,
+                            answer: (),
+                        })
+                    })
                     .await
                 {
                     return session_declined(e, caller.sid.as_str());
@@ -225,22 +220,19 @@ impl Jojobot {
         // **A wrap takes the run's key away in the same batch that closes it**, so a
         // restart cannot bring a closed run's key back.
         if let Err(e) = self
-            .write_to_run(
-                &jojobot_domain::log::RunId(session.as_str().to_string()),
-                |view, run, at| {
-                    let decided = jojobot_domain::log::sessions::prepare_close(
-                        view.sessions,
-                        run,
-                        SessionState::Wrapped,
-                        None,
-                        at,
-                    )?;
-                    Ok(jojobot_domain::log::command::Prepared {
-                        events: decided.events,
-                        answer: (),
-                    })
-                },
-            )
+            .write_to_run(&self.run_for_card(&session), |view, run, at| {
+                let decided = jojobot_domain::log::sessions::prepare_close(
+                    view.sessions,
+                    run,
+                    SessionState::Wrapped,
+                    None,
+                    at,
+                )?;
+                Ok(jojobot_domain::log::command::Prepared {
+                    events: decided.events,
+                    answer: (),
+                })
+            })
             .await
         {
             return session_declined(e, caller.sid.as_str());
@@ -322,22 +314,19 @@ impl Jojobot {
                 jojobot_domain::session::hash_key(&code),
             );
             match self
-                .write_to_run(
-                    &jojobot_domain::log::RunId(session.as_str().to_string()),
-                    move |view, run, at| {
-                        let offered = offered.map_err(SessionError::Refused)?;
-                        let decided = jojobot_domain::log::sessions::prepare_wrap_window(
-                            view.sessions,
-                            run,
-                            jojobot_domain::log::sessions::Window::Offered(offered),
-                            at,
-                        )?;
-                        Ok(jojobot_domain::log::command::Prepared {
-                            events: decided.events,
-                            answer: (),
-                        })
-                    },
-                )
+                .write_to_run(&self.run_for_card(&session), move |view, run, at| {
+                    let offered = offered.map_err(SessionError::Refused)?;
+                    let decided = jojobot_domain::log::sessions::prepare_wrap_window(
+                        view.sessions,
+                        run,
+                        jojobot_domain::log::sessions::Window::Offered(offered),
+                        at,
+                    )?;
+                    Ok(jojobot_domain::log::command::Prepared {
+                        events: decided.events,
+                        answer: (),
+                    })
+                })
                 .await
             {
                 Ok(()) => {

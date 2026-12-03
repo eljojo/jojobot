@@ -105,6 +105,14 @@ impl Jojobot {
             .flatten()
     }
 
+    /// **The run a card belongs to, for a write.** A card an older build wrote has an id of its
+    /// own; a card a boot wrote has the run's name as its id, and a run with no card yet goes by
+    /// its name.
+    pub(crate) fn run_for_card(&self, card: &SessionId) -> jojobot_domain::log::RunId {
+        self.run_id_of_card(card)
+            .unwrap_or_else(|| jojobot_domain::log::RunId(card.as_str().to_string()))
+    }
+
     /// **When each of a bot's runs began and what state it reached**, the read the aging of a
     /// bot's thoughts counts runs by. A bot no object answers to has none.
     pub(crate) fn run_starts_of(
