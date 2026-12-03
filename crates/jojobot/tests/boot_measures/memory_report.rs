@@ -107,8 +107,6 @@ enum Projection {
     StartUpAndState,
     /// The search index over that memory.
     MemorySearch,
-    /// The image of every run.
-    RunImage,
     /// Activate mail in the shared State, importing legacy rows when needed.
     MailImport,
     /// The search index over mail.
@@ -125,10 +123,9 @@ enum Projection {
 }
 
 impl Projection {
-    const ALL: [Projection; 9] = [
+    const ALL: [Projection; 8] = [
         Projection::StartUpAndState,
         Projection::MemorySearch,
-        Projection::RunImage,
         Projection::MailImport,
         Projection::MailSearch,
         Projection::RunSearch,
@@ -144,7 +141,6 @@ impl Projection {
             // coming up and the repairs of stored rows, with the fill itself.
             Projection::StartUpAndState => "the start-up and the claims State",
             Projection::MemorySearch => "the search index over memory",
-            Projection::RunImage => "the image of runs",
             Projection::MailImport => "the mail import",
             Projection::MailSearch => "the search index over mail",
             Projection::RunSearch => "the search index over runs",
@@ -158,7 +154,7 @@ impl Projection {
 /// **The words each ending line holds**, as the server logs them
 /// (`crates/jojobot/src/wiring.rs` and the snapshot keeper). A changed line stops the
 /// report here, because the case asserts every projection was seen.
-const ENDINGS: [(&str, Projection); 9] = [
+const ENDINGS: [(&str, Projection); 8] = [
     (
         "fold: the claims State answers every memory read",
         Projection::StartUpAndState,
@@ -167,7 +163,6 @@ const ENDINGS: [(&str, Projection); 9] = [
         "search: index built from a full scan",
         Projection::MemorySearch,
     ),
-    ("fold: every run is held in memory", Projection::RunImage),
     (
         "boot step finished step=\"mail-import\"",
         Projection::MailImport,
@@ -1269,7 +1264,7 @@ fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts, imported: bool
     format!(
         "memory-report per thing held at the first boot (claims {claims}; things {:?}, runs \
          {:?}, messages {:?}, import events {:?}): the start-up and the claims State {} per \
-         claim; memory search {} per claim; run image {} per run; mail import {} per message; \
+         claim; memory search {} per claim; mail import {} per message; \
          claims import {}",
         counts.things,
         counts.runs,
@@ -1277,7 +1272,6 @@ fn per_thing_line(steps: &[Growth], claims: i64, counts: &Counts, imported: bool
         counts.events,
         per(held(Projection::StartUpAndState), Some(claims)),
         per(held(Projection::MemorySearch), Some(claims)),
-        per(held(Projection::RunImage), counts.runs),
         per(held(Projection::MailImport), counts.messages),
         if imported {
             per(held(Projection::ClaimsImport), Some(claims))
@@ -1632,7 +1626,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
 
     /// The lines the real server logs when each fill ends, as its own source words
     /// them (crates/jojobot/src/wiring.rs), behind the prefix the log writes.
-    const LINES: [(&str, Option<Projection>); 11] = [
+    const LINES: [(&str, Option<Projection>); 10] = [
         (
             "2026-11-10T20:00:01.100Z  INFO jojobot::wiring: fold: the claims State answers every \
              memory read things=3208 elapsed_ms=900",
@@ -1642,11 +1636,6 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             "2026-11-10T20:00:02.100Z  INFO jojobot::wiring: search: index built from a full \
              scan docs=29100",
             Some(Projection::MemorySearch),
-        ),
-        (
-            "2026-11-10T20:00:03.100Z  INFO jojobot::wiring: fold: every run is held in memory, \
-             from a full read runs=1560 elapsed_ms=300",
-            Some(Projection::RunImage),
         ),
         (
             "2026-12-01T04:34:42.786165Z  INFO jojobot::wiring: boot step finished \
@@ -1714,7 +1703,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
     /// snapshot after it only when the log holds no claims event; the next recording
     /// of the boot store is made by a build that has the import, so its boot says
     /// `already done` instead. A boot that imported, and a boot that said nothing of
-    /// the import, are still asked for all nine.
+    /// the import, are still asked for all eight.
     #[test]
     fn memory_report_asks_for_the_import_only_when_the_boot_imported() {
         let said = |line: &str| format!("2026-11-10T20:00:00.100Z  INFO jojobot::wiring: {line}");
@@ -1728,8 +1717,8 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         ];
         let silent = vec![said("teaching ledger: open over the event log")];
         let asked = |seen: &[String]| projections_a_boot_builds(seen).len();
-        assert_eq!(asked(&imported), 9, "a boot that imported builds all nine");
-        assert_eq!(asked(&silent), 9, "no word of the import is no excuse");
+        assert_eq!(asked(&imported), 8, "a boot that imported builds all eight");
+        assert_eq!(asked(&silent), 8, "no word of the import is no excuse");
         let skipped: Vec<Projection> = Projection::ALL
             .into_iter()
             .filter(|projection| !projections_a_boot_builds(&already).contains(projection))
@@ -1757,7 +1746,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
     #[test]
     fn memory_report_requires_mail_activation_on_every_boot() {
         let mail =
-            projection_ended_by(LINES[3].0).expect("the emitted mail-import step ends a phase");
+            projection_ended_by(LINES[2].0).expect("the emitted mail-import step ends a phase");
         assert_eq!(mail, Projection::MailImport);
         for seen in [vec![], vec![said(ALREADY_IMPORTED)]] {
             let mut steps: Vec<_> = projections_a_boot_builds(&seen)
@@ -2363,8 +2352,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
     #[test]
     fn memory_report_reads_a_number_after_its_name_in_the_log() {
         let lines = vec![
-            "INFO fold: every run is held in memory, from a full read runs=1560 elapsed_ms=300"
-                .to_string(),
+            "INFO search: sessions indexed from a full read runs=1560 elapsed_ms=300".to_string(),
         ];
         assert_eq!(field_of(&lines, "runs"), Some(1_560));
         assert_eq!(field_of(&lines, "elapsed_ms"), Some(300));
