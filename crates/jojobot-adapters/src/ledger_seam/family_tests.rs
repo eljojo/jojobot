@@ -292,6 +292,165 @@ async fn mail_handle(log: &InMemoryLog) -> (Arc<Seam>, jojobot_domain::log::mail
 }
 
 #[tokio::test]
+async fn restored_mail_a_crlf_body_normalizes_to_plain_newlines() {
+    use jojobot_domain::mailbox::Acting;
+
+    let log = InMemoryLog::default();
+    let (_, handle) = mail_handle(&log).await;
+    let mut input = message("beta", "bot:alpha");
+    input.body =
+        "first\r\r\n\r\ncompare a & b, 1 < 2 > 0, keep &amp;\r\n\r\n```\na loose fence".into();
+    input.subject = Some("<alpha> & beta | *gamma*".into());
+    let expected = "first\n\ncompare a & b, 1 < 2 > 0, keep &amp;\n\n```\na loose fence";
+    let posted = handle.post_message(input).await.unwrap().written().unwrap();
+    assert_eq!(posted.body, expected);
+    assert_eq!(posted.subject.as_deref(), Some("<alpha> & beta | *gamma*"));
+    let delivered = handle
+        .read_message(&posted.id, Acting::unnamed(at(4)))
+        .await
+        .unwrap();
+    assert_eq!(delivered.message.body, expected);
+    assert_eq!(delivered.message.subject, posted.subject);
+}
+
+#[tokio::test]
+async fn restored_mail_a_delivery_orders_inside_one_second() {
+    use jojobot_domain::mailbox::{Acting, TakenBy};
+
+    let log = InMemoryLog::default();
+    let (_, handle) = mail_handle(&log).await;
+    for (body, nanos) in [("third", 500_000_000), ("second", 1), ("first", 0)] {
+        let mut input = message("beta", "bot:alpha");
+        input.body = body.into();
+        input.sent_at = at(3) + jiff::SignedDuration::from_nanos(nanos);
+        handle.post_message(input).await.unwrap().written().unwrap();
+    }
+    let delivery = handle
+        .read_mailbox(
+            &MailboxName("beta".into()),
+            TakenBy::Reading,
+            Acting::unnamed(at(4)),
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(
+        delivery
+            .messages
+            .iter()
+            .map(|row| row.message.body.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "second", "third"]
+    );
+    assert_eq!(
+        delivery
+            .messages
+            .iter()
+            .map(|row| row.message.sent_at)
+            .collect::<Vec<_>>(),
+        [
+            at(3),
+            at(3) + jiff::SignedDuration::from_nanos(1),
+            at(3) + jiff::SignedDuration::from_nanos(500_000_000)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn restored_mail_notes_that_fit_are_untouched() {
+    use jojobot_domain::mailbox::{Acting, MessageState, NOTES_BUDGET};
+
+    let log = InMemoryLog::default();
+    let (_, handle) = mail_handle(&log).await;
+    let posted = handle
+        .post_message(message("beta", "bot:alpha"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let notes = "x".repeat(NOTES_BUDGET);
+    let processed = handle
+        .mark_processed(
+            &posted.id,
+            &posted.mailbox,
+            Some(&notes),
+            Acting::unnamed(at(4)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(processed.notes.as_deref(), Some(notes.as_str()));
+    let read = handle
+        .read_message(&posted.id, Acting::unnamed(at(5)))
+        .await
+        .unwrap();
+    assert_eq!(read.message.state, MessageState::Processed);
+    assert_eq!(read.message.notes.as_deref(), Some(notes.as_str()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restored_mail_simultaneous_replacements_of_one_message_land_exactly_one() {
+    use jojobot_domain::mailbox::{Guarded, MailboxError, SupersedeRefusal};
+
+    let log = InMemoryLog::default();
+    let (_, handle) = mail_handle(&log).await;
+    let handle = Arc::new(handle);
+    let original = handle
+        .post_message(message("beta", "bot:alpha"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let ready = Arc::new(tokio::sync::Barrier::new(4));
+    let mut calls = tokio::task::JoinSet::new();
+    for number in 0..4 {
+        let handle = handle.clone();
+        let ready = ready.clone();
+        let mut input = message("beta", "bot:alpha");
+        input.body = format!("replacement {number}");
+        input.supersedes = Some(original.id.clone());
+        calls.spawn(async move {
+            ready.wait().await;
+            handle.post_message(input).await
+        });
+    }
+    let mut answers = Vec::new();
+    while let Some(answer) = calls.join_next().await {
+        answers.push(answer.unwrap());
+    }
+    let written: Vec<_> = answers
+        .iter()
+        .filter_map(|answer| match answer {
+            Ok(Guarded::Written(message)) => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(written.len(), 1, "{answers:?}");
+    for answer in &answers {
+        match answer {
+            Ok(Guarded::Written(_)) => {}
+            Err(MailboxError::CannotSupersede(SupersedeRefusal::AlreadySuperseded {
+                by, ..
+            })) => {
+                assert_eq!(by, written[0].id.as_str());
+            }
+            other => panic!("unexpected replacement result: {other:?}"),
+        }
+    }
+    let stored = handle.scan_messages().await.unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(
+        stored
+            .iter()
+            .find(|row| row.id == original.id)
+            .unwrap()
+            .superseded_by
+            .as_ref(),
+        Some(&written[0].id)
+    );
+}
+
+#[tokio::test]
 async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch() {
     use jojobot_domain::mailbox::{Acting, Guarded, MessageId, MessageState};
     use jojobot_domain::memory::EntityId;
