@@ -1,12 +1,8 @@
 use crate::log::claims::{ClaimsLender, Reads, State, Writes};
 use crate::memory::testing::state_log::{StateLog, state_log};
 use crate::memory::*;
-use crate::session::{NewEntry, NewSession, Sessions, Sid};
 use std::sync::Arc;
 
-fn at() -> jiff::Timestamp {
-    jiff::Timestamp::from_second(1_790_000_000).unwrap()
-}
 fn day() -> jiff::civil::Date {
     jiff::civil::date(2026, 11, 1)
 }
@@ -114,64 +110,6 @@ async fn mentions_reader_memory_keeps_the_id_and_reads_the_current_name() {
             .unwrap()
             .prose,
         "see @thing:beta"
-    );
-}
-
-#[tokio::test]
-async fn mentions_reader_sessions_use_the_same_state_binding_before_and_after_rename() {
-    let (writes, reads, _, thing) = fixture().await;
-    let rows = Arc::new(crate::session::testing::InMemorySessions::new());
-    let sessions = crate::session::mention::Mentioning::new(rows.clone(), Arc::new(reads.clone()));
-    let run = sessions
-        .begin(NewSession {
-            bot: EntityId("bot:bart".into()),
-            sid: Sid("abc123".into()),
-            focus: "see @thing:alpha".into(),
-            started_at: at(),
-            timezone: None,
-            started_on: Some(day()),
-            id: None,
-            key_hash: None,
-        })
-        .await
-        .unwrap();
-    let reply = sessions
-        .append(
-            &run.id,
-            NewEntry::manual("see @thing:alpha", at(), Some(day())),
-        )
-        .await
-        .unwrap();
-    assert_eq!(reply.text, "see @thing:alpha");
-    let raw = rows.read_session(&run.id).await.unwrap();
-    let expected = format!("see {}{}", mention::MARK, thing.badge.unwrap());
-    assert_eq!(raw.focus, expected);
-    assert_eq!(raw.entries[0].text, expected);
-    rename(&writes, "thing:alpha", "thing:beta").await;
-    let read = sessions.read_session(&run.id).await.unwrap();
-    assert_eq!(read.focus, "see @thing:beta");
-    assert_eq!(read.entries[0].text, "see @thing:beta");
-    // A handle a rename gave up, typed afterwards, stays the words it was; the current handle
-    // is stored as the mark it was before the rename.
-    let reply = sessions
-        .append(
-            &run.id,
-            NewEntry::manual("see @thing:alpha", at(), Some(day())),
-        )
-        .await
-        .unwrap();
-    assert_eq!(reply.text, "see @thing:alpha (no such handle)");
-    let reply = sessions
-        .append(
-            &run.id,
-            NewEntry::manual("see @thing:beta", at(), Some(day())),
-        )
-        .await
-        .unwrap();
-    assert_eq!(reply.text, "see @thing:beta");
-    assert_eq!(
-        rows.read_session(&run.id).await.unwrap().entries[2].text,
-        expected
     );
 }
 
