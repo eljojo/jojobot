@@ -78,6 +78,14 @@ async fn an_ask_for_a_code_over_an_unreadable_instance_record_writes_no_challeng
 #[tokio::test]
 async fn the_boot_tells_no_operator_recorded_from_an_unreadable_record() {
     let (healthy, blind) = blind_and_healthy();
+    let blind = blind.with_reads(healthy.reads.clone().with_subject_fault(|read, subject| {
+        if read == "fields" && subject == "topic:instance" {
+            return Err(jojobot_domain::memory::MemoryError::Store(
+                "the instance record is unavailable".into(),
+            ));
+        }
+        Ok(())
+    }));
     crate::mailboxes::testing::owning(&healthy, "epsilon").await;
 
     let absent = boot_answering_dated(&healthy, "epsilon", "new", None, None).await;

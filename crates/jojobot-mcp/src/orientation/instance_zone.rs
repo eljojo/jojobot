@@ -395,23 +395,20 @@ mod tests {
 
     /// **An instance record that cannot be read is said, and the run is answered
     /// in UTC** (rule 130). Two handlers over one store, the second reading through a
-    /// handle whose State cannot answer: the healthy boot answers the zone the
+    /// handle that cannot read the instance fields: the healthy boot answers the zone the
     /// operator set, and the other answers UTC with a note naming the record.
     /// Neither reads as an instance that set no zone.
     #[tokio::test]
     async fn an_instance_record_that_cannot_be_read_is_said_and_answers_in_utc() {
         let (healthy, blind) = healthy_and_down(Down::Nothing);
-        let blind = blind.with_reads(jojobot_domain::log::claims::Reads::new(
-            healthy
-                .reads
-                .claims_lender()
-                .expect("the fake lends a State"),
-            std::sync::Arc::new(|| {
-                Err(jojobot_domain::memory::MemoryError::Store(
-                    "the rail is uncertain".into(),
-                ))
-            }),
-        ));
+        let blind = blind.with_reads(healthy.reads.clone().with_subject_fault(|read, subject| {
+            if read == "fields" && subject == "topic:instance" {
+                return Err(jojobot_domain::memory::MemoryError::Store(
+                    "the instance record is unavailable".into(),
+                ));
+            }
+            Ok(())
+        }));
         make_bot(&healthy, "otto").await;
         let zone = a_zone_whose_day_is_not_utcs();
         the_operator_sets_the_zone(&healthy, zone).await;

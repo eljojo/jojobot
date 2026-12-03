@@ -85,10 +85,10 @@ async fn defrags_queue_over_an_unlistable_store_says_it_is_not_known() {
     );
 }
 
-/// Judge PORT: a_boot_over_unreadable_fields_names_the_seats_and_the_role_it_assumed.
-/// Sabotage: omit the assumed seat count after the bot fields read fails.
+/// Judge PORT: a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role.
+/// Sabotage: let admission proceed after the bot fields read fails.
 #[tokio::test]
-async fn a_boot_over_unreadable_fields_names_the_seats_and_the_role_it_assumed() {
+async fn a_boot_over_unreadable_fields_stops_before_assuming_seats_or_a_role() {
     use crate::orientation::OrientArgs;
     let boot = || OrientArgs {
         agent: None,
@@ -135,30 +135,33 @@ async fn a_boot_over_unreadable_fields_names_the_seats_and_the_role_it_assumed()
     assert!(well.get("reads_left").is_none(), "{well}");
     assert!(well["identity"].get("reads_left").is_none(), "{well}");
 
+    let runs_before = healthy
+        .registry
+        .held_runs_of(&EntityId("bot:gamma".into()))
+        .len();
     let told = json_of(
         &blind
             .start_here(rmcp::handler::server::wrapper::Parameters(boot()))
             .await
             .expect("the boot answers"),
     );
-    let named = |block: &serde_json::Value| -> Vec<String> {
-        block["not_worked_out"]
-            .as_array()
-            .map(|left| {
-                left.iter()
-                    .filter_map(|l| l["what"].as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    assert!(
-        named(&told["reads_left"]).contains(&"carried_role".to_string()),
-        "the boot says it claimed no role for want of a read: {told}"
+    assert_eq!(told["session"]["available"], false, "{told}");
+    assert_eq!(told["session"]["claim"]["status"], "unavailable", "{told}");
+    assert_eq!(told["session"]["claim"]["fix_by"], "retry", "{told}");
+    assert!(told["session"]["sid"].is_null(), "{told}");
+    assert!(told["identity"].is_null(), "no assumed seats: {told}");
+    assert_eq!(
+        healthy
+            .registry
+            .held_runs_of(&EntityId("bot:gamma".into()))
+            .len(),
+        runs_before
     );
-    assert!(
-        named(&told["identity"]["reads_left"]).contains(&"seat_count".to_string()),
-        "the identity says its seats are the default for want of a read: {told}"
-    );
+    let note = told["session"]["claim"]["note"]
+        .as_str()
+        .expect("the failed read is named");
+    assert!(note.contains("required-agent"), "{told}");
+    assert!(!note.contains("  ") && !note.contains('\n'), "{note:?}");
 }
 
 /// Judge PORT: a_boot_naming_a_bot_nobody_created_logs_no_failed_read.
@@ -442,11 +445,11 @@ async fn a_borrow_whose_receipt_cannot_read_the_claims_names_what_it_left_off() 
 }
 
 /// **A boot over a State that cannot answer says what it did not do.** The bot
-/// carries twenty seats and a role to claim. The boot goes on, because a boot that
-/// refused would leave the bot blind, and names the role it could not claim. Paired
-/// with the healthy boot, which claims the role and carries no block.
+/// carries twenty seats and a role to claim. Admission stops before it can assume
+/// that the bot needs no agent. Paired with the healthy boot, which claims the
+/// role and carries no block.
 #[tokio::test]
-async fn a_boot_over_a_state_that_cannot_answer_names_the_role_it_could_not_claim() {
+async fn a_boot_over_a_state_that_cannot_answer_stops_before_creating_a_run() {
     use crate::orientation::OrientArgs;
     let boot = || OrientArgs {
         agent: None,
@@ -506,26 +509,33 @@ async fn a_boot_over_a_state_that_cannot_answer_names_the_role_it_could_not_clai
     assert!(well.get("reads_left").is_none(), "{well}");
     assert!(well["identity"].get("reads_left").is_none(), "{well}");
 
+    let runs_before = healthy
+        .registry
+        .held_runs_of(&EntityId("bot:gamma".into()))
+        .len();
     let told = json_of(
         &blind
             .start_here(rmcp::handler::server::wrapper::Parameters(boot()))
             .await
             .expect("the boot answers"),
     );
-    let named = |block: &serde_json::Value| -> Vec<String> {
-        block["not_worked_out"]
-            .as_array()
-            .map(|left| {
-                left.iter()
-                    .filter_map(|l| l["what"].as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    assert!(
-        named(&told["reads_left"]).contains(&"carried_role".to_string()),
-        "the boot says it claimed no role for want of a read: {told}"
+    assert_eq!(told["session"]["available"], false, "{told}");
+    assert_eq!(told["session"]["claim"]["status"], "unavailable", "{told}");
+    assert_eq!(told["session"]["claim"]["fix_by"], "retry", "{told}");
+    assert!(told["session"]["sid"].is_null(), "{told}");
+    assert!(told["identity"].is_null(), "no assumed seats: {told}");
+    assert_eq!(
+        healthy
+            .registry
+            .held_runs_of(&EntityId("bot:gamma".into()))
+            .len(),
+        runs_before
     );
+    let note = told["session"]["claim"]["note"]
+        .as_str()
+        .expect("the failed read is named");
+    assert!(note.contains("required-agent"), "{told}");
+    assert!(!note.contains("  ") && !note.contains('\n'), "{note:?}");
 }
 
 /// **Two collectors that name one pair put it on a receipt once.** `left_for` holds

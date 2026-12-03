@@ -2522,27 +2522,17 @@ mod tests {
             "a store that answers counted no kinds, so the case below proves nothing: {read}"
         );
 
-        // The State cannot answer for the second handler: its gate is closed.
-        let blind = Jojobot::new(
-            crate::harness::Served::bare().ports(),
-            Arc::new(SpySearch::default()),
-            boxes,
-            Arc::new(InMemorySessions::new()),
-            Arc::new(jojobot_domain::teaching::testing::InMemoryTeachings::new()),
-            crate::harness::seeded_registry(),
-        )
-        .with_reads(jojobot_domain::log::claims::Reads::new(
-            reading
-                .reads
-                .claims_lender()
-                .expect("the fake lends a State"),
-            Arc::new(|| {
-                Err(MemoryError::Store(
-                    "the kind vocabulary cannot be read".into(),
-                ))
-            }),
-        ))
-        .with_writes(served.writes.clone());
+        // Only the vocabulary is unavailable; admission can still read the bot.
+        let blind = reading
+            .clone()
+            .with_reads(reading.reads.clone().with_read_fault(|read| {
+                if read == "declared_kinds" {
+                    return Err(MemoryError::Store(
+                        "the kind vocabulary cannot be read".into(),
+                    ));
+                }
+                Ok(())
+            }));
         let unread = boot(&blind, "dev").await;
         assert_eq!(
             unread["snapshot"]["vocabulary"]["available"], false,
@@ -2691,20 +2681,15 @@ mod tests {
         make_box(&seeded, "dev").await;
         send(&seeded, "dev", "delta", "your hand-off").await;
 
-        // The same handler reading through a handle whose State cannot answer.
+        // Only the index is unavailable; admission can still read the bot.
         let blind = seeded
             .clone()
-            .with_reads(jojobot_domain::log::claims::Reads::new(
-                seeded
-                    .reads
-                    .claims_lender()
-                    .expect("the fake lends a State"),
-                Arc::new(|| {
-                    Err(jojobot_domain::memory::MemoryError::Store(
-                        "the rail is uncertain".into(),
-                    ))
-                }),
-            ));
+            .with_reads(seeded.reads.clone().with_read_fault(|read| {
+                if read == "list_entities" {
+                    return Err(MemoryError::Store("the entity index cannot be read".into()));
+                }
+                Ok(())
+            }));
         // **Read through the identity, which is where a caller's own mail now
         // lives.** The snapshot hangs mail off the bots, and the bots come from
         // Memory — so when Memory cannot be read there is no roster to hang
