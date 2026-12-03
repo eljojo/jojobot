@@ -360,3 +360,47 @@ fn a_held_entry_with_no_wording_admits_its_first_wording() {
     assert!(applied.apply(&revised("abc123", 1)).is_ok());
     assert!(state.check([&revised("abc123", 1)]).is_ok());
 }
+
+fn wrapped_by(run: &str, card: &str, agent: &str, closed_at: i64) -> SessionEvent {
+    let SessionEvent::SessionImported(mut image) = with_entry(run, card, &[1]) else {
+        unreachable!()
+    };
+    image.state = crate::session::SessionState::Wrapped;
+    image.agent = Some(agent.into());
+    image.entries[0].entry.at = at(closed_at);
+    image.entries[0].entry.closing = true;
+    SessionEvent::SessionImported(image)
+}
+
+/// **An agent's newest wrapped run is the one whose imported closing entry is latest**: the
+/// runs an agent hosted come in through the import, and the read finds the newest of them.
+#[test]
+fn an_agents_newest_wrapped_run_is_read_from_the_imported_runs_it_hosted() {
+    let images = [
+        wrapped_by("abc123", "alpha", "gamma-agent", 9),
+        wrapped_by("def456", "beta", "gamma-agent", 5),
+        wrapped_by("ghi789", "kappa", "delta-agent", 20),
+    ];
+    let mut state = State::default();
+    for image in &images {
+        state.apply(image).unwrap();
+    }
+    // Worked out from the images alone: the latest closing entry among the agent's runs.
+    let newest = images
+        .iter()
+        .filter_map(|event| match event {
+            SessionEvent::SessionImported(image)
+                if image.agent.as_deref() == Some("gamma-agent") =>
+            {
+                Some((image.entries[0].entry.at, image.started.card.0.clone()))
+            }
+            _ => None,
+        })
+        .max()
+        .map(|(_, card)| card);
+    let read = wrapped_by_agent(&state, "gamma-agent")
+        .unwrap()
+        .map(|run| run.id.0);
+    assert_eq!(read, newest);
+    assert_eq!(newest.as_deref(), Some("alpha"));
+}
