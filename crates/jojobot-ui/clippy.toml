@@ -11,7 +11,7 @@ future-size-threshold = 16384
 disallowed-types = [
     { path = "jojobot_domain::memory::search::Search", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
     { path = "jojobot_domain::memory::merge::MergeReads", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
-    { path = "jojobot_domain::session::Sessions", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
+    { path = "jojobot_domain::usage::Counter", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
     { path = "jojobot_domain::session::RunBots", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
     { path = "jojobot_domain::teaching::Teachings", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
     { path = "jojobot_domain::request::Ledger", reason = "a page reads through jojobot_query_api::QueryHandle, never the store" },
