@@ -792,6 +792,89 @@ async fn capture_through_the_writes_handle_commits_one_append_and_reads_back() {
     );
 }
 
+#[tokio::test]
+async fn citation_writes_preserve_links_and_refuse_without_an_append() {
+    use jojobot_domain::memory::{FactAddress, FactId, FactPatch};
+
+    let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let source = writes
+        .capture(NewFact::about(homer.clone(), "source", day))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let target = writes
+        .capture(NewFact::about(homer.clone(), "target", day))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let derived = writes
+        .capture(NewFact {
+            derived_from: Some(source.address()),
+            ..NewFact::about(homer.clone(), "derived", day)
+        })
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let edited = writes
+        .update_fact(
+            &target.address(),
+            FactPatch {
+                derived_from: Some(source.address()),
+                ..Default::default()
+            },
+            &EntityId("bot:homer".into()),
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let before = reads.recall(&homer).await.unwrap();
+    for written in [&derived, &edited] {
+        assert_eq!(written.derived_from, Some(source.address()));
+        assert_eq!(
+            before.iter().find(|fact| fact.id == written.id),
+            Some(written)
+        );
+    }
+    let batches = log.read_from(Position(0), 32).await.unwrap().len();
+    for missing in [
+        FactAddress::new(homer.clone(), FactId("f99".into())),
+        FactAddress::parse("person:marge#f1").unwrap(),
+    ] {
+        for edit in [false, true] {
+            let refused = if edit {
+                writes
+                    .update_fact(
+                        &target.address(),
+                        FactPatch {
+                            derived_from: Some(missing.clone()),
+                            ..Default::default()
+                        },
+                        &EntityId("bot:homer".into()),
+                    )
+                    .await
+            } else {
+                writes
+                    .capture(NewFact {
+                        derived_from: Some(missing.clone()),
+                        ..NewFact::about(homer.clone(), "refused", day)
+                    })
+                    .await
+            };
+            assert!(
+                refused.is_err(),
+                "edit={edit}, source={missing}: {refused:?}"
+            );
+            assert_eq!(log.read_from(Position(0), 32).await.unwrap().len(), batches);
+            assert_eq!(reads.recall(&homer).await.unwrap(), before);
+        }
+    }
+}
+
 /// **A capture of a thing the State does not hold is refused and appends nothing.**
 #[tokio::test]
 async fn capture_through_the_writes_handle_refuses_an_unknown_thing_and_appends_nothing() {
