@@ -350,3 +350,13 @@ fn an_import_batch_is_admitted_when_and_only_when_it_applies() {
         );
     }
 }
+
+/// **A held imported entry that kept no wording takes its first wording**, as apply admits it.
+#[test]
+fn a_held_entry_with_no_wording_admits_its_first_wording() {
+    let mut state = State::default();
+    state.apply(&with_entry("abc123", "alpha", &[])).unwrap();
+    let mut applied = state.clone();
+    assert!(applied.apply(&revised("abc123", 1)).is_ok());
+    assert!(state.check([&revised("abc123", 1)]).is_ok());
+}
