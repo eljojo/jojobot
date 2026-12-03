@@ -417,6 +417,10 @@ fn runs_in(
         return Ok(read);
     };
     read.summaries = reads::summaries_of(view.sessions, owner).map_err(Unreadable)?;
+    // Stored as badges, served as the handles the things wear today.
+    for summary in &mut read.summaries {
+        summary.focus = jojobot_domain::session::mention::rendered_in(view.claims, &summary.focus);
+    }
     read.unreadable = reads::unreadable_of(view.sessions, owner)
         .into_iter()
         .cloned()

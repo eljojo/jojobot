@@ -78,11 +78,7 @@ impl Jojobot {
                 let mut run =
                     jojobot_domain::log::sessions::session_by_card(view.sessions, &named)?;
                 // Stored as badges, served as the handles the things wear today.
-                run.focus = jojobot_domain::session::mention::rendered_in(view.claims, &run.focus);
-                for entry in &mut run.entries {
-                    entry.text =
-                        jojobot_domain::session::mention::rendered_in(view.claims, &entry.text);
-                }
+                jojobot_domain::session::mention::rendered_run(view.claims, &mut run);
                 Ok(run)
             })
             .unwrap_or_else(|| {

@@ -682,7 +682,10 @@ impl Jojobot {
                             run: jojobot_domain::log::RunId(name.clone()),
                             card: jojobot_domain::log::SessionCardId(name),
                             bot: crate::session::owner_of(&view, &bot)?,
-                            focus,
+                            // A focus carrying the stored mark stays as sent: the verb that
+                            // brought it refuses it in its own words.
+                            focus: jojobot_domain::session::mention::stored_in(view.claims, &focus)
+                                .unwrap_or(focus),
                             // **The run begins when it was minted, not when its first
                             // write made the record.** The write that makes the record is
                             // stamped before the record exists, so a start taken here

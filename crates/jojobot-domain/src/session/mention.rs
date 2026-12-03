@@ -95,3 +95,11 @@ pub fn rendered_in(claims: &crate::log::claims::State, text: &str) -> String {
         Err(_) => text.to_string(),
     }
 }
+
+/// **A run as a reader sees it**: its focus and every entry rendered.
+pub fn rendered_run(claims: &crate::log::claims::State, run: &mut crate::log::sessions::Run) {
+    run.focus = rendered_in(claims, &run.focus);
+    for entry in &mut run.entries {
+        entry.text = rendered_in(claims, &entry.text);
+    }
+}

@@ -1388,6 +1388,80 @@ mod tests {
         );
     }
 
+    /// **A run's focus and its handover read a thing under the handle it wears now**, on a
+    /// list of runs and at the next boot as on a wrap: the first write's focus is a link, and
+    /// every read renders it.
+    #[tokio::test]
+    async fn a_focus_and_a_handover_read_a_renamed_thing_under_its_new_handle() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted(&jojobot, "gamma").await;
+        jojobot
+            .add_entity(Parameters(AddEntityArgs {
+                sid: Some(sid.clone()),
+                ..add_args("thing", "kettle", "kettle")
+            }))
+            .await
+            .expect("the thing is added");
+        let other = as_bot(&jojobot, "gamma");
+        jojobot
+            .journal(Parameters(JournalArgs {
+                request_id: None,
+                working_on: None,
+                entry: "began".into(),
+                focus: Some("fixing @thing:kettle".into()),
+                sid: other.clone(),
+            }))
+            .await
+            .expect("journal answers");
+        jojobot
+            .wrap_session(Parameters(crate::session::WrapSessionArgs {
+                story: "left @thing:kettle on the stove".into(),
+                sid: other,
+            }))
+            .await
+            .expect("wrap answers");
+        jojobot
+            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
+                request_id: None,
+                handle: "thing:kettle".into(),
+                to: "thing:teapot".into(),
+                parent: None,
+                recorded_at: None,
+                override_token: None,
+                override_reason: None,
+                sid: Some(sid.clone()),
+            }))
+            .await
+            .expect("rename answers");
+        let listed = json_of(
+            &jojobot
+                .list_runs(Parameters(
+                    serde_json::from_value(serde_json::json!({"sid": sid})).expect("list args"),
+                ))
+                .await
+                .expect("the list answers"),
+        )
+        .to_string();
+        assert!(listed.contains("fixing @thing:teapot"), "{listed}");
+        let booted_again = json_of(
+            &jojobot
+                .start_here(Parameters(
+                    serde_json::from_value(serde_json::json!({"bot": "gamma", "resume": "new"}))
+                        .expect("boot args"),
+                ))
+                .await
+                .expect("the boot answers"),
+        )
+        .to_string();
+        assert!(
+            booted_again.contains("left @thing:teapot on the stove"),
+            "{booted_again}"
+        );
+        assert!(!booted_again.contains("@#"), "{booted_again}");
+        assert!(!listed.contains("@#"), "{listed}");
+    }
+
     /// **A run whose card id is not its public name takes a beat**: an older build wrote cards
     /// under ids of their own, and a beat lands in the run the card belongs to.
     #[tokio::test]

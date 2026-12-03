@@ -111,7 +111,17 @@ impl Jojobot {
                 jojobot_domain::log::projection::Member::Sessions,
                 move |view| {
                     let owner = owner_of(&view, &swept_bot)?;
-                    let decided = sweep_and_find(view.sessions, &owner, swept_at, today)?;
+                    let mut decided = sweep_and_find(view.sessions, &owner, swept_at, today)?;
+                    // Stored as badges, served as the handles the things wear today.
+                    let board = &mut decided.answer;
+                    for run in board
+                        .live
+                        .iter_mut()
+                        .chain(board.offerable.iter_mut())
+                        .chain(board.handover.iter_mut())
+                    {
+                        jojobot_domain::session::mention::rendered_run(view.claims, run);
+                    }
                     let names: Vec<String> = decided
                         .answer
                         .swept
