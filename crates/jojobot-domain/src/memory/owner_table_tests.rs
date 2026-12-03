@@ -105,6 +105,88 @@ fn a_claims_span_covers_exactly_the_days_it_names() {
     }
 }
 
+#[test]
+fn happened_span_admits_only_shapes_with_a_start_for_an_end() {
+    for (start, end, admitted) in [
+        (None, None, true),
+        (Some(day(0)), None, true),
+        (Some(day(0)), Some(day(2)), true),
+        (None, Some(day(2)), false),
+    ] {
+        let answer = validate_happened_span(start, end);
+        if admitted {
+            assert_eq!(answer, Ok(()), "{start:?}..{end:?}");
+        } else {
+            assert!(
+                matches!(&answer, Err(MemoryError::InvalidFact(reason)) if reason.contains("happened_at")),
+                "the refusal names the missing start: {answer:?}"
+            );
+        }
+    }
+}
+
+/// An omitted start in a patch is different from a start cleared off the claim.
+#[test]
+fn happened_span_patches_use_the_resulting_claim_and_leave_a_refusal_untouched() {
+    let start = Some(day(0));
+    let end = Some(day(2));
+    let set_start = FactPatch {
+        happened_at: start,
+        ..Default::default()
+    };
+    let clear_start = FactPatch {
+        clear_happened_at: true,
+        ..Default::default()
+    };
+    let set_end = FactPatch {
+        happened_through: end,
+        ..Default::default()
+    };
+    let clear_end = FactPatch {
+        clear_happened_through: true,
+        ..Default::default()
+    };
+    for (held_start, held_end, patch, expected) in [
+        (None, None, set_start, Some((start, None))),
+        (start, None, clear_start.clone(), Some((None, None))),
+        (start, None, set_end.clone(), Some((start, end))),
+        (None, None, set_end, None),
+        (start, end, clear_start, None),
+        (start, end, clear_end, Some((start, None))),
+        (start, end, FactPatch::default(), Some((start, end))),
+        (
+            start,
+            end,
+            FactPatch {
+                clear_happened_at: true,
+                clear_happened_through: true,
+                ..Default::default()
+            },
+            Some((None, None)),
+        ),
+    ] {
+        let mut fact = spanning(held_start, held_end);
+        let before = fact.clone();
+        let answer = apply_fact_patch(&mut fact, &patch);
+        match expected {
+            Some((start, end)) => {
+                assert_eq!(answer, Ok(()), "{patch:?}");
+                let mut expected = before;
+                expected.happened_at = start;
+                expected.happened_through = end;
+                assert_eq!(fact, expected);
+            }
+            None => {
+                assert!(
+                    matches!(&answer, Err(MemoryError::InvalidFact(reason)) if reason.contains("happened_at")),
+                    "{patch:?}: {answer:?}"
+                );
+                assert_eq!(fact, before, "a refused patch changes nothing");
+            }
+        }
+    }
+}
+
 /// **Only the keys jojobot writes itself are refused when cleared**: the one a
 /// retraction writes and the one a merge writes. Every other key, however alike,
 /// is the caller's to clear; the check is on the trimmed key, and one reserved

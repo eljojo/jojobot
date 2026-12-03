@@ -875,6 +875,151 @@ async fn citation_writes_preserve_links_and_refuse_without_an_append() {
     }
 }
 
+#[tokio::test]
+async fn happened_span_captures_preserve_optional_dates_and_refuse_an_orphan_end() {
+    let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
+    let recorded = jiff::civil::date(2026, 11, 5);
+    let start = Some(jiff::civil::date(2026, 11, 1));
+    let end = Some(jiff::civil::date(2026, 11, 2));
+    for (happened_at, happened_through) in [(None, None), (start, None), (start, end)] {
+        let written = writes
+            .capture(NewFact {
+                happened_at,
+                happened_through,
+                ..NewFact::about(homer.clone(), "held", recorded)
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        assert_eq!(written.recorded_at, recorded);
+        assert_eq!(
+            (written.happened_at, written.happened_through),
+            (happened_at, happened_through)
+        );
+        assert_eq!(
+            reads
+                .recall(&homer)
+                .await
+                .unwrap()
+                .iter()
+                .find(|fact| fact.id == written.id),
+            Some(&written)
+        );
+    }
+    let before = reads.recall(&homer).await.unwrap();
+    let batches = log.read_from(Position(0), 32).await.unwrap();
+    let refused = writes
+        .capture(NewFact {
+            happened_through: end,
+            ..NewFact::about(homer.clone(), "orphan end", recorded)
+        })
+        .await;
+    assert!(
+        matches!(&refused, Err(MemoryError::InvalidFact(reason)) if reason.contains("happened_at")),
+        "{refused:?}"
+    );
+    assert_eq!(log.read_from(Position(0), 32).await.unwrap(), batches);
+    assert_eq!(reads.recall(&homer).await.unwrap(), before);
+}
+
+#[tokio::test]
+async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
+    use jojobot_domain::memory::FactPatch;
+
+    let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
+    let recorded = jiff::civil::date(2026, 11, 5);
+    let start = Some(jiff::civil::date(2026, 11, 1));
+    let end = Some(jiff::civil::date(2026, 11, 2));
+    let initial = writes
+        .capture(NewFact::about(homer.clone(), "held", recorded))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let address = initial.address();
+    let caller = EntityId("bot:homer".into());
+    for (patch, expected_start) in [
+        (
+            FactPatch {
+                happened_at: start,
+                ..Default::default()
+            },
+            start,
+        ),
+        (
+            FactPatch {
+                clear_happened_at: true,
+                ..Default::default()
+            },
+            None,
+        ),
+    ] {
+        let written = writes
+            .update_fact(&address, patch, &caller)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        assert_eq!(written.happened_at, expected_start);
+        assert_eq!(written.happened_through, None);
+        assert_eq!(written.recorded_at, recorded);
+        assert_eq!(reads.recall(&homer).await.unwrap(), vec![written]);
+    }
+    let history = reads.claim_history(&address).await.unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .map(|write| write.happened_at)
+            .collect::<Vec<_>>(),
+        vec![None, start, None]
+    );
+    assert!(history.iter().all(|write| write.recorded_at == recorded));
+
+    // The end arrives after the start is already on file; the patch omits it.
+    for patch in [
+        FactPatch {
+            happened_at: start,
+            ..Default::default()
+        },
+        FactPatch {
+            happened_through: end,
+            ..Default::default()
+        },
+    ] {
+        writes
+            .update_fact(&address, patch, &caller)
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let before = reads.recall(&homer).await.unwrap();
+    assert_eq!(
+        (before[0].happened_at, before[0].happened_through),
+        (start, end)
+    );
+    let history = reads.claim_history(&address).await.unwrap();
+    let batches = log.read_from(Position(0), 32).await.unwrap();
+    let refused = writes
+        .update_fact(
+            &address,
+            FactPatch {
+                clear_happened_at: true,
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await;
+    assert!(
+        matches!(&refused, Err(MemoryError::InvalidFact(reason)) if reason.contains("happened_at")),
+        "{refused:?}"
+    );
+    assert_eq!(log.read_from(Position(0), 32).await.unwrap(), batches);
+    assert_eq!(reads.recall(&homer).await.unwrap(), before);
+    assert_eq!(reads.claim_history(&address).await.unwrap(), history);
+}
+
 /// **A capture of a thing the State does not hold is refused and appends nothing.**
 #[tokio::test]
 async fn capture_through_the_writes_handle_refuses_an_unknown_thing_and_appends_nothing() {
