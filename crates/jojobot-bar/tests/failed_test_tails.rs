@@ -56,6 +56,29 @@ fn failed_test_tails_keeps_assertion_site_before_many_lines() {
 }
 
 #[test]
+fn failed_test_tails_keeps_later_sites_after_a_long_assertion() {
+    let later = "thread 'beta' panicked at src/beta.rs:51:7:";
+    let result = "test result: FAILED. 0 passed; 2 failed; 0 ignored;";
+    let log = format!(
+        "Running tests/alpha.rs\n---- alpha stdout ----\n{SITE}\n{ASSERTION} {}\n\
+         ---- beta stdout ----\n{later}\n{ASSERTION}\n{}{result}\n",
+        "x".repeat(20_000),
+        "following output\n".repeat(100),
+    );
+    let out = tails(&log);
+    assert!(out.contains(SITE), "first panic location missing: {out}");
+    assert!(out.contains(later), "later panic location missing: {out}");
+    assert!(out.contains(ASSERTION), "assertion head missing: {out}");
+    assert!(out.contains(result), "test verdict missing: {out}");
+    let body = out.strip_prefix("Running tests/alpha.rs\n").unwrap();
+    assert!(
+        body.len() <= 16_384,
+        "failure body has {} bytes",
+        body.len()
+    );
+}
+
+#[test]
 fn failed_test_tails_keeps_short_failures_and_skips_successes() {
     let failed = format!("Running tests/alpha.rs\n{SITE}\n{ASSERTION}\n{RESULT}\n");
     let log = format!(
