@@ -22,7 +22,7 @@ function emit(    text, first, i, room, diagnostic) {
     count = 0
     failed = 0
     locations = assertions = site = ""
-    assertion_next = clipped = 0
+    location_next = assertion_next = clipped = 0
     binary = substr($0, 1, 512)
 }
 {
@@ -32,6 +32,11 @@ function emit(    text, first, i, room, diagnostic) {
     if ($0 ~ /panicked at/) {
         if (site == "") site = substr(line, 1, 4096)
         locations = substr(locations line, 1, 4096)
+        location_next = ($0 ~ /panicked at[[:space:]]*$/)
+        assertion_next = !location_next
+    } else if (location_next) {
+        locations = substr(locations line, 1, 4096)
+        location_next = 0
         assertion_next = 1
     } else if (assertion_next) {
         assertions = substr(assertions line, 1, 4096)
