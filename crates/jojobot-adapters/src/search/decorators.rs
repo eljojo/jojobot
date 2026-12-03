@@ -762,7 +762,8 @@ fn indexing(e: MemoryError) -> MailboxError {
 ///
 /// A box repoint can change which messages the index holds, so its event
 /// rebuilds the board immediately. Other batches with no affected messages
-/// advance the index's position without reading the board.
+/// advance the index's position without reading the board only when the index
+/// held the preceding position and the State's current position is the range's end.
 #[async_trait]
 impl crate::writer::publish::Subscriber for IndexedMailboxes {
     async fn changed(&self, changes: &[crate::writer::publish::Change]) {

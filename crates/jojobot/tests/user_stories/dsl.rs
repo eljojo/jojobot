@@ -2628,8 +2628,8 @@ impl Session {
     }
 
     /// Leave work in another bot's box, through the served `post_message`. The post
-    /// obliges nobody in that box, and it takes delivery of the sender's own waiting mail,
-    /// as every served post does.
+    /// obliges nobody in that box. A bot posting to another bot takes delivery of
+    /// the sender's own waiting mail.
     pub async fn post(&self, mailbox: &str, subject: &str, body: &str) -> String {
         let sent = self
             .write(
