@@ -3,7 +3,7 @@ use super::*;
 use crate::memory::testing::LogMemory;
 
 /// **A mark names claims, and each has to be there** — the same rule
-/// [`derived_from_must_name_a_fact_that_exists`] enforces, just plural: a
+/// [`prepare`](fn@crate::log::claims::prepare) enforces, just plural: a
 /// mark that took any well-formed address without looking would let a
 /// record stand for a claim that never existed.
 ///
