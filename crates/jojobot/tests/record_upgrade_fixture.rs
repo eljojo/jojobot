@@ -1177,7 +1177,7 @@ async fn seed_representative_records(surface: &RecordingSurface) -> (String, Str
     let wrapper = surface
         .must(
             "start_here",
-            json!({"bot": "upgrade-fixture-wrapper", "brief": true}),
+            json!({"bot": "upgrade-fixture-wrapper", "brief": true, "agent": "alpha-agent"}),
         )
         .await
         .expect("the second bot boots");
@@ -1192,13 +1192,39 @@ async fn seed_representative_records(surface: &RecordingSurface) -> (String, Str
         )
         .await
         .expect("the second bot journals a beat");
-    surface
+    let wrapped = surface
         .must(
             "wrap_session",
             json!({"sid": wrapper_sid, "story": "wrapped the only run this bot had"}),
         )
         .await
         .expect("the second bot's run wraps");
+    // A wrap retires its key. Its correction window lets the same bot read
+    // the stored run without starting a newer run that would close the window.
+    let reopened = surface
+        .must(
+            "start_here",
+            json!({"bot": "upgrade-fixture-wrapper", "brief": true,
+                   "resume": wrapped["wrap_code"]}),
+        )
+        .await
+        .expect("the wrapped run's window opens");
+    let recorded = surface
+        .must(
+            "recall",
+            json!({"kind": "session", "history": "agent", "sid": reopened["session"]["sid"]}),
+        )
+        .await
+        .expect("the wrapped run's agent history is read");
+    assert_eq!(recorded["count"], 1, "{recorded}");
+    let run = &recorded["objects"][0];
+    assert_eq!(run["fields"]["state"], "wrapped", "{recorded}");
+    assert_eq!(run["history"]["count"], 1, "{recorded}");
+    assert_eq!(
+        run["history"]["writes"][0]["value"], "alpha-agent",
+        "{recorded}"
+    );
+    eprintln!("recorded one agent-hosted wrapped run: {}", run["id"]);
 
     // **A run with a long history.** One bot, one run, a hundred and twenty
     // beats and a hundred and fifty reads, so the store holds hundreds of the
