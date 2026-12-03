@@ -25,6 +25,16 @@ async fn events(pool: &sqlx::MySqlPool) -> Vec<family::SessionEvent> {
         .collect()
 }
 
+/// A recorded change: ordinal, kind, value, moment.
+type OldChange = (
+    usize,
+    Option<String>,
+    Option<String>,
+    Option<jiff::Timestamp>,
+);
+/// A recorded wording: revision, text, moment moved, moment recorded.
+type OldWording = (usize, String, Option<jiff::Timestamp>, jiff::Timestamp);
+
 /// **A run of the deployed store, read straight from its tables**: the oracle the import is held
 /// to, written apart from the import's own reader.
 struct Old {
@@ -42,6 +52,16 @@ struct Old {
     charter_told_at: Option<jiff::Timestamp>,
     /// Each entry's id, moment, text and whether it closed the run, in order.
     entries: Vec<(String, jiff::Timestamp, String, bool)>,
+    /// The stored wrap window: its state word and its code or hash.
+    window: Option<String>,
+    /// The key the newest one replaced, why and when; when the run was taken; by which run.
+    retired: Option<(String, String, jiff::Timestamp)>,
+    taken_at: Option<jiff::Timestamp>,
+    displaced_by: Option<String>,
+    /// Each recorded change: ordinal, kind, value, moment.
+    history: Vec<OldChange>,
+    /// Each entry's wordings: revision, text, moment moved, moment recorded.
+    wordings: BTreeMap<String, Vec<OldWording>>,
 }
 
 fn cell(row: &sqlx::mysql::MySqlRow, name: &str) -> Option<String> {
@@ -60,8 +80,8 @@ async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
     let mut runs = Vec::new();
     for row in sqlx::query(
         "SELECT id, sid, agent, bot, focus, started_at, state, timezone, started_on, \
-         CAST(served_chars AS CHAR) AS served_chars, stated_day, charter_told_at FROM session \
-         ORDER BY id",
+         CAST(served_chars AS CHAR) AS served_chars, stated_day, charter_told_at, wrap_window, \
+         retired_key_hash, retired_at, retired_by, taken_at, displaced_by FROM session ORDER BY id",
     )
     .fetch_all(pool)
     .await
@@ -86,7 +106,59 @@ async fn old_runs(pool: &sqlx::MySqlPool) -> Vec<Old> {
             )
         })
         .collect();
+        let history = sqlx::query(
+            "SELECT CAST(ordinal AS CHAR) AS ordinal, written_at, changed, value \
+             FROM session_write WHERE session = ? ORDER BY ordinal",
+        )
+        .bind(&card)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|change| {
+            (
+                parsed(cell(change, "ordinal")).unwrap(),
+                cell(change, "changed").filter(|kind| !kind.is_empty()),
+                cell(change, "value"),
+                parsed(cell(change, "written_at")),
+            )
+        })
+        .collect();
+        let mut wordings: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for wording in sqlx::query(
+            "SELECT entry, CAST(ordinal AS CHAR) AS ordinal, text, touched, written_at \
+             FROM journal_entry_write WHERE session = ? ORDER BY entry, ordinal",
+        )
+        .bind(&card)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        {
+            wordings
+                .entry(cell(&wording, "entry").unwrap())
+                .or_default()
+                .push((
+                    parsed(cell(&wording, "ordinal")).unwrap(),
+                    cell(&wording, "text").unwrap_or_default(),
+                    parsed(cell(&wording, "touched")),
+                    parsed(cell(&wording, "written_at")).unwrap(),
+                ));
+        }
+        let retired = match (
+            cell(&row, "retired_key_hash").filter(|hash| !hash.is_empty()),
+            cell(&row, "retired_by"),
+            parsed(cell(&row, "retired_at")),
+        ) {
+            (Some(hash), Some(by), Some(at)) => Some((hash, by, at)),
+            _ => None,
+        };
         runs.push(Old {
+            window: cell(&row, "wrap_window").filter(|window| !window.is_empty()),
+            retired,
+            taken_at: parsed(cell(&row, "taken_at")),
+            displaced_by: cell(&row, "displaced_by").filter(|run| !run.is_empty()),
+            history,
+            wordings,
             sid: cell(&row, "sid"),
             bot: cell(&row, "bot").unwrap(),
             agent: cell(&row, "agent").filter(|agent| !agent.is_empty()),
@@ -139,6 +211,36 @@ async fn old_calls(
     .collect()
 }
 
+/// Every count of a run's calls by verb and how the call ended, by the run's name.
+async fn old_run_calls(
+    pool: &sqlx::MySqlPool,
+) -> BTreeMap<(String, String, jojobot_domain::usage::CallOutcome), u64> {
+    let mut counts = BTreeMap::new();
+    for row in sqlx::query(
+        "SELECT run, verb, outcome, fix_by, code, CAST(calls AS CHAR) AS calls FROM run_call_count",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    {
+        let outcome = jojobot_domain::usage::CallOutcome::from_tokens(
+            &cell(&row, "outcome").unwrap(),
+            &cell(&row, "fix_by").unwrap_or_default(),
+            &cell(&row, "code").unwrap_or_default(),
+        )
+        .unwrap();
+        let total = counts
+            .entry((
+                cell(&row, "run").unwrap(),
+                cell(&row, "verb").unwrap(),
+                outcome,
+            ))
+            .or_insert(0u64);
+        *total += parsed::<u64>(cell(&row, "calls")).unwrap();
+    }
+    counts
+}
+
 /// What each run served on each day, by its card.
 async fn old_served(pool: &sqlx::MySqlPool) -> BTreeMap<(String, jiff::civil::Date), u64> {
     sqlx::query("SELECT session, day, CAST(chars AS CHAR) AS chars FROM served_day")
@@ -183,6 +285,7 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
     );
     let calls = old_calls(pool).await;
     let served = old_served(pool).await;
+    let run_calls = old_run_calls(pool).await;
     let mut raw_tx = pool.begin().await.unwrap();
     let raw_before = jojobot_adapters::session_import::read_rows(&mut raw_tx)
         .await
@@ -263,7 +366,81 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
             })
             .collect();
         assert_eq!(entries, expected);
+        let window = |window: &family::Window| match window {
+            family::Window::Closed => None,
+            family::Window::Offered(verifier) => Some(("offered", verifier.as_str().to_string())),
+            family::Window::Open(verifier) => Some(("open", verifier.as_str().to_string())),
+        };
+        let stored_window = old.window.as_deref().map(|stored| {
+            let (state, code) = stored.split_once(' ').unwrap();
+            let hash = code
+                .strip_prefix(jojobot_domain::session::WRAP_HASH_PREFIX)
+                .map(str::to_owned)
+                .unwrap_or_else(|| jojobot_domain::session::hash_key(code));
+            (if state == "open" { "open" } else { "offered" }, hash)
+        });
+        assert_eq!(window(&new.window), stored_window, "{}", old.card);
+        assert_eq!(
+            new.key_trail.retired.as_ref().map(|key| (
+                key.verifier.as_str().to_string(),
+                key.by.as_token().to_string(),
+                key.at
+            )),
+            old.retired.clone(),
+            "{}",
+            old.card
+        );
+        assert_eq!(new.key_trail.taken_at, old.taken_at, "{}", old.card);
+        assert_eq!(
+            new.key_trail.displaced_by.as_ref().map(|run| run.0.clone()),
+            old.displaced_by,
+            "{}",
+            old.card
+        );
+        let history: Vec<_> = family::session_history(&state, &new.run)
+            .unwrap()
+            .into_iter()
+            .map(|change| {
+                (
+                    change.ordinal,
+                    change.changed.map(|kind| kind.as_token().to_string()),
+                    change.value,
+                    change.written_at,
+                )
+            })
+            .collect();
+        assert_eq!(history, old.history, "{}", old.card);
+        for (entry, held) in &old.wordings {
+            let wordings: Vec<_> = family::journal_history(
+                &state,
+                &new.run,
+                &jojobot_domain::session::EntryId(entry.clone()),
+            )
+            .unwrap()
+            .into_iter()
+            .map(|wording| {
+                (
+                    wording.revision,
+                    wording.text,
+                    wording.touched,
+                    wording.written_at,
+                )
+            })
+            .collect();
+            assert_eq!(&wordings, held, "{} {entry}", old.card);
+        }
     }
+    let mut actual_runs = BTreeMap::new();
+    for name in run_calls
+        .keys()
+        .map(|(run, _, _)| run.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        for count in family::run_calls(&state, &jojobot_domain::log::RunId(name)).unwrap() {
+            actual_runs.insert((count.run.0, count.verb, count.outcome), count.count);
+        }
+    }
+    assert_eq!(actual_runs, run_calls);
     let mut expected_calls = BTreeMap::new();
     for (bot, day, verb, outcome, fix_by, code, count) in &calls {
         let key = (
