@@ -887,9 +887,8 @@ mod tests {
     }
 
     /// **A pass declared in a const array is locked like one declared alone.**
-    /// The four permanent-id passes are named in `PASSES` and finished by name in
-    /// one driving function; a lint that reads only `const ..._PASS` never saw
-    /// them.
+    /// Passes named in a `PASSES` array are finished by name in one driving
+    /// function; a lint that reads only `const ..._PASS` never sees them.
     #[test]
     fn a_pass_named_in_a_const_array_needs_a_lock_line() {
         let source = "const PASSES: [&str; 2] = [\n    \"first of two\",\n    \"second of two\",\n];\n\
@@ -938,9 +937,6 @@ mod tests {
         let texts: Vec<&str> = sources.iter().map(String::as_str).collect();
         let findings = pass_findings(&texts, PASS_LOCK);
         assert!(findings.is_empty(), "{}", findings.join("\n"));
-        for name in ["session mentions", "session bot column"] {
-            assert!(PASS_LOCK.contains(name), "the lock holds the pass {name:?}");
-        }
     }
 
     /// **Spaces inside a string literal are part of the program.** Two SQL

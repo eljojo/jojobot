@@ -23,14 +23,12 @@ use std::sync::Arc;
 use anyhow::Context;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
-use jojobot_adapters::dolt::sessions::DoltSessions;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedRuns, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::Search;
-use jojobot_domain::session::history::WriteStamp;
 use jojobot_domain::teaching::Teachings;
 
 /// **Run one startup step and log what it cost, on its own line.** Every step
@@ -647,65 +645,6 @@ pub async fn boot_store_observed(
     let mail = Mail::over_log(served.writer().family_port(), clock)
         .serialised_by(served.writer().serial());
     let bare_mail_store = Arc::new(if pushing { mail.pushing() } else { mail });
-    let session_stamp = WriteStamp::new();
-    let bare_sessions = Arc::new(
-        DoltSessions::open(store.pool().clone())
-            .on_clock(clock)
-            .stamped_by(session_stamp.clone())
-            .with_writer(served.writer()),
-    );
-
-    // **The one-time text migration (rule 260).** A journal beat or a
-    // mailbox message written before mention resolution reached these ports
-    // may still hold a bare `@kind:slug`; this rewrites it onto the badge,
-    // once, against the bare stores — before either is wrapped in its own
-    // `Mentioning` below. It is not a migration proper, for the same reason
-    // `DoltMemory::badge_the_unbadged` is not one: it needs the
-    // badged entity list, which exists only now that the memory store has
-    // run its own boot steps. Idempotent by construction — see
-    // `DoltSessions::migrate_mentions`'s own doc — so a failed half is not
-    // lost progress. A pass that finished is marked in the store, and a later
-    // boot reads none of its table (old text naming a handle nothing wore then
-    // stays text; see `PASSES` in the adapter). A pass that failed or was
-    // skipped is not marked, and the next boot runs it again.
-    //
-    // The decision of what a failed read means to each migration —
-    // distinct from an empty store, which is what `Migrated::Skipped`
-    // exists to say — lives in `migrate_permanent_ids` itself, where it can
-    // be tested against a real store; this only renders what came back.
-    for (name, outcome) in timed(
-        "permanent-ids",
-        jojobot_adapters::dolt::migrate_permanent_ids(
-            store.pool(),
-            &served.reads(),
-            &bare_sessions,
-        ),
-    )
-    .await
-    {
-        match outcome {
-            jojobot_adapters::dolt::Migrated::Ran(n) => {
-                tracing::info!(rewritten = n, migration = name, "permanent ids: migrated")
-            }
-            jojobot_adapters::dolt::Migrated::Settled => {
-                tracing::info!(migration = name, "permanent ids: already done")
-            }
-            jojobot_adapters::dolt::Migrated::Skipped(reason) => tracing::warn!(
-                error = %reason,
-                migration = name,
-                "PERMANENT-ID MIGRATION SKIPPED — the read it needed failed, so nothing was \
-                 rewritten rather than guessing the store is empty. Not fatal; a restart \
-                 retries."
-            ),
-            jojobot_adapters::dolt::Migrated::Failed(reason) => tracing::warn!(
-                error = %reason,
-                migration = name,
-                "PERMANENT-ID MIGRATION FAILED — a restart retries, and nothing already \
-                 migrated is undone."
-            ),
-        }
-    }
-
     // **Teaching is served from the event log.** The log's connection holds the
     // one-writer lock, so a second process cannot start beside this one.
     let (logged_teachings, snapshots) =

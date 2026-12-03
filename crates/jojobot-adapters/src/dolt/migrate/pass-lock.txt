@@ -11,9 +11,7 @@
 # The hash covers the function that drives the pass, read with comments and
 # spacing outside literals left out. It does not cover the helpers that function
 # calls. A pass is declared as `const NAME_PASS: &str` or named in a `PASSES`
-# array; the two permanent-id passes share the one function that runs them, so
+# array; passes named in one array share the one function that runs them, so
 # they share a hash.
 #
 # Format: CONSTANT | the name stores record | hash of the driving function
-PASSES | session mentions | c516c9ed295c7aa7
-PASSES | session bot column | c516c9ed295c7aa7
