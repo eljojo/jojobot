@@ -291,11 +291,15 @@ pub(crate) fn parse(text: &str) -> Parsed<'_> {
             continue;
         }
         let mut in_body = false;
-        if line == "failures:" || line.starts_with("test result: ") || line.starts_with("---- ") {
+        if line == "failures:" || line.starts_with("---- ") {
             inside = None;
         } else if let Some((r, b)) = inside {
             out.records[r].bodies[b].1.push(line);
             in_body = true;
+        }
+        // A failure can print a harness result as data before its own summary.
+        if in_body {
+            continue;
         }
         let record = &mut out.records[current];
         if let Some(rest) = line.strip_prefix("test result: ") {
@@ -646,6 +650,49 @@ mod tests {
 
     fn names(verdict: &Verdict) -> Vec<&str> {
         verdict.red.iter().map(|s| s.name.as_str()).collect()
+    }
+
+    fn assert_echoed_verdicts_do_not_count(echo: &str) {
+        // A failed assertion prints the fixture verbatim, before libtest writes
+        // the real summary, as the failed-test-tails regression did.
+        let text = format!(
+            "Running tests/alpha.rs (target/debug/deps/alpha-123abc)\n\
+             running 3 tests\n\
+             test alpha ... FAILED\n\
+             test beta ... FAILED\n\
+             test gamma ... ok\n\n\
+             failures:\n\n\
+             ---- alpha stdout ----\n\n\
+             thread 'alpha' panicked at src/alpha.rs:42:9:\n\
+             fixture output differs:\n\
+             {echo}\n\n\
+             ---- beta stdout ----\n\n\
+             thread 'beta' panicked at src/beta.rs:42:9:\n\
+             fixture output differs:\n\
+             {echo}\n\n\
+             failures:\n    alpha\n    beta\n\n\
+             test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s\n"
+        );
+        let counted = crate::summarize_test_output(&text);
+        assert_eq!((counted.suites, counted.passed, counted.failed), (1, 1, 2));
+        assert_eq!(counted.failed_names, ["alpha", "beta"]);
+        assert!(counted.failures["alpha"].contains(echo));
+        assert!(counted.failures["beta"].contains(echo));
+        let verdict = read(&text, false, 0);
+        assert_eq!(verdict.overall, Overall::Red);
+        assert_eq!((verdict.suites_total, verdict.passed), (1, 1));
+        assert_eq!(verdict.red.len(), 1);
+        assert_eq!((verdict.red[0].passed, verdict.red[0].failed), (1, 2));
+    }
+
+    #[test]
+    fn echoed_verdicts_of_failures_do_not_inflate_the_aggregate() {
+        assert_echoed_verdicts_do_not_count("test result: FAILED. 0 passed; 1 failed; 0 ignored;");
+    }
+
+    #[test]
+    fn echoed_verdicts_of_successes_do_not_inflate_the_aggregate() {
+        assert_echoed_verdicts_do_not_count("test result: ok. 99 passed; 0 failed; 0 ignored;");
     }
 
     #[test]
