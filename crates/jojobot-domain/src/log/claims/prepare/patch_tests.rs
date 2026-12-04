@@ -2177,3 +2177,95 @@ fn patch_mark_admission() {
         );
     }
 }
+
+/// A rewrite keeps its writer's provenance. Another run must name an
+/// observation's provenance when changing its content; details keep it.
+#[test]
+fn patch_rewrite_provenance_transitions() {
+    use super::super::tests::{record, under};
+
+    for provenance in [Provenance::Observation, Provenance::Inference] {
+        for own in [true, false] {
+            for content in [true, false] {
+                for explicit in [true, false] {
+                    let row =
+                        format!("{provenance:?} own={own} content={content} explicit={explicit}");
+                    let mut state = replay(&thing("thing:alpha"));
+                    let standing = if provenance == Provenance::Observation {
+                        Standing::Settled
+                    } else {
+                        Standing::Open
+                    };
+                    let mut source = write("r1", "thing:alpha", "read_from", 1, "the kiln log");
+                    if let ClaimEvent::FieldWritten { class, .. } = &mut source {
+                        *class = crate::memory::WriteClass::Stays;
+                    }
+                    for event in [
+                        created(
+                            "r1",
+                            ClaimBody {
+                                provenance,
+                                standing,
+                                ..claim("f1", "thing:alpha", "works at the old place", 1)
+                            },
+                        ),
+                        source,
+                    ] {
+                        state.apply(&under(Some(Actor::Operator), Some("first"), event));
+                    }
+                    let before = state.fact(&record("r1")).expect("the original claim");
+                    let sent = request(
+                        "thing:alpha#f1",
+                        FactPatch {
+                            content: content.then(|| "works at the new place".to_string()),
+                            details: (!content).then(|| "a note about the old place".to_string()),
+                            provenance: explicit.then_some(provenance),
+                            session: Some(if own { "first" } else { "other" }.to_string()),
+                            ..FactPatch::default()
+                        },
+                    );
+                    let outcome = prepare_patch(&state, &[], &sent);
+                    if provenance == Provenance::Observation && !own && content && !explicit {
+                        assert!(
+                            matches!(
+                                outcome,
+                                Err(Refusal::Invalid(MemoryError::UnstatedProvenance))
+                            ),
+                            "{row}: {outcome:?}"
+                        );
+                        assert_eq!(state.fact(&record("r1")), Some(before), "{row}");
+                        continue;
+                    }
+                    for event in outcome
+                        .unwrap_or_else(|error| panic!("{row}: {error:?}"))
+                        .iter()
+                    {
+                        state.apply(&under(Some(Actor::Operator), Some("edit"), event.clone()));
+                    }
+                    let after = state.fact(&record("r1")).expect("the projected edit");
+                    assert_eq!(after.provenance, provenance, "{row}");
+                    assert_eq!(after.standing, standing, "{row}");
+                    assert_eq!(
+                        after.content,
+                        if content {
+                            "works at the new place"
+                        } else {
+                            "works at the old place"
+                        },
+                        "{row}"
+                    );
+                    assert_eq!(
+                        after.details.as_deref(),
+                        (!content).then_some("a note about the old place"),
+                        "{row}"
+                    );
+                    assert_eq!(
+                        after.fields.get("read_from").map(String::as_str),
+                        Some("the kiln log"),
+                        "{row}"
+                    );
+                }
+            }
+        }
+    }
+}
