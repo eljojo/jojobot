@@ -197,9 +197,9 @@ dev: ## The dev bar: format, build, and the tests and lint of what the branch to
 # short verdict and the full output at a known path, same suites, same
 # flags, same zero-selection guard, only what is printed changes.
 #
-# **FILTER may hold several words**, each a substring of a test path, so the
-# cases a hand-off names run in one call: `FILTER="a_case another_case"`. **The
-# last line is the run's whole wall time**, as `make dev`'s is.
+# **FILTER holds one substring of a test path per call**: `FILTER=a_case`.
+# Run several cases with separate calls. **The last line is the run's whole
+# wall time**, as `make dev`'s is.
 # The guard refuses a target dir that is not this line's own and cleans up after
 # a killed build (scripts/build-guard). **Override it only for the two recipe
 # tests of the size report**, which run this Makefile in a scratch tree that has
