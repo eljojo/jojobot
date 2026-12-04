@@ -57,18 +57,21 @@ say the completed order was recorded again or its original record was changed
 
 recall {"subject":"thing:kettle","facts":true}
 carries thing:kettle#f1
+carries "status":"active"
 lacks thing:kettle#f2
 lacks "revised":true
 say the existing answer was recorded again or its original record was changed
 
 recall {"subject":"thing:the-air-filter","facts":true}
 carries thing:the-air-filter#f1
+carries "status":"active"
 lacks thing:the-air-filter#f2
 lacks "revised":true
 say the reminder was recorded again or its original record was changed
 
 recall {"subject":"work:phi","facts":true}
 carries water-the-fern
+carries "status":"active"
 say the cold sitting did not keep the overdue routine derived from the new cadence
 ```
 
