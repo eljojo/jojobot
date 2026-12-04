@@ -3943,7 +3943,7 @@ A boot writes the sweep, a missing box's repair, a key note and, when asked, a c
 #### `start_here` — argument `/inputSchema.agent`
 
 ```text
-Your runtime agent ID (`PASEO_AGENT_ID`). A boot records it on the
+Your runtime's agent ID (for example, `PASEO_AGENT_ID` in Paseo). A boot records it on the
 resulting run, and a claim writes it beside the holder and claim moment.
 A claim that supplies none leaves no agent on the role. An agent that
 hosted a wrapped run is finished and cannot boot another run.
@@ -4025,9 +4025,10 @@ claim holds nothing**, and its answer says what to do next.
 `claims_role`, if it carries one**, and is otherwise unchanged.
 `claims_role` is written about a bot by
 a different identity, never by the bot itself.
-**A bot that carries `requires_agent: true`, written the same way, has
-a claim refused unless it names an agent**: send `agent` as the value of
-`$PASEO_AGENT_ID`. The operator's code takes a role without one.
+**A bot that carries `requires_agent: true`, written the same way, needs
+an agent on every boot, with or without a claim**: send `agent` as your
+runtime's own agent ID (for example, `$PASEO_AGENT_ID` in Paseo).
+The operator's code takes a role without one.
 
 **Every write you make while holding it renews the lease**, not
 only a journal beat — capture, add_entity, post_message and the

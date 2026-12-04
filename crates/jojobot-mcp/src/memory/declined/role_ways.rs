@@ -40,15 +40,16 @@ pub(crate) fn role_name_way_forward(role: &str) -> String {
     )
 }
 
-/// **What to do about a claim of a role that is held only by a runtime agent.**
-/// The refusal a claim at the boot door gets when it names no agent and the
+/// **What to do about a boot that requires a runtime agent.**
+/// The refusal a boot gets when it names no agent and the
 /// run recorded none at its boot: the agent is the caller's to send.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
 pub(crate) fn role_needs_agent_way_forward(role: &str) -> String {
     format!(
-        "'{role}' is held only by a runtime agent, and this claim names none. Call start_here \
-         again with the same claim and agent set to the value of $PASEO_AGENT_ID. Nothing was \
-         held."
+        "'{role}' requires a runtime agent, and this boot names none. Call start_here \
+         again with agent: \"<runtime-agent-id>\", using your runtime's own agent ID \
+         (for example, $PASEO_AGENT_ID in Paseo). If you sent a claim, send the same \
+         claim again. Nothing was held."
     )
 }
 

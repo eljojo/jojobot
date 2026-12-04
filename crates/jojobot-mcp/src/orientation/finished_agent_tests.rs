@@ -907,12 +907,17 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
         plain["session"]["claim"]["how_to_proceed"],
         claim["session"]["claim"]["how_to_proceed"]
     );
-    assert!(
-        plain["session"]["claim"]["how_to_proceed"]
-            .as_str()
-            .unwrap()
-            .contains("$PASEO_AGENT_ID")
-    );
+    let advice = plain["session"]["claim"]["how_to_proceed"]
+        .as_str()
+        .unwrap();
+    let generic = advice
+        .find("<runtime-agent-id>")
+        .expect("the served refusal gives a runtime-independent agent argument");
+    let example = advice
+        .find("$PASEO_AGENT_ID")
+        .expect("the runtime-specific variable remains an example");
+    assert!(generic < example, "the generic route comes first: {advice}");
+    assert!(advice.contains("start_here"), "{advice}");
     let named = boot_args(
         &jojobot,
         serde_json::json!({"bot":"gamma", "resume":"new", "agent":"gamma-agent"}),

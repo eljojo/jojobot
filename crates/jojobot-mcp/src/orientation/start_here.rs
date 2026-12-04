@@ -27,7 +27,7 @@ pub struct OrientArgs {
     /// ends any wrap window the bot has open.
     #[serde(default)]
     pub(crate) bot: Option<String>,
-    /// Your runtime agent ID (`PASEO_AGENT_ID`). A boot records it on the
+    /// Your runtime's agent ID (for example, `PASEO_AGENT_ID` in Paseo). A boot records it on the
     /// resulting run, and a claim writes it beside the holder and claim moment.
     /// A claim that supplies none leaves no agent on the role. An agent that
     /// hosted a wrapped run is finished and cannot boot another run.
