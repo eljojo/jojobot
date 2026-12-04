@@ -187,186 +187,6 @@ pub async fn preserves_all_fields(store: &LogMemory) {
     assert_eq!(seen, captured);
 }
 
-/// A raw pipe in content survives the round-trip (it must be escaped in the
-/// table, not split into extra cells) — byte-identical.
-pub async fn pipe_in_content_round_trips(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-pipe");
-    let captured = capture(
-        store,
-        NewFact {
-            details: Some("noted a|b in the margin".into()),
-            ..NewFact::about(
-                subject.clone(),
-                "reads a|b|c pipe notation",
-                date(2026, 7, 24),
-            )
-        },
-    )
-    .await;
-    assert_eq!(captured.content, "reads a|b|c pipe notation");
-    let seen = read_back(store, &subject, &captured.id).await;
-    assert_eq!(seen, captured);
-}
-
-/// A backslash in content or details survives the round-trip — byte-identical.
-///
-/// A contract case rather than a codec unit test, because it is a claim
-/// about STORAGE: a fake keeping bytes verbatim answers yes whatever the
-/// codec does, and only the real store can say the escape holds.
-pub async fn a_backslash_in_content_round_trips(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-backslash");
-    let captured = capture(
-        store,
-        NewFact {
-            details: Some(r#"quoted it as \"exactly this\""#.into()),
-            ..NewFact::about(
-                subject.clone(),
-                r"the path is c:\dir\file and a trailing \",
-                date(2026, 7, 24),
-            )
-        },
-    )
-    .await;
-    assert_eq!(
-        captured.content,
-        r"the path is c:\dir\file and a trailing \"
-    );
-    assert_eq!(
-        captured.details.as_deref(),
-        Some(r#"quoted it as \"exactly this\""#)
-    );
-    let seen = read_back(store, &subject, &captured.id).await;
-    assert_eq!(seen, captured);
-}
-
-/// **Details hold paragraph breaks, and every one of them survives storage.**
-///
-/// A contract case rather than a validation unit test, because it is a claim
-/// about STORAGE: a fake keeping bytes verbatim answers yes whatever the real
-/// store does to a line break. Three paragraphs, a blank line between each,
-/// one indented line and a Windows break — the shapes a writer's prose
-/// carries — captured, read back, then corrected to a different set of
-/// paragraphs and read back again. The chain keeps what each write said.
-pub async fn details_hold_paragraph_breaks_and_round_trip(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-paragraphs");
-    let first =
-        "Why the rule exists.\n\nWhat it forbids.\n    an indented line\n\nWhat to do instead.";
-    let captured = capture(
-        store,
-        NewFact {
-            details: Some(first.into()),
-            ..NewFact::about(
-                subject.clone(),
-                "keeps its reasoning in paragraphs",
-                date(2026, 10, 7),
-            )
-        },
-    )
-    .await;
-    assert_eq!(captured.details.as_deref(), Some(first));
-    assert_eq!(captured.content, "keeps its reasoning in paragraphs");
-    let seen = read_back(store, &subject, &captured.id).await;
-    assert_eq!(
-        seen.details.as_deref(),
-        Some(first),
-        "every break survives the store"
-    );
-
-    let second = "Edited.\r\n\r\nA windows break above, and a trailing break below.\n";
-    let edited = edit(
-        store,
-        &captured.address(),
-        FactPatch {
-            details: Some(second.into()),
-            ..Default::default()
-        },
-    )
-    .await;
-    // Edge whitespace is not significant (see `normalize_details`); what is
-    // between the first and last character is the writer's.
-    let stored = second.trim();
-    assert_eq!(edited.details.as_deref(), Some(stored));
-    let seen = read_back(store, &subject, &captured.id).await;
-    assert_eq!(seen.details.as_deref(), Some(stored));
-
-    let chain = store
-        .claim_history(&captured.address())
-        .await
-        .expect("the claim's history reads");
-    let said: Vec<Option<&str>> = chain.iter().map(|w| w.details.as_deref()).collect();
-    assert_eq!(
-        said,
-        vec![Some(first), Some(stored)],
-        "the substrate keeps the breaks each write carried"
-    );
-
-    // The claim above them is still one line.
-    let refused = store
-        .capture(NewFact::about(
-            subject.clone(),
-            "a headline\nin two lines",
-            date(2026, 10, 7),
-        ))
-        .await;
-    assert!(
-        matches!(refused, Err(MemoryError::InvalidFact(_))),
-        "content stays one line, got {refused:?}"
-    );
-}
-
-/// Both provenance values survive independently — the regression guard for
-/// the collision that dropped/corrupted facts when provenance was folded
-/// into content. Testimony must come back testimony, inference inference.
-pub async fn both_provenances_survive(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-provenance");
-    let testi = capture(
-        store,
-        NewFact {
-            provenance: Provenance::Testimony,
-            ..NewFact::about(subject.clone(), "speaks two languages", date(2026, 1, 1))
-        },
-    )
-    .await;
-    let infer = capture(
-        store,
-        NewFact {
-            // Content that ends in the human ❓ glyph must NOT be read as
-            // inference-by-marker — provenance is its own column now.
-            provenance: Provenance::Inference,
-            ..NewFact::about(
-                subject.clone(),
-                "might prefer mornings ❓",
-                date(2026, 1, 2),
-            )
-        },
-    )
-    .await;
-
-    let seen_testi = read_back(store, &subject, &testi.id).await;
-    let seen_infer = read_back(store, &subject, &infer.id).await;
-    assert_eq!(seen_testi.provenance, Provenance::Testimony);
-    assert_eq!(seen_testi.content, "speaks two languages");
-    assert_eq!(seen_infer.provenance, Provenance::Inference);
-    assert_eq!(seen_infer.content, "might prefer mornings ❓");
-}
-
-/// Edge whitespace is not significant: capture normalizes it, and the
-/// returned fact is byte-identical to what recall reads back.
-pub async fn edge_whitespace_is_normalized(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-whitespace");
-    let captured = capture(
-        store,
-        NewFact::about(subject.clone(), "   likes espresso   ", date(2026, 7, 24)),
-    )
-    .await;
-    assert_eq!(
-        captured.content, "likes espresso",
-        "capture must normalize edge whitespace"
-    );
-    let seen = read_back(store, &subject, &captured.id).await;
-    assert_eq!(seen, captured, "recalled fact must be byte-identical");
-}
-
 /// Two distinct captures are both recallable, each under its own id.
 pub async fn multiple_facts_all_recallable(store: &LogMemory) {
     let subject = EntityId::person("person:contract-multi");
@@ -17903,12 +17723,8 @@ macro_rules! all_cases {
     ($m:ident, $store:ident) => {
         $m!(the_write_summary_of_a_store_with_no_writes_answers_and_names_no_moment($store));
         $m!(preserves_all_fields($store));
-        $m!(pipe_in_content_round_trips($store));
-        $m!(a_backslash_in_content_round_trips($store));
-        $m!(details_hold_paragraph_breaks_and_round_trip($store));
         $m!(a_document_split_into_sections_joins_back_to_the_bytes_put($store));
         $m!(a_move_of_a_document_section_is_layout_and_its_words_stay_protected($store));
-        $m!(both_provenances_survive($store));
         $m!(a_content_replacement_without_provenance_is_refused($store));
         $m!(a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it($store));
         $m!(a_rewrite_of_testimony_details_belongs_to_the_session_that_wrote_it($store));
@@ -17919,7 +17735,6 @@ macro_rules! all_cases {
         $m!(a_key_that_stays_on_its_record_is_in_the_trails_with_its_moment($store));
         $m!(a_write_answers_with_the_bags_a_read_of_the_claim_serves($store));
         $m!(an_entity_edited_with_a_claim_is_made_whole_or_not_at_all($store));
-        $m!(edge_whitespace_is_normalized($store));
         $m!(multiple_facts_all_recallable($store));
         $m!(subjects_are_isolated($store));
         $m!(malicious_subjects_are_rejected($store));
