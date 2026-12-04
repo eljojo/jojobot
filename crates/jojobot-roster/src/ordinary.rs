@@ -14,6 +14,7 @@
 /// convenient.** A handle of that kind that names somebody belongs on
 /// [`crate::ROSTER`], where the bar shows it, or nowhere.
 pub const ORDINARY: &[&str] = &[
+    "work:alpa", // deliberate misspelling of the Greek fixture alpha
     // The things the upgrade gate's old-shape cases make and plant (the fixture
     // names a store the deployed build filled); they name nobody.
     // A numbered queue of work items, filed under a queue named for a greek

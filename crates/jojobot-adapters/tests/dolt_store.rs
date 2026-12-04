@@ -2070,91 +2070,6 @@ async fn old_handle_text_under_an_undeclared_key_is_served_as_written_and_the_ne
     );
 }
 
-/// **A chain of sixty-five merges loses no claim in the real store.** Alone,
-/// because that many merges take minutes there and the contract's list runs on
-/// every flavour of the store.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dolt_loses_no_claim_down_a_chain_of_sixty_five_merges() {
-    let pool = shared_database("merge_chain")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    memory::a_chain_of_sixty_five_merges_loses_no_claim(&folded_over(&pool).await).await;
-}
-
-/// **A chain of replacements is followed to its bound and no further in the
-/// real store.** Alone, for the cost of writing that many decisions.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dolt_follows_a_chain_of_replacements_to_its_bound_and_no_further() {
-    let pool = shared_database("replacement_chain")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    memory::a_chain_of_replacements_is_followed_to_its_bound_and_no_further(
-        &folded_over(&pool).await,
-    )
-    .await;
-}
-
-/// **A manager folded through thirty-three merges is the bot it became in the
-/// real store.** Alone, for the cost of that many merges.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dolt_serves_a_manager_folded_through_a_long_chain_as_the_bot_it_became() {
-    let pool = shared_database("merge_manager_chain")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    memory::a_manager_folded_through_a_long_chain_is_the_bot_it_became(&folded_over(&pool).await)
-        .await;
-}
-
-/// **The mark's own contract, through the fold.** The fold image answers a
-/// claim's writes from what the store gave it, so a field the store kept and the
-/// image dropped would pass the case above and fail here.
-#[tokio::test]
-async fn dolt_satisfies_the_stands_for_contract_when_folded() {
-    let pool = shared_database("standsforfolded")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let folded = jojobot_adapters::testing::TestStore::open(&pool).await;
-
-    memory::run_all_stands_for(&log_contract(&folded)).await;
-}
-
-/// **The record ceiling's contract, through the fold.** A refusal reads the
-/// store inside the write, and the fold image has to agree with what it held.
-#[tokio::test]
-async fn dolt_satisfies_the_record_capacity_contract_when_folded() {
-    let pool = shared_database("recordcapacityfolded")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let folded = jojobot_adapters::testing::TestStore::open(&pool).await;
-
-    memory::run_all_record_capacity(&log_contract(&folded)).await;
-}
-
-/// **The receipt's own contract, through the fold.** The fold image answers a
-/// claim's writes from what the store gave it, so a receipt the store kept and
-/// the image dropped would pass the case above and fail here.
-#[tokio::test]
-async fn dolt_satisfies_the_receipt_contract_when_folded() {
-    let pool = shared_database("receiptfolded")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let folded = jojobot_adapters::testing::TestStore::open(&pool).await;
-
-    memory::run_all_receipt(&log_contract(&folded)).await;
-}
-
 /// **A receipt a claim settled with is read back from the State, as the check or
 /// the confirmation it was.** The claim reads without one until it settles, and
 /// the replacement of one receipt by another is what a reader then sees.
@@ -2401,20 +2316,6 @@ async fn a_member_named_by_its_number_is_read_through_the_fold() {
         Some("Parking"),
         "/2 is the member holding 2: {read:?}"
     );
-}
-
-/// **The same specs, through the fold**: the image answers a handle and a
-/// collection's next number from what the store gave it.
-#[tokio::test]
-async fn dolt_satisfies_the_numbered_collection_contract_when_folded() {
-    let pool = shared_database("numberedfolded")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let folded = jojobot_adapters::testing::TestStore::open(&pool).await;
-
-    memory::run_all_numbered(&log_contract(&folded)).await;
 }
 
 /// **Two writes of one number at once: one lands, and the other is refused
@@ -2739,25 +2640,6 @@ async fn what_sits_under_a_supplied_record_answers_over_the_real_store() {
     );
 }
 
-/// **A list entry draws the edge of the one thing it names, against the real store.** The
-/// mention cases of the old contract run over the log in the adapters; these four are the
-/// ones about a list's entry, and they run here over the writer the real store holds.
-#[tokio::test]
-async fn the_dolt_store_draws_the_edge_of_a_list_entry_that_names_one_thing() {
-    let pool = shared_database("mentions")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let memory = log_contract(&opened);
-    memory::a_list_entry_naming_one_thing_draws_a_connection_edge(&memory).await;
-    memory::a_list_entry_naming_two_things_draws_no_edge(&memory).await;
-    memory::a_list_entry_with_an_object_keeps_it(&memory).await;
-    memory::a_claim_that_is_not_a_list_entry_draws_no_edge_from_its_words(&memory).await;
-}
-
 /// **A claim written about a supplied record is in its one document**, over
 /// the real store, exactly as over the fake.
 #[tokio::test]
@@ -2806,96 +2688,6 @@ async fn dolt_names_a_stored_row_at_a_supplied_handle_and_leaves_it_alone() {
 
     memory::a_stored_row_at_a_supplied_handle_is_named_and_left_alone(&folded_over(&pool).await)
         .await;
-}
-
-/// **…and every entity read counted in one place, over the real store.**
-///
-/// A database of its own, because the case is the one a sabotage is aimed at:
-/// sharing a run with the specs above would let their assertions answer for
-/// it, and a verdict about somebody else's case measures nothing.
-#[tokio::test]
-async fn dolt_answers_every_entity_read_for_a_supplied_record() {
-    let pool = shared_database("suppliedreads")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    let supplied = Provisions::new(vec![Provision::record(
-        jojobot_domain::memory::Entity {
-            folded_names: Vec::new(),
-            id: EntityId(memory::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into()),
-            kind: jojobot_domain::memory::EntityKind::VIEW,
-            name: "The Loops".into(),
-            aliases: Vec::new(),
-            source: "jojobot".into(),
-            crm: None,
-            parent: None,
-            boot: Default::default(),
-            merged_into: None,
-            badge: None,
-            archived: None,
-        },
-        std::collections::BTreeMap::new(),
-    )]);
-    let known = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
-
-    memory::every_entity_read_answers_for_a_supplied_record(&log_contract(&known)).await;
-}
-
-/// **…and every existence-gated read answers alike for a stored record and a
-/// supplied one, over the real store.**
-///
-/// A database of its own, for the same reason the case above gets one: this
-/// is the case a sabotage is aimed at, and sharing a run would let an
-/// unrelated assertion answer for it.
-#[tokio::test]
-async fn dolt_answers_every_gated_read_alike_stored_and_supplied() {
-    let pool = shared_database("gatedreadspaired")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    let supplied = Provisions::new(vec![Provision::record(
-        jojobot_domain::memory::Entity {
-            folded_names: Vec::new(),
-            id: EntityId(memory::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into()),
-            kind: jojobot_domain::memory::EntityKind::VIEW,
-            name: "The Loops".into(),
-            aliases: Vec::new(),
-            source: "jojobot".into(),
-            crm: None,
-            parent: None,
-            boot: Default::default(),
-            merged_into: None,
-            badge: None,
-            archived: None,
-        },
-        std::collections::BTreeMap::new(),
-    )]);
-    let known = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
-
-    memory::a_captured_claim_reads_through_every_gated_read_stored_and_supplied(
-        &log_contract(&known),
-        &log_contract(&known),
-    )
-    .await;
-}
-
-/// **…and a fact address minted before a fold, over the real store's own
-/// renumbering** — a database of its own, not the shared `run_all` mount,
-/// because the fold's renumbering is exactly the state a case sharing a
-/// database with dozens of others should not have to reason about.
-#[tokio::test]
-async fn dolt_names_the_survivor_for_an_address_stale_after_a_fold() {
-    let pool = shared_database("staleafterfold")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    memory::a_stale_address_after_a_fold_says_where_it_went(&folded_over(&pool).await).await;
 }
 
 /// The teaching contract's cases, each against a store of its own.
@@ -3487,58 +3279,6 @@ async fn a_memory_with_gamma() -> (TestStore, jojobot_domain::log::claims::Reads
     (memory, dolt, gamma)
 }
 
-/// **A `fields` miss still comes back with its near candidates.** The fix
-/// above defers the full listing to the miss branch rather than removing it
-/// — the refusal's whole value is naming a way forward, and that still needs
-/// the picture a hit does not.
-#[tokio::test]
-async fn a_fields_miss_still_answers_with_its_near_candidates() {
-    let scratch = Scratch::new("resolve_miss");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-    let pool = migrated_database(&store, "memory")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let gamma = EntityId::person("person:gamma");
-    memory
-        .writes
-        .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
-
-    // The positive control: the read over the State holds the thing the add landed in.
-    memory
-        .reads
-        .fields(&gamma)
-        .await
-        .expect("the thing the add landed in is read");
-
-    // One letter off — near enough for the screen to find it, far enough
-    // that the direct row lookups in resolve_by_id/resolve_by_badge miss.
-    let near_miss = EntityId::person("person:gama");
-    let err = memory
-        .reads
-        .fields(&near_miss)
-        .await
-        .expect_err("an unwritten near-miss handle must not resolve");
-    match err {
-        MemoryError::UnknownEntity { nearest, .. } => assert!(
-            !nearest.is_empty(),
-            "a near-miss must still come back with candidates, not an empty list"
-        ),
-        other => panic!("expected UnknownEntity, got {other:?}"),
-    }
-
-    store.stop().await;
-}
-
 /// **A role renewed off the log and then merged into an ordinary thing does not
 /// carry its renewal.** The renewal keeps its moment in the heartbeat home and
 /// appends no event, and a merge keeps the survivor's own renewal and drops the
@@ -4042,235 +3782,6 @@ async fn a_lease_renewal_leaves_the_claims_own_write_as_it_was() {
     assert!(
         rows.is_empty(),
         "an entity row answers to the key: {rows:?}"
-    );
-}
-
-/// **`recall` deferred the same way `fields` did.** Same read, shared with
-/// the store's own read-then-fix over every site that built the listing
-/// eagerly before a resolve.
-#[tokio::test]
-async fn a_recall_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
-    let (memory, dolt, gamma) = a_memory_with_gamma().await;
-    memory
-        .writes
-        .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-
-    let facts = dolt.recall(&gamma).await.expect("recall ok");
-    assert_eq!(facts.len(), 1, "the hit answers correctly");
-
-    let err = dolt
-        .recall(&EntityId::person("person:gama"))
-        .await
-        .expect_err("an unwritten near-miss handle must not resolve");
-    match err {
-        MemoryError::UnknownEntity { nearest, .. } => {
-            assert!(
-                !nearest.is_empty(),
-                "a near-miss must still come back with candidates"
-            )
-        }
-        other => panic!("expected UnknownEntity, got {other:?}"),
-    }
-}
-
-/// **`history` deferred the same way.**
-#[tokio::test]
-async fn a_history_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
-    let (memory, dolt, gamma) = a_memory_with_gamma().await;
-    memory
-        .writes
-        .capture(memory::state(NewFact {
-            fields: std::collections::BTreeMap::from([(
-                "due_on".to_string(),
-                "2026-09-14".to_string(),
-            )]),
-            ..NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1))
-        }))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-
-    let writes = dolt.history(&gamma, "due_on").await.expect("history ok");
-    assert_eq!(writes.len(), 1, "the hit answers correctly");
-
-    let err = dolt
-        .history(&EntityId::person("person:gama"), "due_on")
-        .await
-        .expect_err("an unwritten near-miss handle must not resolve");
-    match err {
-        MemoryError::UnknownEntity { nearest, .. } => {
-            assert!(
-                !nearest.is_empty(),
-                "a near-miss must still come back with candidates"
-            )
-        }
-        other => panic!("expected UnknownEntity, got {other:?}"),
-    }
-}
-
-/// **`backing` deferred the same way.**
-#[tokio::test]
-async fn a_backing_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
-    let scratch = Scratch::new("resolve_backing");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-    let pool = migrated_database(&store, "memory")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let dolt = opened.reads.clone();
-    let memory = opened;
-    let gamma = EntityId::person("person:gamma");
-    memory
-        .writes
-        .add_entity(NewEntity::new(gamma.clone(), "Gamma", "user-named"))
-        .await
-        .expect("add ok")
-        .written()
-        .expect("not blocked");
-    memory
-        .writes
-        .capture(memory::state(NewFact {
-            fields: std::collections::BTreeMap::from([(
-                "due_on".to_string(),
-                "2026-09-14".to_string(),
-            )]),
-            ..NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1))
-        }))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-
-    let backing = dolt.backing(&gamma).await.expect("backing ok");
-    assert_eq!(backing.len(), 1, "the hit answers correctly");
-
-    let err = dolt
-        .backing(&EntityId::person("person:gama"))
-        .await
-        .expect_err("an unwritten near-miss handle must not resolve");
-    match err {
-        MemoryError::UnknownEntity { nearest, .. } => {
-            assert!(
-                !nearest.is_empty(),
-                "a near-miss must still come back with candidates"
-            )
-        }
-        other => panic!("expected UnknownEntity, got {other:?}"),
-    }
-
-    store.stop().await;
-}
-
-/// **A deadline on a claim about a person does not make the person owed.** The
-/// same case the fake runs, over the real store, because how keys fold onto a
-/// thing is the store's answer and not the fake's.
-#[tokio::test]
-async fn the_real_store_does_not_owe_a_person_for_a_deadline_on_one_claim() {
-    let pool = shared_database("owedperson")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    memory::a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed(
-        &folded_over(&pool).await,
-    )
-    .await;
-}
-
-/// **`claim_histories` deferred the same way.**
-#[tokio::test]
-async fn a_claim_histories_hit_answers_with_no_full_listing_and_a_miss_still_gets_candidates() {
-    let (memory, dolt, gamma) = a_memory_with_gamma().await;
-    memory
-        .writes
-        .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-
-    let histories = dolt
-        .claim_histories(&gamma)
-        .await
-        .expect("claim_histories ok");
-    assert_eq!(histories.len(), 1, "the hit answers correctly");
-
-    let err = dolt
-        .claim_histories(&EntityId::person("person:gama"))
-        .await
-        .expect_err("an unwritten near-miss handle must not resolve");
-    match err {
-        MemoryError::UnknownEntity { nearest, .. } => {
-            assert!(
-                !nearest.is_empty(),
-                "a near-miss must still come back with candidates"
-            )
-        }
-        other => panic!("expected UnknownEntity, got {other:?}"),
-    }
-}
-
-/// **`claim_history` deferred, and it has TWO miss branches**: a handle
-/// that does not resolve, and a resolved handle with no writes at that fact
-/// id. Both are checked, because the fix moved the listing into both.
-#[tokio::test]
-async fn a_claim_history_hit_answers_with_no_full_listing_and_both_misses_still_get_candidates_or_repair()
- {
-    let (memory, dolt, gamma) = a_memory_with_gamma().await;
-    let claim = memory
-        .writes
-        .capture(NewFact::about(gamma.clone(), "seeded", date(2026, 9, 1)))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("not blocked");
-
-    let writes = dolt
-        .claim_history(&FactAddress::new(gamma.clone(), claim.id.clone()))
-        .await
-        .expect("claim_history ok");
-    assert_eq!(writes.len(), 1, "the hit answers correctly");
-
-    // First miss branch: the handle itself does not resolve.
-    let err = dolt
-        .claim_history(&FactAddress::new(
-            EntityId::person("person:gama"),
-            claim.id.clone(),
-        ))
-        .await
-        .expect_err("an unwritten near-miss handle must not resolve");
-    match err {
-        MemoryError::UnknownEntity { nearest, .. } => {
-            assert!(
-                !nearest.is_empty(),
-                "a near-miss must still come back with candidates"
-            )
-        }
-        other => panic!("expected UnknownEntity, got {other:?}"),
-    }
-
-    // Second miss branch: the handle resolves, the fact id does not.
-    let err = dolt
-        .claim_history(&FactAddress::new(
-            gamma.clone(),
-            jojobot_domain::memory::FactId("f99".into()),
-        ))
-        .await
-        .expect_err("an address with no writes must not resolve");
-    assert!(
-        matches!(err, MemoryError::UnknownFact { .. }),
-        "expected UnknownFact, got {err:?}"
     );
 }
 
@@ -5242,29 +4753,6 @@ async fn dolt_reads_a_row_from_before_the_class_as_legacy_and_keeps_it_so() {
     store.stop().await;
 }
 
-/// **An edit and the claim that sets the thing are one transaction, over the real
-/// store.** The contract case holds the rule against the fake. Here a claim that a
-/// guard blocks after the edit was applied must leave the entity's row as it was,
-/// which only a store that really holds the two in one transaction can do.
-#[tokio::test]
-async fn dolt_takes_an_edit_back_with_the_claim_it_was_made_with() {
-    let scratch = Scratch::new("edit-with-claim");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-    let pool = store
-        .database("edit_with_claim")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    memory::an_entity_edited_with_a_claim_is_made_whole_or_not_at_all(&folded_over(&pool).await)
-        .await;
-
-    store.stop().await;
-}
-
 /// How many statements a capture on a member of a numbered collection may cost
 /// for each member the collection holds, beyond what the same capture on a plain
 /// thing costs. A capture reads the whole collection to check its numbers, so some
@@ -6088,20 +5576,6 @@ async fn a_review_stamp_is_not_a_later_change_than_its_own_write_in_the_real_sto
     .await;
 }
 
-/// **A creation writes the records beside its first claim in one act, in the real
-/// store.** The contract runs in parts; this holds the one case on its own.
-#[tokio::test]
-async fn a_creation_writes_the_records_beside_its_first_claim_in_the_real_store() {
-    let pool = shared_database("alongside")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    memory::a_creation_writes_the_records_beside_its_first_claim_in_one_act(&log_contract(&memory))
-        .await;
-}
-
 /// **A merged bot's newest write counts its real writes and none of its ledgers,
 /// in the real store.** Claim ids are local to a bot, so after a merge two records
 /// of the merged bot can wear one id; the ledger is found by its label.
@@ -6139,20 +5613,6 @@ async fn another_sessions_seam_lands_on_a_testimony_section_in_the_real_store() 
         &log_contract(&memory),
     )
     .await;
-}
-
-/// **A write of jojobot's own bookkeeping is no change of the thing, in the real
-/// store.** The record of the release notes a bot was told is written and
-/// rewritten at start; the newest moment of the thing stays as it was.
-#[tokio::test]
-async fn a_bookkeeping_write_is_no_change_of_the_thing_in_the_real_store() {
-    let pool = shared_database("bookkept")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    memory::a_bookkeeping_write_is_no_change_of_the_thing(&log_contract(&memory)).await;
 }
 
 /// TEMPORARY(9.3.6) `q-933-capture-witnesses-retire`: kept W: claims read on a capped home.

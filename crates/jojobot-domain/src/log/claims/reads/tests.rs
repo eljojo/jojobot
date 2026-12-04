@@ -1,7 +1,8 @@
 use super::super::tests::{archived, body, claim, clear, created, moment, object, stamped, write};
 use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
+use crate::log::claims::Reads;
 use crate::memory::types::{DeclaredType, Field, Fold, ValueType};
-use crate::memory::{FactId, FactStatus, Provenance, Standing};
+use crate::memory::{EntityId, FactAddress, FactId, FactStatus, MemoryError, Provenance, Standing};
 
 fn thing() -> Vec<ClaimEvent> {
     vec![
@@ -238,4 +239,123 @@ fn a_read_looks_only_at_the_streams_of_its_own_thing() {
             );
         }
     }
+}
+
+fn read_handle_fixture() -> crate::log::claims::Reads {
+    use crate::log::claims::Reads;
+    use std::sync::{Arc, Mutex};
+    let mut state = plain(
+        &[
+            thing(),
+            vec![
+                created("r1", claim("f1", "work:alpha", "seeded", 3)),
+                write("r1", "work:alpha", "due_on", 1, "2026-09-14"),
+            ],
+        ]
+        .concat(),
+    );
+    for event in
+        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
+    {
+        state.apply(&event);
+    }
+    Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())))
+}
+
+async fn count_read_handle(
+    reads: &Reads,
+    operation: &str,
+    home: &EntityId,
+) -> Result<usize, MemoryError> {
+    match operation {
+        "fields" => reads.fields(home).await.map(|v| v.len()),
+        "recall" => reads.recall(home).await.map(|v| v.len()),
+        "history" => reads.history(home, "due_on").await.map(|v| v.len()),
+        "backing" => reads.backing(home).await.map(|v| v.len()),
+        "claim_histories" => reads.claim_histories(home).await.map(|v| v.len()),
+        "claim_history" => reads
+            .claim_history(&FactAddress::new(home.clone(), FactId("f1".into())))
+            .await
+            .map(|v| v.len()),
+        _ => unreachable!(),
+    }
+}
+
+async fn read_handle_case(operation: &str) {
+    use crate::memory::{EntityId, MemoryError};
+    let reads = read_handle_fixture();
+    let home = EntityId("work:alpha".into());
+    let missing = EntityId("work:alpa".into());
+
+    assert_eq!(
+        count_read_handle(&reads, operation, &home).await.unwrap(),
+        1,
+        "{operation} hit"
+    );
+    match count_read_handle(&reads, operation, &missing)
+        .await
+        .unwrap_err()
+    {
+        MemoryError::UnknownEntity { nearest, .. } => {
+            assert!(!nearest.is_empty(), "{operation} lost candidates")
+        }
+        other => panic!("{operation} returned {other:?}"),
+    }
+    assert_eq!(reads.fields(&home).await.unwrap()["due_on"], "2026-09-14");
+    assert_eq!(reads.recall(&home).await.unwrap()[0].content, "seeded");
+    let unknown_claim = reads
+        .claim_history(&FactAddress::new(home, FactId("f99".into())))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(unknown_claim, MemoryError::UnknownFact { .. }),
+        "{unknown_claim:?}"
+    );
+}
+
+#[tokio::test]
+async fn read_handles_fields_keeps_hits_and_candidates() {
+    read_handle_case("fields").await;
+}
+
+#[tokio::test]
+async fn read_handles_recall_keeps_hits_and_candidates() {
+    read_handle_case("recall").await;
+}
+
+#[tokio::test]
+async fn read_handles_history_keeps_hits_and_candidates() {
+    read_handle_case("history").await;
+}
+
+#[tokio::test]
+async fn read_handles_backing_keeps_hits_and_candidates() {
+    read_handle_case("backing").await;
+}
+
+#[tokio::test]
+async fn read_handles_claim_histories_keeps_hits_and_candidates() {
+    read_handle_case("claim_histories").await;
+}
+
+#[tokio::test]
+async fn read_handles_claim_history_keeps_hits_and_candidates() {
+    read_handle_case("claim_history").await;
+}
+
+#[tokio::test]
+async fn read_handles_hit_and_unknown_claim_control() {
+    use crate::memory::{EntityId, FactAddress, MemoryError};
+    let reads = read_handle_fixture();
+    let home = EntityId("work:alpha".into());
+    assert_eq!(reads.fields(&home).await.unwrap()["due_on"], "2026-09-14");
+    assert_eq!(reads.recall(&home).await.unwrap()[0].content, "seeded");
+    let absent = reads
+        .claim_history(&FactAddress::new(home, FactId("f99".into())))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(absent, MemoryError::UnknownFact { .. }),
+        "{absent:?}"
+    );
 }
