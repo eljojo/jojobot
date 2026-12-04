@@ -148,14 +148,14 @@ pub enum StartError {
         /// The last lines of the server's stderr, bounded — see [`StderrTail`].
         stderr: String,
     },
-    /// **Another server already holds the port.** This one's child could not
-    /// bind and has exited, so anything answering there belongs to somebody
-    /// else — a different data directory, with somebody else's records in it.
+    /// **Another listener holds the port.** The child reported a bind refusal,
+    /// or an answering server belongs to a different data directory. That
+    /// listener must not be used as this store.
     #[error("the store's server could not take port {0}: another server holds it")]
     PortTaken(u16),
-    /// **The child exited before it answered, for a reason of its own** —
-    /// checked and ruled out as a port collision: nothing answered in its
-    /// place. A corrupt store, a config error or an incompatible binary all
+    /// **The child exited before it answered, without a confirmed collision.**
+    /// No answering SQL server or explicit bind refusal identified a collision.
+    /// A corrupt store, a config error or an incompatible binary all
     /// land here, named by their own exit status and what the process itself
     /// said, rather than reported as somebody else holding the port.
     #[error("the store's server exited before it answered (status {status}): {stderr}")]
@@ -508,11 +508,11 @@ impl Dolt {
                         .map_err(|e| StartError::Spawn(e.to_string()));
                 }
                 Ok(Err(why)) => last = why,
-                // **The child is gone.** A lost port race would answer on the
-                // port all the same, against the winner, so the port is asked
-                // once more before the exit is reported. Reaching the end with
-                // nothing answering means the child exited for a reason of its
-                // own, and polling a process that is not there any longer would
+                // **The child is gone.** A competing SQL server may still answer
+                // on the port, so it is asked once more before the exit is reported.
+                // With no SQL answer, the child's output distinguishes a bind refusal
+                // from another exit.
+                // Polling a process that is not there any longer would
                 // only spend the rest of `READY_WITHIN` to say `NeverReady`,
                 // which is honest about nothing having answered and silent
                 // about the crash that guaranteed it never would.
@@ -525,10 +525,17 @@ impl Dolt {
                             .connect_lazy(url)
                             .map_err(|e| StartError::Spawn(e.to_string()));
                     }
-                    return Err(StartError::Exited {
-                        status,
-                        stderr: stderr.drained().await.snapshot(),
-                    });
+                    let stderr = stderr.drained().await.snapshot();
+                    // A bind refusal is conclusive even when the holder cannot answer SQL.
+                    if let Some(port) = stderr.lines().find_map(|line| {
+                        line.strip_prefix("Port ")?
+                            .strip_suffix(" already in use.")?
+                            .parse::<u16>()
+                            .ok()
+                    }) {
+                        return Err(StartError::PortTaken(port));
+                    }
+                    return Err(StartError::Exited { status, stderr });
                 }
             }
             tokio::time::sleep(POLL_EVERY).await;
@@ -1762,15 +1769,12 @@ pub(crate) mod tests {
             .map(|_| ())
             .expect_err("a server cannot take a port something else holds");
 
-        match err {
-            StartError::Exited { status, stderr } => {
-                assert!(!status.success(), "the child failed to bind: {status}");
-                // The server says why on its standard output, and its standard error is
-                // empty, so the words have to be read from both.
-                assert!(stderr.contains("already"), "the server's words: {stderr:?}");
-            }
-            other => panic!("expected the child's exit, got {other:?}"),
-        }
+        // The server says why on its standard output, and its standard error is
+        // empty, so the words have to be read from both.
+        assert!(
+            matches!(err, StartError::PortTaken(taken) if taken == port),
+            "the child names its bind refusal: {err:?}"
+        );
         drop(held);
     }
 

@@ -11,7 +11,6 @@
 //! Occupying the port ahead of time is enough to make the store itself fail
 //! to come up, with nothing about the data directory or the schema in play.
 
-use jojobot_adapters::testing::free_port;
 use jojobot_domain::clock::Clock;
 
 use jojobot_adapters::testing::Scratch;
@@ -21,12 +20,12 @@ async fn boot_store_refuses_when_the_port_is_already_taken() {
     let path = jojobot_adapters::testing::scratch_path("jojobot-boot-refuses");
     std::fs::create_dir_all(&path).expect("a scratch directory");
     let scratch = Scratch(path.clone());
-    let port = free_port();
 
-    // Hold the port so the store's own server cannot bind it.
-    let blocker = tokio::net::TcpListener::bind(("127.0.0.1", port))
+    // Hold a configured port so the harness cannot replace it after a bind refusal.
+    let blocker = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
-        .expect("a free port stays free long enough to bind it first");
+        .expect("a configured port");
+    let port = blocker.local_addr().expect("the held port").port();
 
     let failed = jojobot::wiring::boot_store(&path, port, Clock::Real).await;
     assert!(
