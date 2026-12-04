@@ -61,6 +61,10 @@ pub(crate) struct Note {
 /// fails for it.
 pub(crate) const SHIPPED: &[(&str, &str)] = &[
     (
+        "a-required-agent-applies-to-every-boot",
+        include_str!("../release-notes/deploy-9.3.6/a-required-agent-applies-to-every-boot.md"),
+    ),
+    (
         "the-sessions-rail-of-the-store-metrics-is-gone",
         include_str!(
             "../release-notes/deploy-9.3.6/the-sessions-rail-of-the-store-metrics-is-gone.md"
