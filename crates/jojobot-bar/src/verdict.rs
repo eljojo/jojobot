@@ -259,7 +259,7 @@ pub(crate) fn parse(text: &str) -> Parsed<'_> {
     let mut inside: Option<(usize, usize)> = None;
     for line in text.lines() {
         if let Some(name) = suite_start(line) {
-            if let Some((r, b)) = inside {
+            if let Some((r, b)) = inside.take() {
                 out.records[r].bodies[b].1.push(line);
             }
             out.records.push(Record {
@@ -693,6 +693,38 @@ mod tests {
     #[test]
     fn echoed_verdicts_of_successes_do_not_inflate_the_aggregate() {
         assert_echoed_verdicts_do_not_count("test result: ok. 99 passed; 0 failed; 0 ignored;");
+    }
+
+    #[test]
+    fn echoed_verdicts_count_the_next_suite_after_a_truncated_failure_body() {
+        let truncated = "Running tests/alpha.rs (target/debug/deps/alpha-123abc)\n\
+                         running 1 test\n\
+                         test alpha ... FAILED\n\n\
+                         failures:\n\n\
+                         ---- alpha stdout ----\n\n\
+                         thread 'alpha' panicked at src/alpha.rs:42:9:\n\
+                         captured output ends here\n";
+        for (header, case) in [
+            (
+                "Running tests/beta.rs (target/debug/deps/beta-456def)",
+                "beta",
+            ),
+            ("Doc-tests beta", "src/lib.rs - beta (line 1)"),
+        ] {
+            let test_line = format!("test {case} ... ok");
+            let text = format!(
+                "{truncated}{header}\nrunning 1 test\n{test_line}\n\
+                 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
+            );
+            let counted = crate::summarize_test_output(&text);
+            assert_eq!((counted.suites, counted.passed, counted.failed), (1, 1, 0));
+            assert_eq!(counted.crashed, ["alpha"]);
+            assert!(!counted.failures["alpha"].contains(&test_line));
+            let verdict = read(&text, false, 0);
+            assert_eq!(verdict.overall, Overall::Red);
+            assert_eq!((verdict.suites_total, verdict.passed), (1, 1));
+            assert_eq!(names(&verdict), ["alpha"]);
+        }
     }
 
     #[test]
