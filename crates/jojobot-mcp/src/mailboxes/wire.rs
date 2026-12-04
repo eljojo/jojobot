@@ -188,12 +188,19 @@ pub(crate) fn counted_json(mailbox: &Mailbox) -> serde_json::Value {
         obj.remove("name");
         obj.insert("mailbox".into(), mailbox.name.as_str().into());
         obj.insert("delivered".into(), false.into());
-        obj.insert(
-            "note".into(),
+        // **Read mail is owed until it is marked processed**, so a poll that
+        // counts some says so in the block a post uses, and does not say that
+        // nothing is owed.
+        let note = if mailbox.counts.read > 0 {
+            obj.insert("leftovers".into(), leftovers_as_counts(mailbox.counts.read));
+            "Nothing was delivered: every message here is still waiting exactly as it was. \
+             The read mail counted under leftovers is still owed. Call read_mailbox again \
+             without counts_only to take delivery of the new mail."
+        } else {
             "Nothing was delivered and nothing is owed: every message here is still waiting \
              exactly as it was. Call read_mailbox again without counts_only to take delivery."
-                .into(),
-        );
+        };
+        obj.insert("note".into(), note.into());
     }
     body
 }
@@ -554,13 +561,19 @@ pub(crate) fn note_unshipped_mail_as_counts(
     leftovers: &[Delivered],
 ) {
     if !leftovers.is_empty() {
-        rendered["leftovers"] = serde_json::json!({
-            "count": leftovers.len(),
-            "how_to_read": "mail an earlier read already handed you, still owed until you mark \
-                            it processed. read_mailbox with new_only false returns them all, \
-                            flagged seen_before",
-        });
+        rendered["leftovers"] = leftovers_as_counts(leftovers.len());
     }
+}
+
+/// **The leftovers block that counts and does not name**, for a post and for a
+/// counts-only poll, so the two say the same thing about the same mail.
+fn leftovers_as_counts(count: usize) -> serde_json::Value {
+    serde_json::json!({
+        "count": count,
+        "how_to_read": "mail an earlier read already handed you, still owed until you mark \
+                        it processed. read_mailbox with new_only false returns them all, \
+                        flagged seen_before",
+    })
 }
 
 /// **A delivery that carries no fresh mail is its counts and nothing else.** The

@@ -372,6 +372,10 @@ mod tests {
             counted["messages"].is_null(),
             "a count is not a delivery with the bodies taken out: {counted}"
         );
+        assert!(
+            counted["leftovers"].is_null(),
+            "a box with no read mail owes nothing: {counted}"
+        );
 
         // **The proof is on the other side of the call.** A real read now has
         // to find the message still fresh — not a leftover somebody already
@@ -392,6 +396,45 @@ mod tests {
             "counting must not have taken delivery: {delivery}"
         );
         assert_eq!(delivery["messages"][0]["body"], "the shipment landed");
+    }
+
+    /// **A poll names the mail an earlier read handed over and nobody finished.**
+    /// A read message is still owed until it is marked processed, so a poll that
+    /// counts it under `read` must also say it is owed, in the same `leftovers`
+    /// block a post uses, rather than tell the caller nothing is owed.
+    #[tokio::test]
+    async fn counting_names_read_mail_still_owed() {
+        let jojobot = mailbox_handler();
+        let reader = owning(&jojobot, "dev").await;
+        send(&jojobot, "dev", "epsilon", "the shipment landed").await;
+        jojobot
+            .read_mailbox(Parameters(ReadMailboxArgs {
+                counts_only: None,
+                new_only: None,
+                sid: Some(reader.clone()),
+            }))
+            .await
+            .expect("read ok");
+
+        let counted = json_of(
+            &jojobot
+                .read_mailbox(Parameters(ReadMailboxArgs {
+                    counts_only: Some(true),
+                    new_only: None,
+                    sid: Some(reader),
+                }))
+                .await
+                .expect("counting ok"),
+        );
+        assert_eq!(counted["counts"]["read"], 1, "got {counted}");
+        assert_eq!(
+            counted["leftovers"]["count"], 1,
+            "the read message is named as still owed: {counted}"
+        );
+        assert!(
+            counted["leftovers"]["how_to_read"].is_string(),
+            "the block names the call that returns the owed mail: {counted}"
+        );
     }
 
     /// **The other job that had nowhere else to go.** What jojobot cannot read
