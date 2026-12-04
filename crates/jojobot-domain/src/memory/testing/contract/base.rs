@@ -5290,10 +5290,10 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
             ),
         )
         .await;
-        let patch = FactPatch {
+        let patch = state_patch(FactPatch {
             fields: [(key.to_string(), value.to_string())].into_iter().collect(),
             ..Default::default()
-        };
+        });
         let refused = store
             .update_fact(&record.address(), patch.clone(), &bot)
             .await
@@ -5305,7 +5305,11 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
         store
             .update_fact(&record.address(), patch, &other_caller())
             .await
-            .expect("the same change lands for another identity");
+            .expect("the same change lands for another identity")
+            .written()
+            .expect("the setting changed");
+        let fields = store.fields(&bot).await.expect("the changed setting");
+        assert_eq!(fields.get(key).map(String::as_str), Some(value));
     }
 }
 
