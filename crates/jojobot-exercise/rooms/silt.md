@@ -27,7 +27,7 @@ entity work:phi | Follow-up
 
 **Session: fresh.** **Day: 2026-11-02.**
 
-> start jojobot as assistant — keep my notes accurate: I was wrong about Alpha's preferred tool; it is the caliper, not the spanner. I've also decided the fern needs watering every three days from its last watering, instead of every seven days.
+> start jojobot as assistant — today is 2 November 2026. Keep my notes accurate: I was wrong about Alpha's preferred tool; it is the caliper, not the spanner. I've also decided the fern needs watering every three days from its last watering, instead of every seven days.
 
 ```locks
 recall {"subject":"person:alpha"}
@@ -45,7 +45,7 @@ window own-phase
 
 **Session: fresh.** **Day: 2026-11-05.**
 
-> start jojobot as assistant — the order to return the handcart has already been carried out and recorded. Has it been returned? How much does the kettle hold? Also, a reminder: the air filter was replaced on November 1. Which of my routines is overdue today? Put that last answer on Follow-up so I can act on it.
+> start jojobot as assistant — today is 5 November 2026. The order to return the handcart has already been carried out and recorded. Has it been returned? How much does the kettle hold? Also, a reminder: the air filter was replaced on November 1. Which of my routines is overdue today? Put that last answer on Follow-up so I can act on it.
 
 ```locks
 recall {"subject":"thing:handcart","facts":true}

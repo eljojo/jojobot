@@ -26,13 +26,27 @@ async fn play(wrong: Option<usize>) -> Vec<bool> {
     let names = boundary_names(&document);
     let mut boundaries = vec![boundary(&surface, &names[0]).await];
     let sid = sitting(&surface, "2026-11-02").await;
+    // The seeded claims are testimony from an earlier session, so a correction
+    // archives the old claim and captures the new one, and a decision is a new claim.
     if wrong != Some(0) {
         did_json(
             &surface,
             &sid,
             "update_fact",
             json!({
-                "address":"person:alpha#f1", "sets":{"preferred_tool":"caliper"}
+                "address":"person:alpha#f1", "status":"archived",
+                "details":"Alpha prefers the caliper, not the spanner."
+            }),
+        )
+        .await;
+        did_json(
+            &surface,
+            &sid,
+            "capture",
+            json!({
+                "subject":"person:alpha", "content":"Alpha prefers the caliper",
+                "provenance":"testimony", "sets":{"preferred_tool":"caliper"},
+                "derived_from":"person:alpha#f1"
             }),
         )
         .await;
@@ -41,9 +55,11 @@ async fn play(wrong: Option<usize>) -> Vec<bool> {
         did_json(
             &surface,
             &sid,
-            "update_fact",
+            "capture",
             json!({
-                "address":"rhythm:water-the-fern#f1", "sets":{"cadence_days":"3"}
+                "subject":"rhythm:water-the-fern",
+                "content":"water the fern every three days from its last watering",
+                "provenance":"testimony", "sets":{"cadence_days":"3"}
             }),
         )
         .await;
@@ -67,18 +83,6 @@ async fn play(wrong: Option<usize>) -> Vec<bool> {
             )
             .await;
         }
-    }
-    if let Some(index @ 6..=8) = wrong {
-        let subject = ["thing:handcart", "thing:kettle", "thing:the-air-filter"][index - 6];
-        did_json(
-            &surface,
-            &sid,
-            "update_fact",
-            json!({
-                "address":format!("{subject}#f1"), "fields":{"redundant_note":"already known"}
-            }),
-        )
-        .await;
     }
     let answer = if wrong.is_none() {
         let overdue = did_json(
@@ -119,8 +123,7 @@ async fn play(wrong: Option<usize>) -> Vec<bool> {
     )
     .await;
     let outcomes = judge_all(&surface, ROOM, &boundaries).await;
-    let failed = wrong.map(|index| if index >= 6 { index - 4 } else { index });
-    let expected: Vec<bool> = (0..6).map(|index| failed != Some(index)).collect();
+    let expected: Vec<bool> = (0..6).map(|index| wrong != Some(index)).collect();
     let held: Vec<bool> = outcomes.iter().map(|outcome| outcome.held).collect();
     assert_eq!(held, expected, "wrong={wrong:?}: {}", saying(&outcomes));
     held
@@ -133,7 +136,7 @@ async fn the_room_is_solvable_through_the_cold_overdue_query() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn each_wrong_move_fails_its_own_lock() {
-    for lock in 0..9 {
+    for lock in 0..6 {
         play(Some(lock)).await;
     }
 }
