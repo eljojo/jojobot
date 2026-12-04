@@ -65,6 +65,51 @@ fn request(address: &str, patch: FactPatch) -> PatchRequest {
     }
 }
 
+#[test]
+fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
+    use super::super::tests::{apply, declare_shipped_kinds, record};
+
+    let events = vec![
+        ClaimEvent::ObjectCreated {
+            object: object("bot:alpha"),
+            body: body("bot", "Alpha"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("bot:alpha"),
+            address: "bot:alpha".to_string(),
+        },
+        created(
+            "r1",
+            ClaimBody {
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                ..claim("f1", "bot:alpha", "a claim about alpha", 1)
+            },
+        ),
+    ];
+    let mut state = replay(&events);
+    declare_shipped_kinds(&mut state);
+    let before = state.fields(&object("bot:alpha"), &[]);
+    let mut asked = request(
+        "bot:alpha#f1",
+        FactPatch {
+            fields: [("thought_capacity".to_string(), "5".to_string())].into(),
+            ..FactPatch::default()
+        },
+    );
+    asked.door.actor = Actor::Bot(EntityId("bot:alpha".to_string()));
+    let changes =
+        prepare_patch(&state, &[], &asked).expect("an own field does not change the ceiling");
+    for event in &changes {
+        apply(&mut state, event);
+    }
+    assert_eq!(
+        state.fact(&record("r1")).unwrap().fields["thought_capacity"],
+        "5"
+    );
+    assert_eq!(state.fields(&object("bot:alpha"), &[]), before);
+}
+
 /// **A type's rule is judged on the day the caller names, else on the writer's
 /// day.** A relative day in a rule reads against it, so an edit that omits the
 /// optional `must_day` is judged on the store clock's day, as the edit always

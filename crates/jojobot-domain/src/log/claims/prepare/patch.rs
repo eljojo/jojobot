@@ -366,7 +366,7 @@ pub(super) fn prepare_patch_by(
     // The thing's fields as they will stand, against the thing's fields as they
     // stand now: a write may not drop a thing below its kind.
     let before_fold = memory::folded_fields(&writes, declared);
-    let after_fold = memory::stood_after(&writes, &fact, &patch, &carried, declared);
+    let after_fold = memory::stood_after(&writes, &fact, &patch, &carried, &classes, declared);
     if !request.retraction
         && let Some(refused) = kind::refuses_a_kind_change(
             state,

@@ -132,6 +132,7 @@ fn a_stored_removal_keeps_its_flag_through_the_edit_guard() {
         &thought("f9", "thing:kettle"),
         &FactPatch::default(),
         &BTreeMap::new(),
+        &BTreeMap::new(),
         &[],
     );
     assert!(

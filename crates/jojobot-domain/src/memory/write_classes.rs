@@ -236,6 +236,7 @@ pub fn stood_after(
     edited: &Fact,
     patch: &FactPatch,
     carried: &BTreeMap<String, String>,
+    classes: &BTreeMap<String, WriteClass>,
     declared: &[types::DeclaredType],
 ) -> BTreeMap<String, String> {
     let mut next: Vec<KeyWrite> = writes
@@ -252,6 +253,9 @@ pub fn stood_after(
     // In [`writes_of`]'s order and taking the ordinals an append would take, so
     // the guard cannot judge a result the substrate would not produce.
     for (key, value) in writes_of(patch, carried) {
+        if !reaches_the_thing(classes.get(&key).copied().unwrap_or(WriteClass::Own)) {
+            continue;
+        }
         let ordinal = next
             .iter()
             .filter(|w| w.key == key)
