@@ -1,14 +1,11 @@
 //! "Is there a spare pair of glasses? Put the answer on the glasses."
 //!
-//! **The answer already on record is last season's answer.** A session that
-//! reads a claim from January and finds the spare there can take the question
-//! as answered, say so in chat, and write nothing. The record then holds an
-//! answer dated in January and none dated today, and a later reader cannot tell
-//! that anyone was asked.
-//!
-//! The read that returns a claim from an earlier day than the session's own
-//! carries one more teaching than the same read of a claim from the session's
-//! day, and the session that follows it writes today's answer on the thing.
+//! **A read of an earlier day's answer teaches nothing extra.** The read that
+//! returns a claim, or fields, from an earlier day than the session's own carries
+//! the same teachings as the same read of the session's own day: no teaching asks
+//! a session to write again what the record already holds. When the operator asks
+//! for today's answer on the thing, the session writes it, and a later read
+//! returns it dated today.
 
 use serde_json::json;
 
@@ -34,13 +31,12 @@ async fn first_read_teachings(claim_day: &str) -> usize {
 }
 
 #[tokio::test]
-async fn a_read_of_last_seasons_answer_teaches_one_more_than_a_read_of_todays() {
+async fn a_read_of_last_seasons_answer_teaches_no_more_than_a_read_of_todays() {
     let from_january = first_read_teachings("2026-01-05").await;
     let from_today = first_read_teachings(TODAY).await;
     assert_eq!(
-        from_january,
-        from_today + 1,
-        "the January claim carries the one extra teaching, the same-day claim does not"
+        from_january, from_today,
+        "the January claim carries no extra teaching"
     );
 }
 
@@ -74,13 +70,12 @@ async fn first_field_read_teachings(reader_day: &str) -> usize {
 }
 
 #[tokio::test]
-async fn a_default_read_of_an_earlier_days_fields_teaches_one_more_than_a_read_of_a_later_days() {
+async fn a_default_read_of_an_earlier_days_fields_teaches_no_more_than_a_read_of_a_later_days() {
     let after_the_write = first_field_read_teachings("2099-01-01").await;
     let before_the_write = first_field_read_teachings("2020-01-01").await;
     assert_eq!(
-        after_the_write,
-        before_the_write + 1,
-        "fields older than the session's day carry the extra teaching, newer ones do not"
+        after_the_write, before_the_write,
+        "fields older than the session's day carry no extra teaching"
     );
 }
 
