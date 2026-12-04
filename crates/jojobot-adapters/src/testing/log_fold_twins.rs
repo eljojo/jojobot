@@ -496,6 +496,66 @@ fn things_delivered(seen: &Delivered) -> Vec<(Vec<EntityId>, bool)> {
         .collect()
 }
 
+/// A failed holder scan must not suppress the rename's publication.
+#[tokio::test]
+async fn a_failed_holder_scan_still_publishes_the_rename() {
+    use jojobot_domain::log::claims::{ClaimsLender, State};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Declines(AtomicUsize);
+    impl ClaimsLender for Declines {
+        fn lend(&self, _read: &mut dyn FnMut(&State)) -> bool {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            false
+        }
+    }
+
+    let (world, port) = world().await;
+    let (old, new) = (person("alpha"), person("beta"));
+    add(&port, &old, "Alpha").await;
+    let declines = Arc::new(Declines(AtomicUsize::new(0)));
+    let follower = crate::follower::Follower::over_lender(world.writer(), declines.clone());
+    // Use only this follower: the harness's usual follower would mask a lost publish.
+    let writes = Writes::over_log(world.port(), jojobot_domain::clock::Clock::Real)
+        .serialised_by(world.writer().serial())
+        .with_after_append(Arc::new(follower));
+    let seen = Arc::new(Delivered::default());
+    world
+        .writer()
+        .subscribe_borrowed(Arc::downgrade(&seen) as _);
+
+    writes
+        .rename_entity(
+            &old,
+            &new,
+            None,
+            date(2026, 9, 10),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .expect("the rename lands")
+        .written()
+        .expect("not blocked");
+
+    assert_eq!(
+        declines.0.load(Ordering::SeqCst),
+        2,
+        "both holder scans failed"
+    );
+    assert!(
+        world
+            .reads
+            .scan_entity(&new)
+            .await
+            .expect("the State reads")
+            .is_some(),
+        "the failure belongs to the holder scan, not the committed rename"
+    );
+    assert_eq!(things_delivered(&seen), vec![(vec![old, new], true)]);
+}
+
 async fn a_world_that_is_heard() -> (LogHarness, Store, std::sync::Arc<Delivered>) {
     let (harness, port) = world().await;
     let seen = std::sync::Arc::new(Delivered::default());
