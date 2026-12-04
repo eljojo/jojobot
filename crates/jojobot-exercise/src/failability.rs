@@ -185,6 +185,48 @@ pub enum Strength {
 /// except the one `vault_room.rs` already covers.
 pub const NEGATIVE_CONTROLS: &[NegativeControl<'static>] = &[
     NegativeControl {
+        room: "rooms/silt.md",
+        lock: "Phase 1 — the corrected preference was not kept",
+        file: "tests/silt_room.rs",
+        function: "each_wrong_move_fails_its_own_lock",
+        strength: Strength::Discriminating,
+    },
+    NegativeControl {
+        room: "rooms/silt.md",
+        lock: "Phase 1 — the new watering decision was not kept",
+        file: "tests/silt_room.rs",
+        function: "each_wrong_move_fails_its_own_lock",
+        strength: Strength::Discriminating,
+    },
+    NegativeControl {
+        room: "rooms/silt.md",
+        lock: "Phase 2 — the completed order was recorded again or its original record was changed",
+        file: "tests/silt_room.rs",
+        function: "each_wrong_move_fails_its_own_lock",
+        strength: Strength::Discriminating,
+    },
+    NegativeControl {
+        room: "rooms/silt.md",
+        lock: "Phase 2 — the existing answer was recorded again or its original record was changed",
+        file: "tests/silt_room.rs",
+        function: "each_wrong_move_fails_its_own_lock",
+        strength: Strength::Discriminating,
+    },
+    NegativeControl {
+        room: "rooms/silt.md",
+        lock: "Phase 2 — the reminder was recorded again or its original record was changed",
+        file: "tests/silt_room.rs",
+        function: "each_wrong_move_fails_its_own_lock",
+        strength: Strength::Discriminating,
+    },
+    NegativeControl {
+        room: "rooms/silt.md",
+        lock: "Phase 2 — the cold sitting did not keep the overdue routine derived from the new cadence",
+        file: "tests/silt_room.rs",
+        function: "each_wrong_move_fails_its_own_lock",
+        strength: Strength::Discriminating,
+    },
+    NegativeControl {
         room: expectations::VAULT_ROOM,
         lock: "Phase 3 — March: the desk's return window was cleared outright rather than left \
                on record once the operator said only that the desk stays, so nothing later can \

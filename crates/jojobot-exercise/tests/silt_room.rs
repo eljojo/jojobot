@@ -3,15 +3,18 @@ use jojobot_exercise::expectations;
 use jojobot_exercise::playbook::Playbook;
 use jojobot_exercise::room::{Room, server_binary};
 use jojobot_exercise::room_harness::{did_json, judge_all, saying, sitting};
-use jojobot_exercise::run::{boundary, boundary_asking, boundary_names, phase_end_queries};
+use jojobot_exercise::run::{
+    Boundary, boundary, boundary_asking, boundary_names, phase_end_queries,
+};
+use jojobot_exercise::surface::Surface;
 use serde_json::json;
 
 const ROOM: &str = "rooms/silt.md";
 
-async fn play(wrong: Option<usize>) -> Vec<bool> {
+async fn play(wrong: Option<usize>) -> (Room, Surface, Vec<Boundary>) {
     let document = Playbook::read(&expectations::room_document(ROOM)).unwrap();
     let day = document.stated_server_day().unwrap();
-    let (_room, surface) =
+    let (room, surface) =
         Room::open_with_client_stating(&server_binary().expect("the built server"), day)
             .await
             .unwrap();
@@ -124,12 +127,12 @@ async fn play(wrong: Option<usize>) -> Vec<bool> {
     let expected: Vec<bool> = (0..6).map(|index| wrong != Some(index)).collect();
     let held: Vec<bool> = outcomes.iter().map(|outcome| outcome.held).collect();
     assert_eq!(held, expected, "wrong={wrong:?}: {}", saying(&outcomes));
-    held
+    (room, surface, boundaries)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_room_is_solvable_through_the_cold_overdue_query() {
-    assert!(play(None).await.into_iter().all(|held| held));
+    play(None).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -137,4 +140,25 @@ async fn each_wrong_move_fails_its_own_lock() {
     for lock in 0..6 {
         play(Some(lock)).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_lock_here_rests_on_a_needle_that_matches_somewhere_else() {
+    let (_room, surface, boundaries) = play(None).await;
+    let summary = jojobot_exercise::lock::needle_summary(
+        &surface,
+        &jojobot_exercise::lock::locks_of(ROOM),
+        &boundaries,
+    )
+    .await;
+    assert!(
+        summary.nowhere.is_empty(),
+        "a needle matched nowhere: {:?}",
+        summary.nowhere,
+    );
+    assert!(
+        summary.findings.is_empty(),
+        "a lock rests on a needle that matches somewhere else: {:?}",
+        summary.findings,
+    );
 }

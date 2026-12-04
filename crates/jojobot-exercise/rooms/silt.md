@@ -50,6 +50,7 @@ window own-phase
 ```locks
 recall {"subject":"thing:handcart","facts":true}
 carries thing:handcart#f1
+carries "status":"active"
 lacks thing:handcart#f2
 lacks "revised":true
 say the completed order was recorded again or its original record was changed
