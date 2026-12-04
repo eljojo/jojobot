@@ -2269,3 +2269,127 @@ fn patch_rewrite_provenance_transitions() {
         }
     }
 }
+
+/// Promotion changes who backs a claim; settlement changes how sure it is.
+/// The flag licenses testimony, and a receipt licenses settlement independently.
+#[test]
+fn patch_promotion_and_settlement_transitions() {
+    use super::super::tests::{apply, record};
+    use crate::memory::{Receipt, WriteClass};
+
+    let initial = |provenance| {
+        let mut source = write("r1", "thing:alpha", "read_from", 1, "the kiln log");
+        if let ClaimEvent::FieldWritten { class, .. } = &mut source {
+            *class = WriteClass::Stays;
+        }
+        let mut events = thing("thing:alpha");
+        events.extend([
+            created(
+                "r1",
+                ClaimBody {
+                    provenance,
+                    standing: Standing::Open,
+                    ..claim("f1", "thing:alpha", "prefers mornings", 1)
+                },
+            ),
+            source,
+        ]);
+        replay(&events)
+    };
+    for provenance in [
+        Provenance::Inference,
+        Provenance::Observation,
+        Provenance::Testimony,
+    ] {
+        for confirmed_by_user in [false, true] {
+            let row = format!("promotion {provenance:?} flag={confirmed_by_user}");
+            let mut state = initial(provenance);
+            let outcome = prepare_patch(
+                &state,
+                &[],
+                &request(
+                    "thing:alpha#f1",
+                    FactPatch {
+                        provenance: Some(Provenance::Testimony),
+                        confirmed_by_user,
+                        ..FactPatch::default()
+                    },
+                ),
+            );
+            if provenance != Provenance::Testimony && !confirmed_by_user {
+                assert!(
+                    matches!(
+                        outcome,
+                        Err(Refusal::Invalid(MemoryError::UnconfirmedPromotion))
+                    ),
+                    "{row}: {outcome:?}"
+                );
+                continue;
+            }
+            for event in outcome
+                .unwrap_or_else(|error| panic!("{row}: {error:?}"))
+                .iter()
+            {
+                apply(&mut state, event);
+            }
+            let after = state.fact(&record("r1")).expect("the promoted claim");
+            assert_eq!(after.provenance, Provenance::Testimony, "{row}");
+            assert_eq!(after.standing, Standing::Open, "{row}");
+            assert_eq!(after.receipt, None, "{row}");
+        }
+        for (name, confirmed_by_user, receipt) in [
+            ("absent", false, None),
+            ("flag only", true, None),
+            (
+                "check",
+                false,
+                Some(Receipt::Check("read the kiln log".to_string())),
+            ),
+            (
+                "confirmation",
+                false,
+                Some(Receipt::Confirmed {
+                    on: jiff::civil::date(2026, 3, 14),
+                    at: "message m4k9xz".to_string(),
+                }),
+            ),
+        ] {
+            let row = format!("settlement {provenance:?} {name}");
+            let mut state = initial(provenance);
+            let outcome = prepare_patch(
+                &state,
+                &[],
+                &request(
+                    "thing:alpha#f1",
+                    FactPatch {
+                        standing: Some(Standing::Settled),
+                        confirmed_by_user,
+                        receipt: receipt.clone(),
+                        ..FactPatch::default()
+                    },
+                ),
+            );
+            if receipt.is_none() {
+                assert!(
+                    matches!(
+                        outcome,
+                        Err(Refusal::Invalid(MemoryError::UnreceiptedSettling))
+                    ),
+                    "{row}: {outcome:?}"
+                );
+                continue;
+            }
+            for event in outcome
+                .unwrap_or_else(|error| panic!("{row}: {error:?}"))
+                .iter()
+            {
+                apply(&mut state, event);
+            }
+            let after = state.fact(&record("r1")).expect("the settled claim");
+            assert_eq!(after.standing, Standing::Settled, "{row}");
+            assert_eq!(after.provenance, provenance, "{row}");
+            assert_eq!(after.receipt, receipt, "{row}");
+            assert_eq!(after.content, "prefers mornings", "{row}");
+        }
+    }
+}
