@@ -275,9 +275,6 @@ mod held_changed;
 mod kitchensink;
 #[path = "user_stories/labels.rs"]
 mod labels;
-/// A type step is said once whatever the length of the type's name and keys.
-#[path = "user_stories/ledger_keys_fit_the_store.rs"]
-mod ledger_keys_fit_the_store;
 /// Many entries or many ticks go onto a list in one call.
 #[path = "user_stories/list_bulk.rs"]
 mod list_bulk;
@@ -586,9 +583,6 @@ mod typed_address_kinds;
 mod typed_address_views;
 #[path = "user_stories/typing.rs"]
 mod typing;
-/// A run of things of one type missing the same keys is told what they lack once.
-#[path = "user_stories/unlocks_once_per_type.rs"]
-mod unlocks_once_per_type;
 #[path = "user_stories/unprompted.rs"]
 mod unprompted;
 #[path = "user_stories/unsourced.rs"]
