@@ -11,12 +11,10 @@ const ROOM: &str = "rooms/silt.md";
 async fn play(wrong: Option<usize>) -> Vec<bool> {
     let document = Playbook::read(&expectations::room_document(ROOM)).unwrap();
     let day = document.stated_server_day().unwrap();
-    let (_room, surface) = Room::open_with_client_stating(
-        &server_binary().expect("the built server"),
-        &day.to_string(),
-    )
-    .await
-    .unwrap();
+    let (_room, surface) =
+        Room::open_with_client_stating(&server_binary().expect("the built server"), day)
+            .await
+            .unwrap();
     expectations::seed_for(ROOM)
         .unwrap()
         .furnish(&surface)
