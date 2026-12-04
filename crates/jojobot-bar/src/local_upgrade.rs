@@ -26,6 +26,7 @@ pub const CASES: &[&str] = &[
     "the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snapshot",
     "the_last_deployed_store_recorded_six_hours_earlier_reads_back",
     "the_last_deployed_store_recorded_three_days_earlier_reads_back",
+    "the_recording_carries_the_deployed_surfaces_field_oracle",
     "the_scan_for_oversized_records_finds_one_stored_over_the_ceiling",
     "what_the_operator_wrote_on_a_handle_the_build_stopped_supplying_reads_back_as_a_thing",
 ];

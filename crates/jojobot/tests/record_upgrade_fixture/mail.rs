@@ -1,8 +1,8 @@
 //! The deployed runner, with a sink that refuses one notification until it expires.
 use std::time::Duration;
 
+use super::RecordingSurface;
 use axum::{Json, Router, http::StatusCode, routing::post};
-use jojobot_exercise::surface::Surface;
 use serde_json::{Value, json};
 
 const FAILED: &str = "alpha push expires";
@@ -44,7 +44,7 @@ fn notification_status(body: &Value) -> StatusCode {
     }
 }
 
-pub(super) async fn post_terminal_controls(surface: &Surface, sid: &str) {
+pub(super) async fn post_terminal_controls(surface: &RecordingSurface, sid: &str) {
     surface
         .must(
             "add_entity",

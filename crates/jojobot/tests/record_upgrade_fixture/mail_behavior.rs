@@ -1,5 +1,5 @@
 //! The mail behavior oracle comes from the deployed MCP, not today's mail adapter.
-use jojobot_exercise::surface::Surface;
+use super::RecordingSurface;
 use serde_json::{Value, json};
 
 type Pairs = Vec<(String, String)>;
@@ -81,7 +81,7 @@ fn terminal_recording_keeps_absent_and_written_notes() {
     assert_eq!(recording_message(expected.clone()), expected);
 }
 
-async fn boot(surface: &Surface, bot: &str) -> String {
+async fn boot(surface: &RecordingSurface, bot: &str) -> String {
     let answer = surface
         .must("start_here", json!({"bot": bot, "brief": true}))
         .await
@@ -92,7 +92,13 @@ async fn boot(surface: &Surface, bot: &str) -> String {
         .into()
 }
 
-async fn post(surface: &Surface, sid: &str, to: &str, subject: &str, extra: Value) -> String {
+async fn post(
+    surface: &RecordingSurface,
+    sid: &str,
+    to: &str,
+    subject: &str,
+    extra: Value,
+) -> String {
     let mut args = json!({"sid": sid, "to": to, "subject": subject, "body": subject});
     args.as_object_mut()
         .unwrap()
@@ -108,7 +114,7 @@ async fn post(surface: &Surface, sid: &str, to: &str, subject: &str, extra: Valu
 }
 
 /// Each transition is made by the deployed verbs, including the two implicit closures.
-pub(super) async fn seed(surface: &Surface, assistant: &str) -> (Pairs, Pairs) {
+pub(super) async fn seed(surface: &RecordingSurface, assistant: &str) -> (Pairs, Pairs) {
     for (handle, name) in [("alpha", "Alpha"), ("beta", "Beta")] {
         super::add_screened(
             surface,
@@ -178,7 +184,7 @@ pub(super) async fn seed(surface: &Surface, assistant: &str) -> (Pairs, Pairs) {
 /// behavior below is the deployed answer; other fixture bots hold no mail.
 /// The operator is deliberately excluded: no bot reads that box.
 pub(super) async fn record(
-    surface: &Surface,
+    surface: &RecordingSurface,
     port: u16,
     sessions: &[(String, String)],
     controls: &[(String, String)],

@@ -41,6 +41,54 @@ fn fixture_dir() -> String {
 async fn the_current_binary_boots_on_the_last_deployed_store() {
     boots_on_a_store_filled_by(&fixture_dir(), "last-deployed").await;
 }
+#[test]
+fn the_recording_carries_the_deployed_surfaces_field_oracle() {
+    let directory = fixture_dir();
+    let path = std::path::Path::new(&directory).join("served_fields.json");
+    let bytes = std::fs::read(&path)
+        .unwrap_or_else(|error| panic!("deployed surface oracle {}: {error}", path.display()));
+    let oracle: serde_json::Value =
+        serde_json::from_slice(&bytes).expect("the deployed surface oracle is JSON");
+    let handles = oracle["handles"]
+        .as_array()
+        .expect("the seed handle inventory");
+    let fields = oracle["fields"]
+        .as_array()
+        .expect("the served field values");
+    assert!(handles.len() >= 5, "the recording inventories its seeds");
+    assert!(
+        fields.len() >= 5,
+        "the recording compares actual field values"
+    );
+    assert!(
+        handles
+            .iter()
+            .any(|handle| handle == "thing:upgrade-fixture-archived")
+    );
+    assert!(handles.iter().any(|handle| handle == "thing:recorded-twin"));
+    assert!(
+        fields.iter().any(|field| {
+            field[0] == "role:upgrade-fixture-holder"
+                && field[1] == "claimed_at"
+                && field[3]
+                    .as_str()
+                    .is_some_and(|address| address.starts_with("role:upgrade-fixture-holder#"))
+        }),
+        "the role moment keeps its immutable claim address"
+    );
+    for field in fields {
+        let tuple = field
+            .as_array()
+            .expect("a handle, key, served value and optional claim");
+        assert_eq!(tuple.len(), 4);
+        assert!(tuple[..3].iter().all(|part| part.as_str().is_some()));
+        assert!(tuple[3].is_null() || tuple[3].is_string());
+        assert!(
+            handles.contains(&tuple[0]),
+            "a field belongs to an inventoried seed"
+        );
+    }
+}
 /// **The boot the next release really makes, and what it serves**: the recording
 /// keeps the log and the snapshot the last deployed build left, with the restore's
 /// seeds appended after them, so the head loads them, imports nothing and serves.
@@ -748,12 +796,9 @@ async fn restore_a_fixture_recorded_earlier(
         "the holder run in the fixture recorded at {git_ref} was last active at {last_beat}, \
          which the sweep reads as a run gone quiet"
     );
-    // **What every thing holds, read off the recording's log before the current
-    // binary boots over it.** The last deployed build writes no claim or entity row,
-    // so the log is the only record, and this reads the State this build's own fold
-    // makes of it. The comparison therefore catches a boot that changes what a thing
-    // holds, and does not catch a change of the fold itself.
-    let (held_before, handles) = fields_every_thing_holds(restoring.pool()).await;
+    // The deployed binary supplied these expectations before its store was
+    // dumped. Today's fold must not supply both sides of the comparison.
+    let (held_before, handles) = fields_every_thing_holds(fixture_dir, earlier_hours);
     assert!(
         held_before.len() >= 5,
         "the fixture holds things with fields, or this compares nothing: {held_before:?}"
@@ -1918,55 +1963,47 @@ struct RecordedField {
     claim: Option<String>,
 }
 
-/// **Every value a thing holds in the recorded store**, with its handle and key,
-/// read from the State the log gives, before the current binary boots over it. The
-/// log is opened in-process and closed again, so nothing it reads is left open.
-async fn fields_every_thing_holds(pool: &sqlx::MySqlPool) -> (Vec<RecordedField>, Vec<String>) {
-    let writer = jojobot_adapters::writer::Writer::default();
-    jojobot_adapters::testing::open_seam(&writer, pool).await;
-    let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
-    let scan = reads.scan().await.expect("the recorded State scans");
-    let mut held = Vec::new();
-    for doc in &scan {
-        let Some(thing) = &doc.entity else { continue };
-        // The log scan holds the claim's moment. The served lease overlays its
-        // later heartbeat, so compare this value on its immutable claim.
-        let claim = if thing.id.kind() == Some(jojobot_domain::memory::EntityKind::ROLE)
-            && doc.fields.contains_key("claimed_at")
-        {
-            let backing = reads
-                .backing(&thing.id)
-                .await
-                .expect("the lease claim reads");
-            let claim = &backing
-                .get("claimed_at")
-                .expect("the moment has a claim")
-                .fact;
-            Some(
-                jojobot_domain::memory::FactAddress::new(thing.id.clone(), claim.clone())
-                    .to_string(),
-            )
-        } else {
-            None
-        };
-        for (key, value) in doc.fields.iter().filter(|(_, value)| !value.is_empty()) {
-            held.push(RecordedField {
-                handle: thing.id.to_string(),
-                key: key.clone(),
-                value: value.clone(),
-                claim: claim.as_ref().filter(|_| key == "claimed_at").cloned(),
-            });
-        }
+/// Values read through the deployed binary's own MCP, with the seed inventory.
+fn fields_every_thing_holds(
+    directory: &str,
+    earlier_hours: i64,
+) -> (Vec<RecordedField>, Vec<String>) {
+    #[derive(serde::Deserialize)]
+    struct Oracle {
+        handles: Vec<String>,
+        fields: Vec<(String, String, String, Option<String>)>,
     }
-    writer.drain().await;
-    drop(writer);
-    held.sort();
-    let mut handles: Vec<String> = scan
-        .iter()
-        .filter_map(|doc| doc.entity.as_ref().map(|thing| thing.id.to_string()))
+    let path = std::path::Path::new(directory).join("served_fields.json");
+    let oracle: Oracle = serde_json::from_slice(
+        &std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
+    )
+    .expect("the deployed field oracle is JSON");
+    let mut held: Vec<_> = oracle
+        .fields
+        .into_iter()
+        .map(|(handle, key, mut value, claim)| {
+            // The aged cases move every stored moment before boot. Apply that
+            // same explicit shift to the deployed answer, without re-folding it.
+            if value.ends_with('Z')
+                && value.as_bytes().get(10) == Some(&b'T')
+                && let Ok(moment) = value.parse::<jiff::Timestamp>()
+                && moment > jiff::Timestamp::UNIX_EPOCH
+            {
+                value = moment
+                    .checked_sub(jiff::SignedDuration::from_hours(earlier_hours))
+                    .expect("an aged field moment is in range")
+                    .to_string();
+            }
+            RecordedField {
+                handle,
+                key,
+                value,
+                claim,
+            }
+        })
         .collect();
-    handles.sort();
-    (held, handles)
+    held.sort();
+    (held, oracle.handles)
 }
 
 /// **The upgrade changed nothing a thing holds.** Each value the old store held

@@ -29,6 +29,7 @@ echo "select 'homer';" > "$2/doltdump.sql"
 git rev-parse "$1^{commit}" > "$2/ref.txt"
 echo holder > "$2/role_holder.txt"
 echo '{"version":1,"boxes":[{"name":"alpha"}]}' > "$2/mail_behavior.json"
+echo '{"handles":["person:homer"],"fields":[["person:homer","alpha","beta",null]]}' > "$2/served_fields.json"
 "#,
     );
     git(&dir, &["add", "scripts/refresh-upgrade-fixture"]);
@@ -61,6 +62,17 @@ echo '{"version":1,"boxes":[{"name":"alpha"}]}' > "$2/mail_behavior.json"
             fs::read_to_string(dir.join("output/mail_behavior.json")).unwrap(),
             "{\"version\":1,\"boxes\":[{\"name\":\"alpha\"}]}\n",
             "the prepared fixture must carry the deployed mail behavior oracle"
+        );
+        let fields: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(dir.join("output/served_fields.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            fields,
+            serde_json::json!({
+                "handles": ["person:homer"],
+                "fields": [["person:homer", "alpha", "beta", null]]
+            })
         );
         assert_eq!(
             fs::read_to_string(dir.join("output/ref.txt"))
@@ -214,6 +226,7 @@ echo "select 'marge';" > "$2/doltdump.sql"
 git rev-parse "$1^{commit}" > "$2/ref.txt"
 echo holder > "$2/role_holder.txt"
 echo '{"version":1,"boxes":[{"name":"alpha"}]}' > "$2/mail_behavior.json"
+echo '{"handles":["person:homer"],"fields":[["person:homer","alpha","beta",null]]}' > "$2/served_fields.json"
 "#,
     );
     for input in &RECORDER_INPUTS[1..] {
@@ -349,6 +362,7 @@ def build(root, dump=b'select 1;'):
     (root / 'ref.txt').write_text(rev + '\n')
     (root / 'role_holder.txt').write_text('holder\n')
     (root / 'mail_behavior.json').write_text('{"version":1,"boxes":[{"name":"alpha"}]}\n')
+    (root / 'served_fields.json').write_text('{"handles":["person:homer"],"fields":[["person:homer","alpha","beta",null]]}\n')
     (root / 'dump.sha256').write_text(hashlib.sha256(dump).hexdigest() + '\n')
 def write(name, text):
     return lambda d: (d / name).write_text(text)
@@ -369,6 +383,8 @@ cases = {
     'missing role_holder.txt': (remove('role_holder.txt'), False),
     'empty mail_behavior.json': (write('mail_behavior.json', '\n'), False),
     'missing mail_behavior.json': (remove('mail_behavior.json'), False),
+    'empty served_fields.json': (write('served_fields.json', '\n'), False),
+    'missing served_fields.json': (remove('served_fields.json'), False),
     'missing dump': (remove('doltdump.sql'), False),
     'empty dump': (empty_dump, False),
 }

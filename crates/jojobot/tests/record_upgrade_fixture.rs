@@ -23,6 +23,128 @@ mod mail;
 #[path = "record_upgrade_fixture/mail_behavior.rs"]
 mod mail_behavior;
 
+// The inventory follows the seed's successful writes, including names later
+// archived, merged or reused. A listing would omit those seeds.
+struct RecordingSurface {
+    surface: Surface,
+    handles: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl RecordingSurface {
+    async fn call(&self, verb: &str, args: serde_json::Value) -> String {
+        let text = self.surface.call(verb, args.clone()).await;
+        let body: serde_json::Value = serde_json::from_str(&text).expect("a seed answer is JSON");
+        if body["status"] != "blocked" && body["transport_error"].is_null() {
+            let handle = match verb {
+                "add_entity" => args["kind"]
+                    .as_str()
+                    .zip(args["handle"].as_str())
+                    .map(|(kind, slug)| format!("{kind}:{slug}")),
+                "rename_entity" => args["to"].as_str().map(str::to_owned),
+                "capture" => args["subject"].as_str().map(str::to_owned),
+                _ => None,
+            };
+            if let Some(handle) = handle {
+                self.handles
+                    .lock()
+                    .expect("seed inventory lock")
+                    .insert(handle);
+            }
+        }
+        text
+    }
+
+    async fn must(&self, verb: &str, args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        let text = self.call(verb, args).await;
+        let body: serde_json::Value = serde_json::from_str(&text)?;
+        anyhow::ensure!(
+            body["status"] != "blocked" && body["transport_error"].is_null(),
+            "{verb} was refused: {text}"
+        );
+        Ok(body)
+    }
+
+    async fn field_oracle(&self) -> serde_json::Value {
+        let handles: Vec<String> = self
+            .handles
+            .lock()
+            .expect("seed inventory lock")
+            .iter()
+            .cloned()
+            .collect();
+        let mut fields = Vec::<(String, String, String, Option<String>)>::new();
+        for handle in &handles {
+            let answer = self
+                .surface
+                .must("recall", json!({"subject": handle, "reship": true}))
+                .await
+                .unwrap_or_else(|error| panic!("deployed recall of seed {handle}: {error}"));
+            let objects = answer["objects"]
+                .as_array()
+                .expect("a seed recall carries objects");
+            let object = objects
+                .iter()
+                .find(|object| object["id"] == handle.as_str())
+                .or_else(|| objects.first())
+                .expect("a seed recall returns its thing");
+            let Some(held) = object.get("fields").filter(|value| !value.is_null()) else {
+                continue;
+            };
+            // A lease's served moment includes its heartbeat. The gate keeps the
+            // underlying claim unchanged and checks heartbeat renewal separately.
+            let claimed_at = if handle.starts_with("role:") && held.get("claimed_at").is_some() {
+                let answer = self
+                    .surface
+                    .must(
+                        "recall",
+                        json!({
+                            "subject": handle, "keys": ["claimed_at"], "backing": true,
+                            "facts": true, "record_keys": ["address", "sets", "fields"],
+                            "reship": true
+                        }),
+                    )
+                    .await
+                    .expect("the deployed lease claim reads");
+                let object = answer["objects"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|object| object["id"] == handle.as_str())
+                    .expect("the deployed role reads by handle");
+                let local = object["fields_backing"]["claimed_at"]["claim"]
+                    .as_str()
+                    .expect("the served moment names its backing claim");
+                let address = format!("{handle}#{local}");
+                let record = object["facts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|record| record["address"] == address)
+                    .expect("the deployed answer carries the backing claim");
+                let value = record["sets"]
+                    .get("claimed_at")
+                    .or_else(|| record["fields"].get("claimed_at"))
+                    .and_then(serde_json::Value::as_str)
+                    .expect("the deployed lease claim holds its moment");
+                Some((address, value.to_owned()))
+            } else {
+                None
+            };
+            for (key, value) in held.as_object().expect("the seed's fields are an object") {
+                if let Some(value) = value.as_str().filter(|value| !value.is_empty()) {
+                    let (value, claim) = claimed_at
+                        .as_ref()
+                        .filter(|_| key == "claimed_at")
+                        .map(|(address, value)| (value.clone(), Some(address.clone())))
+                        .unwrap_or_else(|| (value.to_owned(), None));
+                    fields.push((handle.clone(), key.clone(), value, claim));
+                }
+            }
+        }
+        json!({"handles": handles, "fields": fields})
+    }
+}
+
 #[tokio::test]
 #[ignore = "run through `make refresh-upgrade-fixture`, never by `make check`"]
 async fn record_the_upgrade_fixture() {
@@ -81,13 +203,18 @@ async fn record_the_upgrade_fixture() {
         .await
         .expect("connecting to the old binary");
 
+    let surface = RecordingSurface {
+        surface,
+        handles: Default::default(),
+    };
     let (role_holder, recorder_sid) = seed_representative_records(&surface).await;
     let (mail_controls, mail_sessions) = mail_behavior::seed(&surface, &recorder_sid).await;
     mail::wait_for_terminal_pushes(store_port).await;
     let mail_behavior =
         mail_behavior::record(&surface, store_port, &mail_sessions, &mail_controls).await;
 
-    surface.finish().await;
+    let fields = surface.field_oracle().await;
+    surface.surface.finish().await;
     let _ = child.start_kill();
     let _ = child.wait().await;
     // The server holds the store's own lock file until its process is
@@ -145,6 +272,11 @@ async fn record_the_upgrade_fixture() {
         serde_json::to_vec_pretty(&mail_behavior).expect("the behavior oracle is JSON"),
     )
     .expect("the deployed mail behavior is recorded beside the dump");
+    std::fs::write(
+        fixture_dir.join("served_fields.json"),
+        serde_json::to_vec_pretty(&fields).expect("the field oracle is JSON"),
+    )
+    .expect("the deployed fields are recorded beside the dump");
     // **The holder the recording's own boot was handed**, so the gate asserts
     // the claim read back is that claim and not merely some claim.
     std::fs::write(
@@ -164,7 +296,7 @@ async fn record_the_upgrade_fixture() {
 /// names the token that lifts it; the token is sent with a reason that tells the
 /// two apart, as a caller has to. A build that does not screen it lands the first
 /// call, so one recorder serves both.
-async fn add_screened(surface: &Surface, args: serde_json::Value) -> anyhow::Result<()> {
+async fn add_screened(surface: &RecordingSurface, args: serde_json::Value) -> anyhow::Result<()> {
     let first = surface.call("add_entity", args.clone()).await;
     if !first.contains("\"status\":\"blocked\"") {
         return Ok(());
@@ -188,7 +320,7 @@ async fn add_screened(surface: &Surface, args: serde_json::Value) -> anyhow::Res
 ///
 /// **Returns the public name of the run left holding a role and its sid.**
 /// The mail recorder reuses that active session without closing other wrap windows.
-async fn seed_representative_records(surface: &Surface) -> (String, String) {
+async fn seed_representative_records(surface: &RecordingSurface) -> (String, String) {
     // **The role is claimed at the boot door, the only door it opens
     // through.** The holder is the session that booted, so the claim is the
     // recording run's own.
@@ -1140,7 +1272,10 @@ async fn seed_representative_records(surface: &Surface) -> (String, String) {
 /// still carry items the newest no longer holds. And a type a caller declared
 /// with a key that a later build ships as a describing key (`subject`), which the
 /// recording build accepts as an ordinary key.
-async fn seed_what_a_walk_and_a_labelled_type_meet_on_the_head(surface: &Surface, sid: &str) {
+async fn seed_what_a_walk_and_a_labelled_type_meet_on_the_head(
+    surface: &RecordingSurface,
+    sid: &str,
+) {
     for (slug, name) in [
         ("gamma", "A Recorded Second Task"),
         ("delta", "A Recorded Third Task"),
@@ -1222,7 +1357,7 @@ async fn seed_what_a_walk_and_a_labelled_type_meet_on_the_head(surface: &Surface
 /// takes inputs, merges that leave an event, documents, and runs with a trail of
 /// entries and a wrap window. The gate reads each back after the migrations of
 /// the build that follows have run.
-async fn seed_what_deploy_6_introduced(surface: &Surface, sid: &str) {
+async fn seed_what_deploy_6_introduced(surface: &RecordingSurface, sid: &str) {
     // **A numbered collection.** The collection numbers its members by `number`;
     // one member is archived and keeps its number, so the next number skips it.
     add_screened(
@@ -1459,7 +1594,10 @@ fn a_declaration_reached_its_starting_state(answer: &str) -> bool {
 /// two things have worn, a list of handles under a key nobody declared, a message somebody decided is unreadable, an archived thing, and a
 /// bot filled to the deployed build's boot ceiling. Each is written through the
 /// deployed build's own surface, so each is a row that build really wrote.
-async fn seed_what_a_real_store_holds_beyond_the_plain_records(surface: &Surface, sid: &str) {
+async fn seed_what_a_real_store_holds_beyond_the_plain_records(
+    surface: &RecordingSurface,
+    sid: &str,
+) {
     // **A type named for a shipped kind.** The deployed build lets a caller
     // declare it; a later build ships a kind of the same name and has to boot.
     //
