@@ -218,6 +218,7 @@ pub struct Metrics {
     /// records that hold it: the State's own count, read with the store's gauges.
     payload_bytes: Gauge,
     payload_records: Gauge,
+    history_payload_bytes: Gauge,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     resident_to_payload: Gauge<f64, AtomicU64>,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -317,6 +318,12 @@ impl Metrics {
             "Bytes of text the claims State serves now: the name, source, aliases, boot text and metadata of each object, and the content, details and current key and value writes of each claim, at any status. A claim's earlier wording and replaced writes are history and are not counted",
             payload_bytes.clone(),
         );
+        let history_payload_bytes = Gauge::default();
+        registry.register(
+            "jojobot_history_payload_bytes",
+            "Bytes of revision content/details, object bodies, observed snapshots and field-write values in claims State history, including current copies and each stream key once; excludes skeletons, allocation overhead, declarations, displaced payload, receipts, app stamps, retirement and merge history",
+            history_payload_bytes.clone(),
+        );
         let payload_records = Gauge::default();
         registry.register(
             "jojobot_payload_records",
@@ -392,6 +399,7 @@ impl Metrics {
             process_resident,
             payload_bytes,
             payload_records,
+            history_payload_bytes,
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
             resident_to_payload,
             #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -601,9 +609,11 @@ impl Metrics {
             .and_then(|reads| reads.claims_lender())
             .and_then(|lender| Self::payload_of(lender.as_ref()));
         self.payload_bytes
-            .set(payload.map_or(0, |held| i64::try_from(held.bytes).unwrap_or(i64::MAX)));
+            .set(payload.map_or(0, |held| i64::try_from(held.0.bytes).unwrap_or(i64::MAX)));
         self.payload_records
-            .set(payload.map_or(0, |held| i64::try_from(held.records).unwrap_or(i64::MAX)));
+            .set(payload.map_or(0, |held| i64::try_from(held.0.records).unwrap_or(i64::MAX)));
+        self.history_payload_bytes
+            .set(payload.map_or(0, |held| i64::try_from(held.1).unwrap_or(i64::MAX)));
         self.answered(READ_PAYLOAD, payload.is_some());
     }
 
@@ -611,10 +621,10 @@ impl Metrics {
     /// a store with no State to lend, or one that is behind the log.
     fn payload_of(
         lender: &dyn jojobot_domain::log::claims::ClaimsLender,
-    ) -> Option<jojobot_domain::log::claims::Payload> {
+    ) -> Option<(jojobot_domain::log::claims::Payload, u64)> {
         let mut payload = None;
         lender
-            .lend(&mut |state| payload = Some(state.payload()))
+            .lend(&mut |state| payload = Some((state.payload(), state.history_payload_bytes())))
             .then_some(payload)
             .flatten()
     }
@@ -743,7 +753,7 @@ pub fn overhead(lender: &dyn jojobot_domain::log::claims::ClaimsLender) -> Optio
     let resident_bytes = resident_bytes().unwrap_or_default();
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     let resident_bytes = 0;
-    let payload = Metrics::payload_of(lender)?;
+    let (payload, _) = Metrics::payload_of(lender)?;
     Some(Overhead {
         payload,
         resident_bytes,
@@ -928,6 +938,114 @@ mod tests {
         assert_eq!(box_label(&held("bot:assistant")), "assistant");
         assert_eq!(box_label(&held("bot:milhouse")), OTHER);
         assert_eq!(box_label(&held("person:milhouse")), PERSON_BOX);
+    }
+
+    #[tokio::test]
+    async fn history_payload_bytes_are_read_from_the_gauge() {
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
+        let subject = EntityId("thing:alpha".into());
+        memory
+            .writes
+            .add_entity(NewEntity::new(subject.clone(), "Alpha", "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let fact = memory
+            .writes
+            .capture(jojobot_domain::memory::NewFact::about(
+                subject.clone(),
+                "first wording",
+                jiff::civil::date(2026, 1, 1),
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let mut metrics = Metrics::new();
+        metrics.refresh_every = Duration::ZERO;
+        metrics.watch_reads(reads_of(&memory));
+        let ports = Ports {
+            sessions: memory.mail.door("sessions"),
+            mailboxes: memory.mail.clone(),
+        };
+        let bytes = |text: &str| -> u64 {
+            text.lines()
+                .find_map(|line| line.strip_prefix("jojobot_history_payload_bytes "))
+                .unwrap_or_else(|| panic!("history gauge missing: {text}"))
+                .parse()
+                .unwrap()
+        };
+        let before = bytes(&metrics.scrape(&ports).await);
+        assert!(before >= 13, "the initial wording is held in history");
+        memory
+            .writes
+            .update_fact(
+                &fact.address(),
+                jojobot_domain::memory::FactPatch {
+                    content: Some("new wording".into()),
+                    details: Some("more detail".into()),
+                    ..Default::default()
+                },
+                &EntityId("bot:alpha".into()),
+            )
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let after = bytes(&metrics.scrape(&ports).await);
+        assert_eq!(
+            after - before,
+            22,
+            "the full new wording and details join history"
+        );
+        println!("history payload bytes: before={before}, after={after}");
+    }
+
+    #[tokio::test]
+    async fn history_payload_bytes_count_stream_keys_once() {
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
+        let subject = EntityId("thing:alpha".into());
+        memory
+            .writes
+            .add_entity(NewEntity::new(subject.clone(), "Alpha", "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let mut metrics = Metrics::new();
+        metrics.refresh_every = Duration::ZERO;
+        metrics.watch_reads(reads_of(&memory));
+        let ports = Ports {
+            sessions: memory.mail.door("sessions"),
+            mailboxes: memory.mail.clone(),
+        };
+        let bytes = |text: &str| -> u64 {
+            text.lines()
+                .find_map(|line| line.strip_prefix("jojobot_history_payload_bytes "))
+                .expect("history gauge")
+                .parse()
+                .unwrap()
+        };
+        let before = bytes(&metrics.scrape(&ports).await);
+        for (wording, value) in [("a", "x"), ("b", "y")] {
+            let mut fact = jojobot_domain::memory::NewFact::about(
+                subject.clone(),
+                wording,
+                jiff::civil::date(2026, 1, 1),
+            );
+            fact.fields.insert("abc".into(), value.into());
+            memory
+                .writes
+                .capture(fact)
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+        }
+        let after = bytes(&metrics.scrape(&ports).await);
+        // Each capture also adds its one-byte wording to revision history.
+        assert_eq!(after - before - 2, 5, "one stream key and two values");
     }
 
     /// **The scrape says what the process holds against what the State must hold.**

@@ -1644,6 +1644,45 @@ impl State {
         self.payload
     }
 
+    /// Counts revision content/details, object bodies, observed snapshots and field-write values (stream keys once), including current copies.
+    /// Excludes skeletons, declarations, displaced payload, receipts, app stamps, retirement and merge history.
+    pub fn history_payload_bytes(&self) -> u64 {
+        let mut bytes = self
+            .records
+            .values()
+            .flat_map(|r| &r.history)
+            .map(|r| claim_bytes(&r.claim))
+            .sum::<u64>();
+        for version in self.versions.values().flatten() {
+            bytes += object_bytes(&version.body);
+        }
+        for ((_, key), writes) in &self.streams {
+            bytes += text_bytes(&key.0);
+            for write in writes {
+                if let FieldValue::Set(value) = &write.write {
+                    bytes += text_bytes(value);
+                }
+            }
+        }
+        bytes += self
+            .observed
+            .values()
+            .flatten()
+            .filter_map(|w| w.snapshot.as_ref())
+            .map(|s| {
+                [&s.name, &s.source, &s.kind, &s.boot, &s.prose]
+                    .into_iter()
+                    .chain(s.aliases.iter())
+                    .chain(s.crm.iter())
+                    .chain(s.archived_reason.iter())
+                    .chain(s.archived_at.iter())
+                    .map(|s| text_bytes(s))
+                    .sum::<u64>()
+            })
+            .sum::<u64>();
+        bytes
+    }
+
     /// **The count taken by walking the whole State**: the oracle the kept count
     /// is held to after every event in the tests, and nothing else's.
     #[cfg(test)]
