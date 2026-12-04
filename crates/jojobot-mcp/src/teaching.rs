@@ -47,15 +47,6 @@ pub(crate) const CLAIMS_TEACHING: &str = "A further claim does not destroy the o
     where a claim about what is true belongs. A negative is still an ordinary claim when it \
     corrects nothing: 'he did not attend' stands on its own.";
 
-/// **The retired answer-today teaching, kept for the cases alone.** No read
-/// serves it: it asked a bot to write again what an earlier record already said.
-/// The cases hold its words to prove no answer carries them.
-#[cfg(test)]
-const ANSWER_TODAY_TEACHING: &str = "A claim or a field recorded on an earlier day is \
-    that day's record. When the operator asks today for an answer about this thing, capture \
-    today's answer on the thing itself, even when the earlier record says the same. An answer \
-    given in chat is not on the record until a capture writes it.";
-
 /// **The prefix for search notes.** Each wording gets its own bounded ledger
 /// key, so a changed question can teach a new note while repeated wording is
 /// taught once per session, including on thin and empty answers.
@@ -927,6 +918,14 @@ mod tests {
 
     use jojobot_domain::teaching::testing::InMemoryTeachings;
     use rmcp::handler::server::wrapper::Parameters;
+
+    /// **The retired answer-today teaching, kept for the cases alone.** No read
+    /// serves it: it asked a bot to write again what an earlier record already said.
+    /// The cases hold its words to prove no answer carries them.
+    const ANSWER_TODAY_TEACHING: &str = "A claim or a field recorded on an earlier day is \
+        that day's record. When the operator asks today for an answer about this thing, capture \
+        today's answer on the thing itself, even when the earlier record says the same. An answer \
+        given in chat is not on the record until a capture writes it.";
 
     #[tokio::test]
     async fn a7c_teaching_candidates_do_not_spend_before_selection() {
