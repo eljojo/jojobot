@@ -14,6 +14,10 @@ use jojobot_adapters::writer_log::WriterLog;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
+/// The decoder's own word for where a payload stopped parsing ("expected value at line
+/// 1 column 1"): only a batch that cannot be decoded puts it in the boot's error.
+const NEEDLE: &str = "column";
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_full_boot_uses_its_snapshot_without_replaying_the_covered_prefix() {
     let scratch = Scratch::new("jojobot-boot-covered-prefix");
@@ -110,7 +114,12 @@ async fn a_full_boot_uses_its_snapshot_without_replaying_the_covered_prefix() {
     let mut store = booted.store;
     store.stop().await;
     match jojobot::wiring::boot_store(&scratch.0, port, Clock::Real).await {
-        Err(_) => {}
+        // A boot that failed for another reason, a port or a store that did not come
+        // up, must not pass as this refusal: the cause names the undecodable batch.
+        Err(error) => {
+            let cause = format!("{error:#}");
+            assert!(cause.contains(NEEDLE), "{cause}");
+        }
         Ok(booted) => {
             let mut store = booted.store;
             store.stop().await;
