@@ -28,11 +28,12 @@ pub(crate) async fn logged<S: Default, E: StoreError>(
     let mut from = Position::default();
     let mut state = S::default();
     loop {
-        let batches = log.read_from(from, BATCH_SIZE).await.map_err(failed)?;
+        let batches = log.undecoded_from(from, BATCH_SIZE).await.map_err(failed)?;
         if batches.is_empty() {
             return Ok((state, false));
         }
         for batch in batches {
+            let batch = batch.decode().map_err(failed)?;
             for (index, bytes) in batch.members().iter().enumerate() {
                 // Every caller reads the state only while the import is incomplete. A
                 // complete import ends the read here, so a boot does not decode the

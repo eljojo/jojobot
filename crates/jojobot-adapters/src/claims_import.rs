@@ -128,12 +128,17 @@ async fn log_holds_an_import(writer: &Writer, pool: &sql::Pool) -> Result<bool, 
 
     let mut from = Position::default();
     loop {
-        let batches = log.read_from(from, READ_BOUND).await.map_err(log_failed)?;
-        let Some(last) = batches.last().map(|batch| batch.range().last) else {
+        // Each batch is decoded only when reached, so the first claims event ends the
+        // read before any batch after it in the page is decoded.
+        let batches = log
+            .undecoded_from(from, READ_BOUND)
+            .await
+            .map_err(log_failed)?;
+        let Some(last) = batches.last().map(|batch| batch.last()) else {
             return Ok(false);
         };
         for batch in &batches {
-            for member in batch.members() {
+            for member in batch.decode().map_err(log_failed)?.members() {
                 if codec::decode_own(member)
                     .map_err(|e| ClaimsImportError::Log(e.to_string()))?
                     .is_some()

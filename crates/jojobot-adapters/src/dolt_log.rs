@@ -379,6 +379,29 @@ impl DoltLog {
     }
 }
 
+/// A stored batch read back with its payload not yet decoded.
+pub(crate) struct UndecodedBatch {
+    first: u64,
+    last: u64,
+    payload: Vec<u8>,
+}
+
+impl UndecodedBatch {
+    /// The batch, its checksum checked and its range checked against its row.
+    pub(crate) fn decode(&self) -> Result<SealedBatch, LogError> {
+        let batch = StoredBatch::decode(&self.payload)?;
+        if batch.range().first.0 != self.first || batch.range().last.0 != self.last {
+            return Err(failed("event log range mismatch"));
+        }
+        Ok(batch)
+    }
+
+    /// The position of the batch's last member, read from its row.
+    pub(crate) fn last(&self) -> Position {
+        Position(self.last)
+    }
+}
+
 /// **A batch inside a caller's transaction that has not committed.** Call
 /// [`Staged::committed`] after the COMMIT is acknowledged; dropping it any other
 /// way leaves the head where it was.
@@ -407,21 +430,31 @@ impl DoltLog {
         position: Position,
         bound: usize,
     ) -> Result<Vec<SealedBatch>, LogError> {
+        self.undecoded_from(position, bound)
+            .await?
+            .iter()
+            .map(UndecodedBatch::decode)
+            .collect()
+    }
+
+    /// **The batches after `position`, at most `bound`, each decoded only when the caller
+    /// asks.** A reader that stops part way through the page never decodes the batches
+    /// after its stop, so an unreadable one there does not fail it.
+    pub(crate) async fn undecoded_from(
+        &self,
+        position: Position,
+        bound: usize,
+    ) -> Result<Vec<UndecodedBatch>, LogError> {
         let mut reader = self.reader().await?;
         let rows = sqlx::query("SELECT first_position, last_position, payload FROM event_log WHERE first_position IS NOT NULL AND last_position > ? ORDER BY first_position LIMIT ?")
             .bind(position.0).bind(bound as u64).fetch_all(reader.connection()).await.map_err(failed)?;
         rows.into_iter()
             .map(|row| {
-                let batch =
-                    StoredBatch::decode(&row.try_get::<Vec<u8>, _>("payload").map_err(failed)?)?;
-                if batch.range().first.0
-                    != row.try_get::<u64, _>("first_position").map_err(failed)?
-                    || batch.range().last.0
-                        != row.try_get::<u64, _>("last_position").map_err(failed)?
-                {
-                    return Err(failed("event log range mismatch"));
-                }
-                Ok(batch)
+                Ok(UndecodedBatch {
+                    first: row.try_get("first_position").map_err(failed)?,
+                    last: row.try_get("last_position").map_err(failed)?,
+                    payload: row.try_get("payload").map_err(failed)?,
+                })
             })
             .collect()
     }
