@@ -1056,8 +1056,8 @@ mod tests {
                 .unwrap();
         }
         let after = bytes(&metrics.scrape(&ports).await);
-        // Each capture also adds its one-byte wording to revision history.
-        assert_eq!(after - before - 2, 5, "one stream key and two values");
+        // New claims share their current bodies, so only field history adds bytes here.
+        assert_eq!(after - before, 5, "one stream key and two values");
     }
 
     /// **The scrape says what the process holds against what the State must hold.**
