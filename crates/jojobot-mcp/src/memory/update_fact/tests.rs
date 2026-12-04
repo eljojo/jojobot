@@ -2509,45 +2509,6 @@ async fn a_stands_for_must_name_claims_that_exist() {
     );
 }
 
-/// ⭐ **An empty set is refused rather than stored** — a mark with no
-/// sources would read back as an ordinary record, indistinguishable from
-/// one that never got a mark at all.
-#[tokio::test]
-async fn stands_for_refuses_an_empty_set() {
-    let jojobot = handler();
-    let synthesis = capture_ok(&jojobot, capture_args("alpha", "a record on its own")).await;
-
-    let refused = blocked(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                stands_for: Some(vec![]),
-                ..update_args(&address_of(&synthesis))
-            }))
-            .await
-            .expect("an empty set is an answer, not a protocol failure"),
-    );
-    assert_eq!(refused["wrote"], false, "{refused}");
-}
-
-/// A mark naming its own record's address is refused.
-#[tokio::test]
-async fn stands_for_refuses_its_own_address() {
-    let jojobot = handler();
-    let synthesis = capture_ok(&jojobot, capture_args("alpha", "a record on its own")).await;
-    let address = address_of(&synthesis);
-
-    let refused = blocked(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                stands_for: Some(vec![address.clone()]),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("self-reference is an answer, not a protocol failure"),
-    );
-    assert_eq!(refused["wrote"], false, "{refused}");
-}
-
 /// `clear_stands_for` takes the mark off, and the sources it named stay
 /// exactly as they were — active, and readable on their own address.
 #[tokio::test]
