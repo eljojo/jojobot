@@ -37,6 +37,7 @@ GROWER_INPUTS = (
     "scripts/prepare-boot-store",
     "scripts/refresh-upgrade-fixture",
     "crates/jojobot/tests/boot_measures.rs",
+    "crates/jojobot/tests/boot_measures/population.rs",
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",

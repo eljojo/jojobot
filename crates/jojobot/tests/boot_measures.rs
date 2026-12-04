@@ -125,6 +125,9 @@ static ONE_BOOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[path = "boot_measures/memory_report.rs"]
 mod memory_report;
 
+#[path = "boot_measures/population.rs"]
+mod population;
+
 struct Running {
     /// Held from before the process starts until it has answered.
     boot_turn: Option<std::sync::MutexGuard<'static, ()>>,
@@ -1077,10 +1080,8 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
          WHERE f.entity = field_write.entity AND f.id = field_write.fact_id \
          AND f.content LIKE 'Load % sits on shelf%')";
 
-    // **A dimension the recorder left no row of is not scaled and not checked.** The last
-    // deployed build keeps entities and claims in the log, so their tables hold nothing
-    // to copy; what it still writes as rows (messages, sessions, the counters) is scaled
-    // and checked as before.
+    // Empty claim tables belong to the log-only recorder. Its population must
+    // be grown and measured in the retained log, not inferred from SQL rows.
     let seeded = |what: &'static str| {
         let table = match what {
             "entities" => "entity",
@@ -1107,6 +1108,11 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
             unseeded.push(what);
         }
     }
+    let log_counts = if unseeded.contains(&"claims") {
+        Some(population::scale_log_to(pool, target).await)
+    } else {
+        None
+    };
 
     // **Messages**: copied whole, with their events, in the ordinal order the
     // original gave, after the last one.
@@ -1232,7 +1238,7 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
     }
 
     let held = |table: &str| format!("(SELECT COUNT(*) FROM {table})");
-    let (things, messages, claims, fact_writes, field_writes, sessions) = (
+    let (mut things, messages, mut claims, mut fact_writes, mut field_writes, sessions) = (
         count_of(pool, &held("entity")).await,
         count_of(pool, &held("message")).await,
         count_of(pool, &held("fact")).await,
@@ -1240,6 +1246,9 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
         count_of(pool, &held("field_write")).await,
         count_of(pool, &held("session")).await,
     );
+    if let Some(counts) = log_counts {
+        [things, claims, fact_writes, field_writes] = counts;
+    }
     let tool_calls = count_of(
         pool,
         "(SELECT COALESCE(SUM(calls), 0) FROM tool_call_count)",
@@ -1256,7 +1265,10 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
         ("tool calls", tool_calls, target.tool_calls),
         ("run calls", run_calls, target.run_calls),
     ] {
-        if unseeded.contains(&what) {
+        if unseeded.contains(&what)
+            && !(log_counts.is_some()
+                && matches!(what, "entities" | "claims" | "fact writes" | "field writes"))
+        {
             continue;
         }
         assert!(
