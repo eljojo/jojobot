@@ -315,6 +315,7 @@ class Stop:
     def __init__(self):
         self.code = 0
         self.child = None
+        self.ender = None
         if sys.platform == "linux":
             import ctypes
 
@@ -334,16 +335,34 @@ class Stop:
         self.kill_child()
 
     def kill_child(self):
-        # A reaped leader can leave descendants holding the runner's pipes.
         if self.child is not None:
-            try:
-                os.killpg(self.child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            if sys.platform == "linux":
-                self.kill_adopted_children()
+            self.kill_tree(self.child)
 
-    def kill_adopted_children(self):
+    def kill_tree(self, child):
+        # A reaped leader can leave descendants holding the runner's pipes.
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if sys.platform == "linux":
+            self.kill_adopted_children(child)
+
+    def end_with_runner(self, child):
+        # A runner can be killed with no stop request: a SIGKILL to it alone, the
+        # OOM killer, a crash. Its escaped descendants would then hold the pipes
+        # this tool reads to EOF, and the restore would wait on them. A runner
+        # that exits by itself is left alone: its descendants may still be
+        # writing what the verdict reads.
+        child.wait()
+        if child.returncode < 0:
+            self.kill_tree(child)
+
+    def finish(self):
+        # Join before the next runner starts, so this one's cleanup cannot
+        # reach the next runner, which is also a direct child of this tool.
+        self.ender.join()
+
+    def kill_adopted_children(self, child):
         # Each killed parent hands its children to this subreaper, including
         # children that left the runner's session and still own its pipes.
         while True:
@@ -361,8 +380,8 @@ class Stop:
                 try:
                     os.kill(pid, signal.SIGKILL)
                     reaped, status = os.waitpid(pid, os.WNOHANG)
-                    if reaped == self.child.pid:
-                        self.child.returncode = os.waitstatus_to_exitcode(status)
+                    if reaped == child.pid:
+                        child.returncode = os.waitstatus_to_exitcode(status)
                 except (ProcessLookupError, ChildProcessError):
                     pass
             time.sleep(0.005)
@@ -373,6 +392,8 @@ class Stop:
         self.child = subprocess.Popen(command, start_new_session=True, **streams)
         if self.code:
             self.kill_child()
+        self.ender = threading.Thread(target=self.end_with_runner, args=(self.child,), daemon=True)
+        self.ender.start()
         return self.child
 
 
@@ -406,6 +427,7 @@ def run_and_keep(command, stop):
         print(line, end="", flush=True)
         kept.append(line)
     running.wait()
+    stop.finish()
     watcher.join()
     return running.returncode, "".join(kept), "".join(errored)
 
@@ -1028,6 +1050,7 @@ def probe(path, before, old, command, stop):
         writing.write(before.replace(old, text, 1))
     running = stop.start(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     out, err = running.communicate()
+    stop.finish()
     if stop.code:
         return
     ran = subprocess.CompletedProcess(command, running.returncode, out, err)

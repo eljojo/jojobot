@@ -181,14 +181,14 @@ tool, case = str(pathlib.Path(sys.argv[1]).resolve()), sys.argv[2]
 runner = '''
 import fcntl, os, pathlib, subprocess, sys, time
 root, phase = pathlib.Path(sys.argv[1]), sys.argv[2]
-if phase == 'probe' and 'panic!' not in (root/'alpha.rs').read_text():
+if phase in ('probe', 'probe_sessions') and 'panic!' not in (root/'alpha.rs').read_text():
     print('test result: ok. 1 passed; 0 failed;')
     sys.exit(0)
 if phase == 'pipe':
     if os.fork():
         os._exit(0)
     os.close(1)
-if phase in ('sessions', 'sessions_orphan'):
+if phase in ('sessions', 'sessions_orphan', 'probe_sessions'):
     escaped = """import pathlib, subprocess, sys, time
 root = pathlib.Path(sys.argv[1])
 leaf = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True)
@@ -246,6 +246,13 @@ signal.signal = installing
 sys.argv = sys.argv[2:]
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
+def gone(pid):
+    # One read: the process can be reaped between a look and a read of its entry.
+    try:
+        stat = pathlib.Path('/proc', str(pid), 'stat').read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return True
+    return stat.rsplit(')', 1)[1].split()[0] in ('Z', 'X')
 def wait_for(check):
     until = time.monotonic() + 5
     while not check():
@@ -271,6 +278,10 @@ elif case in ('escaped_timeout', 'escaped_parent'):
     rows = [('sessions', signal.SIGTERM, False)]
 elif case == 'escaped_orphan':
     rows = [('sessions_orphan', signal.SIGTERM, False)]
+elif case == 'escaped_runner':
+    rows = [('sessions', signal.SIGKILL, False)]
+elif case == 'escaped_probe_runner':
+    rows = [('probe_sessions', signal.SIGKILL, False)]
 for attempt, (phase, number, group) in enumerate(rows):
     with tempfile.TemporaryDirectory() as folder:
         root = pathlib.Path(folder)
@@ -299,19 +310,16 @@ for attempt, (phase, number, group) in enumerate(rows):
             groups.add(int(ready.read_text()))
             escaped_pids = [int(p.read_text()) for p in root.glob('escaped-*')]
             groups.update(escaped_pids)
-            if phase in ('sessions', 'sessions_orphan'):
+            if phase in ('sessions', 'sessions_orphan', 'probe_sessions'):
                 assert len(escaped_pids) == 2
                 assert len({os.getsid(pid) for pid in escaped_pids} | {int(ready.read_text())}) == 3
             if phase == 'pipe':
                 # Absence proves wait() reaped the leader before cancellation.
                 wait_for(lambda: not pathlib.Path('/proc', ready.read_text()).exists())
             elif phase == 'sessions_orphan':
-                # Open stdout prevents wait(); a zombie proves the leader exited.
-                def leader_exited():
-                    stat = pathlib.Path('/proc', ready.read_text(), 'stat')
-                    return not stat.exists() or stat.read_text().rsplit(')', 1)[1].split()[0] in ('Z', 'X')
-                wait_for(leader_exited)
-            applied = b'panic!' if phase == 'probe' else b'42'
+                # The leader is a zombie, or already reaped, once it has exited.
+                wait_for(lambda: gone(ready.read_text()))
+            applied = b'panic!' if phase in ('probe', 'probe_sessions') else b'42'
             assert applied in target.read_bytes(), 'the mutation must really be applied'
             if case in ('parent', 'pipe_parent', 'escaped_parent'):
                 groups.add(int(child.stdout.readline()))
@@ -325,7 +333,10 @@ for attempt, (phase, number, group) in enumerate(rows):
                     raise AssertionError(f'parent exited but source stayed mutated: {(root/"output").read_text()}')
                 out, err = (root/'output').read_text(), ''
             else:
-                if case not in ('timeout', 'escaped_timeout'):
+                if case in ('escaped_runner', 'escaped_probe_runner'):
+                    # Only the runner dies; the tool and its caller get no signal.
+                    os.kill(int(ready.read_text()), number)
+                elif case not in ('timeout', 'escaped_timeout'):
                     (os.killpg if group else os.kill)(child.pid, number)
                 if case == 'repeat':
                     wait_for((root/'restoring').exists)
@@ -334,15 +345,18 @@ for attempt, (phase, number, group) in enumerate(rows):
                     (root/'continue-restore').touch()
                 out, err = child.communicate(timeout=8)
                 expected = 124 if case in ('timeout', 'escaped_timeout') else 128 + number
+                if case == 'escaped_runner':
+                    # The killed run printed no test count, so the tool refuses a verdict.
+                    expected = 2
+                elif case == 'escaped_probe_runner':
+                    # The green run's own exit stands; the probe only reports.
+                    expected = 0
             assert target.read_bytes() == before, f'{case} {phase} attempt {attempt}: source stayed mutated\n{out}\n{err}'
             assert not list(state.glob('run-*')), f'own in-flight record survived\n{out}\n{err}'
             assert 'SABOTAGE RESTORED' in out, f'restore receipt missing\n{out}\n{err}'
             for pid in escaped_pids:
-                def stopped():
-                    stat = pathlib.Path('/proc', str(pid), 'stat')
-                    return not stat.exists() or stat.read_text().rsplit(')', 1)[1].split()[0] in ('Z', 'X')
                 try:
-                    wait_for(stopped)
+                    wait_for(lambda: gone(pid))
                 except AssertionError:
                     raise AssertionError(f'owned descendant {pid} survived: {out!r} {err!r}')
             if case not in ('parent', 'pipe_parent', 'escaped_parent'):
@@ -424,6 +438,18 @@ fn a_parentless_sabotage_restores_and_stops_escaped_sessions() {
 #[cfg(target_os = "linux")]
 fn a_stopped_sabotage_restores_and_stops_orphaned_escaped_sessions() {
     stopped_sabotage("escaped_orphan");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_sabotage_whose_runner_is_killed_alone_restores_and_stops_escaped_sessions() {
+    stopped_sabotage("escaped_runner");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_sabotage_whose_probe_runner_is_killed_alone_restores_and_stops_escaped_sessions() {
+    stopped_sabotage("escaped_probe_runner");
 }
 
 #[test]
