@@ -437,6 +437,15 @@ async fn restored_mail_simultaneous_replacements_of_one_message_land_exactly_one
             other => panic!("unexpected replacement result: {other:?}"),
         }
     }
+    let counted = handle
+        .list_mailboxes()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|mailbox| mailbox.name == original.mailbox)
+        .unwrap()
+        .counts;
+    assert_eq!((counted.total(), counted.superseded), (2, 1));
     let stored = handle.scan_messages().await.unwrap();
     assert_eq!(stored.len(), 2);
     assert_eq!(
