@@ -59,6 +59,34 @@ fn spanning(start: Option<Date>, end: Option<Date>) -> Fact {
     fact
 }
 
+#[test]
+fn text_bytes_content_normalization_trims_only_the_edges() {
+    for (raw, expected) in [
+        ("", ""),
+        ("plain", "plain"),
+        (" \t likes espresso \t ", "likes espresso"),
+        ("  a|b\\café  ❓  ", "a|b\\café  ❓"),
+    ] {
+        assert_eq!(normalize_content(raw), expected, "{raw:?}");
+    }
+}
+
+#[test]
+fn text_bytes_details_normalization_keeps_interior_breaks_and_absence() {
+    for (raw, expected) in [
+        (None, None),
+        (Some(""), None),
+        (Some(" \t\r\n "), None),
+        (Some("plain"), Some("plain")),
+        (
+            Some(" \nFirst.\n\n    indented\r\nLast.\n "),
+            Some("First.\n\n    indented\r\nLast."),
+        ),
+    ] {
+        assert_eq!(normalize_details(raw).as_deref(), expected, "{raw:?}");
+    }
+}
+
 /// **A span covers every day from its start through its end; a single day
 /// covers only itself; a claim that says nothing about when covers nothing.**
 /// Both ends are inside the span, the day beside each end is outside it, and an

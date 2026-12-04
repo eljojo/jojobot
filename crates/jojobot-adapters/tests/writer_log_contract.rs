@@ -27,6 +27,7 @@ mod writer_log_contract {
 }
     case!(
         ordered_complete_batches,
+        text_bytes_in_members_survive_the_log,
         retries_keep_identity_and_bytes,
         stale_heads_never_append,
         a_head_ahead_of_storage_never_appends,

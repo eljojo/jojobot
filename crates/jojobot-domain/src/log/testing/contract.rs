@@ -41,6 +41,33 @@ pub async fn ordered_complete_batches(log: &impl LogStore) {
     assert!(log.read_from(Position(0), 0).await.unwrap().is_empty());
 }
 
+/// The members are the UTF-8 JSON envelopes a family appends, including JSON's
+/// escapes for prose breaks. The storage boundary keeps those encoded bytes.
+pub async fn text_bytes_in_members_survive_the_log(log: &impl LogStore) {
+    let encoded = serde_json::to_vec(&Event {
+        event_kind: "probe".into(),
+        meaning_version: 1,
+        actor: None,
+        run: None,
+        session_card: None,
+        request: None,
+        part: None,
+        occurred_at: None,
+        written_at: None,
+        imported_source_time: None,
+        payload: "a|b café ❓ c:\\dir\\file\n\n    indented\r\n\"quoted\" and a trailing \\",
+    })
+    .unwrap();
+    let sealed = batch("alpha", 0, &[&encoded]);
+    assert_eq!(
+        log.append(Position(0), &sealed).await.unwrap(),
+        Append::Committed(sealed.range())
+    );
+    let read = log.read_from(Position(0), 10).await.unwrap();
+    assert_eq!(read, [sealed]);
+    assert_eq!(read[0].members(), [encoded]);
+}
+
 pub async fn retries_keep_identity_and_bytes(log: &impl LogStore) {
     let first = batch("alpha", 0, &[b"null", b""]);
     assert_eq!(
@@ -304,6 +331,7 @@ mod log_store_contract {
     }
     case!(
         ordered_complete_batches,
+        text_bytes_in_members_survive_the_log,
         retries_keep_identity_and_bytes,
         stale_heads_never_append,
         a_head_ahead_of_storage_never_appends,

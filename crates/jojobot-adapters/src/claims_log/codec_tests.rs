@@ -252,6 +252,31 @@ fn every_kind_of_claims_event_round_trips_with_its_envelope() {
     }
 }
 
+#[test]
+fn text_bytes_in_claim_events_keep_the_words_and_provenance() {
+    for provenance in [Provenance::Testimony, Provenance::Inference] {
+        let claim = ClaimBody {
+            content: r#"a|b café ❓ and c:\dir\file with a trailing \"#.into(),
+            details: Some("First.\n\n    indented\r\nLast. \"quoted\" \\".into()),
+            provenance,
+            ..claim()
+        };
+        for payload in [
+            ClaimEvent::RecordCreated {
+                record: record("r1"),
+                claim: claim.clone(),
+            },
+            ClaimEvent::RecordRevised {
+                record: record("r1"),
+                claim,
+            },
+        ] {
+            let event = enveloped(payload);
+            assert_eq!(decode(&encode(&event)).unwrap().payload, event.payload);
+        }
+    }
+}
+
 /// **Each kind has a name of its own.** Two kinds that shared one could not be
 /// told apart by a reader that looks only at the envelope.
 #[test]

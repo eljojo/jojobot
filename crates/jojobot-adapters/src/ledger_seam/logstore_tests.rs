@@ -1020,6 +1020,125 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
     assert_eq!(reads.claim_history(&address).await.unwrap(), history);
 }
 
+#[tokio::test]
+async fn text_bytes_captures_keep_words_details_and_provenance() {
+    use jojobot_domain::memory::Provenance;
+
+    let (writes, reads, _log, homer) = writes_over_a_log_holding_homer().await;
+    for provenance in [Provenance::Testimony, Provenance::Inference] {
+        for (raw, content, details) in [
+            (
+                "reads a|b|c pipe notation",
+                "reads a|b|c pipe notation",
+                "noted a|b in the margin",
+            ),
+            (
+                r"the path is c:\dir\file and a trailing \",
+                r"the path is c:\dir\file and a trailing \",
+                r#"quoted it as \"exactly this\""#,
+            ),
+            (
+                "  might prefer mornings café ❓  ",
+                "might prefer mornings café ❓",
+                "plain details",
+            ),
+        ] {
+            let written = writes
+                .capture(NewFact {
+                    provenance,
+                    details: Some(details.into()),
+                    ..NewFact::about(homer.clone(), raw, jiff::civil::date(2026, 11, 1))
+                })
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            assert_eq!(written.content, content);
+            assert_eq!(written.details.as_deref(), Some(details));
+            assert_eq!(written.provenance, provenance);
+            assert_eq!(
+                reads
+                    .recall(&homer)
+                    .await
+                    .unwrap()
+                    .iter()
+                    .find(|fact| fact.id == written.id),
+                Some(&written)
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn text_bytes_details_keep_capture_edit_history_and_refuse_multiline_content() {
+    use jojobot_domain::memory::FactPatch;
+
+    let (writes, reads, log, homer) = writes_over_a_log_holding_homer().await;
+    let day = jiff::civil::date(2026, 11, 1);
+    let first =
+        "Why the rule exists.\n\nWhat it forbids.\n    an indented line\n\nWhat to do instead.";
+    let initial = writes
+        .capture(NewFact {
+            details: Some(first.into()),
+            ..NewFact::about(homer.clone(), "keeps its reasoning in paragraphs", day)
+        })
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(initial.details.as_deref(), Some(first));
+    assert_eq!(initial.content, "keeps its reasoning in paragraphs");
+    assert_eq!(reads.recall(&homer).await.unwrap(), vec![initial.clone()]);
+
+    let edited = writes
+        .update_fact(
+            &initial.address(),
+            FactPatch {
+                details: Some(
+                    "Edited.\r\n\r\nA windows break above, and a trailing break below.\n".into(),
+                ),
+                ..Default::default()
+            },
+            &EntityId("bot:homer".into()),
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let second = "Edited.\r\n\r\nA windows break above, and a trailing break below.";
+    assert_eq!(edited.details.as_deref(), Some(second));
+    assert_eq!(edited.content, initial.content);
+    let before = reads.recall(&homer).await.unwrap();
+    assert_eq!(before, vec![edited]);
+    let history = reads.claim_history(&initial.address()).await.unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .map(|write| write.details.as_deref())
+            .collect::<Vec<_>>(),
+        vec![Some(first), Some(second)]
+    );
+
+    let batches = log.read_from(Position(0), 32).await.unwrap();
+    let refused = writes
+        .capture(NewFact::about(
+            homer.clone(),
+            "a headline\nin two lines",
+            day,
+        ))
+        .await;
+    assert!(
+        matches!(&refused, Err(MemoryError::InvalidFact(_))),
+        "{refused:?}"
+    );
+    assert_eq!(log.read_from(Position(0), 32).await.unwrap(), batches);
+    assert_eq!(reads.recall(&homer).await.unwrap(), before);
+    assert_eq!(
+        reads.claim_history(&initial.address()).await.unwrap(),
+        history
+    );
+}
+
 /// **A capture of a thing the State does not hold is refused and appends nothing.**
 #[tokio::test]
 async fn capture_through_the_writes_handle_refuses_an_unknown_thing_and_appends_nothing() {
