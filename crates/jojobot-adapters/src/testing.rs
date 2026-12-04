@@ -975,6 +975,11 @@ pub fn stored_members(payload: &[u8]) -> Vec<Vec<u8>> {
         .to_vec()
 }
 
+/// The import detector's page size, for fixtures that must lie beyond it.
+pub fn claims_import_page_size() -> usize {
+    crate::ledger_log::READ_BOUND
+}
+
 /// **Every claims event the store's log holds, oldest first.** A case that wants
 /// to know what the claims import wrote reads the log with this.
 pub async fn claims_events(

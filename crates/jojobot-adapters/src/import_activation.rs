@@ -27,19 +27,23 @@ pub(crate) async fn logged<S: Default, E: StoreError>(
     let log = writer.shared_log(pool);
     let mut from = Position::default();
     let mut state = S::default();
-    let mut completed = false;
     loop {
         let batches = log.read_from(from, BATCH_SIZE).await.map_err(failed)?;
         if batches.is_empty() {
-            return Ok((state, completed));
+            return Ok((state, false));
         }
         for batch in batches {
             for (index, bytes) in batch.members().iter().enumerate() {
-                completed = decode_and_apply(
+                // Every caller reads the state only while the import is incomplete. A
+                // complete import ends the read here, so a boot does not decode the
+                // history after it, which its snapshot already covers.
+                if decode_and_apply(
                     &mut state,
                     bytes,
                     Position(batch.range().first.0 + index as u64),
-                )?;
+                )? {
+                    return Ok((state, true));
+                }
             }
             from = batch.range().last;
         }
