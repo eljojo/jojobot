@@ -2082,3 +2082,98 @@ fn the_session_of_the_first_write_is_the_owner_of_testimony() {
         "{promote:?}"
     );
 }
+
+/// Mark admission belongs to the writer. Applying an admitted edit changes only
+/// the mark; each source keeps its complete fact, including its active status.
+#[test]
+fn patch_mark_admission() {
+    use super::super::tests::{apply, record};
+
+    enum Expected {
+        Missing,
+        Invalid,
+        Mark(&'static [&'static str]),
+    }
+    let mark = |labels: &[&str]| FactPatch {
+        stands_for: Some(
+            labels
+                .iter()
+                .map(|label| {
+                    crate::memory::FactAddress::parse(&format!("thing:alpha#{label}"))
+                        .expect("an address")
+                })
+                .collect(),
+        ),
+        ..FactPatch::default()
+    };
+    let rows = [
+        ("missing", "f4", mark(&["f99"]), Expected::Missing),
+        ("empty", "f4", mark(&[]), Expected::Invalid),
+        ("self", "f4", mark(&["f4"]), Expected::Invalid),
+        ("nested", "f4", mark(&["f3"]), Expected::Invalid),
+        ("source", "f1", mark(&["f2"]), Expected::Invalid),
+        (
+            "sources",
+            "f4",
+            mark(&["f1", "f2"]),
+            Expected::Mark(&["f1", "f2"]),
+        ),
+        (
+            "clear",
+            "f3",
+            FactPatch {
+                clear_stands_for: true,
+                ..FactPatch::default()
+            },
+            Expected::Mark(&[]),
+        ),
+    ];
+    for (name, label, patch, expected) in rows {
+        let mut events = thing("thing:alpha");
+        for (id, label) in [("r1", "f1"), ("r2", "f2"), ("r3", "f3"), ("r4", "f4")] {
+            events.push(created(id, claim(label, "thing:alpha", "held", 1)));
+        }
+        let mut state = replay(&events);
+        let admitted = prepare_patch(&state, &[], &request("thing:alpha#f3", mark(&["f1"])))
+            .expect("a mark over an ordinary source");
+        for event in admitted.iter() {
+            apply(&mut state, event);
+        }
+        let sources = [state.fact(&record("r1")), state.fact(&record("r2"))];
+        let outcome = prepare_patch(
+            &state,
+            &[],
+            &request(&format!("thing:alpha#{label}"), patch),
+        );
+        match expected {
+            Expected::Missing => assert!(
+                matches!(outcome, Err(Refusal::UnknownSourceClaim(ref address))
+                    if address == "thing:alpha#f99"),
+                "{name}: {outcome:?}"
+            ),
+            Expected::Invalid => assert!(
+                matches!(outcome, Err(Refusal::Invalid(MemoryError::InvalidFact(_)))),
+                "{name}: {outcome:?}"
+            ),
+            Expected::Mark(labels) => {
+                for event in outcome.expect(name).iter() {
+                    apply(&mut state, event);
+                }
+                let edited = state
+                    .fact(&record(if label == "f3" { "r3" } else { "r4" }))
+                    .expect("the edited claim");
+                let addresses: Vec<_> = edited.stands_for.iter().map(ToString::to_string).collect();
+                let expected: Vec<_> = labels
+                    .iter()
+                    .map(|label| format!("thing:alpha#{label}"))
+                    .collect();
+                assert_eq!(addresses, expected, "{name}");
+            }
+        }
+        assert_eq!(
+            [state.fact(&record("r1")), state.fact(&record("r2"))],
+            sources,
+            "{name}: sources stay unchanged"
+        );
+    }
+}
