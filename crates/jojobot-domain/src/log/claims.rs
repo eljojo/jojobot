@@ -343,7 +343,7 @@ pub struct Record {
     Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct Revision {
-    pub claim: ClaimBody,
+    pub claim: Option<ClaimBody>,
     /// The actor on the envelope of the event that made this write.
     pub actor: Option<Actor>,
     /// The run on the envelope of the event that made this write.
@@ -697,6 +697,13 @@ fn serialize_entries<K: serde::Serialize, V: serde::Serialize, S: serde::Seriali
     serializer.collect_seq(entries.iter())
 }
 
+impl Revision {
+    /// The newest wording shares the record's current body.
+    pub fn body<'a>(&'a self, current: &'a ClaimBody) -> &'a ClaimBody {
+        self.claim.as_ref().unwrap_or(current)
+    }
+}
+
 impl State {
     /// The latest stored activity on or after the stated day, including old revisions.
     pub fn newest_stamp_from(&self, day: Date) -> Option<Timestamp> {
@@ -704,9 +711,12 @@ impl State {
             .values()
             .flat_map(|record| {
                 record.history.iter().flat_map(|revision| {
-                    [revision.written_at, revision.claim.inserted_at]
-                        .into_iter()
-                        .flatten()
+                    [
+                        revision.written_at,
+                        revision.body(&record.claim).inserted_at,
+                    ]
+                    .into_iter()
+                    .flatten()
                 })
             })
             .chain(
@@ -908,7 +918,7 @@ impl State {
                         first_run: event.run.clone(),
                         revisions: 0,
                         history: vec![Revision {
-                            claim: claim.clone(),
+                            claim: None,
                             actor: event.actor.clone(),
                             run: event.run.clone(),
                             written_at: event.imported_source_time.or(event.written_at),
@@ -937,13 +947,17 @@ impl State {
                     held.revisions += 1;
                     held.written_at = event.imported_source_time.or(event.written_at);
                     held.history.push(Revision {
-                        claim: claim.clone(),
+                        claim: None,
                         actor: event.actor.clone(),
                         run: event.run.clone(),
                         written_at: held.written_at,
                         position,
                     });
                     self.index_record(record, Some(&before), claim);
+                    let held = self.records.get_mut(record).expect("the revised record");
+                    if let Some(previous) = held.history.iter_mut().rev().nth(1) {
+                        previous.claim.get_or_insert(before);
+                    }
                     self.note_change(
                         &claim.home,
                         None,
@@ -1644,14 +1658,15 @@ impl State {
         self.payload
     }
 
-    /// Counts revision content/details, object bodies, observed snapshots and field-write values (stream keys once), including current copies.
+    /// Counts retained revision content/details, object bodies, observed snapshots and field-write values (stream keys once).
     /// Excludes skeletons, declarations, displaced payload, receipts, app stamps, retirement and merge history.
     pub fn history_payload_bytes(&self) -> u64 {
         let mut bytes = self
             .records
             .values()
             .flat_map(|r| &r.history)
-            .map(|r| claim_bytes(&r.claim))
+            .filter_map(|r| r.claim.as_ref())
+            .map(claim_bytes)
             .sum::<u64>();
         for version in self.versions.values().flatten() {
             bytes += object_bytes(&version.body);

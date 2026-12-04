@@ -329,7 +329,7 @@ impl Metrics {
         let history_payload_bytes = Gauge::default();
         registry.register(
             "jojobot_history_payload_bytes",
-            "Bytes of revision content/details, object bodies, observed snapshots and field-write values in claims State history, including current copies and each stream key once; excludes skeletons, allocation overhead, declarations, displaced payload, receipts, app stamps, retirement and merge history",
+            "Bytes of revision content/details, object bodies, observed snapshots and field-write values in claims State history, excluding the newest revision body and counting each stream key once; excludes skeletons, allocation overhead, declarations, displaced payload, receipts, app stamps, retirement and merge history",
             history_payload_bytes.clone(),
         );
         let payload_records = Gauge::default();
@@ -959,17 +959,6 @@ mod tests {
             .unwrap()
             .written()
             .unwrap();
-        let fact = memory
-            .writes
-            .capture(jojobot_domain::memory::NewFact::about(
-                subject.clone(),
-                "first wording",
-                jiff::civil::date(2026, 1, 1),
-            ))
-            .await
-            .unwrap()
-            .written()
-            .unwrap();
         let mut metrics = Metrics::new();
         metrics.refresh_every = Duration::ZERO;
         metrics.watch_reads(reads_of(&memory));
@@ -984,8 +973,23 @@ mod tests {
                 .parse()
                 .unwrap()
         };
+        let baseline = bytes(&metrics.scrape(&ports).await);
+        let fact = memory
+            .writes
+            .capture(jojobot_domain::memory::NewFact::about(
+                subject.clone(),
+                "first wording",
+                jiff::civil::date(2026, 1, 1),
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
         let before = bytes(&metrics.scrape(&ports).await);
-        assert!(before >= 13, "the initial wording is held in history");
+        assert_eq!(
+            before, baseline,
+            "the newest wording reuses the current body"
+        );
         memory
             .writes
             .update_fact(
@@ -1004,8 +1008,8 @@ mod tests {
         let after = bytes(&metrics.scrape(&ports).await);
         assert_eq!(
             after - before,
-            22,
-            "the full new wording and details join history"
+            13,
+            "the earlier wording joins retained history"
         );
         println!("history payload bytes: before={before}, after={after}");
     }

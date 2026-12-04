@@ -221,11 +221,12 @@ fn a_claim_keeps_every_write_of_it_oldest_first() {
         None,
         archived("r1", "f1", "work:alpha"),
     ));
+    let current = &state.record(&record("r1")).unwrap().claim;
     let chain = state.claim_history(&record("r1"));
     assert_eq!(
         chain
             .iter()
-            .map(|w| w.claim.content.as_str())
+            .map(|w| w.body(current).content.as_str())
             .collect::<Vec<_>>(),
         vec!["first", "second", "taken back"]
     );
@@ -236,17 +237,17 @@ fn a_claim_keeps_every_write_of_it_oldest_first() {
         Some(moment("2026-02-01T00:00:00Z")),
         "the first write keeps the moment of its source too"
     );
-    assert_eq!(chain[1].claim.provenance, Provenance::Observation);
+    assert_eq!(chain[1].body(current).provenance, Provenance::Observation);
     assert_eq!(
         chain[1].written_at,
         Some(moment("2026-03-01T00:00:00Z")),
         "an imported write keeps the moment of its source"
     );
-    assert_eq!(chain[2].claim.status, FactStatus::Archived);
+    assert_eq!(chain[2].body(current).status, FactStatus::Archived);
     assert_eq!(chain[2].written_at, Some(moment("2026-04-03T00:00:00Z")));
     assert_eq!(
         state.record(&record("r1")).map(|r| &r.claim),
-        Some(&chain[2].claim),
+        Some(chain[2].body(current)),
         "the last write is the claim now"
     );
 }
@@ -788,4 +789,66 @@ fn an_imported_write_with_an_empty_list_reads_as_not_kept() {
     let native = only("f4");
     assert_eq!(native.refs, Some(Vec::new()), "native, empty refs");
     assert_eq!(native.stands_for, Some(Vec::new()), "native, empty mark");
+}
+
+#[tokio::test]
+async fn newest_claim_wording_is_held_once_and_history_keeps_edits() {
+    use crate::memory::{FactPatch, NewEntity, NewFact};
+    let (writes, reads, port) = crate::memory::testing::state_log::state_log();
+    let subject = EntityId("thing:alpha".into());
+    let actor = EntityId("bot:beta".into());
+    for (id, name) in [(subject.clone(), "Alpha"), (actor.clone(), "Beta")] {
+        writes
+            .add_entity(NewEntity::new(id, name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let bytes = || port.0.lock().unwrap().history_payload_bytes();
+    let baseline = bytes();
+    let fact = writes
+        .capture(NewFact::about(
+            subject.clone(),
+            "first wording",
+            jiff::civil::date(2026, 1, 1),
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    writes
+        .update_fact(
+            &fact.address(),
+            FactPatch {
+                content: Some("new wording".into()),
+                ..Default::default()
+            },
+            &actor,
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let history = reads.claim_history(&fact.address()).await.unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .map(|w| w.content.as_str())
+            .collect::<Vec<_>>(),
+        ["first wording", "new wording"]
+    );
+    assert_eq!(
+        reads.claim_histories(&subject).await.unwrap()[&fact.id],
+        history
+    );
+    assert_eq!(
+        bytes() - baseline,
+        13,
+        "only the earlier wording is retained in history"
+    );
+    let encoded = serde_json::to_vec(&*port.0.lock().unwrap()).unwrap();
+    *port.0.lock().unwrap() = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(bytes() - baseline, 13);
+    assert_eq!(reads.claim_history(&fact.address()).await.unwrap(), history);
 }

@@ -363,8 +363,18 @@ fn a_head_that_differs_from_its_last_write_rides_on_that_write() {
 /// fill. The case below replays into a State and compares the claim history with
 /// the write bodies: the history holds the head, differs from the newest write body
 /// in that one field only, and keeps the write's own actor, run and moment.
-fn history_of<'a>(state: &'a State, home: &str, local: &str) -> &'a [Revision] {
-    state.claim_history(&record_id(&object(home), local))
+fn history_of(state: &State, home: &str, local: &str) -> Vec<Revision> {
+    let id = record_id(&object(home), local);
+    let current = &state.record(&id).unwrap().claim;
+    state
+        .claim_history(&id)
+        .iter()
+        .map(|write| {
+            let mut resolved = write.clone();
+            resolved.claim = Some(write.body(current).clone());
+            resolved
+        })
+        .collect()
 }
 
 fn assert_history_follows_writes(
@@ -405,15 +415,16 @@ fn assert_history_follows_writes(
     }
     for (revision, write) in history.iter().zip(&fact.writes).take(history.len() - 1) {
         assert_eq!(
-            revision.claim, write.claim,
+            revision.claim.as_ref().unwrap(),
+            &write.claim,
             "an earlier write keeps its body"
         );
     }
     // The newest entry is the head, and it differs from the newest write body in
     // the one field the test names, nowhere else.
     let newest = history.last().unwrap();
-    assert_eq!(newest.claim, fact.head);
-    let mut folded = newest.claim.clone();
+    assert_eq!(newest.claim.as_ref().unwrap(), &fact.head);
+    let mut folded = newest.claim.clone().unwrap();
     differing(&mut folded);
     differing(&mut newest_body);
     assert_eq!(
@@ -455,7 +466,14 @@ fn a_head_equal_to_its_last_write_adds_no_event_and_no_body() {
     };
     let state = state_of(&rows);
     assert_eq!(history_of(&state, "k1", "f1").len(), 1);
-    assert_eq!(history_of(&state, "k1", "f1")[0].claim.content, "same");
+    assert_eq!(
+        history_of(&state, "k1", "f1")[0]
+            .claim
+            .as_ref()
+            .unwrap()
+            .content,
+        "same"
+    );
 }
 
 #[test]

@@ -760,7 +760,16 @@ async fn calibration_histories(pool: &sqlx::MySqlPool) -> ClaimHistories {
     records
         .into_iter()
         .map(|record| {
-            let history = state.claim_history(&record).to_vec();
+            let current = &state.record(&record).unwrap().claim;
+            let history = state
+                .claim_history(&record)
+                .iter()
+                .map(|revision| {
+                    let mut resolved = revision.clone();
+                    resolved.claim = Some(revision.body(current).clone());
+                    resolved
+                })
+                .collect();
             (record, history)
         })
         .collect()
@@ -804,13 +813,24 @@ fn assert_claim_calibration(
             history.as_slice(),
             "calibration preserves every prior revision of {record:?}"
         );
-        let prior = &history.last().expect("a claim has a revision").claim;
+        let prior = history
+            .last()
+            .expect("a claim has a revision")
+            .claim
+            .as_ref()
+            .unwrap();
         let padded_bytes =
             bytes.max(prior.content.len() + prior.details.as_ref().map_or(0, String::len));
         for revision in &grown[history.len()..] {
             assert_eq!(
-                revision.claim.content.len()
-                    + revision.claim.details.as_ref().map_or(0, String::len),
+                revision.claim.as_ref().unwrap().content.len()
+                    + revision
+                        .claim
+                        .as_ref()
+                        .unwrap()
+                        .details
+                        .as_ref()
+                        .map_or(0, String::len),
                 padded_bytes,
                 "padded body size for {record:?}"
             );

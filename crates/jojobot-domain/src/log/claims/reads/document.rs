@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::{ObjectBody, ObjectVersion, Revision, State};
 use crate::actor::Actor;
-use crate::log::claims::ObjectSnapshot;
+use crate::log::claims::{ClaimBody, ObjectSnapshot};
 use crate::log::{ObjectId, RecordId};
 use crate::memory::{
     ClaimWrite, Edge, EdgeShape, EntityId, EntitySnapshot, EntityVersion, FactAddress, FactId,
@@ -34,8 +34,8 @@ fn address_of(state: &State, record: &RecordId) -> Option<FactAddress> {
     ))
 }
 
-fn claim_write(state: &State, ordinal: usize, write: &Revision) -> ClaimWrite {
-    let claim = &write.claim;
+fn claim_write(state: &State, ordinal: usize, write: &Revision, current: &ClaimBody) -> ClaimWrite {
+    let claim = write.body(current);
     // **An imported write's empty list is "not kept"**: the import wrote an empty
     // list for a write kept before the store recorded them, so the log cannot say it
     // pointed at nothing. Every other write, and an imported write that holds a
@@ -167,7 +167,7 @@ impl State {
         self.claim_history(record)
             .iter()
             .enumerate()
-            .map(|(at, write)| claim_write(self, at + 1, write))
+            .map(|(at, write)| claim_write(self, at + 1, write, &self.records[record].claim))
             .collect()
     }
 
