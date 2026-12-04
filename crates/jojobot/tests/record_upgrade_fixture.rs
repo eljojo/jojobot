@@ -42,6 +42,11 @@ impl RecordingSurface {
                     .map(|(kind, slug)| format!("{kind}:{slug}")),
                 "rename_entity" => args["to"].as_str().map(str::to_owned),
                 "capture" => args["subject"].as_str().map(str::to_owned),
+                "start_here" if body["session"]["claim"]["status"] == "taken" => {
+                    body["session"]["claim"]["role"]
+                        .as_str()
+                        .map(|role| format!("role:{role}"))
+                }
                 _ => None,
             };
             if let Some(handle) = handle {
