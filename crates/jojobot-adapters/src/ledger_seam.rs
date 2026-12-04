@@ -42,6 +42,9 @@ mod write_port;
 pub(crate) use write_port::{SeamPort, WriterPort};
 
 #[cfg(test)]
+mod capture_io_tests;
+
+#[cfg(test)]
 mod claims_tests;
 
 #[cfg(test)]
