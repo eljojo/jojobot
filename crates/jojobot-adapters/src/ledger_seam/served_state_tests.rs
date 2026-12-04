@@ -16,6 +16,79 @@ use super::logstore_tests::booted;
 use crate::served_state::{LeaseSource, ServedState};
 use crate::writer::Writer;
 
+/// A served reader can pass another reader; a committed apply still waits for it.
+#[tokio::test]
+async fn seam_readers_overlap_while_apply_waits() {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let seam = booted(&InMemoryLog::default()).await;
+    let claims = super::logstore_tests::creating(&seam, "person:alpha", "alpha");
+    let runtime = tokio::runtime::Handle::current();
+    let waits = seam_histogram(0, "count");
+    let (started, start) = mpsc::channel();
+    let (finished, finish) = mpsc::channel();
+    let (applied, apply_done) = mpsc::channel();
+    let a = seam.clone();
+    let reader_a = std::thread::spawn(move || {
+        a.read_claims_served(&mut |_| {
+            started.send(Instant::now()).unwrap();
+            std::thread::sleep(Duration::from_millis(200));
+        })
+    });
+    let start = start.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(10));
+    let b = seam.clone();
+    let reader_b = std::thread::spawn(move || {
+        let began = Instant::now();
+        b.read_claims_served(&mut |_| finished.send(began.elapsed()).unwrap())
+    });
+    // Queue apply only after B has had its chance: Linux blocks new readers behind a writer.
+    let elapsed = finish.recv_timeout(Duration::from_millis(50));
+    let writer = std::thread::spawn(move || {
+        runtime
+            .block_on(seam.submit(vec![], claims, super::fixtures::at(1)))
+            .expect("the writer commits");
+        applied.send(Instant::now()).unwrap();
+    });
+    let early_apply = apply_done.recv_timeout(Duration::from_millis(50));
+    assert!(reader_a.join().unwrap());
+    assert!(reader_b.join().unwrap());
+    writer.join().unwrap();
+    assert!(elapsed.is_ok(), "B waited for A: {elapsed:?}");
+    assert!(elapsed.unwrap() < Duration::from_millis(50));
+    assert!(seam_histogram(0, "count") > waits);
+    assert!(early_apply.is_err(), "apply passed a held reader");
+    assert!(apply_done.recv().unwrap().duration_since(start) >= Duration::from_millis(200));
+}
+
+fn seam_histogram(index: usize, suffix: &str) -> f64 {
+    let family = &crate::observe::SEAM_LOCK_HISTOGRAMS[index];
+    drop(family.get_or_create(&[("site", "served_read")]));
+    let mut registry = prometheus_client::registry::Registry::default();
+    registry.register("seam", "", family.clone());
+    let mut text = String::new();
+    prometheus_client::encoding::text::encode(&mut text, &registry).unwrap();
+    text.lines()
+        .find(|line| line.starts_with(&format!("seam_{suffix}{{site=\"served_read\"}} ")))
+        .unwrap_or_else(|| panic!("missing {suffix}: {text}"))
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn seam_hold_histogram_measures_the_callback() {
+    let seam = booted(&InMemoryLog::default()).await;
+    let before = seam_histogram(1, "sum");
+    assert!(seam.read_claims_served(&mut |_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }));
+    assert!(seam_histogram(1, "sum") - before >= 0.020);
+}
+
 /// A heartbeat home a case takes down and counts the reads of.
 struct Home {
     down: Arc<AtomicBool>,

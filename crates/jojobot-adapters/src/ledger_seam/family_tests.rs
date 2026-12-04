@@ -1231,7 +1231,7 @@ async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
 async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    let before = seam.lock().applied;
+    let before = seam.lock("repair").0.applied;
     let members = mail();
     seam.submit_members(None, vec![spent()], claims_events(), members.clone(), at(1))
         .await
@@ -1241,20 +1241,20 @@ async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     // Re-enter the post-append boundary with the first mail member already applied.
     // The log itself remains the valid batch the writer emitted.
     {
-        let mut held = seam.lock();
+        let (mut held, _hold) = seam.lock_mut("repair");
         held.applied = before;
         held.projection.mail = Default::default();
         held.projection.apply(&members[0], range.first).unwrap();
     }
     seam.applied_commit(&[], &[], &members, range.first.0, false, range.last);
-    assert_eq!(seam.lock().applied, before);
+    assert_eq!(seam.lock("repair").0.applied, before);
     assert!(seam.behind(), "a failed apply must require recovery");
     assert!(!seam.lend_families(&mut |_, _| panic!("partial image was lent")));
     assert!(!seam.read_claims_served(&mut |_| panic!("partial claims were lent")));
     seam.settle().await.unwrap();
     assert!(!seam.behind());
     assert_applied(&seam);
-    assert_eq!(seam.lock().applied, range.last);
+    assert_eq!(seam.lock("repair").0.applied, range.last);
 }
 
 #[tokio::test]

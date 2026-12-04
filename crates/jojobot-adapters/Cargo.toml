@@ -18,6 +18,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.10"
 jiff = { workspace = true }
+prometheus-client = "0.25"
 # The search projection: an in-RAM full-text index over facts, entities and prose.
 tantivy = { workspace = true }
 tracing = { workspace = true }

@@ -19,7 +19,8 @@
 //! **A batch is a list of members**, so a later family can add its events to the
 //! same transaction's batch before it is sealed.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::Instant;
 
 use jiff::Timestamp;
 use jojobot_domain::log::claims::ClaimEvent;
@@ -115,6 +116,25 @@ pub(crate) const CLAIMS_IMPORT_PREFIX: &str = "claims-import:";
 /// Bounds the encoded import row and a replay page of READ_BOUND batches.
 const CLAIMS_IMPORT_BATCH_SIZE: usize = 128;
 
+struct HoldTimer(Instant, prometheus_client::metrics::histogram::Histogram);
+
+impl Drop for HoldTimer {
+    fn drop(&mut self) {
+        self.1.observe(self.0.elapsed().as_secs_f64());
+    }
+}
+
+fn measured<T>(site: &'static str, take: impl FnOnce() -> T) -> (T, HoldTimer) {
+    let [wait, hold] = crate::observe::SEAM_LOCK_HISTOGRAMS
+        .each_ref()
+        .map(|family| family.get_or_create(&[("site", site)]).clone());
+    let started = Instant::now();
+    let guard = take();
+    let acquired = Instant::now();
+    wait.observe(acquired.duration_since(started).as_secs_f64());
+    (guard, HoldTimer(acquired, hold))
+}
+
 struct Held {
     /// **The claims family's state, held beside the ledgers'.** One replay of the
     /// log fills both, because the log holds every family's members and a batch
@@ -186,7 +206,7 @@ pub(crate) struct Seam {
     /// **The rows' own log**, for the families that still stage a batch inside a SQL
     /// transaction until 9.3.6. None over a store that has no rows.
     rows: Option<DoltLog>,
-    held: Mutex<Held>,
+    held: RwLock<Held>,
     /// **The teaching half of the State the boot restored, with the position the boot restored
     /// it at**, held for the teaching ledger to take once. One boot serves every family, so the
     /// teaching ledger does not boot again. The position stays the boot's: the seam's own cursor
@@ -326,13 +346,21 @@ impl Pending {
 
     pub(crate) fn unknown(self) {
         self.staged.unknown();
-        self.seam.lock().behind = true;
+        self.seam.lock_mut("repair").0.behind = true;
     }
 }
 
 impl Seam {
-    fn lock(&self) -> MutexGuard<'_, Held> {
-        self.held.lock().expect("the ledger state is not poisoned")
+    fn lock(&self, site: &'static str) -> (RwLockReadGuard<'_, Held>, HoldTimer) {
+        measured(site, || {
+            self.held.read().expect("the ledger state is not poisoned")
+        })
+    }
+
+    fn lock_mut(&self, site: &'static str) -> (RwLockWriteGuard<'_, Held>, HoldTimer) {
+        measured(site, || {
+            self.held.write().expect("the ledger state is not poisoned")
+        })
     }
 
     /// The rows' own log, for a write that stages in a transaction.
@@ -354,7 +382,7 @@ impl Seam {
         imported: bool,
         last: Position,
     ) {
-        let mut held = self.lock();
+        let (mut held, _hold) = self.lock_mut("apply");
         for event in events {
             if let Err(error) = held.projection.ledger.apply(event) {
                 // The events were built from this state, so this does not happen;
@@ -514,7 +542,7 @@ impl Seam {
         let part = reservation
             .part()
             .map(|name| (name.to_string(), reservation.note().map(str::to_string)));
-        let held = self.lock();
+        let (held, _hold) = self.lock("repair");
         match sql::prepared() {
             Some(prepared) => jojobot_domain::request::events::spend(
                 &held.projection.ledger,
@@ -548,12 +576,13 @@ impl Seam {
         let members = self.checked_members(members)?;
         for attempt in 0..2 {
             let (all, key) = self.with_receipt(receipt, &events, at)?;
-            self.lock()
+            self.lock("repair")
+                .0
                 .projection
                 .ledger
                 .check(&all)
                 .map_err(|error| LedgerError::Refused(error.to_string()))?;
-            let head = self.lock().applied;
+            let head = self.lock("repair").0.applied;
             let batch = Self::seal(head.0, &all, &claims, &members, at, None)?;
             match self.store.append(head, &batch).await {
                 Ok(Append::Committed(range)) => {
@@ -573,7 +602,7 @@ impl Seam {
                     ));
                 }
                 Ok(Append::Indeterminate) | Err(jojobot_domain::log::LogError::Indeterminate) => {
-                    self.lock().behind = true;
+                    self.lock_mut("repair").0.behind = true;
                     // **A lost acknowledgement is recovered in this job**, before the
                     // answer: the store fences the connection that sent the write, and the
                     // catch-up reads what the log holds, so a read that follows is not
@@ -588,13 +617,13 @@ impl Seam {
                     if attempt == 1 {
                         break;
                     }
-                    let before = self.lock().caught_up_members;
+                    let before = self.lock("repair").0.caught_up_members;
                     self.catch_up().await?;
                     // **Another family's batch moved the head, and sealing again is safe**:
                     // the State this write was built on is the State now. A batch of this
                     // family's own moved it past what the write was decided over, so the
                     // caller decides it again (rule 130: a second writer is never papered over).
-                    if self.lock().caught_up_members != before {
+                    if self.lock("repair").0.caught_up_members != before {
                         return Err(LedgerError::Conflict);
                     }
                 }
@@ -623,7 +652,7 @@ impl Seam {
         settled.map_err(refused)?;
         let seam = Box::pin(Self::booted(log, pool, writer.boot_migrations())).await?;
         seam.catch_up().await?;
-        crate::claims_log::report_replay(&seam.lock().projection.claims);
+        crate::claims_log::report_replay(&seam.lock("repair").0.projection.claims);
         Ok(seam)
     }
 
@@ -679,7 +708,7 @@ impl Seam {
         Ok(Arc::new(Self {
             store,
             rows,
-            held: Mutex::new(Held {
+            held: RwLock::new(Held {
                 projection: booted,
                 applied: position,
                 claims_applied,
@@ -722,7 +751,7 @@ impl Seam {
     /// Apply every committed batch after the position applied through.
     pub(crate) async fn catch_up(&self) -> Result<(), LedgerError> {
         {
-            let mut held = self.lock();
+            let (mut held, _hold) = self.lock_mut("repair");
             if held.replay_required {
                 // A failed batch may have changed any family. Replaying its tail over
                 // that partial image can apply an event twice.
@@ -734,19 +763,19 @@ impl Seam {
             }
         }
         loop {
-            let from = self.lock().applied;
+            let from = self.lock("repair").0.applied;
             let batches = self
                 .store
                 .read_from(from, READ_BOUND)
                 .await
                 .map_err(refused)?;
             if batches.is_empty() {
-                let mut held = self.lock();
+                let (mut held, _hold) = self.lock_mut("repair");
                 held.behind = false;
                 held.replay_required = false;
                 return Ok(());
             }
-            let mut held = self.lock();
+            let (mut held, _hold) = self.lock_mut("repair");
             for batch in batches {
                 #[cfg(test)]
                 self.reread
@@ -859,7 +888,7 @@ impl Seam {
     ) -> Result<Pending, LedgerError> {
         self.settle().await?;
         self.settle_claims().await?;
-        if self.lock().claims_import {
+        if self.lock("repair").0.claims_import {
             return Err(LedgerError::Refused(
                 "the log already holds a completed claims import".into(),
             ));
@@ -932,12 +961,13 @@ impl Seam {
         events: &[LedgerEvent],
         claims: &[Event<ClaimEvent>],
     ) -> Result<(), LedgerError> {
-        if self.lock().behind {
+        if self.lock("repair").0.behind {
             self.catch_up().await?;
         }
         // **A batch the state cannot apply never reaches the log.** Boot replays
         // the log and nothing takes an event back out of it.
-        self.lock()
+        self.lock("repair")
+            .0
             .projection
             .ledger
             .check(events)
@@ -951,7 +981,7 @@ impl Seam {
             // **The import is known from its event as well as its batch id**: a state
             // that did not replay the batch still holds the event.
             let imported = {
-                let held = self.lock();
+                let (held, _hold) = self.lock("repair");
                 held.claims_import || held.projection.claims.import_completed()
             };
             if !imported {
@@ -974,7 +1004,8 @@ impl Seam {
                     .map_err(|error| LedgerError::Refused(error.to_string()))
             })
             .collect::<Result<_, _>>()?;
-        self.lock()
+        self.lock("repair")
+            .0
             .projection
             .claims
             .check(&claims)
@@ -982,7 +1013,8 @@ impl Seam {
         Ok(claims)
     }
     fn checked_members(&self, members: Vec<Member>) -> Result<Vec<Member>, LedgerError> {
-        self.lock()
+        self.lock("repair")
+            .0
             .projection
             .check_members(&members)
             .map_err(|error| LedgerError::Refused(error.to_string()))?;
@@ -1042,7 +1074,7 @@ impl Seam {
         let Some(envelope) = claims.first().cloned() else {
             return claims;
         };
-        let held = self.lock();
+        let (held, _hold) = self.lock("repair");
         let payloads: Vec<ClaimEvent> = claims.iter().map(|event| event.payload.clone()).collect();
         let declared = held.projection.claims.declared_types();
         // **The day is the server's moment of the batch**, never the wall clock.
@@ -1092,14 +1124,14 @@ impl Seam {
 
     /// Bring the held state up to the log when a commit's outcome was not known.
     pub(crate) async fn settle(&self) -> Result<(), LedgerError> {
-        if self.lock().behind {
+        if self.lock("repair").0.behind {
             self.catch_up().await?;
         }
         Ok(())
     }
 
     pub(crate) fn behind(&self) -> bool {
-        self.lock().behind
+        self.lock("repair").0.behind
     }
 
     pub(crate) async fn appended(
@@ -1120,7 +1152,7 @@ impl Seam {
     /// against, and it is the next commit; until then the cases read it.
     #[allow(dead_code)]
     pub(crate) fn claims_behind(&self) -> bool {
-        self.lock().claims_unreadable.is_some()
+        self.lock("repair").0.claims_unreadable.is_some()
     }
 
     /// **Bring the claims state up to the log again** when it stopped behind it.
@@ -1128,21 +1160,21 @@ impl Seam {
     /// holds now, and then the batches after it; nothing is applied from a batch
     /// that still cannot be read, and the error says why the state is behind.
     pub(crate) async fn settle_claims(&self) -> Result<(), LedgerError> {
-        if self.lock().claims_unreadable.is_none() {
+        if self.lock("repair").0.claims_unreadable.is_none() {
             return Ok(());
         }
         loop {
-            let from = self.lock().claims_applied;
+            let from = self.lock("repair").0.claims_applied;
             let batches = self
                 .store
                 .read_from(from, READ_BOUND)
                 .await
                 .map_err(refused)?;
             if batches.is_empty() {
-                self.lock().claims_unreadable = None;
+                self.lock_mut("repair").0.claims_unreadable = None;
                 return Ok(());
             }
-            let mut held = self.lock();
+            let (mut held, _hold) = self.lock_mut("repair");
             for batch in &batches {
                 if is_claims_import(batch) {
                     held.claims_import = true;
@@ -1173,11 +1205,11 @@ impl Seam {
 
     /// Read the held state.
     pub(crate) fn read<T>(&self, read: impl FnOnce(&State) -> T) -> T {
-        read(&self.lock().projection.ledger)
+        read(&self.lock("ledger_read").0.projection.ledger)
     }
 
     pub(crate) fn lend_families(&self, read: &mut dyn FnMut(&Projection, Position)) -> bool {
-        let held = self.lock();
+        let (held, _hold) = self.lock("family_lend");
         if held.replay_required || held.claims_unreadable.is_some() || !held.claims_import {
             return false;
         }
@@ -1195,7 +1227,7 @@ impl Seam {
         &self,
         read: &mut dyn FnMut(&jojobot_domain::log::claims::State),
     ) -> bool {
-        let held = self.lock();
+        let (held, _hold) = self.lock("served_read");
         if held.replay_required || held.claims_unreadable.is_some() || !held.claims_import {
             return false;
         }
@@ -1212,7 +1244,7 @@ impl Seam {
         if let Some(state) = sql::prepared() {
             return read(&state.lock().expect("the prepared state is not poisoned"));
         }
-        read(&self.lock().projection.claims)
+        read(&self.lock("served_read").0.projection.claims)
     }
 }
 

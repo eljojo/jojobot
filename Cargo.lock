@@ -1587,6 +1587,7 @@ dependencies = [
  "jojobot-ports",
  "jojobot-roster",
  "libc",
+ "prometheus-client",
  "schemars",
  "serde",
  "serde_json",

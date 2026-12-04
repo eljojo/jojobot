@@ -284,6 +284,10 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                 }
                 "outcome" => ends.contains(value.as_str()),
                 "rail" => matches!(value.as_str(), "teachings"),
+                "site" => matches!(
+                    value.as_str(),
+                    "served_read" | "family_lend" | "ledger_read" | "apply" | "repair"
+                ),
                 "operation" => {
                     use jojobot_adapters::observe::TeachingOperation;
                     TeachingOperation::ALL.iter().any(|op| op.as_str() == value)
@@ -320,6 +324,12 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
         }
     }
 
+    for family in [
+        "jojobot_seam_lock_wait_seconds",
+        "jojobot_seam_lock_hold_seconds",
+    ] {
+        assert!(has(&all, family, &[("site", "served_read")]), "{text}");
+    }
     assert!(has(&all, "jojobot_build", &[]), "{text}");
     assert!(
         has(

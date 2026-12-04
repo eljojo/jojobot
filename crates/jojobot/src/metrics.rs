@@ -15,6 +15,7 @@
 //! nothing to the store; a gauge that needs a store read reads it once, with a
 //! timeout, and a read that fails or runs out of time is a metric saying so.
 
+use jojobot_adapters::observe::SEAM_LOCK_HISTOGRAMS;
 use jojobot_domain::log::mail::Mail;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -251,6 +252,13 @@ impl Default for Metrics {
 impl Metrics {
     pub fn new() -> Self {
         let mut registry = Registry::default();
+        for (name, histogram) in ["wait", "hold"].into_iter().zip(&*SEAM_LOCK_HISTOGRAMS) {
+            registry.register(
+                format!("jojobot_seam_lock_{name}_seconds"),
+                "Seam lock duration by caller site",
+                histogram.clone(),
+            );
+        }
         let http_requests = Family::<RouteStatus, Counter>::default();
         registry.register(
             "jojobot_http_requests",
