@@ -75,29 +75,41 @@ impl State {
         }
         #[cfg(test)]
         State::note_build();
-        let id = self.handle_of(object)?;
+        let members = std::iter::once((object, body)).chain(
+            self.folded_under
+                .get(object)
+                .into_iter()
+                .flatten()
+                .filter_map(|folded| self.objects.get(folded).map(|body| (folded, body))),
+        );
+        self.named_rows(members)
+            .into_iter()
+            .find(|row| row.merged_into.is_none())
+    }
+
+    fn named_rows<'a>(
+        &self,
+        objects: impl IntoIterator<Item = (&'a ObjectId, &'a ObjectBody)>,
+    ) -> Vec<memory::Entity> {
+        let mut rows: Vec<_> = objects
+            .into_iter()
+            .filter_map(|(object, body)| {
+                let mut row = self.entity_row(body, self.own_handle_of(object)?)?;
+                row = self.overlaid_row(object, row);
+                row.merged_into = self
+                    .redirects
+                    .get(object)
+                    .map(|survivor| self.handle_worn_by(survivor));
+                Some(row)
+            })
+            .collect();
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
         // **The names the survivor answers to for what was folded into it**, by the one
         // function every store names them with: each folded thing's name and then its
         // aliases, in handle order, a name the survivor already answers to left out.
-        let row = self.entity_row(body, id)?;
-        let mut rows = vec![self.overlaid_row(object, row)];
-        for folded in self.folded_under.get(object).into_iter().flatten() {
-            let Some(folded_body) = self.objects.get(folded) else {
-                continue;
-            };
-            let Some(mut row) = self.entity_row(folded_body, self.handle_worn_by(folded)) else {
-                continue;
-            };
-            row.merged_into = self
-                .redirects
-                .get(folded)
-                .map(|into| self.handle_worn_by(into));
-            rows.push(row);
-        }
-        if rows.len() > 1 {
-            let _ = memory::with_folded_names(&mut rows);
-        }
-        rows.into_iter().next()
+        // A fold that loops names nobody, and the rows stay as they are.
+        let _ = memory::with_folded_names(&mut rows);
+        rows
     }
 
     /// **A supplied record as the build ships it**, with no overlay laid over it,
@@ -178,23 +190,7 @@ impl State {
     fn listing_where(&self) -> Vec<memory::Entity> {
         #[cfg(any(test, feature = "testing"))]
         LISTINGS_EXAMINED.with(|n| n.set(n.get() + 1));
-        let mut rows: Vec<memory::Entity> = self
-            .objects
-            .iter()
-            .filter_map(|(object, body)| {
-                let mut row = self.entity_row(body, self.own_handle_of(object)?)?;
-                row = self.overlaid_row(object, row);
-                row.merged_into = self
-                    .redirects
-                    .get(object)
-                    .map(|survivor| self.handle_worn_by(survivor));
-                Some(row)
-            })
-            .collect();
-        rows.sort_by(|a, b| a.id.cmp(&b.id));
-        // A fold that loops names nobody, and the rows stay as they are.
-        let _ = memory::with_folded_names(&mut rows);
-        rows
+        self.named_rows(self.objects.iter())
     }
 
     /// **The handles things no longer wear**, each with the badge of the thing that

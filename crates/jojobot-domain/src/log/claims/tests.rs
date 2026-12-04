@@ -1421,3 +1421,109 @@ fn the_claims_served_follow_the_newest_merge_event_for_a_claim() {
         "and not where the older event put them"
     );
 }
+
+/// **A thing reads back the same row through `entity` and through `listing`**, the
+/// names of what was folded into it included: a flat fold, a chain of folds, and a
+/// folded name the survivor already wears.
+#[test]
+fn entity_and_listing_serve_one_thing_with_the_same_names() {
+    let named = |handle: &str, name: &str, alias: &str| {
+        vec![
+            ClaimEvent::ObjectCreated {
+                object: object(handle),
+                body: ObjectBody {
+                    aliases: vec![alias.to_string()],
+                    ..body("thing", name)
+                },
+            },
+            ClaimEvent::AddressBound {
+                object: object(handle),
+                address: handle.to_string(),
+            },
+        ]
+    };
+    let fold = |folded: &str, survivor: &str| ClaimEvent::ObjectRedirected {
+        folded: object(folded),
+        survivor: object(survivor),
+    };
+    let mut state = replay(
+        &[
+            named("thing:alpha", "Alpha", "Alpha-nickname"),
+            named("thing:beta", "Beta", "Beta-nickname"),
+            named("thing:gamma", "Gamma", "gamma-nickname"),
+            named("thing:delta", "Delta", "ALPHA-NICKNAME"),
+            vec![
+                fold("thing:gamma", "thing:beta"),
+                fold("thing:beta", "thing:alpha"),
+                fold("thing:delta", "thing:alpha"),
+            ],
+        ]
+        .concat(),
+    );
+    declare_shipped_kinds(&mut state);
+    State::reset_listings_examined();
+    let listed = state.listing();
+    assert_eq!(State::listings_examined(), 1);
+    let alpha = memory::EntityId("thing:alpha".into());
+    let from_listing = listed.iter().find(|row| row.id == alpha).unwrap();
+    assert_eq!(
+        from_listing.folded_names,
+        ["Beta", "Beta-nickname", "Delta", "Gamma", "gamma-nickname"],
+        "the roster names the whole chain"
+    );
+    assert_eq!(&state.entity(&alpha).unwrap(), from_listing);
+    assert_eq!(State::listings_examined(), 1);
+}
+
+/// **A folded object with no handle of its own names nothing on its survivor, on
+/// either read, and takes no other folded name with it.** It never wore a handle,
+/// so no row is built for it: the names of what else was folded into the
+/// survivor are still served, on `entity` and on the listing alike.
+#[test]
+fn a_folded_object_with_no_handle_is_left_out_of_its_survivors_names_on_both_reads() {
+    let mut state = replay(&[
+        ClaimEvent::ObjectCreated {
+            object: object("thing:alpha"),
+            body: body("thing", "Alpha"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("thing:alpha"),
+            address: "thing:alpha".to_string(),
+        },
+        ClaimEvent::ObjectCreated {
+            object: object("thing:beta"),
+            body: ObjectBody {
+                aliases: vec!["Beta-nickname".to_string()],
+                ..body("thing", "Beta")
+            },
+        },
+        ClaimEvent::AddressBound {
+            object: object("thing:beta"),
+            address: "thing:beta".to_string(),
+        },
+        ClaimEvent::ObjectCreated {
+            object: object("thing:gamma"),
+            body: ObjectBody {
+                aliases: vec!["Gamma-nickname".to_string()],
+                ..body("thing", "Gamma")
+            },
+        },
+        ClaimEvent::ObjectRedirected {
+            folded: object("thing:beta"),
+            survivor: object("thing:alpha"),
+        },
+        ClaimEvent::ObjectRedirected {
+            folded: object("thing:gamma"),
+            survivor: object("thing:alpha"),
+        },
+    ]);
+    declare_shipped_kinds(&mut state);
+    let alpha = memory::EntityId("thing:alpha".into());
+    let listed = state.listing();
+    let from_listing = listed.iter().find(|row| row.id == alpha).unwrap();
+    assert_eq!(from_listing.folded_names, ["Beta", "Beta-nickname"]);
+    assert_eq!(
+        state.entity(&alpha).unwrap().folded_names,
+        from_listing.folded_names
+    );
+}
