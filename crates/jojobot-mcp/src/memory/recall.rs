@@ -936,71 +936,6 @@ fn values_json(objects: &[graph::Object], key: &str, most: usize) -> serde_json:
     body
 }
 
-/// **One key's writes on the wire, oldest first, with how many there are.**
-///
-/// The count is rendered beside them because counting is the question the
-/// substrate exists to answer, and a caller that has to length the list to
-/// answer it is a caller doing arithmetic jojobot already did.
-///
-/// A write that took the key off carries `cleared` instead of a value. A null
-/// `value` would say the same thing to a reader who already knew the
-/// convention, and nothing to one who did not.
-fn history_json(history: &graph::KeyHistory) -> serde_json::Value {
-    let mut body = serde_json::json!({
-        "key": history.key,
-        "count": history.total,
-        "shown": history.writes.len(),
-        "writes": history.writes.iter().map(|write| {
-            let mut rendered = serde_json::json!({
-                "record": write.fact.to_string(),
-                "recorded_at": write.recorded_at.to_string(),
-                "status": write.status.as_token(),
-                // **Who backed the claim this write arrived in, and how sure
-                // anyone was.** A value the user stated and one an assistant
-                // worked out are the same string, and a reader that cannot see
-                // the difference has to treat both alike.
-                "provenance": write.provenance.as_token(),
-                "standing": write.standing.as_token(),
-            });
-            if let Some(stamp) = &write.recorded_by {
-                rendered["recorded_by"] = super::wire::recorded_by_json(stamp);
-            }
-            // **Who made this write and in which run**, as a claim's history names
-            // them. Absent for a write an older build appended.
-            if let Some(writer) = write.writer.as_ref().and_then(|writer| writer.sender()) {
-                rendered["writer"] = writer.into();
-            }
-            if let Some(run) = &write.run {
-                rendered["run"] = run.as_str().into();
-            }
-            if let Some(fields) = rendered.as_object_mut() {
-                match &write.value {
-                    Some(value) => fields.insert("value".into(), value.as_str().into()),
-                    None => fields.insert("cleared".into(), true.into()),
-                };
-            }
-            rendered
-        }).collect::<Vec<_>>(),
-    });
-    // **A cut says so, and says the way past itself.** A window that quietly
-    // dropped the older writes would read as a complete history — the one
-    // reading a caller cannot check and would have no reason to doubt.
-    if let Some(fields) = body.as_object_mut()
-        && history.elided() > 0
-    {
-        fields.insert(
-            "older".into(),
-            format!(
-                "{} older writes are not here — ask again with a bigger history_most to reach \
-                 them",
-                history.elided()
-            )
-            .into(),
-        );
-    }
-    body
-}
-
 /// **The things a read could not read, each named with why**, in the shape
 /// `list_runs` names a run it could not read: `unreadable` holds the reason and
 /// `fix_by: person`, because stored damage is repaired by a person and no call a
@@ -1039,196 +974,6 @@ fn damaged_things_unreadable(error: &MemoryError) -> Option<serde_json::Value> {
         .map(|thing| (thing.clone(), error.clone()))
         .collect();
     Some(serde_json::json!({ "unreadable": unreadable_things_json(&named) }))
-}
-
-/// **One run's history on the wire.** A field comes back as the changes it went
-/// through, oldest first, each with its place in the run's order, what kind of
-/// change it was, when the store made the record and what was kept of it. A
-/// change that kept no value says what it was instead: a cleared field is
-/// `cleared`, and a key that changed is `changed` and never carries the key. The
-/// journal comes back as the wordings of each entry that was written more than
-/// once, with how many wordings the entry has in all. `count` is how many records
-/// there are and `shown` how many this part carries; what the part left out is
-/// named by [`fit_run_histories`].
-fn run_history_json(history: &graph::RunHistory) -> serde_json::Value {
-    use jojobot_domain::session::history::ChangeKind;
-    match history {
-        graph::RunHistory::Field {
-            field,
-            changes,
-            total,
-            ..
-        } => serde_json::json!({
-            "key": field,
-            "count": total,
-            "shown": changes.len(),
-            "writes": changes.iter().map(|change| {
-                let mut rendered = serde_json::json!({
-                    "position": change.ordinal,
-                    "change": change.changed.map(ChangeKind::as_token),
-                });
-                if let Some(fields) = rendered.as_object_mut() {
-                    if let Some(at) = change.written_at {
-                        fields.insert("written_at".into(), at.to_string().into());
-                    }
-                    match (&change.value, change.changed) {
-                        (Some(value), Some(ChangeKind::CharterTold)) => {
-                            fields.insert(
-                                "value".into(),
-                                jojobot_domain::session::told_in_words(value).into(),
-                            );
-                        }
-                        (Some(value), _) => {
-                            fields.insert("value".into(), value.as_str().into());
-                        }
-                        (None, Some(ChangeKind::Key)) => {
-                            fields.insert("changed".into(), true.into());
-                        }
-                        (None, _) => {
-                            fields.insert("cleared".into(), true.into());
-                        }
-                    }
-                }
-                rendered
-            }).collect::<Vec<_>>(),
-        }),
-        graph::RunHistory::Journal { entries, total, .. } => serde_json::json!({
-            "key": jojobot_domain::session::history::JOURNAL,
-            "count": total,
-            "shown": history.shown(),
-            "entries": entries.iter().map(|(entry, held, wordings)| serde_json::json!({
-                "entry": entry.as_str(),
-                "count": held,
-                "wordings": wordings.iter().map(|wording| {
-                    let mut rendered = serde_json::json!({
-                        "revision": wording.revision,
-                        "text": wording.text,
-                        "written_at": wording.written_at.to_string(),
-                    });
-                    if let (Some(fields), Some(touched)) = (rendered.as_object_mut(), wording.touched) {
-                        fields.insert("touched".into(), touched.to_string().into());
-                    }
-                    rendered
-                }).collect::<Vec<_>>(),
-            })).collect::<Vec<_>>(),
-        }),
-    }
-}
-
-/// **One claim's writes on the wire, oldest first, with how many there are.**
-///
-/// Each write carries the whole of what the claim said then, its place in the
-/// order, and **when it happened** — which is not when the claim first entered
-/// the store. A claim taken in last April and corrected in September has one
-/// first-recorded moment and two writes months apart.
-///
-/// A write kept before the substrate recorded a moment carries none, and it is
-/// absent rather than filled from the claim: a copied moment would report that
-/// year of corrections as one instant.
-fn record_history_json(history: &graph::ClaimHistory, details_asked: bool) -> serde_json::Value {
-    let mut body = serde_json::json!({
-        "record": history.record.to_string(),
-        "count": history.total,
-        "shown": history.writes.len(),
-        "writes": history.writes.iter().map(|write| {
-            let mut rendered = serde_json::json!({
-                "nth": write.ordinal,
-                // **When this write happened**, and absent for one kept before
-                // the substrate recorded it — never the claim's own moment
-                // standing in for it.
-                "written_at": write.written_at.map(|at| at.to_string()),
-                "content": write.content,
-                "recorded_at": write.recorded_at.to_string(),
-                // **What this write said about when the thing happened.**
-                // Versioned like everything else the write carries, so a claim
-                // that gained a day in a later edit reads apart from one that
-                // always had it — and a guessed day taken back leaves a trace.
-                "happened_at": write.happened_at.map(|day| day.to_string()),
-                "status": write.status.as_token(),
-                "provenance": write.provenance.as_token(),
-                "standing": write.standing.as_token(),
-            });
-            if let Some(fields) = rendered.as_object_mut() {
-                // **The run that made this write**, by its public name and never a
-                // key, as the versions of a thing's own row name it. Absent for a
-                // write no run made.
-                if let Some(run) = &write.session {
-                    fields.insert("run".into(), run.as_str().into());
-                }
-                // **A write's details are left out of a history unless the call
-                // asked**, the way a listing leaves them out; the answer counts them.
-                if let (Some(details), true) = (&write.details, details_asked) {
-                    fields.insert("details".into(), details.as_str().into());
-                }
-                if let Some(edge) = &write.edge {
-                    fields.insert(
-                        "edge".into(),
-                        wire::edge_json(edge),
-                    );
-                }
-                if let Some(source) = &write.derived_from {
-                    fields.insert("derived_from".into(), source.to_string().into());
-                }
-                if let Some(day) = &write.stale_after {
-                    fields.insert("stale_after".into(), day.to_string().into());
-                }
-                // **The receipt this write carried**, so the write that settled
-                // a claim says on what, after a reopening took it off the claim.
-                if let Some(receipt) = &write.receipt {
-                    fields.insert("receipt".into(), super::wire::settling_receipt_json(receipt));
-                }
-                // **The app that wrote this write**, by the one renderer a fact
-                // read uses. Absent for a write no app made.
-                if let Some(stamp) = &write.app_stamp {
-                    fields.insert("recorded_by".into(), super::wire::recorded_by_json(stamp));
-                }
-                // **What this write pointed at and stood for.** An empty list is
-                // a write that recorded none, and an absent key is a write kept
-                // before the store recorded them: the two read apart.
-                if let Some(refs) = &write.refs {
-                    fields.insert(
-                        "refs".into(),
-                        refs.iter().map(|named| named.as_str()).collect::<Vec<_>>().into(),
-                    );
-                }
-                if let Some(marked) = &write.stands_for {
-                    fields.insert(
-                        "stands_for".into(),
-                        marked.iter().map(|named| named.to_string()).collect::<Vec<_>>().into(),
-                    );
-                }
-            }
-            rendered
-        }).collect::<Vec<_>>(),
-    });
-    // **A cut says so, and says the way past itself** — the same rule the key
-    // history keeps.
-    if let Some(fields) = body.as_object_mut()
-        && history.elided() > 0
-    {
-        fields.insert(
-            "older".into(),
-            format!(
-                "{} older writes are not here — ask again with a bigger history_most to reach \
-                 them",
-                history.elided()
-            )
-            .into(),
-        );
-    }
-    body
-}
-
-/// **How many of a record's shown writes carry details this answer leaves out.**
-fn writes_leaving_details_out(history: &graph::ClaimHistory, details_asked: bool) -> usize {
-    if details_asked {
-        return 0;
-    }
-    history
-        .writes
-        .iter()
-        .filter(|write| write.details.is_some())
-        .count()
 }
 
 /// **The handle a view is named by**, whether the call sent the whole handle or
@@ -5017,7 +4762,7 @@ fn fit_records(body: &mut serde_json::Value, offset: usize) {
 mod refusal;
 use refusal::no_such_view;
 mod run_history;
-use run_history::fit_run_histories;
+use run_history::{fit_run_histories, run_history_json};
 mod entity_history;
 #[cfg(test)]
 mod prose_unread;
@@ -5027,7 +4772,9 @@ mod routed;
 mod story_only;
 #[cfg(test)]
 mod tests;
-use entity_history::entity_history_json;
+use entity_history::{
+    entity_history_json, history_json, record_history_json, writes_leaving_details_out,
+};
 pub(crate) mod usage;
 
 /// **What a caller with no identity is told about the runs or weeks it was
