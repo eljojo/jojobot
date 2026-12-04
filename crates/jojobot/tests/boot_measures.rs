@@ -1416,10 +1416,10 @@ async fn calibration_oracle_rejects_missing_ordinary_revisions() {
         {
             ordinary += 1;
             let removed = missing.get_mut(record).unwrap().pop().unwrap();
+            let removed = removed.claim.expect("calibration histories resolve bodies");
             missing_shape[1] -= 1;
-            missing_shape[2] -= (removed.claim.content.len()
-                + removed.claim.details.as_ref().map_or(0, String::len))
-                as i64;
+            missing_shape[2] -=
+                (removed.content.len() + removed.details.as_ref().map_or(0, String::len)) as i64;
         }
     }
     assert_eq!(ordinary, 2);
