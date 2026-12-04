@@ -5,6 +5,10 @@
 # of the items, and an item that selects no test refuses the run, naming it. The forge
 # refuses a FILTER of about 250 characters or more: give "LIST":"<path>" instead, a file
 # in the repository on the ref, one substring a line, and no FILTER.
+# To regenerate the kept room ledger, add "ledger_update":"true" with crate jojobot-exercise
+# and FILTER the_kept_ledger_is_the_one_the_shipped_rooms_make: the run returns the
+# rewritten crates/jojobot-exercise/ledger/room-assertions.tsv as an artifact.
+# A selection that records the deployed store cold adds "recording":"true" for a longer limit.
 # This workflow is never a proof of the release gate.
 name: targeted
 
@@ -27,21 +31,33 @@ on:
         description: 'true regenerates and returns served-text snapshots; use jojobot-mcp and FILTER=every_text_a_model_reads_matches_the_snapshot'
         required: false
         default: 'false'
+      ledger_update:
+        description: 'true regenerates and returns the kept room ledger; use jojobot-exercise and FILTER=the_kept_ledger_is_the_one_the_shipped_rooms_make'
+        required: false
+        default: 'false'
+      recording:
+        description: 'true gives the run the time a cold recording of the deployed store needs, as the gate gives its boot-store job'
+        required: false
+        default: 'false'
 
 concurrency:
-  group: targeted-${{ forgejo.ref }}-${{ forgejo.event.inputs.crate }}-${{ forgejo.event.inputs.FILTER }}${{ forgejo.event.inputs.LIST }}-${{ forgejo.event.inputs.patch_path }}-${{ forgejo.event.inputs.snapshot_update || 'false' }}
+  group: targeted-${{ forgejo.ref }}-${{ forgejo.event.inputs.crate }}-${{ forgejo.event.inputs.FILTER }}${{ forgejo.event.inputs.LIST }}-${{ forgejo.event.inputs.patch_path }}-${{ forgejo.event.inputs.snapshot_update || 'false' }}-${{ forgejo.event.inputs.ledger_update || 'false' }}
   cancel-in-progress: true
 
 jobs:
   targeted:
     runs-on: nix
-    timeout-minutes: 60
+    # A cold recording of the deployed store takes as long as the gate's boot-store job allows.
+    timeout-minutes: ${{ forgejo.event.inputs.recording == 'true' && 200 || 60 }}
     env:
       CRATE: ${{ forgejo.event.inputs.crate }}
       FILTER: ${{ forgejo.event.inputs.FILTER }}
       LIST: ${{ forgejo.event.inputs.LIST }}
       PATCH_PATH: ${{ forgejo.event.inputs.patch_path }}
       SNAPSHOT_UPDATE: ${{ forgejo.event.inputs.snapshot_update == 'true' && '1' || '0' }}
+      # The ledger test rewrites its file when LEDGER_UPDATE is present at all, so the
+      # job carries this flag and the step exports the switch only when it is 1.
+      LEDGER_REQUESTED: ${{ forgejo.event.inputs.ledger_update == 'true' && '1' || '0' }}
     steps:
       - name: Runner cleanup
         run: |
@@ -76,6 +92,9 @@ jobs:
       - name: Selected cases
         run: |
           export JOJOBOT_BIN="$(realpath -m "${CARGO_TARGET_DIR:-target}/debug/jojobot")"
+          if [ "${LEDGER_REQUESTED:-0}" = 1 ]; then
+            export LEDGER_UPDATE=1
+          fi
           nix develop -c make narrow CRATE="$CRATE" FILTER="$TARGETED_FILTER"
       - name: Return generated snapshots
         if: ${{ success() && forgejo.event.inputs.snapshot_update == 'true' }}
@@ -83,6 +102,14 @@ jobs:
         with:
           name: served-texts-targeted
           path: crates/jojobot-mcp/served-texts/*
+          retention-days: 7
+          if-no-files-found: error
+      - name: Return the regenerated ledger
+        if: ${{ success() && forgejo.event.inputs.ledger_update == 'true' }}
+        uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
+        with:
+          name: room-assertions-ledger
+          path: crates/jojobot-exercise/ledger/room-assertions.tsv
           retention-days: 7
           if-no-files-found: error
       - name: Print failed test output

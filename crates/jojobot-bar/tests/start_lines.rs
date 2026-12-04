@@ -646,6 +646,105 @@ fn targeted_dispatch_passes_the_built_server_to_selected_cases() {
     }
 }
 
+/// **A targeted dispatch regenerates the kept ledger when it is asked to**, with
+/// the ledger test's own `LEDGER_UPDATE` switch, and returns the file it wrote. The
+/// switch is read by presence, so a run that did not ask must not carry it at all.
+#[test]
+fn targeted_dispatch_regenerates_the_kept_ledger_on_request() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join(".forgejo/workflows/targeted.yml")).unwrap();
+    let inputs = text.split_once("\nconcurrency:").unwrap().0;
+    assert!(inputs.contains("\n      ledger_update:\n"), "{inputs}");
+    let job = workflow_job(&text, "targeted");
+    assert!(
+        job.contains(
+            "LEDGER_REQUESTED: ${{ forgejo.event.inputs.ledger_update == 'true' && '1' || '0' }}"
+        ),
+        "{job}"
+    );
+    let step = workflow_step(&job, "Selected cases");
+    for (requested, seen) in [(Some("1"), "1"), (Some("0"), "unset"), (None, "unset")] {
+        let dir = scratch();
+        support::write_executable(
+            &dir.join("nix"),
+            "#!/bin/sh\nprintf '%s' \"${LEDGER_UPDATE-unset}\" > ledger-switch\n",
+        );
+        let mut command = Command::new("bash");
+        command
+            .args(["-euc", &step])
+            .current_dir(&dir)
+            .env("CRATE", "jojobot-exercise")
+            .env(
+                "TARGETED_FILTER",
+                "the_kept_ledger_is_the_one_the_shipped_rooms_make",
+            )
+            .env_remove("LEDGER_UPDATE")
+            .env(
+                "PATH",
+                format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+            );
+        match requested {
+            Some(value) => command.env("LEDGER_REQUESTED", value),
+            None => command.env_remove("LEDGER_REQUESTED"),
+        };
+        let out = support::output_fenced(&mut command).unwrap();
+        assert!(out.status.success(), "{requested:?}: {out:?}");
+        assert_eq!(
+            fs::read_to_string(dir.join("ledger-switch")).unwrap(),
+            seen,
+            "{requested:?}"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+    // The file the switch rewrites is the one the run returns.
+    let ledger = "crates/jojobot-exercise/ledger/room-assertions.tsv";
+    assert!(root.join(ledger).is_file());
+    let upload: Vec<&str> = job
+        .lines()
+        .skip_while(|line| *line != "      - name: Return the regenerated ledger")
+        .skip(1)
+        .take_while(|line| !line.starts_with("      - "))
+        .collect();
+    assert!(
+        upload.contains(
+            &"        if: ${{ success() && forgejo.event.inputs.ledger_update == 'true' }}"
+        ) && upload.contains(&format!("          path: {ledger}").as_str())
+            && upload.contains(&"          if-no-files-found: error"),
+        "{upload:?}"
+    );
+    let group = text
+        .lines()
+        .find(|s| s.trim().starts_with("group:"))
+        .unwrap();
+    assert!(group.contains("inputs.ledger_update"), "{group}");
+}
+
+/// **A cold recording of the deployed store outlasts an ordinary targeted run**, so
+/// the dispatch that asks for one is given the time the gate's own recording job
+/// has, and every other dispatch keeps the short limit.
+#[test]
+fn targeted_dispatch_gives_a_recording_the_gate_recording_jobs_time() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join(".forgejo/workflows/targeted.yml")).unwrap();
+    let inputs = text.split_once("\nconcurrency:").unwrap().0;
+    assert!(inputs.contains("\n      recording:\n"), "{inputs}");
+    let gate = fs::read_to_string(root.join(".forgejo/workflows/pull-request.yml")).unwrap();
+    let gate_limit = workflow_job(&gate, "boot-store")
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("timeout-minutes: "))
+        .unwrap()
+        .to_string();
+    let limit = workflow_job(&text, "targeted")
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("timeout-minutes: "))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        limit,
+        format!("${{{{ forgejo.event.inputs.recording == 'true' && {gate_limit} || 60 }}}}")
+    );
+}
+
 /// **A targeted run's FILTER is a list of test-name substrings** separated by
 /// spaces: one item, several items, and a run of spaces between them are taken;
 /// an empty list, any other whitespace, and an item that could become a make
