@@ -129,6 +129,8 @@ fn an_edit_may_not_leave_a_machine_read_without_its_source() {
     .expect("a claim that is no machine read may drop its source");
 }
 
+/// **An own field named like a ceiling stays on its claim**, so the thing's fold
+/// does not change; the bot the ceiling binds is still refused the key by name.
 #[test]
 fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
     use super::super::tests::{apply, declare_shipped_kinds, record};
@@ -161,7 +163,15 @@ fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
             ..FactPatch::default()
         },
     );
+    // The bot itself may not name its own ceiling, even where the key would stay
+    // on the claim.
     asked.door.actor = Actor::Bot(EntityId("bot:alpha".to_string()));
+    let refused = prepare_patch(&state, &[], &asked);
+    assert!(
+        matches!(&refused, Err(Refusal::Unlicensed(MemoryError::KeyNotYours { key, .. })) if key == "thought_capacity"),
+        "{refused:?}"
+    );
+    asked.door.actor = Actor::Operator;
     let changes =
         prepare_patch(&state, &[], &asked).expect("an own field does not change the ceiling");
     for event in &changes {

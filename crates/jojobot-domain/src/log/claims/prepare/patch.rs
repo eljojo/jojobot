@@ -402,6 +402,30 @@ pub fn prepare_patch_sized(
     {
         return Err(refused);
     }
+    // A bot that names one of its own ceilings is refused by name, even as the
+    // claim's own field, where the fold below never sees the key. Only a ceiling:
+    // a key the chain licenses is judged on the fold with the chain.
+    if let Some(caller) = caller.filter(|caller| **caller == handle) {
+        let ceilings: Vec<_> = memory::GUARDED_KEYS
+            .into_iter()
+            .filter(|rule| {
+                matches!(
+                    rule.may,
+                    memory::MayWrite::DifferentIdentity | memory::MayWrite::WritersSuperior
+                )
+            })
+            .collect();
+        let named = patch
+            .fields
+            .iter()
+            .map(|(key, value)| (key.trim().to_string(), value.clone()))
+            .collect();
+        if let Some(refused) =
+            memory::refuses_unlicensed_write_by(&ceilings, &handle, caller, &named, None)
+        {
+            return Err(Refusal::Unlicensed(refused));
+        }
+    }
     // Who may write the keys the edit changes, judged on the fold either side.
     if patch.status == Some(FactStatus::Archived)
         && let Some(refused) =

@@ -306,8 +306,9 @@ pub async fn a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key(
 
 /// **A bot's own boot seats, and the role its boot claims, are not its own to
 /// set.** The seat count is a ceiling the bot it binds cannot write, exactly as its room's capacity is:
-/// an edit naming it is refused for the bot that owns the handle and lands for
-/// another identity. Both halves, or a guard that refused every identity would
+/// an edit naming it, as a setting or as one of the claim's own fields, is
+/// refused for the bot that owns the handle, and the setting lands for another
+/// identity. Both halves, or a guard that refused every identity would
 /// pass.
 pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
     let bot = EntityId("bot:contract-ceiling-fold".into());
@@ -324,6 +325,20 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
             ),
         )
         .await;
+        // As one of the claim's own fields the key never reaches the thing, and
+        // the bot is still refused: the key is not the bot's to write in either bag.
+        let own = FactPatch {
+            fields: [(key.to_string(), value.to_string())].into_iter().collect(),
+            ..Default::default()
+        };
+        let refused = store
+            .update_fact(&record.address(), own, &bot)
+            .await
+            .expect_err("a bot cannot name its own ceiling in its own fields");
+        assert!(
+            matches!(&refused, MemoryError::KeyNotYours { key: held, .. } if held == key),
+            "expected KeyNotYours naming {key} in the fields bag, got {refused:?}"
+        );
         let patch = state_patch(FactPatch {
             fields: [(key.to_string(), value.to_string())].into_iter().collect(),
             ..Default::default()
