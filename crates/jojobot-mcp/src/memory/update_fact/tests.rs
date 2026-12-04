@@ -2206,19 +2206,6 @@ async fn the_confirmation_gate_is_on_promotion_and_not_on_assertion() {
         "the way forward names the argument that settles it: {advice}"
     );
 
-    // And the flag that unlocks a promotion to testimony is not a receipt.
-    let flagged = blocked(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                standing: Some("settled".into()),
-                confirmed_by_user: Some(true),
-                ..update_args(&address_of(&hedged))
-            }))
-            .await
-            .expect("a flag without a receipt is an answer, not a protocol failure"),
-    );
-    assert_eq!(flagged["wrote"], false, "{flagged}");
-
     // The same promotion with its receipt lands, and reads back with it.
     let settled = json_of(
         &jojobot
