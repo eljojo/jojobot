@@ -2,6 +2,7 @@
 //! Narrow and targeted planning share this rule; boundary and report keep every case.
 
 pub const CASES: &[&str] = &[
+    "an_ordinary_field_missing_from_the_deployed_oracle_is_refused",
     "a_hand_made_instance_record_keeps_its_operator_and_zone_across_a_boot",
     "a_boot_over_a_run_with_a_long_history_reaches_its_serving_line",
     "a_pointer_at_a_record_the_build_supplies_boots_quiet_and_reads_back",

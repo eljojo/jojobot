@@ -49,6 +49,7 @@ fn the_recording_carries_the_deployed_surfaces_field_oracle() {
         .unwrap_or_else(|error| panic!("deployed surface oracle {}: {error}", path.display()));
     let oracle: serde_json::Value =
         serde_json::from_slice(&bytes).expect("the deployed surface oracle is JSON");
+    assert_recorded_field_inventory(&oracle);
     let handles = oracle["handles"]
         .as_array()
         .expect("the seed handle inventory");
@@ -89,6 +90,43 @@ fn the_recording_carries_the_deployed_surfaces_field_oracle() {
         );
     }
 }
+#[test]
+fn an_ordinary_field_missing_from_the_deployed_oracle_is_refused() {
+    let directory = fixture_dir();
+    let (before, _) = fields_every_thing_holds(&directory, 0);
+    assert!(
+        before.len() > 5,
+        "the recording has an ordinary field to lose"
+    );
+    let mut oracle: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(std::path::Path::new(&directory).join("served_fields.json")).unwrap(),
+    )
+    .unwrap();
+    let fields = oracle["fields"].as_array_mut().unwrap();
+    let at = fields
+        .iter()
+        .position(|field| field[3].is_null() && !field[0].as_str().unwrap().starts_with("role:"))
+        .expect("the actual recording has an ordinary field");
+    let removed = fields.remove(at);
+    assert!(fields.len() >= 5);
+    assert!(fields.iter().any(|field| {
+        field[0] == "role:upgrade-fixture-holder"
+            && field[1] == "claimed_at"
+            && field[3].is_string()
+    }));
+    let scratch = Scratch::new("upgrade-field-oracle");
+    std::fs::write(
+        scratch.0.join("served_fields.json"),
+        serde_json::to_vec(&oracle).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        std::panic::catch_unwind(|| { fields_every_thing_holds(scratch.0.to_str().unwrap(), 0) })
+            .is_err(),
+        "the field reader accepted a recording that lost {removed}"
+    );
+}
+
 /// **The boot the next release really makes, and what it serves**: the recording
 /// keeps the log and the snapshot the last deployed build left, with the restore's
 /// seeds appended after them, so the head loads them, imports nothing and serves.
@@ -1963,6 +2001,32 @@ struct RecordedField {
     claim: Option<String>,
 }
 
+fn assert_recorded_field_inventory(oracle: &serde_json::Value) {
+    let mut inventory: Vec<(String, String)> = serde_json::from_value(oracle["field_keys"].clone())
+        .expect("the deployed field-key inventory");
+    assert!(
+        !inventory.is_empty(),
+        "the recording inventories its held fields"
+    );
+    let mut actual: Vec<(String, String)> = oracle["fields"]
+        .as_array()
+        .expect("the deployed field values")
+        .iter()
+        .map(|field| {
+            (
+                field[0].as_str().expect("a field handle").to_owned(),
+                field[1].as_str().expect("a field key").to_owned(),
+            )
+        })
+        .collect();
+    inventory.sort();
+    actual.sort();
+    assert_eq!(
+        actual, inventory,
+        "every inventoried field has one value tuple"
+    );
+}
+
 /// Values read through the deployed binary's own MCP, with the seed inventory.
 fn fields_every_thing_holds(
     directory: &str,
@@ -1974,10 +2038,12 @@ fn fields_every_thing_holds(
         fields: Vec<(String, String, String, Option<String>)>,
     }
     let path = std::path::Path::new(directory).join("served_fields.json");
-    let oracle: Oracle = serde_json::from_slice(
+    let source: serde_json::Value = serde_json::from_slice(
         &std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display())),
     )
     .expect("the deployed field oracle is JSON");
+    assert_recorded_field_inventory(&source);
+    let oracle: Oracle = serde_json::from_value(source).expect("the deployed field oracle reads");
     let mut held: Vec<_> = oracle
         .fields
         .into_iter()

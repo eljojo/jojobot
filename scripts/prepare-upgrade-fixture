@@ -2,6 +2,7 @@
 """Record the last deployed build on a cache miss. CI only; no dump enters git."""
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -81,16 +82,22 @@ def git(*args):
 def complete(directory, tag, revision):
     try:
         dump = (directory / "doltdump.sql").read_bytes()
+        oracle = json.loads((directory / "served_fields.json").read_text())
+        inventory = oracle["field_keys"]
+        actual = [field[:2] for field in oracle["fields"]]
         return (
             bool(dump)
             and (directory / "tag.txt").read_text().strip() == tag
             and (directory / "ref.txt").read_text().strip() == revision
             and bool((directory / "role_holder.txt").read_text().strip())
             and bool((directory / "mail_behavior.json").read_text().strip())
-            and bool((directory / "served_fields.json").read_text().strip())
+            and bool(inventory)
+            and all(isinstance(pair, list) and len(pair) == 2
+                    and all(isinstance(part, str) for part in pair) for pair in inventory)
+            and sorted(actual) == sorted(inventory)
             and (directory / "dump.sha256").read_text().strip() == hashlib.sha256(dump).hexdigest()
         )
-    except OSError:
+    except (OSError, ValueError, KeyError, TypeError):
         return False
 
 

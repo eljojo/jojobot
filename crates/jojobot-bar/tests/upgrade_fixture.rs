@@ -29,7 +29,7 @@ echo "select 'homer';" > "$2/doltdump.sql"
 git rev-parse "$1^{commit}" > "$2/ref.txt"
 echo holder > "$2/role_holder.txt"
 echo '{"version":1,"boxes":[{"name":"alpha"}]}' > "$2/mail_behavior.json"
-echo '{"handles":["person:homer"],"fields":[["person:homer","alpha","beta",null]]}' > "$2/served_fields.json"
+echo '{"handles":["person:homer"],"field_keys":[["person:homer","alpha"]],"fields":[["person:homer","alpha","beta",null]]}' > "$2/served_fields.json"
 "#,
     );
     git(&dir, &["add", "scripts/refresh-upgrade-fixture"]);
@@ -71,6 +71,7 @@ echo '{"handles":["person:homer"],"fields":[["person:homer","alpha","beta",null]
             fields,
             serde_json::json!({
                 "handles": ["person:homer"],
+                "field_keys": [["person:homer", "alpha"]],
                 "fields": [["person:homer", "alpha", "beta", null]]
             })
         );
@@ -226,7 +227,7 @@ echo "select 'marge';" > "$2/doltdump.sql"
 git rev-parse "$1^{commit}" > "$2/ref.txt"
 echo holder > "$2/role_holder.txt"
 echo '{"version":1,"boxes":[{"name":"alpha"}]}' > "$2/mail_behavior.json"
-echo '{"handles":["person:homer"],"fields":[["person:homer","alpha","beta",null]]}' > "$2/served_fields.json"
+echo '{"handles":["person:homer"],"field_keys":[["person:homer","alpha"]],"fields":[["person:homer","alpha","beta",null]]}' > "$2/served_fields.json"
 "#,
     );
     for input in &RECORDER_INPUTS[1..] {
@@ -350,7 +351,7 @@ fn upgrade_fixture_branch_run_watches_for_a_red_sibling_while_it_records() {
 fn upgrade_fixture_complete_refuses_every_damaged_entry() {
     let said = python(
         r#"
-import runpy, sys, hashlib, pathlib, tempfile
+import runpy, sys, hashlib, pathlib, tempfile, json
 g = runpy.run_path(sys.argv[1])
 complete = g['complete']
 tag, rev = 'deploy-9.2.3', 'a' * 40
@@ -362,12 +363,17 @@ def build(root, dump=b'select 1;'):
     (root / 'ref.txt').write_text(rev + '\n')
     (root / 'role_holder.txt').write_text('holder\n')
     (root / 'mail_behavior.json').write_text('{"version":1,"boxes":[{"name":"alpha"}]}\n')
-    (root / 'served_fields.json').write_text('{"handles":["person:homer"],"fields":[["person:homer","alpha","beta",null]]}\n')
+    (root / 'served_fields.json').write_text('{"handles":["person:homer"],"field_keys":[["person:homer","alpha"]],"fields":[["person:homer","alpha","beta",null]]}\n')
     (root / 'dump.sha256').write_text(hashlib.sha256(dump).hexdigest() + '\n')
 def write(name, text):
     return lambda d: (d / name).write_text(text)
 def remove(name):
     return lambda d: (d / name).unlink()
+def change_oracle(d, change):
+    path = d / 'served_fields.json'
+    oracle = json.loads(path.read_text())
+    change(oracle)
+    path.write_text(json.dumps(oracle))
 def empty_dump(d):
     (d / 'doltdump.sql').write_bytes(b'')
     (d / 'dump.sha256').write_text(hashlib.sha256(b'').hexdigest() + '\n')
@@ -385,6 +391,9 @@ cases = {
     'missing mail_behavior.json': (remove('mail_behavior.json'), False),
     'empty served_fields.json': (write('served_fields.json', '\n'), False),
     'missing served_fields.json': (remove('served_fields.json'), False),
+    'missing field inventory': (lambda d: change_oracle(d, lambda o: o.pop('field_keys')), False),
+    'lost ordinary tuple': (lambda d: change_oracle(d, lambda o: o['fields'].pop()), False),
+    'duplicated field tuple': (lambda d: change_oracle(d, lambda o: o['fields'].append(o['fields'][0])), False),
     'missing dump': (remove('doltdump.sql'), False),
     'empty dump': (empty_dump, False),
 }

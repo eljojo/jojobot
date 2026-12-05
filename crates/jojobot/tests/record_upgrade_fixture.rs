@@ -78,6 +78,7 @@ impl RecordingSurface {
             .cloned()
             .collect();
         let mut fields = Vec::<(String, String, String, Option<String>)>::new();
+        let mut field_keys = Vec::<(String, String)>::new();
         for handle in &handles {
             let answer = self
                 .surface
@@ -95,6 +96,13 @@ impl RecordingSurface {
             let Some(held) = object.get("fields").filter(|value| !value.is_null()) else {
                 continue;
             };
+            let held = held.as_object().expect("the seed's fields are an object");
+            // A lost tuple must leave a key to compare.
+            field_keys.extend(
+                held.iter()
+                    .filter(|(_, value)| value.as_str().is_some_and(|value| !value.is_empty()))
+                    .map(|(key, _)| (handle.clone(), key.clone())),
+            );
             // A lease's served moment includes its heartbeat. The gate keeps the
             // underlying claim unchanged and checks heartbeat renewal separately.
             let claimed_at = if handle.starts_with("role:") && held.get("claimed_at").is_some() {
@@ -135,7 +143,7 @@ impl RecordingSurface {
             } else {
                 None
             };
-            for (key, value) in held.as_object().expect("the seed's fields are an object") {
+            for (key, value) in held {
                 if let Some(value) = value.as_str().filter(|value| !value.is_empty()) {
                     let (value, claim) = claimed_at
                         .as_ref()
@@ -146,7 +154,7 @@ impl RecordingSurface {
                 }
             }
         }
-        json!({"handles": handles, "fields": fields})
+        json!({"handles": handles, "field_keys": field_keys, "fields": fields})
     }
 }
 
