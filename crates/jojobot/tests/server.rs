@@ -1677,6 +1677,19 @@ impl jojobot_domain::teaching::Teachings for StallsWhenTold {
         }
         self.inner.first_contact(sid, domain, at).await
     }
+
+    async fn select_contacts(
+        &self,
+        sid: &jojobot_domain::session::Sid,
+        domains: &[String],
+        select: jojobot_domain::teaching::ContactSelection,
+        at: jiff::Timestamp,
+    ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+        if self.stalled.load(std::sync::atomic::Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        self.inner.select_contacts(sid, domains, select, at).await
+    }
 }
 
 /// **A connection the client or the proxy closes leaves one ERROR in the process
