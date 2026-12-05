@@ -5,7 +5,7 @@ use super::*;
 
 /// **A recall that filters on a key reads only the things that carry it.**
 ///
-/// Thirty things, a handful carrying `owner`. A key filter asked of the thing is
+/// Thirty things, a handful carrying `steward`. A key filter asked of the thing is
 /// a lookup in the index, so the walk reads the records of the carriers and of
 /// no other thing; before it, any field filter read every thing's records and
 /// threw most away. The answer is the one the full read gave: the carriers that

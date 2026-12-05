@@ -1,0 +1,377 @@
+//! The answer ceiling on a recall: a cut subject or kind read counts the block it adds
+//! and is full to within one record, and a cut thread keeps room for both of its
+//! blocks.
+
+use super::*;
+
+/// A slug of ten letters that depends on nothing but the index, spread far
+/// enough apart that no two screen as near-misses of each other.
+fn spread_slug(i: usize) -> String {
+    let mut state = (i as u64)
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    (0..10)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (b'a' + ((state >> 33) % 26) as u8) as char
+        })
+        .collect()
+}
+
+/// **A recall of one subject counts the block it adds when it cuts, at every
+/// size of fact.** Cutting adds `not_shown` to the answer after the facts are
+/// chosen. A fill that leaves room for the block and not for the key it rides
+/// under passes the ceiling by that key, but only when the facts add up inside
+/// that window, so the length of a fact is swept in steps finer than the window.
+#[tokio::test]
+async fn a_subject_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of_fact() {
+    let held = 300;
+    for content_len in 20..=140 {
+        let memory = shared_memory();
+        let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+        let subject = EntityId::new(EntityKind::THING, spread_slug(0));
+        memory
+            .writes
+            .add_entity(NewEntity::new(subject.clone(), "Gizmo", "user-named"))
+            .await
+            .expect("a thing lands");
+        for i in 0..held {
+            let fact = NewFact::about(
+                subject.clone(),
+                format!("{i:04} {}", "x".repeat(content_len)),
+                "2026-10-01".parse().expect("a day"),
+            );
+            memory.writes.capture(fact).await.expect("a fact lands");
+        }
+        let body = recall_json(&jojobot, recall_args(subject.as_str())).await;
+        let size = crate::answer::served_len(&body);
+        assert!(
+            size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+            "facts of {content_len}: the answer is {size} characters"
+        );
+        let carried = body["objects"][0]["facts"].as_array().expect("facts").len();
+        let left = body["not_shown"]["count"].as_u64().unwrap_or(0) as usize;
+        assert_eq!(carried + left, held, "facts of {content_len}: {body}");
+        assert!(left > 0, "facts of {content_len} did not make the fill cut");
+    }
+}
+
+/// **A recall of a kind counts the block it adds when it cuts, at every size of
+/// object.** The same sweep for the fill that chooses whole objects. Nine
+/// objects of about three thousand characters each: the answer keeps eight, and
+/// every step of one character in the size of an object moves the room that is
+/// left by eight, which is less than the width of the key, so the sweep has to
+/// land in the window.
+#[tokio::test]
+async fn a_kind_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of_object() {
+    let held = 9;
+    for name_len in 2_700..=3_300 {
+        let memory = shared_memory();
+        let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+        for i in 0..held {
+            let id = EntityId::new(EntityKind::THING, spread_slug(i));
+            let added = memory
+                .writes
+                .add_entity(NewEntity::new(
+                    id.clone(),
+                    format!("Gizmo {}", spread_slug(i)),
+                    "user-named",
+                ))
+                .await;
+            assert!(
+                matches!(added, Ok(Guarded::Written(_))),
+                "a thing lands: {added:?}"
+            );
+            let mut fact = NewFact::about(
+                id,
+                "a note".to_string(),
+                "2026-10-01".parse().expect("a day"),
+            );
+            fact.fields = [("note".to_string(), "x".repeat(name_len))]
+                .into_iter()
+                .collect();
+            fact.sets = ["note".to_string()].into_iter().collect();
+            let noted = memory.writes.capture(fact).await;
+            assert!(
+                matches!(noted, Ok(Guarded::Written(_))),
+                "a note lands: {noted:?}"
+            );
+        }
+        let body = recall_json(
+            &jojobot,
+            RecallArgs {
+                kind: Some("thing".into()),
+                ..of_nothing()
+            },
+        )
+        .await;
+        let size = crate::answer::served_len(&body);
+        assert!(
+            size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+            "names of {name_len}: the answer is {size} characters"
+        );
+        let carried = body["objects"].as_array().expect("objects").len();
+        let left = body["not_shown"]["count"].as_u64().unwrap_or(0) as usize;
+        assert_eq!(carried + left, held, "names of {name_len}: {body}");
+        assert!(left > 0, "names of {name_len} did not make the fill cut");
+    }
+}
+
+/// **The characters a recall page may differ from the sum of its parts by**:
+/// the digits of `count` and the brackets of the list the fill did not render.
+const PAGE_EDGE_SLACK: usize = 4;
+
+/// **The block a fill reserved for naming what it left out, at its widest, less
+/// the block the page really carries**: the room the fill keeps that the page
+/// does not spend.
+fn reserved_beyond(page: &serde_json::Value) -> usize {
+    crate::answer::widest_not_shown("objects")
+        - serde_json::json!({"not_shown": page["not_shown"]})
+            .to_string()
+            .chars()
+            .count()
+}
+
+/// **A recall of one subject carries every fact that fits under the ceiling as
+/// the answer is served.** The surface drops null keys from what it ships, so a
+/// page filled against each fact with its nulls in stops short by the length of
+/// those keys on every fact it carries. This reads the page as served and the
+/// fact that begins the next page the same way, and holds that the page was
+/// under the ceiling and full to within that one fact, at every size of fact.
+#[tokio::test]
+async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
+    let held = 300;
+    for content_len in (20..=140).step_by(2) {
+        let memory = shared_memory();
+        let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+        let subject = EntityId::new(EntityKind::THING, spread_slug(0));
+        memory
+            .writes
+            .add_entity(NewEntity::new(subject.clone(), "Gizmo", "user-named"))
+            .await
+            .expect("a thing lands");
+        for i in 0..held {
+            let fact = NewFact::about(
+                subject.clone(),
+                format!("{i:04} {}", "x".repeat(content_len)),
+                "2026-10-01".parse().expect("a day"),
+            );
+            memory.writes.capture(fact).await.expect("a fact lands");
+        }
+        let mut page = recall_json(&jojobot, recall_args(subject.as_str())).await;
+        let shown = page["objects"][0]["facts"].as_array().expect("facts").len();
+        let mut after = recall_json(
+            &jojobot,
+            RecallArgs {
+                offset: Some(shown as u32),
+                ..recall_args(subject.as_str())
+            },
+        )
+        .await;
+        let reserved = reserved_beyond(&page);
+        crate::answer::strip_nulls(&mut page);
+        crate::answer::strip_nulls(&mut after);
+        let served = page.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+        let next = after["objects"][0]["facts"][0].to_string().chars().count() + 1;
+        assert!(
+            shown > 1 && shown < held,
+            "{content_len}: not a page: {shown}"
+        );
+        assert!(
+            served <= jojobot_domain::text::ANSWER_CEILING,
+            "{content_len}: the page is {served} characters as served"
+        );
+        assert!(
+            served + next + reserved + PAGE_EDGE_SLACK > jojobot_domain::text::ANSWER_CEILING,
+            "{content_len}: another fact of {next} characters would have fit: the page is \
+             {served} of {} as served, with {shown} facts",
+            jojobot_domain::text::ANSWER_CEILING
+        );
+    }
+}
+
+/// **A recall of a kind carries every object that fits under the ceiling as the
+/// answer is served.** The same hold for the fill that chooses whole objects:
+/// the page was under the ceiling as served and full to within the object that
+/// begins the next page. The size of an object is swept, because the edge of the
+/// page has to land inside the few characters an object's null keys take.
+#[tokio::test]
+async fn a_kind_recall_is_full_to_within_one_object_as_the_answer_is_served() {
+    let held = 9;
+    for name_len in (2_700..=3_300).step_by(2) {
+        let memory = shared_memory();
+        let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+        for i in 0..held {
+            let id = EntityId::new(EntityKind::THING, spread_slug(i));
+            memory
+                .writes
+                .add_entity(NewEntity::new(
+                    id.clone(),
+                    format!("Gizmo {}", spread_slug(i)),
+                    "user-named",
+                ))
+                .await
+                .expect("a thing lands");
+            let mut fact = NewFact::about(
+                id,
+                "a note".to_string(),
+                "2026-10-01".parse().expect("a day"),
+            );
+            fact.fields = [("note".to_string(), "x".repeat(name_len))]
+                .into_iter()
+                .collect();
+            fact.sets = ["note".to_string()].into_iter().collect();
+            memory.writes.capture(fact).await.expect("a note lands");
+        }
+        let recalled = |offset: Option<u32>| RecallArgs {
+            kind: Some("thing".into()),
+            offset,
+            ..of_nothing()
+        };
+        let mut page = recall_json(&jojobot, recalled(None)).await;
+        let shown = page["objects"].as_array().expect("objects").len();
+        let mut after = recall_json(&jojobot, recalled(Some(shown as u32))).await;
+        let reserved = reserved_beyond(&page);
+        crate::answer::strip_nulls(&mut page);
+        crate::answer::strip_nulls(&mut after);
+        let served = page.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+        let next = after["objects"][0].to_string().chars().count() + 1;
+        assert!(shown > 1 && shown < held, "{name_len}: not a page: {shown}");
+        assert!(
+            served <= jojobot_domain::text::ANSWER_CEILING,
+            "{name_len}: the page is {served} characters as served"
+        );
+        assert!(
+            served + next + reserved + PAGE_EDGE_SLACK > jojobot_domain::text::ANSWER_CEILING,
+            "{name_len}: another object of {next} characters would have fit: the page is \
+             {served} of {} as served, with {shown} objects",
+            jojobot_domain::text::ANSWER_CEILING
+        );
+    }
+}
+
+/// **A thread read with four standing decisions, as the served answer**: each
+/// decision `decision_words` words long and the thread holding `findings`
+/// records of `finding_words` words. Returns the answer before the status bar.
+async fn a_kitchen_answer(
+    decisions: usize,
+    decision_words: usize,
+    findings: usize,
+    finding_words: usize,
+) -> serde_json::Value {
+    let jojobot = crate::harness::handler_shipped();
+    let sid = writing_as(&jojobot);
+    ensure(&jojobot, "thread:simpson-kitchen").await;
+    for n in 0..decisions {
+        // Long and unlike each other, so the near-slug screen waves each through.
+        let mut state = 0x9e37_79b9_u64.wrapping_mul(n as u64 + 1);
+        let name: String = (0..24)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                char::from(b'a' + ((state >> 33) % 26) as u8)
+            })
+            .collect();
+        let name = name.as_str();
+        jojobot
+            .add_entity(Parameters(AddEntityArgs {
+                parent: Some("thread:simpson-kitchen".into()),
+                sid: Some(sid.clone()),
+                ..add_args("decision", name, name)
+            }))
+            .await
+            .expect("add ok");
+        let reasons: String = (0..decision_words)
+            .map(|word| format!("r{word} "))
+            .collect();
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(sid.clone()),
+                ..capture_args(&format!("decision:{name}"), &format!("decided: {reasons}"))
+            },
+        )
+        .await;
+    }
+    for finding in 0..findings {
+        let words: String = (0..finding_words)
+            .map(|word| format!("f{finding}w{word} "))
+            .collect();
+        // **The thread is given room for its findings by the first of them**: a
+        // thread holds three live records unless it sets its own number.
+        let room = (finding == 0).then(|| {
+            [("record_capacity".to_string(), findings.to_string())]
+                .into_iter()
+                .collect()
+        });
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(sid.clone()),
+                sets: room,
+                ..capture_args(
+                    "thread:simpson-kitchen",
+                    &format!("finding {finding}: {words}"),
+                )
+            },
+        )
+        .await;
+    }
+    recall_json(
+        &jojobot,
+        RecallArgs {
+            sid: Some(sid.clone()),
+            ..recall_args("thread:simpson-kitchen")
+        },
+    )
+    .await
+}
+
+/// **A thread cut in its standing decisions AND in its own records keeps room
+/// for both blocks that say what was left out.** The two cuts each add a block
+/// to the answer, so the room kept for blocks is spent twice. Swept over the
+/// size of the thread's records, because the edge of the fill falls in a
+/// different place for each size, and a block left unreserved only shows where
+/// the last record ends within its width of the edge.
+#[tokio::test]
+async fn a_thread_cut_in_decisions_and_in_records_keeps_room_for_both_blocks() {
+    for pad in 0..40 {
+        let answer = a_kitchen_answer(4, 1800, 30, 60 + pad).await;
+        assert!(
+            answer["decisions_not_shown"].is_object() && answer["not_shown"].is_object(),
+            "{pad}: the case needs both cuts: {}",
+            answer.to_string().chars().take(300).collect::<String>()
+        );
+        let served = crate::answer::served_len(&answer) + crate::answer::STATUS_BAR_ROOM;
+        assert!(
+            served <= jojobot_domain::text::ANSWER_CEILING,
+            "{pad}: the answer is {served} of {} with its status bar",
+            jojobot_domain::text::ANSWER_CEILING
+        );
+    }
+}
+
+/// **A thread with no records of its own, cut in its standing decisions, keeps
+/// room for the block that names them.** The thread has no fill after the
+/// decisions, so the room kept before them is the only room the block has.
+/// Swept over the size of a decision for the same reason as the case above.
+#[tokio::test]
+async fn a_thread_with_only_decisions_keeps_room_for_the_block_naming_the_rest() {
+    for pad in 0..40 {
+        let answer = a_kitchen_answer(60, 90 + pad, 0, 0).await;
+        assert!(
+            answer["decisions_not_shown"].is_object(),
+            "{pad}: the case needs the cut: {}",
+            answer.to_string().chars().take(300).collect::<String>()
+        );
+        let served = crate::answer::served_len(&answer) + crate::answer::STATUS_BAR_ROOM;
+        assert!(
+            served <= jojobot_domain::text::ANSWER_CEILING,
+            "{pad}: the answer is {served} of {} with its status bar",
+            jojobot_domain::text::ANSWER_CEILING
+        );
+    }
+}
