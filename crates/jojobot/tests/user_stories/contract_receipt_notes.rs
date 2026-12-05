@@ -5,6 +5,97 @@ use super::dsl::Story;
 use serde_json::json;
 
 #[tokio::test]
+async fn a6b_each_served_call_reads_one_teaching_snapshot() {
+    use jojobot_domain::clock::Clock;
+    use jojobot_domain::memory::EntityId;
+    use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
+    use serde_json::Value;
+    use std::sync::Arc;
+
+    async fn call(handler: &jojobot_mcp::Jojobot, key: &str, verb: &str, mut args: Value) -> Value {
+        args["sid"] = key.into();
+        let request = serde_json::from_value(json!({
+            "jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":{"name":verb, "arguments":args}
+        }))
+        .unwrap();
+        let (transport, mut replies) =
+            rmcp::transport::OneshotTransport::<rmcp::RoleServer>::new(request);
+        let mut info = ClientInfo::new(
+            ClientCapabilities::default(),
+            Implementation::new("teaching-case", "0.0.1"),
+        );
+        info.protocol_version = ProtocolVersion::V_2024_11_05;
+        let server = rmcp::service::serve_directly(handler.clone(), transport, Some(info));
+        let reply = replies.recv().await.expect("a tool response");
+        server.waiting().await.expect("the request ends");
+        let reply = serde_json::to_value(reply).unwrap();
+        let body: Value = serde_json::from_str(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .expect("a text answer"),
+        )
+        .unwrap();
+        assert_eq!(body["success"], true, "{body}");
+        body
+    }
+
+    let stack = crate::support::log_stack::LogStack::boot(Clock::default()).await;
+    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+        Arc::new(
+            jojobot_adapters::teaching_log::LoggedTeachings::open(
+                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                &[],
+            )
+            .await
+            .unwrap()
+            .with_writer(stack.harness.writer()),
+        ),
+    ));
+    let run = stack
+        .registry
+        .mint(&EntityId("bot:assistant".into()))
+        .unwrap();
+    let handler = jojobot_mcp::Jojobot::new(
+        jojobot_mcp::MemoryPorts {
+            reads: stack.harness.reads.clone(),
+            writes: stack.harness.writes.clone(),
+            sessions: stack.harness.sessions.clone(),
+            counting: stack.harness.counting.clone(),
+        },
+        stack.search.clone(),
+        stack.harness.mail.clone(),
+        teachings.clone(),
+        stack.registry.clone(),
+    );
+    for (verb, args) in [
+        (
+            "add_entity",
+            json!({"kind":"person", "handle":"alpha", "name":"Alpha", "source":"fixture"}),
+        ),
+        (
+            "capture",
+            json!({"subject":"person:alpha", "content":"plays chess"}),
+        ),
+        (
+            "capture",
+            json!({"subject":"person:alpha", "content":"plays go"}),
+        ),
+    ] {
+        teachings.calls.reset();
+        let body = call(&handler, &run.key, verb, args).await;
+        assert_eq!(
+            teachings.calls.reads(),
+            1,
+            "{verb}: {:?}; {body}",
+            teachings.calls.seen()
+        );
+        assert_eq!(teachings.calls.seen().get("taught"), Some(&1));
+        assert!(!teachings.calls.seen().contains_key("has_contact"));
+    }
+}
+
+#[tokio::test]
 async fn lean_receipts_teach_read_and_revision_notes_once_per_session() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:alpha", "Alpha").await;

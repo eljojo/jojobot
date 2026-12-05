@@ -205,7 +205,7 @@ impl Jojobot {
                 // this process and cannot fail, so it is cleared once the key is
                 // new. A wrap code and a call with the live key take another
                 // route and forget nothing.
-                if let Err(e) = self.teachings.forget(&handle).await {
+                if let Err(e) = self.forget_teachings(&handle).await {
                     tracing::warn!(error = %e, run = %handle, "a resume could not forget what the run was taught");
                     return Err(boot_block::teachings_not_forgotten(&handle));
                 }

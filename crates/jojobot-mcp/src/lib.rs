@@ -665,7 +665,13 @@ impl ServerHandler for Jojobot {
         let started = std::time::Instant::now();
         let setting = self.token_saving(caller.as_ref());
         let (result, counted) = settings::CALL_BUDGET
-            .scope(setting, self.serve_call(request, context))
+            .scope(
+                setting,
+                teaching::CALL_TAUGHT.scope(
+                    Arc::new(teaching::CallTaught::default()),
+                    self.serve_call(request, context),
+                ),
+            )
             .await;
         if counted {
             self.count_call(verb, caller, named_bot, &result, started.elapsed())
@@ -917,6 +923,9 @@ impl Jojobot {
             }
             request::Begun::Fresh(scope, flight) => Some((scope, flight)),
         };
+        if self.caller(sid.as_deref()).ok().flatten().is_some() {
+            self.read_teaching_snapshot().await;
+        }
         let receipt_call = write_receipts::Call::from_request(&request);
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         // A protocol error from the verb leaves through the `?` below and never

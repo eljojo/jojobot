@@ -137,7 +137,7 @@ pub trait Teachings: Send + Sync {
 
 /// Why a teaching operation failed. Adapters map their transport errors into
 /// this; the domain and the MCP layer speak only this vocabulary.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum TeachingError {
     /// The commit may have landed, but no result can be reconstructed.
     #[error("{}", crate::request::INDETERMINATE_WRITE)]

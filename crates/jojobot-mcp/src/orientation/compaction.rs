@@ -116,7 +116,7 @@ impl Jojobot {
             )));
         }
         let run = caller.sid.as_str();
-        if let Err(e) = self.teachings.forget(&caller.sid).await {
+        if let Err(e) = self.forget_teachings(&caller.sid).await {
             tracing::warn!(error = %e, %run, "a compaction report could not forget what the run was taught");
             return Err(handle_declined(
                 "",

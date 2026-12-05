@@ -291,6 +291,10 @@ pub(crate) fn field_shadows_argument_teaching(key: &str, verb: &str) -> String {
 }
 
 tokio::task_local! {
+    /// One read of the teaching family's State for this served call. A replay
+    /// returns before loading it; a boot loads it when it first has a caller.
+    pub(crate) static CALL_TAUGHT: std::sync::Arc<CallTaught>;
+
     /// **The domains a bulk capture has found untaught and not yet spent.** Every item
     /// of a batch is its own capture, and a capture spends a once-per-session domain
     /// when it tells a note. Inside a batch the spend is held back: a domain not in
@@ -307,6 +311,40 @@ tokio::task_local! {
     /// the part it bought, and only that part, which the merged text cannot say.
     /// See [`BATCH_SPENDS`].
     pub(crate) static BATCH_SERVED: std::sync::Arc<std::sync::Mutex<crate::memory::receipt_owner::ServedParts>>;
+}
+
+type TaughtRows = std::collections::BTreeSet<(jojobot_domain::session::Sid, String)>;
+
+#[derive(Default)]
+pub(crate) struct CallTaught {
+    rows: tokio::sync::OnceCell<
+        Result<Option<std::sync::Mutex<TaughtRows>>, jojobot_domain::teaching::TeachingError>,
+    >,
+}
+
+impl CallTaught {
+    async fn rows(
+        &self,
+        teachings: &dyn jojobot_domain::teaching::Teachings,
+    ) -> &Result<Option<std::sync::Mutex<TaughtRows>>, jojobot_domain::teaching::TeachingError>
+    {
+        self.rows
+            .get_or_init(|| async {
+                teachings
+                    .taught()
+                    .await
+                    .map(|rows| rows.map(|rows| std::sync::Mutex::new(rows.into_iter().collect())))
+            })
+            .await
+    }
+
+    fn contacted(&self, sid: &jojobot_domain::session::Sid, domain: &str) {
+        if let Some(Ok(Some(rows))) = self.rows.get() {
+            rows.lock()
+                .expect("a call's teaching snapshot is poisoned")
+                .insert((sid.clone(), domain.to_string()));
+        }
+    }
 }
 
 /// **A ledger key made of a fixed prefix and a part a caller's words decide**, kept
@@ -737,7 +775,7 @@ impl Jojobot {
     ) -> Vec<(&'static str, String, &'static str)> {
         let mut offers = Vec::new();
         for (name, read, offered, line) in self.skill_offer_candidates(act, caller) {
-            match self.teachings.has_contact(&caller.sid, &read).await {
+            match self.has_teaching(&caller.sid, &read).await {
                 Ok(false) => {}
                 Ok(true) => continue,
                 Err(e) => {
@@ -824,6 +862,22 @@ impl Jojobot {
         &self,
         caller: &Caller,
     ) -> Option<std::collections::BTreeSet<String>> {
+        if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone) {
+            return match snapshot.rows(self.teachings.as_ref()).await {
+                Ok(Some(rows)) => Some(
+                    rows.lock()
+                        .expect("a call's teaching snapshot is poisoned")
+                        .iter()
+                        .filter_map(|(sid, domain)| (sid == &caller.sid).then_some(domain.clone()))
+                        .collect(),
+                ),
+                Ok(None) => None,
+                Err(error) => {
+                    tracing::warn!(%error, "the teaching ledger could not be read");
+                    None
+                }
+            };
+        }
         match self.teachings.taught().await {
             Ok(Some(rows)) => Some(
                 rows.into_iter()
@@ -836,6 +890,50 @@ impl Jojobot {
                 None
             }
         }
+    }
+
+    pub(crate) async fn read_teaching_snapshot(&self) {
+        if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone) {
+            let _ = snapshot.rows(self.teachings.as_ref()).await;
+        }
+    }
+
+    async fn has_teaching(
+        &self,
+        sid: &jojobot_domain::session::Sid,
+        domain: &str,
+    ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+        if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone) {
+            match snapshot.rows(self.teachings.as_ref()).await {
+                Ok(Some(rows)) => {
+                    return Ok(rows
+                        .lock()
+                        .expect("a call's teaching snapshot is poisoned")
+                        .contains(&(sid.clone(), domain.to_string())));
+                }
+                Err(error) => return Err(error.clone()),
+                // A legacy port that cannot list its rows still answers its
+                // own reads. The served log port always supplies a snapshot.
+                Ok(None) => {}
+            }
+        }
+        self.teachings.has_contact(sid, domain).await
+    }
+
+    pub(crate) async fn forget_teachings(
+        &self,
+        sid: &jojobot_domain::session::Sid,
+    ) -> Result<(), jojobot_domain::teaching::TeachingError> {
+        self.read_teaching_snapshot().await;
+        self.teachings.forget(sid).await?;
+        if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone)
+            && let Some(Ok(Some(rows))) = snapshot.rows.get()
+        {
+            rows.lock()
+                .expect("a call's teaching snapshot is poisoned")
+                .retain(|(known, _)| known != sid);
+        }
+        Ok(())
     }
 
     /// Whether this call is the first time `domain` has reached this
@@ -855,10 +953,7 @@ impl Jojobot {
         // not written here, and a domain the batch already found untaught is told
         // once. See [`BATCH_SPENDS`].
         if let Ok(held) = BATCH_SPENDS.try_with(std::sync::Arc::clone) {
-            if !matches!(
-                self.teachings.has_contact(&caller.sid, domain).await,
-                Ok(false)
-            ) {
+            if !matches!(self.has_teaching(&caller.sid, domain).await, Ok(false)) {
                 return false;
             }
             let mut found = held.lock().expect("a batch's spends are poisoned");
@@ -868,12 +963,20 @@ impl Jojobot {
             found.push(domain.to_string());
             return true;
         }
+        if CALL_TAUGHT.try_with(|_| ()).is_ok()
+            && !matches!(self.has_teaching(&caller.sid, domain).await, Ok(false))
+        {
+            return false;
+        }
         match self
             .teachings
             .first_contact(&caller.sid, domain, self.clock().now())
             .await
         {
-            Ok(first) => first,
+            Ok(first) => {
+                let _ = CALL_TAUGHT.try_with(|snapshot| snapshot.contacted(&caller.sid, domain));
+                first
+            }
             Err(e) => {
                 tracing::warn!(
                     error = %e,
@@ -891,10 +994,7 @@ impl Jojobot {
     /// the teaching only if a later choice keeps it asks here, then spends with
     /// `first_contact` once the choice is made.
     pub(crate) async fn untaught(&self, domain: &str, caller: &Caller) -> bool {
-        if !matches!(
-            self.teachings.has_contact(&caller.sid, domain).await,
-            Ok(false)
-        ) {
+        if !matches!(self.has_teaching(&caller.sid, domain).await, Ok(false)) {
             return false;
         }
         BATCH_SPENDS
