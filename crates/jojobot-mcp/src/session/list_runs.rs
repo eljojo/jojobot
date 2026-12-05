@@ -5,8 +5,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
-use crate::answer::STATUS_BAR_ROOM;
-use jojobot_domain::text::Capped;
+use crate::answer::compose::{Page, PageItem};
 
 /// How many runs come back when the caller does not say — the same twenty
 /// `search` and `list_sent` answer with, and for the same reason: an answer
@@ -67,7 +66,6 @@ impl Jojobot {
                        with no `sid` at all comes back status: blocked — \
                        jojobot will not guess whose runs to read."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, list_runs.
     pub(crate) async fn list_runs(
         &self,
         Parameters(args): Parameters<ListRunsArgs>,
@@ -146,15 +144,11 @@ impl Jojobot {
             .concat();
 
         // **Rendered first, so the page can be filled against the ceiling.**
-        let rendered: Vec<(serde_json::Value, usize)> = page
+        let rendered: Vec<PageItem> = page
             .iter()
             .map(|listed| {
                 let session = match listed {
-                    Listed::Damaged(damaged) => {
-                        let json = named_unreadable(damaged);
-                        let size = json.to_string().chars().count() + 1;
-                        return (json, size);
-                    }
+                    Listed::Damaged(damaged) => return PageItem::new(named_unreadable(damaged)),
                     Listed::Run(session) => session,
                 };
                 let mut json = serde_json::json!({
@@ -180,59 +174,40 @@ impl Jojobot {
                     json["calls"] = made.into();
                     json["refused"] = refused.into();
                 }
-                let size = json.to_string().chars().count() + 1;
-                (json, size)
+                PageItem::new(json)
             })
             .collect();
 
-        // The envelope with its run list empty, and the block that names what
-        // was left out at its widest, so what ships is under the ceiling.
-        let envelope = |count: usize| {
-            serde_json::json!({
-                "bot": caller.bot.as_str(),
-                "count": count,
-                "runs_total": held,
-                "how_to_read": "this is which runs, in what state, and when — not their \
-                                chronology, which grows without bound. Resume a live or \
-                                abandoned run through start_here to read its beats; the most \
-                                recently wrapped run's closing story arrives there too, as the \
-                                handover.",
-                "runs": [],
-            })
+        let core = serde_json::json!({
+            "bot": caller.bot.as_str(),
+            "runs_total": held,
+            "how_to_read": "this is which runs, in what state, and when — not their \
+                            chronology, which grows without bound. Resume a live or \
+                            abandoned run through start_here to read its beats; the most \
+                            recently wrapped run's closing story arrives there too, as the \
+                            handover.",
+        });
+        // **The shared pager fills the page.** It serves whole runs and never
+        // none, names what it left out under not_shown with the offset that
+        // reads on, and says past_the_end for an offset past the last run. The
+        // count is measured on the runs it kept.
+        let budget = crate::answer::budget();
+        let budget = crate::answer::compose::Budget {
+            ceiling: crate::answer::read_ceiling(budget),
+            ..budget
         };
-        // **The block is counted under its key**, as it rides the answer: the
-        // key is characters the answer spends too.
-        let rest = envelope(page.len()).to_string().chars().count()
-            + crate::answer::under_key("not_shown", &crate::answer::not_shown(held, held, "runs"))
-            + STATUS_BAR_ROOM;
-        let kept = Capped::beside(rest).head(&rendered, |(_, size)| *size);
-        let mut answer = envelope(kept.kept().len());
-        answer["runs"] = kept
-            .kept()
-            .iter()
-            .map(|(json, _)| json.clone())
-            .collect::<Vec<_>>()
-            .into();
-        // **Eliding is never silent.** This says how many runs there are after
-        // the ones above and which call reads them; it is absent when nothing
-        // was cut rather than saying "0 left out".
-        if held > offset + kept.kept().len() {
-            answer["not_shown"] = crate::answer::not_shown(
-                held - offset - kept.kept().len(),
-                offset + kept.kept().len(),
-                "runs",
-            );
+        let answer = Page {
+            items: rendered,
+            what: "runs",
+            offset,
+            limit,
+            total: held,
+            not_shown: "not_shown",
         }
-        // **An empty page past the last run says so**, as `list_sent`, `search`,
-        // `recall` and `list_entities` do: an empty page with no note reads as
-        // "this bot has no runs".
-        if page.is_empty() && offset > 0 && offset >= held {
-            answer["past_the_end"] = format!(
-                "offset {offset} is past the last of the {held} runs this read lists, so \
-                 nothing is left to read"
-            )
-            .into();
-        }
+        .compose("runs", core, budget, |frame, count| {
+            frame.insert("count".into(), count.into());
+        })
+        .served;
         json_result(&answer)
     }
 }
@@ -329,7 +304,10 @@ mod tests {
                 assert!(answer.get("not_shown").is_none(), "{answer}");
             }
         }
-        assert_eq!(seen, ["checking kiln 2", "checking kiln 1", "checking kiln 0"]);
+        assert_eq!(
+            seen,
+            ["checking kiln 2", "checking kiln 1", "checking kiln 0"]
+        );
     }
 
     /// **The paired case.** A bot with a run in every state comes back with
