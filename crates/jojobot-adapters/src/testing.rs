@@ -136,6 +136,44 @@ async fn template() -> Result<&'static std::path::PathBuf, crate::dolt::StartErr
     TEMPLATE.get_or_try_init(build_template).await
 }
 
+/// **Start the run `run` of the bot `bot` in `writer`'s sessions log**, where every run begun
+/// since sessions moved to the log lives and where a write's run is named. `bot` is the handle
+/// or the stored key the State resolves.
+pub async fn start_run(writer: &crate::writer::Writer, run: &str, bot: &str) {
+    use jojobot_domain::log::sessions::{SessionEvent, Started};
+    let sessions = jojobot_domain::log::command::Log::new(writer.family_port(), "sessions")
+        .serialised_by(writer.serial());
+    let bot = sessions
+        .read(|view| view.claims.resolve(bot).cloned())
+        .expect("the State is lent")
+        .expect("the bot resolves");
+    let started = SessionEvent::SessionStarted(Started {
+        run: jojobot_domain::log::RunId(run.into()),
+        card: jojobot_domain::log::SessionCardId(format!("card-{run}")),
+        bot,
+        focus: "a case".into(),
+        started_at: jiff::Timestamp::now(),
+        timezone: None,
+        started_on: None,
+    });
+    sessions
+        .execute(
+            None,
+            jiff::Timestamp::now(),
+            jojobot_domain::log::projection::Member::Sessions,
+            move |_| {
+                Ok::<_, jojobot_domain::session::SessionError>(
+                    jojobot_domain::log::command::Prepared {
+                        events: vec![started],
+                        answer: ((), String::new()),
+                    },
+                )
+            },
+        )
+        .await
+        .expect("the run starts");
+}
+
 /// **A migrated database of its own on the one store this test binary shares.**
 ///
 /// The store starts on the first call and serves every case after it, so a

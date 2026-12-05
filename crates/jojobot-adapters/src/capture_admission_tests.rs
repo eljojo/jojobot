@@ -420,11 +420,15 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
 #[tokio::test]
 async fn a_capture_with_no_job_is_refused_when_the_bot_of_its_run_cannot_be_read() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-jobless-run-unread").await;
-    let memory = declared(&writer, &store).await;
-    sqlx::query("DROP TABLE session")
-        .execute(&store)
-        .await
-        .expect("the session table is gone, so the run's bot cannot be read");
+    crate::testing::open_seam(&writer, &store).await;
+    // The sessions State cannot be lent, so the read of the run's bot fails.
+    let memory = Arc::new(
+        jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
+            .serialised_by(writer.serial())
+            .with_run_bots(jojobot_domain::log::claims::job::run_bots_over(Some(
+                jojobot_domain::log::testing::unlent_door("sessions"),
+            ))),
+    );
     let mut fact = NewFact::about(
         EntityId("person:homer".into()),
         "written in a run",

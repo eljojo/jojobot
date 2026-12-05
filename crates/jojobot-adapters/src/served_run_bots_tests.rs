@@ -4,12 +4,7 @@
 
 use jojobot_domain::actor::Actor;
 use jojobot_domain::log::claims::job;
-use jojobot_domain::log::command::{Log, Prepared};
-use jojobot_domain::log::projection::Member;
-use jojobot_domain::log::sessions::{SessionEvent, Started};
-use jojobot_domain::log::{RunId, SessionCardId};
 use jojobot_domain::memory::{EntityId, FactAddress, FactPatch, MemoryError, NewEntity, NewFact};
-use jojobot_domain::session::SessionError;
 
 fn day() -> jiff::civil::Date {
     jiff::civil::date(2026, 12, 5)
@@ -57,30 +52,7 @@ async fn a_fill_written_inside_a_run_is_the_runs_bots_by_the_sessions_state() {
     ceiling.sets = ["record_capacity".to_string()].into();
     let ceiling = as_operator(writes, ceiling).await;
 
-    let writer = store.writer();
-    let sessions = Log::new(writer.family_port(), "sessions").serialised_by(writer.serial());
-    let marge = sessions
-        .read(|view| view.claims.resolve("bot:marge").cloned())
-        .expect("the State is lent")
-        .expect("the bot resolves");
-    let started = SessionEvent::SessionStarted(Started {
-        run: RunId("run-marge".into()),
-        card: SessionCardId("card-marge".into()),
-        bot: marge,
-        focus: "notes".into(),
-        started_at: jiff::Timestamp::now(),
-        timezone: None,
-        started_on: None,
-    });
-    sessions
-        .execute(None, jiff::Timestamp::now(), Member::Sessions, move |_| {
-            Ok::<_, SessionError>(Prepared {
-                events: vec![started],
-                answer: ((), String::new()),
-            })
-        })
-        .await
-        .expect("the run starts");
+    crate::testing::start_run(&store.writer(), "run-marge", "bot:marge").await;
     let mut fill = NewFact::about(EntityId("thread:milhouse-moves".into()), "a note", day());
     fill.session = Some("run-marge".into());
     as_operator(writes, fill).await;

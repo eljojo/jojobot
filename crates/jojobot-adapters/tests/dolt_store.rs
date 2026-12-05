@@ -6538,9 +6538,8 @@ async fn dolt_adoption_moves_every_column_that_names_the_handle() {
 
 /// **The real store counts only a bot's own connection claims as its thoughts.**
 /// A claim whose first write was another bot's run reads back as another's and
-/// takes no seat in the room; a claim whose run no row answers to counts, as one
-/// with no session does. The runs are rows in the store's own session table, one
-/// holding its bot as the handle it was begun under and the other as the key.
+/// takes no seat in the room; a claim whose run no run answers to counts, as one
+/// with no session does. The runs are in the served store's sessions log.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
     use jojobot_domain::memory::thought_room;
@@ -6550,8 +6549,6 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let epoch = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
-    let sessions = LegacyRows::new(&pool, epoch);
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
         ("bot:lisa", "Lisa"),
@@ -6570,32 +6567,8 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
     }
     let milhouse = EntityId("bot:milhouse".into());
     let lisa = EntityId("bot:lisa".into());
-    let lisa_key = memory
-        .reads
-        .at(|state| {
-            let object = state
-                .resolve("bot:lisa")
-                .expect("the State holds the bot")
-                .clone();
-            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
-        })
-        .expect("the State is read");
-    for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
-        sessions
-            .run(
-                run,
-                LegacyRun {
-                    sid: run,
-                    bot: bot.as_str(),
-                    focus: "writing",
-                    started_at: epoch,
-                    timezone: None,
-                    started_on: None,
-                    key_hash: None,
-                },
-            )
-            .await;
-    }
+    jojobot_adapters::testing::start_run(&memory.writer(), "sa01", "bot:milhouse").await;
+    jojobot_adapters::testing::start_run(&memory.writer(), "sb01", "bot:lisa").await;
     let thought = |on: &EntityId, to: &str, words: &str, run: Option<&str>| NewFact {
         edge: Some(Edge::new(EdgeShape::Connection, EntityId(to.into()))),
         session: run.map(str::to_string),

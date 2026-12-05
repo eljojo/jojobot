@@ -1,25 +1,14 @@
 //! **A bot that wrote a live record of a thread is one of its writers, in the
 //! lineage a merge is judged by**, in the real store (rule 598).
 //!
-//! The runs are rows in the store's own session table, which the shared
-//! contract cannot make, so this case stands beside the contract and the
-//! in-memory store's case (`jojobot-domain`, `thread_writers.rs`).
+//! The runs are in the served store's sessions log, which the shared contract
+//! cannot make, so this case stands beside the contract and the in-memory
+//! store's case (`jojobot-domain`, `thread_writers.rs`).
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::session_import::legacy_rows::{LegacyRows, LegacyRun};
-use jojobot_adapters::testing::{booted, shared_database};
+use jojobot_adapters::testing::{booted, shared_database, start_run};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
-
-/// The stable key the log holds for the bot named by a session row.
-async fn badge_of(reads: &jojobot_domain::log::claims::Reads, handle: &str) -> String {
-    reads
-        .at(|state| {
-            let object = state.resolve(handle).expect("the bot is held");
-            jojobot_domain::log::claims::patch_write::storage_key_in(state, object).to_string()
-        })
-        .expect("the claims State answers")
-}
 
 /// **lisa wrote a note on one duplicate and not on the other**: the merge refusal
 /// names the archive route for the second and not for the first, and a
@@ -32,13 +21,10 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    // The served handle: it asks the session table which bot a run belongs to, as the served
+    // The served handle: it asks the sessions State which bot a run belongs to, as the served
     // process does, so a note written under a run counts its bot among the writers.
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let reads = world.reads.clone();
     let memory = world.writes.clone();
-    let epoch = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
-    let sessions = LegacyRows::new(&pool, epoch);
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
         ("bot:lisa", "Lisa"),
@@ -58,23 +44,8 @@ async fn dolt_counts_the_bots_that_wrote_a_record_among_the_writers_a_merge_is_j
     let milhouse = EntityId("bot:milhouse".into());
     let lisa = EntityId("bot:lisa".into());
     let survivor = EntityId("thread:milhouse-moves".into());
-    let lisa_key = EntityId(badge_of(&reads, "bot:lisa").await);
-    for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
-        sessions
-            .run(
-                run,
-                LegacyRun {
-                    sid: run,
-                    bot: bot.as_str(),
-                    focus: "writing",
-                    started_at: epoch,
-                    timezone: None,
-                    started_on: None,
-                    key_hash: None,
-                },
-            )
-            .await;
-    }
+    start_run(&world.writer(), "sa01", "bot:milhouse").await;
+    start_run(&world.writer(), "sb01", "bot:lisa").await;
     // milhouse keeps a thought in the survivor, so milhouse is its writer and
     // lisa, who is not above milhouse, may not carry a ceiling onto it.
     memory

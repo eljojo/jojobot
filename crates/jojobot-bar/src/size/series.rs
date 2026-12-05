@@ -934,7 +934,6 @@ mod real;
             ("fold/mod.rs", None),
             ("dolt/lease_note.rs", None),
             ("dolt/memory_boot.rs", None),
-            ("dolt/run_bots.rs", None),
             ("fold/uncertain.rs", None),
             ("observe.rs", None),
             ("dolt/ids.rs", None),
