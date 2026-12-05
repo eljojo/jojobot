@@ -20,7 +20,8 @@ use crate::*;
 ///   PARENT — so nothing inside it says it is not shipped code. Those are found
 ///   by reading the declarations that gate them, never by a list somebody has to
 ///   remember to update: a list is how this goes stale, and going stale here is
-///   invisible.
+///   invisible. A gated file's own children are gated with it, as the build
+///   gates them, though each is declared with a plain `mod NAME;`.
 pub(crate) fn shipped_files() -> Vec<(String, String)> {
     fn walk(
         dir: &std::path::Path,
@@ -50,6 +51,9 @@ pub(crate) fn shipped_files() -> Vec<(String, String)> {
             gated.extend(test_only_children(here, &text));
             gated.extend(test_only_children(&here.join(stem), &text));
             if gated.contains(&path) {
+                // A gated module's own `mod NAME;` children are compiled only for
+                // tests too, whether or not they carry a gate of their own.
+                gated.extend(declared_children(&here.join(stem), &text));
                 continue;
             }
             out.push((
@@ -83,6 +87,25 @@ pub(crate) fn shipped_files() -> Vec<(String, String)> {
             gated.push(dir.join(&name).join("mod.rs"));
         }
         gated
+    }
+
+    /// The files every `mod NAME;` declaration in this one names, gated or not, in
+    /// both spellings Rust resolves a module to.
+    fn declared_children(dir: &std::path::Path, text: &str) -> Vec<std::path::PathBuf> {
+        text.lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_suffix(';')
+                    .and_then(|d| d.rsplit_once("mod "))
+                    .map(|(_, name)| name.to_string())
+            })
+            .flat_map(|name| {
+                [
+                    dir.join(format!("{name}.rs")),
+                    dir.join(&name).join("mod.rs"),
+                ]
+            })
+            .collect()
     }
 
     let mut files = Vec::new();
@@ -674,5 +697,27 @@ struct LeaseRetry {
     assert!(
         !shipped.contains("types::{self, DeclaredType}"),
         "{shipped}"
+    );
+}
+
+/// **A module the build compiles only for tests compiles its children only for
+/// tests too.** `recall/tests.rs` is gated by `#[cfg(test)] mod tests;` in
+/// `recall.rs`, and it declares its own child files with a plain `mod NAME;`.
+/// Those children are scaffolding exactly as their parent is, so the scan must
+/// not read them as shipped text.
+#[test]
+fn a_child_of_a_test_only_module_is_not_shipped() {
+    let shipped: Vec<String> = shipped_files().into_iter().map(|(path, _)| path).collect();
+    let children: Vec<&String> = shipped
+        .iter()
+        .filter(|path| path.starts_with("src/memory/recall/tests/"))
+        .collect();
+    assert!(
+        children.is_empty(),
+        "test-only files read as shipped: {children:?}"
+    );
+    assert!(
+        shipped.iter().any(|path| path == "src/memory/recall.rs"),
+        "the gating parent itself still ships"
     );
 }
