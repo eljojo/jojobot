@@ -682,16 +682,7 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
     let lane_word = memory_fix_by(&e);
     match e {
         MemoryError::MailboxRead(error) => Err(crate::mailboxes::mailbox_error(*error)),
-        MemoryError::HandleDeclined {
-            role,
-            reparent,
-            allowed,
-        } => {
-            let act = if reparent {
-                "move it to another bot"
-            } else {
-                "rename or retype it"
-            };
+        MemoryError::HandleDeclined { role, act, allowed } => {
             let way: WayForward = if allowed.is_empty() {
                 WayForward::person(format!(
                     "This role object has no parent and the chart has no head, so no \
@@ -3248,7 +3239,7 @@ pub(crate) mod tests {
                 "HandleDeclined",
                 MemoryError::HandleDeclined {
                     role: EntityId(s("role:alpha")),
-                    reparent: false,
+                    act: s("rename or retype it"),
                     allowed: vec![EntityId(s("bot:alpha"))],
                 },
                 Some("change"),
@@ -3257,7 +3248,7 @@ pub(crate) mod tests {
                 "HandleDeclinedWithoutOwner",
                 MemoryError::HandleDeclined {
                     role: EntityId(s("role:alpha")),
-                    reparent: true,
+                    act: s("move it to another bot"),
                     allowed: Vec::new(),
                 },
                 Some("person"),

@@ -15,10 +15,11 @@ pub enum MemoryError {
         reason_owed: bool,
     },
     /// The owner and chart heads are the callers that may change a role object.
+    /// `act` names the refused operation, as a refusal says it.
     #[error("the role '{role}' may only be changed by its owner or a chart head")]
     HandleDeclined {
         role: EntityId,
-        reparent: bool,
+        act: String,
         allowed: Vec<EntityId>,
     },
     /// The instance's operator must stay a person.

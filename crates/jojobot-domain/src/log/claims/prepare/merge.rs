@@ -261,7 +261,7 @@ pub fn prepare_merge(
     memory::validate_write_subject_in(&kinds, survivor).map_err(Declined::Refused)?;
     let chart = Chart::new(state, declared, &request.runs);
     for side in [folded, survivor] {
-        if let Some(refused) = chart.refuses_role_change(side, &request.caller, false, true) {
+        if let Some(refused) = chart.refuses_role_change(side, &request.caller, "merge it", true) {
             return Err(Declined::Refused(refused));
         }
     }

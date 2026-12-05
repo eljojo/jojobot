@@ -85,7 +85,15 @@ impl RenameRequest {
         }
         if let Some(caller) = &self.inputs.caller
             && let Some(refused) = super::chart::Chart::new(state, declared, &Default::default())
-                .refuses_role_change(from, caller, self.parent.is_some(), false)
+                .refuses_role_change(
+                    from,
+                    caller,
+                    match self.parent {
+                        Some(_) => "move it to another bot",
+                        None => "rename or retype it",
+                    },
+                    false,
+                )
         {
             return Err(refused);
         }

@@ -121,7 +121,7 @@ impl<'a> Chart<'a> {
         &self,
         handle: &EntityId,
         caller: &EntityId,
-        reparent: bool,
+        act: &str,
         live: bool,
     ) -> Option<memory::MemoryError> {
         if handle.kind() != Some(memory::EntityKind::ROLE) {
@@ -136,7 +136,7 @@ impl<'a> Chart<'a> {
         allowed.extend(heads);
         Some(memory::MemoryError::HandleDeclined {
             role: handle.clone(),
-            reparent,
+            act: act.to_string(),
             allowed,
         })
     }

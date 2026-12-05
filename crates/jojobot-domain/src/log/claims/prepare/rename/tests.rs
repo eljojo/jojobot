@@ -57,7 +57,7 @@ fn role_ownership_precedes_the_destination_voucher_refusal() {
         refused(&state, &request),
         MemoryError::HandleDeclined {
             role: id("role:alpha"),
-            reparent: false,
+            act: "rename or retype it".to_string(),
             allowed: vec![id("bot:alpha")],
         }
     );
@@ -363,7 +363,7 @@ fn a_numbered_source_faces_its_members_role_ownership_guard() {
     request.inputs.caller = Some(id("bot:beta"));
     let expected = MemoryError::HandleDeclined {
         role: id("role:gamma"),
-        reparent: false,
+        act: "rename or retype it".to_string(),
         allowed: vec![id("bot:alpha")],
     };
     assert_eq!(request.check_context(&state, &[]), Err(expected.clone()));

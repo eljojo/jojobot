@@ -202,7 +202,7 @@ pub fn prepare_archive(
     if let Some(caller) = request.actor.bot()
         && let Some(refused) =
             super::prepare::chart::Chart::new(state, &state.declared_types(), &Default::default())
-                .refuses_role_change(&found.handle, caller, false, true)
+                .refuses_role_change(&found.handle, caller, "archive or restore it", true)
     {
         return Err(EntityRefusal::Invalid(refused));
     }

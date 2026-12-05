@@ -164,7 +164,7 @@ async fn only_the_owner_or_the_chart_head_may_archive_or_restore_a_role_object()
     );
     s.list("role").await.says("role:dinners");
 
-    // ── a stranger is refused, and told who may ─────────────────────────────
+    // ── a stranger is refused, told who may, and told the operation refused ──
     bart.refused(
         "archive_entity",
         json!({"handle": "role:dinners", "reason": "i want it"}),
@@ -172,7 +172,9 @@ async fn only_the_owner_or_the_chart_head_may_archive_or_restore_a_role_object()
     .await
     .says("\"wrote\":false")
     .says("bot:marge")
-    .says("bot:smithers");
+    .says("bot:smithers")
+    .says("may archive or restore it")
+    .never_says("retype");
     s.list("role").await.says("role:dinners");
 
     // The same stranger archives anything that is not a role object.
@@ -410,7 +412,9 @@ async fn only_the_owner_or_the_chart_head_may_move_or_merge_a_role_object() {
     )
     .await
     .says("\"wrote\":false")
-    .says("bot:marge");
+    .says("bot:marge")
+    .says("may merge it")
+    .never_says("retype");
     bart.refused(
         "merge_entities",
         json!({"duplicate": "thing:handcart", "survivor": "role:dinners", "reason": "tidy"}),
