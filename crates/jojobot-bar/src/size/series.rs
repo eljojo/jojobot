@@ -966,7 +966,7 @@ mod real;
         // The counts above come from the code under test, so a wrong count would
         // agree with itself. These are counted by another method (`wc -l` less the
         // gated lines, found with `awk`): two files with no test code.
-        for (path, lines) in [("observe/teachings.rs", 44), ("writer/requests.rs", 220)] {
+        for (path, lines) in [("observe/teachings.rs", 71), ("writer/requests.rs", 220)] {
             assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
         }
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
