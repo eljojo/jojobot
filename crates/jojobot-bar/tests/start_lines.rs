@@ -665,9 +665,14 @@ fn targeted_dispatch_regenerates_the_kept_ledger_on_request() {
     let step = workflow_step(&job, "Selected cases");
     for (requested, seen) in [(Some("1"), "1"), (Some("0"), "unset"), (None, "unset")] {
         let dir = scratch();
+        let kept = dir.join("crates/jojobot-exercise/ledger/room-assertions.tsv");
+        fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        fs::write(&kept, "kept\n").unwrap();
+        // The stand-in writes the ledger as the writer does when the switch is set.
         support::write_executable(
             &dir.join("nix"),
-            "#!/bin/sh\nprintf '%s' \"${LEDGER_UPDATE-unset}\" > ledger-switch\n",
+            "#!/bin/sh\nprintf '%s' \"${LEDGER_UPDATE-unset}\" > ledger-switch\n\
+             [ -z \"${LEDGER_UPDATE+set}\" ] || printf 'made\\n' > crates/jojobot-exercise/ledger/room-assertions.tsv\n",
         );
         let mut command = Command::new("bash");
         command
@@ -717,6 +722,44 @@ fn targeted_dispatch_regenerates_the_kept_ledger_on_request() {
         .find(|s| s.trim().starts_with("group:"))
         .unwrap();
     assert!(group.contains("inputs.ledger_update"), "{group}");
+}
+
+/// **A ledger update refuses a selection that never wrote the ledger.** The upload
+/// returns whatever file is there, so a selection without the writer would return
+/// the checked-in ledger as if it were regenerated.
+#[test]
+fn a_ledger_update_refuses_a_selection_that_did_not_write_the_ledger() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join(".forgejo/workflows/targeted.yml")).unwrap();
+    let step = workflow_step(&workflow_job(&text, "targeted"), "Selected cases");
+    let ledger = "crates/jojobot-exercise/ledger/room-assertions.tsv";
+    for (writes, passes) in [(true, true), (false, false)] {
+        let dir = scratch();
+        fs::create_dir_all(dir.join(ledger).parent().unwrap()).unwrap();
+        fs::write(dir.join(ledger), "kept\n").unwrap();
+        let nix = if writes {
+            format!("#!/bin/sh\nprintf 'made\\n' > {ledger}\n")
+        } else {
+            "#!/bin/sh\nexit 0\n".to_string()
+        };
+        support::write_executable(&dir.join("nix"), &nix);
+        let out = support::output_fenced(
+            Command::new("bash")
+                .args(["-euc", &step])
+                .current_dir(&dir)
+                .env("CRATE", "jojobot-exercise")
+                .env("TARGETED_FILTER", "every_row_has_all_its_columns")
+                .env("LEDGER_REQUESTED", "1")
+                .env_remove("LEDGER_UPDATE")
+                .env(
+                    "PATH",
+                    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap()),
+                ),
+        )
+        .unwrap();
+        assert_eq!(out.status.success(), passes, "writes {writes}: {out:?}");
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 /// **A cold recording of the deployed store outlasts an ordinary targeted run**, so

@@ -94,10 +94,19 @@ jobs:
       - name: Selected cases
         run: |
           export JOJOBOT_BIN="$(realpath -m "${CARGO_TARGET_DIR:-target}/debug/jojobot")"
+          # The upload returns whatever ledger is there, so a selection that never runs
+          # the writer would return the checked-in one. Its time is set to the epoch
+          # before the run, and a file still at the epoch was not written.
+          ledger=crates/jojobot-exercise/ledger/room-assertions.tsv
           if [ "${LEDGER_REQUESTED:-0}" = 1 ]; then
             export LEDGER_UPDATE=1
+            touch -d @0 "$ledger"
           fi
           nix develop -c make narrow CRATE="$CRATE" FILTER="$TARGETED_FILTER"
+          if [ "${LEDGER_REQUESTED:-0}" = 1 ] && [ "$(stat -c %Y "$ledger")" = 0 ]; then
+            echo "ledger update refused: the selected cases did not write $ledger" >&2
+            exit 1
+          fi
       - name: Return generated snapshots
         if: ${{ success() && forgejo.event.inputs.snapshot_update == 'true' }}
         uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/upload-artifact@ff15f0306b3f739f7b6fd43fb5d26cd321bd4de5
