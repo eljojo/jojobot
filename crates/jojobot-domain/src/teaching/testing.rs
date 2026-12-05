@@ -39,6 +39,22 @@ impl Teachings for InMemoryTeachings {
         Ok(prepared.answer)
     }
 
+    async fn first_contacts(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        at: Timestamp,
+    ) -> Result<std::collections::BTreeSet<String>, TeachingError> {
+        let mut contacted = self.contacted.lock().expect("the ledger is poisoned");
+        let prepared = contacted
+            .first_contacts(&RunId(sid.as_str().to_string()), domains, at)
+            .map_err(|refusal| TeachingError::Refused(refusal.to_string()))?;
+        for event in prepared.events {
+            contacted.apply(&event);
+        }
+        Ok(prepared.answer)
+    }
+
     async fn has_contact(&self, sid: &Sid, domain: &str) -> Result<bool, TeachingError> {
         let contacted = self.contacted.lock().expect("the ledger is poisoned");
         Ok(contacted.has_contact(&RunId(sid.as_str().to_string()), domain))

@@ -160,6 +160,21 @@ impl Teachings for CountedTeachings {
         self.calls.hang_if_armed("first_contact").await;
         landed
     }
+    async fn first_contacts(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        at: Timestamp,
+    ) -> Result<std::collections::BTreeSet<String>, TeachingError> {
+        self.calls.hit(
+            super::observe::TeachingOperation::FirstContacts.as_str(),
+            Kind::Write,
+        );
+        let landed = self.inner.first_contacts(sid, domains, at).await;
+        self.calls.hang_if_armed("first_contacts").await;
+        landed
+    }
+
     async fn has_contact(&self, sid: &Sid, domain: &str) -> Result<bool, TeachingError> {
         self.calls.hit("has_contact", Kind::Read);
         self.calls.outage().map_err(TeachingError::Store)?;

@@ -129,6 +129,65 @@ async fn contacts_and_clears_append_only_what_changes() {
     contacts_and_clears_on(Arc::new(InMemoryLog::default())).await;
 }
 
+#[tokio::test]
+async fn a6b_kept_teaching_domains_commit_as_one_batch() {
+    let log = Arc::new(InMemoryLog::default());
+    let teachings = crate::counted_rails::CountedTeachings::new(Arc::new(
+        LoggedTeachings::open(log.clone(), &[]).await.unwrap(),
+    ));
+    let who = sid("homer");
+    teachings
+        .first_contact(&who, "claims", at(0))
+        .await
+        .unwrap();
+    let before = Position(head(&*log).await);
+    teachings.calls.reset();
+    let first = teachings
+        .first_contacts(
+            &who,
+            &[
+                "claims".into(),
+                "alpha".into(),
+                "beta".into(),
+                "alpha".into(),
+            ],
+            at(1),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first, BTreeSet::from(["alpha".into(), "beta".into()]));
+    let batches = log.read_from(before, 10).await.unwrap();
+    assert_eq!(batches.len(), 1, "one answer spends in one commit");
+    assert_eq!(teachings.calls.writes(), 1, "{:?}", teachings.calls.seen());
+    assert_eq!(teachings.calls.seen().get("first_contacts"), Some(&1));
+    assert!(teachings.has_contact(&who, "alpha").await.unwrap());
+    assert!(teachings.has_contact(&who, "beta").await.unwrap());
+    let before = Position(head(&*log).await);
+    assert!(
+        teachings
+            .first_contacts(&who, &["alpha".into(), "beta".into()], at(2))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(log.read_from(before, 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a6b_a_refused_teaching_batch_spends_no_domain() {
+    let log = Arc::new(InMemoryLog::default());
+    let teachings = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
+    let who = sid("homer");
+    assert!(matches!(
+        teachings
+            .first_contacts(&who, &["alpha".into(), "é".repeat(65)], at(0))
+            .await,
+        Err(TeachingError::Refused(_))
+    ));
+    assert!(!teachings.has_contact(&who, "alpha").await.unwrap());
+    assert_eq!(head(&*log).await, 0);
+}
+
 pub(super) async fn contacts_and_clears_on(log: Arc<dyn LogStore>) {
     let teachings = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
     assert!(

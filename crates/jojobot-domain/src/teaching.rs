@@ -72,6 +72,24 @@ pub trait Teachings: Send + Sync {
         at: Timestamp,
     ) -> Result<bool, TeachingError>;
 
+    /// Record the domains kept by one answer, returning only the domains this
+    /// call first taught. A caller uses the result to remove a part another
+    /// answer taught first.
+    async fn first_contacts(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        at: Timestamp,
+    ) -> Result<std::collections::BTreeSet<String>, TeachingError> {
+        let mut first = std::collections::BTreeSet::new();
+        for domain in domains {
+            if self.first_contact(sid, domain, at).await? {
+                first.insert(domain.clone());
+            }
+        }
+        Ok(first)
+    }
+
     /// Forget everything this session was taught, so its next contact with
     /// any domain is a first contact again.
     ///

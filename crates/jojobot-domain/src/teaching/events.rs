@@ -131,6 +131,29 @@ impl State {
         })
     }
 
+    /// Prepare the kept domains together. A refusal discards the whole plan;
+    /// repeated domains and marks already held produce no extra event.
+    pub fn first_contacts(
+        &self,
+        run: &RunId,
+        domains: &[String],
+        at: Timestamp,
+    ) -> Result<Prepared<BTreeSet<String>>, Refused> {
+        let mut events = Vec::new();
+        let mut first = BTreeSet::new();
+        for domain in domains.iter().collect::<BTreeSet<_>>() {
+            let prepared = self.first_contact(run, domain, at)?;
+            if prepared.answer {
+                first.insert(domain.clone());
+                events.extend(prepared.events);
+            }
+        }
+        Ok(Prepared {
+            events,
+            answer: first,
+        })
+    }
+
     /// **A forget**: one `Cleared` event when the run holds a mark, none when it
     /// holds none, which is not an error.
     pub fn forget(&self, run: &RunId) -> Prepared<()> {

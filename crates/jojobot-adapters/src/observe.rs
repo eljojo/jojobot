@@ -33,6 +33,7 @@ macro_rules! operations {
 
 operations!(TeachingOperation {
     FirstContact => "first_contact",
+    FirstContacts => "first_contacts",
     HasContact => "has_contact",
     Forget => "forget",
     Taught => "taught",

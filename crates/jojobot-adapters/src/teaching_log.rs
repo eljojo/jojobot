@@ -426,6 +426,30 @@ impl Teachings for LoggedTeachings {
             .await
     }
 
+    async fn first_contacts(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        at: Timestamp,
+    ) -> Result<BTreeSet<String>, TeachingError> {
+        let this = self.clone();
+        let (sid, domains) = (sid.clone(), domains.to_vec());
+        self.writer
+            .run(async move {
+                let mut held = this.held.lock().await;
+                this.catch_up(&mut held).await?;
+                let prepared = held
+                    .state
+                    .first_contacts(&run(&sid), &domains, at)
+                    .map_err(|refusal| TeachingError::Refused(refusal.to_string()))?;
+                if !prepared.events.is_empty() {
+                    this.commit(&mut held, prepared.events, at).await?;
+                }
+                Ok(prepared.answer)
+            })
+            .await
+    }
+
     async fn has_contact(&self, sid: &Sid, domain: &str) -> Result<bool, TeachingError> {
         let known = self.known.read().expect("the known pairs are not poisoned");
         if known.uncertain.contains(&run(sid)) {

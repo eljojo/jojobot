@@ -20,6 +20,19 @@ impl Teachings for Observed<dyn Teachings> {
         )
         .await
     }
+    async fn first_contacts(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        at: Timestamp,
+    ) -> Result<std::collections::BTreeSet<String>, TeachingError> {
+        self.result(
+            Operation::Teachings(TeachingOperation::FirstContacts),
+            self.inner.first_contacts(sid, domains, at),
+        )
+        .await
+    }
+
     async fn has_contact(&self, sid: &Sid, domain: &str) -> Result<bool, TeachingError> {
         self.result(
             Operation::Teachings(TeachingOperation::HasContact),
