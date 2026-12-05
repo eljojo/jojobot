@@ -82,16 +82,6 @@ impl Jojobot {
                 return memory_declined("merge_entities", refused);
             }
         }
-        // **A merge of a role object folds its name into another thing**, from
-        // either side, so each side is judged as archiving it is.
-        for side in [&duplicate, &survivor] {
-            if let Some(refused) = self
-                .refuse_a_stranger_the_role_object(&caller.bot, side, "merge it")
-                .await
-            {
-                return Ok(refused);
-            }
-        }
         let date = self
             .dated(args.recorded_at.as_deref(), args.sid.as_deref())
             .await?;
@@ -1180,6 +1170,149 @@ mod tests {
             body["attempted"], "bot-request:contract-fusion-ask",
             "{body}"
         );
+    }
+    #[tokio::test]
+    async fn a_role_merge_reads_chart_heads_after_a_queued_change() {
+        use crate::memory::testing::ensure;
+        for racing in [false, true] {
+            let (jojobot, world) = crate::harness::handler_staged();
+            for handle in ["bot:otto", "bot:marge", "bot:lisa", "thing:beta"] {
+                ensure(&jojobot, handle).await;
+            }
+            let mut role = jojobot_domain::memory::NewEntity::new(
+                EntityId("role:alpha".into()),
+                "Alpha",
+                "contract-fixture",
+            );
+            role.parent = Some(EntityId("bot:marge".into()));
+            jojobot
+                .writes
+                .add_entity(role)
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            jojobot
+                .writes
+                .capture(jojobot_domain::memory::NewFact {
+                    fields: [("reports_to".into(), "bot:otto".into())].into(),
+                    sets: ["reports_to".into()].into(),
+                    ..jojobot_domain::memory::NewFact::about(
+                        EntityId("bot:marge".into()),
+                        "manager",
+                        jiff::civil::date(2026, 10, 1),
+                    )
+                })
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            let served = if racing {
+                world.racing_a_write_ahead_in_the_queue("bot:marge", &[("reports_to", "bot:lisa")])
+            } else {
+                world.clone()
+            };
+            let caller = crate::harness::handler_on(&served);
+            let answer = json_of(
+                &caller
+                    .merge_entities(Parameters(MergeArgs {
+                        request_id: None,
+                        duplicate: "role:alpha".into(),
+                        survivor: "thing:beta".into(),
+                        reason: None,
+                        recorded_at: None,
+                        sid: Some(writing_as(&caller)),
+                    }))
+                    .await
+                    .unwrap(),
+            );
+            if racing {
+                assert_eq!(answer["wrote"], false, "{answer}");
+                assert_eq!(
+                    world
+                        .reads
+                        .fields(&EntityId("bot:marge".into()))
+                        .await
+                        .unwrap()["reports_to"],
+                    "bot:lisa"
+                );
+            } else {
+                assert_eq!(answer["merged"], "role:alpha", "{answer}");
+            }
+        }
+    }
+    #[tokio::test]
+    async fn an_archived_report_gives_no_role_merge_permission() {
+        use crate::memory::testing::ensure;
+        for (archived, owner, allowed) in [
+            (false, false, true),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            let (jojobot, world) = crate::harness::handler_staged();
+            for handle in ["bot:otto", "bot:marge", "bot:lisa", "thing:beta"] {
+                ensure(&jojobot, handle).await;
+            }
+            let mut role = jojobot_domain::memory::NewEntity::new(
+                EntityId("role:alpha".into()),
+                "Alpha",
+                "contract-fixture",
+            );
+            role.parent = Some(EntityId("bot:marge".into()));
+            jojobot
+                .writes
+                .add_entity(role)
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            jojobot
+                .writes
+                .capture(jojobot_domain::memory::NewFact {
+                    fields: [("reports_to".into(), "bot:otto".into())].into(),
+                    sets: ["reports_to".into()].into(),
+                    ..jojobot_domain::memory::NewFact::about(
+                        EntityId("bot:marge".into()),
+                        "manager",
+                        jiff::civil::date(2026, 10, 1),
+                    )
+                })
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            if archived {
+                jojobot
+                    .writes
+                    .archive_entity(&EntityId("bot:marge".into()), "retired", None)
+                    .await
+                    .unwrap();
+            }
+            let caller = crate::harness::handler_on(&world);
+            let sid = if owner {
+                writing_as_bot(&caller, "bot:marge")
+            } else {
+                writing_as(&caller)
+            };
+            let answer = json_of(
+                &caller
+                    .merge_entities(Parameters(MergeArgs {
+                        request_id: None,
+                        duplicate: "role:alpha".into(),
+                        survivor: "thing:beta".into(),
+                        reason: None,
+                        recorded_at: None,
+                        sid: Some(sid),
+                    }))
+                    .await
+                    .unwrap(),
+            );
+            if allowed {
+                assert_eq!(answer["merged"], "role:alpha", "{answer}");
+            } else {
+                assert_eq!(answer["wrote"], false, "{answer}");
+            }
+        }
     }
 }
 

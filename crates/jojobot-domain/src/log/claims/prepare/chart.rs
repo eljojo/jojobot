@@ -16,14 +16,14 @@ use crate::memory::{
     review, thread_writers, types::DeclaredType,
 };
 
-pub(super) struct Chart<'a> {
+pub(in crate::log::claims) struct Chart<'a> {
     state: &'a State,
     declared: &'a [DeclaredType],
     runs: &'a BTreeMap<RunId, EntityId>,
 }
 
 impl<'a> Chart<'a> {
-    pub(super) fn new(
+    pub(in crate::log::claims) fn new(
         state: &'a State,
         declared: &'a [DeclaredType],
         runs: &'a BTreeMap<RunId, EntityId>,
@@ -96,11 +96,16 @@ impl<'a> Chart<'a> {
     }
 
     /// **The bots that head the chart**: each manager something reports to that
-    /// has no manager of its own, archived things included.
-    pub(super) fn heads(&self) -> Vec<EntityId> {
+    /// has no manager of its own. The historical reading counts archived things;
+    /// the `live` reading leaves out an archived reporter and an archived head.
+    pub(super) fn heads(&self, live: bool) -> Vec<EntityId> {
+        let counts = |object: &ObjectId| {
+            !live || self.state.object(object).is_some_and(|body| !body.archived)
+        };
         let managers: BTreeSet<EntityId> = self
             .state
             .standing_objects()
+            .filter(|object| counts(object))
             .filter_map(|object| {
                 self.held_by(object)
                     .get(REPORTS_TO)
@@ -109,8 +114,35 @@ impl<'a> Chart<'a> {
             .collect();
         managers
             .into_iter()
+            .filter(|manager| !live || self.state.resolve(manager.as_str()).is_some_and(counts))
             .filter(|manager| self.chain_above(manager).is_empty())
             .collect()
+    }
+
+    /// **A role object is changed only by its owner or a head of the chart.**
+    /// Rename reads the historical heads; merge and archive read the live ones.
+    pub(in crate::log::claims) fn refuses_role_change(
+        &self,
+        handle: &EntityId,
+        caller: &EntityId,
+        reparent: bool,
+        live: bool,
+    ) -> Option<memory::MemoryError> {
+        if handle.kind() != Some(memory::EntityKind::ROLE) {
+            return None;
+        }
+        let role = self.state.entity(handle)?;
+        let heads = self.heads(live);
+        if role.parent.as_ref() == Some(caller) || heads.contains(caller) {
+            return None;
+        }
+        let mut allowed: Vec<_> = role.parent.into_iter().collect();
+        allowed.extend(heads);
+        Some(memory::MemoryError::HandleDeclined {
+            role: handle.clone(),
+            reparent,
+            allowed,
+        })
     }
 
     /// **The bots that write into `subject`**: those that kept a thought in a
@@ -190,7 +222,7 @@ impl<'a> Chart<'a> {
         let has_reports = above.is_empty() && named.is_some() && self.has_reports(subject);
         let holds = memory::held_guarded_keys(&self.fold(subject));
         let heads = if memory::heads_wanted(subject, &holds) {
-            self.heads()
+            self.heads(false)
         } else {
             Vec::new()
         };

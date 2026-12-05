@@ -72,23 +72,30 @@ impl Jojobot {
         if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&handle) {
             return memory_declined("archive_entity", refused);
         }
-        if let Some(refused) = self
-            .refuse_a_stranger_the_role_object(&caller.bot, &handle, "archive or restore it")
-            .await
-        {
-            return Ok(refused);
-        }
         if args.restore.unwrap_or(false) {
+            if let Some(refused) = self
+                .refuse_a_stranger_the_role_object(&caller.bot, &handle, "archive or restore it")
+                .await
+            {
+                return Ok(refused);
+            }
             return self.restore(&handle, &args, caller.sid.as_str()).await;
         }
         // **The thing as it stands before the write**, for the receipt's account
         // of what the write changed.
         let before = self.as_it_stands(&handle).await;
-        let entity = match jojobot_domain::request::armed(self.writes.archive_entity(
-            &handle,
-            &args.reason,
-            Some(caller.sid.as_str()),
-        ))
+        let job = self.capture_job(
+            &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
+            std::sync::Arc::new(super::reads_left::ReadsLeft::default()),
+        );
+        let entity = match jojobot_domain::log::claims::job::within(
+            job,
+            jojobot_domain::request::armed(self.writes.archive_entity(
+                &handle,
+                &args.reason,
+                Some(caller.sid.as_str()),
+            )),
+        )
         .await
         {
             Ok(entity) => entity,
@@ -512,6 +519,83 @@ mod tests {
                 .any(|c| c["what"] == "created" && c["on"] == recorded),
             "the restore claim is named by its address: {restored}"
         );
+    }
+    #[tokio::test]
+    async fn a_role_archive_reads_chart_heads_after_a_queued_change() {
+        use crate::memory::testing::ensure;
+        for racing in [false, true] {
+            let (jojobot, world) = crate::harness::handler_staged();
+            for handle in ["bot:otto", "bot:marge", "bot:lisa", "thing:beta"] {
+                ensure(&jojobot, handle).await;
+            }
+            let mut role = jojobot_domain::memory::NewEntity::new(
+                EntityId("role:alpha".into()),
+                "Alpha",
+                "contract-fixture",
+            );
+            role.parent = Some(EntityId("bot:marge".into()));
+            jojobot
+                .writes
+                .add_entity(role)
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            jojobot
+                .writes
+                .capture(jojobot_domain::memory::NewFact {
+                    fields: [("reports_to".into(), "bot:otto".into())].into(),
+                    sets: ["reports_to".into()].into(),
+                    ..jojobot_domain::memory::NewFact::about(
+                        EntityId("bot:marge".into()),
+                        "manager",
+                        jiff::civil::date(2026, 10, 1),
+                    )
+                })
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            let served = if racing {
+                world.racing_a_write_ahead_in_the_queue("bot:marge", &[("reports_to", "bot:lisa")])
+            } else {
+                world.clone()
+            };
+            let caller = crate::harness::handler_on(&served);
+            let answer = json_of(
+                &caller
+                    .archive_entity(Parameters(archive(
+                        "role:alpha",
+                        "retired",
+                        &writing_as(&caller),
+                    )))
+                    .await
+                    .unwrap(),
+            );
+            if racing {
+                assert_eq!(answer["wrote"], false, "{answer}");
+                assert_eq!(
+                    world
+                        .reads
+                        .fields(&EntityId("bot:marge".into()))
+                        .await
+                        .unwrap()["reports_to"],
+                    "bot:lisa"
+                );
+            } else {
+                assert_eq!(answer["id"], "role:alpha", "{answer}");
+            }
+            let roles = world
+                .reads
+                .list_entities(Some(jojobot_domain::memory::EntityKind::ROLE))
+                .await
+                .unwrap();
+            let role = roles
+                .iter()
+                .find(|entity| entity.id.as_str() == "role:alpha")
+                .unwrap();
+            assert_eq!(role.archived.is_some(), !racing);
+        }
     }
 }
 

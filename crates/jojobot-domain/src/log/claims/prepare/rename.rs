@@ -83,20 +83,11 @@ impl RenameRequest {
         if let Some(refused) = crate::voucher::refuses_engine_only_write(from) {
             return Err(refused);
         }
-        if from.kind() == Some(EntityKind::ROLE)
-            && let Some(caller) = &self.inputs.caller
-            && let Some(role) = state.entity(from)
+        if let Some(caller) = &self.inputs.caller
+            && let Some(refused) = super::chart::Chart::new(state, declared, &Default::default())
+                .refuses_role_change(from, caller, self.parent.is_some(), false)
         {
-            let heads = super::chart::Chart::new(state, declared, &Default::default()).heads();
-            if role.parent.as_ref() != Some(caller) && !heads.contains(caller) {
-                let mut allowed: Vec<_> = role.parent.into_iter().collect();
-                allowed.extend(heads);
-                return Err(MemoryError::HandleDeclined {
-                    role: from.clone(),
-                    reparent: self.parent.is_some(),
-                    allowed,
-                });
-            }
+            return Err(refused);
         }
         if let Some(refused) = crate::voucher::refuses_engine_only_write(to) {
             return Err(refused);

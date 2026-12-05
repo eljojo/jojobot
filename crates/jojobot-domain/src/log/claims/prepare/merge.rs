@@ -259,6 +259,12 @@ pub fn prepare_merge(
     let kinds = state.kind_set();
     memory::validate_write_subject_in(&kinds, folded).map_err(Declined::Refused)?;
     memory::validate_write_subject_in(&kinds, survivor).map_err(Declined::Refused)?;
+    let chart = Chart::new(state, declared, &request.runs);
+    for side in [folded, survivor] {
+        if let Some(refused) = chart.refuses_role_change(side, &request.caller, false, true) {
+            return Err(Declined::Refused(refused));
+        }
+    }
     if folded == survivor {
         return Err(Declined::Refused(MemoryError::NothingToMerge {
             attempted: folded.to_string(),

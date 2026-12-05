@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jiff::civil::Date;
 
 pub(in crate::log::claims) mod candidates;
-mod chart;
+pub(super) mod chart;
 mod declined;
 mod kind;
 mod limits;
@@ -62,7 +62,7 @@ impl State {
         let declared = self.declared_types();
         let runs = BTreeMap::new();
         let chart = chart::Chart::new(self, &declared, &runs);
-        (chart.heads(), chart.has_reports(subject))
+        (chart.heads(false), chart.has_reports(subject))
     }
 }
 
