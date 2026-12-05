@@ -855,3 +855,76 @@ fn a_request_edit_refuses_a_callers_generation_set_or_clear() {
     );
     assert!(prepare_patch(&state, &[], &ordinary).is_ok());
 }
+
+/// **A bot's record names its writer in the envelope, with no run lookup.** Marge
+/// fills a thread under a run that no lookup answers, so the envelope is the only
+/// place her name is. She is a writer of the thread, so she may not raise its
+/// record ceiling; otto, above her, may.
+#[test]
+fn a_fill_is_written_by_the_bot_its_envelope_names_with_no_run_lookup() {
+    use super::super::tests::{declare_shipped_kinds, under};
+
+    let mut events = Vec::new();
+    for (handle, kind) in [
+        ("bot:marge", "bot"),
+        ("bot:otto", "bot"),
+        ("thread:milhouse-moves", "thread"),
+    ] {
+        events.extend([
+            ClaimEvent::ObjectCreated {
+                object: object(handle),
+                body: body(kind, handle),
+            },
+            ClaimEvent::AddressBound {
+                object: object(handle),
+                address: handle.to_string(),
+            },
+        ]);
+    }
+    events.push(created(
+        "r1",
+        claim("f1", "bot:marge", "marge reports up", 1),
+    ));
+    events.push(write("r1", "bot:marge", "reports_to", 1, "bot:otto"));
+    events.push(created(
+        "r2",
+        ClaimBody {
+            provenance: Provenance::Inference,
+            standing: Standing::Open,
+            ..claim("f1", "thread:milhouse-moves", "how many notes", 1)
+        },
+    ));
+    events.push(write(
+        "r2",
+        "thread:milhouse-moves",
+        "record_capacity",
+        1,
+        "3",
+    ));
+    let mut state = replay(&events);
+    declare_shipped_kinds(&mut state);
+    let marge = Some(Actor::Bot(EntityId("bot:marge".into())));
+    state.apply(&under(
+        marge,
+        Some("run-marge"),
+        created("r3", claim("f2", "thread:milhouse-moves", "a note", 1)),
+    ));
+    let mut raise = request(
+        "thread:milhouse-moves#f1",
+        FactPatch {
+            fields: [("record_capacity".to_string(), "50".to_string())].into(),
+            sets: ["record_capacity".to_string()].into(),
+            ..FactPatch::default()
+        },
+    );
+    raise.door.actor = Actor::Bot(EntityId("bot:marge".into()));
+    let refused = prepare_patch(&state, &[], &raise);
+    assert!(
+        matches!(&refused, Err(Refusal::Unlicensed(MemoryError::KeyNotYours { key, allowed, .. }))
+            if key == "record_capacity" && allowed.iter().any(|bot| bot == "bot:otto")),
+        "{refused:?}"
+    );
+    raise.door.actor = Actor::Bot(EntityId("bot:otto".into()));
+    let admitted = prepare_patch(&state, &[], &raise);
+    assert!(admitted.is_ok(), "{admitted:?}");
+}
