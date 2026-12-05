@@ -1201,20 +1201,28 @@ impl Jojobot {
                     &mut body,
                 );
                 if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
-                    crate::answer::note_teaching(&mut body, CLAIMS_TEACHING);
+                    crate::write_receipts::teaching(&mut body, CLAIMS_DOMAIN, CLAIMS_TEACHING);
                 }
                 if self
                     .first_contact(CLAIM_SUBJECT_DOMAIN, Some(&caller))
                     .await
                 {
-                    crate::answer::note_teaching(&mut body, CLAIM_SUBJECT_TEACHING);
+                    crate::write_receipts::teaching(
+                        &mut body,
+                        CLAIM_SUBJECT_DOMAIN,
+                        CLAIM_SUBJECT_TEACHING,
+                    );
                 }
                 if drew_or_replaced_an_edge
                     && self
                         .first_contact(CLAIM_DIRECTION_DOMAIN, Some(&caller))
                         .await
                 {
-                    crate::answer::note_teaching(&mut body, CLAIM_DIRECTION_TEACHING);
+                    crate::write_receipts::teaching(
+                        &mut body,
+                        CLAIM_DIRECTION_DOMAIN,
+                        CLAIM_DIRECTION_TEACHING,
+                    );
                 }
                 // **The gate is the aftermath, not the act.** Archiving most
                 // things has nothing to do with a schedule, and archiving a
@@ -1228,7 +1236,11 @@ impl Jojobot {
                         .first_contact(RHYTHM_ARCHIVE_DOMAIN, Some(&caller))
                         .await
                 {
-                    crate::answer::note_teaching(&mut body, RHYTHM_ARCHIVE_TEACHING);
+                    crate::write_receipts::teaching(
+                        &mut body,
+                        RHYTHM_ARCHIVE_DOMAIN,
+                        RHYTHM_ARCHIVE_TEACHING,
+                    );
                 }
                 // **Checked before the gate, never after** — see `capture`'s
                 // own copy of this note. The schema lookup is skipped
@@ -1260,8 +1272,9 @@ impl Jojobot {
                         .first_contact(FIELD_SHADOWS_ARGUMENT_DOMAIN, Some(&caller))
                         .await
                 {
-                    crate::answer::note_teaching(
+                    crate::write_receipts::teaching(
                         &mut body,
+                        FIELD_SHADOWS_ARGUMENT_DOMAIN,
                         &crate::teaching::field_shadows_argument_teaching(shadowed, &owning_verb),
                     );
                 }

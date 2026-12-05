@@ -155,6 +155,11 @@ impl Jojobot {
         // The write that decides the note is the write that tells it, so the rows
         // are spent here, and a row another receipt spent first takes its thing
         // out of the note.
+        if crate::write_receipts::single_write() {
+            body["possible_subject_note"] = possible.note().into();
+            crate::write_receipts::defer_possible(possible);
+            return;
+        }
         let mut lost = std::collections::BTreeSet::new();
         for key in possible.keys() {
             if !self.first_contact(key, Some(caller)).await {

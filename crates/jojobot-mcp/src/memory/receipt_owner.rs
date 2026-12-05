@@ -72,212 +72,130 @@ impl Jojobot {
     /// part that is dropped spends nothing: a possible-subject note spends the
     /// rows of the things it names, a carry hint its domain, a type step its
     /// ledger key and a teaching note its domain, each only if the receipt still
-    /// carries it once the composer has chosen. If another receipt claimed the
-    /// teaching first, or its ledger write fails, the part comes out and the
-    /// receipt is composed again. Ordinary receipts select against the current
-    /// domains inside the teaching writer and commit the kept domains once.
-    /// Bulk items hold their domains until the merged receipt is delivered.
-    /// **Every spend happens after the last compose**, since a smaller receipt can let a part ship that the first
-    /// compose dropped; a part that already spent stays served, since a smaller
-    /// set never drops a served layer.
+    /// carries it once the composer has chosen. Selection removes domains that
+    /// another receipt taught before composing against the current State in
+    /// the writer. A smaller set can then promote the next suggestion. The
+    /// writer commits only the kept domains once. Bulk items hold their domains
+    /// until the merged receipt is delivered. A failed ledger write serves the
+    /// core without the teachings it could not record.
     pub(crate) async fn own_capture_receipt(
         &self,
-        mut body: Value,
+        body: Value,
         caller: &Caller,
-        mut carry_hint: bool,
+        carry_hint: bool,
         owed: &[OwedUnlock],
-        mut possible: Option<PossibleSubject>,
-        mut notes: Vec<TeachingNote>,
+        possible: Option<PossibleSubject>,
+        notes: Vec<TeachingNote>,
     ) -> Value {
-        if crate::teaching::BATCH_SPENDS.try_with(|_| ()).is_err() {
-            let receipt = CaptureSelection {
-                body,
+        if crate::write_receipts::single_write() {
+            crate::write_receipts::defer_capture(CaptureSelection::new(
+                body.clone(),
                 carry_hint,
+                owed,
                 possible,
-                owed: owed
-                    .iter()
-                    .map(|step| (step.key.clone(), step.sentence.clone()))
-                    .collect(),
                 notes,
-                limit: crate::settings::budget().limit(),
-            };
-            let domains: Vec<String> = receipt.domains().into_iter().collect();
-            let selected = std::sync::Arc::new(std::sync::Mutex::new(None));
-            let output = selected.clone();
-            let candidate = receipt.clone();
-            let result = self
-                .teachings
-                .select_contacts(
-                    &caller.sid,
-                    &domains,
-                    Box::new(move |untaught| {
-                        let (body, kept) = candidate.select(untaught);
-                        *output.lock().expect("a receipt selection is poisoned") = Some(body);
-                        kept
-                    }),
-                    self.clock().now(),
+            ));
+            return body;
+        }
+        if crate::teaching::BATCH_SPENDS.try_with(|_| ()).is_err() {
+            return self
+                .deliver_capture_receipt(
+                    CaptureSelection::new(body, carry_hint, owed, possible, notes),
+                    caller,
                 )
                 .await;
-            return match result {
-                Ok(kept) => {
-                    self.remember_teaching_selection(caller, &kept);
-                    selected
-                        .lock()
-                        .expect("a receipt selection is poisoned")
-                        .take()
-                        .expect("a successful selection ran the composer")
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "receipt teachings could not be recorded");
-                    receipt.select(&BTreeSet::new()).0
-                }
-            };
         }
-        // The type steps by ledger key and sentence, owned, so no borrow of the
-        // caller's steps is held across a spend.
-        let mut owed: Vec<(String, String)> = owed
-            .iter()
-            .map(|step| (step.key.clone(), step.sentence.clone()))
-            .collect();
-        let mut spent: BTreeSet<String> = BTreeSet::new();
-        loop {
-            let composed = compose_receipt(body.clone(), &notes);
-            if let Some(current) = possible.clone()
-                && composed.served.get("possible_subject_note").is_some()
+        let receipt = CaptureSelection::new(body, carry_hint, owed, possible, notes);
+        let mut available = BTreeSet::new();
+        for domain in receipt.domains() {
+            if self.untaught(&domain, caller).await {
+                available.insert(domain);
+            }
+        }
+        let (served, kept) = receipt.clone().select(&available);
+        crate::teaching::BATCH_SPENDS.with(|held| {
+            let mut held = held.lock().expect("a batch's spends are poisoned");
+            for domain in &kept {
+                if !held.contains(domain) {
+                    held.push(domain.clone());
+                }
+            }
+        });
+        // **A bulk capture's item hands up what it served**, by key, so
+        // the batch that merges the receipts can take out one lost part.
+        let lost = receipt.domains().difference(&kept).cloned().collect();
+        let _ = crate::teaching::BATCH_SERVED.try_with(|sink| {
+            let mut sink = sink.lock().expect("a batch's served parts are poisoned");
+            if served.get("possible_subject_note").is_some()
+                && let Some(possible) = receipt.possible.and_then(|note| note.without(&lost))
             {
-                let keys: Vec<String> = current.keys().map(str::to_string).collect();
-                let lost = self.spend(keys, caller, &mut spent).await;
-                if !lost.is_empty() {
-                    let object = body
-                        .as_object_mut()
-                        .expect("a capture receipt is an object");
-                    possible = current.without(&lost);
-                    match &possible {
-                        Some(rest) => {
-                            object.insert("possible_subject_note".into(), rest.note().into());
-                        }
-                        None => {
-                            object.remove("possible_subject_note");
-                        }
-                    }
-                    continue;
-                }
+                sink.possible.push(possible);
             }
-            if carry_hint && composed.served.get("hint").is_some() {
-                let key = super::list_carry::PLAN_CARRY_DOMAIN.to_string();
-                if !self.spend(vec![key], caller, &mut spent).await.is_empty() {
-                    body.as_object_mut()
-                        .expect("a capture receipt is an object")
-                        .remove("hint");
-                    carry_hint = false;
-                    continue;
-                }
+            if served.get("unlocks").is_some() {
+                sink.owed.extend(
+                    receipt
+                        .owed
+                        .into_iter()
+                        .filter(|(key, _)| kept.contains(key)),
+                );
             }
-            if composed.served.get("unlocks").is_some() && !owed.is_empty() {
-                let keys: Vec<String> = owed.iter().map(|(key, _)| key.clone()).collect();
-                let lost = self.spend(keys, caller, &mut spent).await;
-                if !lost.is_empty() {
-                    let sentences: Vec<String> = owed
-                        .iter()
-                        .filter(|(key, _)| lost.contains(key))
-                        .map(|(_, sentence)| sentence.clone())
-                        .collect();
-                    let steps = body
-                        .get_mut("unlocks")
-                        .and_then(|block| block.get_mut("steps"))
-                        .and_then(Value::as_array_mut)
-                        .expect("the served block came from the body");
-                    // One step goes for each lost key, so a sentence two keys share
-                    // leaves the step of the key that was not lost.
-                    for sentence in &sentences {
-                        if let Some(at) = steps
-                            .iter()
-                            .position(|step| step["unlocks"].as_str() == Some(sentence))
-                        {
-                            steps.remove(at);
-                        }
-                    }
-                    if steps.is_empty() {
-                        body.as_object_mut()
-                            .expect("a capture receipt is an object")
-                            .remove("unlocks");
-                    }
-                    owed.retain(|(key, _)| !lost.contains(key));
-                    continue;
-                }
-            }
-            let left: BTreeSet<String> = composed
-                .left_out
-                .iter()
-                .map(|omitted| omitted.layer.to_string())
-                .collect();
-            let mut lost_note: Option<usize> = None;
-            let served_notes: Vec<(usize, String)> = notes
-                .iter()
-                .enumerate()
-                .filter(|(_, note)| !left.contains(note.name))
-                .map(|(at, note)| (at, note.domain.to_string()))
-                .collect();
-            for (at, domain) in served_notes {
-                if !self
-                    .spend(vec![domain], caller, &mut spent)
-                    .await
-                    .is_empty()
-                {
-                    lost_note = Some(at);
-                    break;
-                }
-            }
-            match lost_note {
-                None => {
-                    // **A bulk capture's item hands up what it served**, by key, so
-                    // the batch that merges the receipts can take out one lost part.
-                    let _ = crate::teaching::BATCH_SERVED.try_with(|sink| {
-                        let mut sink = sink.lock().expect("a batch's served parts are poisoned");
-                        if composed.served.get("possible_subject_note").is_some()
-                            && let Some(note) = &possible
-                        {
-                            sink.possible.push(note.clone());
-                        }
-                        if composed.served.get("unlocks").is_some() {
-                            sink.owed.extend(owed.iter().cloned());
-                        }
-                        sink.teaching.extend(
-                            notes
-                                .iter()
-                                .filter(|note| !left.contains(note.name))
-                                .map(|note| (note.domain.to_string(), note.text.clone())),
-                        );
-                    });
-                    return composed.served;
-                }
-                Some(at) => {
-                    notes.remove(at);
-                }
+            sink.teaching.extend(
+                receipt
+                    .notes
+                    .into_iter()
+                    .filter(|note| kept.contains(note.domain.as_ref()))
+                    .map(|note| (note.domain.into_owned(), note.text)),
+            );
+        });
+        served
+    }
+
+    pub(crate) async fn deliver_capture_receipt(
+        &self,
+        receipt: CaptureSelection,
+        caller: &Caller,
+    ) -> Value {
+        let domains: Vec<String> = receipt.domains().into_iter().collect();
+        let candidate = receipt.clone();
+        match self
+            .select_receipt(caller, &domains, move |untaught| candidate.select(untaught))
+            .await
+        {
+            Ok(body) => body,
+            Err(error) => {
+                tracing::warn!(%error, "receipt teachings could not be recorded");
+                receipt.select(&BTreeSet::new()).0
             }
         }
     }
 
-    /// **Spend each ledger key this receipt has not spent**, and say which
-    /// another receipt had spent first. A key this receipt spent stays spent.
-    async fn spend(
+    async fn select_receipt(
         &self,
-        keys: Vec<String>,
         caller: &Caller,
-        spent: &mut BTreeSet<String>,
-    ) -> BTreeSet<String> {
-        let mut lost = BTreeSet::new();
-        for key in keys {
-            if spent.contains(&key) {
-                continue;
-            }
-            if self.first_contact(&key, Some(caller)).await {
-                spent.insert(key);
-            } else {
-                lost.insert(key);
-            }
-        }
-        lost
+        domains: &[String],
+        select: impl FnOnce(&BTreeSet<String>) -> (Value, BTreeSet<String>) + Send + 'static,
+    ) -> Result<Value, jojobot_domain::teaching::TeachingError> {
+        let selected = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let output = selected.clone();
+        let kept = self
+            .teachings
+            .select_contacts(
+                &caller.sid,
+                domains,
+                Box::new(move |untaught| {
+                    let (body, kept) = select(untaught);
+                    *output.lock().expect("a receipt selection is poisoned") = Some(body);
+                    kept
+                }),
+                self.clock().now(),
+            )
+            .await?;
+        self.remember_teaching_selection(caller, &kept);
+        Ok(selected
+            .lock()
+            .expect("a receipt selection is poisoned")
+            .take()
+            .expect("a successful selection ran the composer"))
     }
 }
 
@@ -298,16 +216,54 @@ const SUGGESTIONS: [(&str, Tier); 3] = [
 /// Owned candidates cross the writer's task boundary with the caller's budget.
 /// The final composition uses the ledger's current untaught domains.
 #[derive(Clone)]
-struct CaptureSelection {
+pub(crate) struct CaptureSelection {
     body: Value,
     carry_hint: bool,
     possible: Option<PossibleSubject>,
     owed: Vec<(String, String)>,
     notes: Vec<TeachingNote>,
+    layers: Vec<Layer>,
     limit: usize,
 }
 
 impl CaptureSelection {
+    fn new(
+        body: Value,
+        carry_hint: bool,
+        owed: &[OwedUnlock],
+        possible: Option<PossibleSubject>,
+        notes: Vec<TeachingNote>,
+    ) -> Self {
+        Self {
+            body,
+            carry_hint,
+            possible,
+            owed: owed
+                .iter()
+                .map(|step| (step.key.clone(), step.sentence.clone()))
+                .collect(),
+            notes,
+            layers: Vec::new(),
+            limit: crate::settings::budget().limit(),
+        }
+    }
+
+    pub(crate) fn core(body: Value) -> Self {
+        Self::new(body, false, &[], None, Vec::new())
+    }
+
+    pub(crate) fn set_body(&mut self, body: Value) {
+        self.body = body;
+    }
+
+    pub(crate) fn set_possible(&mut self, possible: PossibleSubject) {
+        self.possible = Some(possible);
+    }
+
+    pub(crate) fn add_layers(&mut self, layers: Vec<Layer>) {
+        self.layers.extend(layers);
+    }
+
     fn domains(&self) -> BTreeSet<String> {
         let mut domains: BTreeSet<String> = self
             .possible
@@ -316,6 +272,11 @@ impl CaptureSelection {
             .map(str::to_string)
             .chain(self.owed.iter().map(|(key, _)| key.clone()))
             .chain(self.notes.iter().map(|note| note.domain.to_string()))
+            .chain(
+                self.layers
+                    .iter()
+                    .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
+            )
             .collect();
         if self.carry_hint {
             domains.insert(super::list_carry::PLAN_CARRY_DOMAIN.into());
@@ -364,7 +325,14 @@ impl CaptureSelection {
         }
         self.notes
             .retain(|note| untaught.contains(note.domain.as_ref()));
-        let composed = compose_receipt_within(self.body, &self.notes, self.limit);
+        let mut seen = BTreeSet::new();
+        self.layers.retain(|layer| {
+            layer
+                .domain
+                .as_deref()
+                .is_none_or(|domain| untaught.contains(domain) && seen.insert(domain.to_string()))
+        });
+        let composed = compose_receipt_within(self.body, &self.notes, &self.layers, self.limit);
         let mut kept = BTreeSet::new();
         if composed.served.get("possible_subject_note").is_some() {
             kept.extend(
@@ -390,6 +358,17 @@ impl CaptureSelection {
                 .iter()
                 .filter(|note| !composed.left_out.iter().any(|left| left.layer == note.name))
                 .map(|note| note.domain.to_string()),
+        );
+        kept.extend(
+            self.layers
+                .iter()
+                .filter(|layer| {
+                    !composed
+                        .left_out
+                        .iter()
+                        .any(|left| left.layer == layer.name)
+                })
+                .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
         );
         (composed.served, kept)
     }
@@ -454,7 +433,16 @@ fn marks_named(account: &Value) -> Vec<(String, String)> {
 /// The owner keeps the top-ranked one. The spends the batch held back come back
 /// without the domains of every suggestion the receipt no longer carries, since
 /// a suggestion nobody was shown stays owed.
-pub(crate) fn own_batch_receipt(mut body: Value, spends: Vec<String>) -> (Value, Vec<String>) {
+#[cfg(test)]
+pub(crate) fn own_batch_receipt(body: Value, spends: Vec<String>) -> (Value, Vec<String>) {
+    own_batch_receipt_within(body, spends, crate::settings::budget().limit())
+}
+
+fn own_batch_receipt_within(
+    mut body: Value,
+    spends: Vec<String>,
+    limit: usize,
+) -> (Value, Vec<String>) {
     let earlier = body
         .as_object_mut()
         .and_then(|core| core.remove(LEFT_OUT_KEY));
@@ -463,7 +451,7 @@ pub(crate) fn own_batch_receipt(mut body: Value, spends: Vec<String>) -> (Value,
         .map(|(key, _)| *key)
         .filter(|key| body.get(*key).is_some())
         .collect();
-    let mut served = compose_receipt(body, &[]).served;
+    let mut served = compose_receipt_within(body, &[], &[], limit).served;
     let dropped: Vec<&'static str> = held
         .into_iter()
         .filter(|key| served.get(*key).is_none())
@@ -519,31 +507,50 @@ pub(crate) struct ServedParts {
 
 impl Jojobot {
     /// **The batch's merged receipt, composed by the owner, and the rows it
-    /// spends.** The rows are spent after the last compose, as
-    /// [`Self::own_capture_receipt`] spends: a key another receipt spent first
-    /// takes out the part it bought, by the parts the items served, and the
-    /// receipt is composed again, since a smaller set can let a part ship that
-    /// the first compose dropped. A key this receipt spent stays spent. A key
-    /// whose suggestion the owner dropped is not spent.
+    /// spends.** The writer removes the parts whose domains another receipt
+    /// taught first, then composes the merged receipt against the current State.
+    /// Only the kept domains are committed. A smaller candidate set can promote
+    /// the next suggestion without a second spend.
     pub(crate) async fn deliver_batch_receipt(
         &self,
-        mut body: Value,
-        mut spends: Vec<String>,
+        body: Value,
+        spends: Vec<String>,
         parts: &ServedParts,
         caller: &Caller,
     ) -> Value {
-        let mut parts = parts.clone();
-        let mut spent: BTreeSet<String> = BTreeSet::new();
-        loop {
-            let (served, kept) = own_batch_receipt(body.clone(), spends.clone());
-            let lost = self.spend(kept, caller, &mut spent).await;
-            if lost.is_empty() {
-                return served;
+        let limit = crate::settings::budget().limit();
+        let (candidate, domains, owned) = (body.clone(), spends.clone(), parts.clone());
+        match self
+            .select_receipt(caller, &spends, move |untaught| {
+                select_batch_receipt(candidate, domains, owned, limit, untaught)
+            })
+            .await
+        {
+            Ok(served) => served,
+            Err(error) => {
+                tracing::warn!(%error, "batch teachings could not be recorded");
+                select_batch_receipt(body, spends, parts.clone(), limit, &BTreeSet::new()).0
             }
-            parts.take_out(&lost, &mut body);
-            spends.retain(|domain| !lost.contains(domain));
         }
     }
+}
+
+fn select_batch_receipt(
+    mut body: Value,
+    mut spends: Vec<String>,
+    mut parts: ServedParts,
+    limit: usize,
+    untaught: &BTreeSet<String>,
+) -> (Value, BTreeSet<String>) {
+    let lost = spends
+        .iter()
+        .filter(|domain| !untaught.contains(*domain))
+        .cloned()
+        .collect();
+    parts.take_out(&lost, &mut body);
+    spends.retain(|domain| untaught.contains(domain));
+    let (served, kept) = own_batch_receipt_within(body, spends, limit);
+    (served, kept.into_iter().collect())
 }
 
 impl ServedParts {
@@ -662,10 +669,15 @@ const RETURNED_BY: &str = "recall";
 /// it, and it ships whatever the budget says. Teaching already in the core ships first and unranked, as every
 /// other verb's does.
 fn compose_receipt(body: Value, notes: &[TeachingNote]) -> Composed {
-    compose_receipt_within(body, notes, crate::settings::budget().limit())
+    compose_receipt_within(body, notes, &[], crate::settings::budget().limit())
 }
 
-fn compose_receipt_within(body: Value, notes: &[TeachingNote], limit: usize) -> Composed {
+fn compose_receipt_within(
+    body: Value,
+    notes: &[TeachingNote],
+    extra: &[Layer],
+    limit: usize,
+) -> Composed {
     let Value::Object(mut core) = body else {
         return Composed::of(body);
     };
@@ -689,6 +701,7 @@ fn compose_receipt_within(body: Value, notes: &[TeachingNote], limit: usize) -> 
         .in_slot(TEACHING_SLOT)
         .outside_the_budget()
     }));
+    layers.extend_from_slice(extra);
     let mut composed = if layers.is_empty() {
         Composed::of(Value::Object(core))
     } else {

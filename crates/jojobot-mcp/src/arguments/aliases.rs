@@ -45,6 +45,22 @@ pub(crate) fn teaching(verb: &str, canonical: &str) -> String {
     format!("Use `{canonical}` on {verb}.")
 }
 
+pub(crate) fn teaching_layers(names: &[Name]) -> Vec<crate::answer::compose::Layer> {
+    names
+        .iter()
+        .map(|&(verb, sent, canonical)| {
+            answer::teaching_layer(
+                sent,
+                crate::answer::compose::Tier::Medium,
+                "recall",
+                &teaching(verb, canonical),
+            )
+            .taught_once(format!("argument-name:{verb}:{sent}"))
+            .outside_the_budget()
+        })
+        .collect()
+}
+
 impl Jojobot {
     // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, read_message/mark_processed/recall/read_document/add_entity/set_charter.
     pub(crate) async fn teach_argument_names(

@@ -2,6 +2,10 @@
 
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Map, Value, json};
+use std::sync::{Arc, Mutex};
+
+use crate::answer::compose::{Layer, Tier};
+use crate::memory::receipt_owner::CaptureSelection;
 
 tokio::task_local! {
     pub(crate) static SINGLE_WRITE: Option<Call>;
@@ -28,6 +32,17 @@ pub(crate) fn native_receipt(body: &Value) -> std::borrow::Cow<'_, Value> {
             Some(call) => {
                 let mut body = body.clone();
                 call.finish_body(&mut body);
+                if body["success"] == true {
+                    let layers = receipt_layers(&mut body);
+                    let mut pending = call.pending.lock().expect("a write receipt is poisoned");
+                    pending.body = Some(body.clone());
+                    pending.layers.extend(layers);
+                } else {
+                    call.pending
+                        .lock()
+                        .expect("a write receipt is poisoned")
+                        .body = None;
+                }
                 std::borrow::Cow::Owned(body)
             }
             None => std::borrow::Cow::Borrowed(body),
@@ -39,6 +54,102 @@ pub(crate) fn native_receipt(body: &Value) -> std::borrow::Cow<'_, Value> {
 pub(crate) struct Call {
     verb: String,
     args: Map<String, Value>,
+    spends: Arc<Mutex<Vec<String>>>,
+    pending: Arc<Mutex<Pending>>,
+}
+
+#[derive(Default)]
+struct Pending {
+    body: Option<Value>,
+    capture: Option<CaptureSelection>,
+    layers: Vec<Layer>,
+}
+
+pub(crate) fn defer_capture(receipt: CaptureSelection) {
+    SINGLE_WRITE.with(|call| {
+        call.as_ref()
+            .expect("a declared memory write")
+            .pending
+            .lock()
+            .expect("a write receipt is poisoned")
+            .capture = Some(receipt);
+    });
+}
+
+pub(crate) fn defer_possible(possible: crate::memory::possible_subject::PossibleSubject) {
+    SINGLE_WRITE.with(|call| {
+        call.as_ref()
+            .expect("a declared memory write")
+            .pending
+            .lock()
+            .expect("a write receipt is poisoned")
+            .capture
+            .get_or_insert_with(|| CaptureSelection::core(Value::Null))
+            .set_possible(possible);
+    });
+}
+
+pub(crate) fn defer_layer(layer: &Layer) -> bool {
+    if layer.domain.is_none() {
+        return false;
+    }
+    SINGLE_WRITE
+        .try_with(|call| {
+            let Some(call) = call else { return false };
+            call.pending
+                .lock()
+                .expect("a write receipt is poisoned")
+                .layers
+                .push(layer.clone());
+            true
+        })
+        .unwrap_or(false)
+}
+
+pub(crate) fn teaching(body: &mut Value, domain: &'static str, text: &str) {
+    let layer = crate::answer::teaching_layer(domain, Tier::Medium, "recall", text)
+        .taught_once(domain)
+        .outside_the_budget();
+    if !defer_layer(&layer) {
+        crate::answer::note_teaching(body, text);
+    }
+}
+
+fn receipt_layers(body: &mut Value) -> Vec<Layer> {
+    use crate::answer::compose::Kind;
+    let mut layers = Vec::new();
+    // This nested explanation preceded the root key in the old ledger walk.
+    if let Some(map) = body
+        .get_mut("changed_left_out")
+        .and_then(Value::as_object_mut)
+        && map.get("how_to_read").is_some_and(Value::is_string)
+        && let Some(how) = map.remove("how_to_read")
+    {
+        layers.push(
+            Layer::new(
+                "changed_left_out",
+                Kind::Note,
+                Tier::Medium,
+                "recall",
+                json!({"how_to_read": how}),
+            )
+            .merged()
+            .taught_once("receipt-note:how_to_read")
+            .outside_the_budget(),
+        );
+    }
+    for key in ["changed_note", "how_to_read", "revision_note", "stale_note"] {
+        if body.get(key).is_some_and(Value::is_string)
+            && let Some(note) = body.as_object_mut().and_then(|body| body.remove(key))
+        {
+            layers.push(
+                Layer::new(key, Kind::Note, Tier::Medium, "recall", note)
+                    .taught_once(format!("receipt-note:{key}"))
+                    .outside_the_budget(),
+            );
+        }
+    }
+    layers
 }
 
 impl Call {
@@ -57,7 +168,27 @@ impl Call {
         .then(|| Self {
             verb: request.name.to_string(),
             args: request.arguments.clone().unwrap_or_default(),
+            spends: Arc::default(),
+            pending: Arc::default(),
         })
+    }
+
+    pub(crate) fn spends(&self) -> Arc<Mutex<Vec<String>>> {
+        self.spends.clone()
+    }
+
+    pub(crate) fn take_receipt(&self) -> Option<CaptureSelection> {
+        let mut pending = self.pending.lock().expect("a write receipt is poisoned");
+        let body = pending.body.take()?;
+        let mut receipt = match pending.capture.take() {
+            Some(mut receipt) => {
+                receipt.set_body(body);
+                receipt
+            }
+            None => CaptureSelection::core(body),
+        };
+        receipt.add_layers(std::mem::take(&mut pending.layers));
+        Some(receipt)
     }
 
     fn finish_body(&self, body: &mut Value) {
@@ -336,6 +467,79 @@ mod tests {
         .expect("an answer body");
         assert_ne!(body["status"], "blocked", "{body}");
         body
+    }
+
+    #[tokio::test]
+    async fn a6b_a_served_batch_spends_its_delivered_domains_once() {
+        use jojobot_domain::log::{LogStore, Position};
+        let world = crate::harness::Served::plain();
+        let mut handler = crate::harness::handler_on(&world);
+        ensure(&handler, "list:homer-chores").await;
+        let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+                    .await
+                    .unwrap()
+                    .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let body = served(&handler, "capture", json!({"subject":"list:homer-chores", "provenance":"testimony", "entries":["tent", "stove"]})).await;
+        assert_eq!(body["count"], 2, "{body}");
+        assert!(
+            body["teaching"]
+                .as_array()
+                .is_some_and(|notes| !notes.is_empty()),
+            "{body}"
+        );
+        assert_eq!(
+            teachings.calls.writes(),
+            1,
+            "{:?}; {body}",
+            teachings.calls.seen()
+        );
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a6b_stored_receipt_and_alias_domains_stay_taught() {
+        let handler = crate::harness::handler();
+        ensure(&handler, "person:alpha").await;
+        let caller = handler.caller(Some(TEST_SID)).unwrap().unwrap();
+        for domain in [
+            "receipt-note:how_to_read",
+            "receipt-note:revision_note",
+            "argument-name:add_entity:slug",
+        ] {
+            handler
+                .teachings
+                .first_contact(&caller.sid, domain, handler.clock().now())
+                .await
+                .unwrap();
+        }
+        let captured = served(
+            &handler,
+            "capture",
+            json!({"subject":"person:alpha", "content":"plays chess"}),
+        )
+        .await;
+        assert!(captured.get("how_to_read").is_none(), "{captured}");
+        let edited = served(
+            &handler,
+            "update_fact",
+            json!({"address":captured["address"], "content":"plays go"}),
+        )
+        .await;
+        assert!(edited.get("revision_note").is_none(), "{edited}");
+        let created = served(
+            &handler,
+            "add_entity",
+            json!({"kind":"person", "slug":"beta", "name":"Beta", "source":"fixture"}),
+        )
+        .await;
+        assert!(created.get("teaching").is_none(), "{created}");
     }
 
     #[tokio::test]

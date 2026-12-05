@@ -72,6 +72,9 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
 /// ships whole; a core above the ceiling is served over budget and says so.
 pub(crate) fn composed_receipt(body: serde_json::Value) -> serde_json::Value {
     use crate::answer::compose::{Answer, compose};
+    if crate::write_receipts::single_write() {
+        return body;
+    }
     compose(
         &Answer::new(body, Vec::new()),
         crate::answer::budget(),

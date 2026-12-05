@@ -931,12 +931,23 @@ impl Jojobot {
         // A protocol error from the verb leaves through the `?` below and never
         // reaches `end_request`; see its note for why that is accepted.
         let ran = write_receipts::SINGLE_WRITE
-            .scope(receipt_call, async {
-                match &scope {
-                    Some((scope, _flight)) => {
-                        jojobot_domain::request::within(scope.clone(), self.call_route(call)).await
+            .scope(receipt_call.clone(), async {
+                let dispatch = async {
+                    match &scope {
+                        Some((scope, _flight)) => {
+                            jojobot_domain::request::within(scope.clone(), self.call_route(call))
+                                .await
+                        }
+                        None => self.call_route(call).await,
                     }
-                    None => self.call_route(call).await,
+                };
+                match &receipt_call {
+                    Some(receipt) => {
+                        teaching::BATCH_SPENDS
+                            .scope(receipt.spends(), dispatch)
+                            .await
+                    }
+                    None => dispatch.await,
                 }
             })
             .await;
@@ -944,8 +955,24 @@ impl Jojobot {
             Ok(answered) => answered,
             Err(error) => return (Err(error), true),
         };
-        self.teach_argument_names(&aliases, &mut answered, sid.as_deref())
-            .await;
+        let native = match (&receipt_call, &answered, self.caller(sid.as_deref())) {
+            (Some(receipt), CallToolResponse::Complete(result), Ok(Some(caller)))
+                if result.is_error != Some(true) =>
+            {
+                receipt.take_receipt().map(|receipt| (receipt, caller))
+            }
+            _ => None,
+        };
+        if let Some((mut receipt, caller)) = native {
+            receipt.add_layers(arguments::aliases::teaching_layers(&aliases));
+            let body = self.deliver_capture_receipt(receipt, &caller).await;
+            answered = CallToolResponse::Complete(
+                answer::json_result(&body).expect("a JSON receipt renders"),
+            );
+        } else {
+            self.teach_argument_names(&aliases, &mut answered, sid.as_deref())
+                .await;
+        }
         held::mark_call(&mut answered, &verb, reship);
         self.finish_unshaped(&mut answered, sid.as_deref()).await;
         // **What a spent id stores is the answer as the caller was told it**, so a

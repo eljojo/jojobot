@@ -580,7 +580,11 @@ impl Jojobot {
                 .first_contact(RHYTHM_HISTORY_DOMAIN, Some(&caller))
                 .await
         {
-            crate::answer::note_teaching(&mut body, RHYTHM_HISTORY_TEACHING);
+            crate::write_receipts::teaching(
+                &mut body,
+                RHYTHM_HISTORY_DOMAIN,
+                RHYTHM_HISTORY_TEACHING,
+            );
         }
         // **Shares its domain with `capture`'s line about a project**,
         // so whichever write about a project comes first is the one
@@ -601,7 +605,11 @@ impl Jojobot {
                 .first_contact(DUPLICATE_REPAIR_DOMAIN, Some(&caller))
                 .await
         {
-            crate::answer::note_teaching(&mut body, DUPLICATE_REPAIR_TEACHING);
+            crate::write_receipts::teaching(
+                &mut body,
+                DUPLICATE_REPAIR_DOMAIN,
+                DUPLICATE_REPAIR_TEACHING,
+            );
         }
         // **A creation that sits beside a thing this session was shown
         // is asked about it, once.** Only a creation that landed gets

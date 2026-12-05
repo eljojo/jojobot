@@ -847,11 +847,26 @@ impl Jojobot {
         caller: Option<&Caller>,
         layers: Vec<crate::answer::compose::Layer>,
     ) {
-        for layer in layers {
+        for mut layer in layers {
             if let Some(domain) = layer.domain.as_deref()
                 && !self.first_contact(domain, caller).await
             {
                 continue;
+            }
+            layer.outside_budget = true;
+            if crate::write_receipts::defer_layer(&layer) {
+                continue;
+            }
+            if let Some(domain) = layer.domain.as_deref()
+                && layer.slot == Some("teaching")
+                && let Some(text) = layer.body.as_str()
+            {
+                let _ = BATCH_SERVED.try_with(|sink| {
+                    sink.lock()
+                        .expect("a batch's served parts are poisoned")
+                        .teaching
+                        .push((domain.to_string(), text.to_string()));
+                });
             }
             crate::answer::write_legacy_layers(body, [layer]);
         }

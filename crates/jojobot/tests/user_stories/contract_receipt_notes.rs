@@ -71,7 +71,7 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
     for (verb, args) in [
         (
             "add_entity",
-            json!({"kind":"person", "handle":"alpha", "name":"Alpha", "source":"fixture"}),
+            json!({"kind":"person", "slug":"alpha", "name":"Alpha", "source":"fixture"}),
         ),
         (
             "capture",
@@ -92,6 +92,11 @@ async fn a6b_each_served_call_reads_one_teaching_snapshot() {
         );
         assert_eq!(teachings.calls.seen().get("taught"), Some(&1));
         assert!(!teachings.calls.seen().contains_key("has_contact"));
+        assert!(
+            teachings.calls.writes() <= 1,
+            "{verb} spends only kept domains once: {:?}; {body}",
+            teachings.calls.seen()
+        );
     }
 }
 
