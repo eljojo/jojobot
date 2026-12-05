@@ -8,9 +8,8 @@
 //!
 //! **The start decides in this order, over the ledger it reads:**
 //!
-//! 1. The ledger holds the baseline: the covered versions are skipped, and the
-//!    migrations after the baseline run as they always did.
-//! 2. The ledger holds every covered version: record the baseline, apply none of
+//! 1. The ledger holds the baseline: only the migrations after it run.
+//! 2. The ledger holds the supported cut: record the baseline, apply none of
 //!    it. This is the case of a store the ladder built.
 //! 3. The ledger holds some covered versions, or any other: refuse, and name the
 //!    release whose binary must run first. A partial ladder is a store this
@@ -35,29 +34,26 @@ pub(crate) struct Baseline {
     /// start that finds an empty store, which is one run: a death inside it is
     /// answered by dropping every table and applying it again.
     pub(crate) sql: &'static str,
-    /// The versions this baseline replaces.
-    pub(crate) covers: &'static [&'static str],
+    /// The last version in the supported deployed cut.
+    pub(crate) through: &'static str,
     /// The release whose binary brings a store to the covered ladder.
     pub(crate) run_first: &'static str,
 }
 
-/// **Bring the store to the baseline, or refuse.** Returns the versions the
-/// runner must pass over because the baseline stands in for them: the covered
-/// versions, once the baseline is in the ledger.
+/// Bring the store to the baseline, or refuse a cut older than the supported release.
 pub(super) async fn settle(
     pool: &MySqlPool,
     baseline: &Baseline,
     done: &[String],
     begun: &[String],
-) -> Result<&'static [&'static str], MigrateError> {
+) -> Result<(), MigrateError> {
     let version = baseline.version;
     let held = |name: &str| done.iter().any(|seen| seen == name);
     if held(version) {
-        return Ok(baseline.covers);
+        return Ok(());
     }
-    let covered = baseline.covers.iter().filter(|name| held(name)).count();
     if !done.is_empty() {
-        if covered != baseline.covers.len() {
+        if !held(baseline.through) {
             return Err(refuse(
                 version,
                 format!(
@@ -68,10 +64,10 @@ pub(super) async fn settle(
         }
         tracing::info!(
             version,
-            "the ledger holds every covered version, so the baseline is recorded as covered"
+            "the ledger holds the supported cut, so the baseline is recorded as covered"
         );
         record(pool, version).await?;
-        return Ok(baseline.covers);
+        return Ok(());
     }
     let tables = tables_in(pool, version).await?;
     if !tables.is_empty() {
@@ -103,7 +99,7 @@ pub(super) async fn settle(
     }
     record(pool, version).await?;
     tracing::info!(version, "a fresh store started from the baseline");
-    Ok(baseline.covers)
+    Ok(())
 }
 
 fn refuse(version: &str, why: String) -> MigrateError {

@@ -8,7 +8,7 @@ use jojobot_domain::usage::{CallKey, CallOutcome};
 
 #[tokio::test]
 async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
-    let pool = crate::testing::shared_database("session_import_reader")
+    let pool = crate::testing::legacy_import_database("session_import_reader")
         .await
         .unwrap();
     let at: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
@@ -357,7 +357,7 @@ async fn session_import_reader_keeps_the_rows_the_legacy_adapter_emits() {
 
 #[tokio::test]
 async fn session_import_reader_treats_absent_tables_as_empty_and_reports_existing_table_errors() {
-    let pool = crate::testing::shared_database("session_import_empty")
+    let pool = crate::testing::legacy_import_database("session_import_empty")
         .await
         .unwrap();
     remove_tables(&pool).await;

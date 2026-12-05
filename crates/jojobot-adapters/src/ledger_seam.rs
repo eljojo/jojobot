@@ -643,7 +643,7 @@ impl Seam {
         let settled = log.settle_on(&mut tx).await;
         let _ = tx.rollback().await;
         settled.map_err(refused)?;
-        let seam = Box::pin(Self::booted(log, pool, writer.boot_migrations())).await?;
+        let seam = Box::pin(Self::booted(log, pool)).await?;
         seam.catch_up().await?;
         crate::claims_log::report_replay(&seam.lock("repair").0.projection.claims);
         Ok(seam)
@@ -652,27 +652,20 @@ impl Seam {
     /// **The seam over the State the boot restored.** The booted State is held by value only in
     /// this function, so a caller that awaits it boxed does not carry the State in its own
     /// future.
-    async fn booted(
-        log: DoltLog,
-        pool: &sql::Pool,
-        applied: &[String],
-    ) -> Result<Arc<Self>, LedgerError> {
+    async fn booted(log: DoltLog, pool: &sql::Pool) -> Result<Arc<Self>, LedgerError> {
         // **The boot reads the log's identity**, which a log being opened for the first time
         // does not hold yet: this makes it, as it is made when the log opens, and it is idempotent.
         log.create_validity().await.map_err(refused)?;
         let store: Arc<dyn LogStore> = Arc::new(RowsLog::new(log.clone(), pool.clone()));
-        Self::assembled(store, Some(log), applied).await
+        Self::assembled(store, Some(log)).await
     }
 
     /// **The seam over a log that is only a [`LogStore`]**: no rows, no transaction. It
     /// boots from the snapshot and the tail as the rows' seam does, and a write commits
     /// through [`Seam::submit`].
     #[cfg(any(test, feature = "testing"))]
-    pub(crate) async fn over(
-        store: Arc<dyn LogStore>,
-        applied: &[String],
-    ) -> Result<Arc<Self>, LedgerError> {
-        let seam = Box::pin(Self::assembled(store, None, applied)).await?;
+    pub(crate) async fn over(store: Arc<dyn LogStore>) -> Result<Arc<Self>, LedgerError> {
+        let seam = Box::pin(Self::assembled(store, None)).await?;
         seam.catch_up().await?;
         Ok(seam)
     }
@@ -680,7 +673,6 @@ impl Seam {
     async fn assembled(
         store: Arc<dyn LogStore>,
         rows: Option<DoltLog>,
-        applied: &[String],
     ) -> Result<Arc<Self>, LedgerError> {
         let crate::log_snapshot::Boot {
             state: mut booted,
@@ -690,7 +682,7 @@ impl Seam {
             claims_import_batch,
             report,
             ..
-        } = Box::pin(crate::log_snapshot::boot_after_migrations(&*store, applied))
+        } = Box::pin(crate::log_snapshot::boot(&*store))
             .await
             .map_err(refused)?;
         // The pilot's ledger takes its boot image once and follows its own cursor.

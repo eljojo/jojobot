@@ -1407,19 +1407,7 @@ pub(crate) mod tests {
         // **Counted from the set rather than written down**, so a new migration
         // does not make this case fail for a reason that has nothing to do with
         // what it is about.
-        // **Every version but the ones a fresh start records without issuing.**
-        // An earlier migration built what 0090 adds, so it is asked first and
-        // found standing.
-        let not_listed: Vec<&str> = migrate::MIGRATIONS
-            .iter()
-            .map(|migration| migration.version)
-            .filter(|version| !applied.iter().any(|seen| seen == version))
-            .collect();
-        assert_eq!(
-            not_listed,
-            ["0090_session_key_hash_index"],
-            "the first boot applies the set: {applied:?}"
-        );
+        assert_eq!(applied, migrate::shipped_versions());
         // **And it opened the directory it was ASKED for.** Without this the
         // case only shows the two boots agreeing with each other, which they
         // would do just as well against a directory nobody named.
@@ -1440,7 +1428,7 @@ pub(crate) mod tests {
         // …and the schema those migrations were for is really there, which is
         // what stops the assertion above from passing over a store that has
         // nothing in it.
-        sqlx::query("INSERT INTO mailbox (name, owner) VALUES ('gamma', 'bot:gamma')")
+        sqlx::query("INSERT INTO entity (id, kind, name, source, boot, prose) VALUES ('thing:gamma', 'thing', 'Gamma', 'fixture', 'on-demand', '')")
             .execute(again.pool())
             .await
             .expect("the schema survived the restart");
@@ -1822,7 +1810,7 @@ pub(crate) mod tests {
             "the schema still applied, so the boot did its work"
         );
         // …and the store it handed back is serving, not merely constructed.
-        let served: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session")
+        let served: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entity")
             .fetch_one(store.pool())
             .await
             .expect("the store answers a read of the schema it just applied");

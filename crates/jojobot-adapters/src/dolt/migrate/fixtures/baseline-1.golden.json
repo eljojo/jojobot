@@ -1,0 +1,2423 @@
+{
+  "columns": [
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "type_name",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "displaced_type_field",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "key_name",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "displaced_type_field",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "int",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "displaced_type_field",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "holds",
+      "COLUMN_TYPE": "varchar(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "displaced_type_field",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "folds",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "displaced_type_field",
+      "column_default": "newest",
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "required",
+      "COLUMN_TYPE": "tinyint(1)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "displaced_type_field",
+      "column_default": "1",
+      "ordinal_position": "6"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "one_of",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "displaced_type_field",
+      "column_default": null,
+      "ordinal_position": "7"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "replaced_on",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "displaced_type_field",
+      "column_default": null,
+      "ordinal_position": "8"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "id",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "kind",
+      "COLUMN_TYPE": "varchar(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "name",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "source",
+      "COLUMN_TYPE": "varchar(255)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "crm",
+      "COLUMN_TYPE": "varchar(255)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "parent",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "6"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "boot",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "7"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "prose",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "8"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "badge",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "9"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "merged_into",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "10"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "archived_reason",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "11"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "archived_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity",
+      "column_default": null,
+      "ordinal_position": "12"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "entity",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_alias",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "int",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_alias",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "alias",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_alias",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "former_handle",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_former_handle",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "badge",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_former_handle",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "changed_at",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_former_handle",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "int",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_former_handle",
+      "column_default": "1",
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "entity",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "bigint",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "written_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "kind",
+      "COLUMN_TYPE": "varchar(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "name",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "source",
+      "COLUMN_TYPE": "varchar(255)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "6"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "crm",
+      "COLUMN_TYPE": "varchar(255)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "7"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "parent",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "8"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "boot",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "9"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "archived_reason",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "10"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "archived_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "11"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "merged_into",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "12"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "aliases",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "13"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "prose",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "14"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "badge",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "15"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "session",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "entity_write",
+      "column_default": null,
+      "ordinal_position": "16"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "slot",
+      "COLUMN_TYPE": "varchar(66)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "event_log",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "first_position",
+      "COLUMN_TYPE": "bigint unsigned",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "event_log",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "last_position",
+      "COLUMN_TYPE": "bigint unsigned",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "event_log",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "payload",
+      "COLUMN_TYPE": "longblob",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "event_log",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "checksum",
+      "COLUMN_TYPE": "char(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "event_log",
+      "column_default": null,
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "entity",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "content",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "details",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "provenance",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "standing",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "6"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "status",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "7"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "recorded_at",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "8"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "edge_shape",
+      "COLUMN_TYPE": "varchar(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "9"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "edge_object",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "10"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "event_kind",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "11"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "derived_from",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "12"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "derived_from_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "13"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "inserted_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "14"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "stale_after",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "15"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "happened_at",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "16"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "happened_through",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "17"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "receipt",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "18"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "app_stamp",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact",
+      "column_default": null,
+      "ordinal_position": "19"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "fact_home",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_event_metadata",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "fact_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_event_metadata",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "key",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_event_metadata",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "value",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_event_metadata",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "fact_home",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_event_ref",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "fact_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_event_ref",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "int",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_event_ref",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "entity",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_event_ref",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "fact_home",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_stands_for",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "fact_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_stands_for",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "int",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_stands_for",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "source_home",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_stands_for",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "source_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_stands_for",
+      "column_default": null,
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "entity",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "fact_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "bigint",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "content",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "details",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "provenance",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "6"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "standing",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "7"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "status",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "8"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "recorded_at",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "9"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "edge_shape",
+      "COLUMN_TYPE": "varchar(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "10"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "edge_object",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "11"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "derived_from",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "12"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "derived_from_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "13"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "inserted_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "14"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "stale_after",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "15"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "written_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "16"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "happened_at",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "17"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "happened_through",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "18"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "session",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "19"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "refs",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "20"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "stands_for",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "21"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "receipt",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "22"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "app_stamp",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "23"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "bot",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "fact_write",
+      "column_default": null,
+      "ordinal_position": "24"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "entity",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_link",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "key",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_link",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "bigint",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_link",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "target",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_link",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "entity",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_write",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "key",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_write",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "bigint",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_write",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "value",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "field_write",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "fact_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_write",
+      "column_default": null,
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "write_class",
+      "COLUMN_TYPE": "varchar(8)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_write",
+      "column_default": "legacy",
+      "ordinal_position": "6"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "written_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "field_write",
+      "column_default": null,
+      "ordinal_position": "7"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "fact_write_ordinal",
+      "COLUMN_TYPE": "bigint",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "field_write",
+      "column_default": null,
+      "ordinal_position": "8"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "live_clear",
+      "COLUMN_TYPE": "tinyint(1)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "field_write",
+      "column_default": "0",
+      "ordinal_position": "9"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "token",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "kind",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "origin",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "kind",
+      "column_default": "declared",
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "source_table",
+      "COLUMN_TYPE": "varchar(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "ledger_rows_unparsed",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "key_digest",
+      "COLUMN_TYPE": "char(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "ledger_rows_unparsed",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "source_key",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "ledger_rows_unparsed",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "row_json",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "ledger_rows_unparsed",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "slot",
+      "COLUMN_TYPE": "varchar(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "covered_position",
+      "COLUMN_TYPE": "bigint unsigned",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "snapshot_format_version",
+      "COLUMN_TYPE": "int unsigned",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "projection_version",
+      "COLUMN_TYPE": "int unsigned",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "log_identity",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "representation_epoch",
+      "COLUMN_TYPE": "bigint unsigned",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "6"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "erasure_epoch",
+      "COLUMN_TYPE": "bigint unsigned",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "7"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "batch_checksum",
+      "COLUMN_TYPE": "binary(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "8"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "created_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "9"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "checksum",
+      "COLUMN_TYPE": "binary(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "10"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "serialized_length",
+      "COLUMN_TYPE": "bigint unsigned",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "11"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "body",
+      "COLUMN_TYPE": "longblob",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "log_snapshot",
+      "column_default": null,
+      "ordinal_position": "12"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "merge_no",
+      "COLUMN_TYPE": "bigint",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "merge_event",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "bigint",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "merge_event",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "folded",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "merge_event",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "survivor",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "merge_event",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "merged_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "merge_event",
+      "column_default": null,
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "session",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "merge_event",
+      "column_default": null,
+      "ordinal_position": "6"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "folded_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "merge_event",
+      "column_default": null,
+      "ordinal_position": "7"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "survivor_id",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "merge_event",
+      "column_default": null,
+      "ordinal_position": "8"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "role",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "role_lease_heartbeat",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "moment",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "role_lease_heartbeat",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "written_at",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "role_lease_heartbeat",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "sid",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "session_teaching",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "domain",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "session_teaching",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "taught_at",
+      "COLUMN_TYPE": "varchar(48)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "session_teaching",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "name",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "store_pass",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "finished_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "store_pass",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "handle",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "supplied_handle",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "type_name",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_field",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "key_name",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_field",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "int",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_field",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "holds",
+      "COLUMN_TYPE": "varchar(32)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_field",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "origin",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_field",
+      "column_default": "declared",
+      "ordinal_position": "5"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "folds",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_field",
+      "column_default": "newest",
+      "ordinal_position": "6"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "owner",
+      "COLUMN_TYPE": "varchar(16)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_field",
+      "column_default": "type",
+      "ordinal_position": "7"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "required",
+      "COLUMN_TYPE": "tinyint(1)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_field",
+      "column_default": "1",
+      "ordinal_position": "8"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "one_of",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "type_field",
+      "column_default": null,
+      "ordinal_position": "9"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "must",
+      "COLUMN_TYPE": "text",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "type_field",
+      "column_default": null,
+      "ordinal_position": "10"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "name",
+      "COLUMN_TYPE": "varchar(191)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_write",
+      "column_default": null,
+      "ordinal_position": "1"
+    },
+    {
+      "COLLATION_NAME": null,
+      "COLUMN_NAME": "ordinal",
+      "COLUMN_TYPE": "int",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_write",
+      "column_default": null,
+      "ordinal_position": "2"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "written_at",
+      "COLUMN_TYPE": "varchar(40)",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_write",
+      "column_default": null,
+      "ordinal_position": "3"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "by_session",
+      "COLUMN_TYPE": "varchar(64)",
+      "EXTRA": "",
+      "IS_NULLABLE": "YES",
+      "TABLE_NAME": "type_write",
+      "column_default": null,
+      "ordinal_position": "4"
+    },
+    {
+      "COLLATION_NAME": "utf8mb4_0900_bin",
+      "COLUMN_NAME": "fields",
+      "COLUMN_TYPE": "longtext",
+      "EXTRA": "",
+      "IS_NULLABLE": "NO",
+      "TABLE_NAME": "type_write",
+      "column_default": null,
+      "ordinal_position": "5"
+    }
+  ],
+  "indexes": [
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "type_name",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "displaced_type_field",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "key_name",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "displaced_type_field",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "kind",
+      "INDEX_NAME": "by_kind",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "entity",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "parent",
+      "INDEX_NAME": "by_parent",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "entity",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "id",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "entity",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "entity",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "entity_alias",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "entity_alias",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "former_handle",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "entity_former_handle",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "entity_former_handle",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "entity",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "entity_write",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "entity_write",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "last_position",
+      "INDEX_NAME": "event_log_tail",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "event_log",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "first_position",
+      "INDEX_NAME": "first_position",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "event_log",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "slot",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "event_log",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "edge_object",
+      "INDEX_NAME": "by_edge",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "derived_from",
+      "INDEX_NAME": "by_source",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "derived_from_id",
+      "INDEX_NAME": "by_source",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact",
+      "non_unique": "1",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "entity",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "id",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "fact_home",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_event_metadata",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "fact_id",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_event_metadata",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "key",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_event_metadata",
+      "non_unique": "0",
+      "seq_in_index": "3",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "entity",
+      "INDEX_NAME": "by_entity",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_event_ref",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "fact_home",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_event_ref",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "fact_id",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_event_ref",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_event_ref",
+      "non_unique": "0",
+      "seq_in_index": "3",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "source_home",
+      "INDEX_NAME": "by_source",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_stands_for",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "source_id",
+      "INDEX_NAME": "by_source",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_stands_for",
+      "non_unique": "1",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "fact_home",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_stands_for",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "fact_id",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_stands_for",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_stands_for",
+      "non_unique": "0",
+      "seq_in_index": "3",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "entity",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_write",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "fact_id",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_write",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "fact_write",
+      "non_unique": "0",
+      "seq_in_index": "3",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "target",
+      "INDEX_NAME": "by_target",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_link",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "entity",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_link",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "key",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_link",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_link",
+      "non_unique": "0",
+      "seq_in_index": "3",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "target",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_link",
+      "non_unique": "0",
+      "seq_in_index": "4",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "entity",
+      "INDEX_NAME": "by_record",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_write",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "fact_id",
+      "INDEX_NAME": "by_record",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_write",
+      "non_unique": "1",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "entity",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_write",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "key",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_write",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "field_write",
+      "non_unique": "0",
+      "seq_in_index": "3",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "token",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "kind",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "source_table",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "ledger_rows_unparsed",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "key_digest",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "ledger_rows_unparsed",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "slot",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "log_snapshot",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "folded",
+      "INDEX_NAME": "merge_event_by_folded",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "merge_event",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "folded_id",
+      "INDEX_NAME": "merge_event_by_folded",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "merge_event",
+      "non_unique": "1",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "survivor",
+      "INDEX_NAME": "merge_event_by_survivor",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "merge_event",
+      "non_unique": "1",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "merge_event_by_survivor",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "merge_event",
+      "non_unique": "1",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "merge_no",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "merge_event",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "merge_event",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "role",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "role_lease_heartbeat",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "sid",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "session_teaching",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "domain",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "session_teaching",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "name",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "store_pass",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "handle",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "supplied_handle",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "type_name",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "type_field",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "key_name",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "type_field",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "name",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "type_write",
+      "non_unique": "0",
+      "seq_in_index": "1",
+      "sub_part": null
+    },
+    {
+      "COLLATION": "A",
+      "COLUMN_NAME": "ordinal",
+      "INDEX_NAME": "PRIMARY",
+      "INDEX_TYPE": "BTREE",
+      "TABLE_NAME": "type_write",
+      "non_unique": "0",
+      "seq_in_index": "2",
+      "sub_part": null
+    }
+  ],
+  "tables": [
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "displaced_type_field"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "entity"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "entity_alias"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "entity_former_handle"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "entity_write"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "event_log"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "fact"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "fact_event_metadata"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "fact_event_ref"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "fact_stands_for"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "fact_write"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "field_link"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "field_write"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "kind"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "ledger_rows_unparsed"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "log_snapshot"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "merge_event"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "role_lease_heartbeat"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "session_teaching"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "store_pass"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "supplied_handle"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "type_field"
+    },
+    {
+      "ENGINE": "InnoDB",
+      "TABLE_COLLATION": "utf8mb4_0900_bin",
+      "TABLE_NAME": "type_write"
+    }
+  ]
+}

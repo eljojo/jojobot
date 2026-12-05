@@ -71,7 +71,7 @@ pub(super) async fn booted(log: &InMemoryLog) -> Arc<Seam> {
 /// filled, which a kind declared afterwards fills first.
 pub(super) async fn booted_declaring(log: &InMemoryLog, shipped: &[&str]) -> Arc<Seam> {
     with_import_declaring(log, shipped).await;
-    Seam::over(Arc::new(log.clone()), &[])
+    Seam::over(Arc::new(log.clone()))
         .await
         .expect("the seam opens over the log")
 }
@@ -223,7 +223,7 @@ async fn an_indeterminate_append_is_recovered_before_the_seam_answers_and_the_ne
 async fn a_write_is_validated_over_the_kind_set_the_state_holds() {
     let log = InMemoryLog::default();
     with_import_declaring(&log, &[]).await;
-    let seam = Seam::over(Arc::new(log.clone()), &[])
+    let seam = Seam::over(Arc::new(log.clone()))
         .await
         .expect("the seam opens over the log");
     let fact = |subject: &str| {
@@ -529,7 +529,7 @@ async fn a_head_that_moves_under_the_write_twice_is_a_store_error_to_send_again(
         inner: inner.clone(),
         moves: std::sync::atomic::AtomicUsize::new(2),
     });
-    let seam = Seam::over(log, &[]).await.expect("the seam opens");
+    let seam = Seam::over(log).await.expect("the seam opens");
 
     let refused = seam
         .submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
@@ -3387,7 +3387,7 @@ async fn a_verb_run_in_the_writers_queue_spends_the_id_of_its_call() {
 /// over its State**, as the boot does: the State is rebuilt from the log and the rows of
 /// the heartbeat home are loaded after it.
 async fn rebooted(log: &InMemoryLog, home: &HomeDouble) -> Arc<Seam> {
-    let seam = Seam::over(Arc::new(log.clone()), &[])
+    let seam = Seam::over(Arc::new(log.clone()))
         .await
         .expect("the seam opens over the log again");
     let rows = home.rows();

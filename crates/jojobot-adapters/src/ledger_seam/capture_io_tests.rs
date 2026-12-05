@@ -111,7 +111,7 @@ async fn a_capture_after_boot_calls_only_the_real_logs_append() {
     )
     .unwrap();
     log.append(Position(0), &import).await.unwrap();
-    let seam = Seam::over(log.clone(), &[]).await.unwrap();
+    let seam = Seam::over(log.clone()).await.unwrap();
     let reads = super::logstore_tests::reads_of(&seam);
     let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), Clock::Real)
         .serialised_by(writer.serial());

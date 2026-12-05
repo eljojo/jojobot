@@ -59,6 +59,7 @@ pub(crate) fn unreadable(error: codec::DecodeError) -> LedgerError {
 
 /// **Every ledger event the log holds, oldest first**, read from the stored batches
 /// with no log opened over them. A member of another family is skipped.
+#[cfg(any(test, feature = "testing"))]
 pub(crate) async fn read_events(
     pool: &sqlx::MySqlPool,
 ) -> Result<Vec<jojobot_domain::request::events::LedgerEvent>, LedgerError> {

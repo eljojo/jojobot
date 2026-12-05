@@ -180,6 +180,27 @@ index ee4d336ac..14fdbf3db 100644
              stale_after: fact.stale_after,
              edge,
              derived_from,
+diff --git a/crates/jojobot-adapters/src/dolt/migrate/lints.rs b/crates/jojobot-adapters/src/dolt/migrate/lints.rs
+--- a/crates/jojobot-adapters/src/dolt/migrate/lints.rs
++++ b/crates/jojobot-adapters/src/dolt/migrate/lints.rs
+@@ -13,4 +13,15 @@
+             .collect();
+-        let Leaves::NoTable(table) = migration.leaves;
+-        assert_eq!(words, ["DROP", "TABLE", table], "{}", migration.version);
++        match migration.leaves {
++            Leaves::NoTable(table) => {
++                assert_eq!(words, ["DROP", "TABLE", table], "{}", migration.version);
++            }
++            Leaves::Column(table, column) => {
++                assert_eq!(
++                    words[..6],
++                    ["ALTER", "TABLE", table, "ADD", "COLUMN", column],
++                    "{}",
++                    migration.version
++                );
++            }
++        }
+     }
 diff --git a/crates/jojobot-adapters/src/dolt/testing_memory/seed_merge.rs b/crates/jojobot-adapters/src/dolt/testing_memory/seed_merge.rs
 index 068e05e27..6359c6a4a 100644
 --- a/crates/jojobot-adapters/src/dolt/testing_memory/seed_merge.rs
@@ -205,13 +226,50 @@ index ab01d3df1..b4dc0736e 100644
              fields: fact.fields.clone(),
              refs,
 diff --git a/crates/jojobot-adapters/src/dolt/migrate.rs b/crates/jojobot-adapters/src/dolt/migrate.rs
-index 68e92a905..e3e351d7d 100644
 --- a/crates/jojobot-adapters/src/dolt/migrate.rs
 +++ b/crates/jojobot-adapters/src/dolt/migrate.rs
-@@ -948,6 +948,16 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
-         sql: include_str!("../../migrations/0132_kind_leaves.sql"),
-         leaves: Leaves::NoTable("kind"),
-     },
+@@ -50,22 +50,24 @@
+     leaves: Leaves,
+ }
+
+-/// The state left by a table drop. A later migration adds the probe it needs.
++/// The state left by a schema migration.
+ #[derive(Clone, Copy)]
+ enum Leaves {
+     NoTable(&'static str),
++    Column(&'static str, &'static str),
+ }
+
+ impl Leaves {
+     fn table(self) -> &'static str {
+         match self {
+-            Leaves::NoTable(table) => table,
++            Leaves::NoTable(table) | Leaves::Column(table, _) => table,
+         }
+     }
+
+     async fn reached(self, pool: &MySqlPool) -> Result<bool, MigrateError> {
+         match self {
+             Leaves::NoTable(table) => Ok(!object_exists(pool, table).await?),
++            Leaves::Column(table, column) => column_exists(pool, table, column).await,
+         }
+     }
+ }
+@@ -75,11 +77,23 @@
+ /// **The order is this list, not the filenames** — a sort is a rule somebody
+ /// has to know, and a list is one they can read. Adding a migration is a line
+ /// here and a file beside the others; nothing else.
+-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
+-    version: "0132_kind_leaves",
+-    sql: include_str!("../../migrations/0132_kind_leaves.sql"),
+-    leaves: Leaves::NoTable("kind"),
+-}];
++pub(crate) const MIGRATIONS: &[Migration] = &[
++    Migration {
++        version: "0132_kind_leaves",
++        sql: include_str!("../../migrations/0132_kind_leaves.sql"),
++        leaves: Leaves::NoTable("kind"),
++    },
 +    Migration {
 +        version: "0133_fact_kiln_label",
 +        sql: include_str!("../../migrations/0133_fact_kiln_label.sql"),
@@ -222,22 +280,30 @@ index 68e92a905..e3e351d7d 100644
 +        sql: include_str!("../../migrations/0134_fact_write_kiln_label.sql"),
 +        leaves: Leaves::Column("fact_write", "kiln_label"),
 +    },
- ];
- 
++];
+
  /// **The tables derived from the log**, which no commit holds. The runner names each in
-diff --git a/crates/jojobot-adapters/src/dolt/migrate/tests.rs b/crates/jojobot-adapters/src/dolt/migrate/tests.rs
-index cafdaa62e..54cf2448f 100644
---- a/crates/jojobot-adapters/src/dolt/migrate/tests.rs
-+++ b/crates/jojobot-adapters/src/dolt/migrate/tests.rs
-@@ -173,6 +173,8 @@ const ALL_VERSIONS: &[&str] = &[
-     "0130_app_write_leaves",
-     "0131_event_log_batch_checksum",
-     "0132_kind_leaves",
-+    "0133_fact_kiln_label",
-+    "0134_fact_write_kiln_label",
- ];
- 
- /// **The versions a start on a fresh store records and does not issue.** An
+ /// `dolt_ignore` before any migration runs, so no mark ever sees one unignored: a mark
+@@ -459,3 +473,19 @@
+ mod lints;
+ #[cfg(test)]
+ pub(crate) mod tests;
++
++/// Whether the added column is present after an interrupted migration.
++async fn column_exists(pool: &MySqlPool, table: &str, column: &str) -> Result<bool, MigrateError> {
++    let found: i64 = fail_as(
++        sqlx::query_scalar(
++            "SELECT COUNT(*) FROM information_schema.columns
++             WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?",
++        )
++        .bind(table)
++        .bind(column)
++        .fetch_one(pool)
++        .await,
++        table,
++    )?;
++    Ok(found > 0)
++}
 diff --git a/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs b/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs
 index 810e8d47f..42a7162d8 100644
 --- a/crates/jojobot-adapters/src/ledger_seam/generation_tests.rs

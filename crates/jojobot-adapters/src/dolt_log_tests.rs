@@ -726,30 +726,16 @@ async fn one_slot_publication_replaces_old_slots() {
     server.stop().await;
 }
 
-/// Both upgrade paths re-project quietly, then the next boot reads the published State.
+/// An old fingerprint re-projects quietly, then the next boot reads the published State.
 #[tokio::test]
 async fn one_slot_foreign_boot_logs_info_and_the_next_boot_loads() {
-    one_slot_upgrade_boot(false).await;
+    one_slot_upgrade_boot().await;
 }
 
-#[tokio::test]
-async fn one_slot_new_table_boot_logs_info_and_the_next_boot_loads() {
-    one_slot_upgrade_boot(true).await;
-}
-
-async fn one_slot_upgrade_boot(newly_created: bool) {
+async fn one_slot_upgrade_boot() {
     use tracing::instrument::WithSubscriber;
     let _counting = crate::log_snapshot::FINGERPRINT_SKIPS.lock().await;
-    let (_scratch, mut server, pool, log, applied) = if newly_created {
-        let scratch = Scratch::new("snapshot-migration-account");
-        let (server, applied) = Dolt::ready(&scratch.0, free_port()).await.unwrap();
-        let pool = server.pool().clone();
-        let log = DoltLog::open(pool.clone()).await.unwrap();
-        (scratch, server, pool, log, applied)
-    } else {
-        let (scratch, server, pool, log) = fixture().await;
-        (scratch, server, pool, log, vec![])
-    };
+    let (_scratch, mut server, pool, log) = fixture().await;
     let event = crate::teaching_log::codec::encode(
         &jojobot_domain::teaching::events::TeachingEvent::Recorded {
             run: jojobot_domain::teaching::events::RunId("homer".into()),
@@ -776,29 +762,18 @@ async fn one_slot_upgrade_boot(newly_created: bool) {
     drop(writer);
     let writer = crate::writer::Writer::default();
     {
-        if newly_created {
-            sqlx::query("DELETE FROM log_snapshot")
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
         let captured = crate::log_capture::Captured::default();
         let subscriber = tracing_subscriber::fmt()
             .with_ansi(false)
             .with_writer(captured.clone())
             .with_max_level(tracing::Level::INFO)
             .finish();
-        let (boot_pool, boot_writer, boot_applied) =
-            (pool.clone(), writer.clone(), applied.clone());
+        let (boot_pool, boot_writer) = (pool.clone(), writer.clone());
         let (restored, _keeper) = writer
             .run(async move {
-                crate::teaching_log::serving_kept_after_migrations(
-                    &boot_pool,
-                    boot_writer,
-                    &boot_applied,
-                )
-                .with_subscriber(subscriber)
-                .await
+                crate::teaching_log::serving_kept(&boot_pool, boot_writer)
+                    .with_subscriber(subscriber)
+                    .await
             })
             .await
             .unwrap();

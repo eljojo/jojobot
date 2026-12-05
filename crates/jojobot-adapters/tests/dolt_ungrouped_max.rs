@@ -11,7 +11,7 @@
 //! The cases need a temporary directory and the `dolt` binary the toolchain
 //! already holds, so they run in an ordinary `cargo test`.
 
-use jojobot_adapters::testing::{free_port, migrated_database, start_unhurried};
+use jojobot_adapters::testing::{RECORDED_CUT_SCHEMA, free_port, start_unhurried};
 use sqlx::MySqlPool;
 
 use jojobot_adapters::testing::Scratch;
@@ -125,9 +125,11 @@ async fn an_ungrouped_max_over_an_empty_table_answers_one_empty_row() {
     let mut store = start_unhurried(&scratch.0, free_port())
         .await
         .expect("the store comes up");
-    let pool = migrated_database(&store, "maxempty")
+    let pool = store.database("maxempty").await.expect("a database");
+    sqlx::raw_sql(RECORDED_CUT_SCHEMA)
+        .execute(&pool)
         .await
-        .expect("a migrated database");
+        .expect("the recorded cut's table shapes");
 
     for (sql, binds) in PREFIX_READS {
         assert_eq!(

@@ -253,7 +253,7 @@ impl LogHarness {
                 .await
                 .expect("the import marker appends");
         }
-        let seam = Seam::over(store, &[])
+        let seam = Seam::over(store)
             .await
             .expect("the seam opens over the log");
         let at = clock.now();

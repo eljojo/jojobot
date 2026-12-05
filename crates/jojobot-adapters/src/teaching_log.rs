@@ -52,25 +52,9 @@ pub async fn serving_kept(
     ),
     TeachingError,
 > {
-    serving_kept_after_migrations(pool, writer, &[]).await
-}
-
-/// The serving boot with the migration account from this same start.
-pub async fn serving_kept_after_migrations(
-    pool: &sqlx::MySqlPool,
-    writer: Writer,
-    applied: &[String],
-) -> Result<
-    (
-        LoggedTeachings,
-        Arc<crate::snapshot_keeper::ServingSnapshots>,
-    ),
-    TeachingError,
-> {
     let unavailable = |e: jojobot_domain::log::LogError| {
         TeachingError::Store(format!("the event log is unavailable: {e}"))
     };
-    writer.set_boot_migrations(applied);
     let log = Arc::new(
         WriterLog::open(pool.clone(), writer.clone())
             .await

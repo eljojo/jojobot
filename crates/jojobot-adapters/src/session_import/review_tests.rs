@@ -39,7 +39,7 @@ fn new_run(sid: &str) -> LegacyRun<'_> {
 
 #[tokio::test]
 async fn session_import_keeps_wrapped_agent_order_without_a_closing_entry() {
-    let pool = crate::testing::shared_database("session_import_wrap_order")
+    let pool = crate::testing::legacy_import_database("session_import_wrap_order")
         .await
         .unwrap();
     let legacy = LegacyRows::new(&pool, begun());
@@ -86,7 +86,9 @@ async fn agent_order_with_tied_times(wrapped: bool) {
     } else {
         "session_import_live_ties"
     };
-    let pool = crate::testing::shared_database(database).await.unwrap();
+    let pool = crate::testing::legacy_import_database(database)
+        .await
+        .unwrap();
     let legacy = LegacyRows::new(&pool, begun());
     for (card, sid, hash) in [("aaaaaa", "zzzz", 'a'), ("zzzzzz", "aaaa", 'b')] {
         let mut input = new_run(sid);
@@ -119,7 +121,7 @@ async fn session_import_keeps_live_agent_order_when_start_times_tie() {
 
 #[tokio::test]
 async fn session_import_requires_a_current_key_for_a_wrapped_open_window() {
-    let pool = crate::testing::shared_database("session_import_open_key")
+    let pool = crate::testing::legacy_import_database("session_import_open_key")
         .await
         .unwrap();
     let legacy = LegacyRows::new(&pool, begun());
@@ -153,7 +155,7 @@ async fn session_import_requires_a_current_key_for_a_wrapped_open_window() {
 #[tokio::test]
 async fn session_import_keeps_a_wrapped_void_key_and_its_retired_trail() {
     use jojobot_domain::session::{KEY_VOID, KeyTrail, RetiredBy, RetiredKey};
-    let pool = crate::testing::shared_database("session_import_void_key")
+    let pool = crate::testing::legacy_import_database("session_import_void_key")
         .await
         .unwrap();
     let legacy = LegacyRows::new(&pool, begun());

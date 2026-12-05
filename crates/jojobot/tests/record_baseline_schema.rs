@@ -1,70 +1,12 @@
 //! CI records the deployed cut's schema without exporting its rows.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use jojobot_adapters::testing::{Scratch, free_port, split_sql_statements, start_unhurried};
+use jojobot_adapters::testing::{
+    Scratch, free_port, schema_metadata as schema, split_sql_statements, start_unhurried,
+};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Column, MySqlPool, Row};
-
-async fn metadata(pool: &MySqlPool, query: &'static str) -> Vec<BTreeMap<String, Option<String>>> {
-    sqlx::query(query)
-        .fetch_all(pool)
-        .await
-        .expect("the schema metadata reads")
-        .into_iter()
-        .map(|row| {
-            row.columns()
-                .iter()
-                .map(|column| {
-                    (
-                        column.name().to_owned(),
-                        row.try_get::<Option<String>, _>(column.name())
-                            .expect("metadata cells are strings or NULL"),
-                    )
-                })
-                .collect()
-        })
-        .collect()
-}
-
-async fn schema(pool: &MySqlPool) -> Value {
-    let tables = metadata(
-        pool,
-        "SELECT table_name, engine, table_collation
-         FROM information_schema.tables
-         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
-           AND table_name NOT IN ('schema_migration', 'schema_migration_begun')
-           AND LEFT(table_name, 5) <> 'dolt_'
-         ORDER BY table_name",
-    )
-    .await;
-    let columns = metadata(
-        pool,
-        "SELECT table_name, column_name, CAST(ordinal_position AS CHAR) AS ordinal_position,
-                column_type, is_nullable, CAST(column_default AS CHAR) AS column_default,
-                extra, collation_name
-         FROM information_schema.columns c
-         WHERE table_schema = DATABASE()
-           AND table_name NOT IN ('schema_migration', 'schema_migration_begun')
-           AND LEFT(table_name, 5) <> 'dolt_'
-         ORDER BY table_name, c.ordinal_position",
-    )
-    .await;
-    let indexes = metadata(
-        pool,
-        "SELECT table_name, index_name, CAST(non_unique AS CHAR) AS non_unique,
-                CAST(seq_in_index AS CHAR) AS seq_in_index, column_name,
-                CAST(sub_part AS CHAR) AS sub_part, collation, index_type
-         FROM information_schema.statistics s
-         WHERE table_schema = DATABASE()
-           AND table_name NOT IN ('schema_migration', 'schema_migration_begun')
-           AND LEFT(table_name, 5) <> 'dolt_'
-         ORDER BY table_name, index_name, s.seq_in_index",
-    )
-    .await;
-    json!({"tables": tables, "columns": columns, "indexes": indexes})
-}
+use sqlx::{AssertSqlSafe, Row};
 
 #[tokio::test]
 #[ignore = "CI only, through scripts/record-baseline-schema"]

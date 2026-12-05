@@ -485,7 +485,6 @@ pub async fn boot_store_observed(
     let supplied = jojobot_mcp::provisions();
     open_provisioned(store.pool(), supplied.clone()).await?;
     let writer = jojobot_adapters::writer::Writer::default();
-    writer.set_boot_migrations(&applied);
     // **A fresh store's claims log begins here**, before the ledgers open and before the
     // entity-creating startup passes: it holds the supply identity of each supplied record
     // and the event that ends an import. Entity creation is admitted over this State, so it
@@ -610,13 +609,9 @@ pub async fn boot_store_observed(
     // **Teaching is served from the event log.** The log's connection holds the
     // one-writer lock, so a second process cannot start beside this one.
     let (logged_teachings, snapshots) =
-        jojobot_adapters::teaching_log::serving_kept_after_migrations(
-            store.pool(),
-            served.writer(),
-            &applied,
-        )
-        .await
-        .map_err(|e| anyhow::anyhow!("TEACHING LEDGER UNAVAILABLE — {e}"))?;
+        jojobot_adapters::teaching_log::serving_kept(store.pool(), served.writer())
+            .await
+            .map_err(|e| anyhow::anyhow!("TEACHING LEDGER UNAVAILABLE — {e}"))?;
     tracing::info!("teaching ledger: open over the event log");
     let teachings: Arc<dyn Teachings> = observation.teachings(Arc::new(logged_teachings));
 

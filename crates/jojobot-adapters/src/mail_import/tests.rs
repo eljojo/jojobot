@@ -528,7 +528,7 @@ async fn mail_import_legacy_mention_pass_stays_settled() {
         let text = mention::resolved(&kinds, "@thing:gamma", &before).unwrap();
         assert_eq!(text, "@thing:gamma", "the old repair had no owner to bind");
 
-        let pool = crate::testing::shared_database(if settled {
+        let pool = crate::testing::legacy_import_database(if settled {
             "mail_import_settled_mentions"
         } else {
             "mail_import_owed_mentions"
@@ -693,7 +693,7 @@ async fn baseline_batches(
 
 #[tokio::test]
 async fn mail_import_baseline_without_legacy_tables_completes_once() {
-    let pool = crate::testing::shared_database("mail_import_baseline_empty")
+    let pool = crate::testing::legacy_import_database("mail_import_baseline_empty")
         .await
         .unwrap();
     // The next baseline omits these tables. Keep the real migrated log schema.
@@ -745,7 +745,7 @@ async fn mail_import_baseline_without_legacy_tables_completes_once() {
 
 #[tokio::test]
 async fn mail_import_baseline_without_the_pass_table_completes() {
-    let pool = crate::testing::shared_database("mail_import_baseline_no_pass")
+    let pool = crate::testing::legacy_import_database("mail_import_baseline_no_pass")
         .await
         .unwrap();
     sqlx::query("DROP TABLE store_pass")
@@ -764,7 +764,7 @@ async fn mail_import_baseline_without_the_pass_table_completes() {
 
 #[tokio::test]
 async fn mail_import_baseline_missing_history_keeps_the_message_rows() {
-    let pool = crate::testing::shared_database("mail_import_baseline_no_history")
+    let pool = crate::testing::legacy_import_database("mail_import_baseline_no_history")
         .await
         .unwrap();
     sqlx::query("INSERT INTO mailbox (name, owner) VALUES ('alpha', 'bot:alpha')")
@@ -790,7 +790,7 @@ async fn mail_import_baseline_missing_history_keeps_the_message_rows() {
 
 #[tokio::test]
 async fn mail_import_baseline_present_but_unreadable_table_stops_activation() {
-    let pool = crate::testing::shared_database("mail_import_baseline_unreadable")
+    let pool = crate::testing::legacy_import_database("mail_import_baseline_unreadable")
         .await
         .unwrap();
     sqlx::query("ALTER TABLE message RENAME COLUMN body TO alpha_body")

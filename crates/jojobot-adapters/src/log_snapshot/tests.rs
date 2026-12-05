@@ -779,16 +779,12 @@ fn every_reason_counts_at_its_own_place_in_the_list() {
     }
 }
 
-/// A migration explains a missing snapshot only when there is history to replay.
+/// A missing snapshot is expected only when the log has no history.
 #[tokio::test]
-async fn snapshot_none_held_levels_follow_history_and_the_migration_account() {
+async fn snapshot_none_held_levels_follow_history() {
     use tracing::instrument::WithSubscriber;
     let _counting = FINGERPRINT_SKIPS.lock().await;
-    for (history, migrated, reason, level) in [
-        (false, true, "none_held", "INFO"),
-        (true, true, "fingerprint", "INFO"),
-        (true, false, "none_held", "WARN"),
-    ] {
+    for (history, level) in [(false, "INFO"), (true, "WARN")] {
         let log = InMemoryLog::default();
         if history {
             prefix(&log, "homer").await;
@@ -799,15 +795,7 @@ async fn snapshot_none_held_levels_follow_history_and_the_migration_account() {
             .with_writer(captured.clone())
             .with_max_level(tracing::Level::INFO)
             .finish();
-        let applied = if migrated {
-            vec!["0125_log_snapshot".to_string()]
-        } else {
-            vec![]
-        };
-        boot_after_migrations(&log, &applied)
-            .with_subscriber(subscriber)
-            .await
-            .unwrap();
+        boot(&log).with_subscriber(subscriber).await.unwrap();
         let said = captured.text();
         let lines: Vec<_> = said
             .lines()
@@ -815,7 +803,7 @@ async fn snapshot_none_held_levels_follow_history_and_the_migration_account() {
             .collect();
         assert_eq!(lines.len(), 1, "{said}");
         assert!(
-            lines[0].contains(reason) && lines[0].contains(level),
+            lines[0].contains("none_held") && lines[0].contains(level),
             "{said}"
         );
     }
@@ -830,7 +818,7 @@ async fn snapshot_publication_failure_keeps_the_replayed_boot() {
     };
     prefix(&log, "homer").await;
     tail(&log).await;
-    let expected = replay(&log, false, false).await.unwrap();
+    let expected = replay(&log, false).await.unwrap();
     let captured = crate::log_capture::Captured::default();
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)

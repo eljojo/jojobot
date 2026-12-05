@@ -1,0 +1,18 @@
+--- a/crates/jojobot-adapters/migrations/baseline-1.sql
++++ b/crates/jojobot-adapters/migrations/baseline-1.sql
+@@ -1,15 +1,3 @@
+-CREATE TABLE `displaced_type_field` (
+-  `type_name` varchar(191) NOT NULL,
+-  `key_name` varchar(191) NOT NULL,
+-  `ordinal` int NOT NULL,
+-  `holds` varchar(32) NOT NULL,
+-  `folds` varchar(16) NOT NULL DEFAULT 'newest',
+-  `required` tinyint(1) NOT NULL DEFAULT '1',
+-  `one_of` text,
+-  `replaced_on` varchar(16) NOT NULL,
+-  PRIMARY KEY (`type_name`,`key_name`)
+-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+-
+ CREATE TABLE `entity` (
+   `id` varchar(191) NOT NULL,
+   `kind` varchar(32) NOT NULL,

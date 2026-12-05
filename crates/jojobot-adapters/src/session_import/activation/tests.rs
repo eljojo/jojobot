@@ -32,7 +32,7 @@ async fn batches(writer: &Writer, pool: &sqlx::MySqlPool) -> Vec<SealedBatch> {
 
 #[tokio::test]
 async fn session_import_activation_records_empty_baselines_once_with_a_durable_marker() {
-    let pool = crate::testing::shared_database("session_import_activation")
+    let pool = crate::testing::legacy_import_database("session_import_activation")
         .await
         .unwrap();
     super::super::tests::remove_tables(&pool).await;
@@ -79,7 +79,7 @@ async fn session_import_activation_records_empty_baselines_once_with_a_durable_m
 }
 
 async fn counted_pool(name: &str) -> (sqlx::MySqlPool, Writer) {
-    let pool = crate::testing::shared_database(name).await.unwrap();
+    let pool = crate::testing::legacy_import_database(name).await.unwrap();
     let writer = writer(&pool).await;
     let legacy = super::super::legacy_rows::LegacyRows::new(&pool, Timestamp::UNIX_EPOCH);
     for index in 0..300 {

@@ -339,27 +339,14 @@ fn apply(boot: &mut Boot, batch: &SealedBatch) -> Result<(), LogError> {
 /// Restore a compatible whole State, or replay from zero when it is disposable.
 /// **A boot that cannot use the snapshot the log holds says so and is counted.**
 pub async fn boot(log: &dyn LogStore) -> Result<Boot, LogError> {
-    boot_after_migrations(log, &[]).await
-}
-
-/// Restore after the migrations applied in this start.
-pub async fn boot_after_migrations(
-    log: &dyn LogStore,
-    applied: &[String],
-) -> Result<Boot, LogError> {
-    let shape_changed = applied.iter().any(|version| version == "0125_log_snapshot");
-    replay(log, true, shape_changed).await
+    replay(log, true).await
 }
 
 /// The replay a boot makes, and the one a snapshot is taken from. **Only a boot
 /// reports a skipped snapshot**: taking a snapshot reads the State the same way and
 /// is not a boot, so it must not warn that the boot replayed the log, and the boots
 /// the scrape counts are the boots the process made.
-async fn replay(
-    log: &dyn LogStore,
-    report_skip: bool,
-    shape_changed: bool,
-) -> Result<Boot, LogError> {
+async fn replay(log: &dyn LogStore, report_skip: bool) -> Result<Boot, LogError> {
     let began = std::time::Instant::now();
     let validity = log.validity().await?;
     // The skip is reported once the replay is done: whether the log held any history
@@ -378,13 +365,6 @@ async fn replay(
         let batches = log.read_from(boot.position, READ_BOUND).await?;
         if batches.is_empty() {
             if let Some(skip) = skip_to_report {
-                // A new table explains a missing snapshot over history. An empty
-                // log has no prior shape to replace, even on its first migration.
-                let skip = if skip == Skip::NoneHeld && shape_changed && tail_batches > 0 {
-                    Skip::Fingerprint
-                } else {
-                    skip
-                };
                 skipped(skip, boot.position == Position(0));
             }
             boot.report.tail_batches = tail_batches;
@@ -427,7 +407,7 @@ async fn replay(
 /// position the snapshot covers.
 pub async fn take_snapshot(log: &dyn LogStore, at: jiff::Timestamp) -> Result<Position, LogError> {
     let validity = log.validity().await?;
-    let boot = replay(log, false, false).await?;
+    let boot = replay(log, false).await?;
     publish(log, validity, &boot, at).await
 }
 

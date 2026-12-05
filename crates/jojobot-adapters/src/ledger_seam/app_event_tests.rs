@@ -219,7 +219,7 @@ async fn two_writers(
 
     let log = InMemoryLog::default();
     let own = super::logstore_tests::booted(&log).await;
-    let other = super::Seam::over(std::sync::Arc::new(log.clone()), &[])
+    let other = super::Seam::over(std::sync::Arc::new(log.clone()))
         .await
         .expect("the second seam opens");
     let rival = Writes::over_log(

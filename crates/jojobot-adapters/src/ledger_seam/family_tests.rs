@@ -65,7 +65,7 @@ async fn mail_and_claims_and_the_receipt_commit_as_one_batch_and_replay() {
     let batches = log.read_from(Position(0), 16).await.unwrap();
     assert_eq!(batches.len(), 2, "the import and one mixed write");
     assert_eq!(batches[1].members().len(), 5);
-    let replayed = Seam::over(Arc::new(log), &[]).await.unwrap();
+    let replayed = Seam::over(Arc::new(log)).await.unwrap();
     assert_applied(&replayed);
 }
 
@@ -548,7 +548,7 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
             )
             .is_some()
     }));
-    let replay = Seam::over(Arc::new(log.clone()), &[]).await.unwrap();
+    let replay = Seam::over(Arc::new(log.clone())).await.unwrap();
     let replayed = jojobot_domain::log::mail::Mail::over_log(
         Arc::new(super::SeamPort(replay)),
         jojobot_domain::clock::Clock::Real,
@@ -779,11 +779,11 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
             }));
         };
         check(&seam);
-        check(&Seam::over(Arc::new(log.clone()), &[]).await.unwrap());
+        check(&Seam::over(Arc::new(log.clone())).await.unwrap());
         crate::log_snapshot::take_snapshot(&log, at(7))
             .await
             .unwrap();
-        let restored = Seam::over(Arc::new(log), &[]).await.unwrap();
+        let restored = Seam::over(Arc::new(log)).await.unwrap();
         assert!(restored.boot_report().from_snapshot);
         check(&restored);
     }

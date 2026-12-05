@@ -70,6 +70,71 @@ impl Drop for Scratch {
     }
 }
 
+async fn metadata(
+    pool: &sqlx::MySqlPool,
+    query: &'static str,
+) -> Vec<std::collections::BTreeMap<String, Option<String>>> {
+    use sqlx::{Column, Row};
+    sqlx::query(query)
+        .fetch_all(pool)
+        .await
+        .expect("the schema metadata reads")
+        .into_iter()
+        .map(|row| {
+            row.columns()
+                .iter()
+                .map(|column| {
+                    (
+                        column.name().to_owned(),
+                        row.try_get::<Option<String>, _>(column.name())
+                            .expect("metadata cells are strings or NULL"),
+                    )
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The sorted schema metadata used by the cut recorder and the baseline golden.
+pub async fn schema_metadata(pool: &sqlx::MySqlPool) -> serde_json::Value {
+    use serde_json::json;
+    let tables = metadata(
+        pool,
+        "SELECT table_name, engine, table_collation
+         FROM information_schema.tables
+         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
+           AND table_name NOT IN ('schema_migration', 'schema_migration_begun')
+           AND LEFT(table_name, 5) <> 'dolt_'
+         ORDER BY table_name",
+    )
+    .await;
+    let columns = metadata(
+        pool,
+        "SELECT table_name, column_name, CAST(ordinal_position AS CHAR) AS ordinal_position,
+                column_type, is_nullable, CAST(column_default AS CHAR) AS column_default,
+                extra, collation_name
+         FROM information_schema.columns c
+         WHERE table_schema = DATABASE()
+           AND table_name NOT IN ('schema_migration', 'schema_migration_begun')
+           AND LEFT(table_name, 5) <> 'dolt_'
+         ORDER BY table_name, c.ordinal_position",
+    )
+    .await;
+    let indexes = metadata(
+        pool,
+        "SELECT table_name, index_name, CAST(non_unique AS CHAR) AS non_unique,
+                CAST(seq_in_index AS CHAR) AS seq_in_index, column_name,
+                CAST(sub_part AS CHAR) AS sub_part, collation, index_type
+         FROM information_schema.statistics s
+         WHERE table_schema = DATABASE()
+           AND table_name NOT IN ('schema_migration', 'schema_migration_begun')
+           AND LEFT(table_name, 5) <> 'dolt_'
+         ORDER BY table_name, index_name, s.seq_in_index",
+    )
+    .await;
+    json!({"tables": tables, "columns": columns, "indexes": indexes})
+}
+
 /// **How long a case that is not about connection speed lets a pool take to
 /// hand out a connection while its store starts.** As long as a store is given
 /// to answer at all.
@@ -220,6 +285,37 @@ pub async fn shared_database(label: &str) -> Result<sqlx::MySqlPool, crate::dolt
         .connect(&format!("{url}/{name}"))
         .await
         .map_err(|e| StartError::Spawn(e.to_string()))
+}
+
+/// The schema emitted by the deployed cut's recorder, with no rows.
+pub const RECORDED_CUT_SCHEMA: &str = include_str!("testing/fixtures/cut-schema.sql");
+
+/// A baseline database with the recorded legacy tables that an import reads.
+pub async fn legacy_import_database(
+    label: &str,
+) -> Result<sqlx::MySqlPool, crate::dolt::StartError> {
+    let pool = shared_database(label).await?;
+    let manifest: serde_json::Value = serde_json::from_str(include_str!(
+        "dolt/migrate/fixtures/baseline-1.manifest.json"
+    ))
+    .expect("the recorded cut manifest");
+    let excluded = manifest["excluded_tables"]
+        .as_array()
+        .expect("the legacy table names");
+    for statement in split_sql_statements(RECORDED_CUT_SCHEMA) {
+        let table = statement
+            .strip_prefix("CREATE TABLE `")
+            .and_then(|rest| rest.split_once('`'))
+            .expect("the recorder emits SHOW CREATE TABLE")
+            .0;
+        if excluded.iter().any(|name| name.as_str() == Some(table)) {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
+                .execute(&pool)
+                .await
+                .map_err(|error| crate::dolt::StartError::Spawn(error.to_string()))?;
+        }
+    }
+    Ok(pool)
 }
 
 /// The port of the store this process shares, started on first use.
@@ -1493,11 +1589,7 @@ mod tests {
                 .expect("the ledger is readable")
         };
         let fresh_ledger = ledger(fresh.clone()).await;
-        assert!(
-            fresh_ledger.len() > 50,
-            "the oracle must have applied the whole chain: {}",
-            fresh_ledger.len()
-        );
+        assert_eq!(fresh_ledger, ["0132_kind_leaves", "baseline-1"]);
         assert_eq!(
             fresh_ledger,
             ledger(templated.clone()).await,
