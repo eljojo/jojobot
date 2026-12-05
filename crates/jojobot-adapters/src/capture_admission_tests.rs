@@ -396,12 +396,7 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
             })
             .await;
     }
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let fact = NewFact::about(
         EntityId("person:homer".into()),
         "typed under the old handle",
@@ -425,12 +420,7 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
 #[tokio::test]
 async fn a_capture_with_no_job_is_refused_when_the_bot_of_its_run_cannot_be_read() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-jobless-run-unread").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     sqlx::query("DROP TABLE session")
         .execute(&store)
         .await
@@ -456,12 +446,7 @@ async fn a_capture_with_no_job_is_refused_when_the_bot_of_its_run_cannot_be_read
 #[tokio::test]
 async fn a_capture_with_a_job_is_refused_when_the_sessions_cannot_name_its_run() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-sessions-down").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     // The sessions State cannot be lent, so the read of a run fails as a read does.
     let sessions = jojobot_domain::log::testing::unlent_door("sessions");
     let job = CaptureJob::new(
@@ -502,12 +487,7 @@ async fn a_capture_with_a_job_is_refused_when_the_sessions_cannot_name_its_run()
 #[tokio::test]
 async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-actor-id").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let fact = NewFact::about(
         EntityId("person:homer".into()),
         "written by a bot",
@@ -544,12 +524,7 @@ async fn a_bots_write_is_filed_under_its_id_and_not_its_handle() {
 #[tokio::test]
 async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-bot").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let mut fact = NewFact::about(
         EntityId("person:homer".into()),
         "written in a run",
@@ -581,12 +556,7 @@ async fn a_write_made_in_a_bots_run_is_filed_under_the_bot() {
 #[tokio::test]
 async fn an_engine_record_made_in_a_bots_run_stays_the_engines() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-engine").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let mut fact = NewFact::about(
         EntityId("person:homer".into()),
         "written by the engine in a run",
@@ -650,12 +620,7 @@ async fn filed_in_a_run_of_homer(
 #[tokio::test]
 async fn a_refused_capture_leaves_nothing() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-refused").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let fact = NewFact::about(
         EntityId("person:marge".into()),
         "a claim",
@@ -781,12 +746,7 @@ fn job_with_boot(floor: Option<BootFloor>, asked: Arc<AtomicUsize>) -> CaptureJo
 #[tokio::test]
 async fn the_ports_capture_with_a_job_is_decided_over_the_state() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-port").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let written = {
         let memory = Arc::clone(&memory);
         let fact = NewFact::about(
@@ -859,12 +819,7 @@ fn starred(subject: &str) -> NewFact {
 #[tokio::test]
 async fn a_key_jojobot_writes_is_admitted_for_the_engine_and_refused_for_a_verb() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-engine").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let record = || {
         let mut fact = NewFact::about(
             EntityId("person:homer".into()),
@@ -940,12 +895,7 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
             })
             .await;
     }
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     for desired in ["running", "stopped", "stopped"] {
         let memory = Arc::clone(&memory);
         let mut fact = NewFact::about(
@@ -993,12 +943,7 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
 #[tokio::test]
 async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-boot-heavy").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let asked = Arc::new(AtomicUsize::new(0));
     let heavy = BootFloor {
         after: jojobot_domain::text::BOOT_ANSWER.budget + 1,
@@ -1037,12 +982,7 @@ async fn a_star_that_makes_the_boot_too_heavy_is_refused_and_writes_nothing() {
 #[tokio::test]
 async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-boot-asked").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let asked = Arc::new(AtomicUsize::new(0));
     let capture = |fact: NewFact| {
         let memory = Arc::clone(&memory);
@@ -1071,12 +1011,7 @@ async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
 #[tokio::test]
 async fn the_runs_of_a_subject_are_asked_of_a_write_that_could_be_a_thought() {
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-bots").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     let asked: Arc<Mutex<Vec<Vec<RunId>>>> = Arc::default();
     let job = {
         let asked = Arc::clone(&asked);
@@ -1179,12 +1114,7 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
     use jojobot_domain::memory::owned::is_overlay_key;
 
     let (_scratch, mut server, store, _pool, writer) = world("capture-job-overlay").await;
-    let memory = declared(
-        &writer,
-        &store,
-        Arc::new(crate::dolt::memory::DoltMemory::open(store.clone())),
-    )
-    .await;
+    let memory = declared(&writer, &store).await;
     // The name edit creates the engine's overlay claim through the public write
     // handle; an ordinary capture cannot set engine-owned overlay keys.
     let subject = EntityId("view:loops".into());
@@ -1247,12 +1177,11 @@ async fn the_claim_carrying_an_overlay_on_a_supplied_record_is_a_capture_the_sta
 async fn declared(
     writer: &Writer,
     pool: &sqlx::MySqlPool,
-    memory: Arc<crate::dolt::memory::DoltMemory>,
 ) -> Arc<jojobot_domain::log::claims::Writes> {
     crate::testing::open_seam(writer, pool).await;
     Arc::new(
         jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
             .serialised_by(writer.serial())
-            .with_run_bots(memory.run_bots()),
+            .with_run_bots(crate::follower::served_run_bots(writer)),
     )
 }

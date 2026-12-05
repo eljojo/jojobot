@@ -470,16 +470,6 @@ impl DoltMemory {
         self.assemble(tx, &rows).await
     }
 
-    /// **The run lookup a handle over the log holds** (`Writes::with_run_bots`): the bot
-    /// each run belongs to, read off the session rows as [`bots_of_the_runs`] reads
-    /// them, where a sid that two runs share answers the active run, else the latest.
-    /// A lookup that fails refuses the write: a run whose bot was never read is not a
-    /// run with no bot, and the claim could be judged the thing's own (rule 130).
-    /// TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the State answers this.
-    pub fn run_bots(&self) -> std::sync::Arc<jojobot_domain::log::claims::job::RunBotsMeasure> {
-        self.heartbeat_home().run_bots()
-    }
-
     #[cfg(any(test, feature = "testing"))]
     /// **Whether the run that first wrote a claim belongs to a bot other than
     /// `against`.** The claim is addressed by the key it is stored under; `against`
@@ -1491,8 +1481,6 @@ mod rename_rows;
 mod rename_rows_tests;
 #[cfg(test)]
 mod row_writer_tests;
-#[cfg(test)]
-mod run_bots_tests;
 mod scans;
 #[cfg(any(test, feature = "testing"))]
 mod seed_merge;

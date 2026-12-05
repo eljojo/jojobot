@@ -33,9 +33,9 @@ impl ClaimsLender for WriterState {
 
 /// **The handle the process writes memory through, as the served process holds it**: the
 /// verbs decide over the claims State and commit through `writer`'s own ledgers in its
-/// queue. The run lookup, the report of the rules' findings and the heartbeat home are
-/// `home`'s, given to the handle because the domain reaches no store, and the follower of
-/// `writer` publishes what a write changed. The boot and the cases that stand for it both
+/// queue. The run lookup reads `writer`'s sessions State. The heartbeat home is `home`'s,
+/// given to the handle because the domain reaches no store, and the follower of `writer`
+/// publishes what a write changed. The boot and the cases that stand for it both
 /// call this, so a case never runs over less than the served path holds.
 pub fn served_writes(
     writer: &Writer,
@@ -44,10 +44,19 @@ pub fn served_writes(
 ) -> jojobot_domain::log::claims::Writes {
     jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
         .serialised_by(writer.serial())
-        .with_run_bots(home.run_bots())
+        .with_run_bots(served_run_bots(writer))
         .with_must_reporter(Arc::new(crate::report_must))
         .with_lease_home(Arc::new(home.clone()))
         .with_after_append(Arc::new(Follower::over(writer.clone())))
+}
+
+/// **Which bot each run belongs to, read from `writer`'s sessions State**: the lookup
+/// the served handle holds.
+pub fn served_run_bots(writer: &Writer) -> Arc<jojobot_domain::log::claims::job::RunBotsMeasure> {
+    jojobot_domain::log::claims::job::run_bots_over(Some(
+        jojobot_domain::log::command::Log::new(writer.family_port(), "sessions")
+            .serialised_by(writer.serial()),
+    ))
 }
 
 /// **The follower of one writer's log.** Cheap to clone; clones share one generation.

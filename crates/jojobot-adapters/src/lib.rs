@@ -60,6 +60,9 @@ mod writer_recovery_tests;
 mod writer_recovery_outcome_tests;
 
 #[cfg(test)]
+mod served_run_bots_tests;
+
+#[cfg(test)]
 mod ledger_seam_tests;
 
 #[cfg(test)]

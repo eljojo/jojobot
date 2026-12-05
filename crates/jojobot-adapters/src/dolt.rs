@@ -30,7 +30,6 @@ pub mod memory_boot;
 pub mod migrate;
 #[cfg(any(test, feature = "testing"))]
 mod ordinal;
-mod run_bots;
 mod start_gate;
 
 /// **Whether the store refused a write on a rule it enforces**, and the kind of

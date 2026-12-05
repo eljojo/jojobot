@@ -141,46 +141,53 @@ impl CaptureJob {
                 Some(boot) => boot(new),
                 None => Box::pin(async { None }),
             }),
-            run_bots: Arc::new(move |runs| {
-                let sessions = sessions.clone();
-                Box::pin(async move {
-                    let mut bots = std::collections::BTreeMap::new();
-                    let Some(sessions) = sessions else {
-                        return Ok(bots);
-                    };
-                    for run in runs {
-                        // A run no card answers to names nobody. A read that fails
-                        // refuses the write: a run whose bot was never read is not
-                        // a run with no bot (rule 130).
-                        let read = sessions.read(|view| {
-                            crate::log::sessions::run_named(view.sessions, &run.0)
-                                .map(|found| found.and_then(|found| view.claims.handle(&found.bot)))
-                        });
-                        match read {
-                            Some(Ok(Some(bot))) => {
-                                bots.insert(run, bot);
-                            }
-                            Some(Ok(None)) => {}
-                            Some(Err(error)) => {
-                                return Err(crate::memory::MemoryError::Store(format!(
-                                    "the bot of the run {} could not be read: {error}",
-                                    run.0
-                                )));
-                            }
-                            None => {
-                                return Err(crate::memory::MemoryError::Store(format!(
-                                    "the bot of the run {} could not be read: the sessions \
-                                     State is not available",
-                                    run.0
-                                )));
-                            }
-                        }
-                    }
-                    Ok(bots)
-                })
-            }),
+            run_bots: run_bots_over(sessions),
         }
     }
+}
+
+/// **Which bot each run belongs to, read from the sessions State.** A run no card
+/// answers to names nobody, and a lookup with no `sessions` names nobody for any run.
+/// The capture job and the served handle both ask this one lookup.
+pub fn run_bots_over(sessions: Option<crate::log::command::Log>) -> Arc<RunBotsMeasure> {
+    Arc::new(move |runs| {
+        let sessions = sessions.clone();
+        Box::pin(async move {
+            let mut bots = std::collections::BTreeMap::new();
+            let Some(sessions) = sessions else {
+                return Ok(bots);
+            };
+            for run in runs {
+                // A run no card answers to names nobody. A read that fails
+                // refuses the write: a run whose bot was never read is not
+                // a run with no bot (rule 130).
+                let read = sessions.read(|view| {
+                    crate::log::sessions::run_named(view.sessions, &run.0)
+                        .map(|found| found.and_then(|found| view.claims.handle(&found.bot)))
+                });
+                match read {
+                    Some(Ok(Some(bot))) => {
+                        bots.insert(run, bot);
+                    }
+                    Some(Ok(None)) => {}
+                    Some(Err(error)) => {
+                        return Err(crate::memory::MemoryError::Store(format!(
+                            "the bot of the run {} could not be read: {error}",
+                            run.0
+                        )));
+                    }
+                    None => {
+                        return Err(crate::memory::MemoryError::Store(format!(
+                            "the bot of the run {} could not be read: the sessions \
+                             State is not available",
+                            run.0
+                        )));
+                    }
+                }
+            }
+            Ok(bots)
+        })
+    })
 }
 
 /// **A job for the cases that run a store**: the same constructor, with a size

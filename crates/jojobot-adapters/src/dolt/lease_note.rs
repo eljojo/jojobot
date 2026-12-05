@@ -52,17 +52,6 @@ impl HeartbeatHome {
         Ok(kept_at)
     }
 
-    /// The session lookup used when a claim checks its writer.
-    pub fn run_bots(&self) -> std::sync::Arc<jojobot_domain::log::claims::job::RunBotsMeasure> {
-        let pool = self.pool.clone();
-        std::sync::Arc::new(move |runs| {
-            let pool = pool.clone();
-            Box::pin(async move {
-                super::run_bots::bots_of_the_runs_in(&pool, runs.into_iter().collect()).await
-            })
-        })
-    }
-
     fn named(role: &EntityId, what: &str, error: &MemoryError) {
         tracing::warn!(
             role = %role,
