@@ -280,6 +280,58 @@ mod tests {
         .await
     }
 
+    /// **A page of runs is cut by the call's own budget**, as every pager is:
+    /// at a ceiling no run fits under, each part serves its first run whole and
+    /// says it is over budget, and the parts still read every run once.
+    #[tokio::test]
+    async fn a_page_of_runs_obeys_the_call_ceiling_and_tiles_the_history() {
+        use crate::answer::compose::Budget;
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+
+        let jojobot = with_sessions();
+        make_bot(&jojobot, "gamma").await;
+        for nth in 0..3u32 {
+            run(&jojobot, "gamma", nth, &format!("checking kiln {nth}")).await;
+        }
+        let sid = as_bot(&jojobot, "gamma");
+        let mut seen = Vec::new();
+        for offset in 0..3u32 {
+            let answer = CALL_BUDGET
+                .scope(
+                    TokenSaving::with_budget(Budget {
+                        layers: 0,
+                        ceiling: 1,
+                    }),
+                    async {
+                        json_of(
+                            &jojobot
+                                .list_runs(Parameters(ListRunsArgs {
+                                    limit: Some(20),
+                                    offset: Some(offset),
+                                    sid: Some(sid.clone()),
+                                }))
+                                .await
+                                .expect("list_runs answers"),
+                        )
+                    },
+                )
+                .await;
+            let runs = answer["runs"].as_array().expect("runs");
+            assert_eq!(runs.len(), 1, "{answer}");
+            assert_eq!(answer["count"], 1, "{answer}");
+            assert_eq!(answer["runs_total"], 3, "{answer}");
+            assert!(answer["over_budget"].as_u64().is_some(), "{answer}");
+            seen.push(runs[0]["working_on"].as_str().expect("a focus").to_string());
+            if offset < 2 {
+                assert_eq!(answer["not_shown"]["offset"], offset + 1, "{answer}");
+                assert_eq!(answer["not_shown"]["count"], 2 - offset, "{answer}");
+            } else {
+                assert!(answer.get("not_shown").is_none(), "{answer}");
+            }
+        }
+        assert_eq!(seen, ["checking kiln 2", "checking kiln 1", "checking kiln 0"]);
+    }
+
     /// **The paired case.** A bot with a run in every state comes back with
     /// all of them, correctly stated per-state, in the same batch as a bot
     /// that has never run coming back saying so — never two unrelated tests,
