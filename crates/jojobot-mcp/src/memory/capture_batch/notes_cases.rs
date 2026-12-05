@@ -88,6 +88,24 @@ impl jojobot_domain::teaching::Teachings for AnotherCallWinsTheFirstNote {
         Ok(first)
     }
 
+    async fn select_contacts(
+        &self,
+        sid: &jojobot_domain::session::Sid,
+        domains: &[String],
+        select: jojobot_domain::teaching::ContactSelection,
+        at: jiff::Timestamp,
+    ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+        for domain in domains {
+            if domain.starts_with(super::super::possible_subject::NOTED_DOMAIN)
+                && !self.inner.has_contact(sid, domain).await?
+                && self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == self.wins
+            {
+                self.inner.first_contact(sid, domain, at).await?;
+            }
+        }
+        self.inner.select_contacts(sid, domains, select, at).await
+    }
+
     async fn forget(
         &self,
         sid: &jojobot_domain::session::Sid,

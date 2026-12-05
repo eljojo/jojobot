@@ -33,6 +33,20 @@ impl Teachings for Observed<dyn Teachings> {
         .await
     }
 
+    async fn select_contacts(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        select: jojobot_domain::teaching::ContactSelection,
+        at: Timestamp,
+    ) -> Result<std::collections::BTreeSet<String>, TeachingError> {
+        self.result(
+            Operation::Teachings(TeachingOperation::SelectContacts),
+            self.inner.select_contacts(sid, domains, select, at),
+        )
+        .await
+    }
+
     async fn has_contact(&self, sid: &Sid, domain: &str) -> Result<bool, TeachingError> {
         self.result(
             Operation::Teachings(TeachingOperation::HasContact),

@@ -188,6 +188,37 @@ async fn a6b_a_refused_teaching_batch_spends_no_domain() {
     assert_eq!(head(&*log).await, 0);
 }
 
+#[tokio::test]
+async fn a6b_teaching_selection_runs_in_its_writer_on_the_current_candidates() {
+    let log = Arc::new(InMemoryLog::default());
+    let writer = Writer::default();
+    let teachings = LoggedTeachings::open(log.clone(), &[])
+        .await
+        .unwrap()
+        .with_writer(writer.clone());
+    let teachings = crate::counted_rails::CountedTeachings::new(Arc::new(teachings));
+    let who = sid("homer");
+    teachings.first_contact(&who, "alpha", at(0)).await.unwrap();
+    let before = Position(head(&*log).await);
+    teachings.calls.reset();
+    let kept = teachings
+        .select_contacts(
+            &who,
+            &["alpha".into(), "beta".into()],
+            Box::new(move |untaught| {
+                assert!(writer.inside(), "selection belongs to its ledger's writer");
+                assert_eq!(untaught, &BTreeSet::from(["beta".into()]));
+                untaught.clone()
+            }),
+            at(1),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kept, BTreeSet::from(["beta".into()]));
+    assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+    assert_eq!(log.read_from(before, 10).await.unwrap().len(), 1);
+}
+
 pub(super) async fn contacts_and_clears_on(log: Arc<dyn LogStore>) {
     let teachings = LoggedTeachings::open(log.clone(), &[]).await.unwrap();
     assert!(

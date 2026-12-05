@@ -154,6 +154,28 @@ impl State {
         })
     }
 
+    /// Choose only after the current State has removed already taught domains.
+    /// The choice is a pure part of preparing the same atomic batch.
+    pub fn select_contacts(
+        &self,
+        run: &RunId,
+        domains: &[String],
+        select: super::ContactSelection,
+        at: Timestamp,
+    ) -> Result<Prepared<BTreeSet<String>>, Refused> {
+        let untaught = domains
+            .iter()
+            .filter(|domain| !self.has_contact(run, domain))
+            .cloned()
+            .collect();
+        let selected = select(&untaught);
+        assert!(
+            selected.is_subset(&untaught),
+            "selection keeps untaught candidates"
+        );
+        self.first_contacts(run, &selected.into_iter().collect::<Vec<_>>(), at)
+    }
+
     /// **A forget**: one `Cleared` event when the run holds a mark, none when it
     /// holds none, which is not an error.
     pub fn forget(&self, run: &RunId) -> Prepared<()> {

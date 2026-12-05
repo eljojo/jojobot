@@ -426,10 +426,11 @@ impl Teachings for LoggedTeachings {
             .await
     }
 
-    async fn first_contacts(
+    async fn select_contacts(
         &self,
         sid: &Sid,
         domains: &[String],
+        select: jojobot_domain::teaching::ContactSelection,
         at: Timestamp,
     ) -> Result<BTreeSet<String>, TeachingError> {
         let this = self.clone();
@@ -440,7 +441,7 @@ impl Teachings for LoggedTeachings {
                 this.catch_up(&mut held).await?;
                 let prepared = held
                     .state
-                    .first_contacts(&run(&sid), &domains, at)
+                    .select_contacts(&run(&sid), &domains, select, at)
                     .map_err(|refusal| TeachingError::Refused(refusal.to_string()))?;
                 if !prepared.events.is_empty() {
                     this.commit(&mut held, prepared.events, at).await?;

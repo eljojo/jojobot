@@ -43,6 +43,12 @@ pub mod testing;
 /// refuses.
 pub const DOMAIN_WIDTH: usize = 64;
 
+/// The pure last selection of an answer's teaching domains. The ledger runs it
+/// inside its writer over the candidates still untaught at that position.
+pub type ContactSelection = Box<
+    dyn FnOnce(&std::collections::BTreeSet<String>) -> std::collections::BTreeSet<String> + Send,
+>;
+
 /// A port onto the per-session teaching ledger.
 ///
 /// **Records, never gates.** Nothing here withholds anything or answers
@@ -81,14 +87,19 @@ pub trait Teachings: Send + Sync {
         domains: &[String],
         at: Timestamp,
     ) -> Result<std::collections::BTreeSet<String>, TeachingError> {
-        let mut first = std::collections::BTreeSet::new();
-        for domain in domains {
-            if self.first_contact(sid, domain, at).await? {
-                first.insert(domain.clone());
-            }
-        }
-        Ok(first)
+        self.select_contacts(sid, domains, Box::new(|untaught| untaught.clone()), at)
+            .await
     }
+
+    /// Select against the writer's current teaching State, then commit only
+    /// the kept domains once. Selection must not keep an absent candidate.
+    async fn select_contacts(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        select: ContactSelection,
+        at: Timestamp,
+    ) -> Result<std::collections::BTreeSet<String>, TeachingError>;
 
     /// Forget everything this session was taught, so its next contact with
     /// any domain is a first contact again.

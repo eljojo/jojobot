@@ -175,6 +175,22 @@ impl Teachings for CountedTeachings {
         landed
     }
 
+    async fn select_contacts(
+        &self,
+        sid: &Sid,
+        domains: &[String],
+        select: jojobot_domain::teaching::ContactSelection,
+        at: Timestamp,
+    ) -> Result<std::collections::BTreeSet<String>, TeachingError> {
+        self.calls.hit(
+            super::observe::TeachingOperation::SelectContacts.as_str(),
+            Kind::Write,
+        );
+        let landed = self.inner.select_contacts(sid, domains, select, at).await;
+        self.calls.hang_if_armed("select_contacts").await;
+        landed
+    }
+
     async fn has_contact(&self, sid: &Sid, domain: &str) -> Result<bool, TeachingError> {
         self.calls.hit("has_contact", Kind::Read);
         self.calls.outage().map_err(TeachingError::Store)?;
