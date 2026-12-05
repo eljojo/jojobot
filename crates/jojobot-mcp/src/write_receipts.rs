@@ -1,6 +1,6 @@
 //! Receipts for the four ordinary memory writes, before accounting and replay storage.
 
-use rmcp::model::{CallToolRequestParams, CallToolResponse, ContentBlock};
+use rmcp::model::CallToolRequestParams;
 use serde_json::{Map, Value, json};
 
 tokio::task_local! {
@@ -18,6 +18,21 @@ pub(crate) fn derived_value(key: &str, value: &Value) -> bool {
                 .is_some_and(|call| call.sent(key) != Some(value))
         })
         .unwrap_or(false)
+}
+
+/// Normalize the declared memory-write receipt while its body is still native.
+/// Other calls borrow the same value without copying it.
+pub(crate) fn native_receipt(body: &Value) -> std::borrow::Cow<'_, Value> {
+    SINGLE_WRITE
+        .try_with(|call| match call {
+            Some(call) => {
+                let mut body = body.clone();
+                call.finish_body(&mut body);
+                std::borrow::Cow::Owned(body)
+            }
+            None => std::borrow::Cow::Borrowed(body),
+        })
+        .unwrap_or(std::borrow::Cow::Borrowed(body))
 }
 
 #[derive(Clone)]
@@ -45,23 +60,7 @@ impl Call {
         })
     }
 
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, add_entity/capture/update_fact/update_entity.
-    pub(crate) fn finish(&self, answered: &mut CallToolResponse) {
-        let CallToolResponse::Complete(result) = answered else {
-            return;
-        };
-        if result.is_error == Some(true) {
-            return;
-        }
-        let Some(block) = result.content.first_mut() else {
-            return;
-        };
-        let Some(text) = block.as_text() else {
-            return;
-        };
-        let Ok(mut body) = serde_json::from_str::<Value>(&text.text) else {
-            return;
-        };
+    fn finish_body(&self, body: &mut Value) {
         if body["status"] == "blocked" {
             return;
         }
@@ -78,7 +77,7 @@ impl Call {
         if let Some(address) = address {
             body["address"] = address;
         }
-        self.keep_new_information(&mut body);
+        self.keep_new_information(body);
         body.as_object_mut()
             .expect("a write receipt")
             .remove("parent_defaulted");
@@ -90,8 +89,7 @@ impl Call {
                 body["how_to_read"] = how.clone();
             }
         }
-        let _ = crate::settings::CALL_BUDGET.try_with(|setting| setting.explain(&mut body));
-        *block = ContentBlock::text(body.to_string());
+        let _ = crate::settings::CALL_BUDGET.try_with(|setting| setting.explain(body));
     }
 
     fn sent(&self, key: &str) -> Option<&Value> {

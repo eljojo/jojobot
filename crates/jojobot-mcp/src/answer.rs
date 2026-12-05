@@ -429,7 +429,7 @@ pub(crate) fn compose_core(core: serde_json::Value) -> serde_json::Value {
 /// Render a JSON body as a successful tool result.
 pub(crate) fn json_result(body: &serde_json::Value) -> Result<CallToolResult, McpError> {
     Ok(CallToolResult::success(vec![ContentBlock::text(
-        body.to_string(),
+        crate::write_receipts::native_receipt(body).to_string(),
     )]))
 }
 

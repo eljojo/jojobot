@@ -931,7 +931,7 @@ impl Jojobot {
         // A protocol error from the verb leaves through the `?` below and never
         // reaches `end_request`; see its note for why that is accepted.
         let ran = write_receipts::SINGLE_WRITE
-            .scope(receipt_call.clone(), async {
+            .scope(receipt_call, async {
                 match &scope {
                     Some((scope, _flight)) => {
                         jojobot_domain::request::within(scope.clone(), self.call_route(call)).await
@@ -944,9 +944,6 @@ impl Jojobot {
             Ok(answered) => answered,
             Err(error) => return (Err(error), true),
         };
-        if let Some(receipt_call) = receipt_call {
-            receipt_call.finish(&mut answered);
-        }
         self.teach_argument_names(&aliases, &mut answered, sid.as_deref())
             .await;
         held::mark_call(&mut answered, &verb, reship);
