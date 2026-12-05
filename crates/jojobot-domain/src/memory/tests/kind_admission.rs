@@ -50,6 +50,21 @@ fn a_subject_is_judged_by_shape_then_by_the_kinds_the_store_declares() {
         (declared(&[]), "sloth:slow", Refusal::Never),
         (declared(&["sloth"]), "sloth:Not Valid", Refusal::Shape),
         (declared(&[]), "sloth:Not Valid", Refusal::Shape),
+        (declared(&["person"]), "person:alpha|b", Refusal::Shape),
+        (declared(&["person"]), "person:alpha\nb", Refusal::Shape),
+        (
+            declared(&["person"]),
+            "person:alpha\n### forged",
+            Refusal::Shape,
+        ),
+        (declared(&["person"]), "person:alpha`b`", Refusal::Shape),
+        (declared(&["person"]), "person:alpha b", Refusal::Shape),
+        (
+            declared(&["person"]),
+            "receipt:not-a-kind",
+            Refusal::NotDeclared,
+        ),
+        (declared(&["person"]), "person:alpha", Refusal::Fine),
     ];
     for (kinds, handle, expected) in table {
         assert_eq!(
