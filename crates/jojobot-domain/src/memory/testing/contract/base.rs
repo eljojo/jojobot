@@ -208,7 +208,6 @@ pub async fn multiple_facts_all_recallable(store: &LogMemory) {
     );
 }
 
-/// TEMPORARY(9.3.6) kept witness: Write-summary witness (consumers: search index refresh, observe).
 /// **A store with no entity write and no claim write still answers its write
 /// summary, naming no latest moment, and the summary moves when a claim is
 /// written.**
@@ -2585,7 +2584,6 @@ pub async fn a_numbered_series_under_one_parent_is_not_a_near_miss(store: &LogMe
     }
 }
 
-/// TEMPORARY(9.3.6) kept witness: W: children trait default.
 /// **Children come back as handles, one level down.** Zooming is the whole
 /// point: a parent read hands back the branch names and nothing else, so
 /// the caller pays only for the branch it descends into. A grandchild is
@@ -14105,7 +14103,6 @@ pub async fn a_walk_with_no_facts_carries_no_revision_counts(store: &LogMemory) 
     );
 }
 
-/// TEMPORARY(9.3.6) kept witness: Forwarding witness: claim_histories on every layer.
 /// 🚨 **The batched read of a whole entity's history agrees with the
 /// per-record read, fact for fact.**
 ///
@@ -16739,7 +16736,6 @@ pub async fn a_ceiling_key_on_another_sessions_testimony_gets_the_key_refusal(st
     );
 }
 
-/// TEMPORARY(9.3.6) kept witness: Forwarding witness: add_entity_with_first_claim trait default.
 /// **A thing created with its first claim is made whole or not at all.**
 ///
 /// Three halves, each against the others. The call that is allowed makes the
@@ -16829,7 +16825,6 @@ pub async fn an_entity_created_with_a_first_claim_is_made_whole_or_not_at_all(st
     );
 }
 
-/// TEMPORARY(9.3.6) kept witness: Forwarding witness: own_fields_stay_* keys kept off the thing.
 /// **Once own fields stay, a key sent as one stays on its record, and a setting
 /// and a key jojobot computed reach the thing.** Not part of the contract list,
 /// which runs on a store as it is: this is run on a store built so own fields
@@ -17242,7 +17237,6 @@ pub async fn a_write_answers_with_the_bags_a_read_of_the_claim_serves(store: &Lo
     );
 }
 
-/// TEMPORARY(9.3.6) kept witness: Forwarding witness: update_entity_with_claim trait default.
 /// **An entity is edited and a claim sets keys on it in one act, made whole or
 /// not at all.**
 ///
@@ -18088,7 +18082,6 @@ pub async fn a_retraction_and_a_merge_record_the_session_that_made_them(store: &
     assert_eq!(written(&history), vec![None], "no run, no name invented");
 }
 
-/// TEMPORARY(9.3.6) kept witness: Forwarding witness: key_trails on every layer.
 /// **A key that stays on its record is in the trails with the moment the store
 /// took each write in, and a key that reaches the thing is in the history and
 /// not here.** Paired in one claim: the setting reaches the thing, the own field
