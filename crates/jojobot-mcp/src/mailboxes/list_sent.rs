@@ -342,7 +342,7 @@ impl Jojobot {
         .compose("messages", core, budget, |frame, count| {
             let shown = &page[..count];
             frame.insert("count".into(), count.into());
-            let pointer = (!bodies && !(shown.is_empty() && withheld > 0))
+            let pointer = (!(bodies || shown.is_empty() && withheld > 0))
                 .then(|| how_to_read_bodies(shown, &visible));
             frame.insert("how_to_read".into(), pointer.into());
         })
