@@ -199,10 +199,10 @@ pub fn prepare_archive(
     memory::validate_field("reason", &request.reason).map_err(EntityRefusal::Invalid)?;
     let found = locate(state, &request.handle, true)?;
     held_by_another_app(&found, &request.actor)?;
-    let (declared, runs) = (state.declared_types(), Default::default());
-    let chart = super::prepare::chart::Chart::new(state, &declared, &runs);
     if let Some(caller) = request.actor.bot()
-        && let Some(refused) = chart.refuses_role_change(&found.handle, caller, false, true)
+        && let Some(refused) =
+            super::prepare::chart::Chart::new(state, &state.declared_types(), &Default::default())
+                .refuses_role_change(&found.handle, caller, false, true)
     {
         return Err(EntityRefusal::Invalid(refused));
     }

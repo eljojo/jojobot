@@ -96,12 +96,9 @@ impl<'a> Chart<'a> {
     }
 
     /// **The bots that head the chart**: each manager something reports to that
-    /// has no manager of its own. The historical reading counts archived things;
-    /// the `live` reading leaves out an archived reporter and an archived head.
+    /// has no manager of its own; the `live` reading leaves archived things out.
     pub(super) fn heads(&self, live: bool) -> Vec<EntityId> {
-        let counts = |object: &ObjectId| {
-            !live || self.state.object(object).is_some_and(|body| !body.archived)
-        };
+        let counts = |o: &ObjectId| !live || self.state.object(o).is_some_and(|b| !b.archived);
         let managers: BTreeSet<EntityId> = self
             .state
             .standing_objects()
@@ -120,7 +117,6 @@ impl<'a> Chart<'a> {
     }
 
     /// **A role object is changed only by its owner or a head of the chart.**
-    /// Rename reads the historical heads; merge and archive read the live ones.
     pub(in crate::log::claims) fn refuses_role_change(
         &self,
         handle: &EntityId,
