@@ -988,6 +988,18 @@ impl Jojobot {
         }
     }
 
+    pub(crate) fn remember_teaching_selection(
+        &self,
+        caller: &Caller,
+        domains: &std::collections::BTreeSet<String>,
+    ) {
+        let _ = CALL_TAUGHT.try_with(|snapshot| {
+            for domain in domains {
+                snapshot.contacted(&caller.sid, domain);
+            }
+        });
+    }
+
     /// **Whether [`Self::first_contact`] would answer `true` for this pair**,
     /// without writing it: the ledger holds no row for the pair, and a batch
     /// has not already found it. A caller that serves

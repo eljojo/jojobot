@@ -25,6 +25,7 @@ use crate::{Jojobot, caller::Caller};
 /// **A teaching note a capture would add, not yet spent.** Its gate has held;
 /// whether it ships is the composer's choice, and its domain is spent only if
 /// it does.
+#[derive(Clone)]
 pub(crate) struct TeachingNote {
     /// The name an omission gives it.
     pub(crate) name: &'static str,
@@ -73,8 +74,10 @@ impl Jojobot {
     /// ledger key and a teaching note its domain, each only if the receipt still
     /// carries it once the composer has chosen. If another receipt claimed the
     /// teaching first, or its ledger write fails, the part comes out and the
-    /// receipt is composed again. **Every spend happens after the last compose**,
-    /// in one loop, since a smaller receipt can let a part ship that the first
+    /// receipt is composed again. Ordinary receipts select against the current
+    /// domains inside the teaching writer and commit the kept domains once.
+    /// Bulk items hold their domains until the merged receipt is delivered.
+    /// **Every spend happens after the last compose**, since a smaller receipt can let a part ship that the first
     /// compose dropped; a part that already spent stays served, since a smaller
     /// set never drops a served layer.
     pub(crate) async fn own_capture_receipt(
@@ -86,6 +89,50 @@ impl Jojobot {
         mut possible: Option<PossibleSubject>,
         mut notes: Vec<TeachingNote>,
     ) -> Value {
+        if crate::teaching::BATCH_SPENDS.try_with(|_| ()).is_err() {
+            let receipt = CaptureSelection {
+                body,
+                carry_hint,
+                possible,
+                owed: owed
+                    .iter()
+                    .map(|step| (step.key.clone(), step.sentence.clone()))
+                    .collect(),
+                notes,
+                limit: crate::settings::budget().limit(),
+            };
+            let domains: Vec<String> = receipt.domains().into_iter().collect();
+            let selected = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let output = selected.clone();
+            let candidate = receipt.clone();
+            let result = self
+                .teachings
+                .select_contacts(
+                    &caller.sid,
+                    &domains,
+                    Box::new(move |untaught| {
+                        let (body, kept) = candidate.select(untaught);
+                        *output.lock().expect("a receipt selection is poisoned") = Some(body);
+                        kept
+                    }),
+                    self.clock().now(),
+                )
+                .await;
+            return match result {
+                Ok(kept) => {
+                    self.remember_teaching_selection(caller, &kept);
+                    selected
+                        .lock()
+                        .expect("a receipt selection is poisoned")
+                        .take()
+                        .expect("a successful selection ran the composer")
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "receipt teachings could not be recorded");
+                    receipt.select(&BTreeSet::new()).0
+                }
+            };
+        }
         // The type steps by ledger key and sentence, owned, so no borrow of the
         // caller's steps is held across a spend.
         let mut owed: Vec<(String, String)> = owed
@@ -247,6 +294,106 @@ const SUGGESTIONS: [(&str, Tier); 3] = [
     ("hint", Tier::Medium),
     ("unlocks", Tier::Low),
 ];
+
+/// Owned candidates cross the writer's task boundary with the caller's budget.
+/// The final composition uses the ledger's current untaught domains.
+#[derive(Clone)]
+struct CaptureSelection {
+    body: Value,
+    carry_hint: bool,
+    possible: Option<PossibleSubject>,
+    owed: Vec<(String, String)>,
+    notes: Vec<TeachingNote>,
+    limit: usize,
+}
+
+impl CaptureSelection {
+    fn domains(&self) -> BTreeSet<String> {
+        let mut domains: BTreeSet<String> = self
+            .possible
+            .iter()
+            .flat_map(PossibleSubject::keys)
+            .map(str::to_string)
+            .chain(self.owed.iter().map(|(key, _)| key.clone()))
+            .chain(self.notes.iter().map(|note| note.domain.to_string()))
+            .collect();
+        if self.carry_hint {
+            domains.insert(super::list_carry::PLAN_CARRY_DOMAIN.into());
+        }
+        domains
+    }
+
+    fn select(mut self, untaught: &BTreeSet<String>) -> (Value, BTreeSet<String>) {
+        let lost = self.domains().difference(untaught).cloned().collect();
+        if let Some(possible) = self.possible.take() {
+            self.possible = possible.without(&lost);
+            let object = self
+                .body
+                .as_object_mut()
+                .expect("a capture receipt is an object");
+            match &self.possible {
+                Some(rest) => {
+                    object.insert("possible_subject_note".into(), rest.note().into());
+                }
+                None => {
+                    object.remove("possible_subject_note");
+                }
+            }
+        }
+        if self.body.get("unlocks").is_some() && !self.owed.is_empty() {
+            // One step goes for each lost key, so shared sentences keep the
+            // step belonging to a key that is still available.
+            let steps = self.body["unlocks"]["steps"]
+                .as_array_mut()
+                .expect("the served block came from the body");
+            for (key, sentence) in &self.owed {
+                if lost.contains(key)
+                    && let Some(at) = steps
+                        .iter()
+                        .position(|step| step["unlocks"].as_str() == Some(sentence))
+                {
+                    steps.remove(at);
+                }
+            }
+            if steps.is_empty() {
+                self.body.as_object_mut().unwrap().remove("unlocks");
+            }
+        }
+        if self.carry_hint && lost.contains(super::list_carry::PLAN_CARRY_DOMAIN) {
+            self.body.as_object_mut().unwrap().remove("hint");
+        }
+        self.notes
+            .retain(|note| untaught.contains(note.domain.as_ref()));
+        let composed = compose_receipt_within(self.body, &self.notes, self.limit);
+        let mut kept = BTreeSet::new();
+        if composed.served.get("possible_subject_note").is_some() {
+            kept.extend(
+                self.possible
+                    .iter()
+                    .flat_map(PossibleSubject::keys)
+                    .map(str::to_string),
+            );
+        }
+        if self.carry_hint && composed.served.get("hint").is_some() {
+            kept.insert(super::list_carry::PLAN_CARRY_DOMAIN.into());
+        }
+        if composed.served.get("unlocks").is_some() {
+            kept.extend(
+                self.owed
+                    .into_iter()
+                    .map(|(key, _)| key)
+                    .filter(|key| untaught.contains(key)),
+            );
+        }
+        kept.extend(
+            self.notes
+                .iter()
+                .filter(|note| !composed.left_out.iter().any(|left| left.layer == note.name))
+                .map(|note| note.domain.to_string()),
+        );
+        (composed.served, kept)
+    }
+}
 
 /// **The suggestion a ledger domain was spent for**, by the prefix each
 /// suggestion's rows are written under. A domain no suggestion owns, such as a
@@ -515,6 +662,10 @@ const RETURNED_BY: &str = "recall";
 /// it, and it ships whatever the budget says. Teaching already in the core ships first and unranked, as every
 /// other verb's does.
 fn compose_receipt(body: Value, notes: &[TeachingNote]) -> Composed {
+    compose_receipt_within(body, notes, crate::settings::budget().limit())
+}
+
+fn compose_receipt_within(body: Value, notes: &[TeachingNote], limit: usize) -> Composed {
     let Value::Object(mut core) = body else {
         return Composed::of(body);
     };
@@ -543,7 +694,7 @@ fn compose_receipt(body: Value, notes: &[TeachingNote]) -> Composed {
     } else {
         compose_within(
             &Answer::new(Value::Object(core), layers),
-            crate::settings::budget().limit(),
+            limit,
             &BTreeSet::new(),
         )
     };
@@ -1054,6 +1205,57 @@ mod tests {
         (possible, body)
     }
 
+    #[tokio::test]
+    async fn a6b_concurrent_receipts_select_and_spend_their_final_domains_once() {
+        use jojobot_domain::log::{LogStore, Position};
+        use std::sync::Arc;
+
+        let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+                    .await
+                    .unwrap(),
+            ),
+        ));
+        let mut jojobot = handler();
+        jojobot.teachings = teachings.clone();
+        let caller = the_caller();
+        let receipt = || async {
+            let (possible, body) = naming(&[("thing:the-furnace", "possible-subject:one")]);
+            jojobot
+                .own_capture_receipt(
+                    body,
+                    &caller,
+                    true,
+                    &[],
+                    Some(possible),
+                    vec![note("teaching:one", "a6b:one", "a note", Tier::High)],
+                )
+                .await
+        };
+        let (first, second) = tokio::join!(receipt(), receipt());
+        let receipts = [first, second];
+        for key in ["possible_subject_note", "hint", "teaching"] {
+            assert_eq!(
+                receipts
+                    .iter()
+                    .filter(|body| body.get(key).is_some())
+                    .count(),
+                1,
+                "each candidate ships once; the lost suggestion gives way: {receipts:?}"
+            );
+        }
+        assert_eq!(
+            teachings.calls.writes(),
+            2,
+            "one writer selection per receipt: {:?}",
+            teachings.calls.seen()
+        );
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&2));
+        assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 2);
+    }
+
     /// **A possible-subject note spends the row of each thing it names when it
     /// ships**, and not before: the next receipt finds the rows taught.
     #[tokio::test]
@@ -1308,6 +1510,18 @@ mod tests {
         struct CannotSpend(jojobot_domain::teaching::testing::InMemoryTeachings);
         #[jojobot_domain::forward(jojobot_domain::forward_teachings, via = 0)]
         impl jojobot_domain::teaching::Teachings for CannotSpend {
+            async fn select_contacts(
+                &self,
+                _sid: &jojobot_domain::session::Sid,
+                _domains: &[String],
+                _select: jojobot_domain::teaching::ContactSelection,
+                _at: jiff::Timestamp,
+            ) -> Result<BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+                Err(jojobot_domain::teaching::TeachingError::Store(
+                    "teaching write unavailable".into(),
+                ))
+            }
+
             async fn first_contact(
                 &self,
                 _sid: &jojobot_domain::session::Sid,
