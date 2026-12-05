@@ -10,11 +10,16 @@ use std::collections::{BTreeMap, HashMap};
 use jiff::Timestamp;
 
 use super::import::{EVENT_KIND, MEANING_VERSION};
-use super::{ClaimBody, ClaimEvent, FieldValue, KeyId, MovedRecord, MovedWrite};
+use super::{ClaimEvent, MovedRecord, MovedWrite};
 use crate::actor::Actor;
-use crate::log::{Event, ObjectId, RecordId, RunId};
+use crate::log::{Event, ObjectId, RunId};
 use crate::memory::merge::{ServedWrite, Side, interleave};
-use crate::memory::{Fact, WriteClass};
+
+// Only tests build claim events from a written claim; the writers build theirs in prepare.
+#[cfg(any(test, feature = "testing"))]
+mod written;
+#[cfg(any(test, feature = "testing"))]
+pub use written::{Served, claim_body, claim_write, key_write};
 
 /// **Who wrote, in which run, and when.** Read from the write itself by the store
 /// that made it.
@@ -23,19 +28,6 @@ pub struct Origin {
     pub actor: Option<Actor>,
     pub run: Option<String>,
     pub written_at: Option<Timestamp>,
-}
-
-/// **Where a claim is served and what it points at**, every name turned into the
-/// key it stands for. A pointer to a claim names the record that claim is stored
-/// in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Served {
-    pub home: ObjectId,
-    pub label: String,
-    pub edge: Option<(String, ObjectId)>,
-    pub derived_from: Option<RecordId>,
-    pub refs: Vec<ObjectId>,
-    pub stands_for: Vec<RecordId>,
 }
 
 fn event(origin: &Origin, payload: ClaimEvent) -> Event<ClaimEvent> {
@@ -47,80 +39,6 @@ fn event(origin: &Origin, payload: ClaimEvent) -> Event<ClaimEvent> {
         written_at: origin.written_at,
         ..Event::bare(payload)
     }
-}
-
-/// **A claim as the State holds it**, from the claim as it was written and the
-/// keys the store resolved for it.
-pub fn claim_body(fact: &Fact, served: Served) -> ClaimBody {
-    ClaimBody {
-        label: served.label,
-        home: served.home,
-        content: fact.content.clone(),
-        details: fact.details.clone(),
-        provenance: fact.provenance,
-        standing: fact.standing,
-        status: fact.status,
-        recorded_at: fact.recorded_at,
-        happened_at: fact.happened_at,
-        happened_through: fact.happened_through,
-        stale_after: fact.stale_after,
-        edge: served.edge,
-        derived_from: served.derived_from,
-        refs: served.refs,
-        stands_for: served.stands_for,
-        receipt: fact.receipt.clone(),
-        app: fact.app_stamp.clone(),
-        inserted_at: fact.inserted_at,
-    }
-}
-
-/// **The event of one claim write**: the first write of a claim creates its
-/// record and every later one revises it. `ordinal` is the place of the write
-/// among the claim's writes, from one.
-pub fn claim_write(
-    record: RecordId,
-    ordinal: i64,
-    claim: ClaimBody,
-    origin: &Origin,
-) -> Event<ClaimEvent> {
-    event(
-        origin,
-        if ordinal == 1 {
-            ClaimEvent::RecordCreated { record, claim }
-        } else {
-            ClaimEvent::RecordRevised { record, claim }
-        },
-    )
-}
-
-/// **The event of one key write**: a value, or a clear when there is none.
-/// `targets` are the keys of the things the value points at.
-#[allow(clippy::too_many_arguments)]
-pub fn key_write(
-    record: RecordId,
-    subject: ObjectId,
-    key: &str,
-    ordinal: u64,
-    class: WriteClass,
-    value: &Option<String>,
-    targets: Vec<ObjectId>,
-    origin: &Origin,
-) -> Event<ClaimEvent> {
-    event(
-        origin,
-        ClaimEvent::FieldWritten {
-            record,
-            subject,
-            key: KeyId(key.to_string()),
-            ordinal,
-            class,
-            write: match value {
-                Some(value) => FieldValue::Set(value.clone()),
-                None => FieldValue::Clear,
-            },
-            targets,
-        },
-    )
 }
 
 /// **A write and the place a merge gives it among the survivor's.**
@@ -206,6 +124,8 @@ pub fn merge(
 mod tests {
     use super::*;
     use crate::log::claims::import::record_id;
+    use crate::log::claims::{ClaimBody, FieldValue};
+    use crate::memory::WriteClass;
 
     /// A key write as a merge reads it.
     #[derive(Debug, Clone, PartialEq)]

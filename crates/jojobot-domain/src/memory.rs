@@ -65,6 +65,7 @@ pub mod search;
 pub mod seats;
 mod stale_claim;
 pub use stale_claim::{refuses_a_displaced_backing, refuses_a_stale_revision};
+#[cfg(any(test, feature = "testing"))]
 pub mod stored;
 pub mod text_edit;
 pub mod thread_writers;

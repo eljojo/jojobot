@@ -2178,6 +2178,7 @@ impl State {
 mod after_append;
 pub mod capture_write;
 pub mod emit;
+#[cfg(any(test, feature = "testing"))]
 pub mod entity_change;
 pub mod entity_write;
 mod generation;

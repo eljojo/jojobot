@@ -31,28 +31,6 @@ use crate::memory::types::{DeclaredType, Origin};
 pub const EVENT_KIND: &str = "claim";
 pub const MEANING_VERSION: u32 = 1;
 
-/// **One `entity` row with its aliases.**
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EntityRow {
-    pub key: ObjectId,
-    /// The handle the row answers to now.
-    pub handle: String,
-    pub kind: String,
-    pub name: String,
-    pub source: String,
-    pub boot: Option<String>,
-    pub parent: Option<ObjectId>,
-    pub aliases: Vec<String>,
-    pub crm: Option<String>,
-    pub prose: String,
-    pub badge: Option<String>,
-    pub archived: Option<(String, Timestamp)>,
-    /// The thing this one was folded into, as the row marks it: the permanent key.
-    /// A merge made before `merge_event` existed has this and no event row.
-    pub merged_into: Option<ObjectId>,
-    /// The moment of the row's first `entity_write`, when it has one.
-    pub taken_in: Option<Timestamp>,
-}
 /// **A record the build supplies**, as the import is handed it. It is no row of
 /// the store: the build owns it, and the reconcile writes its fields and prose to
 /// the State beside its identity.
@@ -403,47 +381,6 @@ pub fn live(payload: ClaimEvent, at: Timestamp, run: Option<String>) -> Event<Cl
     let mut event = envelope(None, run, None, payload);
     event.written_at = Some(at);
     event
-}
-
-/// **The object a stored entity row says**, as the import reads it and as a writer
-/// emits it, so the log cannot hold two readings of one row.
-pub fn object_body(row: &EntityRow) -> ObjectBody {
-    let mut metadata = BTreeMap::new();
-    if let Some(crm) = &row.crm {
-        metadata.insert("crm".to_string(), crm.clone());
-    }
-    if !row.prose.is_empty() {
-        metadata.insert("prose".to_string(), row.prose.clone());
-    }
-    if let Some(badge) = &row.badge {
-        metadata.insert("badge".to_string(), badge.clone());
-    }
-    if let Some((reason, at)) = &row.archived {
-        metadata.insert("archived_reason".to_string(), reason.clone());
-        metadata.insert("archived_at".to_string(), at.to_string());
-    }
-    ObjectBody {
-        kind: KindId(row.kind.clone()),
-        parent: row.parent.clone(),
-        name: row.name.clone(),
-        source: row.source.clone(),
-        aliases: row.aliases.clone(),
-        boot: row.boot.clone(),
-        metadata,
-        archived: row.archived.is_some(),
-        // **Unbound, because no stored row binds an object to an app.** The
-        // ownership rows come with the 9.3.3 to 9.3.5 build (rule 748); an app's
-        // stamp on a claim says who wrote it and is not a binding. The build that
-        // adds the rows reads them here.
-        bound_to: None,
-    }
-}
-
-/// **The identity an adopted handle has in the log.** Deterministic from the
-/// handle, and spelled with a `/` so that no badge, no handle and no supply
-/// identity can take it.
-pub fn adopted_identity(handle: &str) -> ObjectId {
-    ObjectId(format!("adopted/{handle}"))
 }
 
 /// The importer and the row types it reads. Only a test or the `testing` feature

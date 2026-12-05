@@ -394,18 +394,9 @@ index 1854d9ec7..d8dc43fb2 100644
      /// The edge's shape and the object it points at.
      pub edge: Option<(String, ObjectId)>,
 diff --git a/crates/jojobot-domain/src/log/claims/emit.rs b/crates/jojobot-domain/src/log/claims/emit.rs
-index dc9fc2719..f2d2bb702 100644
 --- a/crates/jojobot-domain/src/log/claims/emit.rs
 +++ b/crates/jojobot-domain/src/log/claims/emit.rs
-@@ -68,6 +68,7 @@ pub fn claim_body(fact: &Fact, served: Served) -> ClaimBody {
-         recorded_at: fact.recorded_at,
-         happened_at: fact.happened_at,
-         happened_through: fact.happened_through,
-+        kiln_label: fact.kiln_label.clone(),
-         stale_after: fact.stale_after,
-         edge: served.edge,
-         derived_from: served.derived_from,
-@@ -264,6 +265,7 @@ mod tests {
+@@ -179,6 +179,7 @@ mod tests {
              recorded_at: jiff::civil::date(2026, 9, 1),
              happened_at: None,
              happened_through: None,
@@ -413,6 +404,17 @@ index dc9fc2719..f2d2bb702 100644
              stale_after: None,
              edge: None,
              derived_from: None,
+diff --git a/crates/jojobot-domain/src/log/claims/emit/written.rs b/crates/jojobot-domain/src/log/claims/emit/written.rs
+--- a/crates/jojobot-domain/src/log/claims/emit/written.rs
++++ b/crates/jojobot-domain/src/log/claims/emit/written.rs
+@@ -33,6 +33,7 @@ pub fn claim_body(fact: &Fact, served: Served) -> ClaimBody {
+         recorded_at: fact.recorded_at,
+         happened_at: fact.happened_at,
+         happened_through: fact.happened_through,
++        kiln_label: fact.kiln_label.clone(),
+         stale_after: fact.stale_after,
+         edge: served.edge,
+         derived_from: served.derived_from,
 diff --git a/crates/jojobot-domain/src/log/claims/generation.rs b/crates/jojobot-domain/src/log/claims/generation.rs
 index cc74c4a4b..b424b59c1 100644
 --- a/crates/jojobot-domain/src/log/claims/generation.rs
