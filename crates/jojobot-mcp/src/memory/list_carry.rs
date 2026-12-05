@@ -1,8 +1,9 @@
 //! **What a tick receipt teaches about carrying an entry to the next plan.**
 //!
 //! A list that covers a day or an ISO week is a plan. Carrying one of its open
-//! entries to the next plan is a capture there with `derived_from` naming the
-//! old entry. The single tick and the batch of ticks both carry this sentence
+//! entries to the next plan starts by making that plan if it does not exist,
+//! then capturing the entry there with `derived_from` naming the old entry.
+//! The single tick and the batch of ticks both carry this sentence
 //! as the receipt's `hint`, the one teaching key a single-write receipt keeps,
 //! from here (rule 498), so the two cannot teach it differently. Nothing is stored: the open state is read from the entries
 //! after the ticks landed.
@@ -16,8 +17,9 @@ use super::*;
 pub(crate) const PLAN_CARRY_DOMAIN: &str = "plan-carry";
 
 /// The sentence a tick receipt adds when an entry of a plan is still open.
-const CARRY_LINE: &str = "To carry an open entry to the next plan, capture it there with \
-    derived_from set to the old entry's address.";
+const CARRY_LINE: &str = "To carry an open entry to the next plan, first make that plan if it \
+    does not exist: add_entity with kind list and sets.covers for its day or ISO week. Then \
+    capture the entry there with derived_from set to the old entry's address.";
 
 impl Jojobot {
     /// Prepare the hint without spending it; final selection records its domain.

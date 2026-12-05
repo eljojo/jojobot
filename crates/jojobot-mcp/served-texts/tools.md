@@ -105,7 +105,9 @@ voucher by booting with the operator's code (`start_here` with
   the old in `replaces`.
 - `list` sits under what it is about; add entries with `capture`. Its
   `tick` is `sink` (checklist, the default), `leave` (queue) or `back`
-  (rotation); `covers` makes it a plan for one day or ISO week.
+  (rotation); `covers` makes it a plan for one day or ISO week. Before carrying
+  an open entry to a missing plan, make it with `kind: list` and `sets.covers`,
+  then `capture` the entry there with `derived_from` naming the old entry.
 - `document` holds long markdown: `put_document`, `read_document`.
 - `trip`: `departs_from`, `arrives_at`, `leaves_on`, `returns_on`.
 - `bot` opens its mailbox in the same act. `role` is made by jojobot at the
@@ -3171,8 +3173,10 @@ them, what is `overdue` (fell due before `from` and is still owed, with
 `overdue_by_days` at `from`) and which of that work is `ready`, worked out
 at the read by the due and ready views' own passes and stored nowhere. A
 thing the plan could not read is left out of it and named under the plan's
-`unreadable`, so a plan without that key is complete. An
-entry carried from another plan (capture it with `derived_from` naming the
+`unreadable`, so a plan without that key is complete. To carry an entry
+to a plan that does not exist, first `add_entity` with `kind: list` and
+`sets.covers` for its day or ISO week, then `capture` with `derived_from`
+naming the old entry. An entry carried from another plan (capture it with `derived_from` naming the
 old entry) reads `carried_from`, and the old entry reads `carried_to`; it
 stays as it was. It is the list's own read, so no `facts` are needed for it.
 

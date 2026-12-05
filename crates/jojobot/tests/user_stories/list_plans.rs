@@ -273,6 +273,42 @@ async fn carrying_an_open_entry_forward_names_it_and_the_old_plan_still_reads_it
     assert!(old["entries"][1].get("carried_to").is_none(), "{old}");
 }
 
+/// An unfinished week entry can be carried into tomorrow's plan even when
+/// that plan has not been made. The tick teaches both writes and the read
+/// keeps the entry's source address.
+#[tokio::test]
+async fn carrying_into_tomorrows_plan_starts_by_making_the_missing_plan() {
+    let story = Story::begin_pretending_it_is("bot:gamma", TODAY).await;
+    let s = story.session().await;
+    let at = three_entries(&s, Some("2026-W43")).await;
+    let ticked = tick_many(&s, &at, 2).await;
+    let hint = the_line(&ticked);
+    for name in ["add_entity", "covers", "capture", "derived_from"] {
+        assert!(hint.contains(name), "missing {name}: {}", ticked.raw());
+    }
+    assert!(!hint.contains('\n') && !hint.contains("  "), "{hint}");
+
+    s.refused("recall", json!({"subject": "list:checklist"}))
+        .await;
+    s.call(
+        "add_entity",
+        json!({"kind": "list", "handle": "checklist", "name": "Tomorrow",
+               "source": "user-named", "parent": "thing:springfield-camping",
+               "sets": {"covers": "2026-10-22"}}),
+    )
+    .await;
+    s.call(
+        "capture",
+        json!({"subject": "list:checklist", "content": "clean the oven",
+               "derived_from": at[2]}),
+    )
+    .await;
+    let tomorrow = read(&s, "list:checklist").await;
+    assert_eq!(tomorrow["plan"]["covers"], "2026-10-22", "{tomorrow}");
+    assert_eq!(tomorrow["entries"][0]["carried_from"], at[2], "{tomorrow}");
+    assert_eq!(tomorrow["entries"][0]["state"], "open", "{tomorrow}");
+}
+
 /// The hint a tick receipt carries, whole; empty when the receipt has none,
 /// which is how a receipt with nothing to teach reads.
 fn the_line(receipt: &Answer) -> String {
