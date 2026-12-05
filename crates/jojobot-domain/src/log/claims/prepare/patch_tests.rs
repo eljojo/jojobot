@@ -2393,3 +2393,34 @@ fn patch_promotion_and_settlement_transitions() {
         }
     }
 }
+
+/// **The kind guard judges the fold the admitted writes leave, and a new own field
+/// stays on its claim.** A blank `promised_by` written as an own field of a second
+/// claim never reaches the promise, so the promise keeps its day and the edit is
+/// not refused for breaking the kind. Folding it in would refuse an edit that
+/// changes nothing the kind requires. The ceiling case above no longer reaches
+/// this fold: a bot is refused its own ceiling by name before it.
+#[test]
+fn a_new_own_field_that_stays_on_its_claim_is_not_judged_as_a_write_to_the_thing() {
+    let mut state = a_promise_and_a_priced_thing();
+    super::super::tests::apply(
+        &mut state,
+        &created(
+            "r3",
+            ClaimBody {
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                ..claim("f2", "promise:alpha", "beside", 2)
+            },
+        ),
+    );
+    let edit = request(
+        "promise:alpha#f2",
+        FactPatch {
+            fields: [("promised_by".to_string(), String::new())].into(),
+            ..FactPatch::default()
+        },
+    );
+    let admitted = prepare_patch(&state, &[], &edit);
+    assert!(admitted.is_ok(), "{admitted:?}");
+}
