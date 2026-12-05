@@ -482,6 +482,51 @@ mod tests {
         }
     }
 
+    /// **A page of sent mail is cut by the call's own budget**, as every pager
+    /// is: at a ceiling no message fits under, each part serves its first
+    /// message whole and says it is over budget, the pointer to the bodies
+    /// speaks for that message, and the parts still read every message once.
+    #[tokio::test]
+    async fn a_page_of_sent_mail_obeys_the_call_ceiling_and_tiles_the_list() {
+        use crate::answer::compose::Budget;
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+
+        let jojobot = mailbox_handler();
+        make_box(&jojobot, "pm").await;
+        for n in 0..3 {
+            send(&jojobot, "pm", "otto", &format!("kiln report {n}")).await;
+        }
+        let mut seen = Vec::new();
+        for offset in 0..3u32 {
+            let answer = CALL_BUDGET
+                .scope(
+                    TokenSaving::with_budget(Budget {
+                        layers: 0,
+                        ceiling: 1,
+                    }),
+                    receipts_from(&jojobot, offset),
+                )
+                .await;
+            let messages = answer["messages"].as_array().expect("messages");
+            assert_eq!(messages.len(), 1, "{answer}");
+            assert_eq!(answer["count"], 1, "{answer}");
+            assert_eq!(answer["sent_total"], 3, "{answer}");
+            assert!(answer["over_budget"].as_u64().is_some(), "{answer}");
+            assert_eq!(answer["how_to_read"], BODIES_POINTER, "{answer}");
+            seen.push(messages[0]["id"].as_str().expect("an id").to_string());
+            if offset < 2 {
+                assert_eq!(answer["not_shown"]["offset"], offset + 1, "{answer}");
+                assert_eq!(answer["not_shown"]["count"], 2 - offset, "{answer}");
+            } else {
+                assert!(answer.get("not_shown").is_none(), "{answer}");
+            }
+        }
+        let mut once = seen.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), 3, "every message once: {seen:?}");
+    }
+
     /// One page of `otto`'s receipts, read as the body it served.
     async fn receipts_from(jojobot: &Jojobot, offset: u32) -> serde_json::Value {
         json_of(
