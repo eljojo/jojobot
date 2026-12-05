@@ -546,24 +546,14 @@ impl Seam {
             .part()
             .map(|name| (name.to_string(), reservation.note().map(str::to_string)));
         let (held, _hold) = self.lock("repair");
-        match sql::prepared() {
-            Some(prepared) => jojobot_domain::request::events::spend(
-                &held.projection.ledger,
-                &prepared.lock().expect("the prepared state is not poisoned"),
-                reservation.request(),
-                part,
-                landed,
-                at,
-            ),
-            None => jojobot_domain::request::events::spend(
-                &held.projection.ledger,
-                &held.projection.claims,
-                reservation.request(),
-                part,
-                landed,
-                at,
-            ),
-        }
+        jojobot_domain::request::events::spend(
+            &held.projection.ledger,
+            &held.projection.claims,
+            reservation.request(),
+            part,
+            landed,
+            at,
+        )
     }
 
     async fn submit_attempts(
@@ -1244,9 +1234,6 @@ impl Seam {
         &self,
         read: impl FnOnce(&jojobot_domain::log::claims::State) -> T,
     ) -> T {
-        if let Some(state) = sql::prepared() {
-            return read(&state.lock().expect("the prepared state is not poisoned"));
-        }
         read(&self.lock("served_read").0.projection.claims)
     }
 }

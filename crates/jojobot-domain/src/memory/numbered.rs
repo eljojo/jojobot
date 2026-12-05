@@ -530,13 +530,6 @@ impl Change {
         }
     }
 
-    /// **Whether a thing the change leaves in place holds a `numbers_by`**, so a
-    /// store that numbers nothing yet still has to ask.
-    pub fn sets_numbering(&self) -> bool {
-        self.founds()
-            .any(|(_, fields)| fields.get(NUMBERS_BY).is_some_and(|v| !v.trim().is_empty()))
-    }
-
     /// **The things whose own `numbers_by` this change judges.** A merge reads
     /// its survivor through the fold and is judged by its own path, so a change
     /// that releases a thing founds nothing.

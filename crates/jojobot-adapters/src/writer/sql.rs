@@ -42,12 +42,6 @@ tokio::task_local! {
     static READER: MySqlPool;
     /// The writer whose job this is, so a writer inside it can read the State.
     static JOB_WRITER: Writer;
-    static PREPARED: std::sync::Arc<std::sync::Mutex<jojobot_domain::log::claims::State>>;
-}
-
-pub(crate) fn prepared()
--> Option<std::sync::Arc<std::sync::Mutex<jojobot_domain::log::claims::State>>> {
-    PREPARED.try_with(Clone::clone).ok()
 }
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -116,12 +110,6 @@ pub(super) fn handled() {
 /// batch to join, and the call fails.
 #[cfg(test)]
 pub(crate) fn emit(events: Vec<Event<ClaimEvent>>) -> Result<(), sqlx::Error> {
-    if let Some(state) = prepared() {
-        let mut state = state.lock().expect("the prepared state is not poisoned");
-        for event in &events {
-            state.apply(event);
-        }
-    }
     NATIVE
         .try_with(|native| native.borrow_mut().emitted.extend(events))
         .map_err(|_| {

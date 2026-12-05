@@ -515,22 +515,12 @@ pub(super) fn stored_id(stored: &str) -> EntityId {
     )
 }
 
-/// **The id a served key stores**, with the mention mark taken off, for each of
-/// [`SERVED_KEYS`] a fold holds.
-pub fn stored_served_ids(fold: &BTreeMap<String, String>) -> Vec<EntityId> {
-    SERVED_KEYS
-        .iter()
-        .filter_map(|key| fold.get(*key))
-        .map(|stored| stored_id(stored))
-        .collect()
-}
-
 /// **A fold served with its manager and its operator as the handles they answer
 /// to today.** A store keeps the permanent id of the entity a field names, and
 /// the chart is judged in handles, so every fold handed to a chart question passes
 /// through here first, in every store. The lookup is the store's own, since only
 /// it holds the table of ids; `handle_of` is asked once for each of
-/// [`SERVED_KEYS`] the fold holds, with [`stored_served_ids`]. A fold that holds
+/// [`SERVED_KEYS`] the fold holds. A fold that holds
 /// none comes back as it was. An id that nothing wears is the lookup's to keep as
 /// written.
 pub fn with_manager_served(

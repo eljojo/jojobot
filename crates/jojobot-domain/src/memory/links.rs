@@ -230,14 +230,6 @@ pub fn claim_label_order(a: &str, b: &str) -> std::cmp::Ordering {
     (number(a).is_none(), number(a), a).cmp(&(number(b).is_none(), number(b), b))
 }
 
-/// **The holders of a list of who points at a name, once each and in that
-/// order**, for a store that has found them in the order of its own index.
-pub fn referring_holders(mut holders: Vec<EntityId>) -> Vec<EntityId> {
-    holders.sort_by(|a, b| referring_holder_order(a.as_str(), b.as_str()));
-    holders.dedup();
-    holders
-}
-
 /// **Whether any field of a record names `target`**, the question
 /// [`Memory::referring_to`] asks of every record.
 ///

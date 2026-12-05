@@ -441,16 +441,6 @@ impl Compare {
             }
         }
     }
-
-    /// **Is this a value the comparison can be asked about at all.** The
-    /// caller's own half: a date comparison against something that is no date
-    /// is a malformed question rather than one with no answers.
-    pub fn can_ask_for(self, wanted: &str) -> bool {
-        match self.licensed_by() {
-            None => true,
-            Some(holds) => holds.holds(wanted),
-        }
-    }
 }
 
 impl ValueType {

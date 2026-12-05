@@ -284,42 +284,6 @@ pub fn stood_after(
     folded_fields(&next, declared)
 }
 
-/// **The thing's fields as they will stand once this capture lands** — the
-/// capture-side twin of [`stood_after`], and what [`guard_fit`] weighs a new
-/// record against.
-///
-/// A thing's fields are every write on it folded, so a NEW record carrying a
-/// key takes that key on the thing exactly as an edit to an old record does.
-/// A guard that ran on the edit alone would hold the rule true of one verb
-/// while the other walked past it.
-///
-/// Every key the record carries is a write, taking the next ordinal of its key,
-/// which is the ordinal the substrate will give it — a guard judging a result
-/// the store would not produce is worse than no guard.
-///
-/// It reads the declarations for the same reason [`stood_after`] does: how a
-/// key folds is declared, so a guard that folded the capture path one way and
-/// the edit path another would judge two different things about one store.
-pub fn stood_after_capture(
-    writes: &[KeyWrite],
-    captured: &Fact,
-    declared: &[types::DeclaredType],
-) -> BTreeMap<String, String> {
-    stood_after_record(
-        writes,
-        &NewRecord {
-            id: &captured.id,
-            fields: &captured.fields,
-            status: captured.status,
-            provenance: captured.provenance,
-            standing: captured.standing,
-            note: captured.details.as_ref(),
-            recorded_by: captured.app_stamp.as_ref(),
-        },
-        declared,
-    )
-}
-
 /// **The parts of a new record that the write of its keys carries**: what
 /// [`stood_after_record`] reads, so a caller that holds no [`Fact`] can ask.
 pub struct NewRecord<'a> {
@@ -332,7 +296,9 @@ pub struct NewRecord<'a> {
     pub recorded_by: Option<&'a crate::app::AppStamp>,
 }
 
-/// The fold [`stood_after_capture`] answers, from the parts of the record.
+/// **The thing's fields as they will stand once this new record lands** — the
+/// capture-side twin of [`stood_after`], and what [`guard_fit`] weighs a new
+/// record against.
 pub fn stood_after_record(
     writes: &[KeyWrite],
     captured: &NewRecord<'_>,
