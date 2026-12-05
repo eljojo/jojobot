@@ -1,4 +1,4 @@
-//! Test support for the [`Memory`](super::Memory) port — **never shipped**.
+//! Test support for the memory port over the log, [`LogMemory`] — **never shipped**.
 //!
 //! Gated behind `feature = "testing"` (and `cfg(test)` in this crate), so it is
 //! present for tests here and in downstream crates but absent from every
@@ -46,11 +46,11 @@ mod mention_state_reader_tests;
 #[cfg(test)]
 pub(crate) mod state_log;
 
-/// The behavioural contract every [`Memory`] adapter must satisfy. Each function
-/// is a self-contained spec run against a live store. Assertions are
-/// **subset-based** — they check that what was captured comes back, never exact
-/// totals — so a shared/pre-populated store (real Dolt) passes without a
-/// reset, and cross-doc local-id reuse never trips them.
+/// The behavioural contract [`LogMemory`] must satisfy, over the write handle and
+/// the reads of one log. Each function is a self-contained spec run against a live
+/// store. Assertions are **subset-based** — they check that what was captured
+/// comes back, never exact totals — so a shared/pre-populated store (real Dolt)
+/// passes without a reset, and cross-doc local-id reuse never trips them.
 ///
 /// Handles here are deliberately far apart (≥3 edits): the write guard is on the
 /// write path now, so contract entities that looked alike would flag each other.
