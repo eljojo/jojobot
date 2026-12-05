@@ -143,6 +143,7 @@ async fn a_claim_through_a_shorter_former_handle_meets_the_room_of_the_current_o
 /// reads**: the same record, the same thing, the same room.
 #[tokio::test]
 async fn a_claim_is_measured_from_the_state_as_the_store_measures_it() {
+    use jojobot_domain::log::claims::job::SizeOf;
     use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody, State};
     use jojobot_domain::log::{Event, ObjectId};
 
@@ -200,8 +201,8 @@ async fn a_claim_is_measured_from_the_state_as_the_store_measures_it() {
             .expect("the read answers")
             .expect("the thing is measurable");
         let (size, room_for_one) = jojobot.record_size_and_room(&room, &new, 1);
-        let measured =
-            Jojobot::measure_new_claim(&state, &new, now).expect("the State holds the thing");
+        let measured = Jojobot::measure_claim(&state, SizeOf::New(&new), now)
+            .expect("the State holds the thing");
         assert_eq!(
             (measured.size, measured.room),
             (size, room_for_one),
@@ -217,6 +218,7 @@ async fn a_claim_is_measured_from_the_state_as_the_store_measures_it() {
 /// short spelling understates the record and admits one that is over its room.
 #[tokio::test]
 async fn a_claim_through_a_shorter_former_handle_is_measured_under_the_current_one() {
+    use jojobot_domain::log::claims::job::SizeOf;
     use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody, State};
     use jojobot_domain::log::{Event, ObjectId};
 
@@ -271,9 +273,9 @@ async fn a_claim_through_a_shorter_former_handle_is_measured_under_the_current_o
             jiff::civil::date(2026, 4, 19),
         )
     };
-    let through_current = Jojobot::measure_new_claim(&state, &about("person:alpha"), now)
+    let through_current = Jojobot::measure_claim(&state, SizeOf::New(&about("person:alpha")), now)
         .expect("the State holds the thing");
-    let through_former = Jojobot::measure_new_claim(&state, &about("person:beta"), now)
+    let through_former = Jojobot::measure_claim(&state, SizeOf::New(&about("person:beta")), now)
         .expect("the State resolves the former handle");
     assert_eq!(
         through_former.size, through_current.size,

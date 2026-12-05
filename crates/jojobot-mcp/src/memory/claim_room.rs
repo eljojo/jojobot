@@ -14,9 +14,8 @@
 use super::*;
 use crate::memory::recall::record_room;
 use crate::orientation::floor::{prospective_fact, widest_stamp};
-use jojobot_domain::memory::{
-    EntityPatch, Fact, FactAddress, FactPatch, FactStatus, NewFact, Provenance, Standing,
-};
+use jojobot_domain::log::claims::job::SizeOf;
+use jojobot_domain::memory::{EntityPatch, Fact, FactStatus, NewFact, Provenance, Standing};
 
 /// A thing's folded fields, one value per key.
 pub(crate) type Fold = std::collections::BTreeMap<String, String>;
@@ -55,10 +54,8 @@ impl Jojobot {
     /// **The refusal for a record too big to be read back whole**, or `None`.
     ///
     /// `fact` is the record as the write would leave it. `creating` is the
-    /// thing when the same call makes it. `before` is the record as it stands
-    /// when the write is an edit: an edit that does not make the record
-    /// bigger is never refused, so a record already over the ceiling stays
-    /// repairable by every write that does not grow it.
+    /// thing when the same call makes it. An edit is measured in the writer's
+    /// job instead ([`Jojobot::measure_claim`]).
     ///
     /// A thing this cannot find is not a thing known to be over, so it passes. **A
     /// read that fails is not a thing this cannot find**: an outage, stored damage or
@@ -67,34 +64,19 @@ impl Jojobot {
         &self,
         fact: &Fact,
         creating: Option<&Entity>,
-        before: Option<&Fact>,
     ) -> Option<MemoryError> {
         let after = match self.measured_claim(fact, creating).await {
             Ok(Some(after)) => after,
             Ok(None) => return None,
             Err(failed) => return Some(failed),
         };
-        self.refusal_for(fact, creating, before, after).await
+        Self::refusal_for(fact, after)
     }
 
-    /// The decision over a record already measured: refused when it does not
-    /// fit, unless it is no bigger than the record it replaces.
-    async fn refusal_for(
-        &self,
-        fact: &Fact,
-        creating: Option<&Entity>,
-        before: Option<&Fact>,
-        after: Measured,
-    ) -> Option<MemoryError> {
+    /// The decision over a record already measured: refused when it does not fit.
+    fn refusal_for(fact: &Fact, after: Measured) -> Option<MemoryError> {
         if after.size <= after.room {
             return None;
-        }
-        if let Some(before) = before {
-            match self.measured_claim(before, creating).await {
-                Ok(Some(was)) if after.size <= was.size => return None,
-                Err(failed) => return Some(failed),
-                _ => {}
-            }
         }
         // **The cause is named.** A row already over leaves no room for any record,
         // and telling the caller to shorten the record would send it the wrong way.
@@ -128,29 +110,41 @@ impl Jojobot {
             },
         };
         let fact = prospective_fact(new, held + 1, Some(widest_stamp(self.clock().now())));
-        self.refuses_a_claim_too_big_to_read(&fact, creating, None)
-            .await
+        self.refuses_a_claim_too_big_to_read(&fact, creating).await
     }
 
-    /// **The size of a claim about to be created, read from the claims State**:
-    /// the same arithmetic as [`Self::refuses_a_new_claim_too_big_to_read`] on
-    /// the thing as the State holds it. Pure: it reads the State it is given and
-    /// nothing else, so the writer's job can call it against the State the batch
-    /// is staged on. `None` for a thing the State does not hold.
-    pub(crate) fn measure_new_claim(
+    /// **The size of a claim about to be created, or of a held claim as an edit
+    /// leaves it, read from the claims State**: the same arithmetic as
+    /// [`Self::refuses_a_new_claim_too_big_to_read`] on the thing as the State
+    /// holds it. Pure: it reads the State it is given and nothing else, so the
+    /// writer's job can call it against the State the batch is staged on. `None`
+    /// for a thing the State does not hold.
+    pub(crate) fn measure_claim(
         state: &jojobot_domain::log::claims::State,
-        new: &NewFact,
+        claim: SizeOf<'_>,
         now: jiff::Timestamp,
     ) -> Option<jojobot_domain::log::claims::ClaimSize> {
+        let home = match claim {
+            SizeOf::New(new) => &new.subject,
+            SizeOf::Held(held) => &held.home,
+        };
         // **The record is served under the handle the thing wears now**, whichever
         // spelling the caller typed, so it is read and measured wearing that one.
-        let subject = state.canonical_handle(&new.subject.0)?;
+        let subject = state.canonical_handle(&home.0)?;
         let (entity, folded, held) = state.thing_as_read(&subject.0, &state.declared_types())?;
-        let served = NewFact {
-            subject,
-            ..new.clone()
+        let fact = match claim {
+            SizeOf::New(new) => {
+                let served = NewFact {
+                    subject,
+                    ..new.clone()
+                };
+                prospective_fact(&served, held + 1, Some(widest_stamp(now)))
+            }
+            SizeOf::Held(fact) => Fact {
+                home: subject,
+                ..fact.clone()
+            },
         };
-        let fact = prospective_fact(&served, held + 1, Some(widest_stamp(now)));
         let measured = measure_record(&fact, &entity, folded, now, true);
         Some(jojobot_domain::log::claims::ClaimSize {
             size: measured.size,
@@ -195,24 +189,6 @@ impl Jojobot {
         let fact = prospective_fact(new, held, Some(widest_stamp(self.clock().now())));
         let measured = self.measured_beside(&fact, &room.entity, room.folded.clone());
         (measured.size, measured.room)
-    }
-
-    /// **The same check for an edit**, asked of the record as the edit would
-    /// leave it and compared with the record as it stands.
-    pub(crate) async fn refuses_an_edit_too_big_to_read(
-        &self,
-        address: &FactAddress,
-        patch: &FactPatch,
-    ) -> Option<MemoryError> {
-        let held = match self.recall_for_a_refusal(&address.home).await {
-            Ok(held) => held,
-            Err(refusal) => return refusal,
-        };
-        let was = held.iter().find(|fact| fact.id == address.local)?;
-        let mut edited = was.clone();
-        jojobot_domain::memory::apply_fact_patch(&mut edited, patch).ok()?;
-        self.refuses_a_claim_too_big_to_read(&edited, None, Some(was))
-            .await
     }
 
     async fn measured_claim(
@@ -403,7 +379,7 @@ impl Jojobot {
         };
         let fact = prospective_fact(new, held + 1, Some(widest_stamp(self.clock().now())));
         let measured = self.measured_beside(&fact, &after, fold);
-        self.refusal_for(&fact, None, None, measured).await
+        Self::refusal_for(&fact, measured)
     }
 
     /// **The same check for a merge.** The survivor is named the duplicate's name
@@ -445,7 +421,7 @@ impl Jojobot {
         };
         let account = prospective_fact(&new, held + 1, Some(widest_stamp(self.clock().now())));
         let measured = self.measured_beside(&account, &after, now);
-        self.refusal_for(&account, None, None, measured).await
+        Self::refusal_for(&account, measured)
     }
 }
 

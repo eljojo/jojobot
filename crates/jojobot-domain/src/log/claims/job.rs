@@ -20,7 +20,7 @@ use std::sync::Arc;
 use super::{BootFloor, CaptureRequest, ClaimSize, Door, Measures, State};
 use crate::actor::Actor;
 use crate::log::RunId;
-use crate::memory::{MemoryError, NewFact, types::DeclaredType};
+use crate::memory::{Fact, MemoryError, NewFact, types::DeclaredType};
 
 /// Fills the door for `fact` from the held State and the declarations in force.
 pub type FillDoor =
@@ -66,8 +66,18 @@ pub type RunBotsMeasure = dyn Fn(
 
 /// **The size of a claim as a read would serve it, and the room one answer has for
 /// it**, or `None` for a thing the State does not hold. Pure. It is the answer's
-/// arithmetic, so the layer that renders answers supplies it.
-pub type SizeMeasure = dyn Fn(&State, &NewFact) -> Option<ClaimSize> + Send + Sync;
+/// arithmetic, so the layer that renders answers supplies it. A capture and an edit
+/// ask the same measure, so the two are held to one limit.
+pub type SizeMeasure = dyn Fn(&State, SizeOf<'_>) -> Option<ClaimSize> + Send + Sync;
+
+/// **The claim [`SizeMeasure`] is asked of.**
+#[derive(Clone, Copy)]
+pub enum SizeOf<'a> {
+    /// A claim a capture is about to create.
+    New(&'a NewFact),
+    /// A claim the State holds, as it stands or as an edit would leave it.
+    Held(&'a Fact),
+}
 
 /// **What a bot's boot weighs with a claim and without it**, or `None` for a boot
 /// that cannot be read or a write that cannot grow it. Reads the box through the
@@ -86,6 +96,8 @@ pub struct CaptureJob {
     /// Who the call is written by: the entity paths take it from here.
     pub actor: Actor,
     pub door: Arc<FillDoor>,
+    /// The size measure the job was built with: an edit asks it directly.
+    pub size: Arc<SizeMeasure>,
     pub measure: Arc<Measure>,
     pub boot_floor: Arc<BootFloorMeasure>,
     pub run_bots: Arc<RunBotsMeasure>,
@@ -120,8 +132,9 @@ impl CaptureJob {
                     aged_before: fact.aged_before,
                 })
             }),
+            size: Arc::clone(&size),
             measure: Arc::new(move |state, new, _request| Measures {
-                claim: size(state, new),
+                claim: size(state, SizeOf::New(new)),
                 boot_floor: None,
             }),
             boot_floor: Arc::new(move |new, _request| match &boot {
@@ -180,8 +193,12 @@ pub fn test_job(actor: &Actor) -> CaptureJob {
     CaptureJob::new(
         actor,
         None,
-        Arc::new(|state, new| {
-            state.thing_as_read(&new.subject.0, &[])?;
+        Arc::new(|state, claim| {
+            let home = match claim {
+                SizeOf::New(new) => &new.subject,
+                SizeOf::Held(held) => &held.home,
+            };
+            state.thing_as_read(&home.0, &[])?;
             Some(ClaimSize {
                 size: 1,
                 room: usize::MAX,
@@ -241,6 +258,7 @@ mod tests {
         CaptureJob {
             actor: Actor::System("a case".into()),
             door: Arc::new(|_, _, _| Err(MemoryError::Store("no door in this case".into()))),
+            size: Arc::new(|_, _| None),
             measure: Arc::new(|_, _, _| Measures::default()),
             boot_floor: Arc::new(|_, _| Box::pin(async { None })),
             run_bots: Arc::new(|_| Box::pin(async { Ok(Default::default()) })),

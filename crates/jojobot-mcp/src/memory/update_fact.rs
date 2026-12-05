@@ -866,12 +866,6 @@ impl Jojobot {
         {
             return memory_declined("update_fact", refused);
         }
-        // **An edit that leaves the record too big to be read back whole is
-        // refused here**, before anything lands — see
-        // `refuses_a_claim_too_big_to_read`.
-        if let Some(refused) = self.refuses_an_edit_too_big_to_read(&address, &patch).await {
-            return memory_declined("update_fact", refused);
-        }
         // **The ageing cutoff, computed here and never inside `Memory`**, for
         // the reason `capture`'s own copy is. Set after the empty-patch check
         // above, because it names no change.

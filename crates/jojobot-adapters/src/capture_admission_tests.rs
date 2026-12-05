@@ -756,6 +756,7 @@ fn job_as(actor: Actor) -> CaptureJob {
                 aged_before: None,
             })
         }),
+        size: Arc::new(|_, _| None),
         measure: Arc::new(|_, _, _| fits()),
         boot_floor: Arc::new(|_, _| Box::pin(async { None })),
         run_bots: Arc::new(|_| Box::pin(async { Ok(BTreeMap::new()) })),

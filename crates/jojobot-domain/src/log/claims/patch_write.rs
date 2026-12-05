@@ -117,8 +117,9 @@ pub fn admit_patch(
     let (actor, run) = (request.door.actor.clone(), request.door.run.clone());
     let mut edited = None;
     let mut found = None;
+    let size = job::current().map(|job| job.size);
     let staged = stage(view, &actor, run, at, |state, declared| {
-        let (admitted, verdict) = prepare_patch_judged(state, declared, &request)?;
+        let (admitted, verdict) = prepare_patch_judged(state, declared, &request, size.as_deref())?;
         let (record, day) = revised(&admitted).map_or_else(
             || (None, at.to_zoned(jiff::tz::TimeZone::UTC).date()),
             |(record, day)| (Some(record.clone()), day),
@@ -196,7 +197,8 @@ pub async fn admit_act(
     let mut edited = None;
     let mut found = None;
     let staged = stage(view, &actor, run.clone(), at, |state, declared| {
-        let (mut admitted, verdict) = prepare_patch_judged(state, declared, &request)?;
+        let (mut admitted, verdict) =
+            prepare_patch_judged(state, declared, &request, Some(job.size.as_ref()))?;
         found = Some(verdict);
         let record = revised(&admitted)
             .expect("an admitted edit revises its claim")

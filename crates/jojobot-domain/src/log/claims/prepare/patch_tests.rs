@@ -398,9 +398,14 @@ fn an_edit_that_a_written_reason_lifted_carries_the_override_in_its_verdict() {
             ..FactPatch::default()
         },
     );
-    let (events, verdict) =
-        super::patch::prepare_patch_by(&state, &declared, &sent, crate::memory::must::guard_must)
-            .expect("the written reason lifts the rule");
+    let (events, verdict) = super::patch::prepare_patch_by(
+        &state,
+        &declared,
+        &sent,
+        None,
+        crate::memory::must::guard_must,
+    )
+    .expect("the written reason lifts the rule");
     assert!(!events.is_empty());
     assert_eq!(verdict.overridden, ["tally"]);
 }
@@ -807,6 +812,47 @@ fn an_edit_reads_the_seats_after_another_write() {
         },
     );
     assert!(prepare_patch(&after, &[], &own).is_ok());
+}
+
+/// **An edit is held to the job's one size measure, asked of the claim before and
+/// after.** The measure here reads a claim's size as its content's length, so the
+/// case can tell which claim it was asked of: growth past the room is refused, and
+/// an edit that does not grow a claim already over lands.
+#[test]
+fn an_edit_is_refused_when_its_measured_record_exceeds_the_answer() {
+    use super::super::job::SizeOf;
+    let state = world();
+    let measure = |room: usize| {
+        move |_: &State, claim: SizeOf<'_>| match claim {
+            SizeOf::Held(fact) => Some(super::ClaimSize {
+                size: fact.content.len(),
+                room,
+                row: None,
+            }),
+            SizeOf::New(_) => None,
+        }
+    };
+    let edit = |content: &str, room: usize| {
+        super::prepare_patch_judged(
+            &state,
+            &[],
+            &request("thing:alpha#f3", reworded(content)),
+            Some(&measure(room)),
+        )
+    };
+    assert!(matches!(
+        edit("third and more", 5),
+        Err(Refusal::Invalid(MemoryError::ClaimTooLarge {
+            size: 14,
+            room: 5,
+            ..
+        }))
+    ));
+    assert!(edit("THIRD", 3).is_ok(), "no growth over the room lands");
+    assert!(
+        edit("third and more", 14).is_ok(),
+        "a claim within its room lands"
+    );
 }
 
 #[test]

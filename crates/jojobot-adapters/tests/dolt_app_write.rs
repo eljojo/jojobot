@@ -276,6 +276,7 @@ mod capture_done_gate {
                     aged_before: None,
                 })
             }),
+            size: Arc::new(|_, _| None),
             measure: Arc::new(|_, _, _| Measures {
                 claim: Some(ClaimSize {
                     size: 1,

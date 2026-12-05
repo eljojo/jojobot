@@ -155,8 +155,13 @@ pub(super) fn refuses_a_claim_too_big(
     if measured.size <= measured.room {
         return None;
     }
-    let subject = subject_of(state, home, request);
-    Some(match measured.row {
+    Some(too_big(subject_of(state, home, request), measured))
+}
+
+/// **The refusal of a claim measured past its room**: the thing's own row when that
+/// is what is over, else the claim.
+pub(super) fn too_big(subject: String, measured: &ClaimSize) -> MemoryError {
+    match measured.row {
         Some((size, room)) => MemoryError::ThingTooLarge {
             subject,
             size,
@@ -167,7 +172,7 @@ pub(super) fn refuses_a_claim_too_big(
             size: measured.size,
             room: measured.room,
         },
-    })
+    }
 }
 
 fn subject_of(state: &State, home: &ObjectId, request: &CaptureRequest) -> String {

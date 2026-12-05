@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 
 use super::{Admitted, Door, Refusal, candidates, chart, field_links, kind, limits};
+use crate::log::claims::job::{SizeMeasure, SizeOf};
 use crate::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId, ObjectId, RecordId, State};
 use crate::memory::{
     self, Fact, FactAddress, FactPatch, FactStatus, MemoryError, WriteClass, types::DeclaredType,
@@ -135,18 +136,21 @@ pub fn prepare_patch(
     declared: &[DeclaredType],
     request: &PatchRequest,
 ) -> Result<Admitted, Refusal> {
-    prepare_patch_by(state, declared, request, memory::must::judge).map(|(admitted, _)| admitted)
+    prepare_patch_by(state, declared, request, None, memory::must::judge)
+        .map(|(admitted, _)| admitted)
 }
 
 /// **The edit and what the rules of the types found besides a refusal**: the types
 /// whose rule could not be read, and the claims a written reason lifted (rule 545).
-/// The writer reports both, so the override outlives the answer.
+/// The writer reports both, so the override outlives the answer. `size` is the
+/// job's measure, which holds the edited claim to the room one answer has for it.
 pub fn prepare_patch_judged(
     state: &State,
     declared: &[DeclaredType],
     request: &PatchRequest,
+    size: Option<&SizeMeasure>,
 ) -> Result<(Admitted, memory::must::MustVerdict), Refusal> {
-    prepare_patch_by(state, declared, request, memory::must::judge)
+    prepare_patch_by(state, declared, request, size, memory::must::judge)
 }
 
 /// The edit decided with `judge` as the judge of a type's rule: [`memory::must::judge`],
@@ -156,6 +160,7 @@ pub(super) fn prepare_patch_by(
     state: &State,
     declared: &[DeclaredType],
     request: &PatchRequest,
+    size: Option<&SizeMeasure>,
     judge: impl Fn(
         &[DeclaredType],
         &str,
@@ -387,7 +392,19 @@ pub(super) fn prepare_patch_by(
     )
     .map_err(Refusal::Invalid)?;
     let fields_before = fact.fields.clone();
+    let size_before = size.and_then(|size| size(state, SizeOf::Held(&fact)));
     memory::apply_fact_patch(&mut fact, &patch).map_err(Refusal::Invalid)?;
+    // **An edit may not grow a claim past what one answer can carry**, and an edit
+    // that does not grow a claim already over lands, so the claim stays repairable.
+    if let Some(after) = size.and_then(|size| size(state, SizeOf::Held(&fact)))
+        && after.size > after.room
+        && size_before.is_none_or(|before| after.size > before.size)
+    {
+        return Err(Refusal::Invalid(limits::too_big(
+            handle.to_string(),
+            &after,
+        )));
+    }
     if let Some(refused) = limits::refuses_an_edited_star(state, declared, &home, &record_id, &fact)
     {
         return Err(refused);

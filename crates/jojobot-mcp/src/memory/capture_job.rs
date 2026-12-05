@@ -17,10 +17,11 @@ use jojobot_domain::log::claims::job::{BootRender, CaptureJob, SizeMeasure};
 use super::reads_left::ReadsLeft;
 use super::*;
 
-/// The size of a claim as a read serves it, on the thing as the State holds it.
+/// The size of a claim as a read serves it, on the thing as the State holds it:
+/// a capture's and an edit's alike.
 fn size_measure(clock: &Clock) -> Arc<SizeMeasure> {
     let clock = *clock;
-    Arc::new(move |state, new| Jojobot::measure_new_claim(state, new, clock.now()))
+    Arc::new(move |state, claim| Jojobot::measure_claim(state, claim, clock.now()))
 }
 
 /// **The job of jojobot's own captures**: the ledger of release notes it keeps for
