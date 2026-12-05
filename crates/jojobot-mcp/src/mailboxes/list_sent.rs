@@ -4,9 +4,8 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
-use crate::answer::STATUS_BAR_ROOM;
+use crate::answer::compose::{Page, PageItem};
 use jojobot_domain::mailbox::visibility::MessageVisibility;
-use jojobot_domain::text::{ANSWER_CEILING, Capped};
 
 /// How many messages come back when the caller does not say — the same twenty
 /// `search` answers with, and for the same reason: an answer nobody sized is an
@@ -91,7 +90,6 @@ impl Jojobot {
                        mid-message, and counts what it left out under not_shown with the \
                        `offset` that reads the next page."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, list_sent.
     pub(crate) async fn list_sent(
         &self,
         Parameters(args): Parameters<ListSentArgs>,
@@ -274,8 +272,12 @@ impl Jojobot {
         // **Rendered first, so the page can be filled against the ceiling.** A
         // message with its body that cannot fit under the ceiling even alone is
         // shown with the body left out and flagged, as a write's receipt is.
-        let full_room = ANSWER_CEILING.saturating_sub(STATUS_BAR_ROOM);
-        let rendered: Vec<(serde_json::Value, usize)> = page
+        let budget = crate::answer::budget();
+        let budget = crate::answer::compose::Budget {
+            ceiling: crate::answer::read_ceiling(budget),
+            ..budget
+        };
+        let rendered: Vec<PageItem> = page
             .iter()
             .map(|m| {
                 let mut json = if visible.message(&m.mailbox, Some(&m.sender))
@@ -294,78 +296,57 @@ impl Jojobot {
                 if !visible.reads_inside(&m.mailbox) {
                     withhold_notes(&mut json);
                 }
-                if crate::answer::served_len(&json) + 1 > full_room && json["body"].is_string() {
+                if crate::answer::served_len(&json) + 1 > budget.ceiling && json["body"].is_string()
+                {
                     elide_body(&mut json, m);
                 }
-                let size = crate::answer::served_len(&json) + 1;
-                (json, size)
+                PageItem::new(json)
             })
             .collect();
 
-        // The envelope, with the pointer at its longest and the block that names
-        // what was left out at its widest, so what ships is under the ceiling.
-        let envelope = |count: usize, shown: &[Message]| {
-            serde_json::json!({
-                "sender": sender,
-                "mailbox": only,
-                "count": count,
-                "sent_total": held,
-                "withheld": withheld,
-                "how_to_read": (!bodies).then(|| how_to_read_bodies(shown, &visible)),
-                "note": operator_unopened.then_some(
-                    "the operator's box opens at first post or code request, and nothing was \
-                     sent yet",
-                ),
-                "unreadable": unreadable,
-                "unreadable_note": "Unreadable messages in boxes you can see are not in the list above — \
-                                    it cannot tell who sent them. If one of yours is missing, it \
-                                    may be here, and a person has to repair it before any verb \
-                                    can act on it.",
-                "unreadable_elsewhere": {
-                    "count": unreadable_elsewhere,
-                    "note": "Unreadable messages in boxes you cannot see: only their number is \
-                             told. One of them may be yours; a person has to repair it before \
-                             any verb can act on it.",
-                },
-                "messages": [],
-            })
-        };
-        let rest = crate::answer::served_len(&envelope(page.len(), &[]))
-            + BODIES_POINTER.chars().count()
-            + crate::answer::widest_not_shown("messages")
-            + STATUS_BAR_ROOM;
-        let kept = Capped::beside(rest).head(&rendered, |(_, size)| *size);
-        let shown = &page[..kept.kept().len()];
-        let mut answer = envelope(shown.len(), shown);
-        if shown.is_empty() && withheld > 0 {
-            answer["how_to_read"] = serde_json::Value::Null;
+        let core = serde_json::json!({
+            "sender": sender,
+            "mailbox": only,
+            "sent_total": held,
+            "withheld": withheld,
+            "note": operator_unopened.then_some(
+                "the operator's box opens at first post or code request, and nothing was \
+                 sent yet",
+            ),
+            "unreadable": unreadable,
+            "unreadable_note": "Unreadable messages in boxes you can see are not in the list above — \
+                                it cannot tell who sent them. If one of yours is missing, it \
+                                may be here, and a person has to repair it before any verb \
+                                can act on it.",
+            "unreadable_elsewhere": {
+                "count": unreadable_elsewhere,
+                "note": "Unreadable messages in boxes you cannot see: only their number is \
+                         told. One of them may be yours; a person has to repair it before \
+                         any verb can act on it.",
+            },
+        });
+        // **The shared pager fills the page.** It serves whole messages and
+        // never none, names what it left out under not_shown with the offset
+        // that reads on, and says past_the_end for an offset past the last
+        // message. The count and the pointer to the bodies are measured on the
+        // messages it kept, so the pointer never offers a body the page does
+        // not carry.
+        let answer = Page {
+            items: rendered,
+            what: "messages",
+            offset,
+            limit,
+            total: held,
+            not_shown: "not_shown",
         }
-        answer["messages"] = kept
-            .kept()
-            .iter()
-            .map(|(json, _)| json.clone())
-            .collect::<Vec<_>>()
-            .into();
-        // **Eliding is never silent.** The count above is what came back; this
-        // says how many there are after it and which call reads them, and it is
-        // absent when nothing was cut rather than saying "0 left out".
-        if held > offset + shown.len() {
-            answer["not_shown"] = crate::answer::not_shown(
-                held - offset - shown.len(),
-                offset + shown.len(),
-                "messages",
-            );
-        }
-        // **An empty page past the last message says so**, as `search`, `recall`
-        // and `list_entities` do: an empty page with no note reads as "nothing
-        // was sent".
-        if shown.is_empty() && offset > 0 && offset >= held {
-            answer["past_the_end"] = format!(
-                "offset {offset} is past the last of the {held} messages this read lists, so \
-                 nothing is left to read"
-            )
-            .into();
-        }
+        .compose("messages", core, budget, |frame, count| {
+            let shown = &page[..count];
+            frame.insert("count".into(), count.into());
+            let pointer = (!bodies && !(shown.is_empty() && withheld > 0))
+                .then(|| how_to_read_bodies(shown, &visible));
+            frame.insert("how_to_read".into(), pointer.into());
+        })
+        .served;
         json_result(&answer)
     }
 }
@@ -464,7 +445,7 @@ mod tests {
                 );
                 let size = crate::answer::served_len(&body);
                 assert!(
-                    size + STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+                    size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
                     "bodies {bodies}, {body_len} long: the answer is {size} characters"
                 );
                 let carried = body["messages"].as_array().expect("messages").len();
