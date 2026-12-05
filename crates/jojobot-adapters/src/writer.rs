@@ -17,6 +17,8 @@ mod fence;
 pub(crate) use fence::LOCK_HELD;
 pub mod publish;
 pub(crate) mod recovery;
+// A write that spends a request id in its own SQL transaction is a test's only.
+#[cfg(any(test, feature = "testing"))]
 pub(crate) mod requests;
 pub(crate) mod sql;
 

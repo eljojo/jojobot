@@ -126,13 +126,13 @@ pub(crate) async fn claim(
     clock: &Clock,
     landed: impl FnOnce() -> String,
 ) -> Result<Claim, sqlx::Error> {
-    let claims = crate::writer::sql::take_emitted();
+    let claims = crate::writer::sql::emitted::take_emitted();
     let Some(reservation) = take() else {
         // **No id, but the writer may have emitted**: its events are a batch of
         // their own, in this transaction.
         let pending = match claims.is_empty() {
             true => None,
-            false => Some(stage_claims(tx, clock, claims).await?),
+            false => Some(crate::writer::sql::emitted::stage_claims(tx, clock, claims).await?),
         };
         return Ok(Claim {
             reservation: None,
@@ -195,51 +195,6 @@ pub(crate) async fn claim(
             .map_err(ledger)?,
     );
     Ok(claim)
-}
-
-async fn stage_claims(
-    tx: &mut Transaction<'_, MySql>,
-    clock: &Clock,
-    claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
-) -> Result<Pending, sqlx::Error> {
-    let seam = Writer::current()
-        .and_then(|writer| writer.seam())
-        .ok_or_else(|| {
-            sqlx::Error::Protocol(
-                "the event log is not open on this writer; a write that emits events cannot \
-                 commit without it"
-                    .into(),
-            )
-        })?;
-    seam.stage_with(tx, Vec::new(), claims, clock.now())
-        .await
-        .map_err(ledger)
-}
-
-/// **Commit a transaction that carries no request id, sealing the claim events
-/// its writers emitted.** A write that spends no id (a role's renewal) commits
-/// natively; when a companion claim written in the same transaction emitted
-/// events, those events join the transaction and are applied when it commits,
-/// as a covered write's are. With nothing emitted it is the native commit.
-pub(crate) async fn commit_emitted(
-    mut tx: Transaction<'_, MySql>,
-    clock: &Clock,
-) -> Result<(), sqlx::Error> {
-    let claims = crate::writer::sql::take_emitted();
-    if claims.is_empty() {
-        return crate::writer::sql::commit(tx).await;
-    }
-    let pending = stage_claims(&mut tx, clock, claims).await?;
-    match crate::writer::sql::commit(tx).await {
-        Ok(()) => {
-            pending.committed();
-            Ok(())
-        }
-        Err(e) => {
-            pending.unknown();
-            Err(e)
-        }
-    }
 }
 
 /// **Commit the transaction that stores a write, with the id's ledger event in

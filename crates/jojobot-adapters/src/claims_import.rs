@@ -21,21 +21,12 @@ use crate::writer::{Writer, sql};
 /// What one call did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Imported {
-    /// The log held no claims event, and now holds this many. `empty_merge_numbers`
-    /// are the merge numbers no row holds and no mark explains: they stay empty,
-    /// are never reissued, and the boot names them.
+    /// The log held no claims event, and now holds this many.
     Done {
         events: usize,
-        empty_merge_numbers: Vec<i64>,
-        /// Homes whose claims were skipped, each with its claim count. The rows
-        /// stay in the old tables, and the boot names them.
-        skipped_homes: Vec<(String, usize)>,
-        /// Pointers that name nothing the store holds, imported as written. The
-        /// boot names each.
-        dangling_pointers: Vec<DanglingPointer>,
-        /// Key writes whose claim no row holds, each by its thing, key and place.
-        /// The rows stay in the old tables, and the boot names them with their count.
-        skipped_key_writes: Vec<String>,
+        /// What the import of stored rows could not place. Only that import fills it.
+        #[cfg(any(test, feature = "testing"))]
+        diagnostics: Diagnostics,
     },
     /// The log already held a claims event. Nothing was read or written.
     AlreadyDone,
@@ -246,10 +237,8 @@ pub async fn begin_a_fresh_log(
             stage_the_import(&owner, &pool, events, at).await?;
             Ok(Imported::Done {
                 events: mapped,
-                empty_merge_numbers: Vec::new(),
-                skipped_homes: Vec::new(),
-                dangling_pointers: Vec::new(),
-                skipped_key_writes: Vec::new(),
+                #[cfg(any(test, feature = "testing"))]
+                diagnostics: Diagnostics::default(),
             })
         })
         .await
@@ -417,20 +406,11 @@ fn refuse_two_records_with_one_first_handle(
     }
 }
 
-/// **One stored pointer that names nothing**, where it was read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DanglingPointer {
-    pub table: &'static str,
-    pub row: String,
-    pub column: String,
-    pub value: String,
-}
-
 /// The one-time import of stored rows. Only a test or the `testing` feature builds it.
 #[cfg(any(test, feature = "testing"))]
 mod importer;
 #[cfg(any(test, feature = "testing"))]
-pub use importer::import_claims_once;
+pub use importer::{DanglingPointer, Diagnostics, import_claims_once};
 
 #[cfg(test)]
 mod tests {

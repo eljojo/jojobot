@@ -8,8 +8,6 @@ use std::pin::Pin;
 
 use futures_core::stream::BoxStream;
 use futures_util::{StreamExt, TryStreamExt};
-use jojobot_domain::log::Event;
-use jojobot_domain::log::claims::ClaimEvent;
 use sqlx::mysql::{MySqlQueryResult, MySqlRow, MySqlStatement, MySqlTypeInfo};
 use sqlx::{Either, Execute, Executor, MySql, MySqlPool, SqlStr, Transaction};
 
@@ -33,8 +31,13 @@ struct Native {
     phase: Phase,
     unhandled: bool,
     /// The claims events the open transaction's writer has added to its batch.
-    emitted: Vec<Event<ClaimEvent>>,
+    #[cfg(any(test, feature = "testing"))]
+    emitted: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
 }
+
+// Only a test emits claims events into a transaction; production writers stage theirs.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod emitted;
 
 tokio::task_local! {
     static NATIVE: RefCell<Native>;
@@ -102,26 +105,6 @@ pub(crate) fn nothing_sent() {
 
 pub(super) fn handled() {
     let _ = NATIVE.try_with(|native| native.borrow_mut().unhandled = false);
-}
-
-/// **Add claims events to the batch of the transaction now open.** The commit
-/// seals them with the request's ledger event (see `requests::commit`), so a
-/// writer never stages a batch of its own. Outside a writer job there is no
-/// batch to join, and the call fails.
-#[cfg(test)]
-pub(crate) fn emit(events: Vec<Event<ClaimEvent>>) -> Result<(), sqlx::Error> {
-    NATIVE
-        .try_with(|native| native.borrow_mut().emitted.extend(events))
-        .map_err(|_| {
-            sqlx::Error::Protocol("claims events were emitted outside a writer job".into())
-        })
-}
-
-/// The events emitted since the transaction began, handed over once.
-pub(crate) fn take_emitted() -> Vec<Event<ClaimEvent>> {
-    NATIVE
-        .try_with(|native| std::mem::take(&mut native.borrow_mut().emitted))
-        .unwrap_or_default()
 }
 
 pub(crate) fn store_error<E: super::recovery::StoreError>(error: sqlx::Error) -> E {
@@ -243,7 +226,8 @@ impl Pool {
         set_phase(Phase::BeforeCommit);
         // **A transaction starts with nothing emitted**: what an earlier one
         // emitted and did not commit (it rolled back) is not this one's.
-        take_emitted();
+        #[cfg(any(test, feature = "testing"))]
+        emitted::take_emitted();
         // **The ledgers open before the first transaction of a job begins**, never
         // inside one: the writer holds one connection, and the open writes.
         if let Some(writer) = Writer::current() {

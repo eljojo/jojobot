@@ -231,9 +231,10 @@ async fn claims_import_skips_and_names_the_claims_under_a_name_nothing_supplies(
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("a name nothing holds is skipped, not refused");
-    let Imported::Done { skipped_homes, .. } = imported else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let skipped_homes = diagnostics.skipped_homes;
     assert_eq!(
         skipped_homes,
         vec![("view:loops".to_string(), 2)],
@@ -682,12 +683,10 @@ async fn claims_import_carries_a_pointer_at_a_name_nothing_holds_as_written() {
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("a pointer at nothing does not stop the import");
-    let Imported::Done {
-        dangling_pointers, ..
-    } = imported
-    else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let dangling_pointers = diagnostics.dangling_pointers;
     let mut named: Vec<(&str, &str)> = dangling_pointers
         .iter()
         .map(|pointer| (pointer.column.as_str(), pointer.value.as_str()))
@@ -1199,9 +1198,10 @@ async fn a_hand_removed_thing_is_skipped(label: &str, removed_beside: &[&str]) {
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("a thing removed by hand is skipped, not refused");
-    let Imported::Done { skipped_homes, .. } = imported else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let skipped_homes = diagnostics.skipped_homes;
     assert!(
         skipped_homes.iter().any(|(home, _)| home == "person:marge"),
         "the removed home is named: {skipped_homes:?}"
@@ -1261,9 +1261,10 @@ async fn claims_import_skips_a_home_that_only_key_writes_name() {
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("key writes under a home nothing holds are skipped, not refused");
-    let Imported::Done { skipped_homes, .. } = imported else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let skipped_homes = diagnostics.skipped_homes;
     assert_eq!(
         skipped_homes,
         vec![("view:loops".to_string(), 0)],
@@ -1338,9 +1339,10 @@ async fn claims_import_skips_a_home_that_one_table_alone_names() {
         let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
             .await
             .unwrap_or_else(|why| panic!("{kept} alone under a removed home refused: {why}"));
-        let Imported::Done { skipped_homes, .. } = imported else {
+        let Imported::Done { diagnostics, .. } = imported else {
             panic!("the import ran: {imported:?}");
         };
+        let skipped_homes = diagnostics.skipped_homes;
         assert_eq!(
             skipped_homes,
             vec![("view:loops".to_string(), 0)],
@@ -1609,12 +1611,10 @@ async fn claims_import_carries_a_reference_and_a_mark_at_names_nothing_holds() {
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("a reference and a mark at nothing do not stop the import");
-    let Imported::Done {
-        dangling_pointers, ..
-    } = imported
-    else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let dangling_pointers = diagnostics.dangling_pointers;
     let mut named: Vec<(&str, &str)> = dangling_pointers
         .iter()
         .map(|pointer| (pointer.column.as_str(), pointer.value.as_str()))
@@ -1687,12 +1687,10 @@ async fn claims_import_goes_on_over_a_key_write_whose_claim_no_row_holds() {
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("a write with no claim does not refuse the boot");
-    let Imported::Done {
-        skipped_key_writes, ..
-    } = imported
-    else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let skipped_key_writes = diagnostics.skipped_key_writes;
     let mut named = skipped_key_writes.clone();
     named.sort();
     assert_eq!(

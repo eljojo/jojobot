@@ -139,14 +139,11 @@ async fn claims_import_takes_entities_that_have_no_entity_write_row() {
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("entities with no write row import");
-    let Imported::Done {
-        skipped_homes,
-        skipped_key_writes,
-        ..
-    } = imported
-    else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let skipped_homes = diagnostics.skipped_homes;
+    let skipped_key_writes = diagnostics.skipped_key_writes;
     assert!(skipped_homes.is_empty(), "{skipped_homes:?}");
     assert!(skipped_key_writes.is_empty(), "{skipped_key_writes:?}");
 
@@ -311,14 +308,11 @@ async fn claims_import_takes_a_claim_older_than_its_key_writes_and_one_with_no_f
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("claims older than their key writes import");
-    let Imported::Done {
-        skipped_homes,
-        skipped_key_writes,
-        ..
-    } = imported
-    else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let skipped_homes = diagnostics.skipped_homes;
+    let skipped_key_writes = diagnostics.skipped_key_writes;
     assert!(skipped_homes.is_empty(), "{skipped_homes:?}");
     assert!(skipped_key_writes.is_empty(), "{skipped_key_writes:?}");
 
@@ -426,14 +420,11 @@ async fn claims_import_takes_an_old_claim_that_has_no_key_write_at_all() {
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("a claim with no key write imports");
-    let Imported::Done {
-        skipped_homes,
-        skipped_key_writes,
-        ..
-    } = imported
-    else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let skipped_homes = diagnostics.skipped_homes;
+    let skipped_key_writes = diagnostics.skipped_key_writes;
     assert!(skipped_homes.is_empty(), "{skipped_homes:?}");
     assert!(skipped_key_writes.is_empty(), "{skipped_key_writes:?}");
 
@@ -503,14 +494,11 @@ async fn claims_import_takes_a_timed_key_write_over_a_claim_whose_first_write_ha
     let imported = import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("a timed key write over an undated claim imports");
-    let Imported::Done {
-        skipped_homes,
-        skipped_key_writes,
-        ..
-    } = imported
-    else {
+    let Imported::Done { diagnostics, .. } = imported else {
         panic!("the import ran: {imported:?}");
     };
+    let skipped_homes = diagnostics.skipped_homes;
+    let skipped_key_writes = diagnostics.skipped_key_writes;
     assert!(skipped_homes.is_empty(), "{skipped_homes:?}");
     assert!(skipped_key_writes.is_empty(), "{skipped_key_writes:?}");
 

@@ -5,7 +5,7 @@
 //! events a decision admitted and from nothing a row says.
 
 use super::memory_boot::store;
-use crate::writer::requests::commit_native;
+use crate::writer::sql::commit as commit_native;
 use jojobot_domain::{
     clock::Clock,
     memory::{EntityId, MemoryError},
@@ -145,9 +145,7 @@ impl jojobot_domain::log::claims::lease_home::LeaseHome for HeartbeatHome {
     ) -> Result<jiff::Timestamp, MemoryError> {
         let mut tx = self.pool.begin().await.map_err(store)?;
         let kept_at = Self::set_lease_heartbeat(&mut tx, role, moment, &self.clock).await?;
-        crate::writer::requests::commit_emitted(tx, &self.clock)
-            .await
-            .map_err(store)?;
+        commit_native(tx).await.map_err(store)?;
         Ok(kept_at)
     }
 

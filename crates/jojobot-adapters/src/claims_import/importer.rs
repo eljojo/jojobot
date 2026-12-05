@@ -15,6 +15,31 @@ use super::{
 use crate::dolt::memory::DoltMemory;
 use crate::writer::{Writer, sql};
 
+/// **What the import of stored rows read and could not place**, each named by the boot.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Diagnostics {
+    /// Merge numbers no row holds and no mark explains: they stay empty and are
+    /// never reissued.
+    pub empty_merge_numbers: Vec<i64>,
+    /// Homes whose claims were skipped, each with its claim count. The rows stay
+    /// in the old tables.
+    pub skipped_homes: Vec<(String, usize)>,
+    /// Pointers that name nothing the store holds, imported as written.
+    pub dangling_pointers: Vec<DanglingPointer>,
+    /// Key writes whose claim no row holds, each by its thing, key and place. The
+    /// rows stay in the old tables.
+    pub skipped_key_writes: Vec<String>,
+}
+
+/// **One stored pointer that names nothing**, where it was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DanglingPointer {
+    pub table: &'static str,
+    pub row: String,
+    pub column: String,
+    pub value: String,
+}
+
 /// **Import today's claims once.** Appends nothing when the log already holds a
 /// claims event.
 pub async fn import_claims_once(
@@ -82,9 +107,11 @@ async fn import_in_job(
     stage_the_import(writer, pool, events, at).await?;
     Ok(Imported::Done {
         events: mapped,
-        empty_merge_numbers,
-        skipped_homes: read.skipped_homes,
-        dangling_pointers: read.dangling_pointers,
-        skipped_key_writes: read.skipped_key_writes,
+        diagnostics: Diagnostics {
+            empty_merge_numbers,
+            skipped_homes: read.skipped_homes,
+            dangling_pointers: read.dangling_pointers,
+            skipped_key_writes: read.skipped_key_writes,
+        },
     })
 }

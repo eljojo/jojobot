@@ -52,8 +52,3 @@ fate = "delete"
 paths = ["crates/jojobot-adapters/src/fold/claims_view.rs"]
 step = "9.3.6"
 fate = "move"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/writer/requests.rs"]
-step = "9.3.6"
-fate = "move"

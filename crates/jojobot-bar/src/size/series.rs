@@ -930,7 +930,7 @@ mod real;
             ("observe/teachings.rs", Some(0)),
             ("search/decorators.rs", Some(0)),
             ("fold/claims_view.rs", Some(2)),
-            ("writer/requests.rs", Some(3)),
+            ("writer/requests.rs", None),
             ("fold/mod.rs", None),
             ("dolt/lease_note.rs", None),
             ("dolt/memory_boot.rs", None),
@@ -966,12 +966,12 @@ mod real;
         // The counts above come from the code under test, so a wrong count would
         // agree with itself. These are counted by another method (`wc -l` less the
         // gated lines, found with `awk`): two files with no test code.
-        for (path, lines) in [("observe/teachings.rs", 44), ("writer/requests.rs", 265)] {
+        for (path, lines) in [("observe/teachings.rs", 44), ("writer/requests.rs", 220)] {
             assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
         }
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
         let (delete, mv) = (Fate::Delete, Fate::Move);
-        assert_eq!(fates, vec![delete, delete, mv, mv]);
+        assert_eq!(fates, vec![delete, delete, mv]);
     }
 
     /// A glob that matches nothing counts 0 without a word, so a typo in the

@@ -95,7 +95,7 @@ async fn a_commit_seals_the_emitted_claims_with_the_requests_ledger_event() {
                     scope(),
                     request::armed(async {
                         let tx = pool.begin().await.unwrap();
-                        sql::emit(created()).unwrap();
+                        sql::emitted::emit(created()).unwrap();
                         requests::commit(tx, &Clock::default(), || "{}".into())
                             .await
                             .unwrap();
@@ -144,7 +144,7 @@ async fn a_commit_with_no_request_id_seals_the_claims_alone() {
         writer
             .run(async move {
                 let tx = pool.begin().await.unwrap();
-                sql::emit(created()).unwrap();
+                sql::emitted::emit(created()).unwrap();
                 requests::commit(tx, &Clock::default(), || "{}".into())
                     .await
                     .unwrap();
@@ -192,7 +192,7 @@ async fn events_emitted_in_a_rolled_back_transaction_are_not_sealed_by_the_next(
         writer
             .run(async move {
                 let tx = pool.begin().await.unwrap();
-                sql::emit(created()).unwrap();
+                sql::emitted::emit(created()).unwrap();
                 tx.rollback().await.unwrap();
                 Box::pin(request::within(
                     scope(),
@@ -227,5 +227,5 @@ async fn events_emitted_in_a_rolled_back_transaction_are_not_sealed_by_the_next(
 /// job to seal.
 #[tokio::test]
 async fn an_emission_outside_a_writer_job_is_refused() {
-    assert!(sql::emit(created()).is_err());
+    assert!(sql::emitted::emit(created()).is_err());
 }
