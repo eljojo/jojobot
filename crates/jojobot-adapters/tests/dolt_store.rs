@@ -5595,7 +5595,7 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
     if merged {
         folded
             .writes
-            .merge(&alpha, &beta, None, date(2026, 9, 2), &beta, None)
+            .merge(&alpha, &beta, None, date(2026, 9, 2), &bot, None)
             .await
             .expect("the merge lands");
     }

@@ -89,7 +89,19 @@ pub(super) fn creating(
     handle: &str,
     badge: &str,
 ) -> Vec<jojobot_domain::log::Event<ClaimEvent>> {
-    let new = NewEntity::new(EntityId(handle.into()), handle, "fixture");
+    creating_under(seam, handle, badge, None)
+}
+
+/// **A thing created under `parent`**: a role object is the child of the bot that
+/// owns it, and only that bot or a head of the chart may merge it.
+pub(super) fn creating_under(
+    seam: &Seam,
+    handle: &str,
+    badge: &str,
+    parent: Option<&str>,
+) -> Vec<jojobot_domain::log::Event<ClaimEvent>> {
+    let mut new = NewEntity::new(EntityId(handle.into()), handle, "fixture");
+    new.parent = parent.map(|parent| EntityId(parent.into()));
     let (events, _) = seam
         .read_claims(|state| {
             jojobot_domain::log::claims::entity_write::prepare_add_entity(
@@ -2949,12 +2961,12 @@ async fn merge_of_a_role_clears_the_heartbeat_home_of_the_folded_role() {
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    for (handle, badge) in [
-        ("bot:homer", "badge-b"),
-        ("role:alpha", "badge-1"),
-        ("role:beta", "badge-2"),
+    for (handle, badge, parent) in [
+        ("bot:homer", "badge-b", None),
+        ("role:alpha", "badge-1", Some("bot:homer")),
+        ("role:beta", "badge-2", Some("bot:homer")),
     ] {
-        seam.submit(vec![], creating(&seam, handle, badge), at(1))
+        seam.submit(vec![], creating_under(&seam, handle, badge, parent), at(1))
             .await
             .expect("the thing commits");
     }
@@ -3022,7 +3034,8 @@ async fn a_refused_merge_of_a_role_tells_the_heartbeat_home_nothing() {
 #[tokio::test]
 async fn a_row_of_a_folded_role_is_not_served_as_the_survivors_renewal_after_a_reboot() {
     let (writes, _reads, seam, log, home) = writes_over_a_role().await;
-    seam.submit(vec![], creating(&seam, "role:beta", "badge-2"), at(3))
+    let beta = creating_under(&seam, "role:beta", "badge-2", Some("bot:homer"));
+    seam.submit(vec![], beta, at(3))
         .await
         .expect("the folded role commits");
     writes
