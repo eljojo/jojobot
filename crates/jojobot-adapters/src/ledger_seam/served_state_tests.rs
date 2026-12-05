@@ -25,7 +25,7 @@ async fn seam_readers_overlap_while_apply_waits() {
     let seam = booted(&InMemoryLog::default()).await;
     let claims = super::logstore_tests::creating(&seam, "person:alpha", "alpha");
     let runtime = tokio::runtime::Handle::current();
-    let waits = seam_histogram(0, "count");
+    let waits = seam_histogram(0, "served_read", "count");
     let (started, start) = mpsc::channel();
     let (finished, finish) = mpsc::channel();
     let (applied, apply_done) = mpsc::channel();
@@ -57,20 +57,20 @@ async fn seam_readers_overlap_while_apply_waits() {
     writer.join().unwrap();
     assert!(elapsed.is_ok(), "B waited for A: {elapsed:?}");
     assert!(elapsed.unwrap() < Duration::from_millis(50));
-    assert!(seam_histogram(0, "count") > waits);
+    assert!(seam_histogram(0, "served_read", "count") > waits);
     assert!(early_apply.is_err(), "apply passed a held reader");
     assert!(apply_done.recv().unwrap().duration_since(start) >= Duration::from_millis(200));
 }
 
-fn seam_histogram(index: usize, suffix: &str) -> f64 {
+fn seam_histogram(index: usize, site: &'static str, suffix: &str) -> f64 {
     let family = &crate::observe::SEAM_LOCK_HISTOGRAMS[index];
-    drop(family.get_or_create(&[("site", "served_read")]));
+    drop(family.get_or_create(&[("site", site)]));
     let mut registry = prometheus_client::registry::Registry::default();
     registry.register("seam", "", family.clone());
     let mut text = String::new();
     prometheus_client::encoding::text::encode(&mut text, &registry).unwrap();
     text.lines()
-        .find(|line| line.starts_with(&format!("seam_{suffix}{{site=\"served_read\"}} ")))
+        .find(|line| line.starts_with(&format!("seam_{suffix}{{site=\"{site}\"}} ")))
         .unwrap_or_else(|| panic!("missing {suffix}: {text}"))
         .split_whitespace()
         .last()
@@ -82,11 +82,46 @@ fn seam_histogram(index: usize, suffix: &str) -> f64 {
 #[tokio::test]
 async fn seam_hold_histogram_measures_the_callback() {
     let seam = booted(&InMemoryLog::default()).await;
-    let before = seam_histogram(1, "sum");
+    let before = seam_histogram(1, "served_read", "sum");
     assert!(seam.read_claims_served(&mut |_| {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }));
-    assert!(seam_histogram(1, "sum") - before >= 0.020);
+    assert!(seam_histogram(1, "served_read", "sum") - before >= 0.020);
+}
+
+/// **The apply hold ends with the guard.** A publish kept waiting after the State
+/// holds the write adds nothing to the apply hold sample.
+#[tokio::test(flavor = "multi_thread")]
+async fn apply_hold_ends_before_a_slow_publish() {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let seam = booted(&InMemoryLog::default()).await;
+    let claims = super::logstore_tests::creating(&seam, "person:alpha", "alpha");
+    let writer = Writer::default();
+    let (holding, held) = mpsc::channel();
+    let holder = writer.clone();
+    let publication = std::thread::spawn(move || {
+        let _pending = holder.hold_publication();
+        holding.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    held.recv().unwrap();
+    let before = seam_histogram(1, "apply", "sum");
+    let began = Instant::now();
+    writer
+        .run(async move { seam.submit(vec![], claims, super::fixtures::at(1)).await })
+        .await
+        .expect("the write commits");
+    let write = began.elapsed();
+    let hold = seam_histogram(1, "apply", "sum") - before;
+    publication.join().unwrap();
+    // The write waited on the held publication, so the case is about a slow publish.
+    assert!(
+        write >= Duration::from_millis(250),
+        "the publish did not wait: {write:?}"
+    );
+    assert!(hold < 0.150, "the apply hold counted the publish: {hold}s");
 }
 
 /// A heartbeat home a case takes down and counts the reads of.

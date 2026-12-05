@@ -42,7 +42,7 @@ pub trait Subscriber: Send + Sync {
 #[derive(Default)]
 pub(super) struct Publication {
     subscribers: Mutex<Vec<Weak<dyn Subscriber>>>,
-    pending: Mutex<Vec<Change>>,
+    pub(super) pending: Mutex<Vec<Change>>,
 }
 
 impl Publication {

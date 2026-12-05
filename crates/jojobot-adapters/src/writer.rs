@@ -165,6 +165,11 @@ impl Writer {
         self.0.publication.record(change);
     }
 
+    #[cfg(test)]
+    pub(crate) fn hold_publication(&self) -> std::sync::MutexGuard<'_, Vec<publish::Change>> {
+        self.0.publication.pending.lock().expect("pending lock")
+    }
+
     /// Put a rail in the state a commit of unknown outcome leaves it in, for a case
     /// that reads while the recovery has not run.
     #[cfg(any(test, feature = "testing"))]

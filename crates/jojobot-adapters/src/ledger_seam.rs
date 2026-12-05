@@ -385,7 +385,7 @@ impl Seam {
         imported: bool,
         last: Position,
     ) {
-        let (mut held, _hold) = self.lock_mut("apply");
+        let (mut held, hold) = self.lock_mut("apply");
         for event in events {
             if let Err(error) = held.projection.ledger.apply(event) {
                 // The events were built from this state, so this does not happen;
@@ -418,7 +418,7 @@ impl Seam {
             }
         }
         held.applied = last;
-        drop(held);
+        drop((held, hold));
         if let Some(writer) = Writer::current() {
             writer.publish(crate::writer::publish::Change::Appended(
                 jojobot_domain::log::Range {
