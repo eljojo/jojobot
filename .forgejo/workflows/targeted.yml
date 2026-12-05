@@ -8,7 +8,8 @@
 # To regenerate the kept room ledger, add "ledger_update":"true" with crate jojobot-exercise
 # and FILTER the_kept_ledger_is_the_one_the_shipped_rooms_make: the run returns the
 # rewritten crates/jojobot-exercise/ledger/room-assertions.tsv as an artifact.
-# A selection that records the deployed store cold adds "recording":"true" for a longer limit.
+# A ledger update gets the longer limit; any other selection that records the deployed
+# store cold adds "recording":"true" for it.
 # This workflow is never a proof of the release gate.
 name: targeted
 
@@ -47,8 +48,9 @@ concurrency:
 jobs:
   targeted:
     runs-on: nix
-    # A cold recording of the deployed store takes as long as the gate's boot-store job allows.
-    timeout-minutes: ${{ forgejo.event.inputs.recording == 'true' && 200 || 60 }}
+    # A cold recording of the deployed store, and a ledger update, take as long as the
+    # gate's boot-store job allows.
+    timeout-minutes: ${{ (forgejo.event.inputs.recording == 'true' || forgejo.event.inputs.ledger_update == 'true') && 200 || 60 }}
     env:
       CRATE: ${{ forgejo.event.inputs.crate }}
       FILTER: ${{ forgejo.event.inputs.FILTER }}

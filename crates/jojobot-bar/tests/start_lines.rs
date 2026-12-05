@@ -720,10 +720,10 @@ fn targeted_dispatch_regenerates_the_kept_ledger_on_request() {
 }
 
 /// **A cold recording of the deployed store outlasts an ordinary targeted run**, so
-/// the dispatch that asks for one is given the time the gate's own recording job
-/// has, and every other dispatch keeps the short limit.
+/// a dispatch that asks for a recording or for a ledger update is given the time
+/// the gate's own recording job has, and every other dispatch keeps the short limit.
 #[test]
-fn targeted_dispatch_gives_a_recording_the_gate_recording_jobs_time() {
+fn targeted_dispatch_gives_a_recording_or_a_ledger_update_the_gate_recording_jobs_time() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join(".forgejo/workflows/targeted.yml")).unwrap();
     let inputs = text.split_once("\nconcurrency:").unwrap().0;
@@ -741,7 +741,9 @@ fn targeted_dispatch_gives_a_recording_the_gate_recording_jobs_time() {
         .to_string();
     assert_eq!(
         limit,
-        format!("${{{{ forgejo.event.inputs.recording == 'true' && {gate_limit} || 60 }}}}")
+        format!(
+            "${{{{ (forgejo.event.inputs.recording == 'true' || forgejo.event.inputs.ledger_update == 'true') && {gate_limit} || 60 }}}}"
+        )
     );
 }
 
