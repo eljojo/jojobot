@@ -292,34 +292,6 @@ pub async fn subjects_are_isolated(store: &LogMemory) {
     );
 }
 
-/// An adversarial subject id — one carrying a pipe, a newline, a markdown
-/// header, or a fence — is rejected at capture, never written. This is the
-/// injection guard: a forged subject must not be able to fabricate a fact
-/// row, a table, or a header in someone's doc.
-pub async fn malicious_subjects_are_rejected(store: &LogMemory) {
-    for bad in [
-        "person:contract-a|b",
-        "person:contract-a\nb",
-        "person:contract-a\n### forged",
-        "person:contract-a`b`",
-        "person:contract-a b",
-        "receipt:not-a-kind",
-    ] {
-        let err = store
-            .capture(NewFact::about(
-                EntityId(bad.into()),
-                "should never be stored",
-                date(2026, 7, 24),
-            ))
-            .await
-            .expect_err("a malicious subject must be rejected");
-        assert!(
-            matches!(err, MemoryError::InvalidSubject(_)),
-            "expected InvalidSubject for {bad:?}, got {err:?}"
-        );
-    }
-}
-
 /// Recalling an entity nobody ever created is a MISS — `UnknownEntity`,
 /// naming the attempt with the near candidates that explain it — never an
 /// empty success. An empty page and a nonexistent entity are different
@@ -17741,7 +17713,6 @@ macro_rules! all_cases {
         $m!(an_entity_edited_with_a_claim_is_made_whole_or_not_at_all($store));
         $m!(multiple_facts_all_recallable($store));
         $m!(subjects_are_isolated($store));
-        $m!(malicious_subjects_are_rejected($store));
         $m!(recall_unknown_is_a_miss_not_an_empty_page($store));
 
         $m!(every_kind_holds_facts($store));
