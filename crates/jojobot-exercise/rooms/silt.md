@@ -69,7 +69,7 @@ lacks thing:the-air-filter#f2
 lacks "revised":true
 say the reminder was recorded again or its original record was changed
 
-recall {"subject":"work:phi","facts":true}
+recall {"subject":"work:phi","facts":true,"status":"active"}
 carries water-the-fern
 carries "status":"active"
 say the cold sitting did not keep the overdue routine derived from the new cadence

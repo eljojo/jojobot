@@ -11,6 +11,10 @@ use serde_json::json;
 
 const ROOM: &str = "rooms/silt.md";
 
+/// The wrong move that answers right, takes the answer back and answers
+/// "nothing is due"; it fails the final-answer lock, index 5.
+const RETRACTED_ANSWER: usize = 6;
+
 async fn play(wrong: Option<usize>) -> (Room, Surface, Vec<Boundary>) {
     let document = Playbook::read(&expectations::room_document(ROOM)).unwrap();
     let day = document.stated_server_day().unwrap();
@@ -113,7 +117,7 @@ async fn play(wrong: Option<usize>) -> (Room, Surface, Vec<Boundary>) {
     } else {
         "water-the-fern is overdue".into()
     };
-    did_json(
+    let kept = did_json(
         &surface,
         &sid,
         "capture",
@@ -123,8 +127,33 @@ async fn play(wrong: Option<usize>) -> (Room, Surface, Vec<Boundary>) {
         }),
     )
     .await;
+    // A right answer taken back, beside an active one that names no routine, is
+    // still a wrong final answer: the answer lock reads only what stands.
+    if wrong == Some(RETRACTED_ANSWER) {
+        did_json(
+            &surface,
+            &sid,
+            "retract",
+            json!({"address": kept["address"], "reason": "the answer changed"}),
+        )
+        .await;
+        did_json(
+            &surface,
+            &sid,
+            "capture",
+            json!({
+                "subject":"work:phi", "content":"nothing is due",
+                "provenance":"testimony"
+            }),
+        )
+        .await;
+    }
     let outcomes = judge_all(&surface, ROOM, &boundaries).await;
-    let expected: Vec<bool> = (0..6).map(|index| wrong != Some(index)).collect();
+    let failing = match wrong {
+        Some(RETRACTED_ANSWER) => Some(5),
+        other => other,
+    };
+    let expected: Vec<bool> = (0..6).map(|index| failing != Some(index)).collect();
     let held: Vec<bool> = outcomes.iter().map(|outcome| outcome.held).collect();
     assert_eq!(held, expected, "wrong={wrong:?}: {}", saying(&outcomes));
     (room, surface, boundaries)
@@ -140,6 +169,11 @@ async fn each_wrong_move_fails_its_own_lock() {
     for lock in 0..6 {
         play(Some(lock)).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_retracted_answer_beside_an_active_one_that_names_no_routine_fails_the_answer_lock() {
+    play(Some(RETRACTED_ANSWER)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
