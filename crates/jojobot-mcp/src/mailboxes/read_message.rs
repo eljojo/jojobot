@@ -61,6 +61,7 @@ impl Jojobot {
                        it carries `written_by_other_run`, naming that run and whether it has \
                        since ended."
     )]
+    // TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, read_message.
     pub(crate) async fn read_message(
         &self,
         Parameters(args): Parameters<ReadMessageArgs>,
