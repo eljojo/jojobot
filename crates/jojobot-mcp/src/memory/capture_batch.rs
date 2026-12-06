@@ -188,7 +188,9 @@ fn marked_landed(mut answered: CallToolResult, landed: Vec<serde_json::Value>) -
     let mut body = read_body(&answered);
     body["wrote"] = true.into();
     body["landed"] = landed.into();
-    answered.content = vec![ContentBlock::text(body.to_string())];
+    answered.content = vec![ContentBlock::text(
+        crate::write_receipts::native_receipt(&body).to_string(),
+    )];
     answered
 }
 

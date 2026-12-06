@@ -98,7 +98,9 @@ pub(crate) fn mark_ended_key(result: CallToolResult, kind: &str) -> CallToolResu
             continue;
         };
         body.insert(ENDED_KEY.into(), kind.into());
-        *block = ContentBlock::text(serde_json::Value::Object(body).to_string());
+        *block = ContentBlock::text(
+            crate::write_receipts::native_receipt(&serde_json::Value::Object(body)).to_string(),
+        );
         break;
     }
     result
