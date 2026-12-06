@@ -2784,13 +2784,23 @@ mod tests {
                 domains: &[String],
                 select: jojobot_domain::teaching::ContactSelection,
                 at: jiff::Timestamp,
-            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError>
+            {
                 self.0.select_contacts(sid, domains, select, at).await
             }
-            async fn has_contact(&self, sid: &jojobot_domain::session::Sid, domain: &str) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+            async fn has_contact(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domain: &str,
+            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
                 self.0.has_contact(sid, domain).await
             }
-            async fn taught(&self) -> Result<Option<Vec<(jojobot_domain::session::Sid, String)>>, jojobot_domain::teaching::TeachingError> {
+            async fn taught(
+                &self,
+            ) -> Result<
+                Option<Vec<(jojobot_domain::session::Sid, String)>>,
+                jojobot_domain::teaching::TeachingError,
+            > {
                 self.0.taught().await
             }
             async fn forget(&self, _sid: &Sid) -> Result<(), TeachingError> {
@@ -2945,13 +2955,23 @@ mod tests {
                 domains: &[String],
                 select: jojobot_domain::teaching::ContactSelection,
                 at: jiff::Timestamp,
-            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError>
+            {
                 self.0.select_contacts(sid, domains, select, at).await
             }
-            async fn has_contact(&self, sid: &jojobot_domain::session::Sid, domain: &str) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+            async fn has_contact(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domain: &str,
+            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
                 self.0.has_contact(sid, domain).await
             }
-            async fn taught(&self) -> Result<Option<Vec<(jojobot_domain::session::Sid, String)>>, jojobot_domain::teaching::TeachingError> {
+            async fn taught(
+                &self,
+            ) -> Result<
+                Option<Vec<(jojobot_domain::session::Sid, String)>>,
+                jojobot_domain::teaching::TeachingError,
+            > {
                 self.0.taught().await
             }
             async fn forget(&self, _sid: &Sid) -> Result<(), TeachingError> {
@@ -3026,13 +3046,23 @@ mod tests {
                 domains: &[String],
                 select: jojobot_domain::teaching::ContactSelection,
                 at: jiff::Timestamp,
-            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError> {
+            ) -> Result<std::collections::BTreeSet<String>, jojobot_domain::teaching::TeachingError>
+            {
                 self.0.select_contacts(sid, domains, select, at).await
             }
-            async fn has_contact(&self, sid: &jojobot_domain::session::Sid, domain: &str) -> Result<bool, jojobot_domain::teaching::TeachingError> {
+            async fn has_contact(
+                &self,
+                sid: &jojobot_domain::session::Sid,
+                domain: &str,
+            ) -> Result<bool, jojobot_domain::teaching::TeachingError> {
                 self.0.has_contact(sid, domain).await
             }
-            async fn taught(&self) -> Result<Option<Vec<(jojobot_domain::session::Sid, String)>>, jojobot_domain::teaching::TeachingError> {
+            async fn taught(
+                &self,
+            ) -> Result<
+                Option<Vec<(jojobot_domain::session::Sid, String)>>,
+                jojobot_domain::teaching::TeachingError,
+            > {
                 self.0.taught().await
             }
             async fn forget(&self, sid: &Sid) -> Result<(), TeachingError> {
@@ -3921,5 +3951,40 @@ mod tests {
             answer.get("over_the_ceiling").is_some(),
             "an answer over the ceiling says so: {shipped} characters"
         );
+    }
+
+    /// **The session block is one core layer under `session`**: a fresh boot
+    /// carries its new key and public run name.
+    #[tokio::test]
+    async fn the_session_block_has_a_core_layer_with_a_fresh_run() {
+        use crate::answer::compose::Kind;
+        let jojobot = with_sessions();
+        make_bot(&jojobot, "gamma").await;
+        let bot = EntityId("bot:gamma".into());
+        let at = jojobot.clock().now();
+        let layers = jojobot
+            .attach_layers(&bot, None, Answering::Nothing, None, None, at)
+            .await
+            .expect("a boot of a bot with no run");
+        assert_eq!(layers.len(), 1, "{layers:?}");
+        assert_eq!((layers[0].name, layers[0].kind), ("session", Kind::Core));
+        assert_eq!(layers[0].body["available"], true);
+        assert_eq!(layers[0].body["resumed"], false);
+        let key = layers[0].body["sid"].as_str().expect("new session key");
+        let run = layers[0].body["run"].as_str().expect("public run name");
+        let held = jojobot.registry.lookup_key(key).expect("a registered run");
+        assert_eq!(held.name.as_str(), run);
+
+        let refused = jojobot
+            .attach_layers(
+                &bot,
+                Some("0123456789"),
+                Answering::WrapCode,
+                None,
+                None,
+                at,
+            )
+            .await;
+        assert!(refused.is_err() || refused.as_ref().is_ok_and(|l| l.len() == 1));
     }
 }

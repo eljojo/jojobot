@@ -4,7 +4,7 @@
 //! text and the same snapshot; it does not open a second way in. The one call
 //! site is the point, and `there_is_exactly_one_orientation_verb` counts it.
 
-use super::instance_zone::{InstanceZone, ZoneFrom, zone_answer};
+use super::instance_zone::{InstanceZone, ZoneFrom, zone_layers};
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Tier};
 
@@ -688,10 +688,10 @@ impl Jojobot {
                 running
             }
             Some(bot) => match self
-                .attach(bot, resume, answering, timezone, today, offered_at)
+                .attach_layers(bot, resume, answering, timezone, today, offered_at)
                 .await
             {
-                Ok(session) => session,
+                Ok(mut layers) => layers.remove(0).body,
                 // A handle that addresses nothing stops the whole answer.
                 // Handing back orientation around it would bury the one thing
                 // the caller has to act on.
@@ -831,7 +831,7 @@ impl Jojobot {
                     }
                 });
             }
-            let mut trust = self.trust_of_a_boot(redeemed).await;
+            let mut trust = self.trust_layers(redeemed).await.remove(0).body;
             if let (Some(_), None, Some(obj)) = (redeem, sid.as_deref(), trust.as_object_mut()) {
                 // **Why nothing was spent**, as a word a caller branches on: the
                 // boot was handed a choice, or the session store was down and no
@@ -862,7 +862,7 @@ impl Jojobot {
         }
         // **Which zone this boot used, and where it came from**, read from the
         // run once it is bound: a resume that sent none keeps its own.
-        let timezone_answer = {
+        let timezone_layers = {
             let resumed = session
                 .get("resumed")
                 .and_then(|v| v.as_bool())
@@ -873,17 +873,17 @@ impl Jojobot {
                 .and_then(|key| self.registry.lookup_key(key))
                 .and_then(|handle| handle.zone);
             match (timezone, resumed, run_zone.as_deref()) {
-                (Some(sent), _, _) => zone_answer(Some(sent), ZoneFrom::Session, &instance_zone),
-                (None, true, Some(own)) => zone_answer(Some(own), ZoneFrom::Run, &instance_zone),
+                (Some(sent), _, _) => zone_layers(Some(sent), ZoneFrom::Session, &instance_zone),
+                (None, true, Some(own)) => zone_layers(Some(own), ZoneFrom::Run, &instance_zone),
                 (None, _, _) => match instance_zone.name() {
-                    Some(name) => zone_answer(Some(name), ZoneFrom::Instance, &instance_zone),
-                    None => zone_answer(None, ZoneFrom::Default, &instance_zone),
+                    Some(name) => zone_layers(Some(name), ZoneFrom::Instance, &instance_zone),
+                    None => zone_layers(None, ZoneFrom::Default, &instance_zone),
                 },
             }
         };
         // **Who the operator is, in one line**, read from the instance's record
         // beside the zone. It is measured in the floor below like the zone is.
-        let operator_answer = self.operator_answer().await;
+        let operator_layers = self.operator_layers().await;
         // **ONE declared ceiling for the WHOLE answer** — [`text::BOOT_ANSWER`]
         // — not for its prose alone (rule 138's own bar: a payload the client
         // cannot read, not a field inside it). Measure the FLOOR first:
@@ -926,8 +926,8 @@ impl Jojobot {
                 &carried,
                 self.stated_clock().map(|layer| layer.body),
                 InstanceLines {
-                    timezone: &timezone_answer,
-                    operator: &operator_answer,
+                    timezone: &timezone_layers[0].body,
+                    operator: &operator_layers[0].body,
                     skills: &skills_listed,
                 },
             );
@@ -973,7 +973,6 @@ impl Jojobot {
             "skills": skills_listed,
             "snapshot": snapshot,
             "identity": identity,
-            "session": session,
             // **The handle you arrived with, and the one this call hands you,
             // are two different things** — so they are two fields. `session` is
             // the run this door just started or picked up; this says what the
@@ -984,12 +983,6 @@ impl Jojobot {
             // ordinary answer and means the real clock; present is the
             // exception, and a session reads it before it writes anything.
             "clock": self.stated_clock().map(|layer| layer.body),
-            // **The zone this boot answered days in, and who named it** — the
-            // session, the instance, the run it resumed, or neither.
-            "timezone": timezone_answer,
-            // **The operator, by the handle a `waiting_on` holds**, or one
-            // sentence saying there is no entity yet and how to make one.
-            "operator": operator_answer,
         });
         // **`brief` needs no note — the caller set that flag and already
         // knows why.** Every other reason an answer carries less than the
@@ -997,7 +990,13 @@ impl Jojobot {
         // a named boot's core-only is a rule, and an anonymous boot's cut
         // names exactly which units were left out.
         let layer = |name, body| Layer::new(name, Kind::Core, Tier::High, "start_here", body);
-        let mut layers = Vec::new();
+        let mut layers = vec![layer("session", session)];
+        // **The zone this boot answered days in, and who named it** — the
+        // session, the instance, the run it resumed, or neither.
+        layers.extend(timezone_layers);
+        // **The operator, by the handle a `waiting_on` holds**, or one
+        // sentence saying there is no entity yet and how to make one.
+        layers.extend(operator_layers);
         if !brief && let Some(note) = essay.note {
             layers.push(layer("orientation_note", note.into()));
         }
@@ -1007,9 +1006,7 @@ impl Jojobot {
         if let Some(left_out) = left_out {
             layers.push(layer("left_out", left_out));
         }
-        if let Some(block) = reads.block() {
-            layers.push(layer("reads_left", block));
-        }
+        layers.extend(reads.block_layers());
         let answer = Answer::new(core, layers);
         let body = crate::answer::compose::compose(
             &answer,

@@ -1184,14 +1184,6 @@ pub(crate) fn fold_behind_layers(behind: Behind) -> Vec<compose::Layer> {
 /// its own.** A call that states its own day answers in that frame and needs
 /// no note — this is for the caller who sent nothing and would otherwise
 /// have no way to tell "the run already has a day" from "nothing has a day."
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-pub(crate) fn note_resumed_day(
-    body: &mut serde_json::Value,
-    started_on: Option<jiff::civil::Date>,
-) {
-    write_legacy_layers(body, resumed_day_layers(started_on));
-}
-
 pub(crate) fn resumed_day_layers(started_on: Option<jiff::civil::Date>) -> Vec<compose::Layer> {
     let note = match started_on {
         Some(day) => format!("This run is in {day}, set by an earlier call."),

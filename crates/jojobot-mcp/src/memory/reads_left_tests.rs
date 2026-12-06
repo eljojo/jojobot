@@ -774,3 +774,51 @@ async fn a_half_cleared_schedule_keeps_and_reports_the_remaining_fields() {
     assert!(!fields.contains_key("cadence_days") && !fields.contains_key("advances_from"));
     assert!(receipt.get("reads_left").is_none(), "{receipt}");
 }
+
+/// **The layers twins serve what the old block functions serve**, under the key the
+/// boot answer carries them under, so the outer assembly can take either.
+#[tokio::test]
+async fn the_boot_blocks_have_layers_twins_that_serve_the_same_bytes() {
+    use crate::answer::{compose::Kind, write_legacy_layers};
+    let served = |layers: Vec<crate::answer::compose::Layer>| {
+        let mut body = serde_json::json!({});
+        write_legacy_layers(&mut body, layers);
+        body
+    };
+
+    // The owed sentence: one layer only when delivered mail is still owed.
+    let owed = crate::mailboxes::wire::owed_read_layers(3);
+    assert_eq!(owed.len(), 1, "{owed:?}");
+    assert_eq!((owed[0].name, owed[0].kind), ("owed", Kind::Core));
+    let mut counted = serde_json::json!({"counts": {"read": 3}});
+    crate::mailboxes::wire::note_owed_read(&mut counted);
+    assert_eq!(served(owed)["owed"], counted["owed"], "{counted}");
+    assert!(crate::mailboxes::wire::owed_read_layers(0).is_empty());
+
+    // The reads left: one layer when anything was left, none when nothing was.
+    let left = reads_left::ReadsLeft::default();
+    assert!(left.block_layers().is_empty());
+    left.left_for("status_word_note", "board fields");
+    let layers = left.block_layers();
+    assert_eq!(layers.len(), 1, "{layers:?}");
+    assert_eq!(
+        (layers[0].name, layers[0].kind),
+        (reads_left::KEY, Kind::Core)
+    );
+    assert_eq!(
+        served(layers)[reads_left::KEY],
+        left.block().expect("a block")
+    );
+
+    // The review queue: the block under `review_queue`.
+    let (healthy, _) = healthy_and_down(Down::Nothing);
+    make_bot(&healthy, "defrag").await;
+    ensure(&healthy, "thread:alpha").await;
+    let queue = healthy.review_queue_layers().await;
+    assert_eq!(queue.len(), 1, "{queue:?}");
+    assert_eq!((queue[0].name, queue[0].kind), ("review_queue", Kind::Core));
+    assert_eq!(
+        served(queue)["review_queue"],
+        healthy.review_queue_block().await.expect("a queue block")
+    );
+}

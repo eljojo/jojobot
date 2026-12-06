@@ -155,7 +155,6 @@ impl Jojobot {
     /// **Ask for a code for `bot`.** The code goes into the operator's box and
     /// nowhere else; the answer names the challenge and carries no code. The
     /// call starts no session.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     pub(crate) async fn ask_for_code(
         &self,
         bot: &EntityId,
@@ -326,8 +325,32 @@ impl Jojobot {
                 )),
             ));
         }
-        json_result(&serde_json::json!({
-            "challenge": {
+        let answer = crate::answer::compose::Answer::new(
+            serde_json::json!({}),
+            Self::challenge_layers(&handle, bot, minutes),
+        );
+        json_result(
+            &crate::answer::compose::compose(
+                &answer,
+                crate::answer::budget(),
+                &std::collections::BTreeSet::new(),
+            )
+            .served,
+        )
+    }
+
+    /// The answer to a code asked for: one core layer under `challenge`.
+    fn challenge_layers(
+        handle: &EntityId,
+        bot: &EntityId,
+        minutes: i64,
+    ) -> Vec<crate::answer::compose::Layer> {
+        vec![crate::answer::compose::Layer::new(
+            "challenge",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "start_here",
+            serde_json::json!({
                 "handle": handle,
                 "bot": bot,
                 "valid_for_minutes": minutes,
@@ -337,8 +360,8 @@ impl Jojobot {
                      code set to what they typed. It works once, and the third wrong code voids \
                      the challenge."
                 ),
-            },
-        }))
+            }),
+        )]
     }
 
     /// The refusal for a store that could not be read while a code was asked for.
@@ -539,11 +562,10 @@ impl Jojobot {
     /// **What a named boot says about trust**: the gate word, and the voucher it
     /// was given when it presented a code. A store that could not be read says
     /// so rather than naming a gate it did not read.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-    pub(crate) async fn trust_of_a_boot(
+    pub(crate) async fn trust_layers(
         &self,
         redeemed: Option<serde_json::Value>,
-    ) -> serde_json::Value {
+    ) -> Vec<crate::answer::compose::Layer> {
         let mut trust = match self.gate_is_on().await {
             Ok(true) => serde_json::json!({
                 "gate": "gated",
@@ -565,7 +587,13 @@ impl Jojobot {
         if let (Some(redeemed), Some(obj)) = (redeemed, trust.as_object_mut()) {
             obj.insert("redeemed".into(), redeemed);
         }
-        trust
+        vec![crate::answer::compose::Layer::new(
+            "trust",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "start_here",
+            trust,
+        )]
     }
 
     /// **A voucher's claim**, with the keys it was written with. Read off the
@@ -1496,5 +1524,35 @@ mod tests {
         );
         let fields = jojobot.reads.fields(&handle).await.expect("fields ok");
         assert_eq!(fields["state"], "issued", "nothing was spent: {fields:?}");
+    }
+
+    /// **A code asked for answers as a `challenge` layer, and the boot's trust as a
+    /// `trust` layer**, each under the key the answer serves today.
+    #[tokio::test]
+    async fn the_challenge_and_trust_answers_have_core_layers() {
+        use crate::answer::compose::Kind;
+        let bot = EntityId("bot:gamma".into());
+        let handle = EntityId("challenge:abcd".into());
+        let layers = Jojobot::challenge_layers(&handle, &bot, 10);
+        assert_eq!(layers.len(), 1, "{layers:?}");
+        assert_eq!((layers[0].name, layers[0].kind), ("challenge", Kind::Core));
+        assert_eq!(layers[0].body["handle"], "challenge:abcd");
+        assert_eq!(layers[0].body["bot"], "bot:gamma");
+        assert_eq!(layers[0].body["valid_for_minutes"], 10);
+        assert!(
+            layers[0].body["next"]
+                .as_str()
+                .unwrap()
+                .contains("challenge:abcd")
+        );
+
+        let jojobot = handler();
+        let plain = jojobot.trust_layers(None).await;
+        assert_eq!(plain.len(), 1, "{plain:?}");
+        assert_eq!((plain[0].name, plain[0].kind), ("trust", Kind::Core));
+        assert_eq!(plain[0].body["gate"], "ungated");
+        let redeemed = serde_json::json!({"spent": false});
+        let with = jojobot.trust_layers(Some(redeemed.clone())).await;
+        assert_eq!(with[0].body["redeemed"], redeemed);
     }
 }

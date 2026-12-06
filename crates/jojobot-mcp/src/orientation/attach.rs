@@ -44,8 +44,29 @@ impl Jojobot {
     /// A session store that is down degrades exactly as the mailbox world does:
     /// the boot still lands, and the block says jojobot does not know rather
     /// than guessing.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-    pub(crate) async fn attach(
+    /// The session block is a core layer under `session`.
+    pub(crate) async fn attach_layers(
+        &self,
+        bot: &EntityId,
+        resume: Option<&str>,
+        answering: Answering,
+        timezone: Option<&str>,
+        today: Option<jiff::civil::Date>,
+        offered_at: jiff::Timestamp,
+    ) -> Result<Vec<crate::answer::compose::Layer>, CallToolResult> {
+        let session = self
+            .attach_block(bot, resume, answering, timezone, today, offered_at)
+            .await?;
+        Ok(vec![crate::answer::compose::Layer::new(
+            "session",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "start_here",
+            session,
+        )])
+    }
+
+    async fn attach_block(
         &self,
         bot: &EntityId,
         resume: Option<&str>,
@@ -292,7 +313,9 @@ impl Jojobot {
                                 .registry
                                 .lookup_name(handle.as_str())
                                 .and_then(|h| h.day);
-                            crate::answer::note_resumed_day(&mut block, live_day);
+                            for layer in crate::answer::resumed_day_layers(live_day) {
+                                block[layer.name] = layer.body;
+                            }
                         }
                         block
                     }

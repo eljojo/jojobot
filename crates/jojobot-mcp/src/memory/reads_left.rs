@@ -53,20 +53,36 @@ impl ReadsLeft {
     /// **The block the answer carries**, or nothing when nothing was left.
     // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, memory tools/start_here.
     pub(crate) fn block(&self) -> Option<serde_json::Value> {
+        self.block_layers()
+            .into_iter()
+            .next()
+            .map(|layer| layer.body)
+    }
+
+    /// The layers twin of [`ReadsLeft::block`]: the block as a core layer under `reads_left`.
+    pub(crate) fn block_layers(&self) -> Vec<crate::answer::compose::Layer> {
         let left = self.0.lock().expect("never poisoned");
-        (!left.is_empty()).then(|| {
-            serde_json::json!({
-                "not_worked_out": left
-                    .iter()
-                    .map(|(what, read)| serde_json::json!({"what": what, "read": read}))
-                    .collect::<Vec<_>>(),
-                "note": "A read failed, so what not_worked_out names was left off, or worked \
-                         out from a default, rather than worked out from what is stored. \
-                         The answer is otherwise as it was. Send the same call again to see \
-                         whether it reads; for a boot_floor entry, retry the write or call \
-                         start_here for the bot.",
-            })
-        })
+        if left.is_empty() {
+            return Vec::new();
+        }
+        let block = serde_json::json!({
+            "not_worked_out": left
+                .iter()
+                .map(|(what, read)| serde_json::json!({"what": what, "read": read}))
+                .collect::<Vec<_>>(),
+            "note": "A read failed, so what not_worked_out names was left off, or worked \
+                     out from a default, rather than worked out from what is stored. \
+                     The answer is otherwise as it was. Send the same call again to see \
+                     whether it reads; for a boot_floor entry, retry the write or call \
+                     start_here for the bot.",
+        });
+        vec![crate::answer::compose::Layer::new(
+            KEY,
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "start_here",
+            block,
+        )]
     }
 
     /// **Put the block on a receipt** when anything was left. A receipt that already

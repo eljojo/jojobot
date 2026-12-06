@@ -185,8 +185,18 @@ impl Jojobot {
     /// is no entity yet and which two writes make one. A record that is absent
     /// and a key that is absent say the same thing. A store that cannot be read
     /// says that, and never tells the caller to name an operator.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-    pub(crate) async fn operator_answer(&self) -> serde_json::Value {
+    /// One core layer under `operator`.
+    pub(crate) async fn operator_layers(&self) -> Vec<crate::answer::compose::Layer> {
+        vec![crate::answer::compose::Layer::new(
+            "operator",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "start_here",
+            self.operator_value().await,
+        )]
+    }
+
+    async fn operator_value(&self) -> serde_json::Value {
         match self.instance_operator().await {
             Ok(Some(held)) if held.kind() != Some(EntityKind::PERSON) => {
                 operator_is_not_a_person(&held).into()
@@ -229,12 +239,22 @@ impl ZoneFrom {
 /// is kept to those two words because the anonymous boot is near its ceiling;
 /// the essay says where the operator writes a zone. A value on the record that
 /// is no zone is named, because nothing else would tell the operator it failed.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-pub(crate) fn zone_answer(
+/// One core layer under `timezone`.
+pub(crate) fn zone_layers(
     zone: Option<&str>,
     from: ZoneFrom,
     instance: &InstanceZone,
-) -> serde_json::Value {
+) -> Vec<crate::answer::compose::Layer> {
+    vec![crate::answer::compose::Layer::new(
+        "timezone",
+        crate::answer::compose::Kind::Core,
+        crate::answer::compose::Tier::High,
+        "start_here",
+        zone_value(zone, from, instance),
+    )]
+}
+
+fn zone_value(zone: Option<&str>, from: ZoneFrom, instance: &InstanceZone) -> serde_json::Value {
     let mut answer = serde_json::json!({
         "zone": zone.unwrap_or(crate::memory::parse::FALLBACK_ZONE),
         "from": from.token(),
@@ -611,5 +631,59 @@ mod tests {
         assert!(said.contains("(homer, marge)"), "{said}");
         assert!(said.contains("damage"), "{said}");
         assert!(said.contains("repair"), "{said}");
+    }
+
+    /// **The zone and operator are mandatory boot fields**, under their served keys.
+    #[tokio::test]
+    async fn the_zone_and_operator_layers_keep_the_boot_fields() {
+        use crate::answer::compose::{self, Answer, Kind};
+        let served = |layers: Vec<crate::answer::compose::Layer>| {
+            compose::compose(
+                &Answer::new(serde_json::json!({}), layers),
+                compose::Budget {
+                    layers: 1,
+                    ceiling: 1,
+                },
+                &std::collections::BTreeSet::new(),
+            )
+            .served
+        };
+        let zones = [
+            (Some("Etc/GMT+12"), ZoneFrom::Session, InstanceZone::Unset),
+            (Some("Etc/GMT+12"), ZoneFrom::Instance, InstanceZone::Unset),
+            (Some("Etc/GMT+12"), ZoneFrom::Run, InstanceZone::Unset),
+            (None, ZoneFrom::Default, InstanceZone::Unset),
+            (None, ZoneFrom::Default, InstanceZone::Unreadable),
+            (
+                None,
+                ZoneFrom::Default,
+                InstanceZone::Unresolvable("Mars/Base".into()),
+            ),
+        ];
+        for (zone, from, instance) in zones {
+            let layers = zone_layers(zone, from, &instance);
+            assert_eq!(layers.len(), 1, "{from:?}");
+            assert_eq!((layers[0].name, layers[0].kind), ("timezone", Kind::Core));
+            let body = served(layers);
+            assert_eq!(body["timezone"]["zone"], zone.unwrap_or("UTC"));
+            let expected_from = match from {
+                ZoneFrom::Session => "session",
+                ZoneFrom::Instance => "instance",
+                ZoneFrom::Run => "run",
+                ZoneFrom::Default => "default",
+            };
+            assert_eq!(body["timezone"]["from"], expected_from);
+            assert!(body.get("over_budget").is_some(), "{body}");
+        }
+        let jojobot = handler();
+        let layers = jojobot.operator_layers().await;
+        assert_eq!(layers.len(), 1, "{layers:?}");
+        assert_eq!((layers[0].name, layers[0].kind), ("operator", Kind::Core));
+        let body = served(layers);
+        let operator = body["operator"].as_str().expect("operator guidance");
+        assert!(!operator.is_empty());
+        assert!(!operator.contains(['\n', '\r']));
+        assert!(!operator.contains("  "));
+        assert!(body.get("over_budget").is_some(), "{body}");
     }
 }
