@@ -554,6 +554,7 @@ impl Jojobot {
         sid: Option<&str>,
         structured: bool,
     ) {
+        self.select_call_answer(answered, sid).await;
         self.finish_unshaped(answered, sid).await;
         if structured {
             structure(answered);
@@ -567,7 +568,10 @@ impl Jojobot {
         // First, while the refusal is as the verb wrote it: it carries the mark
         // that asks for the list of runs, and the mark is removed here.
         self.add_in_flight(answered, sid).await;
-        self.add_status_bar(answered, sid).await;
+        #[cfg(test)]
+        if !crate::write_receipts::active() {
+            self.add_status_bar(answered, sid).await;
+        }
         // **What the session holds that changed since it was served**, told on
         // whatever answer comes next, and what this answer serves held in turn.
         self.add_held_changed(answered, sid).await;

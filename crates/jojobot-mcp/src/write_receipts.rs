@@ -1,17 +1,24 @@
-//! Receipts for the four ordinary memory writes, before accounting and replay storage.
+//! Native answer selection before accounting and replay storage.
 
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 
 use crate::answer::compose::{Layer, Tier};
-use crate::memory::receipt_owner::CaptureSelection;
+use crate::memory::receipt_owner::{CaptureSelection, TeachingSelection};
 
 tokio::task_local! {
     pub(crate) static SINGLE_WRITE: Option<Call>;
 }
 
 pub(crate) fn single_write() -> bool {
+    SINGLE_WRITE
+        .try_with(|call| call.as_ref().is_some_and(|call| call.memory_write))
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+pub(crate) fn active() -> bool {
     SINGLE_WRITE.try_with(Option::is_some).unwrap_or(false)
 }
 
@@ -24,28 +31,23 @@ pub(crate) fn derived_value(key: &str, value: &Value) -> bool {
         .unwrap_or(false)
 }
 
-/// Normalize the declared memory-write receipt while its body is still native.
-/// Other calls borrow the same value without copying it.
+/// Retain the native answer and normalize only ordinary memory-write receipts.
 pub(crate) fn native_receipt(body: &Value) -> std::borrow::Cow<'_, Value> {
     SINGLE_WRITE
         .try_with(|call| match call {
-            Some(call) => {
+            Some(call) if !call.delivered() => {
                 let mut body = body.clone();
-                call.finish_body(&mut body);
-                if body["success"] == true {
-                    let layers = receipt_layers(&mut body);
-                    let mut pending = call.pending.lock().expect("a write receipt is poisoned");
-                    pending.body = Some(body.clone());
-                    pending.layers.extend(layers);
-                } else {
-                    call.pending
-                        .lock()
-                        .expect("a write receipt is poisoned")
-                        .body = None;
+                if call.memory_write {
+                    call.finish_body(&mut body);
                 }
+                let mut pending = call.pending.lock().expect("a write receipt is poisoned");
+                if call.memory_write && body["success"] == true {
+                    pending.layers.extend(receipt_layers(&mut body));
+                }
+                pending.body = Some(body.clone());
                 std::borrow::Cow::Owned(body)
             }
-            None => std::borrow::Cow::Borrowed(body),
+            _ => std::borrow::Cow::Borrowed(body),
         })
         .unwrap_or(std::borrow::Cow::Borrowed(body))
 }
@@ -54,6 +56,7 @@ pub(crate) fn native_receipt(body: &Value) -> std::borrow::Cow<'_, Value> {
 pub(crate) struct Call {
     verb: String,
     args: Map<String, Value>,
+    memory_write: bool,
     spends: Arc<Mutex<Vec<String>>>,
     pending: Arc<Mutex<Pending>>,
 }
@@ -62,7 +65,23 @@ pub(crate) struct Call {
 struct Pending {
     body: Option<Value>,
     capture: Option<CaptureSelection>,
+    selection: Option<TeachingSelection>,
     layers: Vec<Layer>,
+    delivered: bool,
+    caller: Option<crate::caller::Caller>,
+}
+
+pub(crate) fn defer_selection(selection: TeachingSelection) -> bool {
+    SINGLE_WRITE
+        .try_with(|call| {
+            let Some(call) = call else { return false };
+            call.pending
+                .lock()
+                .expect("a write receipt is poisoned")
+                .selection = Some(selection);
+            true
+        })
+        .unwrap_or(false)
 }
 
 pub(crate) fn defer_capture(receipt: CaptureSelection) {
@@ -89,18 +108,18 @@ pub(crate) fn defer_possible(possible: crate::memory::possible_subject::Possible
     });
 }
 
-pub(crate) fn defer_layer(layer: &Layer) -> bool {
+pub(crate) fn defer_layer(layer: &Layer, caller: Option<&crate::caller::Caller>) -> bool {
     if layer.domain.is_none() {
         return false;
     }
     SINGLE_WRITE
         .try_with(|call| {
             let Some(call) = call else { return false };
-            call.pending
-                .lock()
-                .expect("a write receipt is poisoned")
-                .layers
-                .push(layer.clone());
+            let mut pending = call.pending.lock().expect("a write receipt is poisoned");
+            if let Some(caller) = caller {
+                pending.caller = Some(caller.clone());
+            }
+            pending.layers.push(layer.clone());
             true
         })
         .unwrap_or(false)
@@ -110,8 +129,41 @@ pub(crate) fn teaching(body: &mut Value, domain: &'static str, text: &str) {
     let layer = crate::answer::teaching_layer(domain, Tier::Medium, "recall", text)
         .taught_once(domain)
         .outside_the_budget();
-    if !defer_layer(&layer) {
+    if !defer_layer(&layer, None) {
         crate::answer::note_teaching(body, text);
+    }
+}
+
+impl crate::Jojobot {
+    pub(crate) async fn select_call_answer(
+        &self,
+        answered: &mut crate::CallToolResponse,
+        sid: Option<&str>,
+    ) {
+        let crate::CallToolResponse::Complete(result) = answered else {
+            return;
+        };
+        let Some((selection, selected_caller)) = SINGLE_WRITE
+            .try_with(|call| call.as_ref().and_then(Call::take_selection))
+            .ok()
+            .flatten()
+        else {
+            return;
+        };
+        let selection = selection.with_status(self.status_bar_candidate(sid).await);
+        let caller = selected_caller.or_else(|| self.caller(sid).ok().flatten());
+        let body = if let Some(caller) = caller {
+            self.deliver_teaching_selection(selection, &caller).await
+        } else {
+            selection.untracked()
+        };
+        let recall = SINGLE_WRITE
+            .try_with(|call| call.as_ref().is_some_and(|call| call.verb == "recall"))
+            .unwrap_or(false);
+        if recall && let Ok(Some(caller)) = self.caller(sid) {
+            self.registry.note_shown(caller.sid.as_str(), &body);
+        }
+        result.content = vec![rmcp::model::ContentBlock::text(body.to_string())];
     }
 }
 
@@ -154,20 +206,19 @@ fn receipt_layers(body: &mut Value) -> Vec<Layer> {
 
 impl Call {
     pub(crate) fn from_request(request: &CallToolRequestParams) -> Option<Self> {
-        if request
+        let bulk = request
             .arguments
             .as_ref()
-            .is_some_and(|args| args.contains_key("entries") || args.contains_key("ticks"))
-        {
-            return None;
-        }
-        matches!(
-            request.name.as_ref(),
-            "add_entity" | "capture" | "update_fact" | "update_entity"
-        )
-        .then(|| Self {
+            .is_some_and(|args| args.contains_key("entries") || args.contains_key("ticks"));
+        let memory_write = !bulk
+            && matches!(
+                request.name.as_ref(),
+                "add_entity" | "capture" | "update_fact" | "update_entity"
+            );
+        Some(Self {
             verb: request.name.to_string(),
             args: request.arguments.clone().unwrap_or_default(),
+            memory_write,
             spends: Arc::default(),
             pending: Arc::default(),
         })
@@ -177,18 +228,42 @@ impl Call {
         self.spends.clone()
     }
 
-    pub(crate) fn take_receipt(&self) -> Option<CaptureSelection> {
+    fn delivered(&self) -> bool {
+        self.pending
+            .lock()
+            .expect("a write receipt is poisoned")
+            .delivered
+    }
+
+    pub(crate) fn add_layers(&self, layers: Vec<Layer>) {
+        self.pending
+            .lock()
+            .expect("a write receipt is poisoned")
+            .layers
+            .extend(layers);
+    }
+
+    pub(crate) fn take_selection(
+        &self,
+    ) -> Option<(TeachingSelection, Option<crate::caller::Caller>)> {
         let mut pending = self.pending.lock().expect("a write receipt is poisoned");
         let body = pending.body.take()?;
-        let mut receipt = match pending.capture.take() {
-            Some(mut receipt) => {
-                receipt.set_body(body);
-                receipt
-            }
-            None => CaptureSelection::core(body),
+        let layers = std::mem::take(&mut pending.layers);
+        let selection = if let Some(selection) = pending.selection.take() {
+            selection.with_layers(layers)
+        } else if self.memory_write && body["success"] == true {
+            let mut receipt = pending
+                .capture
+                .take()
+                .unwrap_or_else(|| CaptureSelection::core(body.clone()));
+            receipt.set_body(body);
+            receipt.add_layers(layers);
+            receipt.into_selection()
+        } else {
+            TeachingSelection::core(body).with_layers(layers)
         };
-        receipt.add_layers(std::mem::take(&mut pending.layers));
-        Some(receipt)
+        pending.delivered = true;
+        Some((selection, pending.caller.take()))
     }
 
     fn finish_body(&self, body: &mut Value) {
@@ -467,6 +542,133 @@ mod tests {
         .expect("an answer body");
         assert_ne!(body["status"], "blocked", "{body}");
         body
+    }
+
+    #[tokio::test]
+    async fn a6c_a_served_recall_selects_primary_and_alias_teachings_once() {
+        use jojobot_domain::log::{LogStore, Position};
+        let world = crate::harness::Served::plain();
+        let mut handler = crate::harness::handler_on(&world);
+        capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
+        let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+                    .await
+                    .unwrap()
+                    .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let body = served(
+            &handler,
+            "recall",
+            json!({"handle":"person:alpha", "facts":true}),
+        )
+        .await;
+        assert_eq!(body["objects"][0]["id"], "person:alpha", "{body}");
+        assert!(
+            body["teaching"]
+                .as_array()
+                .is_some_and(|notes| !notes.is_empty()),
+            "{body}"
+        );
+        assert_eq!(
+            teachings.calls.writes(),
+            1,
+            "primary and alias teachings share one selection: {:?}; {body}",
+            teachings.calls.seen()
+        );
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a6c_a_served_receipt_and_mail_pile_share_one_selection() {
+        use jojobot_domain::log::{LogStore, Position};
+        let world = crate::harness::Served::plain();
+        let mut handler = crate::harness::handler_on(&world);
+        crate::mailboxes::testing::owning(&handler, "otto").await;
+        crate::mailboxes::testing::owning(&handler, "gamma").await;
+        ensure(&handler, "person:alpha").await;
+        for _ in 0..20 {
+            crate::mailboxes::testing::send(&handler, "otto", "gamma", "the shipment landed").await;
+        }
+        handler
+            .read_mailbox(rmcp::handler::server::wrapper::Parameters(
+                crate::ReadMailboxArgs {
+                    counts_only: None,
+                    new_only: None,
+                    sid: Some(TEST_SID.into()),
+                },
+            ))
+            .await
+            .expect("read mail");
+        let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+                    .await
+                    .unwrap()
+                    .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let body = served(
+            &handler,
+            "capture",
+            json!({"subject":"person:alpha", "content":"plays chess"}),
+        )
+        .await;
+        assert!(
+            body["address"]
+                .as_str()
+                .is_some_and(|address| address.starts_with("person:alpha#")),
+            "{body}"
+        );
+        assert_eq!(
+            body["status_bar"]["mail_pile"]["read_and_not_closed"], 20,
+            "{body}"
+        );
+        assert_eq!(
+            teachings.calls.writes(),
+            1,
+            "receipt and mail pile share one selection: {:?}; {body}",
+            teachings.calls.seen()
+        );
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a6c_concurrent_recalls_teach_each_domain_once() {
+        use jojobot_domain::log::{LogStore, Position};
+        let world = crate::harness::Served::plain();
+        let mut handler = crate::harness::handler_on(&world);
+        capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
+        let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+                    .await
+                    .unwrap()
+                    .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let args = json!({"handle":"person:alpha", "facts":true});
+        let (left, right) = tokio::join!(
+            served(&handler, "recall", args.clone()),
+            served(&handler, "recall", args),
+        );
+        for body in [&left, &right] {
+            assert_eq!(body["objects"][0]["id"], "person:alpha", "{body}");
+        }
+        let notes = |body: &Value| body["teaching"].as_array().map_or(0, Vec::len);
+        assert_eq!(notes(&left) + notes(&right), 2, "{left}; {right}");
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&2));
+        assert_eq!(teachings.calls.writes(), 2, "{:?}", teachings.calls.seen());
+        assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

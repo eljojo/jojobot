@@ -848,13 +848,13 @@ impl Jojobot {
         layers: Vec<crate::answer::compose::Layer>,
     ) {
         for mut layer in layers {
+            layer.outside_budget = true;
+            if crate::write_receipts::defer_layer(&layer, caller) {
+                continue;
+            }
             if let Some(domain) = layer.domain.as_deref()
                 && !self.first_contact(domain, caller).await
             {
-                continue;
-            }
-            layer.outside_budget = true;
-            if crate::write_receipts::defer_layer(&layer) {
                 continue;
             }
             if let Some(domain) = layer.domain.as_deref()

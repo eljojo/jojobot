@@ -49,57 +49,81 @@ const MAIL_PILE_AT: usize = 20;
 
 /// **The teaching domain of that pile**, told once per session and again after a
 /// compaction, which forgets what a run was taught.
-const MAIL_PILE_DOMAIN: &str = "mail-pile";
+pub(crate) const MAIL_PILE_DOMAIN: &str = "mail-pile";
 
 pub use jojobot_query_api::words::{OwnBox, owned_box};
 
+#[derive(Clone, Default)]
+pub(crate) struct StatusBar(serde_json::Map<String, serde_json::Value>);
+
+impl StatusBar {
+    pub(crate) fn has_pile(&self) -> bool {
+        self.0.contains_key("mail_pile")
+    }
+
+    pub(crate) fn attach(
+        &self,
+        body: &mut serde_json::Value,
+        untaught: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        let Some(body) = body.as_object_mut() else {
+            return false;
+        };
+        let mut bar = self.0.clone();
+        if !untaught.contains(MAIL_PILE_DOMAIN) {
+            bar.remove("mail_pile");
+        }
+        let kept = bar.contains_key("mail_pile");
+        if !bar.is_empty() {
+            body.insert(STATUS_BAR.into(), serde_json::Value::Object(bar));
+        }
+        kept
+    }
+}
+
 impl Jojobot {
-    /// Attach the block to an answer, when there is anything to say.
-    ///
-    /// **Nothing to say means nothing added.** A block that appeared on every
-    /// answer carrying zeroes is a block a reader learns to skip, and the one
-    /// time it matters is the time it gets skipped.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, all completed tool answers.
-    pub(crate) async fn add_status_bar(&self, answered: &mut CallToolResponse, sid: Option<&str>) {
+    pub(crate) async fn status_bar_candidate(&self, sid: Option<&str>) -> StatusBar {
         let mut bar = serde_json::Map::new();
-        // **One read of the board serves both facts about the caller's box.**
+        // One board read supplies both waiting and owed counts.
         let counts = self.own_mail_counts(sid).await;
         if let Some((waiting, _)) = counts.filter(|(waiting, _)| *waiting > 0) {
             bar.insert("mail_waiting".into(), waiting.into());
         }
         if let Some((_, owed)) = counts.filter(|(_, owed)| *owed >= MAIL_PILE_AT)
-            && let Some(pile) = self.mail_pile(sid, owed).await
+            && let Some(pile) = self.mail_pile_candidate(sid, owed).await
         {
             bar.insert("mail_pile".into(), pile);
         }
         if let Some(changed) = self.charter_changed(sid).await {
             bar.insert("charter_changed".into(), changed);
         }
-        if bar.is_empty() {
-            return;
+        StatusBar(bar)
+    }
+
+    /// Adapt direct handler tests to the native status candidate.
+    #[cfg(test)]
+    pub(crate) async fn add_status_bar(&self, answered: &mut CallToolResponse, sid: Option<&str>) {
+        let bar = self.status_bar_candidate(sid).await;
+        let mut untaught = std::collections::BTreeSet::new();
+        if bar.has_pile()
+            && self
+                .first_contact(MAIL_PILE_DOMAIN, self.caller(sid).ok().flatten().as_ref())
+                .await
+        {
+            untaught.insert(MAIL_PILE_DOMAIN.into());
         }
-        // Only a completed call has an answer to ride on. The other responses
-        // are the protocol asking the client for something, and this surface
-        // does not produce them — a block added there would be attached to a
-        // question rather than to an answer.
         let CallToolResponse::Complete(result) = answered else {
             return;
         };
-        let bar = serde_json::Value::Object(bar);
         for block in &mut result.content {
             let Some(text) = block.as_text() else {
                 continue;
             };
-            // Only a JSON object has somewhere to put this. Anything else is
-            // left exactly as the verb wrote it: an answer this cannot add to
-            // is an answer it must not rewrite.
-            let Ok(serde_json::Value::Object(mut body)) =
-                serde_json::from_str::<serde_json::Value>(&text.text)
-            else {
+            let Ok(mut body) = serde_json::from_str::<serde_json::Value>(&text.text) else {
                 continue;
             };
-            body.insert(STATUS_BAR.to_string(), bar.clone());
-            *block = ContentBlock::text(serde_json::Value::Object(body).to_string());
+            bar.attach(&mut body, &untaught);
+            *block = ContentBlock::text(body.to_string());
             return;
         }
     }
@@ -213,11 +237,12 @@ impl Jojobot {
     /// one call fixes, or has more work than it can get through, which its manager
     /// should know. Said on the first answer past the threshold and again after a
     /// compaction, which forgets what a run was taught.
-    async fn mail_pile(&self, sid: Option<&str>, owed: usize) -> Option<serde_json::Value> {
+    async fn mail_pile_candidate(
+        &self,
+        sid: Option<&str>,
+        owed: usize,
+    ) -> Option<serde_json::Value> {
         let asking = self.caller(sid).ok()??;
-        if !self.first_contact(MAIL_PILE_DOMAIN, Some(&asking)).await {
-            return None;
-        }
         let manager = self
             .reads
             .fields(&asking.bot)

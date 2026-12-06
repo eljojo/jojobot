@@ -13,8 +13,6 @@ use serde_json::Value;
 
 use super::possible_subject::PossibleSubject;
 use super::unlocks::OwedUnlock;
-use rmcp::ErrorData as McpError;
-use rmcp::model::{CallToolResult, ContentBlock};
 
 use crate::answer::compose::{
     Answer, Composed, Form, Kind, LEFT_OUT_KEY, Layer, OVER_BUDGET_KEY, Tier, account_of,
@@ -53,6 +51,81 @@ impl TeachingNote {
 
 /// The key the teaching notes ride under, as every other verb serves them.
 const TEACHING_SLOT: &str = "teaching";
+
+type SelectAnswer = dyn Fn(&BTreeSet<String>) -> (Value, BTreeSet<String>) + Send + Sync;
+
+/// Owned answer data and its pure final selection cross the writer boundary together.
+#[derive(Clone)]
+pub(crate) struct TeachingSelection {
+    domains: BTreeSet<String>,
+    select: std::sync::Arc<SelectAnswer>,
+}
+
+impl TeachingSelection {
+    pub(crate) fn new(
+        domains: BTreeSet<String>,
+        select: impl Fn(&BTreeSet<String>) -> (Value, BTreeSet<String>) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            domains,
+            select: std::sync::Arc::new(select),
+        }
+    }
+
+    pub(crate) fn core(body: Value) -> Self {
+        Self::new(BTreeSet::new(), move |_| (body.clone(), BTreeSet::new()))
+    }
+
+    pub(crate) fn with_layers(self, layers: Vec<Layer>) -> Self {
+        let mut domains = self.domains.clone();
+        domains.extend(
+            layers
+                .iter()
+                .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
+        );
+        Self::new(domains, move |untaught| {
+            let (mut body, mut kept) = (self.select)(untaught);
+            if !body.is_object() {
+                return (body, kept);
+            }
+            let mut seen = kept.clone();
+            let layers: Vec<_> = layers
+                .iter()
+                .filter(|layer| {
+                    layer.domain.as_deref().is_none_or(|domain| {
+                        untaught.contains(domain) && seen.insert(domain.to_string())
+                    })
+                })
+                .cloned()
+                .collect();
+            kept.extend(
+                layers
+                    .iter()
+                    .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
+            );
+            crate::answer::write_legacy_layers(&mut body, layers);
+            (body, kept)
+        })
+    }
+
+    pub(crate) fn with_status(self, bar: crate::status_bar::StatusBar) -> Self {
+        let mut domains = self.domains.clone();
+        if bar.has_pile() {
+            domains.insert(crate::status_bar::MAIL_PILE_DOMAIN.into());
+        }
+        Self::new(domains, move |untaught| {
+            let (mut body, mut kept) = (self.select)(untaught);
+            if bar.attach(&mut body, untaught) {
+                kept.insert(crate::status_bar::MAIL_PILE_DOMAIN.into());
+            }
+            (body, kept)
+        })
+    }
+
+    pub(crate) fn untracked(&self) -> Value {
+        (self.select)(&self.domains).0
+    }
+}
 
 impl Jojobot {
     /// **The skill offers an act makes, as teaching notes**: one per skill, the
@@ -169,6 +242,27 @@ impl Jojobot {
         }
     }
 
+    pub(crate) async fn deliver_teaching_selection(
+        &self,
+        selection: TeachingSelection,
+        caller: &Caller,
+    ) -> Value {
+        let domains: Vec<_> = selection.domains.iter().cloned().collect();
+        let candidate = selection.clone();
+        match self
+            .select_receipt(caller, &domains, move |untaught| {
+                (candidate.select)(untaught)
+            })
+            .await
+        {
+            Ok(body) => body,
+            Err(error) => {
+                tracing::warn!(%error, "answer teachings could not be recorded");
+                (selection.select)(&BTreeSet::new()).0
+            }
+        }
+    }
+
     async fn select_receipt(
         &self,
         caller: &Caller,
@@ -227,6 +321,11 @@ pub(crate) struct CaptureSelection {
 }
 
 impl CaptureSelection {
+    pub(crate) fn into_selection(self) -> TeachingSelection {
+        TeachingSelection::new(self.domains(), move |untaught| {
+            self.clone().select(untaught)
+        })
+    }
     fn new(
         body: Value,
         carry_hint: bool,
@@ -519,19 +618,20 @@ impl Jojobot {
         caller: &Caller,
     ) -> Value {
         let limit = crate::settings::budget().limit();
-        let (candidate, domains, owned) = (body.clone(), spends.clone(), parts.clone());
-        match self
-            .select_receipt(caller, &spends, move |untaught| {
-                select_batch_receipt(candidate, domains, owned, limit, untaught)
-            })
-            .await
-        {
-            Ok(served) => served,
-            Err(error) => {
-                tracing::warn!(%error, "batch teachings could not be recorded");
-                select_batch_receipt(body, spends, parts.clone(), limit, &BTreeSet::new()).0
-            }
+        let (candidate, domains, owned) = (body, spends.clone(), parts.clone());
+        let selection = TeachingSelection::new(spends.into_iter().collect(), move |untaught| {
+            select_batch_receipt(
+                candidate.clone(),
+                domains.clone(),
+                owned.clone(),
+                limit,
+                untaught,
+            )
+        });
+        if crate::write_receipts::defer_selection(selection.clone()) {
+            return selection.untracked();
         }
+        self.deliver_teaching_selection(selection, caller).await
     }
 }
 
@@ -634,26 +734,13 @@ impl ServedParts {
 /// been spent, since a path that spends builds its answer through
 /// [`Jojobot::own_capture_receipt`]. A refusal, which always carries a `status`,
 /// and any other answer leave exactly as built.
-pub(crate) fn exit(answered: Result<CallToolResult, McpError>) -> Result<CallToolResult, McpError> {
-    let Ok(mut result) = answered else {
-        return answered;
-    };
-    let Some(Value::Object(body)) = result
-        .content
-        .first()
-        .and_then(|block| block.as_text())
-        .and_then(|text| serde_json::from_str::<Value>(&text.text).ok())
-    else {
-        return Ok(result);
-    };
-    let holds = |key: &str| body.contains_key(key);
+pub(crate) fn finish_native(body: Value) -> Value {
+    let holds = |key: &str| body.get(key).is_some();
     let suggestions = SUGGESTIONS.iter().filter(|(key, _)| holds(key)).count();
     if suggestions < 2 || holds("status") || holds(LEFT_OUT_KEY) || holds(OVER_BUDGET_KEY) {
-        return Ok(result);
+        return body;
     }
-    let served = compose_receipt(Value::Object(body), &[]).served;
-    result.content = vec![ContentBlock::text(served.to_string())];
-    Ok(result)
+    compose_receipt(body, &[]).served
 }
 
 /// The call that returns a left-out suggestion's ground: the thing it is about.
@@ -1041,15 +1128,7 @@ mod tests {
     /// leaves exactly as it was built.
     #[test]
     fn the_exit_chooses_between_two_suggestions_and_leaves_any_other_answer_alone() {
-        use super::exit;
-        let answer = |body: Value| {
-            let sent = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
-                body.to_string(),
-            )]);
-            let served = exit(Ok(sent)).expect("the exit answers");
-            serde_json::from_str::<Value>(&served.content[0].as_text().expect("text").text)
-                .expect("a json body")
-        };
+        let answer = super::finish_native;
         let two =
             answer(json!({"address": "thing:delta#f1", "hint": "h", "unlocks": {"steps": []}}));
         assert_eq!(two["hint"], "h", "{two}");

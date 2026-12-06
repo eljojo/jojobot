@@ -23,6 +23,14 @@ pub(crate) use descriptions::OTHER_BOT_THOUGHT;
 
 use super::*;
 use crate::answer::compose::Tier;
+
+fn json_result(body: &serde_json::Value) -> Result<CallToolResult, McpError> {
+    if crate::write_receipts::single_write() {
+        return crate::answer::json_result(body);
+    }
+    crate::answer::json_result(&super::receipt_owner::finish_native(body.clone()))
+}
+
 use crate::session::session_declined;
 use crate::teaching::{
     CHECK_IN_DATE_TEACHING, CLAIM_DIRECTION_DOMAIN, CLAIM_DIRECTION_TEACHING, CLAIM_SUBJECT_DOMAIN,
@@ -711,7 +719,7 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<CaptureArgs>,
     ) -> Result<CallToolResult, McpError> {
-        super::receipt_owner::exit(Box::pin(self.capture_answered(args)).await)
+        Box::pin(self.capture_answered(args)).await
     }
 
     /// Every answer of a capture, which `capture` sends out through the receipt

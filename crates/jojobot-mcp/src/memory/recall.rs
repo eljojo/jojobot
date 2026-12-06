@@ -4178,22 +4178,18 @@ impl Jojobot {
                 tracing::warn!(error = %e, "the moment a charter was read could not be kept");
             }
         }
-        // **The first answer to a session that returns a claim carries the claims
-        // teaching**, before the session decides how to write one. Asked of the
-        // answer as built, so a recall that returned no claim spends nothing.
-        // Added ahead of the fit, so it counts against the ceiling.
-        if returns_an_active_claim(&body)
-            && self
-                .first_contact(crate::teaching::CLAIMS_DOMAIN, caller.as_ref())
-                .await
-        {
-            crate::answer::note_teaching(&mut body, crate::teaching::CLAIMS_TEACHING);
+        // Primary teachings count against the read ceiling, so the writer
+        // filters their domains before fitting the native answer.
+        let mut primary = Vec::<(String, String)>::new();
+        if caller.is_some() && returns_an_active_claim(&body) {
+            primary.push((
+                crate::teaching::CLAIMS_DOMAIN.into(),
+                crate::teaching::CLAIMS_TEACHING.into(),
+            ));
         }
-        // **A read of a whole kind that returned enough to be worth narrowing is told,
-        // once per session for each kind, that `where` would have asked directly.** The example is
-        // built from the answer's own keys, so the domain is spent only when there is
-        // one: a session is never told something the answer cannot back.
-        if a_whole_read
+        // A broad read can teach only an example backed by its own keys.
+        if caller.is_some()
+            && a_whole_read
             && let Some(kind) = args.kind.as_deref()
             && let Some(count) = body["count"]
                 .as_u64()
@@ -4202,37 +4198,54 @@ impl Jojobot {
             && let Some((key, value)) = body["objects"]
                 .as_array()
                 .and_then(|objects| crate::teaching::where_example(objects))
-            && self
-                .first_contact(
-                    &crate::teaching::where_on_a_broad_read_domain(kind),
-                    caller.as_ref(),
-                )
-                .await
         {
-            crate::answer::note_teaching(
-                &mut body,
-                &crate::teaching::where_on_a_broad_read_teaching(kind, count, &key, &value),
-            );
+            primary.push((
+                crate::teaching::where_on_a_broad_read_domain(kind),
+                crate::teaching::where_on_a_broad_read_teaching(kind, count, &key, &value),
+            ));
         }
-        // **Room for the line that says details were left out is made before the
-        // ceiling is applied, and the count is made after it**, so the line counts
-        // the objects the answer kept and not the ones the ceiling cut.
-        wire::say_details_left_out(&mut body, wire::Marks::Keep);
-        crate::memory::ready::fit_under_ceiling(&mut body);
-        if let Some(traced) = args.history.as_deref().map(str::trim) {
-            fit_run_histories(&mut body, traced, pages_history.then_some(offset));
-        }
-        fit_recall(
-            &mut body,
-            if pages_history { 0 } else { offset - skipped },
-            args.limit.map_or(usize::MAX, |limit| limit as usize),
-            Outside {
-                before: skipped,
-                after: left_over,
-            },
-        );
-        wire::say_details_left_out(&mut body, wire::Marks::Take);
-        if let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
+        let domains = primary.iter().map(|(domain, _)| domain.clone()).collect();
+        let setting = self.call_budget(caller.as_ref());
+        let traced = args.history.as_deref().map(str::trim).map(str::to_string);
+        let limit = args.limit.map_or(usize::MAX, |limit| limit as usize);
+        let selection = super::receipt_owner::TeachingSelection::new(domains, move |untaught| {
+            crate::settings::CALL_BUDGET.sync_scope(setting, || {
+                let mut body = body.clone();
+                let mut kept = std::collections::BTreeSet::new();
+                for (domain, text) in &primary {
+                    if untaught.contains(domain) {
+                        crate::answer::note_teaching(&mut body, text);
+                        kept.insert(domain.clone());
+                    }
+                }
+                // Reserve the omission note before fitting, then count what remains.
+                wire::say_details_left_out(&mut body, wire::Marks::Keep);
+                crate::memory::ready::fit_under_ceiling(&mut body);
+                if let Some(traced) = traced.as_deref() {
+                    fit_run_histories(&mut body, traced, pages_history.then_some(offset));
+                }
+                fit_recall(
+                    &mut body,
+                    if pages_history { 0 } else { offset - skipped },
+                    limit,
+                    Outside {
+                        before: skipped,
+                        after: left_over,
+                    },
+                );
+                wire::say_details_left_out(&mut body, wire::Marks::Take);
+                (body, kept)
+            })
+        });
+        let deferred = crate::write_receipts::defer_selection(selection.clone());
+        let body = if deferred {
+            selection.untracked()
+        } else if let Some(caller) = &caller {
+            self.deliver_teaching_selection(selection, caller).await
+        } else {
+            selection.untracked()
+        };
+        if !deferred && let Some(caller) = &caller {
             self.registry.note_shown(caller.sid.as_str(), &body);
         }
         json_result(&body)

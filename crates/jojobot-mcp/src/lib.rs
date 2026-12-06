@@ -857,6 +857,19 @@ impl Jojobot {
     /// See [`ServerHandler::call_tool`], which counts what this says to.
     async fn serve_call(
         &self,
+        request: CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> (Result<CallToolResponse, McpError>, bool) {
+        let mut canonical = request.clone();
+        arguments::aliases::accept_names(&mut canonical);
+        let call = write_receipts::Call::from_request(&canonical);
+        write_receipts::SINGLE_WRITE
+            .scope(call, self.serve_call_owned(request, context))
+            .await
+    }
+
+    async fn serve_call_owned(
+        &self,
         mut request: CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> (Result<CallToolResponse, McpError>, bool) {
@@ -926,53 +939,36 @@ impl Jojobot {
         if self.caller(sid.as_deref()).ok().flatten().is_some() {
             self.read_teaching_snapshot().await;
         }
-        let receipt_call = write_receipts::Call::from_request(&request);
+        let receipt_call = write_receipts::SINGLE_WRITE.with(Clone::clone);
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         // A protocol error from the verb leaves through the `?` below and never
         // reaches `end_request`; see its note for why that is accepted.
-        let ran = write_receipts::SINGLE_WRITE
-            .scope(receipt_call.clone(), async {
-                let dispatch = async {
-                    match &scope {
-                        Some((scope, _flight)) => {
-                            jojobot_domain::request::within(scope.clone(), self.call_route(call))
-                                .await
-                        }
-                        None => self.call_route(call).await,
-                    }
-                };
-                match &receipt_call {
-                    Some(receipt) => {
-                        teaching::BATCH_SPENDS
-                            .scope(receipt.spends(), dispatch)
-                            .await
-                    }
-                    None => dispatch.await,
+        let dispatch = async {
+            match &scope {
+                Some((scope, _flight)) => {
+                    jojobot_domain::request::within(scope.clone(), self.call_route(call)).await
                 }
-            })
-            .await;
+                None => self.call_route(call).await,
+            }
+        };
+        let ran = if write_receipts::single_write() {
+            teaching::BATCH_SPENDS
+                .scope(
+                    receipt_call.as_ref().expect("a call owner").spends(),
+                    dispatch,
+                )
+                .await
+        } else {
+            dispatch.await
+        };
         let mut answered = match ran {
             Ok(answered) => answered,
             Err(error) => return (Err(error), true),
         };
-        let native = match (&receipt_call, &answered, self.caller(sid.as_deref())) {
-            (Some(receipt), CallToolResponse::Complete(result), Ok(Some(caller)))
-                if result.is_error != Some(true) =>
-            {
-                receipt.take_receipt().map(|receipt| (receipt, caller))
-            }
-            _ => None,
-        };
-        if let Some((mut receipt, caller)) = native {
-            receipt.add_layers(arguments::aliases::teaching_layers(&aliases));
-            let body = self.deliver_capture_receipt(receipt, &caller).await;
-            answered = CallToolResponse::Complete(
-                answer::json_result(&body).expect("a JSON receipt renders"),
-            );
-        } else {
-            self.teach_argument_names(&aliases, &mut answered, sid.as_deref())
-                .await;
+        if let Some(call) = &receipt_call {
+            call.add_layers(arguments::aliases::teaching_layers(&aliases));
         }
+        self.select_call_answer(&mut answered, sid.as_deref()).await;
         held::mark_call(&mut answered, &verb, reship);
         self.finish_unshaped(&mut answered, sid.as_deref()).await;
         // **What a spent id stores is the answer as the caller was told it**, so a
