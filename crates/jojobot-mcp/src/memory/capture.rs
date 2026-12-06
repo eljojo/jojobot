@@ -967,8 +967,10 @@ impl Jojobot {
                     .into(),
             );
         }
-        self.note_view_narrows_nothing(&mut body, &fact.subject)
-            .await;
+        crate::answer::write_legacy_layers(
+            &mut body,
+            self.view_narrows_nothing_layers(&fact.subject).await,
+        );
         self.note_status_word(&fact, &mut body).await;
         reads.note(&mut body);
         self.note_depends_on_read(&fact, &caller, &mut body).await;

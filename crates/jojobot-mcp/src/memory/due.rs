@@ -555,38 +555,37 @@ impl Jojobot {
     /// refused, and this tells the writer so while the keys can still be added.
     /// The keys are the ones the refusal reads (`graph::Narrowing`). Nothing is
     /// said about any other kind, nor when the store cannot answer.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, add_entity/capture/update_fact/update_entity.
-    pub(crate) async fn note_view_narrows_nothing(
+    pub(crate) async fn view_narrows_nothing_layers(
         &self,
-        body: &mut serde_json::Value,
         subject: &EntityId,
-    ) {
+    ) -> Vec<crate::answer::compose::Layer> {
         use jojobot_domain::memory::graph::{Narrowing, view_narrows};
         if subject.kind() != Some(EntityKind::VIEW) {
-            return;
+            return Vec::new();
         }
         let Ok(held) = self.reads.fields(subject).await else {
-            return;
+            return Vec::new();
         };
         if view_narrows(&held) {
-            return;
+            return Vec::new();
         }
-        if let Some(fields) = body.as_object_mut() {
-            fields.insert(
-                "narrows_nothing_note".into(),
-                format!(
-                    "{subject} holds none of the keys that narrow a view ({}), so asked as it \
-                     is, it is refused. A kind, subject, parent, answers_type or fields sent \
-                     beside it narrow it for that call.",
-                    Narrowing::view_keys().join(", ")
-                )
-                .into(),
-            );
-        }
+        vec![crate::answer::compose::Layer::new(
+            "narrows_nothing_note",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "capture",
+            format!(
+                "{subject} holds none of the keys that narrow a view ({}), so asked as it is, \
+                 it is refused. A kind, subject, parent, answers_type or fields sent beside it \
+                 narrow it for that call.",
+                Narrowing::view_keys().join(", ")
+            )
+            .into(),
+        )]
     }
 
     /// **What a thing holds right now**, read before a record is taken off it so
-    /// [`Jojobot::note_what_left`] can say what the taking-off cost. A read that
+    /// [`Jojobot::what_left_layers`] can say what the taking-off cost. A read that
     /// fails is the error, never an empty list: an empty list would claim that no
     /// key left.
     pub(crate) async fn held_by(
@@ -601,31 +600,29 @@ impl Jojobot {
     /// does not hold now.** A key the record shared with an earlier one goes back
     /// to that record's value and has not left; a key the record alone set is
     /// gone; a key that stayed on the record was never on the thing.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, update_fact/retract.
-    pub(crate) async fn note_what_left(
+    pub(crate) async fn what_left_layers(
         &self,
-        body: &mut serde_json::Value,
         subject: &EntityId,
         before: Result<
             std::collections::BTreeMap<String, String>,
             jojobot_domain::memory::MemoryError,
         >,
         reads: &super::reads_left::ReadsLeft,
-    ) {
+    ) -> Vec<crate::answer::compose::Layer> {
         // **A read that failed is named, never an empty account**: a list of no keys
         // would claim that none left the thing.
         let before = match before {
             Ok(before) => before,
             Err(e) => {
                 reads.left(super::reads_left::KEYS_LEFT_NOTE, subject, &e);
-                return;
+                return Vec::new();
             }
         };
         let after = match self.held_by(subject).await {
             Ok(after) => after,
             Err(e) => {
                 reads.left(super::reads_left::KEYS_LEFT_NOTE, subject, &e);
-                return;
+                return Vec::new();
             }
         };
         let left = before
@@ -633,7 +630,7 @@ impl Jojobot {
             .filter(|key| !after.contains_key(*key))
             .cloned()
             .collect();
-        crate::answer::note_left_the_thing(body, left);
+        crate::answer::left_the_thing_layers(left)
     }
 
     /// **Where each key of a record went**, from what the store kept rather than a

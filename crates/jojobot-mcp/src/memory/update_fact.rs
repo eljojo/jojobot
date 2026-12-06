@@ -1091,7 +1091,10 @@ impl Jojobot {
                 );
                 crate::answer::write_legacy_layers(&mut body, dropped_keys.layers());
                 if let Some(marked) = &marked {
-                    super::archive_mark::note_the_mark(&mut body, marked);
+                    crate::answer::write_legacy_layers(
+                        &mut body,
+                        super::archive_mark::marked_layers(marked),
+                    );
                 }
                 let changed = match fold_behind {
                     Some(_) => crate::changed::Changed::not_read(),
@@ -1207,11 +1210,13 @@ impl Jojobot {
                 }
                 self.note_reach_and_hint(&mut body, &fact, &own_sent, &sets_named)
                     .await;
-                self.note_view_narrows_nothing(&mut body, &fact.subject)
-                    .await;
+                crate::answer::write_legacy_layers(
+                    &mut body,
+                    self.view_narrows_nothing_layers(&fact.subject).await,
+                );
                 if let Some((subject, before)) = held_before_archive {
-                    self.note_what_left(&mut body, &subject, before, &reads)
-                        .await;
+                    let left = self.what_left_layers(&subject, before, &reads).await;
+                    crate::answer::write_legacy_layers(&mut body, left);
                 }
                 reads.note(&mut body);
                 self.note_status_word(&fact, &mut body).await;
@@ -1820,7 +1825,10 @@ impl Jojobot {
             self.dated(None, args.sid.as_deref()).await?,
         );
         if let Some(marked) = &marked {
-            super::archive_mark::note_the_mark(&mut body, marked);
+            crate::answer::write_legacy_layers(
+                &mut body,
+                super::archive_mark::marked_layers(marked),
+            );
         }
         receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);
@@ -1911,7 +1919,10 @@ impl Jojobot {
         );
         body["moved"] = moved.into();
         if let Some(marked) = &marked {
-            super::archive_mark::note_the_mark(&mut body, marked);
+            crate::answer::write_legacy_layers(
+                &mut body,
+                super::archive_mark::marked_layers(marked),
+            );
         }
         receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);

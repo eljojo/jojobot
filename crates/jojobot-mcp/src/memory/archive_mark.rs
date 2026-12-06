@@ -125,17 +125,27 @@ impl Jojobot {
 }
 
 /// **What the receipt says about the mark.**
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, update_fact archive by defrag.
-pub(crate) fn note_the_mark(body: &mut serde_json::Value, marked: &Marked) {
+pub(crate) fn marked_layers(marked: &Marked) -> Vec<crate::answer::compose::Layer> {
+    use crate::answer::compose::{Kind, Layer, Tier};
+    let core = |name, body: serde_json::Value| {
+        vec![Layer::new(
+            name,
+            Kind::Core,
+            Tier::High,
+            "update_fact",
+            body,
+        )]
+    };
     match marked {
-        Marked::Made => body["reviewed"] = true.into(),
-        Marked::NotMade(why, _) => {
-            body["review_mark_not_made"] = format!(
+        Marked::Made => core("reviewed", true.into()),
+        Marked::NotMade(why, _) => core(
+            "review_mark_not_made",
+            format!(
                 "The claim was archived, and the review mark an archive by defrag earns was \
                  not made, so the thing is still in the review queue ({why}). Mark it with \
                  `update_entity` and `reviewed: true` on that thing"
             )
-            .into();
-        }
+            .into(),
+        ),
     }
 }

@@ -510,7 +510,10 @@ impl Jojobot {
             false => changed,
         };
         crate::changed::note_changed(&mut body, changed);
-        self.note_view_narrows_nothing(&mut body, &entity.id).await;
+        crate::answer::write_legacy_layers(
+            &mut body,
+            self.view_narrows_nothing_layers(&entity.id).await,
+        );
         if let Some(behind) = fold_behind {
             crate::answer::write_legacy_layers(
                 &mut body,

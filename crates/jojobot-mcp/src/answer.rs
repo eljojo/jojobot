@@ -1047,10 +1047,6 @@ pub(crate) fn falls_due_sentence(
 /// **Which keys a thing lost when a record was taken off it.** Always present on
 /// the receipt of an archive or a retraction, empty included, so a caller reads
 /// "no key left" rather than inferring it from a missing field.
-pub(crate) fn note_left_the_thing(body: &mut serde_json::Value, left: Vec<String>) {
-    write_legacy_layers(body, left_the_thing_layers(left));
-}
-
 pub(crate) fn left_the_thing_layers(left: Vec<String>) -> Vec<compose::Layer> {
     let layer_left_the_thing = compose::Layer::new(
         "left_the_thing",

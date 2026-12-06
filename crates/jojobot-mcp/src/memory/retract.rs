@@ -207,8 +207,8 @@ impl Jojobot {
             );
         }
         if let Some((subject, before)) = held_before {
-            self.note_what_left(&mut body, &subject, before, &reads)
-                .await;
+            let left = self.what_left_layers(&subject, before, &reads).await;
+            crate::answer::write_legacy_layers(&mut body, left);
         }
         reads.note(&mut body);
         crate::answer::note_postcondition(
