@@ -929,7 +929,7 @@ mod real;
         let files: Vec<(String, Option<usize>)> = [
             ("observe/teachings.rs", Some(0)),
             ("search/decorators.rs", Some(0)),
-            ("fold/claims_view.rs", Some(2)),
+            ("fold/claims_view.rs", Some(1)),
             ("writer/requests.rs", None),
             ("fold/mod.rs", None),
             ("dolt/lease_note.rs", None),
@@ -940,7 +940,6 @@ mod real;
         ]
         .iter()
         .map(|(path, entry)| (format!("{a}/{path}"), *entry))
-        .chain([("crates/jojobot-forward/src/lib.rs".to_string(), Some(1))])
         .collect();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let texts: Vec<(String, String)> = files
@@ -970,7 +969,7 @@ mod real;
         }
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
         let (delete, mv) = (Fate::Delete, Fate::Move);
-        assert_eq!(fates, vec![delete, delete, mv]);
+        assert_eq!(fates, vec![delete, mv]);
     }
 
     /// A glob that matches nothing counts 0 without a word, so a typo in the

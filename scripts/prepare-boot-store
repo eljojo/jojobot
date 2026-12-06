@@ -54,8 +54,6 @@ GROWER_INPUTS = (
     "crates/jojobot-domain/data/**/*",
     "crates/jojobot-exercise/Cargo.toml",
     "crates/jojobot-exercise/src/**/*",
-    "crates/jojobot-forward/Cargo.toml",
-    "crates/jojobot-forward/src/**/*",
     "crates/jojobot-mcp/Cargo.toml",
     "crates/jojobot-mcp/build.rs",
     "crates/jojobot-mcp/src/**/*",
