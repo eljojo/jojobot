@@ -246,9 +246,10 @@ pub async fn begin_a_fresh_log(
 
 /// **[`begin_a_fresh_log`] that refuses a store holding a row to import**
 /// ([`ClaimsImportError::Unmappable`]): a log begun over such a row would omit it
-/// without a word. The row reader is the importer's, which only a test or the
-/// `testing` feature builds, so the boot's own call checks nothing here. Every test
-/// store begins its log through this.
+/// without a word. Legacy shapes use the importer's row reader. A baseline store
+/// has no session table for that reader's origin lookup, so its guard asks the
+/// retained memory tables whether they hold rows without decoding those rows.
+/// Every test store begins its log through this; the serving boot does not.
 #[cfg(any(test, feature = "testing"))]
 pub async fn begin_a_fresh_log_of_an_empty_store(
     writer: &Writer,
@@ -256,17 +257,48 @@ pub async fn begin_a_fresh_log_of_an_empty_store(
     supplied: &Provisions,
     at: Timestamp,
 ) -> Result<Imported, ClaimsImportError> {
-    let read = crate::dolt::memory::DoltMemory::open(pool.clone())
-        .knowing(supplied.clone())
-        .import_rows()
+    let session_held: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.tables
+         WHERE table_schema = DATABASE() AND table_name = 'session'",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
+    let populated = if session_held == 0 {
+        let held: i64 = sqlx::query_scalar(
+            "SELECT (EXISTS(SELECT 1 FROM entity)
+              OR EXISTS(SELECT 1 FROM entity_alias)
+              OR EXISTS(SELECT 1 FROM entity_former_handle)
+              OR EXISTS(SELECT 1 FROM entity_write)
+              OR EXISTS(SELECT 1 FROM fact)
+              OR EXISTS(SELECT 1 FROM fact_event_metadata)
+              OR EXISTS(SELECT 1 FROM fact_event_ref)
+              OR EXISTS(SELECT 1 FROM fact_stands_for)
+              OR EXISTS(SELECT 1 FROM fact_write)
+              OR EXISTS(SELECT 1 FROM field_link)
+              OR EXISTS(SELECT 1 FROM field_write)
+              OR EXISTS(SELECT 1 FROM merge_event)
+              OR EXISTS(SELECT 1 FROM type_field)
+              OR EXISTS(SELECT 1 FROM type_write)) + 0",
+        )
+        .fetch_one(pool)
         .await
         .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
-    // The supplied records are rows the reader always finds; nothing else may be there.
-    let nothing = jojobot_domain::log::claims::import::Rows {
-        supplied: read.rows.supplied.clone(),
-        ..Default::default()
+        held != 0
+    } else {
+        let read = crate::dolt::memory::DoltMemory::open(pool.clone())
+            .knowing(supplied.clone())
+            .import_rows()
+            .await
+            .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
+        // The supplied records are rows the reader always finds; nothing else may be there.
+        let nothing = jojobot_domain::log::claims::import::Rows {
+            supplied: read.rows.supplied.clone(),
+            ..Default::default()
+        };
+        !read.findings.is_empty() || read.rows != nothing
     };
-    if !read.findings.is_empty() || read.rows != nothing {
+    if populated {
         return Err(ClaimsImportError::Unmappable(
             "the database holds rows to import, and a fresh log would omit them".into(),
         ));
@@ -416,6 +448,74 @@ pub use importer::{DanglingPointer, Diagnostics, import_claims_once};
 mod tests {
     use super::*;
     use crate::ledger_log::LedgerError;
+
+    #[tokio::test]
+    async fn a_baseline_only_test_store_assembles_without_legacy_tables() {
+        let pool = crate::testing::shared_database("baseline_empty_guard")
+            .await
+            .unwrap();
+        let sessions: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM information_schema.tables
+             WHERE table_schema = DATABASE() AND table_name = 'session'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(sessions, 0);
+        let store = crate::testing::TestStore::open(&pool).await;
+        let id = jojobot_domain::memory::EntityId("thing:alpha".into());
+        store
+            .writes
+            .add_entity(jojobot_domain::memory::NewEntity::new(
+                id.clone(),
+                "Alpha",
+                "fixture",
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        assert!(
+            store
+                .reads
+                .list_entities(None)
+                .await
+                .unwrap()
+                .iter()
+                .any(|entity| entity.id == id)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_baseline_store_with_a_memory_row_is_refused_before_its_log_begins() {
+        let pool = crate::testing::shared_database("baseline_populated_guard")
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO entity (id, kind, name, source, boot, prose) VALUES ('thing:alpha', 'thing', 'Alpha', 'fixture', 'on-demand', '')")
+            .execute(&pool).await.unwrap();
+        let writer = Writer::default();
+        let refused = begin_a_fresh_log_of_an_empty_store(
+            &writer,
+            &pool,
+            &Provisions::default(),
+            Timestamp::UNIX_EPOCH,
+        )
+        .await
+        .expect_err("a fresh log must not discard the stored row");
+        assert!(matches!(refused, ClaimsImportError::Unmappable(_)));
+        let name: String = sqlx::query_scalar("SELECT name FROM entity WHERE id = 'thing:alpha'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(name, "Alpha");
+        let events: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM event_log WHERE first_position IS NOT NULL")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(events, 0);
+        writer.drain().await;
+    }
 
     /// **Which variant each way the seam can refuse to stage the import reaches the
     /// boot as**, and whether a restart can heal it. A batch admission refuses is
