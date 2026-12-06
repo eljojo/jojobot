@@ -1169,4 +1169,27 @@ mod tests {
             "each request id writes once: {read}"
         );
     }
+
+    #[tokio::test]
+    async fn s3_served_ping_keeps_its_core_and_marks_a_composer_floor() {
+        let day = "2026-06-01".parse().expect("a stated day");
+        let handler =
+            crate::harness::handler().on_clock(jojobot_domain::clock::Clock::stating(day));
+        let body = crate::settings::CALL_BUDGET
+            .scope(
+                crate::settings::TokenSaving::with_budget(crate::answer::compose::Budget {
+                    layers: 10,
+                    ceiling: 10,
+                }),
+                served(&handler, "ping", json!({})),
+            )
+            .await;
+        assert_eq!(body["server"], "jojobot", "{body}");
+        assert_eq!(body["carried_session"], "held", "{body}");
+        assert_eq!(body["clock"]["stated_day"], "2026-06-01", "{body}");
+        assert!(
+            body["over_budget"].as_u64().is_some_and(|size| size > 10),
+            "the ping core passes through the composer: {body}"
+        );
+    }
 }

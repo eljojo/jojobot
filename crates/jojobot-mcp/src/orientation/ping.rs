@@ -4,6 +4,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
+use crate::answer::compose::{Answer, Kind, Layer, Tier};
 
 /// Arguments to `ping` — a probe, with or without a session behind it.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -32,7 +33,6 @@ impl Jojobot {
                        still addresses your session — the other half of the same question, and \
                        a handle is never turned away here. No side effects."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, ping.
     pub(crate) async fn ping(
         &self,
         Parameters(args): Parameters<PingArgs>,
@@ -42,7 +42,7 @@ impl Jojobot {
         // server stamps landed on a stated day would be the one door that says
         // what time it is lying about it.
         let now = self.clock().now();
-        let body = serde_json::json!({
+        let core = serde_json::json!({
             // The same pair the handshake introduces this server with, so the
             // two doors cannot come to disagree about who is answering.
             "server": crate::SERVER_NAME,
@@ -56,20 +56,43 @@ impl Jojobot {
             // plausible.
             "build": env!("JOJOBOT_BUILD"),
             "time": now.to_string(),
-            // **Which clock that time is on.** Absent means the real one. This
-            // is the call that says which server you are talking to, and one
-            // acting out a day is a different server from one that is not.
-            "clock": self.stated_clock(),
-            // **The other half of the same question.** A session whose surface
-            // stopped looking right asks which server this is; what it does
-            // with the answer depends on whether the handle it is holding still
-            // addresses anything here. Answered, never refused — a probe that
-            // turned away a handle would fail exactly the caller whose handle
-            // has stopped working, which is the one calling. See
-            // [`Jojobot::standing`].
-            "carried_session": self.standing(args.sid.as_deref()).await,
             "status": "ok",
         });
+        let answer = Answer::new(
+            core,
+            vec![
+                // **Which clock that time is on.** Absent means the real one. This
+                // is the call that says which server you are talking to, and one
+                // acting out a day is a different server from one that is not.
+                Layer::new(
+                    "clock",
+                    Kind::Core,
+                    Tier::High,
+                    "ping",
+                    self.stated_clock().unwrap_or(serde_json::Value::Null),
+                ),
+                // **The other half of the same question.** A session whose surface
+                // stopped looking right asks which server this is; what it does
+                // with the answer depends on whether the handle it is holding still
+                // addresses anything here. Answered, never refused — a probe that
+                // turned away a handle would fail exactly the caller whose handle
+                // has stopped working, which is the one calling. See
+                // [`Jojobot::standing`].
+                Layer::new(
+                    "carried_session",
+                    Kind::Core,
+                    Tier::High,
+                    "ping",
+                    self.standing(args.sid.as_deref()).await,
+                ),
+            ],
+        );
+        let body = crate::answer::compose::compose(
+            &answer,
+            crate::answer::budget(),
+            &std::collections::BTreeSet::new(),
+        )
+        .served;
         json_result(&body)
     }
 }
