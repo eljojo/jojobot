@@ -50,16 +50,7 @@ impl ReadsLeft {
         }
     }
 
-    /// **The block the answer carries**, or nothing when nothing was left.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, memory tools/start_here.
-    pub(crate) fn block(&self) -> Option<serde_json::Value> {
-        self.block_layers()
-            .into_iter()
-            .next()
-            .map(|layer| layer.body)
-    }
-
-    /// The layers twin of [`ReadsLeft::block`]: the block as a core layer under `reads_left`.
+    /// **The block the answer carries**, or no layers when nothing was left.
     pub(crate) fn block_layers(&self) -> Vec<crate::answer::compose::Layer> {
         let left = self.0.lock().expect("never poisoned");
         if left.is_empty() {
@@ -89,9 +80,12 @@ impl ReadsLeft {
     /// carries the block, from another step's collector, gains these entries beside
     /// its own, so two collectors never overwrite each other.
     pub(crate) fn note(&self, body: &mut serde_json::Value) {
-        let (Some(block), Some(object)) = (self.block(), body.as_object_mut()) else {
+        let (Some(layer), Some(object)) =
+            (self.block_layers().into_iter().next(), body.as_object_mut())
+        else {
             return;
         };
+        let block = layer.body;
         match object.get_mut(KEY) {
             Some(held) => {
                 if let (Some(held), Some(more)) = (

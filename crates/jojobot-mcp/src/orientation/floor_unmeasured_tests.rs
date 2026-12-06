@@ -119,16 +119,21 @@ async fn an_edit_with_a_bad_seat_count_aimed_at_no_claim_is_refused_for_the_coun
 }
 
 fn names_gamma_unmeasured(reads: &crate::memory::reads_left::ReadsLeft) -> bool {
-    reads.block().is_some_and(|block| {
-        block["not_worked_out"].as_array().is_some_and(|left| {
-            left.iter().any(|read| {
-                read["what"] == crate::memory::reads_left::BOOT_FLOOR
-                    && read["read"]
-                        .as_str()
-                        .is_some_and(|r| r.contains("bot:gamma"))
+    reads
+        .block_layers()
+        .into_iter()
+        .next()
+        .is_some_and(|layer| {
+            let block = layer.body;
+            block["not_worked_out"].as_array().is_some_and(|left| {
+                left.iter().any(|read| {
+                    read["what"] == crate::memory::reads_left::BOOT_FLOOR
+                        && read["read"]
+                            .as_str()
+                            .is_some_and(|r| r.contains("bot:gamma"))
+                })
             })
         })
-    })
 }
 
 /// **An edit naming a seat count that is no number is refused when the bot's claims cannot be
@@ -155,7 +160,7 @@ async fn an_edit_naming_a_seat_count_that_is_no_number_is_refused_over_unreadabl
         .refuses_a_boot_floor_for_edit(&address, &seats("3"), &writer, &reads)
         .await;
     assert!(numeric.is_none(), "{numeric:?}");
-    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block());
+    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
 
     let reads = crate::memory::reads_left::ReadsLeft::default();
     match healthy
@@ -188,7 +193,11 @@ async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured()
             .await
             .is_none()
     );
-    assert!(reads.block().is_none(), "{:?}", reads.block());
+    assert!(
+        reads.block_layers().is_empty(),
+        "{:?}",
+        reads.block_layers()
+    );
 
     world.damage_the_merge_chain_of("bot:gamma");
     let reads = crate::memory::reads_left::ReadsLeft::default();
@@ -198,7 +207,7 @@ async fn a_relabelling_over_an_unreadable_scan_says_the_floor_was_not_measured()
             .await
             .is_none()
     );
-    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block());
+    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
 }
 
 /// **Every bot whose floor could not be measured is named**, not left out of the count without a
@@ -212,13 +221,17 @@ async fn the_floors_of_bots_name_each_bot_they_could_not_measure() {
     let reads = crate::memory::reads_left::ReadsLeft::default();
     let floors = healthy.boot_floors_of_bots(&reads).await;
     assert!(floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
-    assert!(reads.block().is_none(), "{:?}", reads.block());
+    assert!(
+        reads.block_layers().is_empty(),
+        "{:?}",
+        reads.block_layers()
+    );
 
     world.damage_the_merge_chain_of("bot:gamma");
     let reads = crate::memory::reads_left::ReadsLeft::default();
     let floors = healthy.boot_floors_of_bots(&reads).await;
     assert!(!floors.iter().any(|(bot, _)| bot == &gamma()), "{floors:?}");
-    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block());
+    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
 }
 
 /// The receipt's entries that name `bot:gamma` as an unmeasured floor.

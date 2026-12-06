@@ -805,9 +805,12 @@ async fn the_boot_blocks_have_layers_twins_that_serve_the_same_bytes() {
         (layers[0].name, layers[0].kind),
         (reads_left::KEY, Kind::Core)
     );
+    let body = served(layers);
     assert_eq!(
-        served(layers)[reads_left::KEY],
-        left.block().expect("a block")
+        body["reads_left"]["not_worked_out"],
+        serde_json::json!([
+            {"what": "status_word_note", "read": "board fields"}
+        ])
     );
 
     // The review queue: the block under `review_queue`.
