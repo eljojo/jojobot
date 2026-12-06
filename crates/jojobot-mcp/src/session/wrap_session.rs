@@ -292,11 +292,10 @@ impl Jojobot {
             None => crate::changed::Changed::not_read(),
         });
         crate::changed::note_changed(&mut receipt, changed);
-        if let Some(roles) = crate::session::journal::roles_json(&released)
-            && let Some(obj) = receipt.as_object_mut()
-        {
-            obj.insert("roles".into(), roles);
-        }
+        crate::answer::write_legacy_layers(
+            &mut receipt,
+            crate::session::journal::roles_layers(&released),
+        );
         if vouchers_voided > 0
             && let Some(obj) = receipt.as_object_mut()
         {

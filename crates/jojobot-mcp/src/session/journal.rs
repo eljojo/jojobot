@@ -768,18 +768,17 @@ pub(crate) enum RoleRelease {
 
 /// **The one place a release's outcome becomes an answer**: one line per role
 /// the run held, or nothing when it held none.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, wrap_session.
-pub(crate) fn roles_json(released: &[RoleRelease]) -> Option<serde_json::Value> {
+pub(crate) fn roles_layers(released: &[RoleRelease]) -> Vec<crate::answer::compose::Layer> {
     if released.is_empty() {
-        return None;
+        return Vec::new();
     }
     let lines = released
         .iter()
         .map(|outcome| match outcome {
-            RoleRelease::Released { role } => {
+            RoleRelease::Released { role, .. } => {
                 serde_json::json!({ "role": role, "released": true })
             }
-            RoleRelease::NotReleased { role, until } => {
+            RoleRelease::NotReleased { role, until, .. } => {
                 let mut line = serde_json::json!({
                     "role": role,
                     "released": false,
@@ -799,7 +798,13 @@ pub(crate) fn roles_json(released: &[RoleRelease]) -> Option<serde_json::Value> 
             }),
         })
         .collect();
-    Some(serde_json::Value::Array(lines))
+    vec![crate::answer::compose::Layer::new(
+        "roles",
+        crate::answer::compose::Kind::Core,
+        crate::answer::compose::Tier::High,
+        "wrap_session",
+        serde_json::Value::Array(lines),
+    )]
 }
 
 impl Jojobot {
