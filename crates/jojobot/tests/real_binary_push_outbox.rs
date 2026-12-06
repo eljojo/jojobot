@@ -14,6 +14,15 @@ mod support;
 
 #[tokio::test]
 async fn the_real_binary_pushes_operator_mail_and_marks_its_outbox_sent_after_a_late_answer() {
+    push_outbox(None).await;
+}
+
+#[tokio::test]
+async fn the_configured_push_retry_window_ends_a_failed_push_and_keeps_a_sent_push() {
+    push_outbox(Some("2")).await;
+}
+
+async fn push_outbox(window: Option<&str>) {
     let scratch = Scratch::new("binary-push-outbox");
     let http_port = free_port();
     let store_port = free_port();
@@ -21,7 +30,13 @@ async fn the_real_binary_pushes_operator_mail_and_marks_its_outbox_sent_after_a_
     ntfy.answer_late(Duration::from_millis(1500));
 
     let binary = jojobot_exercise::room::server_binary().expect("the built jojobot binary");
-    let mut child = tokio::process::Command::new(binary)
+    let mut command = tokio::process::Command::new(binary);
+    if let Some(window) = window {
+        command.env("JOJOBOT_PUSH_RETRY_WINDOW_SECS", window);
+    } else {
+        command.env_remove("JOJOBOT_PUSH_RETRY_WINDOW_SECS");
+    }
+    let mut child = command
         .env("STATE_DIRECTORY", &scratch.0)
         .env("JOJOBOT_STORE_PORT", store_port.to_string())
         .env("JOJOBOT_BIND", format!("127.0.0.1:{http_port}"))
@@ -96,14 +111,68 @@ async fn the_real_binary_pushes_operator_mail_and_marks_its_outbox_sent_after_a_
         .max_connections(1)
         .connect_lazy(&format!("mysql://root@127.0.0.1:{store_port}/jojobot"))
         .expect("a pool on the binary's store");
+    wait_for_pushes(&live, &[id], &[(id.to_string(), PushEnd::Sent)]).await;
+    let published = ntfy.published();
+    assert_eq!(published.len(), 1, "one push for the post: {published:?}");
+    assert_eq!(published[0].body["topic"], "phone");
+    assert_eq!(published[0].body["title"], "the lease");
+    assert!(
+        published[0].body["message"]
+            .as_str()
+            .expect("the push carries text")
+            .contains("it is signed"),
+        "the posted body reaches the phone: {published:?}"
+    );
+
+    if window.is_some() {
+        ntfy.go_down();
+        let failed = surface
+            .must(
+                "post_message",
+                json!({
+                    "to": "person:ned-flanders", "subject": "the failed push",
+                    "body": "a second message", "sid": sid
+                }),
+            )
+            .await
+            .expect("the second operator post lands");
+        let failed_id = failed["id"].as_str().expect("the second post has an id");
+        wait_for_pushes(
+            &live,
+            &[id, failed_id],
+            &[
+                (id.to_string(), PushEnd::Sent),
+                (failed_id.to_string(), PushEnd::Abandoned),
+            ],
+        )
+        .await;
+        assert_eq!(
+            ntfy.published().len(),
+            1,
+            "the failed push was not delivered"
+        );
+    }
+    live.close().await;
+    surface.finish().await;
+    child.start_kill().expect("the binary stops");
+    child.wait().await.expect("the binary is reaped");
+}
+
+async fn wait_for_pushes(
+    live: &sqlx::MySqlPool,
+    queued_expected: &[&str],
+    finished_expected: &[(String, PushEnd)],
+) {
     // The runner appends PushFinished after the late answer. Stopping at the
     // first publish would race that write and leave the push pending.
-    tokio::time::timeout(Duration::from_secs(30), async {
+    let queued_expected: Vec<String> = queued_expected.iter().map(|id| id.to_string()).collect();
+    let mut observed = (Vec::<String>::new(), Vec::<(String, PushEnd)>::new());
+    let ended = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let payloads: Vec<Vec<u8>> = sqlx::query_scalar(
                 "SELECT payload FROM event_log WHERE first_position IS NOT NULL ORDER BY first_position",
             )
-            .fetch_all(&live)
+            .fetch_all(live)
             .await
             .expect("the live log reads");
             let mut queued = Vec::new();
@@ -125,35 +194,25 @@ async fn the_real_binary_pushes_operator_mail_and_marks_its_outbox_sent_after_a_
                 }
             }
             assert!(
-                queued.is_empty() || queued == [id],
-                "only this post can owe a push: {queued:?}"
+                queued_expected.starts_with(&queued),
+                "unexpected push queued: {queued:?}"
             );
-            if finished == [(id.to_string(), PushEnd::Sent)] {
-                assert_eq!(queued, [id], "the sent push was queued");
+            assert!(
+                finished_expected.starts_with(&finished),
+                "unexpected push end: {finished:?}"
+            );
+            if finished == finished_expected {
+                assert_eq!(queued, queued_expected, "every finished push was queued");
                 break;
             }
-            assert!(
-                finished.is_empty(),
-                "the push must end sent: {finished:?}"
-            );
+            observed = (queued, finished);
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
-    .await
-    .expect("the post's durable push never ended sent after the late answer");
-    let published = ntfy.published();
-    assert_eq!(published.len(), 1, "one push for the post: {published:?}");
-    assert_eq!(published[0].body["topic"], "phone");
-    assert_eq!(published[0].body["title"], "the lease");
-    assert!(
-        published[0].body["message"]
-            .as_str()
-            .expect("the push carries text")
-            .contains("it is signed"),
-        "the posted body reaches the phone: {published:?}"
-    );
-    live.close().await;
-    surface.finish().await;
-    child.start_kill().expect("the binary stops");
-    child.wait().await.expect("the binary is reaped");
+    .await;
+    ended.unwrap_or_else(|_| {
+        panic!(
+            "pushes did not finish within 30 seconds: {observed:?}; expected {finished_expected:?}"
+        )
+    });
 }

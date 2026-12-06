@@ -185,7 +185,7 @@ async fn main() -> anyhow::Result<()> {
             Some(Arc::new(jojobot::push::Runner::start(
                 booted.mailboxes.clone(),
                 Arc::new(notifier),
-                jojobot_domain::push::Policy::default(),
+                config.push_policy,
             )))
         }
     };

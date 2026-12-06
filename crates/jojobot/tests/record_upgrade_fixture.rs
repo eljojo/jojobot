@@ -182,6 +182,7 @@ async fn record_the_upgrade_fixture() {
         .env("JOJOBOT_ALLOW_NO_AUTH", "1")
         .env("JOJOBOT_NTFY_URL", &sink.url)
         .env("JOJOBOT_NTFY_TOPIC", "alpha")
+        .env("JOJOBOT_PUSH_RETRY_WINDOW_SECS", "120")
         .env_remove("JOJOBOT_NTFY_TOKEN")
         .env_remove("JOJOBOT_ISSUER")
         // The serving line is an info event, and the deployed binary treats an

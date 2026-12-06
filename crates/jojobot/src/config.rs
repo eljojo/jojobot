@@ -70,6 +70,8 @@ pub struct Config {
     /// `None` means no push service is set up: nothing is pushed and nothing
     /// is logged about it.
     pub ntfy: Option<crate::push::NtfyConfig>,
+    /// The delivery window and waits used by the push runner.
+    pub push_policy: jojobot_domain::push::Policy,
     /// **The apps file and the token hashes, read but not yet resolved.** The
     /// grants name kinds, and the kind set is loaded when the store comes up,
     /// which is after the configuration is read, so [`AppInputs::build`] runs
@@ -98,6 +100,7 @@ impl Config {
     /// - `JOJOBOT_NTFY_URL` and `JOJOBOT_NTFY_TOPIC` — set both to push the
     ///   operator's mail to their phone through that ntfy server and topic.
     ///   Neither set pushes nothing; one without the other refuses to start.
+    /// - `JOJOBOT_PUSH_RETRY_WINDOW_SECS` — push retry window in seconds (default 3600).
     /// - `JOJOBOT_NTFY_TOKEN` — the access token for the topic, when it needs
     ///   one. A credential: it is never logged.
     /// - `JOJOBOT_APPS_FILE` — the path of the JSON file the NixOS module renders
@@ -212,6 +215,18 @@ impl Config {
         )?;
 
         let ntfy = build_ntfy(raw.ntfy_url, raw.ntfy_topic, raw.ntfy_token)?;
+        let mut push_policy = jojobot_domain::push::Policy::default();
+        if let Some(window) = raw.push_retry_window_secs {
+            let seconds: std::num::NonZeroU64 = window.parse().map_err(|error| {
+                anyhow::anyhow!(
+                    "JOJOBOT_PUSH_RETRY_WINDOW_SECS ({window:?}) is not a positive number of \
+                     seconds: {error}"
+                )
+            })?;
+            // A window of no time abandons every push before its first try.
+            push_policy.window = std::time::Duration::from_secs(seconds.get());
+        }
+
         let apps = read_apps(raw.apps_file, raw.credentials_dir)?;
 
         let metrics_bind = metrics_bind(raw.metrics_bind.as_deref(), bind)?;
@@ -223,6 +238,7 @@ impl Config {
             ui,
             clock,
             ntfy,
+            push_policy,
             apps,
             metrics_bind,
         })
@@ -432,6 +448,7 @@ struct RawEnv {
     ntfy_url: Option<String>,
     ntfy_topic: Option<String>,
     ntfy_token: Option<String>,
+    push_retry_window_secs: Option<String>,
     /// The path of the rendered apps file; read in [`Config::build`].
     apps_file: Option<String>,
     /// Where the service manager put the credentials it loaded.
@@ -460,6 +477,7 @@ impl RawEnv {
             ntfy_url: std::env::var("JOJOBOT_NTFY_URL").ok(),
             ntfy_topic: std::env::var("JOJOBOT_NTFY_TOPIC").ok(),
             ntfy_token: std::env::var("JOJOBOT_NTFY_TOKEN").ok(),
+            push_retry_window_secs: std::env::var("JOJOBOT_PUSH_RETRY_WINDOW_SECS").ok(),
             apps_file: std::env::var("JOJOBOT_APPS_FILE").ok(),
             credentials_dir: std::env::var("CREDENTIALS_DIRECTORY").ok(),
             metrics_bind: std::env::var("JOJOBOT_METRICS_BIND").ok(),
@@ -607,6 +625,7 @@ mod tests {
             ntfy_url: None,
             ntfy_topic: None,
             ntfy_token: None,
+            push_retry_window_secs: None,
             bind: bind.to_string(),
             resource: None,
             issuer: issuer.map(str::to_string),
@@ -1100,5 +1119,27 @@ mod tests {
             !no_directory.contains("no readable token hash"),
             "an unset directory is not a missing file: {no_directory}"
         );
+    }
+
+    #[test]
+    fn push_retry_window_defaults_and_can_be_set() {
+        for (setting, seconds) in [(None, 3600), (Some("120"), 120)] {
+            let mut input = raw("127.0.0.1:8080", None, true);
+            input.push_retry_window_secs = setting.map(str::to_string);
+            let policy = Config::build(input).unwrap().push_policy;
+            assert_eq!(policy.window.as_secs(), seconds);
+            assert_eq!(policy.first_delay.as_secs(), 10);
+            assert_eq!(policy.longest_delay.as_secs(), 300);
+        }
+    }
+
+    #[test]
+    fn push_retry_window_refuses_invalid_seconds() {
+        for setting in ["", "-1", "invalid", "0"] {
+            let mut input = raw("127.0.0.1:8080", None, true);
+            input.push_retry_window_secs = Some(setting.into());
+            let error = Config::build(input).unwrap_err().to_string();
+            assert!(error.contains("JOJOBOT_PUSH_RETRY_WINDOW_SECS"), "{error}");
+        }
     }
 }
