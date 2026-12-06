@@ -1171,25 +1171,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn s3_served_ping_keeps_its_core_and_marks_a_composer_floor() {
+    async fn s3_ping_handler_keeps_its_core_and_marks_a_composer_floor() {
         let day = "2026-06-01".parse().expect("a stated day");
         let handler =
             crate::harness::handler().on_clock(jojobot_domain::clock::Clock::stating(day));
-        let body = crate::settings::CALL_BUDGET
+        let reply = crate::settings::CALL_BUDGET
             .scope(
                 crate::settings::TokenSaving::with_budget(crate::answer::compose::Budget {
                     layers: 10,
                     ceiling: 10,
                 }),
-                served(&handler, "ping", json!({})),
+                handler.ping(rmcp::handler::server::wrapper::Parameters(
+                    crate::orientation::ping::PingArgs {
+                        sid: Some(TEST_SID.into()),
+                    },
+                )),
             )
-            .await;
+            .await
+            .expect("the handler answers");
+        let body = crate::harness::json_of(&reply);
         assert_eq!(body["server"], "jojobot", "{body}");
         assert_eq!(body["carried_session"], "held", "{body}");
         assert_eq!(body["clock"]["stated_day"], "2026-06-01", "{body}");
         assert!(
             body["over_budget"].as_u64().is_some_and(|size| size > 10),
-            "the ping core passes through the composer: {body}"
+            "the ping handler core passes through the composer: {body}"
         );
+    }
+
+    #[tokio::test]
+    async fn s3_served_ping_keeps_the_composed_clock_and_session() {
+        let day = "2026-06-01".parse().expect("a stated day");
+        let handler =
+            crate::harness::handler().on_clock(jojobot_domain::clock::Clock::stating(day));
+        let body = served(&handler, "ping", json!({})).await;
+        assert_eq!(body["server"], "jojobot", "{body}");
+        assert_eq!(body["carried_session"], "held", "{body}");
+        assert_eq!(body["clock"]["stated_day"], "2026-06-01", "{body}");
+        assert!(body.get("over_budget").is_none(), "{body}");
     }
 }
