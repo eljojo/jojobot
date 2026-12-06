@@ -33,21 +33,24 @@ impl Jojobot {
     /// the rules this session unstarred are not reachable from it.** Only for a
     /// bot's own record that stands for nothing, once the session has unstarred
     /// three or more rules of that bot.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact.
-    pub(crate) fn note_unstars_without_a_summary(
+    pub(crate) fn unstars_without_a_summary_layers(
         &self,
         fact: &Fact,
         unstarred_this_write: bool,
         sid: &str,
-        body: &mut serde_json::Value,
-    ) {
+    ) -> Vec<crate::answer::compose::Layer> {
         if unstarred_this_write
             || fact.subject.kind() != Some(EntityKind::BOT)
             || !fact.stands_for.is_empty()
             || self.registry.unstarred_by(sid, fact.subject.as_str()) < UNSTARS_BEFORE_TEACHING
         {
-            return;
+            return Vec::new();
         }
-        crate::answer::note_teaching(body, UNSTARS_WITHOUT_A_SUMMARY);
+        vec![crate::answer::teaching_layer(
+            "teaching",
+            crate::answer::compose::Tier::Medium,
+            "recall",
+            UNSTARS_WITHOUT_A_SUMMARY,
+        )]
     }
 }

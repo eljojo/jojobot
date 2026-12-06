@@ -1089,7 +1089,7 @@ impl Jojobot {
                     &fact,
                     self.dated(None, args.sid.as_deref()).await?,
                 );
-                dropped_keys.note(&mut body);
+                crate::answer::write_legacy_layers(&mut body, dropped_keys.layers());
                 if let Some(marked) = &marked {
                     super::archive_mark::note_the_mark(&mut body, marked);
                 }
@@ -1194,11 +1194,13 @@ impl Jojobot {
                 let unstarred_this_write =
                     was_starred && fact.fields.get("starred").is_none_or(|v| v != "true");
                 self.note_unstarred(&fact, was_starred, caller.sid.as_str());
-                self.note_unstars_without_a_summary(
-                    &fact,
-                    unstarred_this_write,
-                    caller.sid.as_str(),
+                crate::answer::write_legacy_layers(
                     &mut body,
+                    self.unstars_without_a_summary_layers(
+                        &fact,
+                        unstarred_this_write,
+                        caller.sid.as_str(),
+                    ),
                 );
                 if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
                     crate::write_receipts::teaching(&mut body, CLAIMS_DOMAIN, CLAIMS_TEACHING);

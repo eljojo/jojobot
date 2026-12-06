@@ -527,7 +527,7 @@ impl Jojobot {
                 self.fill_working_on(&caller, &entity.id, &moves_to_now, &floor_reads)
                     .await;
                 let mut body = entity_json(&entity);
-                dropped_keys.note(&mut body);
+                crate::answer::write_legacy_layers(&mut body, dropped_keys.layers());
                 // **The claim's receipt**, so the claim has an address a later edit
                 // goes through, and the answer says the claim exists.
                 if let (Some(fact), Some(obj)) = (&claim, body.as_object_mut()) {

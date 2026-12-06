@@ -426,7 +426,7 @@ impl Jojobot {
         self.fill_working_on(&caller, &entity.id, &moves_to_now, &fill_reads)
             .await;
         let mut body = entity_json(&entity);
-        dropped_keys.note(&mut body);
+        crate::answer::write_legacy_layers(&mut body, dropped_keys.layers());
         fill_reads.note(&mut body);
         if placed.defaulted
             && let Some(obj) = body.as_object_mut()

@@ -822,7 +822,7 @@ impl Jojobot {
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
         );
-        dropped_keys.note(&mut body);
+        crate::answer::write_legacy_layers(&mut body, dropped_keys.layers());
         let changed = match fold_behind {
             Some(_) => crate::changed::Changed::not_read(),
             None => self.changed_on(&before, &fact.subject).await,
@@ -967,7 +967,10 @@ impl Jojobot {
             object.insert("possible_subject_note".into(), possible.note().into());
         }
         let owed_unlocks = Vec::new();
-        self.note_unstars_without_a_summary(&fact, false, caller.sid.as_str(), &mut body);
+        crate::answer::write_legacy_layers(
+            &mut body,
+            self.unstars_without_a_summary_layers(&fact, false, caller.sid.as_str()),
+        );
         // **Every teaching note is a candidate and none is spent here**: its
         // gate is checked and its domain is only peeked at. The owner serves
         // the ones its budget keeps and spends exactly those.
