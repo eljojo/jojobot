@@ -94,6 +94,7 @@ impl Jojobot {
     /// refusal, a run that stopped without wrapping is named, and the rest
     /// (no key, another bot's run) get the two-calls refusal. `carried` is
     /// [`Jojobot::standing`] of the same key.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     pub(crate) fn skill_beside_bot_refusal(
         &self,
         bot: &EntityId,

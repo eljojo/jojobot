@@ -86,6 +86,7 @@ impl Jojobot {
     /// Done under the bot's gate, and in an order that can be sent again: what
     /// can fail comes before what cannot, so a refusal leaves the run as it was
     /// or forgotten once more.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     pub(crate) async fn report_compaction(
         &self,
         sid: Option<&str>,
