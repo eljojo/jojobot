@@ -73,31 +73,24 @@ impl Jojobot {
     /// so the boot and `recall` with `unreviewed` cannot disagree. A page, and the
     /// call that reads the rest, under the core key `review_queue`.
     pub(crate) async fn review_queue_layers(&self) -> Vec<crate::answer::compose::Layer> {
-        self.review_queue_value()
-            .await
-            .map(|block| {
-                crate::answer::compose::Layer::new(
-                    "review_queue",
-                    crate::answer::compose::Kind::Core,
-                    crate::answer::compose::Tier::High,
-                    "start_here",
-                    block,
-                )
-            })
-            .into_iter()
-            .collect()
-    }
-
-    async fn review_queue_value(&self) -> Option<serde_json::Value> {
         /// How many of the queue the boot names.
         const PAGE: usize = 10;
+        let layers = |body| {
+            vec![crate::answer::compose::Layer::new(
+                "review_queue",
+                crate::answer::compose::Kind::Core,
+                crate::answer::compose::Tier::High,
+                "start_here",
+                body,
+            )]
+        };
         // **A queue that cannot be read is said, never an absent queue**: a boot that
         // left `review_queue` off would read like a queue of nothing.
         let things = match self.reads.list_entities(None).await {
             Ok(things) => things,
             Err(e) => {
                 tracing::warn!(error = %e, "the review queue could not be read for defrag's boot");
-                return Some(serde_json::json!({
+                return layers(serde_json::json!({
                     "unread": "the things defrag has not read could not be listed just now, so \
                                the queue is not known: boot again to read it"
                 }));
@@ -146,6 +139,6 @@ impl Jojobot {
             block["more"] =
                 "recall with unreviewed: true reads the rest, oldest change first".into();
         }
-        Some(block)
+        layers(block)
     }
 }

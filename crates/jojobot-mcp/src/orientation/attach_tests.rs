@@ -4018,13 +4018,15 @@ mod tests {
         let refused = jojobot
             .attach_layers(
                 &bot,
-                Some("0123456789"),
+                Some("wc-0123456789"),
                 Answering::WrapCode,
                 None,
                 None,
                 at,
             )
             .await;
-        assert!(refused.is_err() || refused.as_ref().is_ok_and(|l| l.len() == 1));
+        let refusal = refused.expect_err("a wrap code no window stands behind is refused");
+        let said = crate::harness::json_of(&refusal);
+        assert_eq!(said["status"], "blocked", "{said}");
     }
 }

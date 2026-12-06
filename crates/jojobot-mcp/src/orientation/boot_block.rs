@@ -184,14 +184,19 @@ pub(super) fn mark_pickup(block: &mut serde_json::Value) {
     }
 }
 
-pub(super) fn reopened_block(
+pub(super) fn reopened_layer(
     opened: &Run,
     bot: &EntityId,
     key: &str,
     name: &sid::Sid,
     window: &str,
-) -> serde_json::Value {
-    serde_json::json!({
+) -> crate::answer::compose::Layer {
+    crate::answer::compose::Layer::new(
+        "session",
+        crate::answer::compose::Kind::Core,
+        crate::answer::compose::Tier::High,
+        "start_here",
+        serde_json::json!({
         "available": true,
         "sid": key,
         "run": name.as_str(),
@@ -202,7 +207,8 @@ pub(super) fn reopened_block(
              entry beside the first unless its story is identical to a closing story already told. No \
              role was taken and no lease was renewed."
         ),
-    })
+        }),
+    )
 }
 
 fn wrap_code_refused(bot: &EntityId, code: &str, why: &str) -> CallToolResult {

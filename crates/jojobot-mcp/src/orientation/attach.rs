@@ -49,38 +49,6 @@ impl Jojobot {
         &self,
         bot: &EntityId,
         resume: Option<&str>,
-        answering: Answering,
-        timezone: Option<&str>,
-        today: Option<jiff::civil::Date>,
-        offered_at: jiff::Timestamp,
-    ) -> Result<Vec<crate::answer::compose::Layer>, CallToolResult> {
-        // **A wrap code is its own route and runs BEFORE the sweep.** It
-        // reopens one wrapped run for one last change, so it abandons no other
-        // run of the bot and mints no handle: the sweep is for a boot that
-        // starts or resumes a live run. It takes the same gate, on the same key.
-        if let Some(code) = resume
-            && jojobot_domain::session::is_wrap_code(code)
-        {
-            let gate = self.registry.gate(bot.as_str());
-            let _serialized = gate.lock().await;
-            return self.resume_by_wrap_code(bot, code).await;
-        }
-        let session = self
-            .attach_block(bot, resume, answering, timezone, today, offered_at)
-            .await?;
-        Ok(vec![crate::answer::compose::Layer::new(
-            "session",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "start_here",
-            session,
-        )])
-    }
-
-    async fn attach_block(
-        &self,
-        bot: &EntityId,
-        resume: Option<&str>,
         // **What this boot is an answer to.** Only the answer to a live offer
         // leaves out the handover story the offering call shipped.
         answering: Answering,
@@ -95,7 +63,18 @@ impl Jojobot {
         // **The moment an offer made by this call is cut off at**, taken by the
         // door before the rules were read.
         offered_at: jiff::Timestamp,
-    ) -> Result<serde_json::Value, CallToolResult> {
+    ) -> Result<Vec<crate::answer::compose::Layer>, CallToolResult> {
+        // **A wrap code is its own route and runs BEFORE the sweep.** It
+        // reopens one wrapped run for one last change, so it abandons no other
+        // run of the bot and mints no handle: the sweep is for a boot that
+        // starts or resumes a live run. It takes the same gate, on the same key.
+        if let Some(code) = resume
+            && jojobot_domain::session::is_wrap_code(code)
+        {
+            let gate = self.registry.gate(bot.as_str());
+            let _serialized = gate.lock().await;
+            return self.resume_by_wrap_code(bot, code).await;
+        }
         // **A boot is a read-the-board → decide → write-the-registry span like
         // the write verbs, so it takes the same gate, on the same key.** Its
         // board read is full of awaits — sweeping a stale card is one — and a
@@ -380,7 +359,13 @@ impl Jojobot {
                 obj.insert("handover".into(), Self::handover(handover.as_ref()));
             }
         }
-        Ok(block)
+        Ok(vec![crate::answer::compose::Layer::new(
+            "session",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "start_here",
+            block,
+        )])
     }
 
     /// Clear the wrap window of each run named, with no read of the store.
@@ -482,21 +467,6 @@ impl Jojobot {
         bot: &EntityId,
         code: &str,
     ) -> Result<Vec<crate::answer::compose::Layer>, CallToolResult> {
-        let session = self.wrap_code_block(bot, code).await?;
-        Ok(vec![crate::answer::compose::Layer::new(
-            "session",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "start_here",
-            session,
-        )])
-    }
-
-    async fn wrap_code_block(
-        &self,
-        bot: &EntityId,
-        code: &str,
-    ) -> Result<serde_json::Value, CallToolResult> {
         use jojobot_domain::log::sessions::{Verifier, Window};
         let now = self.clock().now();
         let looked = self.session_log.read(|view| {
@@ -603,9 +573,9 @@ impl Jojobot {
         // The run is wrapped still, and the answer shows what the wrap left, with the window
         // as it now stands.
         let _ = &run_id;
-        Ok(boot_block::reopened_block(
+        Ok(vec![boot_block::reopened_layer(
             &opened, bot, &new_key, &name, &window,
-        ))
+        )])
     }
 
     /// **Keep the key this boot handed out**, for a run that has no card until

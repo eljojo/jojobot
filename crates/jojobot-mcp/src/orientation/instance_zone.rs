@@ -192,20 +192,20 @@ impl Jojobot {
             crate::answer::compose::Kind::Core,
             crate::answer::compose::Tier::High,
             "start_here",
-            self.operator_value().await,
+            self.operator_value().await.into(),
         )]
     }
 
-    async fn operator_value(&self) -> serde_json::Value {
+    async fn operator_value(&self) -> String {
         match self.instance_operator().await {
             Ok(Some(held)) if held.kind() != Some(EntityKind::PERSON) => {
-                operator_is_not_a_person(&held).into()
+                operator_is_not_a_person(&held)
             }
-            Ok(Some(operator)) => operator.as_str().into(),
-            Ok(None) => no_operator_yet().into(),
+            Ok(Some(operator)) => operator.as_str().to_string(),
+            Ok(None) => no_operator_yet(),
             Err(e) => {
                 tracing::warn!(error = %e, "the instance's record could not be read for its operator");
-                operator_unreadable().into()
+                operator_unreadable()
             }
         }
     }
@@ -245,16 +245,6 @@ pub(crate) fn zone_layers(
     from: ZoneFrom,
     instance: &InstanceZone,
 ) -> Vec<crate::answer::compose::Layer> {
-    vec![crate::answer::compose::Layer::new(
-        "timezone",
-        crate::answer::compose::Kind::Core,
-        crate::answer::compose::Tier::High,
-        "start_here",
-        zone_value(zone, from, instance),
-    )]
-}
-
-fn zone_value(zone: Option<&str>, from: ZoneFrom, instance: &InstanceZone) -> serde_json::Value {
     let mut answer = serde_json::json!({
         "zone": zone.unwrap_or(crate::memory::parse::FALLBACK_ZONE),
         "from": from.token(),
@@ -301,7 +291,13 @@ fn zone_value(zone: Option<&str>, from: ZoneFrom, instance: &InstanceZone) -> se
             .into(),
         );
     }
-    answer
+    vec![crate::answer::compose::Layer::new(
+        "timezone",
+        crate::answer::compose::Kind::Core,
+        crate::answer::compose::Tier::High,
+        "start_here",
+        answer,
+    )]
 }
 
 #[cfg(test)]
