@@ -53,6 +53,27 @@ pub(crate) const MAIL_PILE_DOMAIN: &str = "mail-pile";
 
 pub use jojobot_query_api::words::{OwnBox, owned_box};
 
+/// The pile block of the status bar, for `owed` messages read and not closed.
+fn mail_pile_block(owed: usize, tell: &str) -> serde_json::Value {
+    serde_json::json!({
+        "read_and_not_closed": owed,
+        "say": format!(
+            "You hold {owed} messages you have read and not closed. Close the ones you \
+             acted on with one mark_processed call naming message_ids. If this many is real \
+             work you cannot get through, {tell}."
+        ),
+    })
+}
+
+/// **The most room the pile block can take in the status bar**, with the key it
+/// rides under, for a manager handle at its widest. A verb that hands over mail
+/// keeps this room beside the [`crate::answer::STATUS_BAR_ROOM`] every read
+/// keeps, because taking the mail is what makes a pile.
+pub(crate) fn mail_pile_room() -> usize {
+    let tell = format!("tell {} with post_message", "x".repeat(64));
+    crate::answer::under_key("mail_pile", &mail_pile_block(usize::MAX, &tell))
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct StatusBar(serde_json::Map<String, serde_json::Value>);
 
@@ -253,14 +274,7 @@ impl Jojobot {
             Some(manager) => format!("tell {manager} with post_message"),
             None => "tell the person who runs you".to_string(),
         };
-        Some(serde_json::json!({
-            "read_and_not_closed": owed,
-            "say": format!(
-                "You hold {owed} messages you have read and not closed. Close the ones you \
-                 acted on with one mark_processed call naming message_ids. If this many is real \
-                 work you cannot get through, {tell}."
-            ),
-        }))
+        Some(mail_pile_block(owed, &tell))
     }
 
     /// **What is genuinely waiting for a bot in its own box, right now** — the

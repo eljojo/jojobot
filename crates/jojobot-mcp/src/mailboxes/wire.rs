@@ -683,7 +683,10 @@ pub(crate) fn fit_delivery(rendered: &mut serde_json::Value, delivery: &Delivery
     let total = items.len();
     let budget = crate::answer::budget();
     let budget = Budget {
-        ceiling: crate::answer::read_ceiling(budget).saturating_sub(beside),
+        // The mail it hands over is what makes a pile, and the status bar that
+        // says so is added after this answer is measured.
+        ceiling: crate::answer::read_ceiling(budget)
+            .saturating_sub(beside + crate::status_bar::mail_pile_room()),
         ..budget
     };
     let core = rendered.take();
