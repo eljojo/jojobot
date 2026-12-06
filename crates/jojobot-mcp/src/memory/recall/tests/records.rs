@@ -234,6 +234,55 @@ async fn recall_reads_records_whole_with_room_for_the_details_line() {
     assert!(whole > 0, "no width served every record in one answer");
 }
 
+/// **A page of records fills the answer to the ceiling exactly.** The pager
+/// charges one separator for each gap between records, so the last record stays
+/// whole at the width that makes the answer, with its status bar room, equal the
+/// ceiling, and one character more puts that record on the next page.
+#[tokio::test]
+async fn a_page_of_records_keeps_the_last_record_whole_up_to_the_exact_ceiling() {
+    let jojobot = handler();
+    let filler = "a long claim ".repeat(300);
+    let mut addresses = Vec::new();
+    for at in 1..=5 {
+        capture_ok(&jojobot, capture_args("alpha", &filler)).await;
+        addresses.push(format!("person:alpha#f{at}"));
+    }
+    capture_ok(&jojobot, capture_args("beta", "swings")).await;
+    addresses.push("person:beta#f1".into());
+    let asked: Vec<&str> = addresses.iter().map(String::as_str).collect();
+    let ask = || async { recall_json(&jojobot, of_records(&asked)).await };
+    let served = |answer: &serde_json::Value| {
+        crate::answer::served_len(answer) + crate::answer::STATUS_BAR_ROOM
+    };
+    // The first answer to a session carries a teaching the later ones do not.
+    ask().await;
+    let base = ask().await;
+    assert_eq!(base["records"].as_array().map(Vec::len), Some(6), "{base}");
+    let headroom = jojobot_domain::text::ANSWER_CEILING - served(&base);
+    for (extra, kept) in [(headroom, 6), (headroom + 1, 5)] {
+        jojobot
+            .update_fact(Parameters(UpdateFactArgs {
+                content: Some("z".repeat("swings".len() + extra)),
+                ..update_args("person:beta#f1")
+            }))
+            .await
+            .expect("update ok");
+        let answer = ask().await;
+        assert_eq!(
+            answer["records"].as_array().map(Vec::len),
+            Some(kept),
+            "{extra} characters past the base width: {answer}"
+        );
+        if kept == 6 {
+            assert_eq!(
+                served(&answer),
+                jojobot_domain::text::ANSWER_CEILING,
+                "the answer fills the ceiling to the character"
+            );
+        }
+    }
+}
+
 /// **`records` is its own question**, so a conflicting subject or another
 /// selection beside it is refused rather than ignored, and so is an empty list.
 #[tokio::test]
