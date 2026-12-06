@@ -593,6 +593,15 @@ mod tests {
         )
         .await;
         assert!(ordinary["session"]["sid"].is_string(), "{ordinary}");
+        assert_eq!(
+            ordinary["session"]["trust"]["gate"], "ungated",
+            "{ordinary}"
+        );
+        assert_eq!(ordinary["timezone"]["zone"], "UTC", "{ordinary}");
+        assert_eq!(ordinary["timezone"]["from"], "default", "{ordinary}");
+        let operator = ordinary["operator"].as_str().expect("operator guidance");
+        assert!(!operator.is_empty());
+        assert!(!operator.contains(['\n', '\r']) && !operator.contains("  "));
         assert!(ordinary.get("over_budget").is_none(), "{ordinary}");
         assert!(ordinary.get("over_the_ceiling").is_none(), "{ordinary}");
         // The writer emits the stored rule shape that a build before the floor guard could keep.
@@ -620,6 +629,18 @@ mod tests {
                 .as_u64()
                 .is_some_and(|n| n > jojobot_domain::text::ANSWER_CEILING as u64),
             "the actual served boot is oversized: {body}"
+        );
+        assert_eq!(
+            body["timezone"], ordinary["timezone"],
+            "the boot keeps its zone: {body}"
+        );
+        assert_eq!(
+            body["operator"], ordinary["operator"],
+            "the boot keeps its operator: {body}"
+        );
+        assert_eq!(
+            body["session"]["trust"], ordinary["session"]["trust"],
+            "the boot keeps its trust: {body}"
         );
         assert!(
             body["over_budget"]
