@@ -361,6 +361,44 @@ async fn a_period_plan_names_its_start() {
     assert_eq!(plan["from"], "2026-10-20", "{plan}");
 }
 
+/// **A section of a plan holds a bounded number of items and says how many it
+/// left out and where to read all of it; a section that fits says nothing.**
+#[tokio::test]
+async fn a_plan_section_over_its_room_counts_what_it_left_out() {
+    let healthy = crate::harness::handler_shipped();
+    let _ = writing_as(&healthy);
+    healthy
+        .add_entity(Parameters(add_args("project", "project:atlas", "Atlas")))
+        .await
+        .expect("add ok");
+    for at in 0..27 {
+        healthy
+            .add_entity(Parameters(AddEntityArgs {
+                sets: Some(std::collections::BTreeMap::from([
+                    ("status".to_string(), "next".to_string()),
+                    ("runs_out".to_string(), "2026-10-20".to_string()),
+                ])),
+                parent: Some("project:atlas".into()),
+                ..add_args("work", &format!("chore-{at:02}"), &format!("chore {at}"))
+            }))
+            .await
+            .expect("add ok");
+    }
+    let day = jiff::civil::date(2026, 10, 20);
+    let plan = healthy
+        .plan_of_period("2026-10-20", day, day)
+        .await
+        .expect("the plan is worked out");
+    assert_eq!(plan["due"].as_array().map(Vec::len), Some(25), "{plan}");
+    assert_eq!(plan["due_left_out"]["count"], 2, "{plan}");
+    assert!(
+        plan["due_left_out"]["how_to_read"].is_string()
+            && plan["due_left_out"].get("offset").is_none(),
+        "a section names the call that reads it, not an offset: {plan}"
+    );
+    assert!(plan.get("overdue_left_out").is_none(), "{plan}");
+}
+
 /// **A plan whose owed work includes a thing that cannot be scanned names it and
 /// plans the rest** (rule 130). The shared walk keeps a failed scan beside the
 /// answer; the plan takes the unreadable thing out, names it under `unreadable`

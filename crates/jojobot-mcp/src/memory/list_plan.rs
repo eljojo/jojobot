@@ -22,7 +22,6 @@ impl Jojobot {
     /// **The plan block for a list that covers `from` to `to`**, read now. A read
     /// that fails is the store's failure, never a list that leaves its plan out
     /// without a word: the plan was asked for (rule 130).
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall.
     pub(crate) async fn plan_of_period(
         &self,
         covers: &str,
@@ -105,21 +104,55 @@ impl Jojobot {
             })
             .collect();
 
-        let mut plan = serde_json::json!({
+        // **One page for each section, in one answer.** A section holds whole
+        // items up to its room and says what it left out with the call that reads
+        // all of it, since a section of a plan has no offset to read on from. The
+        // ceiling of the whole read is fitted where the plan rides, so these
+        // pages are bounded by their room alone.
+        use crate::answer::compose::{Answer, Budget, Kind, Layer, Page, PageItem, Tier};
+        let section =
+            |name: &'static str, left_out: &'static str, items: Vec<serde_json::Value>| {
+                let total = items.len();
+                Layer::items(
+                    name,
+                    Kind::Core,
+                    Tier::High,
+                    "recall",
+                    Page {
+                        items: items.into_iter().map(PageItem::new).collect(),
+                        what: name,
+                        offset: 0,
+                        limit: SECTION_ROOM,
+                        total,
+                        not_shown: left_out,
+                        by_id: None,
+                    },
+                )
+            };
+        let layers = vec![
+            section("due", "due_left_out", due),
+            section("overdue", "overdue_left_out", overdue),
+            section("ready", "ready_left_out", ready_items),
+        ];
+        let core = serde_json::json!({
             "covers": covers,
             "from": from.to_string(),
             "to": to.to_string(),
         });
-        for (section, items) in [("due", due), ("overdue", overdue), ("ready", ready_items)] {
-            let left_out = items.len().saturating_sub(SECTION_ROOM);
-            plan[section] = items
-                .into_iter()
-                .take(SECTION_ROOM)
-                .collect::<Vec<_>>()
-                .into();
-            if left_out > 0 {
-                plan[format!("{section}_left_out")] = serde_json::json!({
-                    "count": left_out,
+        let mut plan = crate::answer::compose::compose(
+            &Answer::new(core, layers),
+            Budget {
+                layers: usize::MAX >> 8,
+                ceiling: usize::MAX >> 8,
+            },
+            &std::collections::BTreeSet::new(),
+        )
+        .served;
+        for section in ["due", "overdue", "ready"] {
+            let key = format!("{section}_left_out");
+            if let Some(count) = plan[&key]["count"].as_u64() {
+                plan[&key] = serde_json::json!({
+                    "count": count,
                     "how_to_read": "recall the due view, or the ready view, to read all of it",
                 });
             }
