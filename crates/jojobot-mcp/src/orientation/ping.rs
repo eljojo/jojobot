@@ -70,9 +70,7 @@ impl Jojobot {
             "carried_session": self.standing(args.sid.as_deref()).await,
             "status": "ok",
         });
-        Ok(CallToolResult::success(vec![ContentBlock::text(
-            body.to_string(),
-        )]))
+        json_result(&body)
     }
 }
 

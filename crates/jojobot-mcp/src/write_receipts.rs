@@ -545,6 +545,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a6c_served_ping_keeps_mail_waiting_and_mail_pile() {
+        use jojobot_domain::log::{LogStore, Position};
+        let world = crate::harness::Served::plain();
+        let mut handler = crate::harness::handler_on(&world);
+        crate::mailboxes::testing::owning(&handler, "otto").await;
+        crate::mailboxes::testing::owning(&handler, "gamma").await;
+        ensure(&handler, "person:alpha").await;
+        for _ in 0..20 {
+            crate::mailboxes::testing::send(&handler, "otto", "gamma", "the shipment landed").await;
+        }
+        handler
+            .read_mailbox(rmcp::handler::server::wrapper::Parameters(
+                crate::ReadMailboxArgs {
+                    counts_only: None,
+                    new_only: None,
+                    sid: Some(TEST_SID.into()),
+                },
+            ))
+            .await
+            .expect("read mail");
+        crate::mailboxes::testing::send(&handler, "otto", "gamma", "the next shipment landed")
+            .await;
+        let log = Arc::new(jojobot_domain::log::testing::InMemoryLog::default());
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+                    .await
+                    .unwrap()
+                    .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let body = served(&handler, "ping", json!({})).await;
+        assert_eq!(body["status"], "ok", "{body}");
+        assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
+        assert_eq!(
+            body["status_bar"]["mail_pile"]["read_and_not_closed"], 20,
+            "{body}"
+        );
+        assert_eq!(
+            teachings.calls.writes(),
+            1,
+            "ping and mail pile share one selection: {:?}; {body}",
+            teachings.calls.seen()
+        );
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn a6c_a_served_recall_selects_primary_and_alias_teachings_once() {
         use jojobot_domain::log::{LogStore, Position};
         let world = crate::harness::Served::plain();
