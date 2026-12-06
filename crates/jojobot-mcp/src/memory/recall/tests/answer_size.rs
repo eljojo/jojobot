@@ -192,6 +192,62 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
     }
 }
 
+/// **A teaching gives way before a fact does.** The first read of a session
+/// carries a teaching the later reads do not, and the teaching fills only what
+/// the facts leave. A read that fills the ceiling serves the same facts as a
+/// later one and names the teaching it left out, which stays unspent; a read
+/// with room serves it.
+#[tokio::test]
+async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
+    let read = |held: usize| async move {
+        let memory = shared_memory();
+        let jojobot = handler_on(memory.clone(), Arc::new(SpySearch::default()));
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted(&jojobot, "gamma").await;
+        let subject = EntityId::new(EntityKind::THING, spread_slug(0));
+        memory
+            .writes
+            .add_entity(NewEntity::new(subject.clone(), "Gizmo", "user-named"))
+            .await
+            .expect("a thing lands");
+        for i in 0..held {
+            let fact = NewFact::about(
+                subject.clone(),
+                format!("{i:04} {}", "x".repeat(80)),
+                "2026-10-01".parse().expect("a day"),
+            );
+            memory.writes.capture(fact).await.expect("a fact lands");
+        }
+        let ask = || async {
+            recall_json(
+                &jojobot,
+                RecallArgs {
+                    sid: Some(sid.clone()),
+                    ..recall_args(subject.as_str())
+                },
+            )
+            .await
+        };
+        (ask().await, ask().await)
+    };
+    let (first, later) = read(300).await;
+    let facts = |answer: &serde_json::Value| answer["objects"][0]["facts"].as_array().map(Vec::len);
+    assert!(first["not_shown"].is_object(), "the case needs a full page");
+    assert_eq!(facts(&first), facts(&later), "the teaching cost a fact");
+    assert!(first.get("teaching").is_none(), "{first}");
+    assert!(
+        first["left_out"]
+            .as_array()
+            .is_some_and(|omitted| omitted.iter().any(|note| note["layer"] == "claims_note")),
+        "the teaching left out is named: {first}"
+    );
+    let (small, _) = read(3).await;
+    assert!(
+        small["teaching"].is_array(),
+        "a read with room teaches: {small}"
+    );
+}
+
 /// **A recall of a kind carries every object that fits under the ceiling as the
 /// answer is served.** The same hold for the fill that chooses whole objects:
 /// the page was under the ceiling as served and full to within the object that

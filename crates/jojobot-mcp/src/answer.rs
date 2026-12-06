@@ -1248,24 +1248,6 @@ pub(crate) fn write_legacy_layers(
 /// the way `note_teaching` does: `answers_type` and `fits_type` can name two
 /// different displaced types in the same call, and a single key either could
 /// overwrite would silently drop one.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall/search.
-pub(crate) fn note_type_displaced(
-    body: &mut serde_json::Value,
-    name: &str,
-    displaced: Option<&Displaced>,
-) {
-    write_legacy_layers(
-        body,
-        type_displaced_layers(
-            "type_displaced",
-            name,
-            displaced,
-            compose::Tier::Medium,
-            "recall",
-        ),
-    );
-}
-
 pub(crate) fn type_displaced_layers(
     layer_name: &'static str,
     name: &str,
@@ -1435,23 +1417,33 @@ mod tests {
         use jojobot_domain::memory::types::{Displaced, Field, ValueType};
 
         let mut body = serde_json::json!({});
-        note_type_displaced(
+        write_legacy_layers(
             &mut body,
-            "roster-a",
-            Some(&Displaced {
-                name: "roster-a".into(),
-                fields: vec![Field::new("shift_lead", ValueType::Reference)],
-                replaced_on: date(2026, 4, 18),
-            }),
+            type_displaced_layers(
+                "type_displaced_answers",
+                "roster-a",
+                Some(&Displaced {
+                    name: "roster-a".into(),
+                    fields: vec![Field::new("shift_lead", ValueType::Reference)],
+                    replaced_on: date(2026, 4, 18),
+                }),
+                compose::Tier::Medium,
+                "recall",
+            ),
         );
-        note_type_displaced(
+        write_legacy_layers(
             &mut body,
-            "roster-b",
-            Some(&Displaced {
-                name: "roster-b".into(),
-                fields: vec![Field::new("cover", ValueType::Reference)],
-                replaced_on: date(2026, 4, 18),
-            }),
+            type_displaced_layers(
+                "type_displaced_fits",
+                "roster-b",
+                Some(&Displaced {
+                    name: "roster-b".into(),
+                    fields: vec![Field::new("cover", ValueType::Reference)],
+                    replaced_on: date(2026, 4, 18),
+                }),
+                compose::Tier::Medium,
+                "recall",
+            ),
         );
 
         let notes = body["type_displaced"]
@@ -1482,7 +1474,16 @@ mod tests {
     #[test]
     fn note_type_displaced_is_silent_on_none() {
         let mut body = serde_json::json!({});
-        note_type_displaced(&mut body, "never-displaced", None);
+        write_legacy_layers(
+            &mut body,
+            type_displaced_layers(
+                "type_displaced_answers",
+                "never-displaced",
+                None,
+                compose::Tier::Medium,
+                "recall",
+            ),
+        );
         assert!(body.get("type_displaced").is_none(), "{body}");
     }
 

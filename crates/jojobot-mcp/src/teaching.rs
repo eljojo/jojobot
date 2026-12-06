@@ -581,32 +581,6 @@ pub(crate) fn empty_answers_type_layers(
 }
 
 impl Jojobot {
-    /// **Teach the first empty `answers_type` read of a type the software
-    /// ships, on whichever verb it arrives.** Both `recall` and `search` call
-    /// this, so they share one ledger row: a session taught on one is not
-    /// taught again on the other. A type the caller declared teaches nothing,
-    /// and nothing is spent unless the note is shown.
-    ///
-    /// **`only_narrowing` says whether the type was the only thing the read
-    /// asked.** The note says no record answers the type, which an answer left
-    /// empty by a second narrowing cannot say, so such a read neither teaches
-    /// nor spends the row — a later plain empty read still teaches.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall/search.
-    pub(crate) async fn note_empty_answers_type(
-        &self,
-        body: &mut serde_json::Value,
-        declared: &DeclaredType,
-        caller: Option<&Caller>,
-        only_narrowing: bool,
-    ) {
-        self.append_legacy_teaching_layers(
-            body,
-            caller,
-            empty_answers_type_layers(declared, caller, only_narrowing),
-        )
-        .await;
-    }
-
     /// **Name the reads a dependency makes useful, on the first write in a
     /// session that sets `depends_on`.** Gated on the write setting the key on a
     /// project's work, never on the verb: a write that sets other keys spends

@@ -2227,7 +2227,6 @@ type FillSessionProseFuture<'a> = std::pin::Pin<
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall.
     pub(crate) async fn recall(
         &self,
         Parameters(args): Parameters<RecallArgs>,
@@ -4138,9 +4137,21 @@ impl Jojobot {
                 });
             }
         }
-        for (wanted, displaced) in &type_displaced {
-            crate::answer::note_type_displaced(&mut body, wanted, displaced.as_ref());
-        }
+        // Said as notes of the composed answer, after the data, so the budget
+        // ranks them.
+        let displaced_layers: Vec<crate::answer::compose::Layer> = type_displaced
+            .iter()
+            .enumerate()
+            .flat_map(|(at, (wanted, displaced))| {
+                crate::answer::type_displaced_layers(
+                    ["type_displaced_answers", "type_displaced_fits"][at.min(1)],
+                    wanted,
+                    displaced.as_ref(),
+                    crate::answer::compose::Tier::Medium,
+                    "recall",
+                )
+            })
+            .collect();
         // 🚨 **An answer that selected nothing under a type says what the type
         // is.** The boot names the shipped types and nothing about their keys,
         // so a session that asks for one it has never written finds out what
@@ -4171,6 +4182,7 @@ impl Jojobot {
         // **The first empty read of a type the software ships says that reading
         // again finds nothing, and where to keep what the session worked out.**
         // Shared with `search`, so the ledger row is spent once across both.
+        let mut empty_type_layers = Vec::new();
         if nothing_selected && let Some(declared) = asked_answers.as_ref() {
             let select = &query.select;
             let only_narrowing = select.subject.is_none()
@@ -4179,8 +4191,11 @@ impl Jojobot {
                 && select.fields.is_empty()
                 && select.near.is_none()
                 && as_of.is_none();
-            self.note_empty_answers_type(&mut body, declared, caller.as_ref(), only_narrowing)
-                .await;
+            empty_type_layers = crate::teaching::empty_answers_type_layers(
+                declared,
+                caller.as_ref(),
+                only_narrowing,
+            );
         }
         // **A caller with no identity owns no run, and the count above is all
         // it can see of them.** Say how to read its own, because "withheld" on
@@ -4238,12 +4253,17 @@ impl Jojobot {
         }
         // Primary teachings count against the read ceiling, so the writer
         // filters their domains before fitting the native answer.
-        let mut primary = Vec::<(String, String)>::new();
+        let mut primary = Vec::<crate::answer::compose::Layer>::new();
         if caller.is_some() && returns_an_active_claim(&body) {
-            primary.push((
-                crate::teaching::CLAIMS_DOMAIN.into(),
-                crate::teaching::CLAIMS_TEACHING.into(),
-            ));
+            primary.push(
+                crate::answer::teaching_layer(
+                    "claims_note",
+                    crate::answer::compose::Tier::Medium,
+                    "recall",
+                    crate::teaching::CLAIMS_TEACHING,
+                )
+                .taught_once(crate::teaching::CLAIMS_DOMAIN),
+            );
         }
         // A broad read can teach only an example backed by its own keys.
         if caller.is_some()
@@ -4257,25 +4277,31 @@ impl Jojobot {
                 .as_array()
                 .and_then(|objects| crate::teaching::where_example(objects))
         {
-            primary.push((
-                crate::teaching::where_on_a_broad_read_domain(kind),
-                crate::teaching::where_on_a_broad_read_teaching(kind, count, &key, &value),
-            ));
+            primary.push(
+                crate::answer::teaching_layer(
+                    "where_note",
+                    crate::answer::compose::Tier::Medium,
+                    "recall",
+                    &crate::teaching::where_on_a_broad_read_teaching(kind, count, &key, &value),
+                )
+                .taught_once(crate::teaching::where_on_a_broad_read_domain(kind)),
+            );
         }
-        let domains = primary.iter().map(|(domain, _)| domain.clone()).collect();
+        primary.extend(empty_type_layers);
+        // **The notes ride the composed answer after the data**, so at the edge
+        // of the ceiling a teaching gives way before a record does.
+        let notes: Vec<crate::answer::compose::Layer> =
+            primary.into_iter().chain(displaced_layers).collect();
+        let domains = notes
+            .iter()
+            .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
+            .collect();
         let setting = self.call_budget(caller.as_ref());
         let traced = args.history.as_deref().map(str::trim).map(str::to_string);
         let limit = args.limit.map_or(usize::MAX, |limit| limit as usize);
         let selection = super::receipt_owner::TeachingSelection::new(domains, move |untaught| {
             crate::settings::CALL_BUDGET.sync_scope(setting, || {
                 let mut body = body.clone();
-                let mut kept = std::collections::BTreeSet::new();
-                for (domain, text) in &primary {
-                    if untaught.contains(domain) {
-                        crate::answer::note_teaching(&mut body, text);
-                        kept.insert(domain.clone());
-                    }
-                }
                 // Reserve the omission note before fitting, then count what remains.
                 wire::say_details_left_out(&mut body, wire::Marks::Keep);
                 crate::memory::ready::fit_under_ceiling(&mut body);
@@ -4292,7 +4318,40 @@ impl Jojobot {
                     },
                 );
                 wire::say_details_left_out(&mut body, wire::Marks::Take);
-                (body, kept)
+                let layers: Vec<crate::answer::compose::Layer> = notes
+                    .iter()
+                    .filter(|layer| {
+                        layer
+                            .domain
+                            .as_deref()
+                            .is_none_or(|domain| untaught.contains(domain))
+                    })
+                    .cloned()
+                    .collect();
+                // A pager that served an item over the ceiling already said so; the
+                // composer says it again for what it composes.
+                let over = body
+                    .as_object_mut()
+                    .and_then(|served| served.remove(crate::answer::compose::OVER_BUDGET_KEY));
+                let mut composed = crate::answer::compose_read(
+                    &crate::answer::compose::Answer::new(body, layers.clone()),
+                );
+                if let (Some(over), Some(served)) = (over, composed.served.as_object_mut()) {
+                    served
+                        .entry(crate::answer::compose::OVER_BUDGET_KEY)
+                        .or_insert(over);
+                }
+                let kept = layers
+                    .iter()
+                    .filter(|layer| {
+                        !composed
+                            .left_out
+                            .iter()
+                            .any(|omitted| omitted.layer == layer.name)
+                    })
+                    .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
+                    .collect();
+                (composed.served, kept)
             })
         });
         let deferred = crate::write_receipts::defer_selection(selection.clone());
