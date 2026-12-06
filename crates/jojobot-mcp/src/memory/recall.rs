@@ -1538,7 +1538,6 @@ struct Outside {
 /// `offset` that reads on. `limit` caps how many of what `offset` counts a part
 /// holds, and the ceiling can still cut a part shorter.
 fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside: Outside) {
-    use jojobot_domain::text::{ANSWER_CEILING, Capped};
     let Some(objects) = body
         .get_mut("objects")
         .and_then(|o| o.as_array_mut())
@@ -1546,8 +1545,6 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
     else {
         return;
     };
-    let size = |json: &serde_json::Value| crate::answer::served_len(json) + 1;
-    let rest = crate::answer::served_len(body) + crate::answer::STATUS_BAR_ROOM;
     let widest = crate::answer::widest_not_shown("objects");
     let total = objects.len();
     let windowed = outside.before + outside.after > 0;
@@ -1666,100 +1663,113 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
         return;
     }
 
-    let window: Vec<serde_json::Value> = objects.into_iter().skip(offset).take(limit).collect();
-    let all_fit = offset == 0
-        && outside.after == 0
-        && window.len() == total
-        && rest + window.iter().map(size).sum::<usize>() <= ANSWER_CEILING;
-    if all_fit {
-        body["objects"] = window.into();
-        return;
-    }
-    let mut room = ANSWER_CEILING.saturating_sub(rest + widest);
-    let mut shown: Vec<serde_json::Value> = Vec::new();
-    for mut object in window.iter().cloned() {
-        let cost = size(&object);
-        if cost <= room {
-            room -= cost;
-            shown.push(object);
-            continue;
-        }
-        let cuttable: Vec<&str> = ["entries", "facts"]
-            .into_iter()
-            .filter(|key| object[*key].is_array())
-            .collect();
-        if shown.is_empty() && cuttable.is_empty() {
-            // Nothing of it can be cut: it is served whole, as the first of its
-            // part always is.
-            shown.push(object);
-        } else if shown.is_empty() {
-            // The first object of the part cannot fit whole: its entries and
-            // facts are cut where they stand, and the rest of it is served as it
-            // is. The facts of a list are filled only when every entry was kept,
-            // so the part reads in the order a list read alone does.
-            let id = object["id"].as_str().unwrap_or_default().to_string();
-            let mut held: Vec<(&str, Vec<serde_json::Value>)> = Vec::new();
-            for key in &cuttable {
-                let records: Vec<serde_json::Value> = object[*key]
-                    .as_array_mut()
-                    .map(std::mem::take)
-                    .unwrap_or_default();
-                object[*key] = serde_json::json!([]);
-                held.push((*key, records));
-            }
-            // The pointers ride in the object, so their room is counted before
-            // anything is kept; each is measured at its widest.
-            for (key, _) in &held {
-                object[format!("{key}_not_shown")] =
-                    records_not_shown(&id, key, usize::MAX, usize::MAX);
-            }
-            let mut left = room.saturating_sub(size(&object));
-            let mut cut = false;
-            for (key, records) in held {
-                let total = records.len();
-                let costs: Vec<(serde_json::Value, usize)> = if cut {
-                    Vec::new()
-                } else {
-                    records
-                        .iter()
-                        .map(|record| (record.clone(), size(record)))
-                        .collect()
-                };
-                let kept = Capped { budget: left }.head_or_none(&costs, |(_, cost)| *cost);
-                left =
-                    left.saturating_sub(kept.kept().iter().map(|(_, cost)| *cost).sum::<usize>());
-                let kept_count = kept.kept().len();
-                cut |= kept_count < total;
-                object[key] = kept
-                    .kept()
-                    .iter()
-                    .map(|(record, _)| record.clone())
-                    .collect::<Vec<_>>()
-                    .into();
-                object[format!("{key}_not_shown")] =
-                    records_not_shown(&id, key, total - kept_count, kept_count);
-            }
-            shown.push(object);
-        }
-        break;
-    }
-    body["count"] = shown.len().into();
     // Counted over the whole selection: the objects the body holds and the ones
     // the walk did not read on either side of them.
     let offset = outside.before + offset;
     let total = outside.before + total + outside.after;
-    let after = offset + shown.len();
-    let remaining = total.saturating_sub(after);
-    body["objects"] = shown.into();
-    if remaining > 0 {
-        body["not_shown"] = crate::answer::not_shown(remaining, after, "objects");
-    } else if offset > 0 && body["objects"].as_array().is_some_and(|o| o.is_empty()) {
-        body["past_the_end"] = format!(
+    let window: Vec<serde_json::Value> =
+        objects.into_iter().skip(offset - outside.before).collect();
+    let budget = crate::answer::budget();
+    let budget = crate::answer::compose::Budget {
+        ceiling: crate::answer::read_ceiling(budget),
+        ..budget
+    };
+    // The first object that cannot be served whole is served with its entries
+    // and facts cut where the room ends, as the first of a part always is.
+    let room = budget
+        .ceiling
+        .saturating_sub(crate::answer::served_len(body))
+        .saturating_sub(widest);
+    let items: Vec<crate::answer::compose::PageItem> = window
+        .iter()
+        .enumerate()
+        .map(|(at, object)| {
+            let item = crate::answer::compose::PageItem::new(object.clone());
+            match at {
+                0 => item.degrade(cut_to_room(object.clone(), room)),
+                _ => item,
+            }
+        })
+        .collect();
+    let mut served = crate::answer::compose::Page {
+        items,
+        what: "objects",
+        offset,
+        limit,
+        total,
+        not_shown: "not_shown",
+        by_id: None,
+    }
+    .compose("objects", body.clone(), budget, |frame, count| {
+        frame.insert("count".into(), count.into());
+    })
+    .served;
+    if served.get("past_the_end").is_some() || (offset > 0 && total == 0) {
+        served["past_the_end"] = format!(
             "offset {offset} is past the last of the {total} objects this call selected, so \
              nothing is left to read"
         )
         .into();
     }
+    *body = served;
+}
+
+/// **An object with its entries and facts cut where the room ends**, whole
+/// records only, the way the first object of a part is served when it cannot fit
+/// whole. The facts of a list are filled only when every entry was kept, so the
+/// part reads in the order a list read alone does. An object with nothing to cut
+/// comes back as it is.
+fn cut_to_room(mut object: serde_json::Value, room: usize) -> serde_json::Value {
+    use jojobot_domain::text::Capped;
+    let size = |json: &serde_json::Value| crate::answer::served_len(json) + 1;
+    let cuttable: Vec<&str> = ["entries", "facts"]
+        .into_iter()
+        .filter(|key| object[*key].is_array())
+        .collect();
+    if cuttable.is_empty() {
+        return object;
+    }
+    let id = object["id"].as_str().unwrap_or_default().to_string();
+    let mut held: Vec<(&str, Vec<serde_json::Value>)> = Vec::new();
+    for key in &cuttable {
+        let records: Vec<serde_json::Value> = object[*key]
+            .as_array_mut()
+            .map(std::mem::take)
+            .unwrap_or_default();
+        object[*key] = serde_json::json!([]);
+        held.push((*key, records));
+    }
+    // The pointers ride in the object, so their room is counted before
+    // anything is kept; each is measured at its widest.
+    for (key, _) in &held {
+        object[format!("{key}_not_shown")] = records_not_shown(&id, key, usize::MAX, usize::MAX);
+    }
+    let mut left = room.saturating_sub(size(&object));
+    let mut cut = false;
+    for (key, records) in held {
+        let total = records.len();
+        let costs: Vec<(serde_json::Value, usize)> = if cut {
+            Vec::new()
+        } else {
+            records
+                .iter()
+                .map(|record| (record.clone(), size(record)))
+                .collect()
+        };
+        let kept = Capped { budget: left }.head_or_none(&costs, |(_, cost)| *cost);
+        left = left.saturating_sub(kept.kept().iter().map(|(_, cost)| *cost).sum::<usize>());
+        let kept_count = kept.kept().len();
+        cut |= kept_count < total;
+        object[key] = kept
+            .kept()
+            .iter()
+            .map(|(record, _)| record.clone())
+            .collect::<Vec<_>>()
+            .into();
+        object[format!("{key}_not_shown")] =
+            records_not_shown(&id, key, total - kept_count, kept_count);
+    }
+    object
 }
 
 /// One object on the wire, and everything it reached.
