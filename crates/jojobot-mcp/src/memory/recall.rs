@@ -4414,7 +4414,6 @@ impl Jojobot {
     /// here reads a second way, and none of the writes behind the newest ride
     /// along. An address that names nothing is named in its own place in the
     /// list and the others are served.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall.
     async fn recall_records(
         &self,
         args: &RecallArgs,
@@ -4476,11 +4475,10 @@ impl Jojobot {
                 record[wire::OBJECT_RECORD_KEYS_LEFT_OUT] = serde_json::json!(left_out);
             }
         }
-        let mut body = serde_json::json!({ "count": answered.len(), "records": answered });
-        fit_records(&mut body, args.offset.map_or(0, |offset| offset as usize));
-        // **Said once, off the records the answer kept.**
-        wire::say_details_left_out(&mut body, wire::Marks::Take);
-        json_result(&body)
+        json_result(&records_page(
+            answered,
+            args.offset.map_or(0, |offset| offset as usize),
+        ))
     }
 }
 
@@ -4633,52 +4631,51 @@ fn missing_record(asked: &str, why: &str) -> serde_json::Value {
     serde_json::json!({ "address": asked, "missing": why })
 }
 
-/// **Fit the records under the answer ceiling, in the order asked.** `offset` is
-/// how many were already read. The first of a part is always served, so a record
-/// larger than the room still comes back whole; what was left out is counted
-/// under `not_shown` with the `offset` that reads on.
-fn fit_records(body: &mut serde_json::Value, offset: usize) {
-    use jojobot_domain::text::ANSWER_CEILING;
-    let Some(records) = body
-        .get_mut("records")
-        .and_then(|records| records.as_array_mut())
-    else {
-        return;
+/// **The records page, in the order asked.** `offset` is how many were already
+/// read. The shared pager serves whole records under the read ceiling and never
+/// none, counts what it left out under `not_shown` with the `offset` that reads
+/// on, and says `past_the_end` for an offset past the last record. **The notes
+/// about details and record keys are said off the records the page kept.**
+fn records_page(answered: Vec<serde_json::Value>, offset: usize) -> serde_json::Value {
+    use crate::answer::compose::{Budget, Page, PageItem};
+    let total = answered.len();
+    let window: Vec<serde_json::Value> = answered.into_iter().skip(offset).collect();
+    // The marks stay on the window so the notes are counted on the kept prefix;
+    // the page charges and serves each record without them.
+    let mut clean = serde_json::json!({ "records": window.clone() });
+    wire::say_details_left_out(&mut clean, wire::Marks::Take);
+    let items: Vec<PageItem> = clean["records"]
+        .as_array()
+        .expect("the records of the window")
+        .iter()
+        .cloned()
+        .map(PageItem::new)
+        .collect();
+    let budget = crate::answer::budget();
+    let budget = Budget {
+        ceiling: crate::answer::read_ceiling(budget),
+        ..budget
     };
-    let total = records.len();
-    records.drain(..offset.min(total));
-    // Reserve the shared details and record-key notes before fitting the page.
-    wire::say_details_left_out(body, wire::Marks::Keep);
-    let window = std::mem::take(body["records"].as_array_mut().unwrap());
-    let size = |json: &serde_json::Value| crate::answer::served_len(json) + 1;
-    let rest = crate::answer::served_len(body) + crate::answer::STATUS_BAR_ROOM;
-    if offset == 0 && rest + window.iter().map(size).sum::<usize>() <= ANSWER_CEILING {
-        body["records"] = window.into();
-        return;
+    Page {
+        items,
+        what: "records",
+        offset,
+        limit: usize::MAX,
+        total,
+        not_shown: "not_shown",
     }
-    let mut room = ANSWER_CEILING.saturating_sub(rest + crate::answer::widest_not_shown("records"));
-    let mut shown: Vec<serde_json::Value> = Vec::new();
-    for record in window {
-        let cost = size(&record);
-        if !shown.is_empty() && cost > room {
-            break;
+    .compose("records", serde_json::json!({}), budget, |frame, count| {
+        frame.insert("count".into(), count.into());
+        let mut kept = serde_json::json!({ "records": window[..count].to_vec() });
+        wire::say_details_left_out(&mut kept, wire::Marks::Take);
+        for key in wire::DETAIL_NOTE_KEYS {
+            match kept.get(key) {
+                Some(note) => frame.insert((*key).into(), note.clone()),
+                None => frame.remove(*key),
+            };
         }
-        room = room.saturating_sub(cost);
-        shown.push(record);
-    }
-    let after = offset + shown.len();
-    let none_shown = shown.is_empty();
-    body["count"] = shown.len().into();
-    body["records"] = shown.into();
-    if total > after {
-        body["not_shown"] = crate::answer::not_shown(total - after, after, "records");
-    } else if offset > 0 && none_shown {
-        body["past_the_end"] = format!(
-            "offset {offset} is past the last of the {total} records this call asked for, so \
-             nothing is left to read"
-        )
-        .into();
-    }
+    })
+    .served
 }
 
 mod refusal;

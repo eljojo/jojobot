@@ -330,6 +330,15 @@ pub(crate) fn prose_unread_note(handles: &[String]) -> serde_json::Value {
     })
 }
 
+/// **The keys [`say_details_left_out`] writes** into an answer, so a caller that
+/// says them again over a different prefix can take the ones that no longer hold.
+pub(crate) const DETAIL_NOTE_KEYS: &[&str] = &[
+    "records_narrowed",
+    "details_left_out",
+    "prose_left_out",
+    "prose_unread",
+];
+
 /// **What to do with the marks while the answer says how many details it left
 /// out**: leave them, because the answer is not finished, or take them off.
 #[derive(Clone, Copy, PartialEq, Eq)]
