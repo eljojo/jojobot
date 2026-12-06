@@ -396,6 +396,88 @@ mod tests {
         assert_eq!(delivery["messages"][0]["body"], "the shipment landed");
     }
 
+    /// **A poll whose counts reach the ceiling says it is over, and still takes
+    /// no delivery.** Enough quarantined ids make the answer pass the read
+    /// ceiling: it is served whole with `over_budget`, the mail waiting is still
+    /// waiting, and the real read that follows finds it fresh.
+    #[tokio::test]
+    async fn a_poll_past_the_ceiling_is_served_over_budget_and_takes_no_delivery() {
+        let jojobot = mailbox_handler();
+        let reader = owning(&jojobot, "dev").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "epsilon").await;
+        let acting = jojobot_domain::mailbox::Acting {
+            session: None,
+            at: jiff::Timestamp::now(),
+        };
+        let post = |body: String| {
+            jojobot
+                .mailboxes
+                .post_message(jojobot_domain::mailbox::NewMessage {
+                    mailbox: jojobot_domain::mailbox::MailboxName("dev".into()),
+                    body,
+                    subject: None,
+                    sender: "bot:epsilon".into(),
+                    sent_at: jiff::Timestamp::now(),
+                    in_reply_to: None,
+                    sender_mail_waiting_at_send: None,
+                    posted_by_session: None,
+                    supersedes: None,
+                })
+        };
+        for n in 0..4_000 {
+            let jojobot_domain::mailbox::Guarded::Written(posted) =
+                post(format!("damaged {n}")).await.expect("post ok")
+            else {
+                panic!("the store takes the post");
+            };
+            jojobot
+                .mailboxes
+                .quarantine(
+                    &posted.id,
+                    &jojobot_domain::mailbox::MailboxName("dev".into()),
+                    "set aside",
+                    acting,
+                )
+                .await
+                .expect("quarantine ok");
+        }
+        post("the one fresh message".into()).await.expect("post ok");
+
+        let counted = json_of(
+            &jojobot
+                .read_mailbox(Parameters(ReadMailboxArgs {
+                    counts_only: Some(true),
+                    new_only: None,
+                    sid: Some(reader.clone()),
+                }))
+                .await
+                .expect("counting ok"),
+        );
+        assert!(
+            counted["over_budget"].as_u64().unwrap_or(0) > 28_000 - 2_000,
+            "a poll past the ceiling says how big it is: {}",
+            counted["over_budget"]
+        );
+        assert_eq!(counted["delivered"], false);
+        assert_eq!(counted["counts"]["new"], 1);
+
+        let delivery = json_of(
+            &jojobot
+                .read_mailbox(Parameters(ReadMailboxArgs {
+                    counts_only: None,
+                    new_only: None,
+                    sid: Some(reader),
+                }))
+                .await
+                .expect("read ok"),
+        );
+        assert_eq!(
+            delivery["messages"][0]["seen_before"], false,
+            "counting took nothing: {}",
+            delivery["messages"][0]
+        );
+    }
+
     /// **A poll names the mail an earlier read handed over and nobody finished.**
     /// A read message is still owed until it is marked processed, so a poll that
     /// counts it under `read` must also say it is owed, in the same `leftovers`
