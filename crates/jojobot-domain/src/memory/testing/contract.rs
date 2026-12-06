@@ -8,6 +8,7 @@ use jiff::civil::{Date, date};
 mod support;
 pub use support::{state, state_patch};
 
+pub mod addresses_and_guard;
 pub mod app;
 pub mod base;
 pub mod blank_required;
@@ -60,6 +61,7 @@ pub mod where_keys;
 pub mod write_results;
 pub mod writer_identity;
 
+pub use addresses_and_guard::*;
 pub use app::*;
 pub use base::*;
 pub use blank_required::*;
