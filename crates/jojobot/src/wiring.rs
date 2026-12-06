@@ -1689,6 +1689,9 @@ mod tests {
         let (mut store, _) = Dolt::ready(&scratch.0, free_port())
             .await
             .expect("the store comes up");
+        jojobot_adapters::testing::legacy_import_tables(store.pool())
+            .await
+            .expect("the recorded legacy tables");
         import_claims_once(
             &Writer::default(),
             store.pool(),
@@ -1758,6 +1761,9 @@ mod tests {
         let (mut store, _) = Dolt::ready(&scratch.0, free_port())
             .await
             .expect("the store comes up");
+        jojobot_adapters::testing::legacy_import_tables(store.pool())
+            .await
+            .expect("the recorded legacy tables");
         import_claims_once(
             &Writer::default(),
             store.pool(),

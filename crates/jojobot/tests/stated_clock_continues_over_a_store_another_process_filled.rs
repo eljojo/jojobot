@@ -170,6 +170,9 @@ async fn stamp_of_a_beat_over(
             .written()
             .unwrap();
         drop(writer);
+        jojobot_adapters::testing::legacy_import_tables(seeding.pool())
+            .await
+            .expect("the recorded legacy tables");
         LegacyRows::new(seeding.pool(), started_at)
             .run(
                 "hmr1",

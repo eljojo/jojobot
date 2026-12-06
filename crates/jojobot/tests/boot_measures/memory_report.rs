@@ -21,8 +21,8 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
 use super::{
-    Dolt, PRODUCTION_THINGS, Running, Scratch, call, count_of, free_port, record, replay_dump,
-    scrambled, spawn, writing,
+    Dolt, PRODUCTION_THINGS, Running, Scratch, call, count_of, free_port, legacy_count_of, record,
+    replay_dump, scrambled, spawn, writing,
 };
 
 /// One reading of a process's memory, in kB, from `/proc/<pid>/status`.
@@ -852,16 +852,23 @@ async fn shape_in(pool: &sqlx::MySqlPool) -> Shape {
             "(SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM event_log WHERE first_position IS NOT NULL)",
         )
         .await,
-        messages: count_of(pool, "(SELECT COUNT(*) FROM message)").await,
-        message_bytes: count_of(
+        messages: legacy_count_of(pool, "message", "(SELECT COUNT(*) FROM message)").await,
+        message_bytes: legacy_count_of(
             pool,
+            "message",
             "(SELECT COALESCE(SUM(LENGTH(body)), 0) FROM message)",
         )
         .await,
-        runs: count_of(pool, "(SELECT COUNT(*) FROM session)").await,
-        journal_entries: count_of(pool, "(SELECT COUNT(*) FROM journal_entry)").await,
-        journal_bytes: count_of(
+        runs: legacy_count_of(pool, "session", "(SELECT COUNT(*) FROM session)").await,
+        journal_entries: legacy_count_of(
             pool,
+            "journal_entry",
+            "(SELECT COUNT(*) FROM journal_entry)",
+        )
+        .await,
+        journal_bytes: legacy_count_of(
+            pool,
+            "journal_entry",
             "(SELECT COALESCE(SUM(LENGTH(text)), 0) FROM journal_entry)",
         )
         .await,
@@ -2084,6 +2091,9 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
         let pool = jojobot_adapters::testing::migrated_database(&store, "shapecase")
             .await
             .expect("a database of its own");
+        jojobot_adapters::testing::legacy_import_tables(&pool)
+            .await
+            .expect("the recorded legacy tables");
         jojobot_adapters::testing::begin_fresh_log(&pool).await;
         jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
         let initial_batches: Vec<Vec<u8>> =

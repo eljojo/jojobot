@@ -81,6 +81,15 @@ async fn scale_to_grows_the_retained_log_population() {
             .expect("the seed log reads")
     };
     let counts = scale_to(&pool, &target).await;
+    let legacy_tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.tables
+         WHERE table_schema = DATABASE()
+           AND table_name IN ('message', 'session', 'journal_entry', 'tool_call_count', 'run_call_count')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("the profiling world's table names read");
+    assert_eq!(legacy_tables, 0, "the log fixture keeps no legacy tables");
     let writer = Writer::default();
     let log = WriterLog::open(pool.clone(), writer.clone())
         .await

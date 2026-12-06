@@ -295,6 +295,20 @@ pub async fn legacy_import_database(
     label: &str,
 ) -> Result<sqlx::MySqlPool, crate::dolt::StartError> {
     let pool = shared_database(label).await?;
+    legacy_import_tables(&pool)
+        .await
+        .map_err(|error| crate::dolt::StartError::Spawn(error.to_string()))?;
+    Ok(pool)
+}
+
+/// Recorded legacy tables for a fixture on an owned pool. Existing tables stay
+/// untouched so a case can keep a damaged table for an import refusal.
+pub async fn legacy_import_tables(pool: &sqlx::MySqlPool) -> Result<(), sqlx::Error> {
+    let existing: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()",
+    )
+    .fetch_all(pool)
+    .await?;
     let manifest: serde_json::Value = serde_json::from_str(include_str!(
         "dolt/migrate/fixtures/baseline-1.manifest.json"
     ))
@@ -308,14 +322,15 @@ pub async fn legacy_import_database(
             .and_then(|rest| rest.split_once('`'))
             .expect("the recorder emits SHOW CREATE TABLE")
             .0;
-        if excluded.iter().any(|name| name.as_str() == Some(table)) {
+        if excluded.iter().any(|name| name.as_str() == Some(table))
+            && !existing.iter().any(|name| name == table)
+        {
             sqlx::raw_sql(sqlx::AssertSqlSafe(statement))
-                .execute(&pool)
-                .await
-                .map_err(|error| crate::dolt::StartError::Spawn(error.to_string()))?;
+                .execute(pool)
+                .await?;
         }
     }
-    Ok(pool)
+    Ok(())
 }
 
 /// The port of the store this process shares, started on first use.
@@ -1349,6 +1364,9 @@ pub mod legacy {
         pool: &sqlx::MySqlPool,
         supplied: &jojobot_domain::memory::owned::Provisions,
     ) {
+        super::legacy_import_tables(pool)
+            .await
+            .expect("the recorded legacy tables");
         super::import_claims(pool, supplied).await;
         // The boot then declares the shipped kinds in the State, so a handle is
         // judged against the kinds the State holds.

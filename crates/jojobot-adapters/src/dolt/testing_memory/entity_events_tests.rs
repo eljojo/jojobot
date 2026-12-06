@@ -619,6 +619,9 @@ async fn a_type_the_import_holds_is_declared_again_with_no_event() {
     use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
 
     let mut world = world_over("entity-events-declare-imported", false).await;
+    crate::testing::legacy_import_tables(&world.store)
+        .await
+        .expect("the recorded legacy tables");
     let declaration = DeclaredType::new("pledge", vec![Field::new("witness", ValueType::Text)]);
     let pool = crate::writer::sql::Pool::from(world.store.clone());
     {

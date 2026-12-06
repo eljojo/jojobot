@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use jiff::civil::date;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::testing::shared_database;
+use jojobot_adapters::testing::legacy_import_database;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::log::claims::FieldValue;
 use jojobot_domain::log::claims::State;
@@ -74,7 +74,7 @@ async fn stored(pool: &sqlx::MySqlPool, table: &str) -> i64 {
 /// names it and never drops it.
 #[tokio::test]
 async fn a_metadata_row_is_read_with_its_claim_and_the_import_refuses_it_by_name() {
-    let pool = shared_database("importmetadata")
+    let pool = legacy_import_database("importmetadata")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
@@ -110,7 +110,7 @@ async fn a_metadata_row_is_read_with_its_claim_and_the_import_refuses_it_by_name
 
 #[tokio::test]
 async fn a_shared_stored_row_keeps_both_former_owners_histories() {
-    let pool = shared_database("sharedwrite")
+    let pool = legacy_import_database("sharedwrite")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
@@ -244,7 +244,7 @@ async fn a_shared_stored_row_keeps_both_former_owners_histories() {
 
 #[tokio::test]
 async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
-    let pool = shared_database("importrows")
+    let pool = legacy_import_database("importrows")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
@@ -715,7 +715,7 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
 /// write of a claim that is held is read with it.
 #[tokio::test]
 async fn a_key_write_whose_claim_no_row_holds_is_skipped_and_named() {
-    let pool = shared_database("orphanwrite")
+    let pool = legacy_import_database("orphanwrite")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
@@ -767,7 +767,9 @@ async fn an_imported_write_keeps_the_bot_behind_its_public_run_name() {
     use jojobot_domain::log::RunId;
     use jojobot_domain::log::claims::{ClaimEvent, State};
 
-    let pool = shared_database("importwriter").await.expect("a database");
+    let pool = legacy_import_database("importwriter")
+        .await
+        .expect("a database");
     migrate::run(&pool).await.expect("the schema");
     let memory = DoltMemory::open(pool.clone());
     let homer = thing(&pool, "person:homer", "Homer").await;

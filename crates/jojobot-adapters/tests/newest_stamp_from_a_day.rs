@@ -84,7 +84,7 @@ async fn entry(pool: &sqlx::MySqlPool, card: &str, id: &str, text: &str, at: Tim
 #[tokio::test]
 async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_day_before_the_ledger_and_the_pass_record()
  {
-    let pool = shared_database("newest_stamp")
+    let pool = jojobot_adapters::testing::legacy_import_database("newest_stamp")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
@@ -138,7 +138,7 @@ async fn the_newest_stamp_from_a_day_is_read_across_tables_and_leaves_out_the_da
 /// is the answer when nothing is later.
 #[tokio::test]
 async fn a_stamp_on_a_later_day_is_the_newest_and_a_store_with_only_the_day_answers_with_the_day() {
-    let pool = shared_database("newest_stamp_later")
+    let pool = jojobot_adapters::testing::legacy_import_database("newest_stamp_later")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
@@ -162,7 +162,7 @@ async fn a_stamp_on_a_later_day_is_the_newest_and_a_store_with_only_the_day_answ
 /// cases above: the store holds stamps, and none is on or after this day.
 #[tokio::test]
 async fn a_store_stamped_only_before_the_day_has_no_newest_stamp() {
-    let pool = shared_database("newest_stamp_none")
+    let pool = jojobot_adapters::testing::legacy_import_database("newest_stamp_none")
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");

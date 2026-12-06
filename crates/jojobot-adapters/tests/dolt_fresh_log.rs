@@ -82,7 +82,10 @@ async fn a_fresh_log_holds_the_events_the_import_of_an_empty_database_holds() {
         ("fresh_log_none", Provisions::default()),
         ("fresh_log_view", the_build_supplies_a_view()),
     ] {
-        let imported = empty_database(&format!("{label}_imported")).await;
+        let imported =
+            jojobot_adapters::testing::legacy_import_database(&format!("{label}_imported"))
+                .await
+                .expect("a recorded legacy database");
         let fresh = empty_database(&format!("{label}_fresh")).await;
         {
             let writer = Writer::default();

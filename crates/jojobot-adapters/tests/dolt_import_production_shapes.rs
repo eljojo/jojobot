@@ -7,7 +7,7 @@ use jiff::{Timestamp, civil::date};
 use jojobot_adapters::claims_import::{Imported, import_claims_once};
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::testing::{claims_events, shared_database};
+use jojobot_adapters::testing::{claims_events, legacy_import_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::claims::State;
 use jojobot_domain::memory::owned::Provisions;
@@ -23,7 +23,9 @@ fn fixture_fields<'a>(
 
 /// A migrated store of this case's own, with the shipped kinds.
 async fn a_store(label: &str) -> sqlx::MySqlPool {
-    let pool = shared_database(label).await.expect("a database of its own");
+    let pool = legacy_import_database(label)
+        .await
+        .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     pool
 }

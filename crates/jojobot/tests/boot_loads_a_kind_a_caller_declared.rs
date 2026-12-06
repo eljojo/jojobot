@@ -45,6 +45,9 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
 
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
+    jojobot_adapters::testing::legacy_import_tables(seeding.pool())
+        .await
+        .expect("the recorded legacy tables");
     jojobot_adapters::testing::legacy::seed_declaration_rows(
         seeding.pool(),
         "walrus",

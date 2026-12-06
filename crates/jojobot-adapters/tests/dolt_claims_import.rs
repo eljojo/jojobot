@@ -11,7 +11,7 @@ use jojobot_adapters::claims_import::{ClaimsImportError, Imported, import_claims
 use jojobot_adapters::claims_log::codec;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::testing::{open_seam, shared_database};
+use jojobot_adapters::testing::{legacy_import_database, open_seam};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::Event;
 use jojobot_domain::log::claims::{ClaimEvent, State};
@@ -51,7 +51,9 @@ async fn seamed(pool: &sqlx::MySqlPool) -> Writer {
 
 /// A migrated store of this case's own, with the shipped kinds.
 async fn store(label: &str) -> sqlx::MySqlPool {
-    let pool = shared_database(label).await.expect("a database of its own");
+    let pool = legacy_import_database(label)
+        .await
+        .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     pool
 }

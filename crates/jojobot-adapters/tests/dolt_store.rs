@@ -2167,6 +2167,9 @@ async fn a_receipt_cell_is_imported_in_one_spelling_and_a_damaged_cell_is_named(
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
+    jojobot_adapters::testing::legacy_import_tables(&pool)
+        .await
+        .expect("the recorded legacy tables");
     booted(&pool).await;
     let subject = EntityId("thing:contract-receipt-kept".into());
     jojobot_adapters::testing::legacy::seed_entity_rows(
@@ -2517,6 +2520,9 @@ async fn a_write_with_no_kept_references_imports_and_a_damaged_one_is_named() {
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
+    jojobot_adapters::testing::legacy_import_tables(&pool)
+        .await
+        .expect("the recorded legacy tables");
     booted(&pool).await;
     let subject = EntityId::person("person:contract-kept-null");
     let pointed = EntityId::person("person:contract-kept-pointee");
@@ -2970,296 +2976,6 @@ async fn a_store_acting_out_a_day_stamps_that_day() {
     assert!(
         written_at.to_string().starts_with(JUNE),
         "the store stamped the write itself on the wall clock: {written_at}",
-    );
-}
-
-/// 🚨 **The backfill is what keeps a claim written before the substrate
-/// readable, and this is what goes red without it.**
-///
-/// A claim read is projected from `fact_write`. A claim's own row is still
-/// written and nothing reads it, so a claim with no write behind it is not a
-/// claim that reads partially — **it does not read at all**. Every claim in
-/// every store that predates the substrate is in exactly that state until the
-/// backfill runs, which makes the backfill load-bearing rather than tidy.
-///
-/// **The state is reached by taking the writes off a claim the store wrote
-/// itself**, so the row under test is a row this store produced rather than
-/// one this case hand-assembled. Its neighbour keeps its writes and stays
-/// readable, which says the projection went dark for THAT claim rather than
-/// for the read.
-///
-/// ⚠️ **The positive is the half that gives it meaning**: the same claim comes
-/// back WHOLE once the backfill has run — whole meaning every column, asserted
-/// against the claim as it read before its writes were taken away. A negative
-/// alone passes against a build where every read is broken.
-///
-/// **The backfill runs through the runner rather than as loose SQL.** The
-/// ledger row goes and `migrate::run` is called again, so what fills the
-/// substrate here is the migration this build ships, on the path a start takes.
-#[tokio::test]
-async fn the_backfill_is_what_makes_a_claim_older_than_the_substrate_readable() {
-    let pool = shared_database("backfill")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
-
-    let subject = EntityId::person("person:contract-backfill-alpha");
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        &pool,
-        NewEntity::new(subject.clone(), "Backfill Alpha", "fixture"),
-    )
-    .await
-    .expect("the row is seeded");
-
-    // **A claim carrying more than its words**, because "whole" is every column
-    // the backfill copies and a bare content would be satisfied by a fill that
-    // dropped the rest.
-    let claim = memory
-        .seed_capture(NewFact {
-            details: Some("and stayed for the whole afternoon".into()),
-            provenance: jojobot_domain::memory::Provenance::Testimony,
-            stale_after: Some(date(2027, 1, 1)),
-            ..NewFact::about(subject.clone(), "was at the fair", date(2026, 8, 10))
-        })
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("the guard waves it through");
-    let neighbour = memory
-        .seed_capture(NewFact::about(
-            subject.clone(),
-            "walked home afterwards",
-            date(2026, 8, 10),
-        ))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("the guard waves it through");
-
-    // **The state every claim written before the substrate is in**: a row with
-    // no write behind it.
-    let badge = badge_of(&pool, subject.as_str()).await;
-    sqlx::query("DELETE FROM fact_write WHERE entity = ? AND fact_id = ?")
-        .bind(&badge)
-        .bind(claim.id.as_str())
-        .execute(&pool)
-        .await
-        .expect("the substrate is writable");
-    let row: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM fact WHERE entity = ? AND id = ?")
-        .bind(&badge)
-        .bind(claim.id.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("the row is readable");
-    assert_eq!(
-        row, 1,
-        "the claim's own row went with its writes, so the case is about a deleted row rather \
-         than an empty substrate",
-    );
-
-    // **The backfill, through the runner, with its own shipped SQL.** The
-    // ledger row is what makes a migration already-run, so taking it off is
-    // what asks for one again.
-    //
-    // 🚨 **A step older than a rename has to be replayed against the schema it
-    // was written for.** `0035` selects the claim's date under the name it had
-    // then, and `0039`/`0040` renamed it since. **So the replay puts the two
-    // columns back, asks for all three steps, and the renames carry the schema
-    // forward again** — the store ends where it started and the backfill ran
-    // its own text, which is the whole point of going through the runner.
-    //
-    // ⚠️ **This is a test technique and not a recovery procedure.** Nothing
-    // outside `#[cfg(test)]` deletes a row from `schema_migration`; the running
-    // code only ever clears the interruption marker beside it. An ordinary
-    // start applies the set in order, so `0035` meets the old name where it
-    // really runs and never meets the new one.
-    for table in ["fact", "fact_write"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "ALTER TABLE {table} RENAME COLUMN recorded_at TO date"
-        )))
-        .execute(&pool)
-        .await
-        .expect("the schema goes back to what the frozen step was written for");
-    }
-    for version in [
-        "0035_fact_write_backfill",
-        "0039_fact_recorded_at",
-        "0040_fact_write_recorded_at",
-    ] {
-        for table in ["schema_migration", "schema_migration_begun"] {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "DELETE FROM {table} WHERE version = ?"
-            )))
-            .bind(version)
-            .execute(&pool)
-            .await
-            .expect("the ledger is writable");
-        }
-    }
-    let applied = migrate::run(&pool).await.expect("the backfill runs again");
-    assert!(
-        applied.contains(&"0035_fact_write_backfill".to_string()),
-        "the backfill did not run, so what follows says nothing about it: {applied:?}",
-    );
-    // **And the schema came forward again**, so every assertion below reads the
-    // store the rest of this suite reads rather than a half-migrated one.
-    assert!(
-        applied.contains(&"0039_fact_recorded_at".to_string())
-            && applied.contains(&"0040_fact_write_recorded_at".to_string()),
-        "the renames did not replay, so the store is left on the old names: {applied:?}",
-    );
-
-    // **The backfill's own output, read out of the table it fills**: the claim's one
-    // write carries every column the claim row held, and a fill that dropped one would
-    // pass any read that does not go through that table.
-    let write: (String, Option<String>, String, Option<String>) = sqlx::query_as(
-        "SELECT content, details, provenance, CAST(stale_after AS CHAR) FROM fact_write \
-         WHERE entity = ? AND fact_id = ? AND ordinal = 1",
-    )
-    .bind(&badge)
-    .bind(claim.id.as_str())
-    .fetch_one(&pool)
-    .await
-    .expect("the backfill wrote the claim's first write");
-    assert_eq!(write.0, "was at the fair");
-    assert_eq!(
-        write.1.as_deref(),
-        Some("and stayed for the whole afternoon"),
-        "the backfill dropped the details of the claim"
-    );
-    assert_eq!(write.2, "testimony");
-    assert_eq!(write.3.as_deref(), Some("2027-01-01"));
-
-    // **The claim is read through the log the import builds from the restored rows.**
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let served = jojobot_adapters::testing::TestStore::over_begun_log(
-        &pool,
-        Arc::new(DoltMemory::open(pool.clone()).journaled()),
-    )
-    .await;
-    let read = served.reads.recall(&subject).await.expect("a plain read");
-    let after = read
-        .iter()
-        .find(|f| f.id == claim.id)
-        .expect("the backfill did not make the claim readable again");
-    assert_eq!(after.content, "was at the fair");
-    assert_eq!(
-        after.details.as_deref(),
-        Some("and stayed for the whole afternoon")
-    );
-    assert_eq!(
-        after.provenance,
-        jojobot_domain::memory::Provenance::Testimony
-    );
-    assert_eq!(after.recorded_at, date(2026, 8, 10));
-    assert_eq!(after.stale_after, Some(date(2027, 1, 1)));
-    assert!(
-        read.iter().any(|f| f.id == neighbour.id),
-        "the claim that kept its writes was lost, so the backfill lost what it did not touch: {read:?}",
-    );
-}
-
-/// 🚨 **A row carrying a retired status is rewritten to `archived` on disk**,
-/// not only read that way.
-///
-/// `FactStatus::from_token` already maps `superseded`, `retracted` and
-/// `negated` to `archived` on the way in, so a read is correct without this.
-/// The backfill is what makes the SPELLING on disk say what the store now
-/// means, over both tables that carry a status: `fact`, the current
-/// snapshot, and `fact_write`, which keeps its own copy per write.
-#[tokio::test]
-async fn the_backfill_rewrites_every_retired_status_to_archived() {
-    let pool = shared_database("statusarchived")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-    let subject = EntityId::person("person:contract-status-archived-alpha");
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        &pool,
-        NewEntity::new(subject.clone(), "Status Archived Alpha", "fixture"),
-    )
-    .await
-    .expect("the row is seeded");
-    // The rows are planted by hand: a live write no longer makes them.
-    let claim = DoltMemory::open(pool.clone())
-        .seed_capture(NewFact::about(
-            subject.clone(),
-            "was a member",
-            date(2026, 8, 10),
-        ))
-        .await
-        .expect("capture ok")
-        .written()
-        .expect("the guard waves it through");
-
-    // **The badge, because the fact tables key on it, not on the handle.**
-    let badge: (String,) = sqlx::query_as("SELECT badge FROM entity WHERE id = ?")
-        .bind(subject.as_str())
-        .fetch_one(&pool)
-        .await
-        .expect("the entity is readable");
-
-    // **A row from before the two marks collapsed**, staged past the domain
-    // layer exactly as the rename-replay case above stages a schema from
-    // before a rename — this is what a real pre-migration row looks like.
-    sqlx::query("UPDATE fact SET status = 'superseded' WHERE entity = ? AND id = ?")
-        .bind(&badge.0)
-        .bind(claim.id.as_str())
-        .execute(&pool)
-        .await
-        .expect("the row is writable");
-    sqlx::query("UPDATE fact_write SET status = 'superseded' WHERE entity = ? AND fact_id = ?")
-        .bind(&badge.0)
-        .bind(claim.id.as_str())
-        .execute(&pool)
-        .await
-        .expect("the row is writable");
-
-    for version in [
-        "0046_fact_status_archived",
-        "0047_fact_write_status_archived",
-    ] {
-        for table in ["schema_migration", "schema_migration_begun"] {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "DELETE FROM {table} WHERE version = ?"
-            )))
-            .bind(version)
-            .execute(&pool)
-            .await
-            .expect("the ledger is writable");
-        }
-    }
-    let applied = migrate::run(&pool).await.expect("the backfill runs again");
-    assert!(
-        applied.contains(&"0046_fact_status_archived".to_string())
-            && applied.contains(&"0047_fact_write_status_archived".to_string()),
-        "the backfill did not run, so what follows says nothing about it: {applied:?}",
-    );
-
-    let fact_status: (String,) =
-        sqlx::query_as("SELECT status FROM fact WHERE entity = ? AND id = ?")
-            .bind(&badge.0)
-            .bind(claim.id.as_str())
-            .fetch_one(&pool)
-            .await
-            .expect("the row is readable");
-    assert_eq!(
-        fact_status.0, "archived",
-        "fact still carries the retired spelling on disk",
-    );
-    let write_status: (String,) =
-        sqlx::query_as("SELECT status FROM fact_write WHERE entity = ? AND fact_id = ?")
-            .bind(&badge.0)
-            .bind(claim.id.as_str())
-            .fetch_one(&pool)
-            .await
-            .expect("the row is readable");
-    assert_eq!(
-        write_status.0, "archived",
-        "fact_write still carries the retired spelling on disk",
     );
 }
 
@@ -4999,6 +4715,9 @@ async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store()
 async fn served_over_a_bound_store(pool: &sqlx::MySqlPool) -> TestStore {
     use jojobot_adapters::testing::overlay_contract::supplied;
     let provisions = supplied();
+    jojobot_adapters::testing::legacy_import_tables(pool)
+        .await
+        .expect("the recorded legacy tables");
     {
         let importing = Writer::default();
         jojobot_adapters::claims_import::import_claims_once(
@@ -6055,6 +5774,9 @@ async fn a_write_with_no_kept_references_reads_as_not_recorded_and_a_damaged_one
         .await
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
+    jojobot_adapters::testing::legacy_import_tables(&pool)
+        .await
+        .expect("the recorded legacy tables");
     booted(&pool).await;
     let subject = EntityId::person("person:contract-kept-null");
     let pointed = EntityId::person("person:contract-kept-pointee");

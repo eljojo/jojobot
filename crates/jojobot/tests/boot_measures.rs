@@ -1057,6 +1057,24 @@ async fn count_of(pool: &sqlx::MySqlPool, what: &str) -> i64 {
     .unwrap_or_else(|e| panic!("counting {what} failed: {e}"))
 }
 
+/// The baseline omits these families' old tables. A profiling fixture can hold
+/// their recorded shape, but an absent table contributes no rows or bytes.
+async fn legacy_count_of(pool: &sqlx::MySqlPool, table: &str, what: &str) -> i64 {
+    let held: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.tables
+         WHERE table_schema = DATABASE() AND table_name = ?",
+    )
+    .bind(table)
+    .fetch_one(pool)
+    .await
+    .expect("the legacy table's presence reads");
+    if held == 0 {
+        0
+    } else {
+        count_of(pool, what).await
+    }
+}
+
 /// **Bring the tool-written store to the live instance's counts** by copying rows
 /// the server wrote (see [`SETS_PER_CLAIM`]). The copies are whole: a copied claim
 /// brings its writes and its field writes, a longer history brings later ordinals
@@ -1112,7 +1130,14 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
             "tool calls" => "tool_call_count",
             _ => "run_call_count",
         };
-        async move { count_of(pool, &format!("(SELECT COUNT(*) FROM {table})")).await > 0 }
+        async move {
+            let query = format!("(SELECT COUNT(*) FROM {table})");
+            if matches!(table, "message" | "tool_call_count" | "run_call_count") {
+                legacy_count_of(pool, table, &query).await > 0
+            } else {
+                count_of(pool, &query).await > 0
+            }
+        }
     };
     let mut unseeded = Vec::new();
     for what in [
@@ -1238,10 +1263,13 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
     }
 
     // **Counters** are scaled, not copied: what they hold is a sum.
-    for (table, target) in [
-        ("tool_call_count", target.tool_calls),
-        ("run_call_count", target.run_calls),
+    for (table, target, what) in [
+        ("tool_call_count", target.tool_calls, "tool calls"),
+        ("run_call_count", target.run_calls, "run calls"),
     ] {
+        if unseeded.contains(&what) {
+            continue;
+        }
         let sum = count_of(
             pool,
             &format!("(SELECT COALESCE(SUM(calls), 0) FROM {table})"),
@@ -1260,21 +1288,27 @@ async fn scale_to(pool: &sqlx::MySqlPool, target: &Scale) -> String {
     let held = |table: &str| format!("(SELECT COUNT(*) FROM {table})");
     let (mut things, messages, mut claims, mut fact_writes, mut field_writes, sessions) = (
         count_of(pool, &held("entity")).await,
-        count_of(pool, &held("message")).await,
+        legacy_count_of(pool, "message", &held("message")).await,
         count_of(pool, &held("fact")).await,
         count_of(pool, &held("fact_write")).await,
         count_of(pool, &held("field_write")).await,
-        count_of(pool, &held("session")).await,
+        legacy_count_of(pool, "session", &held("session")).await,
     );
     if let Some(counts) = log_counts {
         [things, claims, fact_writes, field_writes] = counts;
     }
-    let tool_calls = count_of(
+    let tool_calls = legacy_count_of(
         pool,
+        "tool_call_count",
         "(SELECT COALESCE(SUM(calls), 0) FROM tool_call_count)",
     )
     .await;
-    let run_calls = count_of(pool, "(SELECT COALESCE(SUM(calls), 0) FROM run_call_count)").await;
+    let run_calls = legacy_count_of(
+        pool,
+        "run_call_count",
+        "(SELECT COALESCE(SUM(calls), 0) FROM run_call_count)",
+    )
+    .await;
     // A tenth under the instance's count is a store that was not scaled.
     for (what, have, want) in [
         ("entities", things, target.things),
@@ -1442,6 +1476,9 @@ async fn padding_lifts_the_copied_text_to_production_bytes_and_leaves_links_alon
     let scratch = Scratch::new("pad-the-text");
     let mut store = scaling_store(&scratch).await;
     let pool = store.pool().clone();
+    jojobot_adapters::testing::legacy_import_tables(&pool)
+        .await
+        .expect("the recorded legacy tables");
     let long = "x".repeat(PRODUCTION_FACT_WRITE_BYTES as usize + 50);
     for sql in [
         "INSERT INTO fact (entity, id, content, provenance, status, recorded_at)

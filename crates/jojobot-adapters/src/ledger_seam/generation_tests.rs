@@ -241,6 +241,9 @@ async fn a_seam_opened_before_the_import_knows_the_things_the_import_appended() 
     let store = crate::testing::migrated_database(&server, "alpha")
         .await
         .unwrap();
+    crate::testing::legacy_import_tables(&store)
+        .await
+        .expect("the recorded legacy tables");
     let pool = sql::Pool::from(store.clone());
     let writer = Writer::default();
     let seam = {

@@ -1490,6 +1490,9 @@ async fn a_key_write_is_read_once_when_two_runs_share_a_sid() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
+    crate::testing::legacy_import_tables(&pool)
+        .await
+        .expect("the recorded legacy tables");
     let memory = std::sync::Arc::new(DoltMemory::open(pool.clone()));
     let bot = EntityId("bot:contract-key-writer".into());
     crate::testing::legacy::seed_entity_rows(
