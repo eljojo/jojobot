@@ -46,6 +46,7 @@ pub(crate) fn session_nothing_to_amend() -> CallToolResult {
 /// something the caller ever sent or received as an address, so naming it
 /// would leave a caller unable to tell that the run a status check just
 /// called `wrapped` is the same one this refusal is about.
+// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, journal/amend_journal/wrap_session/recall.
 pub(crate) fn session_declined(e: SessionError, sid: &str) -> Result<CallToolResult, McpError> {
     // **A closed run's refusal is marked**, so `finish` lists what is in flight
     // beside it: the key still opens its run, and the run's bot is known.

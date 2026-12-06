@@ -143,6 +143,7 @@ impl Drop for Flight {
 
 impl Jojobot {
     /// **Look at the id of a call, and decide what the dispatch does.**
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, tools with request_id.
     pub(crate) async fn begin_request(
         &self,
         call: &CallToolRequestParams,
