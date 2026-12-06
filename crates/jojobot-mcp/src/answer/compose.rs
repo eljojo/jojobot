@@ -347,6 +347,18 @@ impl Page {
         }
     }
 
+    /// What the kept items are charged beyond the bodies served for them: the
+    /// text a verb adds to its answer for each item after composing.
+    fn beyond_its_body(&self, kept: &Value) -> usize {
+        let kept = kept.as_array().map_or(&[][..], Vec::as_slice);
+        self.items
+            .iter()
+            .zip(kept)
+            .filter(|(item, served)| item.body == **served)
+            .map(|(item, _)| item.cost.saturating_sub(super::served_len(&item.body)))
+            .sum()
+    }
+
     fn frame(&self, name: &str, count: usize, served: &mut Map<String, Value>) {
         served.insert(name.into(), json!([]));
         let next = self.offset.saturating_add(count);
@@ -768,7 +780,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     super::served_len(&Value::Object(served.clone())).saturating_sub(before);
             }
         }
-        for (layer, page) in pages {
+        for (layer, page) in pages.iter().copied() {
             let before = super::served_len(&Value::Object(served.clone()));
             let ceiling = if layer.kind == Kind::Core {
                 budget.ceiling
@@ -801,8 +813,15 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         if let Some(account) = served.get(LEFT_OUT_KEY) {
             bare.insert(LEFT_OUT_KEY.to_string(), account.clone());
         }
-        let bare_len = super::served_len(&Value::Object(bare));
-        let actual = super::served_len(&Value::Object(served.clone()));
+        // What a kept item is charged beyond the body the page serves for it
+        // (see [`PageItem::served_as`]): served by the verb after composing, so
+        // it counts toward the answer's size and its over-budget mark.
+        let beyond: usize = pages
+            .iter()
+            .map(|(layer, page)| page.beyond_its_body(&served[layer.name]))
+            .sum();
+        let bare_len = super::served_len(&Value::Object(bare)) + beyond;
+        let actual = super::served_len(&Value::Object(served.clone())) + beyond;
         (
             Value::Object(served),
             left_out,
@@ -833,8 +852,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
     }
     // Mandatory parts and the minimum account survive a tight layer allowance.
     // A floor that also exceeds the answer ceiling says how big it is.
-    let (mut served, left_out, _, _) = attempt(0, Form::Floor);
-    let floor = super::served_len(&served);
+    let (mut served, left_out, floor, _) = attempt(0, Form::Floor);
     let over_budget = (floor > budget.ceiling).then_some(floor);
     if let (Some(_), Value::Object(served)) = (over_budget, &mut served) {
         served.insert(OVER_BUDGET_KEY.to_string(), json!(floor));
