@@ -600,7 +600,17 @@ async fn kind_drop_refuses_a_caller_kind_missing_from_the_log() {
         .expect_err("the kind must not be lost");
     assert!(refused.to_string().contains("walrus"), "{refused}");
     assert!(object_exists(&pool, "kind").await.expect("the table reads"));
-    crate::testing::begin_fresh_log(&pool).await;
+    let writer = crate::writer::Writer::default();
+    crate::claims_import::begin_a_fresh_log(
+        &writer,
+        &pool,
+        &Default::default(),
+        jiff::Timestamp::UNIX_EPOCH,
+    )
+    .await
+    .expect("the baseline boot begins the claims log without legacy tables");
+    writer.drain().await;
+    std::mem::drop(writer);
     crate::testing::legacy::seed_kind_in_log(
         &pool,
         "walrus",
