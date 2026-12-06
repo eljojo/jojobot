@@ -57,23 +57,27 @@ type SelectAnswer = dyn Fn(&BTreeSet<String>) -> (Value, BTreeSet<String>) + Sen
 /// Owned answer data and its pure final selection cross the writer boundary together.
 #[derive(Clone)]
 pub(crate) struct TeachingSelection {
-    domains: BTreeSet<String>,
+    domains: Vec<String>,
     select: std::sync::Arc<SelectAnswer>,
 }
 
 impl TeachingSelection {
     pub(crate) fn new(
-        domains: BTreeSet<String>,
+        domains: Vec<String>,
         select: impl Fn(&BTreeSet<String>) -> (Value, BTreeSet<String>) + Send + Sync + 'static,
     ) -> Self {
+        let mut seen = BTreeSet::new();
         Self {
-            domains,
+            domains: domains
+                .into_iter()
+                .filter(|domain| seen.insert(domain.clone()))
+                .collect(),
             select: std::sync::Arc::new(select),
         }
     }
 
     pub(crate) fn core(body: Value) -> Self {
-        Self::new(BTreeSet::new(), move |_| (body.clone(), BTreeSet::new()))
+        Self::new(Vec::new(), move |_| (body.clone(), BTreeSet::new()))
     }
 
     pub(crate) fn with_layers(self, layers: Vec<Layer>) -> Self {
@@ -111,7 +115,7 @@ impl TeachingSelection {
     pub(crate) fn with_status(self, bar: crate::status_bar::StatusBar) -> Self {
         let mut domains = self.domains.clone();
         if bar.has_pile() {
-            domains.insert(crate::status_bar::MAIL_PILE_DOMAIN.into());
+            domains.push(crate::status_bar::MAIL_PILE_DOMAIN.into());
         }
         Self::new(domains, move |untaught| {
             let (mut body, mut kept) = (self.select)(untaught);
@@ -123,7 +127,7 @@ impl TeachingSelection {
     }
 
     pub(crate) fn untracked(&self) -> Value {
-        (self.select)(&self.domains).0
+        (self.select)(&self.domains.iter().cloned().collect()).0
     }
 }
 
@@ -247,10 +251,9 @@ impl Jojobot {
         selection: TeachingSelection,
         caller: &Caller,
     ) -> Value {
-        let domains: Vec<_> = selection.domains.iter().cloned().collect();
         let candidate = selection.clone();
         match self
-            .select_receipt(caller, &domains, move |untaught| {
+            .select_receipt(caller, &selection.domains, move |untaught| {
                 (candidate.select)(untaught)
             })
             .await
@@ -322,7 +325,7 @@ pub(crate) struct CaptureSelection {
 
 impl CaptureSelection {
     pub(crate) fn into_selection(self) -> TeachingSelection {
-        TeachingSelection::new(self.domains(), move |untaught| {
+        TeachingSelection::new(self.domains().into_iter().collect(), move |untaught| {
             self.clone().select(untaught)
         })
     }
@@ -619,7 +622,7 @@ impl Jojobot {
     ) -> Value {
         let limit = crate::settings::budget().limit();
         let (candidate, domains, owned) = (body, spends.clone(), parts.clone());
-        let selection = TeachingSelection::new(spends.into_iter().collect(), move |untaught| {
+        let selection = TeachingSelection::new(spends, move |untaught| {
             select_batch_receipt(
                 candidate.clone(),
                 domains.clone(),
