@@ -148,7 +148,16 @@ impl Jojobot {
                     &e,
                     bot,
                     boot_block::BOARD_UNREACHABLE,
-                );
+                )
+                .map(|body| {
+                    vec![crate::answer::compose::Layer::new(
+                        "session",
+                        crate::answer::compose::Kind::Core,
+                        crate::answer::compose::Tier::High,
+                        "start_here",
+                        body,
+                    )]
+                });
             }
         };
         // **An abandoned run holds no lease**, so each run the sweep closed
@@ -480,14 +489,30 @@ impl Jojobot {
             Some(Ok(runs)) => runs,
             Some(Err(e)) => {
                 let note = boot_block::WRAP_BOARD_UNREACHABLE;
-                return crate::session::window::board_unread(&e, bot, note);
+                return crate::session::window::board_unread(&e, bot, note).map(|body| {
+                    vec![crate::answer::compose::Layer::new(
+                        "session",
+                        crate::answer::compose::Kind::Core,
+                        crate::answer::compose::Tier::High,
+                        "start_here",
+                        body,
+                    )]
+                });
             }
             None => {
                 let note = boot_block::WRAP_BOARD_UNREACHABLE;
                 let gone = SessionError::Unreadable {
                     what: "the sessions State is not available".into(),
                 };
-                return crate::session::window::board_unread(&gone, bot, note);
+                return crate::session::window::board_unread(&gone, bot, note).map(|body| {
+                    vec![crate::answer::compose::Layer::new(
+                        "session",
+                        crate::answer::compose::Kind::Core,
+                        crate::answer::compose::Tier::High,
+                        "start_here",
+                        body,
+                    )]
+                });
             }
         };
         // **A code is spent on its first use.** Only a window that is still
