@@ -326,6 +326,7 @@ pub fn journal_history(
     entry: &EntryId,
 ) -> Result<Vec<Wording>, SessionError> {
     let row = state.runs.get(run).ok_or_else(|| missing(run))?;
+    let current = row.entries.iter().find(|e| &e.id == entry).map(|e| &e.text);
     Ok(row
         .wordings
         .get(entry)
@@ -333,7 +334,7 @@ pub fn journal_history(
         .flatten()
         .map(|w| Wording {
             revision: w.ordinal as usize,
-            text: w.text.clone(),
+            text: w.text.as_ref().or(current).cloned().unwrap_or_default(),
             touched: w.touched,
             written_at: w.at,
         })

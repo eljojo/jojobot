@@ -215,9 +215,12 @@ pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), 
             item.entry.id.clone(),
             item.wordings
                 .iter()
-                .map(|wording| Wording {
+                .enumerate()
+                .map(|(at, wording)| Wording {
                     ordinal: wording.ordinal,
-                    text: wording.text.clone(),
+                    // The newest wording is held by the entry, unless the old rows disagree.
+                    text: (at + 1 < item.wordings.len() || wording.text != item.entry.text)
+                        .then(|| wording.text.clone()),
                     touched: wording.touched,
                     at: wording.at,
                 })

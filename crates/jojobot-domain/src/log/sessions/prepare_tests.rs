@@ -338,6 +338,34 @@ fn sessions_family_journal_preserves_order_and_revises_only_the_right_entry() {
     ));
 }
 
+/// **An entry's newest wording is held once, by the entry.** The wordings keep only
+/// the earlier texts, so a journal does not carry each entry's newest text twice.
+#[test]
+fn sessions_family_holds_an_entrys_newest_wording_once() {
+    let (mut state, mut events) = began();
+    let run = RunId("abc123".into());
+    let alpha = EntryId("alpha".into());
+    let plan = prepare_append(
+        &state,
+        &run,
+        alpha.clone(),
+        NewEntry::manual("first", at(1), None),
+    )
+    .unwrap();
+    keep(&mut state, &mut events, plan);
+    let texts = |state: &State| -> Vec<Option<String>> {
+        state.runs[&run].wordings[&alpha]
+            .iter()
+            .map(|w| w.text.clone())
+            .collect()
+    };
+    assert_eq!(texts(&state), [None]);
+    let plan = prepare_amend_last(&state, &run, "second", at(2)).unwrap();
+    keep(&mut state, &mut events, plan);
+    assert_eq!(texts(&state), [Some("first".to_string()), None]);
+    assert_eq!(state.runs[&run].entries[0].text, "second");
+}
+
 #[test]
 fn sessions_family_closed_runs_keep_the_lifecycle_asymmetry() {
     let (mut state, mut events) = began();

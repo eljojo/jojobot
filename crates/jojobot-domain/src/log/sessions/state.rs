@@ -44,7 +44,8 @@ pub(super) struct History {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub(super) struct Wording {
     pub ordinal: u64,
-    pub text: String,
+    /// None on the newest wording, whose text is the entry's own.
+    pub text: Option<String>,
     pub touched: Option<Timestamp>,
     pub at: Timestamp,
 }
@@ -337,7 +338,7 @@ impl State {
                     entry.clone(),
                     vec![Wording {
                         ordinal: 1,
-                        text: text.clone(),
+                        text: None,
                         touched: None,
                         at: *at,
                     }],
@@ -368,17 +369,19 @@ impl State {
                 } else {
                     "amend_last"
                 };
-                held.text = text.clone();
+                let before = std::mem::replace(&mut held.text, text.clone());
                 held.touched = *touched;
-                row.wordings
-                    .get_mut(entry)
-                    .expect("held above")
-                    .push(Wording {
-                        ordinal: *wording_ordinal,
-                        text: text.clone(),
-                        touched: *touched,
-                        at: *at,
-                    });
+                let wordings = row.wordings.get_mut(entry).expect("held above");
+                // The wording being replaced takes the text the entry held until now.
+                if let Some(previous) = wordings.last_mut() {
+                    previous.text.get_or_insert(before);
+                }
+                wordings.push(Wording {
+                    ordinal: *wording_ordinal,
+                    text: None,
+                    touched: *touched,
+                    at: *at,
+                });
                 self.record(run, kind, Some(entry.to_string()), *at);
             }
             SessionEvent::CharterChangeNoted { bot, by, at } => {
