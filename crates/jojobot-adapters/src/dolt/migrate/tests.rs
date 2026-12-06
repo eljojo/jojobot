@@ -4,6 +4,194 @@ use super::*;
 use crate::dolt::tests::free_port;
 use crate::testing::Scratch;
 
+async fn pending_kind_drop(label: &str) -> (Scratch, crate::dolt::Dolt, MySqlPool) {
+    let scratch = Scratch::new(label);
+    let store = crate::dolt::Dolt::start(&scratch.0, free_port())
+        .await
+        .unwrap();
+    let pool = store.database("pending").await.unwrap();
+    apply_with(&pool, &BASELINE, &[]).await.unwrap();
+    (scratch, store, pool)
+}
+
+/// A writer that can create the baseline but cannot drop a table reaches the SQL refusal.
+#[tokio::test]
+async fn a_refused_migration_is_refused_again_and_not_adopted() {
+    let scratch = Scratch::new("migrate-refused-twice");
+    let mut store = crate::dolt::Dolt::start(&scratch.0, free_port())
+        .await
+        .unwrap();
+    let admin = store.database("refused").await.unwrap();
+    sqlx::raw_sql("CREATE USER 'alpha'@'%'")
+        .execute(&admin)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX ON refused.* TO 'alpha'@'%'",
+    )
+    .execute(&admin)
+    .await
+    .unwrap();
+    let pool = sqlx::mysql::MySqlPoolOptions::new()
+        .max_connections(1)
+        .connect_with(admin.connect_options().as_ref().clone().username("alpha"))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let refused = run(&pool)
+            .await
+            .expect_err("the writer has no DROP privilege");
+        assert!(
+            matches!(&refused, MigrateError::Failed { version, .. } if version == "0132_kind_leaves"),
+            "{refused}"
+        );
+        let versions: Vec<String> =
+            sqlx::query_scalar("SELECT version FROM schema_migration ORDER BY version")
+                .fetch_all(&admin)
+                .await
+                .unwrap();
+        assert_eq!(
+            versions,
+            ["baseline-1"],
+            "the completed predecessor stays and the failed drop is not recorded"
+        );
+        let markers: Vec<String> = sqlx::query_scalar("SELECT version FROM schema_migration_begun")
+            .fetch_all(&admin)
+            .await
+            .unwrap();
+        assert!(
+            markers.is_empty(),
+            "a refusal must not leave a recovery marker: {markers:?}"
+        );
+        assert!(object_exists(&admin, "kind").await.unwrap());
+    }
+    sqlx::raw_sql("GRANT DROP ON refused.* TO 'alpha'@'%'")
+        .execute(&admin)
+        .await
+        .unwrap();
+    assert_eq!(run(&pool).await.unwrap(), ["0132_kind_leaves"]);
+    let versions: Vec<String> =
+        sqlx::query_scalar("SELECT version FROM schema_migration ORDER BY version")
+            .fetch_all(&admin)
+            .await
+            .unwrap();
+    assert_eq!(versions, ["0132_kind_leaves", "baseline-1"]);
+    assert!(!object_exists(&admin, "kind").await.unwrap());
+    pool.close().await;
+    store.stop().await;
+}
+
+/// The post-cut runner must mark its own window before the drop can land.
+#[tokio::test]
+async fn the_start_marks_a_post_cut_migrations_window() {
+    let (_scratch, mut store, pool) = pending_kind_drop("migrate-post-cut-window").await;
+    sqlx::raw_sql("DROP TABLE schema_migration")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("CREATE TABLE schema_migration (version VARCHAR(64) NOT NULL PRIMARY KEY, applied_at VARCHAR(48) NOT NULL, refuses INT NOT NULL)")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO schema_migration (version, applied_at, refuses) VALUES ('baseline-1', '2026-01-01T00:00:00Z', 1)")
+        .execute(&pool).await.unwrap();
+    let refused = run(&pool)
+        .await
+        .expect_err("the drop lands but its ledger row is refused");
+    assert!(
+        matches!(refused, MigrateError::Failed { ref version, .. } if version == "0132_kind_leaves"),
+        "{refused}"
+    );
+    assert!(
+        !object_exists(&pool, "kind").await.unwrap(),
+        "the statement landed before recording failed"
+    );
+    let markers: Vec<String> = sqlx::query_scalar("SELECT version FROM schema_migration_begun")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        markers,
+        ["0132_kind_leaves"],
+        "the post-cut runner left its own marker"
+    );
+    sqlx::raw_sql("ALTER TABLE schema_migration DROP COLUMN refuses")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        run(&pool).await.unwrap().is_empty(),
+        "the landed drop is recorded without reissuing it"
+    );
+    let versions: Vec<String> =
+        sqlx::query_scalar("SELECT version FROM schema_migration ORDER BY version")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(versions, ["0132_kind_leaves", "baseline-1"]);
+    let markers: Vec<String> = sqlx::query_scalar("SELECT version FROM schema_migration_begun")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(markers.is_empty());
+    store.stop().await;
+}
+
+/// A migration must not commit pending changes into the store's history.
+#[tokio::test]
+async fn the_drops_make_no_dolt_commit() {
+    let scratch = Scratch::new("drop-no-commit");
+    let mut store = crate::dolt::Dolt::start(&scratch.0, free_port())
+        .await
+        .unwrap();
+    let pool = store.database("uncommitted").await.unwrap();
+    let log =
+        || sqlx::query_scalar::<_, String>("SELECT commit_hash FROM dolt_log").fetch_all(&pool);
+    let before = log().await.unwrap();
+    apply_with(&pool, &BASELINE, &[]).await.unwrap();
+    assert_eq!(log().await.unwrap(), before, "the baseline makes no commit");
+    assert_eq!(run(&pool).await.unwrap(), ["0132_kind_leaves"]);
+    assert_eq!(
+        log().await.unwrap(),
+        before,
+        "the post-cut drop makes no commit"
+    );
+    store.stop().await;
+}
+
+/// A marker before the drop is not evidence that the table is already gone.
+#[tokio::test]
+async fn an_interruption_before_the_change_landed_applies_it() {
+    let scratch = Scratch::new("migrate-interrupted-early");
+    let mut store = crate::dolt::Dolt::start(&scratch.0, free_port())
+        .await
+        .unwrap();
+    let pool = store.database("earlydeath").await.unwrap();
+    leave_interrupted(&pool, "0132_kind_leaves", Interruption::BeforeTheChange)
+        .await
+        .unwrap();
+    assert!(
+        object_exists(&pool, "kind").await.unwrap(),
+        "the interrupted drop has not landed"
+    );
+    let applied = run(&pool).await.unwrap();
+    assert!(
+        !object_exists(&pool, "kind").await.unwrap(),
+        "the interrupted unlanded drop must execute"
+    );
+    assert_eq!(applied, ["0132_kind_leaves"]);
+    let versions: Vec<String> =
+        sqlx::query_scalar("SELECT version FROM schema_migration ORDER BY version")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(versions, ["0132_kind_leaves", "baseline-1"]);
+    let markers: Vec<String> = sqlx::query_scalar("SELECT version FROM schema_migration_begun")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(markers.is_empty());
+    store.stop().await;
+}
+
 /// A table in another database is not the table the drop checks.
 #[tokio::test]
 async fn a_probe_answers_about_the_object_it_was_handed() {
