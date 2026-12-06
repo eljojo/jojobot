@@ -660,7 +660,12 @@ pub(crate) fn owed_read_layers(owed: u64) -> Vec<crate::answer::compose::Layer> 
 /// ceiling with.
 ///
 /// Silent when everything fits: the answer is untouched and carries neither key.
-pub(crate) fn fit_delivery(rendered: &mut serde_json::Value, delivery: &Delivery, beside: usize) {
+pub(crate) fn fit_delivery(
+    rendered: &mut serde_json::Value,
+    delivery: &Delivery,
+    beside: usize,
+    late: usize,
+) {
     use crate::answer::compose::{Budget, ById, Page, PageItem};
     let Some(messages) = rendered
         .get_mut("messages")
@@ -683,10 +688,10 @@ pub(crate) fn fit_delivery(rendered: &mut serde_json::Value, delivery: &Delivery
     let total = items.len();
     let budget = crate::answer::budget();
     let budget = Budget {
-        // The mail it hands over is what makes a pile, and the status bar that
-        // says so is added after this answer is measured.
-        ceiling: crate::answer::read_ceiling(budget)
-            .saturating_sub(beside + crate::status_bar::mail_pile_room()),
+        // The status bar is added after this answer is measured, and what
+        // the mail handed over does to it (a pile) is known only now: `late`
+        // is its size.
+        ceiling: budget.ceiling.saturating_sub(beside + late),
         ..budget
     };
     let core = rendered.take();

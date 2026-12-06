@@ -310,7 +310,11 @@ impl Jojobot {
                 self.mark_replaces_seen(&mut rendered, &delivery).await;
                 // Last, so the sizes it fits against include everything the
                 // answer carries.
-                fit_delivery(&mut rendered, &delivery, 0);
+                let late = self
+                    .status_bar_candidate(args.sid.as_deref())
+                    .await
+                    .late_room();
+                fit_delivery(&mut rendered, &delivery, 0, late);
                 json_result(&rendered)
             }
             mailbox::Guarded::Blocked {
@@ -475,6 +479,66 @@ mod tests {
             delivery["messages"][0]["seen_before"], false,
             "counting took nothing: {}",
             delivery["messages"][0]
+        );
+    }
+
+    /// **A delivery is fitted under the ceiling less the late status bar it is
+    /// given.** Three messages that fit whole with the bar's room to spare come
+    /// whole; the same three with a bar two characters wider than the spare room
+    /// are cut and name what they left out. The cut moves with the bar and with
+    /// nothing else.
+    #[test]
+    fn a_delivery_is_fitted_against_the_late_bar_it_is_given() {
+        use jojobot_domain::mailbox::{Delivered, Delivery, MailboxName, Message, MessageId};
+        let message = |n: usize| Message {
+            id: MessageId(format!("m{n}")),
+            mailbox: MailboxName("otto".into()),
+            body: "x".repeat(8_500),
+            subject: None,
+            sender: "bot:epsilon".into(),
+            sent_at: "2026-10-08T15:30:12Z".parse().expect("a fixed moment"),
+            state: jojobot_domain::mailbox::MessageState::Read,
+            notes: None,
+            in_reply_to: None,
+            taken_by: Some(jojobot_domain::mailbox::TakenBy::Reading),
+            sender_mail_waiting_at_send: None,
+            posted_by_session: None,
+            supersedes: None,
+            superseded_by: None,
+        };
+        let delivery = Delivery {
+            mailbox: MailboxName("otto".into()),
+            messages: (0..3)
+                .map(|n| Delivered {
+                    message: message(n),
+                    seen_before: false,
+                })
+                .collect(),
+        };
+        let rendered = delivery_json(&delivery, true);
+        let spare = jojobot_domain::text::ANSWER_CEILING
+            .checked_sub(crate::answer::served_len(&rendered))
+            .expect("the three fit whole");
+        let fitted = |late: usize| {
+            let mut answer = rendered.clone();
+            fit_delivery(&mut answer, &delivery, 0, late);
+            answer
+        };
+        let whole = fitted(spare.saturating_sub(4));
+        assert_eq!(
+            whole["messages"].as_array().map(Vec::len),
+            Some(3),
+            "{whole}"
+        );
+        assert!(whole.get("not_shown").is_none(), "{whole}");
+        let cut = fitted(spare + 2);
+        assert!(
+            cut.get("not_shown").is_some() || cut["messages"][2]["body_elided"] == true,
+            "a bar wider than the spare room cuts the delivery"
+        );
+        assert!(
+            crate::answer::served_len(&cut) + spare + 2 <= jojobot_domain::text::ANSWER_CEILING,
+            "the cut answer leaves the room it was told to"
         );
     }
 
