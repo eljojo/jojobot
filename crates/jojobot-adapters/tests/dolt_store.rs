@@ -940,7 +940,6 @@ use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
-use jojobot_adapters::session_import::legacy_rows::{LegacyRows, LegacyRun};
 use jojobot_adapters::teaching_log::LoggedTeachings;
 use jojobot_adapters::testing::TestStore;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
@@ -6764,7 +6763,7 @@ async fn dolt_counts_only_the_bots_own_connection_claims_as_its_thoughts() {
 
 /// **A bot is a writer of a thread only for a thought it wrote itself.** Another
 /// bot's connection claim on it, pointing at the thread, makes it none; its own
-/// thought makes it one. The runs are rows in the store's own session table.
+/// thought makes it one. The runs are in the served store's sessions log.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
     let pool = shared_database("threadwriters")
@@ -6773,8 +6772,6 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let epoch = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
-    let sessions = LegacyRows::new(&pool, epoch);
     for (handle, name) in [
         ("bot:milhouse", "Milhouse"),
         ("bot:lisa", "Lisa"),
@@ -6790,45 +6787,18 @@ async fn dolt_makes_a_bot_a_writer_of_a_thread_only_for_a_thought_it_wrote() {
     }
     let milhouse = EntityId("bot:milhouse".into());
     let thread = EntityId("thread:milhouse-moves".into());
-    let lisa_key = memory
-        .reads
-        .at(|state| {
-            let object = state
-                .resolve("bot:lisa")
-                .expect("the State holds the bot")
-                .clone();
-            jojobot_domain::log::claims::patch_write::storage_key_in(state, &object)
-        })
-        .expect("the State is read");
-    for (bot, run) in [(milhouse.clone(), "sa01"), (lisa_key, "sb01")] {
-        sessions
-            .run(
-                run,
-                LegacyRun {
-                    sid: run,
-                    bot: bot.as_str(),
-                    focus: "writing",
-                    started_at: epoch,
-                    timezone: None,
-                    started_on: None,
-                    key_hash: None,
-                },
-            )
-            .await;
-    }
+    jojobot_adapters::testing::start_run(&memory.writer(), "sa01", "bot:milhouse").await;
+    jojobot_adapters::testing::start_run(&memory.writer(), "sb01", "bot:lisa").await;
     let points_at_the_thread = |words: &str, run: &str| NewFact {
         edge: Some(Edge::new(EdgeShape::Connection, thread.clone())),
         session: Some(run.to_string()),
         ..NewFact::about(milhouse.clone(), words, date(2026, 10, 1))
     };
 
-    // lisa's claim on milhouse is an ordinary claim: milhouse writes nothing here.
+    // lisa's claim on milhouse is judged by its run, which is lisa's: milhouse writes nothing here.
     memory
         .writes
-        .capture(NewFact {
-            written_by_bot: Some(EntityId("bot:lisa".into())),
-            ..points_at_the_thread("the move is on for spring", "sb01")
-        })
+        .capture(points_at_the_thread("the move is on for spring", "sb01"))
         .await
         .expect("captured")
         .written()
