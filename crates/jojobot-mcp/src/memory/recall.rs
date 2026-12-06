@@ -1595,27 +1595,60 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
             .as_str()
             .unwrap_or_default()
             .to_string();
-        let widest_block =
-            crate::answer::under_key("decisions_not_shown", &decisions_not_shown(usize::MAX, &of));
-        let mut room = ANSWER_CEILING.saturating_sub(rest + widest_block + size(&skeleton));
-        let mut kept: Vec<serde_json::Value> = Vec::new();
-        let mut used = 0usize;
-        for decision in &objects {
-            let cost = size(decision);
-            if !kept.is_empty() && cost > room {
-                break;
-            }
-            room = room.saturating_sub(cost);
-            used += cost;
-            kept.push(decision.clone());
+        let decisions = objects;
+        let held = decisions.len();
+        let mut core = body.clone();
+        core["objects"] = serde_json::json!([skeleton]);
+        let budget = crate::answer::budget();
+        // The decisions ride a page of their own and join the thread's array
+        // after it, so the page's key and brackets are not part of the answer.
+        let page_key = crate::answer::served_len(&serde_json::json!({"decisions": []}))
+            - crate::answer::served_len(&serde_json::json!({}));
+        let budget = crate::answer::compose::Budget {
+            ceiling: crate::answer::read_ceiling(budget) + page_key,
+            ..budget
+        };
+        let mut served = crate::answer::compose::Page {
+            items: decisions
+                .iter()
+                .cloned()
+                .map(crate::answer::compose::PageItem::new)
+                .collect(),
+            what: "decisions",
+            offset: 0,
+            limit: usize::MAX,
+            total: held,
+            not_shown: "decisions_not_shown",
+            by_id: None,
         }
-        let left_out = objects.len() - kept.len();
-        // The block that names the decisions left out rides beside the thread's
-        // records, so the records are filled after it is counted.
-        let block = (left_out > 0).then(|| decisions_not_shown(left_out, &of));
-        let block_cost = block.as_ref().map_or(0, |block| {
+        .compose("decisions", core, budget, |frame, count| {
+            // The pointer is a browse, not an offset.
+            if held > count {
+                frame.insert(
+                    "decisions_not_shown".into(),
+                    decisions_not_shown(held - count, &of),
+                );
+            } else {
+                frame.remove("decisions_not_shown");
+            }
+        })
+        .served;
+        let kept: Vec<serde_json::Value> = served
+            .as_object_mut()
+            .and_then(|served| served.remove("decisions"))
+            .and_then(|kept| match kept {
+                serde_json::Value::Array(kept) => Some(kept),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let used: usize = kept
+            .iter()
+            .map(|decision| crate::answer::served_len(decision) + 1)
+            .sum();
+        let block_cost = served.get("decisions_not_shown").map_or(0, |block| {
             crate::answer::under_key("decisions_not_shown", block) + 1
         });
+        *body = served;
         if thread_has_records {
             fit_facts_of_one(body, thread, 0, limit, used + block_cost, &["facts"]);
         } else {
@@ -1630,9 +1663,6 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
         );
         body["count"] = served.len().into();
         body["objects"] = served.into();
-        if let Some(block) = block {
-            body["decisions_not_shown"] = block;
-        }
         return;
     }
 

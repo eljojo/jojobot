@@ -354,6 +354,27 @@ async fn a_thread_cut_in_decisions_and_in_records_keeps_room_for_both_blocks() {
     }
 }
 
+/// **The block that names the decisions left out says how many, and is absent
+/// when they all fit.** Decisions that fit carry no block; decisions cut carry a
+/// count that, with the ones served, is every decision the thread has.
+#[tokio::test]
+async fn a_thread_names_the_standing_decisions_it_left_out_by_count_and_only_then() {
+    let whole = a_kitchen_answer(3, 90, 0, 0).await;
+    assert!(
+        whole.get("decisions_not_shown").is_none(),
+        "every decision fit, so none is named: {whole}"
+    );
+    assert_eq!(whole["count"], 4, "three decisions and the thread: {whole}");
+    let cut = a_kitchen_answer(60, 600, 0, 0).await;
+    let served = cut["objects"].as_array().map_or(0, Vec::len) - 1;
+    assert!(served > 0 && served < 60, "the case needs a cut: {served}");
+    assert_eq!(
+        cut["decisions_not_shown"]["count"],
+        60 - served,
+        "the count left out and the ones served are all of them"
+    );
+}
+
 /// **A thread with no records of its own, cut in its standing decisions, keeps
 /// room for the block that names them.** The thread has no fill after the
 /// decisions, so the room kept before them is the only room the block has.
