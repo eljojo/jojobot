@@ -225,7 +225,6 @@ impl Jojobot {
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, read_mailbox.
     pub(crate) async fn read_mailbox(
         &self,
         Parameters(args): Parameters<ReadMailboxArgs>,
@@ -250,7 +249,7 @@ impl Jojobot {
         // worse than having no way to poll at all. The counts are read off the
         // listing `my_box` already walked; nothing else is called.
         if args.counts_only.unwrap_or(false) {
-            return json_result(&counted_json(&mine));
+            return read_answer(counted_json(&mine));
         }
         let name = mine.name;
         let archived = mine.counts.processed;

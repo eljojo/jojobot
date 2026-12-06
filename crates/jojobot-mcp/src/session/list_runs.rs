@@ -203,6 +203,7 @@ impl Jojobot {
             limit,
             total: held,
             not_shown: "not_shown",
+            by_id: None,
         }
         .compose("runs", core, budget, |frame, count| {
             frame.insert("count".into(), count.into());

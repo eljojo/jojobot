@@ -168,6 +168,7 @@ impl Jojobot {
                 limit: usize::MAX,
                 total: held,
                 not_shown: "not_shown",
+                by_id: None,
             },
         );
         let mut body = answer::compose_read(&Answer::new(core, vec![page])).served;

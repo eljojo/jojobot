@@ -21,6 +21,7 @@ fn page_of(count: usize) -> Layer {
             limit: usize::MAX,
             total: count,
             not_shown: "not_shown",
+            by_id: None,
         },
     )
 }

@@ -338,6 +338,7 @@ impl Jojobot {
             limit,
             total: held,
             not_shown: "not_shown",
+            by_id: None,
         }
         .compose("messages", core, budget, |frame, count| {
             let shown = &page[..count];

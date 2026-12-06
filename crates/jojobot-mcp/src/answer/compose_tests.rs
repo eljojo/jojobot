@@ -791,6 +791,7 @@ fn conditional_page_notes_do_not_displace_core_or_force_an_account_over_the_ceil
         limit: 2,
         total: 2,
         not_shown: "not_shown",
+        by_id: None,
     };
     let expected = json!({"ok": true, "entities": ["alpha", "beta"]});
     let ceiling = super::served_len(&expected) + 2;
@@ -850,6 +851,69 @@ fn conditional_page_notes_do_not_displace_core_or_force_an_account_over_the_ceil
     assert_eq!(accounted.over_budget, None);
 }
 
+/// A page that continues by id names the items it left out by id and carries
+/// its cut note; a page that fits whole carries neither.
+#[test]
+fn a_page_that_continues_by_id_names_what_it_left_out_by_id() {
+    let page = || Page {
+        items: ["a", "b", "c"]
+            .into_iter()
+            .map(|id| PageItem::new(json!("x".repeat(40))).named(id))
+            .collect(),
+        what: "messages",
+        offset: 0,
+        limit: 3,
+        total: 3,
+        not_shown: "not_shown",
+        by_id: Some(ById {
+            how_to_proceed: "read them by id",
+            cut_note: ("how_to_read", "some were left out"),
+        }),
+    };
+    let roomy = page().compose(
+        "messages",
+        json!({}),
+        Budget {
+            layers: 1000,
+            ceiling: 1000,
+        },
+        |_, _| {},
+    );
+    assert_eq!(roomy.served["messages"].as_array().map(Vec::len), Some(3));
+    assert!(roomy.served.get("not_shown").is_none(), "{}", roomy.served);
+    assert!(
+        roomy.served.get("how_to_read").is_none(),
+        "{}",
+        roomy.served
+    );
+
+    let tight = page().compose(
+        "messages",
+        json!({}),
+        Budget {
+            layers: 1000,
+            ceiling: 140,
+        },
+        |_, _| {},
+    );
+    let kept = tight.served["messages"].as_array().map_or(0, Vec::len);
+    assert!((1..3).contains(&kept), "{}", tight.served);
+    let named: Vec<&str> = tight.served["not_shown"]["ids"]
+        .as_array()
+        .expect("the ids left out")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(named, ["a", "b", "c"][kept..], "{}", tight.served);
+    assert_eq!(tight.served["not_shown"]["count"], 3 - kept);
+    assert!(tight.served["not_shown"].get("offset").is_none());
+    assert!(
+        tight.served.get("how_to_read").is_some(),
+        "{}",
+        tight.served
+    );
+}
+
 fn page_layer(items: Vec<PageItem>, offset: usize, limit: usize, total: usize) -> Layer {
     Layer::items(
         "entities",
@@ -863,6 +927,7 @@ fn page_layer(items: Vec<PageItem>, offset: usize, limit: usize, total: usize) -
             limit,
             total,
             not_shown: "not_shown",
+            by_id: None,
         },
     )
 }
@@ -1157,6 +1222,7 @@ fn a1_mandatory_pages_reserve_each_others_first_item_floor() {
                 limit: 1,
                 total: 1,
                 not_shown: "records_not_shown",
+                by_id: None,
             },
         );
         let composed = compose(
@@ -1208,6 +1274,7 @@ fn a1_page_metadata_cannot_overwrite_the_core_or_another_layer() {
             limit: 1,
             total: 0,
             not_shown: "not_shown",
+            by_id: None,
         },
     );
     assert!(std::panic::catch_unwind(|| Answer::new(core(), vec![first, second])).is_err());

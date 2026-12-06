@@ -271,6 +271,8 @@ pub(crate) struct PageItem {
     body: Value,
     cost: usize,
     degrade: Option<Value>,
+    /// What names this item when the page is cut and continues by id.
+    id: Option<String>,
 }
 
 impl PageItem {
@@ -279,7 +281,14 @@ impl PageItem {
             cost: super::served_len(&body),
             body,
             degrade: None,
+            id: None,
         }
+    }
+
+    /// Name the item, for a page that continues by id ([`ById`]).
+    pub(crate) fn named(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
     }
 
     /// Charge the item what it adds to the answer when a verb serves it in a
@@ -312,6 +321,21 @@ pub(crate) struct Page {
     pub(crate) limit: usize,
     pub(crate) total: usize,
     pub(crate) not_shown: &'static str,
+    /// Set when the page has no offset to read on from: what it leaves out is
+    /// named by id instead.
+    pub(crate) by_id: Option<ById>,
+}
+
+/// How a cut page names what it left out when no offset reads it on: the items
+/// left out by id, the sentence that says what to do with them, and the note
+/// that a body or a message was left out of the answer.
+#[derive(Clone, Debug)]
+pub(crate) struct ById {
+    /// Says how the items left out are read.
+    pub(crate) how_to_proceed: &'static str,
+    /// The key and the sentence that ride on the answer when the page was cut or
+    /// an item was served in its smaller form.
+    pub(crate) cut_note: (&'static str, &'static str),
 }
 
 impl Page {
@@ -328,10 +352,31 @@ impl Page {
         let next = self.offset.saturating_add(count);
         let remaining = self.total.saturating_sub(next);
         if remaining > 0 {
-            served.insert(
-                self.not_shown.into(),
-                super::not_shown(remaining, next, self.what),
-            );
+            let block = match &self.by_id {
+                Some(by) => {
+                    assert!(
+                        self.offset == 0 && self.total == self.items.len(),
+                        "a page that continues by id holds every item"
+                    );
+                    let ids: Vec<&str> = self
+                        .items
+                        .iter()
+                        .skip(count)
+                        .map(|item| {
+                            item.id
+                                .as_deref()
+                                .expect("an item of a by-id page is named")
+                        })
+                        .collect();
+                    json!({
+                        "count": ids.len(),
+                        "ids": ids,
+                        "how_to_proceed": by.how_to_proceed,
+                    })
+                }
+                None => super::not_shown(remaining, next, self.what),
+            };
+            served.insert(self.not_shown.into(), block);
         } else {
             served.remove(self.not_shown);
         }
@@ -355,9 +400,15 @@ impl Page {
         frame: &impl Fn(&mut Map<String, Value>, usize),
     ) {
         let candidates = &self.items[..self.items.len().min(self.limit.max(1))];
+        // Once the whole page has failed to fit, every form tried is a cut one
+        // and carries the note that says so, so its room is paid for.
+        let cut = std::cell::Cell::new(false);
         let fits = |served: &mut Map<String, Value>, count: usize, cost: usize| {
             self.frame(name, count, served);
             frame(served, count);
+            if let (true, Some(by)) = (cut.get(), &self.by_id) {
+                served.insert(by.cut_note.0.into(), by.cut_note.1.into());
+            }
             super::served_len(&Value::Object(served.clone())) + cost + count.saturating_sub(1)
                 <= ceiling
         };
@@ -367,6 +418,7 @@ impl Page {
         let kept: Vec<&Value> = if fits(served, candidates.len(), whole_cost) {
             candidates.iter().map(|item| &item.body).collect()
         } else {
+            cut.set(true);
             let mut kept = Vec::new();
             let mut cost = 0;
             for item in candidates {
@@ -408,6 +460,9 @@ impl Page {
         };
         self.frame(name, kept.len(), served);
         frame(served, kept.len());
+        if let (true, Some(by)) = (cut.get(), &self.by_id) {
+            served.insert(by.cut_note.0.into(), by.cut_note.1.into());
+        }
         served.insert(
             name.into(),
             Value::Array(kept.into_iter().cloned().collect()),

@@ -681,6 +681,7 @@ impl Jojobot {
             limit: page,
             total: ranked_len,
             not_shown: "not_shown",
+            by_id: None,
         };
         let fallbacks: Vec<bool> = hits
             .iter()
