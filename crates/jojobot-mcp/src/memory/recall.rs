@@ -1422,11 +1422,8 @@ fn fit_facts_of_one(
     ahead: usize,
     keys: &[&str],
 ) {
-    use jojobot_domain::text::Capped;
-    let size = |json: &serde_json::Value| crate::answer::served_len(json) + 1;
-    let rest = crate::answer::served_len(body) + crate::answer::STATUS_BAR_ROOM + ahead;
+    use crate::answer::compose::{Page, PageItem};
     let what = keys.join(" and ");
-    let widest = crate::answer::widest_not_shown(&what);
     let mut sequence: Vec<(usize, serde_json::Value)> = Vec::new();
     for (at, key) in keys.iter().enumerate() {
         let records: Vec<serde_json::Value> = object[*key]
@@ -1434,46 +1431,68 @@ fn fit_facts_of_one(
             .map(std::mem::take)
             .unwrap_or_default();
         sequence.extend(records.into_iter().map(|record| (at, record)));
-        object[*key] = serde_json::json!([]);
-    }
-    let held = sequence.len();
-    let skeleton = size(&object);
-    let past_offset = held.saturating_sub(offset);
-    let window: Vec<(usize, serde_json::Value, usize)> = sequence
-        .into_iter()
-        .skip(offset)
-        .take(limit)
-        .map(|(at, record)| {
-            let cost = size(&record);
-            (at, record, cost)
-        })
-        .collect();
-    let room = Capped {
-        budget: record_room(rest, skeleton, widest),
-    };
-    let kept = room.head(&window, |(_, _, cost)| *cost);
-    for (at, record, _) in kept.kept() {
-        if let Some(served) = object[keys[*at]].as_array_mut() {
-            served.push(record.clone());
+        // The first array rides the page under its own key, so the object keeps
+        // the empty form of the others and is charged for them.
+        if at == 0 {
+            object.as_object_mut().expect("an object").remove(*key);
+        } else {
+            object[*key] = serde_json::json!([]);
         }
     }
-    body["objects"] = serde_json::json!([object]);
-    // What the page left out is what the ceiling cut and what the limit never
-    // took, counted together.
-    let beyond_limit = past_offset - window.len();
-    if kept.elided() || beyond_limit > 0 {
-        body["not_shown"] = crate::answer::not_shown(
-            kept.omitted() + beyond_limit,
-            offset + kept.kept().len(),
-            &what,
-        );
-    } else if offset > 0 && window.is_empty() {
-        body["past_the_end"] = format!(
+    let held = sequence.len();
+    let window: Vec<(usize, serde_json::Value)> = sequence.into_iter().skip(offset).collect();
+    let mut core = body.clone();
+    core["objects"] = serde_json::json!([object]);
+    let budget = crate::answer::budget();
+    let budget = crate::answer::compose::Budget {
+        ceiling: crate::answer::read_ceiling(budget).saturating_sub(ahead),
+        ..budget
+    };
+    let mut served = Page {
+        items: window
+            .iter()
+            .map(|(_, record)| PageItem::new(record.clone()))
+            .collect(),
+        what: match keys {
+            ["entries"] => "entries",
+            ["entries", "facts"] => "entries and facts",
+            _ => "facts",
+        },
+        offset,
+        limit,
+        total: held,
+        not_shown: "not_shown",
+        by_id: None,
+    }
+    .compose(keys[0], core, budget, |_, _| {})
+    .served;
+    // The records the page kept go back inside the object, each under its own key.
+    let kept = served
+        .as_object_mut()
+        .and_then(|served| served.remove(keys[0]))
+        .and_then(|kept| match kept {
+            serde_json::Value::Array(kept) => Some(kept),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let object = &mut served["objects"][0];
+    object[keys[0]] = serde_json::json!([]);
+    for (record, (at, _)) in kept.into_iter().zip(&window) {
+        if let Some(array) = object[keys[*at]].as_array_mut() {
+            array.push(record);
+        }
+    }
+    if offset > 0 && held == 0 {
+        served["past_the_end"] = serde_json::json!("");
+    }
+    if served.get("past_the_end").is_some() {
+        served["past_the_end"] = format!(
             "offset {offset} is past the last of this object's {held} {what}, so nothing is \
              left to read"
         )
         .into();
     }
+    *body = served;
 }
 
 /// **What the first object of a browse part says of the records it was cut
@@ -4663,6 +4682,7 @@ fn records_page(answered: Vec<serde_json::Value>, offset: usize) -> serde_json::
         limit: usize::MAX,
         total,
         not_shown: "not_shown",
+        by_id: None,
     }
     .compose("records", serde_json::json!({}), budget, |frame, count| {
         frame.insert("count".into(), count.into());
