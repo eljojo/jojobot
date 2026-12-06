@@ -488,6 +488,56 @@ mod tests {
         assert_eq!(done["counts"]["processed"], 1, "{done}");
     }
 
+    /// **A quarantine receipt past the ceiling is served whole and says it is
+    /// over.** The reason has no cap and the receipt serves it, so a long one
+    /// carries `over_budget`, keeps every character and still sets the message
+    /// aside. A short reason carries no such key.
+    #[tokio::test]
+    async fn a_quarantine_with_a_reason_past_the_ceiling_is_served_over_budget() {
+        let jojobot = mailbox_handler();
+        make_box(&jojobot, "inbox").await;
+        let sid = as_bot(&jojobot, "inbox");
+        let short = "the count cannot be trusted".to_string();
+        let long = "x".repeat(jojobot_domain::text::ANSWER_CEILING + 1_000);
+
+        let mut receipts = Vec::new();
+        for reason in [&short, &long] {
+            let target = send(&jojobot, "inbox", "epsilon", "a crate").await;
+            let id = target["id"].as_str().expect("an id").to_string();
+            let receipt = json_of(
+                &jojobot
+                    .mark_processed(Parameters(MarkProcessedArgs {
+                        request_id: None,
+                        message_id: id.clone(),
+                        notes: None,
+                        sid: Some(sid.clone()),
+                        quarantine: Some(reason.clone()),
+                        message_ids: None,
+                    }))
+                    .await
+                    .expect("quarantining is an answer"),
+            );
+            receipts.push((id, receipt));
+        }
+
+        let (_, control) = &receipts[0];
+        assert!(control.get("over_budget").is_none(), "{control}");
+        let (id, over) = &receipts[1];
+        assert_eq!(over["quarantine_reason"].as_str(), Some(long.as_str()));
+        assert!(
+            over["over_budget"].as_u64().unwrap_or(0) > jojobot_domain::text::ANSWER_CEILING as u64,
+            "a receipt past the ceiling says how big it is: {}",
+            over["over_budget"]
+        );
+        let counted = counts(&jojobot, "inbox").await;
+        assert!(
+            counted["quarantined"]["ids"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|held| held == id.as_str())),
+            "the message is set aside: {counted}"
+        );
+    }
+
     /// **A quarantine names the state the message left**, to `quarantined`
     /// (card 1333), and writes no notes entry: a quarantine records none.
     #[tokio::test]
