@@ -200,6 +200,8 @@ pub struct OrientArgs {
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
+    // TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, start_here.
+    // Ended-key refusals still use mark_ended_key through the serialized writer.
     pub(crate) async fn start_here(
         &self,
         Parameters(args): Parameters<OrientArgs>,
