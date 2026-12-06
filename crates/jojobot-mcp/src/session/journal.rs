@@ -20,6 +20,9 @@ pub(crate) struct HolderTakenOver {
     /// Set when the run lost a role and could not be closed as displaced, so it is
     /// still active.
     pub(crate) left_open: bool,
+    pub(crate) released_roles: Vec<String>,
+    pub(crate) abandoned: bool,
+    pub(crate) write_unknown: bool,
 }
 
 /// Arguments to `journal`.
@@ -578,16 +581,23 @@ impl Jojobot {
             None => vec![RoleRelease::NotRead],
             Some(written) => written
                 .into_iter()
-                .map(|(held, released)| {
-                    if released {
-                        RoleRelease::Released { role: held.role }
-                    } else {
-                        RoleRelease::NotReleased {
+                .map(|(held, outcome)| {
+                    let wrote = outcome.is_ok();
+                    match outcome {
+                        Ok(())
+                        | Err(MemoryError::RoleTaken { .. } | MemoryError::RoleNotHeld { .. }) => {
+                            RoleRelease::Released {
+                                role: held.role,
+                                wrote,
+                            }
+                        }
+                        Err(error) => RoleRelease::NotReleased {
                             until: held
                                 .claimed_at
                                 .map(|at| at + jojobot_domain::session::LEASE_FRESHNESS),
                             role: held.role,
-                        }
+                            write_unknown: matches!(error, MemoryError::Indeterminate),
+                        },
                     }
                 })
                 .collect(),
@@ -641,8 +651,25 @@ impl Jojobot {
         // released at its lease.
         let released = self.release_role_claims(bot, run).await;
         let lost_a_role = released.iter().any(
-            |outcome| matches!(outcome, RoleRelease::Released { role: freed } if freed == role),
+            |outcome| matches!(outcome, RoleRelease::Released { role: freed, .. } if freed == role),
         );
+        let released_roles = released
+            .iter()
+            .filter_map(|outcome| match outcome {
+                RoleRelease::Released { role, wrote: true } => Some(format!("role:{role}")),
+                _ => None,
+            })
+            .collect();
+        let mut write_unknown = released.iter().any(|outcome| {
+            matches!(
+                outcome,
+                RoleRelease::NotReleased {
+                    write_unknown: true,
+                    ..
+                }
+            )
+        });
+        let mut abandoned = false;
         let mut left_open = false;
         if found.state == SessionState::Active && lost_a_role {
             // **A close that fails after the release does not undo it**: the
@@ -666,11 +693,17 @@ impl Jojobot {
             {
                 tracing::warn!(error = %e, %bot, run, "the run that lost its role could not be closed");
                 left_open = true;
+                write_unknown = true;
+            } else {
+                abandoned = true;
             }
         }
         Ok(Some(HolderTakenOver {
             was: found.state,
             left_open,
+            released_roles,
+            abandoned,
+            write_unknown,
         }))
     }
 
@@ -706,7 +739,12 @@ impl Jojobot {
         claimant: &str,
         at: jiff::Timestamp,
         verb: &'static str,
-    ) -> Option<Vec<(crate::session::role_write::HeldRole, bool)>> {
+    ) -> Option<
+        Vec<(
+            crate::session::role_write::HeldRole,
+            Result<(), MemoryError>,
+        )>,
+    > {
         let held_roles = match self.roles_held_by(bot, claimant).await {
             Ok(roles) => roles,
             Err(e) => {
@@ -736,16 +774,15 @@ impl Jojobot {
             if matches!(outcome, Err(MemoryError::Conflict)) {
                 outcome = self.write_role_keys(bot, role, write(), today).await;
             }
-            let held_up = match outcome {
-                Ok(()) | Err(MemoryError::RoleTaken { .. } | MemoryError::RoleNotHeld { .. }) => {
-                    true
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, %bot, role, verb, "a role claim write failed");
-                    false
-                }
-            };
-            written.push((held, held_up));
+            if let Err(error) = &outcome
+                && !matches!(
+                    error,
+                    MemoryError::RoleTaken { .. } | MemoryError::RoleNotHeld { .. }
+                )
+            {
+                tracing::warn!(%error, %bot, role, verb, "a role claim write failed");
+            }
+            written.push((held, outcome));
         }
         Some(written)
     }
@@ -754,12 +791,13 @@ impl Jojobot {
 /// **What a wrap's release did to one role its run held.**
 pub(crate) enum RoleRelease {
     /// The run no longer holds it, so a fresh session may claim it now.
-    Released { role: String },
-    /// The release was not written, so the run still holds it until its lease
-    /// runs out at `until`; `None` when the claim moment does not read.
+    Released { role: String, wrote: bool },
+    /// The release failed. `write_unknown` marks an uncertain commit; otherwise
+    /// the run still holds the role until `until`, when the claim moment reads.
     NotReleased {
         role: String,
         until: Option<jiff::Timestamp>,
+        write_unknown: bool,
     },
     /// The roles could not be read, so which of them the run still holds is not
     /// known.

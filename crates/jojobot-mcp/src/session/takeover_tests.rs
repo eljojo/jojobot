@@ -354,9 +354,125 @@ async fn a_holder_that_kept_the_claimed_role_is_not_closed_when_another_role_mov
         second["session"]["claim"]["status"], "refused",
         "the claimed role did not move, so the claim is refused: {second}"
     );
+    assert_eq!(second["session"]["claim"]["wrote"], true, "{second}");
+    assert_eq!(
+        second["session"]["claim"]["refusal_code"], "HandleDeclined",
+        "{second}"
+    );
+    assert_eq!(
+        second["session"]["claim"]["released_roles"],
+        serde_json::json!(["role:dev-review"]),
+        "{second}"
+    );
+    assert!(
+        second["session"]["claim"].get("abandoned_run").is_none(),
+        "{second}"
+    );
     let still = journalled(&healthy, &first_sid).await;
     assert_ne!(
         still["status"], "blocked",
         "the holder still holds the claimed role and was closed as displaced: {still}"
     );
+}
+
+#[tokio::test]
+async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    };
+    let healthy = with_sessions();
+    make_bot(&healthy, "gamma").await;
+    let first = claiming(&healthy, "gamma", "dev-dispatch").await;
+    assert_eq!(first["session"]["claim"]["status"], "taken", "{first}");
+    let first_sid = sid_of(&first).expect("the holder's key");
+    let first_run = run_of(&first).expect("the holder's run");
+    let winner = boot_new(&healthy, "gamma", None).await;
+    let winner_run = run_of(&winner).expect("the concurrent run");
+    let won = Arc::new(AtomicBool::new(false));
+    let reads = healthy.reads.clone().with_after_read({
+        let healthy = healthy.clone();
+        let won = won.clone();
+        let first_run = first_run.clone();
+        let winner_run = winner_run.clone();
+        move |read| {
+            let healthy = healthy.clone();
+            let won = won.clone();
+            let first_run = first_run.clone();
+            let winner_run = winner_run.clone();
+            async move {
+                if read != "recall" || won.load(SeqCst) {
+                    return;
+                }
+                let closed = crate::session::probes::runs_of(&healthy, "bot:gamma")
+                    .into_iter()
+                    .any(|run| {
+                        run.sid.as_deref() == Some(first_run.as_str())
+                            && run.state == SessionState::Abandoned
+                    });
+                if !closed {
+                    return;
+                }
+                let role = EntityId("role:dev-dispatch".into());
+                let fields = healthy
+                    .reads
+                    .fields(&role)
+                    .await
+                    .expect("the actual released role");
+                assert!(
+                    fields.get("holder").is_none_or(String::is_empty),
+                    "{fields:?}"
+                );
+                if won.swap(true, SeqCst) {
+                    return;
+                }
+                let now = healthy.clock().now();
+                healthy
+                    .write_role_keys(
+                        &EntityId("bot:gamma".into()),
+                        "dev-dispatch",
+                        crate::session::role_write::RoleWrite::Claim {
+                            claimant: &winner_run,
+                            now,
+                            agent: None,
+                            runs_agent: None,
+                        },
+                        healthy.clock().today_in(&jiff::tz::TimeZone::UTC),
+                    )
+                    .await
+                    .expect("the concurrent claim wins the real released role");
+            }
+        }
+    });
+    let claimant = healthy.clone().with_reads(reads);
+    let second = claiming_at_the_operators_word(&claimant, "gamma", "dev-dispatch").await;
+    assert!(
+        won.load(SeqCst),
+        "the takeover must reach the concurrent winner"
+    );
+    let held = healthy
+        .reads
+        .fields(&EntityId("role:dev-dispatch".into()))
+        .await
+        .unwrap();
+    assert_eq!(held.get("holder"), Some(&winner_run), "{held:?}");
+    assert_eq!(second["session"]["claim"]["status"], "refused", "{second}");
+    assert_eq!(second["session"]["claim"]["holder"], winner_run, "{second}");
+    let old = journalled(&healthy, &first_sid).await;
+    assert_eq!(
+        old["status"], "blocked",
+        "the original holder was closed: {old}"
+    );
+    let claim = &second["session"]["claim"];
+    assert_eq!(
+        claim["wrote"], true,
+        "a refused retry must account for its takeover writes: {second}"
+    );
+    assert_eq!(claim["refusal_code"], "HandleDeclined", "{second}");
+    assert_eq!(
+        claim["released_roles"],
+        serde_json::json!(["role:dev-dispatch"]),
+        "{second}"
+    );
+    assert_eq!(claim["abandoned_run"], first_run, "{second}");
 }

@@ -1505,6 +1505,20 @@ mod tests {
             "a distinct session of the same bot: {second}"
         );
         assert_lease_was_held(&second, &run_name(&jojobot, &holder_sid));
+        assert_eq!(second["session"]["claim"]["wrote"], false, "{second}");
+        assert_eq!(
+            second["session"]["claim"]["refusal_code"], "HandleDeclined",
+            "{second}"
+        );
+        assert!(
+            second["session"]["claim"].get("released_roles").is_none(),
+            "{second}"
+        );
+        assert!(
+            second["session"]["claim"].get("abandoned_run").is_none(),
+            "{second}"
+        );
+
         assert!(
             second["session"]["claim"]["how_to_proceed"]
                 .as_str()

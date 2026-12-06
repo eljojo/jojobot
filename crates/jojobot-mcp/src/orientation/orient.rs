@@ -1383,19 +1383,42 @@ impl Jojobot {
                 }
                 taken
             }
-            Err(MemoryError::RoleTaken { holder, until, .. }) => serde_json::json!({
-                "role": role,
-                "status": "refused",
-                FixBy::KEY: FixBy::Retry.as_token(),
-                "how_to_proceed": crate::memory::role_taken_way_forward(
-                    role,
-                    &holder,
-                    &until.to_string(),
-                    &(until - jojobot_domain::session::LEASE_FRESHNESS).to_string(),
-                ),
-                "holder": holder,
-                "until": until.to_string(),
-            }),
+            Err(MemoryError::RoleTaken { holder, until, .. }) => {
+                let mut extra = serde_json::json!({
+                    "role": role, "status": "refused", "holder": holder,
+                    "until": until.to_string(),
+                });
+                if let Some((run, takeover)) = &took_over_from {
+                    let wrote = takeover.abandoned || !takeover.released_roles.is_empty();
+                    extra["wrote"] = if wrote {
+                        true.into()
+                    } else if takeover.write_unknown {
+                        "unknown".into()
+                    } else {
+                        false.into()
+                    };
+                    if !takeover.released_roles.is_empty() {
+                        extra["released_roles"] = serde_json::json!(takeover.released_roles);
+                    }
+                    if takeover.abandoned {
+                        extra["abandoned_run"] = run.clone().into();
+                    }
+                    if takeover.write_unknown {
+                        extra["note"] = MemoryError::Indeterminate.to_string().into();
+                    }
+                }
+                crate::answer::refuse(
+                    "HandleDeclined",
+                    WayForward::retry(crate::memory::role_taken_way_forward(
+                        role,
+                        &holder,
+                        &until.to_string(),
+                        &(until - jojobot_domain::session::LEASE_FRESHNESS).to_string(),
+                    )),
+                    None,
+                    extra,
+                )
+            }
             // **The store's own optimistic concurrency, not a defect.** Two
             // writes landed on the same instant; nothing here was written,
             // and the store answered promptly and correctly. Retrying is the
