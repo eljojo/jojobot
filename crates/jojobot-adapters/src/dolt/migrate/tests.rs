@@ -4,6 +4,44 @@ use super::*;
 use crate::dolt::tests::free_port;
 use crate::testing::Scratch;
 
+/// A table in another database is not the table the drop checks.
+#[tokio::test]
+async fn a_probe_answers_about_the_object_it_was_handed() {
+    let scratch = Scratch::new("migrate-probe-scope");
+    let mut store = crate::dolt::Dolt::start(&scratch.0, free_port())
+        .await
+        .expect("the store comes up");
+    let asked = store
+        .database("asked")
+        .await
+        .expect("the database the probe is pointed at");
+    let elsewhere = store
+        .database("notasked")
+        .await
+        .expect("a second database on the same server");
+    sqlx::raw_sql("CREATE TABLE kennel (name VARCHAR(32) NOT NULL PRIMARY KEY, owner VARCHAR(64))")
+        .execute(&elsewhere)
+        .await
+        .expect("the other database's schema lands");
+    sqlx::raw_sql("CREATE TABLE pet (name VARCHAR(32) NOT NULL PRIMARY KEY, owner VARCHAR(8), sound VARCHAR(64))")
+        .execute(&asked)
+        .await
+        .expect("this database's schema lands");
+    assert!(
+        object_exists(&asked, "pet")
+            .await
+            .expect("the schema is readable"),
+        "the table this database really holds",
+    );
+    assert!(
+        !object_exists(&asked, "kennel")
+            .await
+            .expect("the schema is readable"),
+        "a table of that name in another database is not this one's",
+    );
+    store.stop().await;
+}
+
 #[tokio::test]
 async fn an_interrupted_drop_is_recognized_by_the_table_being_gone() {
     let scratch = Scratch::new("migrate-interrupted-drop");
