@@ -621,9 +621,21 @@ impl Jojobot {
                 ));
             }
         }
-        for (wanted, displaced) in &type_displaced {
-            crate::answer::note_type_displaced(&mut body, wanted, displaced.as_ref());
-        }
+        // Said as notes of the composed answer, so the budget ranks them.
+        let displaced_notes: Vec<crate::answer::compose::Layer> = type_displaced
+            .iter()
+            .enumerate()
+            .flat_map(|(at, (wanted, displaced))| {
+                // One name for each layer; `answers_type` and `fits_type` name two at most.
+                crate::answer::type_displaced_layers(
+                    ["type_displaced_answers", "type_displaced_fits"][at.min(1)],
+                    wanted,
+                    displaced.as_ref(),
+                    crate::answer::compose::Tier::Medium,
+                    "search",
+                )
+            })
+            .collect();
         // **The hits fill what the rest of the answer leaves of the ceiling, in
         // rank order, whole hits only.** The envelope is counted first, with
         // the block that names what was left out measured at its widest, so the
@@ -692,6 +704,7 @@ impl Jojobot {
             asking.as_ref(),
             budget,
             teaching_notes,
+            displaced_notes,
             notes::SearchPage {
                 page,
                 rendered: &rendered,

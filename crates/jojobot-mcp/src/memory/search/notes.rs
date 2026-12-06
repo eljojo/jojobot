@@ -18,6 +18,7 @@ impl Jojobot {
         caller: Option<&Caller>,
         budget: crate::answer::compose::Budget,
         notes: Vec<crate::memory::receipt_owner::TeachingNote>,
+        displaced: Vec<crate::answer::compose::Layer>,
         source: SearchPage<'_>,
     ) {
         use crate::answer::compose::{Kind, Layer, Page, Tier};
@@ -154,6 +155,7 @@ impl Jojobot {
                 .when_page(|items| items.iter().any(|hit| hit.get("document").is_some())),
             );
         }
+        layers.extend(displaced.into_iter().map(|layer| layer.when_page(|_| true)));
         for note in notes {
             if taught
                 .as_ref()
