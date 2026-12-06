@@ -200,7 +200,6 @@ pub struct OrientArgs {
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     pub(crate) async fn start_here(
         &self,
         Parameters(args): Parameters<OrientArgs>,
@@ -276,14 +275,14 @@ impl Jojobot {
                         reader.as_ref(),
                     )
                     .await;
-                    json_result(&serde_json::json!({
+                    json_result(&crate::answer::compose_core(serde_json::json!({
                     "skill": {
                         "name": skill.name,
                         "when_to_use": skill.when_to_use,
                         "body": skill.body,
                     },
                     "carried_session": carried,
-                    }))
+                    })))
                 }
                 None => Ok(handle_declined(
                     wanted,
@@ -333,13 +332,13 @@ impl Jojobot {
                     .map(|s| s.body)
             };
             return match body {
-                Some(body) => json_result(&serde_json::json!({
+                Some(body) => json_result(&crate::answer::compose_core(serde_json::json!({
                     "section": {
                         "name": wanted,
                         "body": body,
                     },
                     "carried_session": carried,
-                })),
+                }))),
                 None => Ok(handle_declined(
                     wanted,
                     format!(

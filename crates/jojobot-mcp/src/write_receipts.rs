@@ -544,6 +544,43 @@ mod tests {
         body
     }
 
+    async fn s3_fetch_core(key: &str, name: &str) {
+        use crate::answer::compose::Budget;
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        let handler = crate::harness::handler();
+        let args = serde_json::from_value(json!({key: name})).expect("fetch arguments");
+        let reply = CALL_BUDGET
+            .scope(
+                TokenSaving::with_budget(Budget {
+                    layers: 10,
+                    ceiling: 10,
+                }),
+                handler.start_here(rmcp::handler::server::wrapper::Parameters(args)),
+            )
+            .await
+            .expect("the fetch answers");
+        let body = crate::harness::json_of(&reply);
+        assert_eq!(body[key]["name"], name, "{body}");
+        assert!(
+            body[key]["body"].as_str().is_some_and(|s| !s.is_empty()),
+            "{body}"
+        );
+        assert!(
+            body["over_budget"].as_u64().is_some_and(|n| n > 10),
+            "the {key} fetch core passes through the composer: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn s3_start_here_skill_fetch_composes_its_mandatory_core() {
+        s3_fetch_core("skill", "evidence").await;
+    }
+
+    #[tokio::test]
+    async fn s3_start_here_section_fetch_composes_its_mandatory_core() {
+        s3_fetch_core("section", "opening").await;
+    }
+
     #[tokio::test]
     async fn a6c_served_batch_metadata_survives_selection_and_replay() {
         let world = crate::harness::Served::plain();
