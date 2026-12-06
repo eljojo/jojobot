@@ -426,7 +426,6 @@ impl Jojobot {
     /// the point.** Naming a bot adds the identity half to an answer that is
     /// otherwise the same text and the same snapshot; it does not open a second
     /// way in.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     pub(crate) async fn orient(&self, req: OrientRequest<'_>) -> Result<CallToolResult, McpError> {
         let OrientRequest {
             bot,
@@ -589,7 +588,7 @@ impl Jojobot {
         let identity = match (bot, &index) {
             (None, _) | (_, Err(_)) => serde_json::Value::Null,
             (Some(bot), Ok(index)) => match self
-                .identity(
+                .identity_answer_layers(
                     index,
                     bot,
                     // **A run that reports a compaction is owed its charter**
@@ -611,7 +610,12 @@ impl Jojobot {
                 )
                 .await?
             {
-                Ok(identity) => identity,
+                Ok(layers) => serde_json::Value::Object(
+                    layers
+                        .into_iter()
+                        .map(|layer| (layer.name.into(), layer.body))
+                        .collect(),
+                ),
                 // A name that is no bot: the guards' own shape, so one
                 // client-side branch handles every "jojobot declined" answer —
                 // but with the door's own body, not the generic absence one.
@@ -915,22 +919,21 @@ impl Jojobot {
             .filter(|_| answering.is_offer())
             .map(offer_answer_left_out);
         let skills_listed = skills::index(self.skills, bot);
-        let floor_len = left_out
-            .as_ref()
-            .map_or(0, |block| answer::under_key("left_out", block))
-            + floor_len(
-                brief,
-                &snapshot,
-                &floor_identity,
-                &session,
-                &carried,
-                self.stated_clock().map(|layer| layer.body),
-                InstanceLines {
-                    timezone: &timezone_layers[0].body,
-                    operator: &operator_layers[0].body,
-                    skills: &skills_listed,
-                },
-            );
+        let floor_len = left_out.as_ref().map_or(0, |block| {
+            answer::under_key("left_out", &serde_json::json!([block]))
+        }) + floor_len(
+            brief,
+            &snapshot,
+            &floor_identity,
+            &session,
+            &carried,
+            self.stated_clock().map(|layer| layer.body),
+            InstanceLines {
+                timezone: &timezone_layers[0].body,
+                operator: &operator_layers[0].body,
+                skills: &skills_listed,
+            },
+        );
         let remaining_for_prose = text::BOOT_ANSWER.budget.saturating_sub(floor_len);
         // **A floor over the ceiling is said, not refused.** The boot never
         // declines, and any entity grows the snapshot every bot's boot carries,
@@ -949,7 +952,7 @@ impl Jojobot {
         let mut identity = identity;
         rank_rule_details(&mut identity, remaining_for_prose);
         let essay = essay_for_boot(brief, &identity, remaining_for_prose);
-        let core = serde_json::json!({
+        let mut core = serde_json::json!({
             "orientation": essay.text,
             // **The elision is marked, and that is all it is.** The essay used
             // to arrive stamped with a version so a returning session could ask
@@ -1004,7 +1007,7 @@ impl Jojobot {
             layers.push(notice);
         }
         if let Some(left_out) = left_out {
-            layers.push(layer("left_out", left_out));
+            core["left_out"] = serde_json::json!([left_out]);
         }
         layers.extend(reads.block_layers());
         let answer = Answer::new(core, layers);

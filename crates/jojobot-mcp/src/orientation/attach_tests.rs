@@ -3412,7 +3412,7 @@ mod tests {
             "{answer}"
         );
         assert!(answer["session"].get("handover").is_none(), "{answer}");
-        let mut parts: Vec<&str> = answer["left_out"]["parts"]
+        let mut parts: Vec<&str> = answer["left_out"][0]["parts"]
             .as_array()
             .unwrap_or_else(|| panic!("an elision names its parts: {answer}"))
             .iter()
@@ -3428,7 +3428,7 @@ mod tests {
 
         // The call it names is a boot of this bot with no `resume`, and that
         // boot ships every part again.
-        let call = &answer["left_out"]["returned_by"];
+        let call = &answer["left_out"][0]["returned_by"];
         assert_eq!(call["tool"], "start_here", "{answer}");
         assert_eq!(
             call["arguments"],
@@ -3444,6 +3444,46 @@ mod tests {
         assert!(
             answered + crate::orientation::essay::ORIENTATION_CORE.len() <= offered,
             "the answer ({answered}) is not smaller than the offer ({offered}) by the essay"
+        );
+
+        // The served offer entry also survives a later layer omission in the same account.
+        use crate::answer::compose::{self, Answer, Budget, Tier};
+        let boot_entry = answer["left_out"][0].clone();
+        assert_eq!(
+            answer["left_out"].as_array().map(Vec::len),
+            Some(1),
+            "{answer}"
+        );
+        assert!(answer.get("over_budget").is_none(), "{answer}");
+        let optional = crate::answer::teaching_layer(
+            "conditional_teaching",
+            Tier::Low,
+            "start_here",
+            &"gamma".repeat(1000),
+        );
+        let mixed = compose::compose(
+            &Answer::new(answer, vec![optional]),
+            Budget {
+                layers: 1024,
+                ceiling: jojobot_domain::text::ANSWER_CEILING,
+            },
+            &std::collections::BTreeSet::new(),
+        )
+        .served;
+        assert!(mixed.get("teaching").is_none(), "{mixed}");
+        let omissions = mixed["left_out"].as_array().expect("one omission array");
+        assert_eq!(
+            omissions.len(),
+            2,
+            "the boot entry survives the layer omission: {mixed}"
+        );
+        assert_eq!(omissions[0], boot_entry, "{mixed}");
+        assert_eq!(
+            omissions[1],
+            serde_json::json!({
+                "layer": "conditional_teaching", "call": "start_here"
+            }),
+            "{mixed}"
         );
     }
 
@@ -3464,7 +3504,7 @@ mod tests {
         assert!(answer["identity"].get("rules").is_none(), "{answer}");
         assert!(answer["session"].get("handover").is_none(), "{answer}");
         assert_eq!(
-            answer["left_out"]["parts"].as_array().map(Vec::len),
+            answer["left_out"][0]["parts"].as_array().map(Vec::len),
             Some(OFFER_ELIDES.len()),
             "{answer}"
         );

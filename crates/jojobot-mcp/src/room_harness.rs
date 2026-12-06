@@ -77,9 +77,9 @@ impl Harness {
         )
         .map_err(|error| error.to_string())?;
         let day = today.unwrap_or_else(|| self.handler.clock.today_in(&zone));
-        view["identity"] = self
+        let layers = self
             .handler
-            .identity(
+            .identity_answer_layers(
                 &entities,
                 &bot,
                 crate::orientation::Answering::Nothing,
@@ -89,6 +89,12 @@ impl Harness {
             .await
             .map_err(|error| error.to_string())?
             .map_err(|_| "the observed bot does not exist")?;
+        view["identity"] = Value::Object(
+            layers
+                .into_iter()
+                .map(|layer| (layer.name.into(), layer.body))
+                .collect(),
+        );
         let board = self
             .handler
             .session_log

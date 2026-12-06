@@ -607,12 +607,6 @@ pub(crate) fn drop_the_envelope_of_an_empty_delivery(rendered: &mut serde_json::
 /// is mail a read delivered and nobody finished: a bot that lost what it was
 /// handed sees counts and nothing that tells it the bodies can be read again.
 /// One sentence, because the boot carries it whole.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here/read_mailbox.
-pub(crate) fn note_owed_read(body: &mut serde_json::Value) {
-    let owed = body["counts"]["read"].as_u64().unwrap_or(0);
-    crate::answer::write_legacy_layers(body, owed_read_layers(owed));
-}
-
 /// The owed-read sentence as a core layer, for a box that holds delivered mail.
 pub(crate) fn owed_read_layers(owed: u64) -> Vec<crate::answer::compose::Layer> {
     use crate::answer::compose::{Kind, Layer, Tier};

@@ -302,13 +302,14 @@ impl Jojobot {
         // with the bot, so the box the boot will carry is named for the new handle.
         let mut owned_mailbox = self.owned_mailbox_read(&standing).await.ok()?;
         if entity.id != standing.id
-            && let Some(name) = owned_mailbox.get_mut("name")
+            && let Some(layer) = owned_mailbox.first_mut()
+            && let Some(name) = layer.body.get_mut("name")
             && name.as_str() == Some(standing.id.slug())
         {
             *name = entity.id.slug().into();
         }
-        let mut identity = self
-            .identity_block(crate::orientation::identity::IdentityParts {
+        let mut identity = serde_json::Value::Object(
+            self.identity_layers(crate::orientation::identity::IdentityParts {
                 entity: &entity,
                 charter,
                 charter_elided: false,
@@ -317,7 +318,11 @@ impl Jojobot {
                 as_of,
                 owned_mailbox,
             })
-            .await;
+            .await
+            .into_iter()
+            .map(|layer| (layer.name.into(), layer.body))
+            .collect(),
+        );
         if let Some(rules) = identity.get_mut("rules").and_then(|r| r.as_array_mut()) {
             for rule in rules.iter_mut() {
                 elide_rule_details(rule);

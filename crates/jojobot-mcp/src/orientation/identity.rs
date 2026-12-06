@@ -339,8 +339,61 @@ impl Answering {
     }
 }
 
+/// **The keys an identity answer carries, as the layer names they are served under.**
+/// A key outside this list is a new part of the answer and must be named here, so a
+/// layer never goes unnamed.
+const IDENTITY_KEYS: [&str; 13] = [
+    "bot",
+    "charter",
+    "charter_elided",
+    "rules",
+    "rules_note",
+    "rules_elided",
+    "unseated_rules",
+    "unstar_to_fit",
+    "attention_rules_off_the_tree",
+    "owned_mailbox",
+    "review_queue",
+    "reads_left",
+    "note",
+];
+
+/// A box block as the one core layer `owned_mailbox`.
+fn box_layer(body: serde_json::Value) -> crate::answer::compose::Layer {
+    crate::answer::compose::Layer::new(
+        "owned_mailbox",
+        crate::answer::compose::Kind::Core,
+        crate::answer::compose::Tier::High,
+        "start_here",
+        body,
+    )
+}
+
+/// One core layer for each key of an identity block, under that key.
+fn identity_layers_of(body: serde_json::Value) -> Vec<crate::answer::compose::Layer> {
+    let serde_json::Value::Object(fields) = body else {
+        return Vec::new();
+    };
+    fields
+        .into_iter()
+        .map(|(key, value)| {
+            let name = IDENTITY_KEYS
+                .iter()
+                .find(|known| **known == key)
+                .unwrap_or_else(|| panic!("the identity answer carries an unnamed key: {key}"));
+            crate::answer::compose::Layer::new(
+                name,
+                crate::answer::compose::Kind::Core,
+                crate::answer::compose::Tier::High,
+                "start_here",
+                value,
+            )
+        })
+        .collect()
+}
+
 /// **What the identity a boot carries is built from.** See
-/// [`Jojobot::identity_block`].
+/// [`Jojobot::identity_layers`].
 pub(crate) struct IdentityParts<'a> {
     pub(crate) entity: &'a Entity,
     pub(crate) charter: Option<String>,
@@ -348,7 +401,7 @@ pub(crate) struct IdentityParts<'a> {
     pub(crate) in_force: &'a [Fact],
     pub(crate) seat_count: usize,
     pub(crate) as_of: jiff::civil::Date,
-    pub(crate) owned_mailbox: serde_json::Value,
+    pub(crate) owned_mailbox: Vec<crate::answer::compose::Layer>,
 }
 
 /// **Whether reading a bot's box may repair it.** Only the boot repairs; a
@@ -382,8 +435,23 @@ impl Jojobot {
     /// its first call, so an answer that told the caller it already held the
     /// text was asserting something the engine never checked. The note says
     /// what is absent and how to get it, which is true for every reader.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-    pub(crate) async fn identity(
+    /// One core layer for each key of the identity the boot carries.
+    /// An unknown bot still answers with the nearest names.
+    pub(crate) async fn identity_answer_layers(
+        &self,
+        index: &[Entity],
+        bot: &EntityId,
+        answering: Answering,
+        as_of: jiff::civil::Date,
+        repair: Repair,
+    ) -> Result<Result<Vec<crate::answer::compose::Layer>, Vec<EntityMatch>>, McpError> {
+        Ok(self
+            .identity_value(index, bot, answering, as_of, repair)
+            .await?
+            .map(identity_layers_of))
+    }
+
+    async fn identity_value(
         &self,
         index: &[Entity],
         bot: &EntityId,
@@ -465,7 +533,7 @@ impl Jojobot {
             Repair::No => self.owned_mailbox_read(entity).await?,
         };
         let mut body = self
-            .identity_block(IdentityParts {
+            .identity_block_value(IdentityParts {
                 entity,
                 charter,
                 charter_elided: answering != Answering::Nothing,
@@ -525,8 +593,15 @@ impl Jojobot {
     /// the box block, what the rules left at home and, for defrag, its queue.
     /// The boot hands in the box block it may repair; a write hands in the same
     /// block read without repairing it.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-    pub(crate) async fn identity_block(&self, parts: IdentityParts<'_>) -> serde_json::Value {
+    /// One core layer for each key the identity carries.
+    pub(crate) async fn identity_layers(
+        &self,
+        parts: IdentityParts<'_>,
+    ) -> Vec<crate::answer::compose::Layer> {
+        identity_layers_of(self.identity_block_value(parts).await)
+    }
+
+    async fn identity_block_value(&self, parts: IdentityParts<'_>) -> serde_json::Value {
         let IdentityParts {
             entity,
             charter,
@@ -556,7 +631,7 @@ impl Jojobot {
                 .iter()
                 .map(|rule| fact_json(rule, as_of, None))
                 .collect::<Vec<_>>(),
-            "owned_mailbox": owned_mailbox,
+            "owned_mailbox": owned_mailbox.into_iter().next().map_or(serde_json::Value::Null, |layer| layer.body),
         });
         // **Not truncate-then-hunt.** A retired rule (filtered above) is not
         // withheld information a session might want, and gets no marker —
@@ -622,10 +697,11 @@ impl Jojobot {
         // **Defrag's boot fronts its queue**: how many things wait for it and the
         // first of them, so its session starts on what changed since it last looked.
         if jojobot_domain::memory::review::is_defrag(bot)
-            && let (Some(block), Some(obj)) =
-                (self.review_queue_block().await, body.as_object_mut())
+            && let Some(obj) = body.as_object_mut()
         {
-            obj.insert("review_queue".into(), block);
+            for layer in self.review_queue_layers().await {
+                obj.insert(layer.name.into(), layer.body);
+            }
         }
         body
     }
@@ -657,8 +733,8 @@ impl Jojobot {
     pub(crate) async fn owned_mailbox(
         &self,
         entity: &Entity,
-    ) -> Result<serde_json::Value, McpError> {
-        self.box_block(entity, Repair::Yes).await
+    ) -> Result<Vec<crate::answer::compose::Layer>, McpError> {
+        Ok(vec![self.box_block(entity, Repair::Yes).await?])
     }
 
     /// **The box block as a write measures it**: what [`owned_mailbox`](Self::owned_mailbox)
@@ -668,12 +744,22 @@ impl Jojobot {
     pub(crate) async fn owned_mailbox_read(
         &self,
         entity: &Entity,
-    ) -> Result<serde_json::Value, McpError> {
-        self.box_block(entity, Repair::No).await
+    ) -> Result<Vec<crate::answer::compose::Layer>, McpError> {
+        Ok(vec![self.box_block(entity, Repair::No).await?])
     }
 
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
+    /// The box block as one core layer under `owned_mailbox`, whole: every nested
+    /// field, the repair notes, the unavailable answer and the null of a bot that
+    /// owns no box.
     async fn box_block(
+        &self,
+        entity: &Entity,
+        repair: Repair,
+    ) -> Result<crate::answer::compose::Layer, McpError> {
+        Ok(box_layer(self.box_value(entity, repair).await?))
+    }
+
+    async fn box_value(
         &self,
         entity: &Entity,
         repair: Repair,
@@ -790,13 +876,20 @@ impl Jojobot {
                         obj.insert("note".into(), note.into());
                     }
                 }
-                crate::mailboxes::wire::note_owed_read(&mut body);
+                let read = body["counts"]["read"].as_u64().unwrap_or(0);
+                for layer in crate::mailboxes::wire::owed_read_layers(read) {
+                    body[layer.name] = layer.body;
+                }
                 Ok(body)
             }
             0 if repair == Repair::No => Ok(serde_json::Value::Null),
             0 => match self.box_under_a_former_handle(entity).await? {
-                Some(mut found) => {
-                    crate::mailboxes::wire::note_owed_read(&mut found);
+                Some(found) => {
+                    let mut found = found.body;
+                    let read = found["counts"]["read"].as_u64().unwrap_or(0);
+                    for layer in crate::mailboxes::wire::owed_read_layers(read) {
+                        found[layer.name] = layer.body;
+                    }
                     Ok(found)
                 }
                 // **A bot folded into another is no identity** (rule 466), so a
@@ -807,7 +900,7 @@ impl Jojobot {
                     "note": "this bot was folded into another bot and has no box; a boot does \
                              not open one for a folded bot",
                 })),
-                None => Ok(self.heal_missing_box(bot).await),
+                None => Ok(self.heal_missing_box(bot).await.body),
             },
             _ => {
                 let mut body = several_boxes_json(owned.iter());
@@ -851,11 +944,10 @@ impl Jojobot {
     /// owner is the right one to repoint is not derivable the way "the box
     /// under MY one former handle" is — and this declines to guess, leaving
     /// the caller to fall through to the ordinary heal.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     async fn box_under_a_former_handle(
         &self,
         entity: &Entity,
-    ) -> Result<Option<serde_json::Value>, McpError> {
+    ) -> Result<Option<crate::answer::compose::Layer>, McpError> {
         let Some(badge) = &entity.badge else {
             // No badge is a row from before the fill, or a build-supplied
             // record — either way, nothing it used to be called was ever
@@ -910,7 +1002,7 @@ impl Jojobot {
                 .into(),
             );
         }
-        Ok(Some(body))
+        Ok(Some(box_layer(body)))
     }
 
     /// Open the box this bot should have had, and **say that it was missing.**
@@ -924,8 +1016,11 @@ impl Jojobot {
     /// **One attempt, never a loop.** If the repair does not land, that is said
     /// too, and the boot still returns whole: the charter and the rules are in
     /// the other world entirely and are what a session most needs.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-    pub(crate) async fn heal_missing_box(&self, bot: &EntityId) -> serde_json::Value {
+    pub(crate) async fn heal_missing_box(&self, bot: &EntityId) -> crate::answer::compose::Layer {
+        box_layer(self.heal_missing_box_value(bot).await)
+    }
+
+    async fn heal_missing_box_value(&self, bot: &EntityId) -> serde_json::Value {
         /// The repair did not land and the box is genuinely not there. Damage,
         /// and it takes a person — so it says so, and says what still works.
         fn still_missing(name: &MailboxName, said: Option<&str>) -> serde_json::Value {
@@ -1165,7 +1260,8 @@ mod tests {
 
         let healed = jojobot
             .heal_missing_box(&EntityId("bot:gamma".into()))
-            .await;
+            .await
+            .body;
 
         assert_eq!(healed["available"], true, "{healed}");
         assert_eq!(
@@ -1833,7 +1929,12 @@ mod tests {
             .find(|entity| entity.id.as_str() == "bot:sigma")
             .expect("the renamed identity exists");
         let before_read = jojobot.mailboxes.changes();
-        let unhealed = jojobot.owned_mailbox_read(&entity).await.expect("read ok");
+        let unhealed = jojobot
+            .owned_mailbox_read(&entity)
+            .await
+            .expect("read ok")
+            .remove(0)
+            .body;
         assert_eq!(unhealed["name"], "gamma", "{unhealed}");
         assert_eq!(jojobot.mailboxes.changes(), before_read);
 
@@ -2163,6 +2264,57 @@ mod tests {
             boxes.len(),
             1,
             "no second box was opened over a false ambiguity: {boxes:?}"
+        );
+    }
+
+    /// **The identity carries one mandatory core layer for each field**, even
+    /// when its fields exceed the answer ceiling.
+    #[tokio::test]
+    async fn the_identity_has_core_layers_under_its_served_keys() {
+        use crate::answer::compose::{self, Answer, Budget, Kind};
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let bot = EntityId("bot:gamma".into());
+        let index = jojobot.reads.list_entities(None).await.expect("the index");
+        let day = jiff::civil::date(2026, 6, 1);
+        let layers = jojobot
+            .identity_answer_layers(&index, &bot, Answering::Nothing, day, Repair::No)
+            .await
+            .expect("a read")
+            .expect("a known bot");
+        assert!(layers.iter().all(|l| l.kind == Kind::Core), "{layers:?}");
+        let names: Vec<_> = layers.iter().map(|l| l.name).collect();
+        assert!(
+            names.contains(&"bot") && names.contains(&"owned_mailbox"),
+            "{names:?}"
+        );
+        let served = compose::compose(
+            &Answer::new(serde_json::json!({}), layers),
+            Budget {
+                layers: 1,
+                ceiling: 1,
+            },
+            &std::collections::BTreeSet::new(),
+        )
+        .served;
+        assert_eq!(served["bot"]["id"], "bot:gamma", "{served}");
+        assert_eq!(served["owned_mailbox"]["available"], true, "{served}");
+        assert_eq!(served["owned_mailbox"]["name"], "gamma", "{served}");
+        assert!(served["rules"].is_array(), "{served}");
+        assert!(served.get("over_budget").is_some(), "{served}");
+        let unknown = jojobot
+            .identity_answer_layers(
+                &index,
+                &EntityId("bot:nobody".into()),
+                Answering::Nothing,
+                day,
+                Repair::No,
+            )
+            .await
+            .expect("a read");
+        assert!(
+            unknown.is_err(),
+            "an unknown bot answers with the nearest names"
         );
     }
 }

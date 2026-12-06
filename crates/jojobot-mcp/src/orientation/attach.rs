@@ -54,6 +54,17 @@ impl Jojobot {
         today: Option<jiff::civil::Date>,
         offered_at: jiff::Timestamp,
     ) -> Result<Vec<crate::answer::compose::Layer>, CallToolResult> {
+        // **A wrap code is its own route and runs BEFORE the sweep.** It
+        // reopens one wrapped run for one last change, so it abandons no other
+        // run of the bot and mints no handle: the sweep is for a boot that
+        // starts or resumes a live run. It takes the same gate, on the same key.
+        if let Some(code) = resume
+            && jojobot_domain::session::is_wrap_code(code)
+        {
+            let gate = self.registry.gate(bot.as_str());
+            let _serialized = gate.lock().await;
+            return self.resume_by_wrap_code(bot, code).await;
+        }
         let session = self
             .attach_block(bot, resume, answering, timezone, today, offered_at)
             .await?;
@@ -97,15 +108,6 @@ impl Jojobot {
         // the mutex is not reentrant.
         let gate = self.registry.gate(bot.as_str());
         let _serialized = gate.lock().await;
-        // **A wrap code is its own route and runs BEFORE the sweep.** It
-        // reopens one wrapped run for one last change, so it abandons no other
-        // run of the bot and mints no handle: the sweep is for a boot that
-        // starts or resumes a live run.
-        if let Some(answer) = resume
-            && jojobot_domain::session::is_wrap_code(answer)
-        {
-            return self.resume_by_wrap_code(bot, answer).await;
-        }
         // The clock is read HERE and handed down: the sweep is domain policy
         // and the domain is clock-free, so the instant it decides against is
         // stamped at the edge exactly as a capture's date is.
@@ -475,8 +477,22 @@ impl Jojobot {
     /// run still `wrapped`. It starts no run, abandons no run, takes no role
     /// and renews no lease. A code with no window behind it, or one whose run
     /// a newer run has since followed, is refused with the way to a fresh run.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     async fn resume_by_wrap_code(
+        &self,
+        bot: &EntityId,
+        code: &str,
+    ) -> Result<Vec<crate::answer::compose::Layer>, CallToolResult> {
+        let session = self.wrap_code_block(bot, code).await?;
+        Ok(vec![crate::answer::compose::Layer::new(
+            "session",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "start_here",
+            session,
+        )])
+    }
+
+    async fn wrap_code_block(
         &self,
         bot: &EntityId,
         code: &str,

@@ -68,8 +68,10 @@ impl Jojobot {
         ))
     }
 
-    /// The layers twin of [`Jojobot::review_queue_block`]: the queue block as a core
-    /// layer under `review_queue`.
+    /// **How many things wait for defrag, and the first of them**, for defrag's
+    /// own boot. The question is the domain's one, and the order is the queue's,
+    /// so the boot and `recall` with `unreviewed` cannot disagree. A page, and the
+    /// call that reads the rest, under the core key `review_queue`.
     pub(crate) async fn review_queue_layers(&self) -> Vec<crate::answer::compose::Layer> {
         self.review_queue_value()
             .await
@@ -86,20 +88,6 @@ impl Jojobot {
             .collect()
     }
 
-    /// **How many things wait for defrag, and the first of them**, for defrag's
-    /// own boot. The question is the domain's one, and the order is the queue's,
-    /// so the boot and `recall` with `unreviewed` cannot disagree. A page, and the
-    /// call that reads the rest.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-    pub(crate) async fn review_queue_block(&self) -> Option<serde_json::Value> {
-        self.review_queue_layers()
-            .await
-            .into_iter()
-            .next()
-            .map(|layer| layer.body)
-    }
-
-    /// The queue block itself; the layer above and the old call both serve it.
     async fn review_queue_value(&self) -> Option<serde_json::Value> {
         /// How many of the queue the boot names.
         const PAGE: usize = 10;

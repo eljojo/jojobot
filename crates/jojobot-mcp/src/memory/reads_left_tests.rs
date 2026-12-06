@@ -66,7 +66,7 @@ async fn defrags_queue_counts_a_readable_store() {
     make_bot(&healthy, "defrag").await;
     ensure(&healthy, "thread:alpha").await;
 
-    let well = healthy.review_queue_block().await.expect("a queue block");
+    let well = healthy.review_queue_layers().await.remove(0).body;
     assert!(well["count"].is_number(), "{well}");
     assert!(well.get("unread").is_none(), "{well}");
 }
@@ -775,24 +775,38 @@ async fn a_half_cleared_schedule_keeps_and_reports_the_remaining_fields() {
     assert!(receipt.get("reads_left").is_none(), "{receipt}");
 }
 
-/// **The layers twins serve what the old block functions serve**, under the key the
-/// boot answer carries them under, so the outer assembly can take either.
+/// **The boot helper fields are mandatory core layers**, under their served keys.
 #[tokio::test]
-async fn the_boot_blocks_have_layers_twins_that_serve_the_same_bytes() {
-    use crate::answer::{compose::Kind, write_legacy_layers};
+async fn the_boot_blocks_have_layers_twins_that_keep_their_fields() {
+    use crate::answer::compose::{self, Answer, Budget, Kind};
     let served = |layers: Vec<crate::answer::compose::Layer>| {
-        let mut body = serde_json::json!({});
-        write_legacy_layers(&mut body, layers);
-        body
+        compose::compose(
+            &Answer::new(serde_json::json!({}), layers),
+            Budget {
+                layers: 1,
+                ceiling: 1,
+            },
+            &std::collections::BTreeSet::new(),
+        )
+        .served
     };
 
     // The owed sentence: one layer only when delivered mail is still owed.
     let owed = crate::mailboxes::wire::owed_read_layers(3);
     assert_eq!(owed.len(), 1, "{owed:?}");
     assert_eq!((owed[0].name, owed[0].kind), ("owed", Kind::Core));
-    let mut counted = serde_json::json!({"counts": {"read": 3}});
-    crate::mailboxes::wire::note_owed_read(&mut counted);
-    assert_eq!(served(owed)["owed"], counted["owed"], "{counted}");
+    let body = served(owed);
+    let owed = body["owed"].as_str().expect("the count and retry guidance");
+    assert!(owed.contains('3'), "{owed}");
+    assert!(
+        owed.contains("read_mailbox") && owed.contains("read_message"),
+        "{owed}"
+    );
+    assert!(
+        !owed.contains(['\n', '\r']) && !owed.contains("  "),
+        "{owed}"
+    );
+    assert!(body.get("over_budget").is_some(), "{body}");
     assert!(crate::mailboxes::wire::owed_read_layers(0).is_empty());
 
     // The reads left: one layer when anything was left, none when nothing was.
@@ -820,8 +834,18 @@ async fn the_boot_blocks_have_layers_twins_that_serve_the_same_bytes() {
     let queue = healthy.review_queue_layers().await;
     assert_eq!(queue.len(), 1, "{queue:?}");
     assert_eq!((queue[0].name, queue[0].kind), ("review_queue", Kind::Core));
-    assert_eq!(
-        served(queue)["review_queue"],
-        healthy.review_queue_block().await.expect("a queue block")
+    let body = served(queue);
+    assert!(
+        body["review_queue"]["count"]
+            .as_u64()
+            .is_some_and(|count| count > 0),
+        "{body}"
     );
+    assert!(
+        body["review_queue"]["first"]
+            .as_array()
+            .is_some_and(|items| { items.iter().any(|item| item["id"] == "thread:alpha") }),
+        "{body}"
+    );
+    assert!(body.get("over_budget").is_some(), "{body}");
 }
