@@ -120,6 +120,19 @@ pub(crate) fn mailbox_json(mailbox: &Mailbox) -> serde_json::Value {
     body
 }
 
+/// **A mail read's answer, composed.** The body is the core and ships whole; a
+/// body past the read ceiling is served over budget and says so.
+pub(crate) fn read_answer(body: serde_json::Value) -> Result<CallToolResult, McpError> {
+    json_result(
+        &crate::answer::compose_read(&crate::answer::compose::Answer::new(body, Vec::new())).served,
+    )
+}
+
+/// **A mail write's receipt, composed** as the memory writes compose theirs.
+pub(crate) fn receipt_answer(body: serde_json::Value) -> Result<CallToolResult, McpError> {
+    json_result(&crate::memory::receipt::composed_receipt(body))
+}
+
 /// **A bot holding more than one box, where a box would otherwise go.** One
 /// box per bot is settled, so this is damage: it names every box, weighs none
 /// of them, and says the repair takes a person — which of them is the real one
@@ -520,10 +533,14 @@ pub(crate) fn split_leftovers(delivery: Delivery, new_only: bool) -> (Delivery, 
 /// call that returns them. Added only when there are some, by the one function
 /// both `read_mailbox` and `post_message` use, so the two cannot describe the same
 /// mail differently.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, read_mailbox/post_message.
 pub(crate) fn note_leftovers(rendered: &mut serde_json::Value, leftovers: &[Delivered]) {
+    crate::answer::write_legacy_layers(rendered, leftovers_layers(leftovers));
+}
+
+/// The leftovers block as a core layer: it ships whole and is never left out.
+pub(crate) fn leftovers_layers(leftovers: &[Delivered]) -> Vec<crate::answer::compose::Layer> {
     if leftovers.is_empty() {
-        return;
+        return Vec::new();
     }
     let mut block = serde_json::json!({
         "count": leftovers.len(),
@@ -540,7 +557,12 @@ pub(crate) fn note_leftovers(rendered: &mut serde_json::Value, leftovers: &[Deli
     if leftovers.len() > LEFTOVER_IDS_SHOWN {
         block["ids_left_out"] = (leftovers.len() - LEFTOVER_IDS_SHOWN).into();
     }
-    rendered["leftovers"] = block;
+    vec![leftovers_layer(block)]
+}
+
+fn leftovers_layer(block: serde_json::Value) -> crate::answer::compose::Layer {
+    use crate::answer::compose::{Kind, Layer, Tier};
+    Layer::new("leftovers", Kind::Core, Tier::High, "read_mailbox", block)
 }
 
 /// **How many leftover ids a read names**, the oldest first. A pile is told by its
@@ -554,14 +576,19 @@ const LEFTOVER_IDS_SHOWN: usize = 5;
 /// names every id. `read_mailbox` is the call that lists them, and its output is
 /// what [`note_leftovers`] writes. Superseded mail is final and is not named.
 /// Added only when there is something to count.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, post_message.
 pub(crate) fn note_unshipped_mail_as_counts(
     rendered: &mut serde_json::Value,
     leftovers: &[Delivered],
 ) {
-    if !leftovers.is_empty() {
-        rendered["leftovers"] = leftovers_as_counts(leftovers.len());
+    crate::answer::write_legacy_layers(rendered, leftovers_as_counts_layers(leftovers.len()));
+}
+
+/// The counts-only leftovers block as a core layer, for a post and a poll.
+pub(crate) fn leftovers_as_counts_layers(count: usize) -> Vec<crate::answer::compose::Layer> {
+    if count == 0 {
+        return Vec::new();
     }
+    vec![leftovers_layer(leftovers_as_counts(count))]
 }
 
 /// **The leftovers block that counts and does not name**, for a post and for a
@@ -591,17 +618,28 @@ pub(crate) fn drop_the_envelope_of_an_empty_delivery(rendered: &mut serde_json::
 /// is mail a read delivered and nobody finished: a bot that lost what it was
 /// handed sees counts and nothing that tells it the bodies can be read again.
 /// One sentence, because the boot carries it whole.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here/read_mailbox.
 pub(crate) fn note_owed_read(body: &mut serde_json::Value) {
     let owed = body["counts"]["read"].as_u64().unwrap_or(0);
+    crate::answer::write_legacy_layers(body, owed_read_layers(owed));
+}
+
+/// The owed-read sentence as a core layer, for a box that holds delivered mail.
+pub(crate) fn owed_read_layers(owed: u64) -> Vec<crate::answer::compose::Layer> {
+    use crate::answer::compose::{Kind, Layer, Tier};
     if owed == 0 {
-        return;
+        return Vec::new();
     }
-    body["owed"] = format!(
-        "{owed} delivered and not finished: still owed until processed. read_mailbox with \
-         new_only false returns their bodies, or read_message returns one by id"
-    )
-    .into();
+    vec![Layer::new(
+        "owed",
+        Kind::Core,
+        Tier::High,
+        "read_mailbox",
+        format!(
+            "{owed} delivered and not finished: still owed until processed. read_mailbox with \
+             new_only false returns their bodies, or read_message returns one by id"
+        )
+        .into(),
+    )]
 }
 
 /// **Fit a delivery's messages under the answer ceiling, and take none of them

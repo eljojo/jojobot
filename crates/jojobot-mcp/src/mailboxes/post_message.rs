@@ -268,7 +268,6 @@ impl Jojobot {
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, post_message.
     pub(crate) async fn post_message(
         &self,
         Parameters(args): Parameters<PostMessageArgs>,
@@ -422,7 +421,6 @@ impl Jojobot {
     /// message and the sender's own mail, taken in the same call. A call that
     /// finds the message already posted under its id comes here too, with the
     /// message as the earlier call posted it.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, post_message.
     async fn posted(
         &self,
         sid: &str,
@@ -521,7 +519,7 @@ impl Jojobot {
                 object.insert("your_mail".into(), delivered);
             }
         }
-        json_result(&body)
+        receipt_answer(body)
     }
 }
 

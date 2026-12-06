@@ -78,7 +78,6 @@ pub struct MarkProcessedArgs {
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mark_processed.
     pub(crate) async fn mark_processed(
         &self,
         Parameters(args): Parameters<MarkProcessedArgs>,
@@ -184,7 +183,7 @@ impl Jojobot {
                             None => crate::changed::Changed::not_read(),
                         },
                     );
-                    json_result(&body)
+                    receipt_answer(body)
                 }
                 Err(e) => mailbox_declined(e),
             };
@@ -270,7 +269,7 @@ impl Jojobot {
                         None => crate::changed::Changed::not_read(),
                     },
                 );
-                json_result(&body)
+                receipt_answer(body)
             }
             // Both misses here are answers, not failures: an id that names
             // nothing, and an id naming a card jojobot cannot read. They stay

@@ -61,7 +61,6 @@ impl Jojobot {
                        it carries `written_by_other_run`, naming that run and whether it has \
                        since ended."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, read_message.
     pub(crate) async fn read_message(
         &self,
         Parameters(args): Parameters<ReadMessageArgs>,
@@ -144,7 +143,7 @@ impl Jojobot {
             && let Some(message) = &readable
         {
             return match self.mailboxes.message_history(&id).await {
-                Ok(events) => json_result(&history_json(message, &events, upward)),
+                Ok(events) => read_answer(history_json(message, &events, upward)),
                 Err(e) => mailbox_declined(e),
             };
         }
@@ -164,7 +163,7 @@ impl Jojobot {
                 .and_then(|caller| caller.card);
             self.mark_other_run(&mut rendered, message, viewer.as_ref())
                 .await;
-            return json_result(&rendered);
+            return read_answer(rendered);
         }
         let acting = jojobot_domain::mailbox::Acting {
             session: run.as_deref(),
@@ -185,7 +184,7 @@ impl Jojobot {
                     .and_then(|caller| caller.card);
                 self.mark_other_run(&mut rendered, &delivered.message, viewer.as_ref())
                     .await;
-                json_result(&rendered)
+                read_answer(rendered)
             }
             Err(e) => mailbox_declined(e),
         }
