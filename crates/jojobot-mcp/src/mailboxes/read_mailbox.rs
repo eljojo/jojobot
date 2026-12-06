@@ -280,7 +280,7 @@ impl Jojobot {
             mailbox::Guarded::Written(delivery) => {
                 let (delivery, leftovers) = split_leftovers(delivery, new_only);
                 let mut rendered = delivery_json(&delivery, new_only);
-                note_leftovers(&mut rendered, &leftovers);
+                rendered = with_layers(rendered, leftovers_layers(&leftovers));
                 // **An empty delivery names what it looked through.** Nothing
                 // waiting and nothing there are the same empty list without it.
                 // Added only to a delivery that came back empty.
@@ -310,11 +310,7 @@ impl Jojobot {
                 self.mark_replaces_seen(&mut rendered, &delivery).await;
                 // Last, so the sizes it fits against include everything the
                 // answer carries.
-                let late = self
-                    .status_bar_candidate(args.sid.as_deref())
-                    .await
-                    .late_room();
-                fit_delivery(&mut rendered, &delivery, 0, late);
+                fit_delivery(&mut rendered, &delivery, 0);
                 json_result(&rendered)
             }
             mailbox::Guarded::Blocked {
@@ -482,63 +478,126 @@ mod tests {
         );
     }
 
-    /// **A delivery is fitted under the ceiling less the late status bar it is
-    /// given.** Three messages that fit whole with the bar's room to spare come
-    /// whole; the same three with a bar two characters wider than the spare room
-    /// are cut and name what they left out. The cut moves with the bar and with
-    /// nothing else.
-    #[test]
-    fn a_delivery_is_fitted_against_the_late_bar_it_is_given() {
-        use jojobot_domain::mailbox::{Delivered, Delivery, MailboxName, Message, MessageId};
-        let message = |n: usize| Message {
-            id: MessageId(format!("m{n}")),
-            mailbox: MailboxName("otto".into()),
-            body: "x".repeat(8_500),
-            subject: None,
-            sender: "bot:epsilon".into(),
-            sent_at: "2026-10-08T15:30:12Z".parse().expect("a fixed moment"),
-            state: jojobot_domain::mailbox::MessageState::Read,
-            notes: None,
-            in_reply_to: None,
-            taken_by: Some(jojobot_domain::mailbox::TakenBy::Reading),
-            sender_mail_waiting_at_send: None,
-            posted_by_session: None,
-            supersedes: None,
-            superseded_by: None,
+    /// **A delivery that fits comes with every body whole.** Three long
+    /// messages under the ceiling together: each body is the one posted, none is
+    /// left out or named, and the answer is under the ceiling.
+    #[tokio::test]
+    async fn a_delivery_that_fits_carries_every_body_whole() {
+        let jojobot = mailbox_handler();
+        let reader = owning(&jojobot, "dev").await;
+        let bodies: Vec<String> = ["a", "b", "c"]
+            .iter()
+            .map(|letter| letter.repeat(8_500))
+            .collect();
+        for body in &bodies {
+            send(&jojobot, "dev", "epsilon", body).await;
+        }
+        let delivery = json_of(
+            &jojobot
+                .read_mailbox(Parameters(ReadMailboxArgs {
+                    counts_only: None,
+                    new_only: None,
+                    sid: Some(reader),
+                }))
+                .await
+                .expect("read ok"),
+        );
+        let carried: Vec<&str> = delivery["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .map(|message| message["body"].as_str().expect("a whole body"))
+            .collect();
+        assert_eq!(carried, bodies);
+        assert!(delivery.get("not_shown").is_none());
+        assert!(delivery.get("how_to_read").is_none());
+        assert!(
+            crate::answer::served_len(&delivery) <= jojobot_domain::text::ANSWER_CEILING,
+            "the answer is under the ceiling"
+        );
+    }
+
+    /// **The largest body a post accepts comes whole under the ceiling in an
+    /// answer that carries a full status bar.** The reader holds nineteen
+    /// messages it has not closed, so the read that takes the long one tells the
+    /// pile, and another bot has rewritten its charter. Both blocks are added
+    /// after the verb has fitted the delivery, and the served answer, with them,
+    /// is under the ceiling with the body whole.
+    #[tokio::test]
+    async fn the_largest_body_comes_whole_under_the_ceiling_with_a_full_status_bar() {
+        let jojobot = mailbox_handler();
+        let reader = owning(&jojobot, "otto").await;
+        for n in 0..19 {
+            send(&jojobot, "otto", "epsilon", &format!("earlier {n}")).await;
+        }
+        let read = || ReadMailboxArgs {
+            counts_only: None,
+            new_only: None,
+            sid: Some(reader.clone()),
         };
-        let delivery = Delivery {
-            mailbox: MailboxName("otto".into()),
-            messages: (0..3)
-                .map(|n| Delivered {
-                    message: message(n),
-                    seen_before: false,
-                })
-                .collect(),
+        jojobot
+            .read_mailbox(Parameters(read()))
+            .await
+            .expect("read ok");
+        let over = json_of(
+            &jojobot
+                .post_message(Parameters(PostMessageArgs {
+                    request_id: None,
+                    to: "otto".into(),
+                    sid: crate::harness::as_bot(&jojobot, "epsilon"),
+                    subject: None,
+                    body: "x".repeat(40_000),
+                    in_reply_to: None,
+                    supersedes: None,
+                }))
+                .await
+                .expect("post_message call ok"),
+        );
+        let room: usize = over["how_to_proceed"]
+            .as_str()
+            .and_then(|said| said.split("about ").nth(1))
+            .and_then(|rest| {
+                rest.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+                    .parse()
+                    .ok()
+            })
+            .expect("the refusal names its room");
+        send(&jojobot, "otto", "epsilon", &"x".repeat(room)).await;
+        jojobot
+            .set_charter(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "bot": "bot:otto",
+                    "prose": "Holds the plan.",
+                    "sid": crate::harness::as_bot(&jojobot, "epsilon"),
+                }))
+                .expect("args"),
+            ))
+            .await
+            .expect("charter ok");
+
+        let mut answered: rmcp::model::CallToolResponse = jojobot
+            .read_mailbox(Parameters(read()))
+            .await
+            .expect("read ok")
+            .into();
+        jojobot.add_status_bar(&mut answered, Some(&reader)).await;
+        let rmcp::model::CallToolResponse::Complete(result) = answered else {
+            panic!("a completed call");
         };
-        let rendered = delivery_json(&delivery, true);
-        let spare = jojobot_domain::text::ANSWER_CEILING
-            .checked_sub(crate::answer::served_len(&rendered))
-            .expect("the three fit whole");
-        let fitted = |late: usize| {
-            let mut answer = rendered.clone();
-            fit_delivery(&mut answer, &delivery, 0, late);
-            answer
-        };
-        let whole = fitted(spare.saturating_sub(4));
+        let served = &result.content[0].as_text().expect("text").text;
+        let body: serde_json::Value = serde_json::from_str(served).expect("json");
+        assert!(body["status_bar"]["mail_pile"].is_object());
+        assert!(body["status_bar"]["charter_changed"].is_object());
         assert_eq!(
-            whole["messages"].as_array().map(Vec::len),
-            Some(3),
-            "{whole}"
+            body["messages"][0]["body"].as_str().map(str::len),
+            Some(room)
         );
-        assert!(whole.get("not_shown").is_none(), "{whole}");
-        let cut = fitted(spare + 2);
+        let size = served.chars().count();
         assert!(
-            cut.get("not_shown").is_some() || cut["messages"][2]["body_elided"] == true,
-            "a bar wider than the spare room cuts the delivery"
-        );
-        assert!(
-            crate::answer::served_len(&cut) + spare + 2 <= jojobot_domain::text::ANSWER_CEILING,
-            "the cut answer leaves the room it was told to"
+            size <= jojobot_domain::text::ANSWER_CEILING,
+            "the served answer with its bar is {size} characters"
         );
     }
 

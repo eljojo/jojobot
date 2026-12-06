@@ -53,70 +53,10 @@ pub(crate) const MAIL_PILE_DOMAIN: &str = "mail-pile";
 
 pub use jojobot_query_api::words::{OwnBox, owned_box};
 
-/// The pile block of the status bar, for `owed` messages read and not closed.
-fn mail_pile_block(owed: usize, tell: &str) -> serde_json::Value {
-    serde_json::json!({
-        "read_and_not_closed": owed,
-        "say": format!(
-            "You hold {owed} messages you have read and not closed. Close the ones you \
-             acted on with one mark_processed call naming message_ids. If this many is real \
-             work you cannot get through, {tell}."
-        ),
-    })
-}
-
-/// The charter notice of the status bar.
-fn charter_changed_block(by: &str, at: &str, asking: &str) -> serde_json::Value {
-    serde_json::json!({
-        "by": by,
-        "at": at,
-        "read_with": {
-            "verb": "recall",
-            "arguments": { "subject": asking, "charter": true },
-        },
-    })
-}
-
-/// A handle may be this long (`memory::validation`), and a bar names up to two.
-const WIDEST_HANDLE: usize = 128;
-
-/// **What a new post can add to a bar between its measure and its answer**: the
-/// waiting-mail count appearing, with its comma.
-const LATE_RACE_ROOM: usize = 24;
-
-/// **The room the whole status bar takes when it is added after a verb measured
-/// its answer**, at its widest: a waiting count, a pile naming a manager and a
-/// charter notice naming two handles, each from the builder that writes it. A
-/// bound, for the guarantee that a message can be handed whole whatever bar
-/// its reader holds that day.
-pub(crate) fn widest_late_bar_room() -> usize {
-    let handle = "x".repeat(WIDEST_HANDLE);
-    let tell = format!("tell {handle} with post_message");
-    let mut bar = serde_json::Map::new();
-    bar.insert("mail_waiting".into(), usize::MAX.into());
-    bar.insert("mail_pile".into(), mail_pile_block(usize::MAX, &tell));
-    bar.insert(
-        "charter_changed".into(),
-        charter_changed_block(&handle, "2026-10-08T15:30:12.123456789Z", &handle),
-    );
-    StatusBar(bar).late_room()
-}
-
 #[derive(Clone, Default)]
 pub(crate) struct StatusBar(serde_json::Map<String, serde_json::Value>);
 
 impl StatusBar {
-    /// **What this bar adds to an answer that was measured without it**, with
-    /// its key and the comma that joins it, and nothing for an empty bar. The
-    /// pile is counted whole: it is dropped only after the verb has answered.
-    pub(crate) fn late_room(&self) -> usize {
-        if self.0.is_empty() {
-            return 0;
-        }
-        1 + crate::answer::under_key(STATUS_BAR, &serde_json::Value::Object(self.0.clone()))
-            + LATE_RACE_ROOM
-    }
-
     pub(crate) fn has_pile(&self) -> bool {
         self.0.contains_key("mail_pile")
     }
@@ -230,8 +170,16 @@ impl Jojobot {
                 None => jojobot_domain::session::NEVER_TOLD,
             },
         };
-        (at > told)
-            .then(|| charter_changed_block(by.as_str(), &at.to_string(), asking.bot.as_str()))
+        (at > told).then(|| {
+            serde_json::json!({
+                "by": by.as_str(),
+                "at": at.to_string(),
+                "read_with": {
+                    "verb": "recall",
+                    "arguments": { "subject": asking.bot.as_str(), "charter": true },
+                },
+            })
+        })
     }
 
     /// **The box a bot owns**, found by its owner rather than by its name.
@@ -305,7 +253,14 @@ impl Jojobot {
             Some(manager) => format!("tell {manager} with post_message"),
             None => "tell the person who runs you".to_string(),
         };
-        Some(mail_pile_block(owed, &tell))
+        Some(serde_json::json!({
+            "read_and_not_closed": owed,
+            "say": format!(
+                "You hold {owed} messages you have read and not closed. Close the ones you \
+                 acted on with one mark_processed call naming message_ids. If this many is real \
+                 work you cannot get through, {tell}."
+            ),
+        }))
     }
 
     /// **What is genuinely waiting for a bot in its own box, right now** — the

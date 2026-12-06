@@ -480,7 +480,7 @@ impl Jojobot {
                 self.mark_other_runs(&mut rendered, &delivery, caller.card.as_ref())
                     .await;
                 self.mark_replaces_seen(&mut rendered, &delivery).await;
-                note_unshipped_mail_as_counts(&mut rendered, &leftovers);
+                rendered = with_layers(rendered, leftovers_as_counts_layers(leftovers.len()));
                 if delivery.messages.is_empty() {
                     drop_the_envelope_of_an_empty_delivery(&mut rendered);
                 }
@@ -514,8 +514,7 @@ impl Jojobot {
             // Fitted last, against everything else the answer holds,
             // and a key and its comma for the delivery to ride under.
             let beside = body.to_string().chars().count() + ",\"your_mail\":".len();
-            let late = self.status_bar_candidate(Some(sid)).await.late_room();
-            fit_delivery(&mut delivered, &delivery, beside, late);
+            fit_delivery(&mut delivered, &delivery, beside);
             if let Some(object) = body.as_object_mut() {
                 object.insert("your_mail".into(), delivered);
             }
@@ -610,13 +609,8 @@ pub(crate) fn body_room_beyond(new: &NewMessage) -> Option<usize> {
         if let Some(run) = new.posted_by_session.as_deref() {
             note_written_by_other_run(&mut rendered["messages"][0], run, Some(false));
         }
-        note_leftovers(&mut rendered, &leftovers);
-        fit_delivery(
-            &mut rendered,
-            &delivery,
-            0,
-            crate::status_bar::widest_late_bar_room(),
-        );
+        rendered = with_layers(rendered, leftovers_layers(&leftovers));
+        fit_delivery(&mut rendered, &delivery, 0);
         rendered.get("not_shown").is_none() && rendered["messages"][0].get("body_elided").is_none()
     };
     if whole(new.body.clone()) {
@@ -1266,27 +1260,6 @@ mod tests {
         assert_eq!(
             counted["counts"]["total"], 0,
             "nothing was written: {counted}"
-        );
-    }
-
-    /// **The largest body leaves room for the widest status bar a reader can
-    /// carry.** The bar is added to an answer after it is measured, so a body
-    /// that is handed over whole must leave its room: the limit plus that bar is
-    /// under the ceiling, and it is no lower than the message's own envelope and
-    /// that bar make it.
-    #[tokio::test]
-    async fn the_largest_body_leaves_room_for_the_widest_status_bar() {
-        let refused_at = first_refused_body().await;
-        let bar = crate::status_bar::widest_late_bar_room();
-        let ceiling = jojobot_domain::text::ANSWER_CEILING;
-        assert!(
-            refused_at + bar <= ceiling,
-            "the limit {refused_at} and the bar {bar} fit the ceiling"
-        );
-        assert!(
-            refused_at + bar + 1_500 > ceiling,
-            "the limit {refused_at} is the ceiling less the bar {bar} and one message's \
-             envelope, and nothing more"
         );
     }
 

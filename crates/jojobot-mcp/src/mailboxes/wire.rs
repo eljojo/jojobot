@@ -510,7 +510,7 @@ pub(crate) fn note_replaces_one_already_seen(
 /// **Set the leftovers aside when a read asks for the news only.** A message a
 /// previous read already handed over stays owed, but its envelope is not shipped
 /// again: the read returns the fresh mail, and the leftovers come back as a
-/// separate list for [`note_leftovers`] to name. A read that asks for everything
+/// separate list for [`leftovers_layers`] to name. A read that asks for everything
 /// (`new_only` false, the recovery read) gets every message whole.
 pub(crate) fn split_leftovers(delivery: Delivery, new_only: bool) -> (Delivery, Vec<Delivered>) {
     if !new_only {
@@ -533,12 +533,7 @@ pub(crate) fn split_leftovers(delivery: Delivery, new_only: bool) -> (Delivery, 
 /// call that returns them. Added only when there are some, by the one function
 /// both `read_mailbox` and `post_message` use, so the two cannot describe the same
 /// mail differently.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, read_mailbox/post_message.
-pub(crate) fn note_leftovers(rendered: &mut serde_json::Value, leftovers: &[Delivered]) {
-    crate::answer::write_legacy_layers(rendered, leftovers_layers(leftovers));
-}
-
-/// The leftovers block as a core layer: it ships whole and is never left out.
+/// It is a core layer: it ships whole and is never left out.
 pub(crate) fn leftovers_layers(leftovers: &[Delivered]) -> Vec<crate::answer::compose::Layer> {
     if leftovers.is_empty() {
         return Vec::new();
@@ -573,19 +568,11 @@ const LEFTOVER_IDS_SHOWN: usize = 5;
 
 /// **What a post says about the mail it did not ship: how many, and the call that
 /// lists it.** A bot posts again and again while it works, and a leftover is the
-/// same mail on every post, so a post names a count where [`note_leftovers`]
+/// same mail on every post, so a post names a count where [`leftovers_layers`]
 /// names every id. `read_mailbox` is the call that lists them, and its output is
-/// what [`note_leftovers`] writes. Superseded mail is final and is not named.
+/// what [`leftovers_layers`] writes. Superseded mail is final and is not named.
 /// Added only when there is something to count.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, post_message.
-pub(crate) fn note_unshipped_mail_as_counts(
-    rendered: &mut serde_json::Value,
-    leftovers: &[Delivered],
-) {
-    crate::answer::write_legacy_layers(rendered, leftovers_as_counts_layers(leftovers.len()));
-}
-
-/// The counts-only leftovers block as a core layer, for a post and a poll.
+/// It is a core layer, for a post and a poll.
 pub(crate) fn leftovers_as_counts_layers(count: usize) -> Vec<crate::answer::compose::Layer> {
     if count == 0 {
         return Vec::new();
@@ -645,6 +632,20 @@ pub(crate) fn owed_read_layers(owed: u64) -> Vec<crate::answer::compose::Layer> 
     )]
 }
 
+/// **A body with its layers composed onto it**, before a later step fits it.
+/// Core layers always ship, and this step sets no ceiling of its own.
+pub(crate) fn with_layers(
+    core: serde_json::Value,
+    layers: Vec<crate::answer::compose::Layer>,
+) -> serde_json::Value {
+    use crate::answer::compose::{Answer, Budget, compose};
+    let budget = Budget {
+        layers: usize::MAX,
+        ceiling: usize::MAX,
+    };
+    compose(&Answer::new(core, layers), budget, &Default::default()).served
+}
+
 /// **Fit a delivery's messages under the answer ceiling, and take none of them
 /// back.** Every message the delivery covers was taken before this runs, so this
 /// only decides how much of each the answer carries. In order, oldest first: the
@@ -660,13 +661,9 @@ pub(crate) fn owed_read_layers(owed: u64) -> Vec<crate::answer::compose::Layer> 
 /// ceiling with.
 ///
 /// Silent when everything fits: the answer is untouched and carries neither key.
-pub(crate) fn fit_delivery(
-    rendered: &mut serde_json::Value,
-    delivery: &Delivery,
-    beside: usize,
-    late: usize,
-) {
-    use crate::answer::compose::{Budget, ById, Page, PageItem};
+// TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, read_mailbox/post_message.
+pub(crate) fn fit_delivery(rendered: &mut serde_json::Value, delivery: &Delivery, beside: usize) {
+    use jojobot_domain::text::ANSWER_CEILING;
     let Some(messages) = rendered
         .get_mut("messages")
         .and_then(|m| m.as_array_mut())
@@ -674,49 +671,73 @@ pub(crate) fn fit_delivery(
     else {
         return;
     };
-    let items: Vec<PageItem> = messages
-        .into_iter()
-        .zip(&delivery.messages)
-        .map(|(whole, delivered)| {
-            let mut elided = whole.clone();
-            elide_body(&mut elided, &delivered.message);
-            PageItem::new(whole)
-                .degrade(elided)
-                .named(delivered.message.id.as_str())
-        })
-        .collect();
-    let total = items.len();
-    let budget = crate::answer::budget();
-    let budget = Budget {
-        // The status bar is added after this answer is measured, and what
-        // the mail handed over does to it (a pile) is known only now: `late`
-        // is its size.
-        ceiling: budget.ceiling.saturating_sub(beside + late),
-        ..budget
-    };
-    let core = rendered.take();
-    *rendered = Page {
-        items,
-        what: "messages",
-        offset: 0,
-        limit: total,
-        total,
-        not_shown: "not_shown",
-        by_id: Some(ById {
-            how_to_proceed: "these were taken with the rest and are owed like them: read_message \
-                             returns one by id, and the next read_mailbox names them as leftovers",
-            cut_note: ("how_to_read", HOW_TO_READ_A_CUT),
-        }),
+    let size = |json: &serde_json::Value| crate::answer::served_len(json) + 1;
+    let rest = rendered.to_string().chars().count() + beside + crate::answer::STATUS_BAR_ROOM;
+    if rest + messages.iter().map(size).sum::<usize>() <= ANSWER_CEILING {
+        rendered["messages"] = messages.into();
+        return;
     }
-    .compose("messages", core, budget, |frame, count| {
-        frame.insert("count".into(), count.into());
+    let ids: Vec<&str> = delivery
+        .messages
+        .iter()
+        .map(|delivered| delivered.message.id.as_str())
+        .collect();
+    // **Everything a cut adds is measured at its widest**: the block that names
+    // the messages left out, naming every one of them, and the sentence that
+    // says why, each with the key it rides under.
+    let reserve = serde_json::json!({
+        "not_shown": not_shown_ids(&ids),
+        "how_to_read": HOW_TO_READ_A_CUT,
     })
-    .served;
+    .to_string()
+    .chars()
+    .count();
+    let mut room = ANSWER_CEILING.saturating_sub(rest + reserve);
+    let mut shipped: Vec<serde_json::Value> = Vec::new();
+    let mut named: Vec<&str> = Vec::new();
+    let mut whole_fits = true;
+    let mut elided = false;
+    for (mut json, delivered) in messages.into_iter().zip(&delivery.messages) {
+        if whole_fits && size(&json) <= room {
+            room -= size(&json);
+            shipped.push(json);
+            continue;
+        }
+        whole_fits = false;
+        elide_body(&mut json, &delivered.message);
+        if named.is_empty() && size(&json) <= room {
+            room -= size(&json);
+            elided = true;
+            shipped.push(json);
+        } else {
+            named.push(delivered.message.id.as_str());
+        }
+    }
+    rendered["count"] = shipped.len().into();
+    rendered["messages"] = shipped.into();
+    if !named.is_empty() {
+        rendered["not_shown"] = not_shown_ids(&named);
+    }
+    if elided || !named.is_empty() {
+        rendered["how_to_read"] = HOW_TO_READ_A_CUT.into();
+    }
 }
 
 /// What a delivery says when it was cut to fit the ceiling.
 const HOW_TO_READ_A_CUT: &str = "every message was taken, and a body that did not fit under the \
     answer ceiling is left out: read_message returns one whole by id";
+
+/// What an answer says of the messages it took and did not carry: how many, and
+/// which. The same name and the same `count` as the block a list cut at the
+/// ceiling carries.
+fn not_shown_ids(ids: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "count": ids.len(),
+        "ids": ids,
+        "how_to_proceed": "these were taken with the rest and are owed like them: read_message \
+                           returns one by id, and the next read_mailbox names them as leftovers",
+    })
+}
 
 /// One of the mailbox guard's candidates on the wire.
 pub(crate) fn mailbox_candidate_json(candidate: &MailboxMatch) -> serde_json::Value {
