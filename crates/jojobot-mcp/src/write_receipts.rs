@@ -545,6 +545,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a6c_served_batch_metadata_survives_selection_and_replay() {
+        let world = crate::harness::Served::plain();
+        let handler = crate::harness::handler_on(&world).with_requests(world.requests());
+        ensure(&handler, "bot:otto").await;
+        ensure(&handler, "list:homer-chores").await;
+        let args = json!({
+            "subject":"list:homer-chores", "entries":["tent", "stove"],
+            "provenance":"testimony", "request_id":"epsilon",
+        });
+        let first = served(&handler, "capture", args.clone()).await;
+        let replayed = served(&handler, "capture", args).await;
+        assert_eq!(first["count"], 2, "{first}");
+        assert_eq!(replayed["repeat"], true, "{replayed}");
+        for body in [&first, &replayed] {
+            assert!(
+                body["changed"]
+                    .as_array()
+                    .is_some_and(|changes| !changes.is_empty()),
+                "batch changes survive selection and replay: {body}"
+            );
+            let postcondition = body["postcondition"]
+                .as_str()
+                .expect("the batch postcondition survives");
+            assert!(postcondition.contains("list:homer-chores"), "{body}");
+            assert!(
+                !postcondition.contains('\n') && !postcondition.contains("  "),
+                "{body}"
+            );
+        }
+        assert_eq!(first["changed"], replayed["changed"]);
+        assert_eq!(first["postcondition"], replayed["postcondition"]);
+    }
+
+    #[tokio::test]
     async fn a6c_served_ping_keeps_mail_waiting_and_mail_pile() {
         use jojobot_domain::log::{LogStore, Position};
         let world = crate::harness::Served::plain();

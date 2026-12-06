@@ -683,16 +683,16 @@ impl Jojobot {
             .lock()
             .expect("a batch's served parts are poisoned")
             .clone();
-        body = self
-            .deliver_batch_receipt(body, held_back, &parts, &caller)
-            .await;
-        jojobot_domain::request::finished();
         let changed = self.changed_on(&before, &subject).await;
         crate::changed::note_changed(&mut body, changed);
         crate::answer::note_postcondition(
             &mut body,
             format!("{count} {form} landed on {subject}, each its own record, in the order sent."),
         );
+        body = self
+            .deliver_batch_receipt(body, held_back, &parts, &caller)
+            .await;
+        jojobot_domain::request::finished();
         json_result(&body)
     }
 }
