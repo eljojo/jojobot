@@ -582,6 +582,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn s3_served_oversized_boot_keeps_both_ceiling_notices() {
+        use jojobot_domain::memory::{EntityId, Guarded, NewFact};
+        let handler = crate::harness::handler();
+        crate::harness::make_bot(&handler, "gamma").await;
+        let ordinary = served(
+            &handler,
+            "start_here",
+            json!({"bot":"gamma","resume":"new"}),
+        )
+        .await;
+        assert!(ordinary["session"]["sid"].is_string(), "{ordinary}");
+        assert!(ordinary.get("over_budget").is_none(), "{ordinary}");
+        assert!(ordinary.get("over_the_ceiling").is_none(), "{ordinary}");
+        // The writer emits the stored rule shape that a build before the floor guard could keep.
+        let mut rule = NewFact::about(
+            EntityId("bot:gamma".into()),
+            "x".repeat(jojobot_domain::text::ANSWER_CEILING),
+            handler.clock().today_in(&jiff::tz::TimeZone::UTC),
+        );
+        rule.fields.insert("starred".into(), "true".into());
+        let written = handler.writes.capture(rule).await.expect("the stored rule");
+        assert!(
+            matches!(written, Guarded::Written(_)),
+            "the oversized fixture was written"
+        );
+        let body = served(
+            &handler,
+            "start_here",
+            json!({"bot":"gamma","resume":"new"}),
+        )
+        .await;
+        assert!(body["session"]["sid"].is_string(), "{body}");
+        assert!(body["identity"]["rules"].is_array(), "{body}");
+        assert!(
+            body["over_the_ceiling"]["floor"]
+                .as_u64()
+                .is_some_and(|n| n > jojobot_domain::text::ANSWER_CEILING as u64),
+            "the actual served boot is oversized: {body}"
+        );
+        assert!(
+            body["over_budget"]
+                .as_u64()
+                .is_some_and(|n| n > jojobot_domain::text::ANSWER_CEILING as u64),
+            "the oversized boot carries the composer floor marker: {body}"
+        );
+    }
+
+    #[tokio::test]
     async fn a6c_served_batch_metadata_survives_selection_and_replay() {
         let world = crate::harness::Served::plain();
         let handler = crate::harness::handler_on(&world).with_requests(world.requests());

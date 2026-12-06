@@ -6,6 +6,7 @@
 
 use super::instance_zone::{InstanceZone, ZoneFrom, zone_answer};
 use super::*;
+use crate::answer::compose::{Answer, Kind, Layer, Tier};
 
 /// **A bot's own box, in the boot's snapshot** — [`mailbox_json`] with its
 /// `quarantined` report dropped when there is nothing in it. A zero count is
@@ -539,11 +540,13 @@ impl Jojobot {
                 Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => None,
                 Err(error) => {
                     tracing::warn!(%error, %bot, "required-agent admission could not read the bot's fields");
-                    return json_result(&serde_json::json!({"session": {
-                        "available": false,
-                        "claim": unavailable_claim(role,
-                            "The bot's required-agent setting could not be read. Nothing is held.").body,
-                    }}));
+                    return json_result(&crate::answer::compose_core(
+                        serde_json::json!({"session": {
+                            "available": false,
+                            "claim": unavailable_claim(role,
+                                "The bot's required-agent setting could not be read. Nothing is held.").body,
+                        }}),
+                    ));
                 }
             };
             // The same agent rule gates plain boots and role claims before either starts a run.
@@ -559,9 +562,11 @@ impl Jojobot {
                     None,
                     serde_json::json!({"role": role, "status": "refused"}),
                 );
-                return json_result(&serde_json::json!({"session": {
-                    "available": false, "claim": claim,
-                }}));
+                return json_result(&crate::answer::compose_core(
+                    serde_json::json!({"session": {
+                        "available": false, "claim": claim,
+                    }}),
+                ));
             }
         }
         // The entity index is read ONCE for the whole answer. Three parts of
@@ -756,12 +761,12 @@ impl Jojobot {
                         today_or_clock,
                         word,
                     )
-                    .await;
+                    .await
+                    .body;
                 // **A GRANTED claim has done something, so its session record
                 // is written now, through the same lazy path any first write
-                // uses.** A refused claim writes nothing new — the caller
-                // that lost the race gets no card for a run that never did
-                // anything.
+                // uses.** A refused claim creates no claimant card at this
+                // step; its receipt keeps any writes from a takeover.
                 if outcome.get("status").and_then(|s| s.as_str()) == Some("taken") {
                     match self.identified(Some(&sid)) {
                         Ok(caller) => {
@@ -944,7 +949,7 @@ impl Jojobot {
         let mut identity = identity;
         rank_rule_details(&mut identity, remaining_for_prose);
         let essay = essay_for_boot(brief, &identity, remaining_for_prose);
-        let mut answer = serde_json::json!({
+        let core = serde_json::json!({
             "orientation": essay.text,
             // **The elision is marked, and that is all it is.** The essay used
             // to arrive stamped with a version so a returning session could ask
@@ -991,20 +996,28 @@ impl Jojobot {
         // whole essay is `essay_for_boot`'s own note, already built there:
         // a named boot's core-only is a rule, and an anonymous boot's cut
         // names exactly which units were left out.
-        if !brief
-            && let Some(obj) = answer.as_object_mut()
-            && let Some(note) = essay.note
-        {
-            obj.insert("orientation_note".into(), note.into());
+        let layer = |name, body| Layer::new(name, Kind::Core, Tier::High, "start_here", body);
+        let mut layers = Vec::new();
+        if !brief && let Some(note) = essay.note {
+            layers.push(layer("orientation_note", note.into()));
         }
-        if let (Some(notice), Some(obj)) = (over_the_ceiling, answer.as_object_mut()) {
-            obj.insert("over_the_ceiling".into(), notice.body);
+        if let Some(notice) = over_the_ceiling {
+            layers.push(notice);
         }
-        if let (Some(left_out), Some(obj)) = (left_out, answer.as_object_mut()) {
-            obj.insert("left_out".into(), left_out);
+        if let Some(left_out) = left_out {
+            layers.push(layer("left_out", left_out));
         }
-        reads.note(&mut answer);
-        json_result(&answer)
+        if let Some(block) = reads.block() {
+            layers.push(layer("reads_left", block));
+        }
+        let answer = Answer::new(core, layers);
+        let body = crate::answer::compose::compose(
+            &answer,
+            crate::answer::budget(),
+            &std::collections::BTreeSet::new(),
+        )
+        .served;
+        json_result(&body)
     }
 }
 
@@ -1223,7 +1236,6 @@ impl Jojobot {
         }
     }
 
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     async fn decide_role_claim(
         &self,
         bot: &EntityId,
@@ -1232,232 +1244,236 @@ impl Jojobot {
         now: jiff::Timestamp,
         today: jiff::civil::Date,
         operator: Option<&crate::session::challenge::Verified>,
-    ) -> serde_json::Value {
-        let (claimant, agent, runs_agent) = binding;
-        // **Ownership is decided before anything is written**, so a claim from
-        // the wrong bot leaves no role object and no key behind.
-        match self.owner_of_role(bot, role).await {
-            Ok(Some(owner)) => {
-                return crate::answer::refuse(
-                    "HandleDeclined",
-                    crate::memory::role_owned_way_forward(role, owner.as_str()),
-                    None,
-                    serde_json::json!({
-                        "role": role, "status": "refused", "owner": owner.as_str(),
-                    }),
-                );
-            }
-            Ok(None) => {}
-            Err(e) => {
-                tracing::warn!(error = %e, %bot, role, "the owner of a role could not be read");
-                return unavailable_claim(
-                    role,
-                    "the claim could not be decided, because the bot that owns the role \
-                     could not be read. Nothing is held.",
-                )
-                .body;
-            }
-        }
-        // **An archived role object is restored before the role is claimed.**
-        match self.archived_role_object(role).await {
-            Ok(Some(parent)) => {
-                let object = format!("role:{role}");
-                let mut may_restore: Vec<String> = parent.iter().map(ToString::to_string).collect();
-                match self.live_chart_heads().await {
-                    Ok(heads) => may_restore.extend(heads.iter().map(ToString::to_string)),
-                    Err(e) => {
-                        tracing::warn!(error = %e, %bot, role, "the chart heads could not be read");
-                        return unavailable_claim(
-                            role,
-                            "the claim could not be decided, because the bots that may restore \
-                             the archived role object could not be read. Nothing is held.",
-                        )
-                        .body;
-                    }
-                }
-                return crate::answer::refuse(
-                    "HandleDeclined",
-                    crate::memory::role_archived_way_forward(role, &object, &may_restore),
-                    None,
-                    serde_json::json!({"role": role, "status": "refused"}),
-                );
-            }
-            Ok(None) => {}
-            Err(e) => {
-                tracing::warn!(error = %e, %bot, role, "the role object could not be read");
-                return unavailable_claim(
-                    role,
-                    "the claim could not be decided, because the role object could not be \
-                     read. Nothing is held.",
-                )
-                .body;
-            }
-        }
-        let mut written = self
-            .write_role_keys(
-                bot,
-                role,
-                crate::session::role_write::RoleWrite::Claim {
-                    claimant,
-                    now,
-                    agent,
-                    runs_agent,
-                },
-                today,
-            )
-            .await;
-        // **A fresh lease stands, whoever holds it, until its holder wraps or it runs
-        // out, or the operator's word takes the role**: a claim that carries a code
-        // the operator typed for this bot, already checked. That run is abandoned,
-        // which releases its lease, and the claim is made again once. No bot can
-        // say it replaces a stuck run; a stuck run is one whose lease ran out.
-        let mut took_over_from = None;
-        let by_word = operator.filter(|word| word.bot == *bot);
-        // **A holder that is no longer running keeps nothing live**: a run that
-        // wrapped with its release failing, or that was swept, loses the role to
-        // the next claim as before. Only a holder still active is protected.
-        let holder_runs = match &written {
-            Err(MemoryError::RoleTaken { holder, .. }) => self.holder_is_active(bot, holder).await,
-            _ => false,
-        };
-        if let Err(MemoryError::RoleTaken { holder, .. }) = &written
-            && holder != claimant
-            && (by_word.is_some() || !holder_runs)
-        {
-            let holder = holder.clone();
-            match self
-                .abandon_run_and_release(
-                    bot,
-                    &holder,
-                    // **The run closed at the operator's word keeps that in the
-                    // column that names its displacer**, as `op:` and the run: the
-                    // column holds sixteen characters.
-                    &if by_word.is_some() {
-                        format!("op:{claimant}")
-                    } else {
-                        claimant.to_string()
-                    },
-                    role,
-                )
-                .await
-            {
-                Ok(Some(displaced)) => {
-                    took_over_from = Some((holder, displaced));
-                    written = self
-                        .write_role_keys(
-                            bot,
-                            role,
-                            crate::session::role_write::RoleWrite::Claim {
-                                claimant,
-                                now,
-                                agent,
-                                runs_agent,
-                            },
-                            today,
-                        )
-                        .await;
+    ) -> Layer {
+        let body: serde_json::Value = async {
+            let (claimant, agent, runs_agent) = binding;
+            // **Ownership is decided before anything is written**, so a claim from
+            // the wrong bot leaves no role object and no key behind.
+            match self.owner_of_role(bot, role).await {
+                Ok(Some(owner)) => {
+                    return crate::answer::refuse(
+                        "HandleDeclined",
+                        crate::memory::role_owned_way_forward(role, owner.as_str()),
+                        None,
+                        serde_json::json!({
+                            "role": role, "status": "refused", "owner": owner.as_str(),
+                        }),
+                    );
                 }
                 Ok(None) => {}
                 Err(e) => {
-                    tracing::warn!(error = %e, %bot, role, "the run holding a role could not be abandoned");
-                }
-            }
-        }
-        match written {
-            Ok(()) => {
-                let mut taken = serde_json::json!({
-                    "role": role,
-                    "status": "taken",
-                });
-                if let Some((run, displaced)) = took_over_from {
-                    taken["took_over_from"] = run.clone().into();
-                    taken["note"] =
-                        super::takeover_note::of(&run, displaced.was, displaced.left_open).into();
-                    if let Some(word) = by_word.filter(|_| holder_runs) {
-                        taken["abandoned_by"] = "the operator's word".into();
-                        taken["challenge"] = word.handle.as_str().into();
-                    }
-                    if displaced.left_open {
-                        taken["holder_still_active"] = run.into();
-                    }
-                }
-                taken
-            }
-            Err(MemoryError::RoleTaken { holder, until, .. }) => {
-                let mut extra = serde_json::json!({
-                    "role": role, "status": "refused", "holder": holder,
-                    "until": until.to_string(),
-                });
-                if let Some((run, takeover)) = &took_over_from {
-                    let wrote = takeover.abandoned || !takeover.released_roles.is_empty();
-                    extra["wrote"] = if wrote {
-                        true.into()
-                    } else if takeover.write_unknown {
-                        "unknown".into()
-                    } else {
-                        false.into()
-                    };
-                    if !takeover.released_roles.is_empty() {
-                        extra["released_roles"] = serde_json::json!(takeover.released_roles);
-                    }
-                    if takeover.abandoned {
-                        extra["abandoned_run"] = run.clone().into();
-                    }
-                    if takeover.write_unknown {
-                        extra["note"] = MemoryError::Indeterminate.to_string().into();
-                    }
-                }
-                crate::answer::refuse(
-                    "HandleDeclined",
-                    WayForward::retry(crate::memory::role_taken_way_forward(
+                    tracing::warn!(error = %e, %bot, role, "the owner of a role could not be read");
+                    return unavailable_claim(
                         role,
-                        &holder,
-                        &until.to_string(),
-                        &(until - jojobot_domain::session::LEASE_FRESHNESS).to_string(),
-                    )),
-                    None,
-                    extra,
-                )
+                        "the claim could not be decided, because the bot that owns the role \
+                         could not be read. Nothing is held.",
+                    )
+                    .body;
+                }
             }
-            // **The store's own optimistic concurrency, not a defect.** Two
-            // writes landed on the same instant; nothing here was written,
-            // and the store answered promptly and correctly. Retrying is the
-            // right response to this one specifically, which is why it gets
-            // its own status rather than folding into `unavailable` below.
-            Err(MemoryError::Conflict) => {
-                tracing::info!(%bot, role, "a role claim collided with another write; retry");
-                serde_json::json!({
-                    "role": role,
-                    "status": "conflict",
-                    FixBy::KEY: FixBy::Retry.as_token(),
-                    "note": "the claim collided with another write landing the same instant. \
-                             Nothing is held. Retry the same claim: it is a transient \
-                             collision on a store that is working correctly, not a mistake in \
-                             what you sent.",
-                })
+            // **An archived role object is restored before the role is claimed.**
+            match self.archived_role_object(role).await {
+                Ok(Some(parent)) => {
+                    let object = format!("role:{role}");
+                    let mut may_restore: Vec<String> = parent.iter().map(ToString::to_string).collect();
+                    match self.live_chart_heads().await {
+                        Ok(heads) => may_restore.extend(heads.iter().map(ToString::to_string)),
+                        Err(e) => {
+                            tracing::warn!(error = %e, %bot, role, "the chart heads could not be read");
+                            return unavailable_claim(
+                                role,
+                                "the claim could not be decided, because the bots that may restore \
+                                 the archived role object could not be read. Nothing is held.",
+                            )
+                            .body;
+                        }
+                    }
+                    return crate::answer::refuse(
+                        "HandleDeclined",
+                        crate::memory::role_archived_way_forward(role, &object, &may_restore),
+                        None,
+                        serde_json::json!({"role": role, "status": "refused"}),
+                    );
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, %bot, role, "the role object could not be read");
+                    return unavailable_claim(
+                        role,
+                        "the claim could not be decided, because the role object could not be \
+                         read. Nothing is held.",
+                    )
+                    .body;
+                }
             }
-            // **A claim name that builds no role handle is the caller's to change**,
-            // not a failure of the store: retrying it, or calling the operator,
-            // would change nothing. **Only when the name's own spelling is the
-            // fault**: the same error comes from a kind the instance does not hold,
-            // which no spelling mends and which falls to the store's answer below.
-            Err(MemoryError::InvalidSubject(_)) if crate::memory::names_no_role_handle(role) => {
-                crate::answer::refuse(
-                    "HandleDeclined",
-                    crate::memory::role_name_way_forward(role),
-                    None,
-                    serde_json::json!({"role": role, "status": "refused"}),
-                )
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, %bot, role, "a role claim could not be written");
-                unavailable_claim(
+            let mut written = self
+                .write_role_keys(
+                    bot,
                     role,
-                    "the claim was decided but could not be written. Nothing is held.",
+                    crate::session::role_write::RoleWrite::Claim {
+                        claimant,
+                        now,
+                        agent,
+                        runs_agent,
+                    },
+                    today,
                 )
-                .body
+                .await;
+            // **A fresh lease stands, whoever holds it, until its holder wraps or it runs
+            // out, or the operator's word takes the role**: a claim that carries a code
+            // the operator typed for this bot, already checked. That run is abandoned,
+            // which releases its lease, and the claim is made again once. No bot can
+            // say it replaces a stuck run; a stuck run is one whose lease ran out.
+            let mut took_over_from = None;
+            let by_word = operator.filter(|word| word.bot == *bot);
+            // **A holder that is no longer running keeps nothing live**: a run that
+            // wrapped with its release failing, or that was swept, loses the role to
+            // the next claim as before. Only a holder still active is protected.
+            let holder_runs = match &written {
+                Err(MemoryError::RoleTaken { holder, .. }) => self.holder_is_active(bot, holder).await,
+                _ => false,
+            };
+            if let Err(MemoryError::RoleTaken { holder, .. }) = &written
+                && holder != claimant
+                && (by_word.is_some() || !holder_runs)
+            {
+                let holder = holder.clone();
+                match self
+                    .abandon_run_and_release(
+                        bot,
+                        &holder,
+                        // **The run closed at the operator's word keeps that in the
+                        // column that names its displacer**, as `op:` and the run: the
+                        // column holds sixteen characters.
+                        &if by_word.is_some() {
+                            format!("op:{claimant}")
+                        } else {
+                            claimant.to_string()
+                        },
+                        role,
+                    )
+                    .await
+                {
+                    Ok(Some(displaced)) => {
+                        took_over_from = Some((holder, displaced));
+                        written = self
+                            .write_role_keys(
+                                bot,
+                                role,
+                                crate::session::role_write::RoleWrite::Claim {
+                                    claimant,
+                                    now,
+                                    agent,
+                                    runs_agent,
+                                },
+                                today,
+                            )
+                            .await;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        tracing::warn!(error = %e, %bot, role, "the run holding a role could not be abandoned");
+                    }
+                }
+            }
+            match written {
+                Ok(()) => {
+                    let mut taken = serde_json::json!({
+                        "role": role,
+                        "status": "taken",
+                    });
+                    if let Some((run, displaced)) = took_over_from {
+                        taken["took_over_from"] = run.clone().into();
+                        taken["note"] =
+                            super::takeover_note::of(&run, displaced.was, displaced.left_open).into();
+                        if let Some(word) = by_word.filter(|_| holder_runs) {
+                            taken["abandoned_by"] = "the operator's word".into();
+                            taken["challenge"] = word.handle.as_str().into();
+                        }
+                        if displaced.left_open {
+                            taken["holder_still_active"] = run.into();
+                        }
+                    }
+                    taken
+                }
+                Err(MemoryError::RoleTaken { holder, until, .. }) => {
+                    let mut extra = serde_json::json!({
+                        "role": role, "status": "refused", "holder": holder,
+                        "until": until.to_string(),
+                    });
+                    if let Some((run, takeover)) = &took_over_from {
+                        let wrote = takeover.abandoned || !takeover.released_roles.is_empty();
+                        extra["wrote"] = if wrote {
+                            true.into()
+                        } else if takeover.write_unknown {
+                            "unknown".into()
+                        } else {
+                            false.into()
+                        };
+                        if !takeover.released_roles.is_empty() {
+                            extra["released_roles"] = serde_json::json!(takeover.released_roles);
+                        }
+                        if takeover.abandoned {
+                            extra["abandoned_run"] = run.clone().into();
+                        }
+                        if takeover.write_unknown {
+                            extra["note"] = MemoryError::Indeterminate.to_string().into();
+                        }
+                    }
+                    crate::answer::refuse(
+                        "HandleDeclined",
+                        WayForward::retry(crate::memory::role_taken_way_forward(
+                            role,
+                            &holder,
+                            &until.to_string(),
+                            &(until - jojobot_domain::session::LEASE_FRESHNESS).to_string(),
+                        )),
+                        None,
+                        extra,
+                    )
+                }
+                // **The store's own optimistic concurrency, not a defect.** Two
+                // writes landed on the same instant; nothing here was written,
+                // and the store answered promptly and correctly. Retrying is the
+                // right response to this one specifically, which is why it gets
+                // its own status rather than folding into `unavailable` below.
+                Err(MemoryError::Conflict) => {
+                    tracing::info!(%bot, role, "a role claim collided with another write; retry");
+                    serde_json::json!({
+                        "role": role,
+                        "status": "conflict",
+                        FixBy::KEY: FixBy::Retry.as_token(),
+                        "note": "the claim collided with another write landing the same instant. \
+                                 Nothing is held. Retry the same claim: it is a transient \
+                                 collision on a store that is working correctly, not a mistake in \
+                                 what you sent.",
+                    })
+                }
+                // **A claim name that builds no role handle is the caller's to change**,
+                // not a failure of the store: retrying it, or calling the operator,
+                // would change nothing. **Only when the name's own spelling is the
+                // fault**: the same error comes from a kind the instance does not hold,
+                // which no spelling mends and which falls to the store's answer below.
+                Err(MemoryError::InvalidSubject(_)) if crate::memory::names_no_role_handle(role) => {
+                    crate::answer::refuse(
+                        "HandleDeclined",
+                        crate::memory::role_name_way_forward(role),
+                        None,
+                        serde_json::json!({"role": role, "status": "refused"}),
+                    )
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, %bot, role, "a role claim could not be written");
+                    unavailable_claim(
+                        role,
+                        "the claim was decided but could not be written. Nothing is held.",
+                    )
+                    .body
+                }
             }
         }
+        .await;
+        Layer::new("claim", Kind::Core, Tier::High, "start_here", body)
     }
 }
 
