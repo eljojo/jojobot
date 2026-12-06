@@ -773,7 +773,6 @@ impl Difference {
 /// on the write that needed it. The key is absent rather than empty for the
 /// same reason a reader must never infer withheld from missing — here there is
 /// nothing withheld to tell them about.
-
 pub(crate) fn delta_layers(
     differences: Vec<Difference>,
     tier: compose::Tier,
@@ -832,7 +831,6 @@ const TEXT_EDIT_SHOWN_BYTES: usize = 240;
 /// The words are cut at [`TEXT_EDIT_SHOWN_BYTES`] on a character boundary, and a
 /// cut is marked with `removed_cut` (or `inserted_cut`) and the full length
 /// beside it. A cut that marked nothing would read as the whole.
-
 pub(crate) fn text_edit_layers(
     edited: &jojobot_domain::memory::text_edit::TextEdited,
 ) -> Vec<compose::Layer> {
@@ -870,7 +868,6 @@ pub(crate) fn text_edit_layers(
 /// from. A different question from [`note_delta`]: that one is about what
 /// the STORE kept versus what was sent; this is about the caller's own
 /// argument versus the frame their run is already working in.
-
 pub(crate) fn recorded_at_mismatch_layers(
     run_day: jiff::civil::Date,
     recorded_at: jiff::civil::Date,
@@ -897,7 +894,6 @@ pub(crate) fn recorded_at_mismatch_layers(
 /// what the coincidence means. Silent when nothing echoes, which is every
 /// ordinary call: most fields have no shipped default to echo, and most
 /// callers are not sending one back.
-
 pub(crate) fn echoes_defaults_layers(
     keys: &[String],
     tier: compose::Tier,
@@ -1002,7 +998,6 @@ pub(crate) fn reach_layers(reached: Vec<String>, stayed: Vec<String>) -> Vec<com
 /// The key's name sorts before every other key of a receipt, so the sentence is
 /// the first thing in the text a reader gets: paid runs read the lists of keys
 /// that stayed 465 to 790 characters in and kept going. One sentence per key.
-
 pub(crate) fn keys_stayed_off_the_thing_layers(
     thing: &jojobot_domain::memory::EntityId,
     keys: &[&String],
@@ -1096,7 +1091,6 @@ pub(crate) fn hint_layers(
 /// **Never [`Behind::Unscanned`].** [`jojobot_domain::memory::MemoryError::FoldBehind`]
 /// is raised only after a write already landed, which is the write-path
 /// route into [`Behind::Stale`] alone — that type's own doc names it.
-
 pub(crate) fn fold_behind_layers(behind: Behind) -> Vec<compose::Layer> {
     let note = match behind {
         Behind::Stale => {
