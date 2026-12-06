@@ -642,7 +642,7 @@ impl Jojobot {
         // answer that ships is under the ceiling and not merely its hits.
         // **Whether the claims this answer renders carry their details**: only
         // when the call asked.
-        saving.explain(&mut body);
+        crate::answer::write_legacy_layers(&mut body, saving.explain_layers());
         let details_asked = args.details.unwrap_or(false);
         let rendered: Vec<serde_json::Value> = hits
             .iter()

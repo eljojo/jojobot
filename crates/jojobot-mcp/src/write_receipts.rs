@@ -295,7 +295,8 @@ impl Call {
                 body["how_to_read"] = how.clone();
             }
         }
-        let _ = crate::settings::CALL_BUDGET.try_with(|setting| setting.explain(body));
+        let _ = crate::settings::CALL_BUDGET
+            .try_with(|setting| crate::answer::write_legacy_layers(body, setting.explain_layers()));
     }
 
     fn sent(&self, key: &str) -> Option<&Value> {

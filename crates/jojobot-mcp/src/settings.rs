@@ -63,14 +63,20 @@ impl TokenSaving {
         }
     }
 
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, search/add_entity/capture/update_fact/update_entity.
-    pub(crate) fn explain(&self, body: &mut serde_json::Value) {
-        if !self.readable {
-            body["token_saving"] = serde_json::json!({
+    pub(crate) fn explain_layers(&self) -> Vec<crate::answer::compose::Layer> {
+        if self.readable {
+            return Vec::new();
+        }
+        vec![crate::answer::compose::Layer::new(
+            "token_saving",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "recall",
+            serde_json::json!({
                 "mode": "normal",
                 "setting_read": false,
                 "note": SETTING_UNREADABLE
-            });
-        }
+            }),
+        )]
     }
 }
