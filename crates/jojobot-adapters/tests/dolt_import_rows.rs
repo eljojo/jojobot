@@ -294,7 +294,8 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
     fact.edge = Some(Edge::new(EdgeShape::Connection, homer.clone()));
     fact.derived_from = Some(eats);
     fact.refs = vec![homer.clone()];
-    store
+    fact.stale_after = Some(date(2027, 1, 1));
+    let linked_claim = store
         .seed_capture(fact)
         .await
         .expect("seeded")
@@ -466,6 +467,15 @@ async fn every_stored_row_is_read_and_the_legacy_shapes_read_as_stored() {
             .expect("Homer is imported")
             .aliases,
         ["Homie"]
+    );
+    let recalled = folded.reads().recall(&marge).await.expect("claims read");
+    assert_eq!(
+        recalled
+            .iter()
+            .find(|claim| claim.id == linked_claim.id)
+            .expect("the linked claim is imported")
+            .stale_after,
+        Some(date(2027, 1, 1))
     );
 
     // ── what the counts cannot see: a fold, a declaration and a reference ──
