@@ -201,7 +201,10 @@ impl Jojobot {
         };
         crate::changed::note_changed(&mut body, changed);
         if let Some(behind) = fold_behind {
-            crate::answer::note_fold_behind(&mut body, behind);
+            crate::answer::write_legacy_layers(
+                &mut body,
+                crate::answer::fold_behind_layers(behind),
+            );
         }
         if let Some((subject, before)) = held_before {
             self.note_what_left(&mut body, &subject, before, &reads)

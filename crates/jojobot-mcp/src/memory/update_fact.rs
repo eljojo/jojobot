@@ -1099,7 +1099,10 @@ impl Jojobot {
                 };
                 crate::changed::note_changed(&mut body, changed);
                 if let Some(behind) = fold_behind {
-                    crate::answer::note_fold_behind(&mut body, behind);
+                    crate::answer::write_legacy_layers(
+                        &mut body,
+                        crate::answer::fold_behind_layers(behind),
+                    );
                 }
                 let echoed_defaults = match self
                     .reads
@@ -1112,7 +1115,14 @@ impl Jojobot {
                         Vec::new()
                     }
                 };
-                crate::answer::note_echoes_defaults(&mut body, &echoed_defaults);
+                crate::answer::write_legacy_layers(
+                    &mut body,
+                    crate::answer::echoes_defaults_layers(
+                        &echoed_defaults,
+                        crate::answer::compose::Tier::Medium,
+                        "recall",
+                    ),
+                );
                 // **Only when the caller named a day AND their run has one of
                 // its own AND the two disagree.** Reparsed rather than
                 // threaded through the moved patch — `parse_date` already
@@ -1122,11 +1132,29 @@ impl Jojobot {
                     && let Some(stated) = caller.day
                     && stated != explicit
                 {
-                    crate::answer::note_recorded_at_mismatch(&mut body, stated, explicit);
+                    crate::answer::write_legacy_layers(
+                        &mut body,
+                        crate::answer::recorded_at_mismatch_layers(
+                            stated,
+                            explicit,
+                            crate::answer::compose::Tier::Medium,
+                            "recall",
+                        ),
+                    );
                 }
-                crate::answer::note_delta(&mut body, declared.not_stored(&fact));
+                crate::answer::write_legacy_layers(
+                    &mut body,
+                    crate::answer::delta_layers(
+                        declared.not_stored(&fact),
+                        crate::answer::compose::Tier::Medium,
+                        "recall",
+                    ),
+                );
                 if let Some(edited) = &edited_words {
-                    crate::answer::note_text_edit(&mut body, edited);
+                    crate::answer::write_legacy_layers(
+                        &mut body,
+                        crate::answer::text_edit_layers(edited),
+                    );
                 }
                 // **The claim's write count after this edit**, the number `recall`
                 // serves as `revision_count`, so a second guarded edit sends it

@@ -2538,7 +2538,10 @@ mod tests {
                 "the note on a write receipt whose fold is behind",
                 {
                     let mut receipt = serde_json::json!({});
-                    crate::answer::note_fold_behind(&mut receipt, Behind::Stale);
+                    crate::answer::write_legacy_layers(
+                        &mut receipt,
+                        crate::answer::fold_behind_layers(Behind::Stale),
+                    );
                     receipt["fold"]["note"].as_str().map(str::to_string)
                 },
                 "recall",

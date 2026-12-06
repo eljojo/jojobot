@@ -855,9 +855,19 @@ impl Jojobot {
             body["ticked"] = block;
         }
         if let Some(behind) = fold_behind {
-            crate::answer::note_fold_behind(&mut body, behind);
+            crate::answer::write_legacy_layers(
+                &mut body,
+                crate::answer::fold_behind_layers(behind),
+            );
         }
-        crate::answer::note_echoes_defaults(&mut body, &echoed_defaults);
+        crate::answer::write_legacy_layers(
+            &mut body,
+            crate::answer::echoes_defaults_layers(
+                &echoed_defaults,
+                crate::answer::compose::Tier::Medium,
+                "recall",
+            ),
+        );
         // **Only when the caller named a day AND their run has one of
         // its own AND the two disagree.** `recorded_at` above is
         // already the resolved day — equal to what the caller sent
@@ -866,10 +876,25 @@ impl Jojobot {
             && let Some(stated) = caller.day
             && stated != recorded_at
         {
-            crate::answer::note_recorded_at_mismatch(&mut body, stated, recorded_at);
+            crate::answer::write_legacy_layers(
+                &mut body,
+                crate::answer::recorded_at_mismatch_layers(
+                    stated,
+                    recorded_at,
+                    crate::answer::compose::Tier::Medium,
+                    "recall",
+                ),
+            );
         }
         let why_demoted = (due_on_set && !checked_in).then_some(WHY_A_MOVED_DUE_MOMENT_DERIVES);
-        crate::answer::note_delta(&mut body, declared.not_stored(&fact, why_demoted));
+        crate::answer::write_legacy_layers(
+            &mut body,
+            crate::answer::delta_layers(
+                declared.not_stored(&fact, why_demoted),
+                crate::answer::compose::Tier::Medium,
+                "recall",
+            ),
+        );
         let mut line = self
             .what_a_capture_left_standing(
                 &fact,
@@ -1896,7 +1921,10 @@ impl Jojobot {
         );
         reads.note(&mut body);
         if let Some(behind) = schedule_behind {
-            crate::answer::note_fold_behind(&mut body, behind);
+            crate::answer::write_legacy_layers(
+                &mut body,
+                crate::answer::fold_behind_layers(behind),
+            );
         }
         crate::request::note_resumed(&mut body);
         crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());

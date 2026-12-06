@@ -520,7 +520,10 @@ impl Jojobot {
             .iter()
             .filter(|key| active && reach.kept.contains(*key))
             .collect();
-        crate::answer::note_keys_stayed_off_the_thing(body, &fact.subject, &told);
+        crate::answer::write_legacy_layers(
+            body,
+            crate::answer::keys_stayed_off_the_thing_layers(&fact.subject, &told),
+        );
         self.note_keys_missed_a_named_thing(body, fact, sets_sent, &reach.reached)
             .await;
         crate::answer::note_reach(body, reach.reached, stayed);

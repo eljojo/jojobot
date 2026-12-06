@@ -237,15 +237,19 @@ impl Jojobot {
                 // caller supplies none, and nothing gates re-processing, so
                 // comparing unconditionally made a second call report a cut
                 // of a record it never sent.
-                crate::answer::note_delta(
+                crate::answer::write_legacy_layers(
                     &mut body,
-                    crate::answer::Difference::between(
-                        "notes",
-                        asked,
-                        processed.notes.as_deref().unwrap_or(""),
-                    )
-                    .into_iter()
-                    .collect(),
+                    crate::answer::delta_layers(
+                        crate::answer::Difference::between(
+                            "notes",
+                            asked,
+                            processed.notes.as_deref().unwrap_or(""),
+                        )
+                        .into_iter()
+                        .collect(),
+                        crate::answer::compose::Tier::Medium,
+                        "recall",
+                    ),
                 );
                 crate::answer::note_postcondition(
                     &mut body,

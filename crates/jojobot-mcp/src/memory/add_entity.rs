@@ -512,7 +512,10 @@ impl Jojobot {
         crate::changed::note_changed(&mut body, changed);
         self.note_view_narrows_nothing(&mut body, &entity.id).await;
         if let Some(behind) = fold_behind {
-            crate::answer::note_fold_behind(&mut body, behind);
+            crate::answer::write_legacy_layers(
+                &mut body,
+                crate::answer::fold_behind_layers(behind),
+            );
         }
         if let Some(obj) = body.as_object_mut() {
             for (key, value) in opened {
@@ -559,15 +562,19 @@ impl Jojobot {
         // those arguments say they are. The parent is read as a
         // person when it names no kind, exactly as a capture's
         // subject is, and that is the substitution worth naming.
-        crate::answer::note_delta(
+        crate::answer::write_legacy_layers(
             &mut body,
-            crate::answer::Difference::between(
-                "parent",
-                args.parent.as_deref(),
-                entity.parent.as_ref().map(EntityId::as_str).unwrap_or(""),
-            )
-            .into_iter()
-            .collect(),
+            crate::answer::delta_layers(
+                crate::answer::Difference::between(
+                    "parent",
+                    args.parent.as_deref(),
+                    entity.parent.as_ref().map(EntityId::as_str).unwrap_or(""),
+                )
+                .into_iter()
+                .collect(),
+                crate::answer::compose::Tier::Medium,
+                "recall",
+            ),
         );
         // **The teaching that lands before the mistake, not after
         // it.** `capture` cannot be the one to teach this — a rhythm

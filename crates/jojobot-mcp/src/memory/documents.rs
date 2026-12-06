@@ -663,7 +663,10 @@ impl Jojobot {
         };
         crate::changed::note_changed(&mut body, changed);
         if let Some(behind) = fold_behind {
-            crate::answer::note_fold_behind(&mut body, behind);
+            crate::answer::write_legacy_layers(
+                &mut body,
+                crate::answer::fold_behind_layers(behind),
+            );
         }
         crate::answer::note_postcondition(
             &mut body,

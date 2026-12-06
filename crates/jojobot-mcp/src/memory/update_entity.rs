@@ -552,7 +552,10 @@ impl Jojobot {
                 floor_reads.note(&mut body);
                 self.note_view_narrows_nothing(&mut body, &entity.id).await;
                 if let Some(behind) = fold_behind {
-                    crate::answer::note_fold_behind(&mut body, behind);
+                    crate::answer::write_legacy_layers(
+                        &mut body,
+                        crate::answer::fold_behind_layers(behind),
+                    );
                 }
                 // **The line a write ends with, when it gave the thing a day to
                 // fall due on.** Absent otherwise: a quiet answer says only what
@@ -564,15 +567,19 @@ impl Jojobot {
                 // Reading a bare handle as a person is what the argument
                 // means; a sentence restating the comparison would be a
                 // manufactured justification.
-                crate::answer::note_delta(
+                crate::answer::write_legacy_layers(
                     &mut body,
-                    crate::answer::Difference::between(
-                        "handle",
-                        Some(&args.handle),
-                        entity.id.as_str(),
-                    )
-                    .into_iter()
-                    .collect(),
+                    crate::answer::delta_layers(
+                        crate::answer::Difference::between(
+                            "handle",
+                            Some(&args.handle),
+                            entity.id.as_str(),
+                        )
+                        .into_iter()
+                        .collect(),
+                        crate::answer::compose::Tier::Medium,
+                        "recall",
+                    ),
                 );
                 crate::memory::wire::elide_aliases_past_the_ceiling(&mut body);
                 json_result(&super::receipt::composed_receipt(body))

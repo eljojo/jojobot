@@ -221,7 +221,10 @@ impl Jojobot {
         crate::changed::note_changed(&mut body, changed);
         floor_reads.note(&mut body);
         if let Some(behind) = fold_behind {
-            crate::answer::note_fold_behind(&mut body, behind);
+            crate::answer::write_legacy_layers(
+                &mut body,
+                crate::answer::fold_behind_layers(behind),
+            );
         }
         if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
             crate::answer::note_teaching(&mut body, CLAIMS_TEACHING);

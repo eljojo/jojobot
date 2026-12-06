@@ -135,11 +135,15 @@ impl Jojobot {
                 .as_deref()
                 .map(str::trim)
                 .filter(|n| !n.is_empty());
-            crate::answer::note_delta(
+            crate::answer::write_legacy_layers(
                 &mut body,
-                crate::answer::Difference::between("notes", asked, stored)
-                    .into_iter()
-                    .collect(),
+                crate::answer::delta_layers(
+                    crate::answer::Difference::between("notes", asked, stored)
+                        .into_iter()
+                        .collect(),
+                    crate::answer::compose::Tier::Medium,
+                    "recall",
+                ),
             );
         }
         crate::answer::note_postcondition(

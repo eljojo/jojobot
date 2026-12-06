@@ -412,7 +412,10 @@ impl Jojobot {
                 )
             })
             .collect();
-        crate::answer::note_delta(&mut body, trimmed);
+        crate::answer::write_legacy_layers(
+            &mut body,
+            crate::answer::delta_layers(trimmed, crate::answer::compose::Tier::Medium, "recall"),
+        );
         if !moved.is_empty()
             && let Some(reason) = args.override_reason().map(str::trim)
         {

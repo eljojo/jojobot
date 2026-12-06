@@ -107,11 +107,19 @@ impl Jojobot {
         // **No reason given, and that is the honest answer.** Reading a bare
         // handle as a person is what the argument means; a sentence
         // restating the comparison would be a manufactured justification.
-        crate::answer::note_delta(
+        crate::answer::write_legacy_layers(
             &mut body,
-            crate::answer::Difference::between("handle", Some(&args.handle), entity.id.as_str())
+            crate::answer::delta_layers(
+                crate::answer::Difference::between(
+                    "handle",
+                    Some(&args.handle),
+                    entity.id.as_str(),
+                )
                 .into_iter()
                 .collect(),
+                crate::answer::compose::Tier::Medium,
+                "recall",
+            ),
         );
         crate::changed::note_changed(&mut body, self.changed_on(&before, &entity.id).await);
         crate::memory::wire::elide_aliases_past_the_ceiling(&mut body);
