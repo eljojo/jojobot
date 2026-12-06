@@ -342,7 +342,6 @@ impl Jojobot {
     }
 
     /// The refusal for a store that could not be read while a code was asked for.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     fn ask_failed(&self, bot: &EntityId, e: &MemoryError) -> CallToolResult {
         tracing::warn!(error = %loggable(e), %bot, "a code could not be asked for");
         handle_declined(
@@ -360,7 +359,6 @@ impl Jojobot {
     ///
     /// The caller holds [`Jojobot::redeem_lock`] across this and the spending, so
     /// two boots presenting one code cannot both pass.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     pub(crate) async fn verify_code(
         &self,
         bot: &EntityId,

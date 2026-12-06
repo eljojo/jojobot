@@ -77,7 +77,6 @@ impl Jojobot {
 
 /// **The owner named does not exist.** Reported with what Memory's own screen
 /// found, so a typo comes back with the handle it probably meant.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mailbox-owner validation.
 pub(crate) fn unknown_owner(attempted: &EntityId, candidates: &[EntityMatch]) -> CallToolResult {
     let nearest: Vec<&str> = candidates.iter().map(|c| c.handle.as_str()).collect();
     let how = if nearest.is_empty() {

@@ -22,7 +22,6 @@ use jojobot_domain::memory::seats::unfiled_rules;
 /// that session. **The door itself mints nothing** — creation is an intentional
 /// act, and it happens through the verb that is for it, from a session that can
 /// answer for it.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
 pub(crate) fn booting_unknown(
     kinds: &jojobot_domain::memory::kinds::KindSet,
     attempted: &EntityId,

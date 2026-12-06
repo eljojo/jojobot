@@ -1923,7 +1923,6 @@ impl Jojobot {
     /// `exists` is false on a creation: a subject that does not exist yet has no
     /// chart above it and no former handle, so it is judged on the manager the
     /// write names alone.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/add_entity/update_entity/update_fact.
     pub(crate) async fn refuses_an_unlicensed_key(
         &self,
         verb: &'static str,

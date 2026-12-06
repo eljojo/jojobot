@@ -111,7 +111,6 @@ impl Jojobot {
     /// **The answer for a call under a `request_id` whose archive landed and whose
     /// mark did not**: the call is not finished, and the same call sent again
     /// makes the mark once.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, update_fact archive by defrag.
     pub(crate) fn mark_still_owed(&self, why: &str, cause: &Stopped) -> CallToolResult {
         crate::caller::handle_declined(
             "update_fact",

@@ -11,7 +11,6 @@ pub(crate) use codes::{SESSION_REFUSAL_CODES, session_refusal_code};
 
 /// An amend on a session that has not begun. Refused rather than turned into a
 /// first entry.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, amend_journal.
 pub(crate) fn session_nothing_to_amend() -> CallToolResult {
     // True of both ways to get here: a bot with no session at all has
     // nothing written yet; a bot whose last session was wrapped or swept
@@ -47,7 +46,6 @@ pub(crate) fn session_nothing_to_amend() -> CallToolResult {
 /// something the caller ever sent or received as an address, so naming it
 /// would leave a caller unable to tell that the run a status check just
 /// called `wrapped` is the same one this refusal is about.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, journal/amend_journal/wrap_session/recall.
 pub(crate) fn session_declined(e: SessionError, sid: &str) -> Result<CallToolResult, McpError> {
     // **A closed run's refusal is marked**, so `finish` lists what is in flight
     // beside it: the key still opens its run, and the run's bot is known.
@@ -91,7 +89,6 @@ pub(crate) fn session_fix_by(e: &SessionError) -> Option<FixBy> {
 /// and a refusal about stored damage must direct the repair at the run that is
 /// damaged, so an unreadable record is answered for `target`; every other kind
 /// is the caller's own refusal.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall.
 pub(crate) fn session_declined_for(
     e: SessionError,
     target: &jojobot_domain::session::SessionId,

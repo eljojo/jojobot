@@ -1,7 +1,6 @@
 /// **What to do about a role somebody else holds** — said once, for the
 /// refusal a write gets and for the `refused` outcome of a claim at the boot
 /// door, so the two cannot come to say different things.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here/memory role conflicts.
 pub(crate) fn role_taken_way_forward(
     role: &str,
     holder: &str,
@@ -31,7 +30,6 @@ pub(crate) fn names_no_role_handle(role: &str) -> bool {
 /// **What to do about a claim whose name builds no role handle.** The refusal a
 /// claim at the boot door gets when its name is malformed: the claim argument is
 /// the caller's to change, and nothing was held.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
 pub(crate) fn role_name_way_forward(role: &str) -> String {
     format!(
         "'{role}' is not a role name: a role is named by lowercase letters, digits and \
@@ -43,7 +41,6 @@ pub(crate) fn role_name_way_forward(role: &str) -> String {
 /// **What to do about a boot that requires a runtime agent.**
 /// The refusal a boot gets when it names no agent and the
 /// run recorded none at its boot: the agent is the caller's to send.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
 pub(crate) fn role_needs_agent_way_forward(role: &str) -> String {
     format!(
         "'{role}' requires a runtime agent, and this boot names none. Call start_here \
@@ -56,7 +53,6 @@ pub(crate) fn role_needs_agent_way_forward(role: &str) -> String {
 /// **What to do about a role that belongs to another bot.** The refusal a claim
 /// at the boot door gets when the role is carried by, or sits under, a bot
 /// other than the one booting.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
 pub(crate) fn role_owned_way_forward(role: &str, owner: &str) -> String {
     let slug = owner.split_once(':').map_or(owner, |(_, slug)| slug);
     format!(
@@ -69,7 +65,6 @@ pub(crate) fn role_owned_way_forward(role: &str, owner: &str) -> String {
 /// the boot door gets when the object `role:<role>` stands archived: the way
 /// forward is to restore the object, which only the bot it belongs to or a bot
 /// heading the chart may do, and then claim again.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
 pub(crate) fn role_archived_way_forward(
     role: &str,
     object: &str,

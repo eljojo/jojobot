@@ -77,7 +77,6 @@ enum NoBox {
 }
 
 /// The refusal a read gets when there is no box behind its handle.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, read_mailbox/read_message/mark_processed.
 fn no_box_for(attempted: &str, why: NoBox) -> CallToolResult {
     // **Which word the refusal wears is decided by why there is no box.**
     // Damage is a person's. A world that cannot be reached has no word yet: it

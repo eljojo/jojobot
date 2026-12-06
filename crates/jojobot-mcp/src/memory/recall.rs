@@ -954,7 +954,6 @@ impl Jojobot {
     ///
     /// **The caller's own arguments win.** A view says what to ask; a caller
     /// that also named a kind meant that kind.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall view.
     async fn asked_by_name(
         &self,
         named: &str,

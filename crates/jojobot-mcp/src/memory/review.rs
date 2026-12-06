@@ -29,7 +29,6 @@ impl Jojobot {
     /// archive gave. `sent` and
     /// `cleared` are what the CALLER sent,
     /// taken before jojobot adds its own copy.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/add_entity/update_entity/update_fact.
     pub(crate) fn refuses_a_hand_written_review_stamp(
         &self,
         subject: &EntityId,

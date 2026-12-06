@@ -148,7 +148,6 @@ impl Jojobot {
     /// handle is an address. A name nobody answers to is no bot, and booting it
     /// opens nothing, so it is told the roster, the add_entity that makes a bot
     /// with its box, and the operator.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, post_message/list_sent.
     pub(crate) async fn no_such_addressee(
         &self,
         addressee: &EntityId,

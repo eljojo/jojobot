@@ -624,7 +624,6 @@ impl Jojobot {
     /// into a nearby name, which would be jojobot guessing which session
     /// somebody meant. **Nothing the caller sent is repeated in a refusal**:
     /// the run is named by what the registry holds.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     pub(crate) async fn resumable(
         &self,
         bot: &EntityId,
@@ -710,7 +709,6 @@ impl Jojobot {
     /// the resume. By now the run's vouchers are void and its key is new, so a
     /// refusal here says what landed: the run is still stopped, and the same
     /// resume goes through once the store answers.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     async fn reopen_for_resume(
         &self,
         name: &sid::Sid,
@@ -754,7 +752,6 @@ impl Jojobot {
     /// with `by`, so the sitting that holds it is told why. If the log cannot
     /// be written nothing changes and the call is refused: a key the store does
     /// not hold would be brought back by the next restart.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
     pub(crate) async fn rekey(
         &self,
         name: &sid::Sid,

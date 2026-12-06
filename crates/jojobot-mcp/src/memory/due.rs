@@ -41,7 +41,6 @@ fn projected_due_fields(
 ///
 /// Empty when there are no carriers: a sentence about no keys would teach
 /// nothing, and a caller that asks for one must not publish a stub.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact metadata.
 pub(crate) fn what_makes_a_thing_fall_due(carriers: &[&dyn attention::Carrier]) -> String {
     fn named(keys: &[String], last: &str) -> String {
         let quoted: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
@@ -140,7 +139,6 @@ pub(crate) fn what_makes_a_thing_fall_due(carriers: &[&dyn attention::Carrier]) 
 /// the shipped `record-labels` type, so a seventh is named with no edit.
 ///
 /// Empty when there are none: a sentence about no keys would teach nothing.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact metadata.
 pub(crate) fn what_describes_its_claim(keys: &[String]) -> String {
     let quoted: Vec<String> = keys.iter().map(|key| format!("`{key}`")).collect();
     let Some((tail, rest)) = quoted.split_last() else {
@@ -355,7 +353,6 @@ impl Jojobot {
             .await
     }
 
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact/update_entity.
     async fn end_what_is_owed_by(
         &self,
         verb: &str,
@@ -721,7 +718,6 @@ impl Jojobot {
     /// moment is a leftover of a write the deployed code once allowed, and the
     /// advice would loop. A write of it is refused either way. A store that
     /// cannot be read answers as before, with the refusal.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, add_entity/capture/update_fact/update_entity.
     pub(crate) async fn refuses_a_hand_written_due_moment(
         &self,
         subject: &EntityId,
