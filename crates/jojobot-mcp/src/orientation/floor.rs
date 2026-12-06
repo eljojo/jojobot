@@ -145,32 +145,37 @@ pub(crate) fn ways_down(subject: &str) -> String {
 /// The ceiling is a property of the answer, so the answer says so: any entity
 /// grows every bot's snapshot, and no write that cannot be refused should be
 /// refused for it. The sizes are the refusals' own.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
 pub(crate) fn over_the_ceiling(
     bot: &EntityId,
     total: usize,
     parts: &[(String, usize)],
-) -> serde_json::Value {
+) -> crate::answer::compose::Layer {
     let budget = jojobot_domain::text::BOOT_ANSWER.budget;
     let largest = parts
         .first()
         .map(|(part, n)| format!("{part} ({n} characters)"))
         .unwrap_or_default();
-    serde_json::json!({
-        "floor": total,
-        "budget": budget,
-        "over": total.saturating_sub(budget),
-        "floor_parts": parts
-            .iter()
-            .map(|(part, n)| serde_json::json!({"part": part, "characters": n}))
-            .collect::<Vec<_>>(),
-        "how_to_proceed": format!(
-            "What this boot cannot cut is over its ceiling, and the boot ships anyway. The \
-             largest part is {largest}; floor_parts lists every part. {} Entities count toward \
-             the snapshot: archive_entity takes one that is no longer wanted out of its counts.",
-            ways_down(bot.as_str()),
-        ),
-    })
+    crate::answer::compose::Layer::new(
+        "over_the_ceiling",
+        crate::answer::compose::Kind::Core,
+        crate::answer::compose::Tier::High,
+        "start_here",
+        serde_json::json!({
+            "floor": total,
+            "budget": budget,
+            "over": total.saturating_sub(budget),
+            "floor_parts": parts
+                .iter()
+                .map(|(part, n)| serde_json::json!({"part": part, "characters": n}))
+                .collect::<Vec<_>>(),
+            "how_to_proceed": format!(
+                "What this boot cannot cut is over its ceiling, and the boot ships anyway. The \
+                 largest part is {largest}; floor_parts lists every part. {} Entities count toward \
+                 the snapshot: archive_entity takes one that is no longer wanted out of its counts.",
+                ways_down(bot.as_str()),
+            ),
+        }),
+    )
 }
 
 impl Jojobot {
@@ -340,7 +345,7 @@ impl Jojobot {
             &identity,
             &serde_json::Value::Null,
             &serde_json::Value::Null,
-            self.stated_clock(),
+            self.stated_clock().map(|layer| layer.body),
             InstanceLines {
                 timezone: &{
                     let instance = self.instance_zone().await;

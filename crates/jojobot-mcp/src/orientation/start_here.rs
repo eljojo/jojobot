@@ -213,7 +213,7 @@ impl Jojobot {
         }
         // Other handles are answered at the door, including a key this
         // instance never met. See [`Jojobot::standing`].
-        let carried = self.standing(args.sid.as_deref()).await;
+        let carried = self.standing(args.sid.as_deref()).await.body;
         let resume = args
             .resume
             .as_deref()

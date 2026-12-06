@@ -64,13 +64,15 @@ impl Jojobot {
                 // **Which clock that time is on.** Absent means the real one. This
                 // is the call that says which server you are talking to, and one
                 // acting out a day is a different server from one that is not.
-                Layer::new(
-                    "clock",
-                    Kind::Core,
-                    Tier::High,
-                    "ping",
-                    self.stated_clock().unwrap_or(serde_json::Value::Null),
-                ),
+                self.stated_clock().unwrap_or_else(|| {
+                    Layer::new(
+                        "clock",
+                        Kind::Core,
+                        Tier::High,
+                        "ping",
+                        serde_json::Value::Null,
+                    )
+                }),
                 // **The other half of the same question.** A session whose surface
                 // stopped looking right asks which server this is; what it does
                 // with the answer depends on whether the handle it is holding still
@@ -78,13 +80,7 @@ impl Jojobot {
                 // turned away a handle would fail exactly the caller whose handle
                 // has stopped working, which is the one calling. See
                 // [`Jojobot::standing`].
-                Layer::new(
-                    "carried_session",
-                    Kind::Core,
-                    Tier::High,
-                    "ping",
-                    self.standing(args.sid.as_deref()).await,
-                ),
+                self.standing(args.sid.as_deref()).await,
             ],
         );
         let body = crate::answer::compose::compose(

@@ -27,20 +27,25 @@ impl Jojobot {
     /// what the day changes rather than only naming it: a reader who learns the
     /// day but not that the stamps moved with it would take the record's own
     /// moments as real.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here/ping.
-    pub(crate) fn stated_clock(&self) -> Option<serde_json::Value> {
+    pub(crate) fn stated_clock(&self) -> Option<crate::answer::compose::Layer> {
         let day = self.clock.stated()?;
-        Some(serde_json::json!({
-            "stated_day": day.to_string(),
-            "note": format!(
-                "THIS SERVER IS ACTING OUT {day}. It is not running on the real clock. A date \
-                 you do not name is {day}, whether something recurring has come due is asked of \
-                 {day}, a run is judged stale against {day}, and every moment jojobot stamps a \
-                 record with lands on {day}. Nothing here is a fault and nothing needs working \
-                 around: the operator set the day, and jojobot never moves it on its own. You \
-                 may still name a date on any call, and yours still wins."
-            ),
-        }))
+        Some(crate::answer::compose::Layer::new(
+            "clock",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "ping",
+            serde_json::json!({
+                "stated_day": day.to_string(),
+                "note": format!(
+                    "THIS SERVER IS ACTING OUT {day}. It is not running on the real clock. A date \
+                     you do not name is {day}, whether something recurring has come due is asked of \
+                     {day}, a run is judged stale against {day}, and every moment jojobot stamps a \
+                     record with lands on {day}. Nothing here is a fault and nothing needs working \
+                     around: the operator set the day, and jojobot never moves it on its own. You \
+                     may still name a date on any call, and yours still wins."
+                ),
+            }),
+        ))
     }
 }
 

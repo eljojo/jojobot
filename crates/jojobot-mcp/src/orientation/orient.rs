@@ -919,7 +919,7 @@ impl Jojobot {
                 &floor_identity,
                 &session,
                 &carried,
-                self.stated_clock(),
+                self.stated_clock().map(|layer| layer.body),
                 InstanceLines {
                     timezone: &timezone_answer,
                     operator: &operator_answer,
@@ -978,7 +978,7 @@ impl Jojobot {
             // **A server acting out a day says so at the door.** Absent is the
             // ordinary answer and means the real clock; present is the
             // exception, and a session reads it before it writes anything.
-            "clock": self.stated_clock(),
+            "clock": self.stated_clock().map(|layer| layer.body),
             // **The zone this boot answered days in, and who named it** — the
             // session, the instance, the run it resumed, or neither.
             "timezone": timezone_answer,
@@ -998,7 +998,7 @@ impl Jojobot {
             obj.insert("orientation_note".into(), note.into());
         }
         if let (Some(notice), Some(obj)) = (over_the_ceiling, answer.as_object_mut()) {
-            obj.insert("over_the_ceiling".into(), notice);
+            obj.insert("over_the_ceiling".into(), notice.body);
         }
         if let (Some(left_out), Some(obj)) = (left_out, answer.as_object_mut()) {
             obj.insert("left_out".into(), left_out);

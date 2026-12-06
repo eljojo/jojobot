@@ -541,35 +541,44 @@ impl Jojobot {
     /// what you sent, and a handle that arrived upcased, truncated or quoted
     /// still addresses a live session once the string is fixed. Answering that
     /// one `gone` abandons a run the caller could have walked back into.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here/ping.
-    pub(crate) async fn standing(&self, sid: Option<&str>) -> serde_json::Value {
-        let Some(raw) = sid.map(str::trim).filter(|s| !s.is_empty()) else {
-            return serde_json::Value::Null;
-        };
-        if !jojobot_domain::session::is_key(raw) {
-            return "malformed".into();
-        }
-        let Some(handle) = self.registry.lookup_key(raw) else {
-            // A wrap takes the key away, so a wrapped run's key finds no run:
-            // the registry's record of why is what lets the probe still say
-            // the run is over rather than that the key never was.
-            return match self.registry.retired(raw) {
-                Some(retired) if retired.by == sid::RetiredBy::Wrapped => "wrapped".into(),
-                _ => "gone".into(),
+    pub(crate) async fn standing(&self, sid: Option<&str>) -> crate::answer::compose::Layer {
+        let body: serde_json::Value = async {
+            let Some(raw) = sid.map(str::trim).filter(|s| !s.is_empty()) else {
+                return serde_json::Value::Null;
             };
-        };
-        // A lazy handle has no card yet — nothing has been written, so there
-        // is no run state to report beyond "still addresses a session".
-        let Some(card) = handle.card else {
-            return "held".into();
-        };
-        // A card that failed to read back is an inconsistency this probe must
-        // not invent an opinion about — falling back to `held` is the
-        // existing, conservative answer rather than a new failure mode.
-        match self.run_of_card(&card) {
-            Ok(session) if session.state.is_terminal() => session.state.as_token().into(),
-            _ => "held".into(),
+            if !jojobot_domain::session::is_key(raw) {
+                return "malformed".into();
+            }
+            let Some(handle) = self.registry.lookup_key(raw) else {
+                // A wrap takes the key away, so a wrapped run's key finds no run:
+                // the registry's record of why is what lets the probe still say
+                // the run is over rather than that the key never was.
+                return match self.registry.retired(raw) {
+                    Some(retired) if retired.by == sid::RetiredBy::Wrapped => "wrapped".into(),
+                    _ => "gone".into(),
+                };
+            };
+            // A lazy handle has no card yet — nothing has been written, so there
+            // is no run state to report beyond "still addresses a session".
+            let Some(card) = handle.card else {
+                return "held".into();
+            };
+            // A card that failed to read back is an inconsistency this probe must
+            // not invent an opinion about — falling back to `held` is the
+            // existing, conservative answer rather than a new failure mode.
+            match self.run_of_card(&card) {
+                Ok(session) if session.state.is_terminal() => session.state.as_token().into(),
+                _ => "held".into(),
+            }
         }
+        .await;
+        crate::answer::compose::Layer::new(
+            "carried_session",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "ping",
+            body,
+        )
     }
 
     /// The caller, required — for the verbs that write to a session.
