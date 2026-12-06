@@ -553,14 +553,15 @@ impl Jojobot {
                 runs_agent.as_deref(),
                 redeem.is_some_and(|word| word.bot == *bot),
             ) {
-                return json_result(
-                    &serde_json::json!({"session": {"available": false, "claim": {
-                        "role": role,
-                        "status": "refused",
-                        FixBy::KEY: FixBy::Change.as_token(),
-                        "how_to_proceed": crate::memory::role_needs_agent_way_forward(role),
-                    }}}),
+                let claim: serde_json::Value = crate::answer::refuse(
+                    "HandleDeclined",
+                    crate::memory::role_needs_agent_way_forward(role),
+                    None,
+                    serde_json::json!({"role": role, "status": "refused"}),
                 );
+                return json_result(&serde_json::json!({"session": {
+                    "available": false, "claim": claim,
+                }}));
             }
         }
         // The entity index is read ONCE for the whole answer. Three parts of
@@ -1237,13 +1238,14 @@ impl Jojobot {
         // the wrong bot leaves no role object and no key behind.
         match self.owner_of_role(bot, role).await {
             Ok(Some(owner)) => {
-                return serde_json::json!({
-                    "role": role,
-                    "status": "refused",
-                    "owner": owner.as_str(),
-                    FixBy::KEY: FixBy::Change.as_token(),
-                    "how_to_proceed": crate::memory::role_owned_way_forward(role, owner.as_str()),
-                });
+                return crate::answer::refuse(
+                    "HandleDeclined",
+                    crate::memory::role_owned_way_forward(role, owner.as_str()),
+                    None,
+                    serde_json::json!({
+                        "role": role, "status": "refused", "owner": owner.as_str(),
+                    }),
+                );
             }
             Ok(None) => {}
             Err(e) => {
@@ -1271,16 +1273,12 @@ impl Jojobot {
                         );
                     }
                 }
-                return serde_json::json!({
-                    "role": role,
-                    "status": "refused",
-                    FixBy::KEY: FixBy::Change.as_token(),
-                    "how_to_proceed": crate::memory::role_archived_way_forward(
-                        role,
-                        &object,
-                        &may_restore,
-                    ),
-                });
+                return crate::answer::refuse(
+                    "HandleDeclined",
+                    crate::memory::role_archived_way_forward(role, &object, &may_restore),
+                    None,
+                    serde_json::json!({"role": role, "status": "refused"}),
+                );
             }
             Ok(None) => {}
             Err(e) => {
@@ -1418,12 +1416,12 @@ impl Jojobot {
             // fault**: the same error comes from a kind the instance does not hold,
             // which no spelling mends and which falls to the store's answer below.
             Err(MemoryError::InvalidSubject(_)) if crate::memory::names_no_role_handle(role) => {
-                serde_json::json!({
-                    "role": role,
-                    "status": "refused",
-                    FixBy::KEY: FixBy::Change.as_token(),
-                    "how_to_proceed": crate::memory::role_name_way_forward(role),
-                })
+                crate::answer::refuse(
+                    "HandleDeclined",
+                    crate::memory::role_name_way_forward(role),
+                    None,
+                    serde_json::json!({"role": role, "status": "refused"}),
+                )
             }
             Err(e) => {
                 tracing::warn!(error = %e, %bot, role, "a role claim could not be written");
@@ -1609,6 +1607,59 @@ mod tests {
         booted["session"]["claim"].clone()
     }
 
+    #[tokio::test]
+    async fn s3_a_malformed_role_uses_the_refusal_scaffold() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let claim = claim_outcome(&jojobot, "gamma", "Bad Role").await;
+        assert_eq!(claim["status"], "refused", "{claim}");
+        assert_eq!(claim["fix_by"], "change", "{claim}");
+        assert_eq!(claim["wrote"], false, "{claim}");
+        assert_eq!(claim["refusal_code"], "HandleDeclined", "{claim}");
+    }
+
+    #[tokio::test]
+    async fn s3_an_archived_role_uses_the_refusal_scaffold() {
+        let jojobot = handler();
+        make_bot(&jojobot, "gamma").await;
+        let first = claim_outcome(&jojobot, "gamma", "dev-dispatch").await;
+        assert_eq!(first["status"], "taken", "{first}");
+        let role = EntityId("role:dev-dispatch".into());
+        jojobot
+            .writes
+            .archive_entity(&role, "the role is retired", None)
+            .await
+            .expect("archive the actual role");
+        let before = jojobot
+            .reads
+            .fields(&role)
+            .await
+            .expect("the archived role");
+        let args = serde_json::from_value(serde_json::json!({
+            "bot":"gamma", "claim":"dev-dispatch", "resume":"new"
+        }))
+        .expect("boot arguments");
+        let body = json_of(
+            &jojobot
+                .start_here(Parameters(args))
+                .await
+                .expect("the boot answers"),
+        );
+        let claim = &body["session"]["claim"];
+        assert_eq!(claim["status"], "refused", "{body}");
+        assert_eq!(claim["fix_by"], "change", "{body}");
+        assert_eq!(claim["wrote"], false, "{body}");
+        assert_eq!(claim["refusal_code"], "HandleDeclined", "{body}");
+        assert_eq!(
+            jojobot
+                .reads
+                .fields(&role)
+                .await
+                .expect("the role still reads"),
+            before
+        );
+    }
+
     /// **A claim from the wrong bot is refused and says it is the caller's call
     /// to change.** The role belongs to another bot, so sending the same claim
     /// again meets the same refusal; the word is `change`, and the owner is
@@ -1625,6 +1676,8 @@ mod tests {
 
         let claim = claim_outcome(&jojobot, "alpha", "dev-dispatch").await;
         assert_eq!(claim["status"], "refused", "{claim}");
+        assert_eq!(claim["wrote"], false, "{claim}");
+        assert_eq!(claim["refusal_code"], "HandleDeclined", "{claim}");
         assert_eq!(claim["owner"], "bot:beta", "{claim}");
         assert_eq!(
             claim["fix_by"],

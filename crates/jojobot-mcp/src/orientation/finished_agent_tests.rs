@@ -880,6 +880,11 @@ async fn a_bot_requiring_an_agent_refuses_a_plain_boot_before_creating_a_run() {
     );
     let plain = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new"})).await;
     assert_eq!(plain["session"]["claim"]["status"], "refused", "{plain}");
+    assert_eq!(plain["session"]["claim"]["wrote"], false, "{plain}");
+    assert_eq!(
+        plain["session"]["claim"]["refusal_code"], "HandleDeclined",
+        "{plain}"
+    );
     assert!(plain["session"]["sid"].is_null(), "{plain}");
     assert_eq!(jojobot.registry.held_runs_of(&bot).len(), before);
     assert!(

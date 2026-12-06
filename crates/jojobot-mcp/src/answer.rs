@@ -18,13 +18,30 @@ mod read_tests;
 #[path = "answer/refusal_tests.rs"]
 mod refusal_tests;
 
+/// A nested refusal keeps the same body native until its parent is rendered.
+pub(crate) trait RefusalOutput {
+    fn from_refusal(body: serde_json::Value) -> Self;
+}
+
+impl RefusalOutput for serde_json::Value {
+    fn from_refusal(body: serde_json::Value) -> Self {
+        body
+    }
+}
+
+impl RefusalOutput for CallToolResult {
+    fn from_refusal(body: serde_json::Value) -> Self {
+        json_result(&body).expect("a JSON refusal renders")
+    }
+}
+
 /// Build the common refusal envelope without changing a lane's extra fields.
-pub(crate) fn refuse(
+pub(crate) fn refuse<R: RefusalOutput>(
     code: &'static str,
     way: impl Into<WayForward>,
     attempted: Option<serde_json::Value>,
     mut extra: serde_json::Value,
-) -> CallToolResult {
+) -> R {
     assert!(listed_refusal_code(code), "unlisted refusal code");
     let fields = extra
         .as_object_mut()
@@ -36,8 +53,7 @@ pub(crate) fn refuse(
         fields.entry("attempted").or_insert(attempted);
     }
     way.into().write_into(&mut extra);
-    let extra = compose_core(extra);
-    json_result(&extra).expect("a JSON refusal renders")
+    R::from_refusal(compose_core(extra))
 }
 
 /// Compose a read's answer under the ceiling less the status bar.
