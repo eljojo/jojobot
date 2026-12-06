@@ -542,7 +542,7 @@ impl Jojobot {
                     return json_result(&serde_json::json!({"session": {
                         "available": false,
                         "claim": unavailable_claim(role,
-                            "The bot's required-agent setting could not be read. Nothing is held."),
+                            "The bot's required-agent setting could not be read. Nothing is held.").body,
                     }}));
                 }
             };
@@ -1254,7 +1254,8 @@ impl Jojobot {
                     role,
                     "the claim could not be decided, because the bot that owns the role \
                      could not be read. Nothing is held.",
-                );
+                )
+                .body;
             }
         }
         // **An archived role object is restored before the role is claimed.**
@@ -1270,7 +1271,8 @@ impl Jojobot {
                             role,
                             "the claim could not be decided, because the bots that may restore \
                              the archived role object could not be read. Nothing is held.",
-                        );
+                        )
+                        .body;
                     }
                 }
                 return crate::answer::refuse(
@@ -1287,7 +1289,8 @@ impl Jojobot {
                     role,
                     "the claim could not be decided, because the role object could not be \
                      read. Nothing is held.",
-                );
+                )
+                .body;
             }
         }
         let mut written = self
@@ -1429,6 +1432,7 @@ impl Jojobot {
                     role,
                     "the claim was decided but could not be written. Nothing is held.",
                 )
+                .body
             }
         }
     }
@@ -1436,16 +1440,20 @@ impl Jojobot {
 
 /// **A claim the store could not decide**, with the word a storage failure
 /// wears: `retry`.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
-fn unavailable_claim(role: &str, note: &str) -> serde_json::Value {
-    let mut outcome = serde_json::json!({
-        "role": role,
-        "status": "unavailable",
-        "note": note,
-        "how_to_proceed": claim_unavailable_way_forward(role),
-    });
-    outcome[FixBy::KEY] = FixBy::Retry.as_token().into();
-    outcome
+fn unavailable_claim(role: &str, note: &str) -> crate::answer::compose::Layer {
+    crate::answer::compose::Layer::new(
+        "claim",
+        crate::answer::compose::Kind::Core,
+        crate::answer::compose::Tier::High,
+        "start_here",
+        serde_json::json!({
+            "role": role,
+            "status": "unavailable",
+            "note": note,
+            "how_to_proceed": claim_unavailable_way_forward(role),
+            FixBy::KEY: FixBy::Retry.as_token(),
+        }),
+    )
 }
 
 /// **What to do about a claim the store could not decide.** One wording for every
