@@ -914,6 +914,87 @@ fn a_page_that_continues_by_id_names_what_it_left_out_by_id() {
     );
 }
 
+fn by_id_page(items: Vec<PageItem>) -> Page {
+    let total = items.len();
+    Page {
+        items,
+        what: "messages",
+        offset: 0,
+        limit: total,
+        total,
+        not_shown: "not_shown",
+        by_id: Some(ById {
+            how_to_proceed: "read them by id",
+            cut_note: ("how_to_read", "some were left out"),
+        }),
+    }
+}
+
+fn kept_ids(composed: &Composed) -> Vec<String> {
+    composed.served["messages"]
+        .as_array()
+        .map(|kept| kept.iter().map(|item| item["id"].to_string()).collect())
+        .unwrap_or_default()
+}
+
+/// After an item that is served in its smaller form, the page goes on to the
+/// next item and serves it whole when it fits.
+#[test]
+fn a_page_goes_on_whole_after_an_item_served_in_its_smaller_form() {
+    let item = |id: &str, long: usize| {
+        let whole = json!({"id": id, "body": "x".repeat(long)});
+        let small = json!({"id": id});
+        PageItem::new(whole).degrade(small).named(id)
+    };
+    let page = by_id_page(vec![item("a", 10), item("b", 400), item("c", 10)]);
+    let composed = page.compose(
+        "messages",
+        json!({}),
+        Budget {
+            layers: 1000,
+            ceiling: 260,
+        },
+        |_, _| {},
+    );
+    let served = composed.served["messages"].as_array().expect("messages");
+    assert_eq!(served.len(), 3, "{}", composed.served);
+    assert!(served[0]["body"].is_string(), "{}", composed.served);
+    assert!(served[1]["body"].is_null(), "{}", composed.served);
+    assert!(served[2]["body"].is_string(), "{}", composed.served);
+    assert!(composed.served.get("how_to_read").is_some());
+}
+
+/// The cut falls exactly where the answer stops fitting: a ceiling equal to the
+/// size of a two-item answer keeps two, and one less keeps one.
+#[test]
+fn a_cut_page_keeps_exactly_what_fits_under_the_ceiling() {
+    let items = || {
+        ["a", "b", "c"]
+            .into_iter()
+            .map(|id| PageItem::new(json!({"id": id, "pad": "x".repeat(200)})).named(id))
+            .collect::<Vec<_>>()
+    };
+    let at = |ceiling| {
+        by_id_page(items()).compose(
+            "messages",
+            json!({}),
+            Budget {
+                layers: 1000,
+                ceiling,
+            },
+            |frame, count| {
+                frame.insert("count".into(), count.into());
+            },
+        )
+    };
+    let two = at(600);
+    let kept_two = kept_ids(&two);
+    assert!(kept_two.len() < 3, "{}", two.served);
+    let exact = super::served_len(&two.served);
+    assert_eq!(kept_ids(&at(exact)), kept_two);
+    assert!(kept_ids(&at(exact - 1)).len() < kept_two.len());
+}
+
 fn page_layer(items: Vec<PageItem>, offset: usize, limit: usize, total: usize) -> Layer {
     Layer::items(
         "entities",

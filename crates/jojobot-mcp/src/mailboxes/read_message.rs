@@ -578,6 +578,58 @@ mod tests {
         );
     }
 
+    /// **A message too long for any answer is served whole and says it is over.**
+    /// Posting refuses such a body, so this one is written straight to the store.
+    /// The answer carries `over_budget` with its size; a short message carries
+    /// no such key.
+    #[tokio::test]
+    async fn a_message_past_the_read_ceiling_is_served_over_budget() {
+        let jojobot = mailbox_handler();
+        let reader = owning(&jojobot, "dev").await;
+        crate::mailboxes::testing::ensure_bot(&jojobot, "epsilon").await;
+        let mut ids = Vec::new();
+        for body in ["short", &"x".repeat(40_000)] {
+            let posted = jojobot
+                .mailboxes
+                .post_message(jojobot_domain::mailbox::NewMessage {
+                    mailbox: jojobot_domain::mailbox::MailboxName("dev".into()),
+                    body: body.to_string(),
+                    subject: None,
+                    sender: "bot:epsilon".into(),
+                    sent_at: jiff::Timestamp::now(),
+                    in_reply_to: None,
+                    sender_mail_waiting_at_send: None,
+                    posted_by_session: None,
+                    supersedes: None,
+                })
+                .await
+                .expect("post ok");
+            let mailbox::Guarded::Written(posted) = posted else {
+                panic!("the store takes the post");
+            };
+            ids.push(posted.id.as_str().to_string());
+        }
+        let mut read = Vec::new();
+        for id in ids {
+            read.push(json_of(
+                &jojobot
+                    .read_message(Parameters(ReadMessageArgs {
+                        history: None,
+                        message_id: id,
+                        sid: Some(reader.clone()),
+                    }))
+                    .await
+                    .expect("read ok"),
+            ));
+        }
+        assert!(read[0].get("over_budget").is_none(), "{}", read[0]);
+        assert!(
+            read[1]["over_budget"].as_u64().unwrap_or(0) > 40_000,
+            "an over-long message says how long the answer is: {}",
+            read[1]["body"].as_str().map_or(0, str::len)
+        );
+    }
+
     /// A quarantined card addressed by `read_message` gets the quarantine's own
     /// words, not "no such message" — the distinction `mark_processed` draws,
     /// drawn by every verb that addresses a card by id.
