@@ -346,9 +346,27 @@ impl HeldMessages {
     }
 }
 
+type SearchClaims = std::collections::HashMap<Held, Vec<Held>>;
+
+fn search_news_scope(results: &Value, served: &[Held], claims: &SearchClaims) -> Vec<Held> {
+    let mut scope = served.to_vec();
+    scope.extend(
+        crate::seen::entities_in(results)
+            .into_iter()
+            .filter_map(|shown| shown.parent)
+            .map(Held::Entity),
+    );
+    for what in scope.clone() {
+        if let Some(related) = claims.get(&what) {
+            scope.extend(related.iter().cloned());
+        }
+    }
+    scope
+}
+
 /// The store reads needed to render held effects without changing the ledger.
 struct HeldProjection {
-    search: bool,
+    search_claims: Option<SearchClaims>,
     reship: bool,
     collapsible: bool,
     held_before: Vec<(Held, Version)>,
@@ -365,7 +383,7 @@ struct HeldProjection {
 impl HeldProjection {
     fn project(&self, body: &mut Value) -> HeldDelivery {
         let Self {
-            search,
+            search_claims,
             reship,
             collapsible,
             held_before,
@@ -381,7 +399,18 @@ impl HeldProjection {
         let shapes_before_collapse = collapse::shapes_in(body);
         #[cfg(any(test, feature = "testing"))]
         let values_before_collapse = collapse::values_in(body);
-        let served = served_in(if *search { &body["results"] } else { body });
+        let results = if search_claims.is_some() {
+            &body["results"]
+        } else {
+            &*body
+        };
+        let served = served_in(results);
+        let scope = search_claims
+            .as_ref()
+            .map(|claims| search_news_scope(results, &served, claims));
+        let can_tell = |what: &Held| {
+            !served.contains(what) && scope.as_ref().is_none_or(|scope| scope.contains(what))
+        };
         let served_now: Vec<_> = served_now
             .iter()
             .filter(|(what, _)| served.contains(what))
@@ -389,12 +418,12 @@ impl HeldProjection {
             .collect();
         let told: Vec<_> = told
             .iter()
-            .filter(|(what, _)| !served.contains(what))
+            .filter(|(what, _)| can_tell(what))
             .cloned()
             .collect();
         let mut moved: Vec<_> = moved
             .iter()
-            .filter(|(what, _)| !served.contains(what))
+            .filter(|(what, _)| can_tell(what))
             .cloned()
             .collect();
         // **Decided before the answer is held in turn**: what the session held
@@ -467,27 +496,25 @@ impl HeldDelivery {
 
 impl Jojobot {
     /// Recall knows a claim's subject and home; an address alone only names its home.
-    async fn search_news_scope(&self, results: &Value, served: &[Held]) -> Vec<Held> {
-        let mut scope = served.to_vec();
-        scope.extend(
-            crate::seen::entities_in(results)
-                .into_iter()
-                .filter_map(|shown| shown.parent)
-                .map(Held::Entity),
-        );
-        for what in scope.clone() {
+    async fn sample_search_claims(&self, results: &Value, served: &[Held]) -> SearchClaims {
+        let mut claims = SearchClaims::new();
+        for what in search_news_scope(results, served, &claims) {
             if let Held::Entity(handle) = what {
                 match self.reads.recall(&EntityId(handle.clone())).await {
-                    Ok(facts) => scope.extend(
-                        facts
-                            .into_iter()
-                            .map(|fact| Held::Claim(fact.address().to_string())),
-                    ),
+                    Ok(facts) => {
+                        claims.insert(
+                            Held::Entity(handle),
+                            facts
+                                .into_iter()
+                                .map(|fact| Held::Claim(fact.address().to_string()))
+                                .collect(),
+                        );
+                    }
                     Err(error) => unread(&Held::Entity(handle), &error),
                 }
             }
         }
-        scope
+        claims
     }
 
     /// **The one place held messages are read** (rule 498): the messages among
@@ -835,15 +862,18 @@ impl Jojobot {
             verb,
         } = marks;
         let served = served_in(if search { &body["results"] } else { body });
-        let scope = if search {
-            self.search_news_scope(&body["results"], &served).await
+        let search_claims = if search {
+            Some(self.sample_search_claims(&body["results"], &served).await)
         } else {
-            Vec::new()
+            None
         };
+        let scope = search_claims
+            .as_ref()
+            .map(|claims| search_news_scope(&body["results"], &served, claims));
         let held_before = self.registry.held_by(me);
         let held: Vec<_> = held_before
             .iter()
-            .filter(|(what, _)| !search || scope.contains(what))
+            .filter(|(what, _)| scope.as_ref().is_none_or(|scope| scope.contains(what)))
             .cloned()
             .collect();
         let messages = self
@@ -917,7 +947,7 @@ impl Jojobot {
             served_now.push((what, version));
         }
         HeldProjection {
-            search,
+            search_claims,
             reship,
             collapsible,
             held_before,
@@ -1179,6 +1209,125 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
+
+    #[tokio::test]
+    async fn s6_search_projection_defers_news_outside_the_selected_results() {
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let jojobot = handler_indexed();
+        let reader = as_bot(&jojobot, "otto");
+        let writer = as_bot(&jojobot, "gamma");
+        let run = jojobot.caller(Some(&reader)).unwrap().unwrap().sid;
+        let mut addresses = Vec::new();
+        for home in ["person:alpha", "person:beta"] {
+            let claim = capture_as(&jojobot, &writer, capture_args(home, "damper before")).await;
+            addresses.push(address_of(&claim));
+            let mut read = jojobot
+                .recall(Parameters(crate::memory::recall::RecallArgs {
+                    sid: Some(reader.clone()),
+                    ..recall_args(home)
+                }))
+                .await
+                .unwrap()
+                .into();
+            jojobot.finish(&mut read, Some(&reader), false).await;
+        }
+        let before = jojobot.registry.held_by(run.as_str());
+        for address in &addresses {
+            assert!(
+                before
+                    .iter()
+                    .any(|(what, _)| what == &Held::Claim(address.clone()))
+            );
+            let updated = jojobot
+                .update_fact(Parameters(crate::memory::UpdateFactArgs {
+                    sid: Some(writer.clone()),
+                    content: Some("damper after".into()),
+                    provenance: Some("inference".into()),
+                    ..update_args(address)
+                }))
+                .await
+                .unwrap();
+            assert_eq!(json_of(&updated)["address"], address.as_str());
+        }
+        let mut candidates = jojobot
+            .search(Parameters(crate::memory::search::SearchArgs {
+                query: Some("damper".into()),
+                sid: Some(reader.clone()),
+                limit: Some(2),
+                ..search_args()
+            }))
+            .await
+            .unwrap();
+        let marks = take_marks(&mut candidates);
+        assert!(marks.search);
+        let candidates = json_of(&candidates);
+        assert_eq!(candidates["results"].as_array().map(Vec::len), Some(2));
+        for address in &addresses {
+            assert!(served_in(&candidates["results"]).contains(&Held::Claim(address.clone())));
+        }
+        let selected = json_of(
+            &jojobot
+                .search(Parameters(crate::memory::search::SearchArgs {
+                    query: Some("damper".into()),
+                    sid: Some(reader.clone()),
+                    limit: Some(1),
+                    ..search_args()
+                }))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(selected["results"].as_array().map(Vec::len), Some(1));
+        let selected_address = selected["results"][0]["address"].as_str().unwrap();
+        let omitted = addresses
+            .iter()
+            .find(|address| *address != selected_address)
+            .unwrap();
+        assert!(!served_in(&selected["results"]).contains(&Held::Claim(omitted.clone())));
+        let projection = jojobot
+            .sample_held_changed(&candidates, run.as_str(), marks)
+            .await;
+        let mut trial = selected.clone();
+        let discarded = projection.project(&mut trial);
+        assert!(
+            !trial[HELD_CHANGED].to_string().contains(omitted),
+            "news outside the selected search scope stays deferred: {trial}"
+        );
+        assert_eq!(jojobot.registry.held_by(run.as_str()), before);
+        drop(discarded);
+        let mut delivered = selected.clone();
+        projection
+            .project(&mut delivered)
+            .acknowledge(&jojobot, run.as_str());
+        let after = jojobot.registry.held_by(run.as_str());
+        let version = |held: &Vec<(Held, Version)>, address: &str| {
+            held.iter()
+                .find(|(what, _)| what == &Held::Claim(address.into()))
+                .unwrap()
+                .1
+                .clone()
+        };
+        assert_eq!(version(&after, omitted), version(&before, omitted));
+        assert_ne!(
+            version(&after, selected_address),
+            version(&before, selected_address)
+        );
+        ensure(&jojobot, "person:delta").await;
+        let mut unrelated = jojobot
+            .recall(Parameters(crate::memory::recall::RecallArgs {
+                sid: Some(reader.clone()),
+                ..recall_args("person:delta")
+            }))
+            .await
+            .unwrap()
+            .into();
+        jojobot.finish(&mut unrelated, Some(&reader), false).await;
+        assert!(
+            body_in(&unrelated)[HELD_CHANGED]
+                .to_string()
+                .contains(omitted)
+        );
+    }
 
     #[tokio::test]
     async fn s6_held_projection_uses_only_selected_messages_and_delivered_news() {
