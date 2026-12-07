@@ -3132,57 +3132,6 @@ pub async fn a_second_rename_of_a_stale_handle_reports_where_it_went(store: &Log
     );
 }
 
-/// An entity write with a malformed field is refused outright — a name that
-/// could break out of its frontmatter line never reaches the store.
-pub async fn malformed_entity_fields_are_rejected(store: &LogMemory) {
-    let id = EntityId::person("person:contract-injector");
-    for (name, source, crm) in [
-        ("", "user-named", None),
-        ("ok", "", None),
-        ("bad\nid: person:contract-someone-else", "user-named", None),
-        ("bad ```", "user-named", None),
-        // A cross-link must stay one token on its frontmatter line, so
-        // whitespace, a comma and a backtick are all refused whatever the
-        // task layer's grammar is.
-        ("ok", "user-named", Some("card 874")),
-        ("ok", "user-named", Some("ENG-421,ENG-422")),
-        ("ok", "user-named", Some("ENG-`421`")),
-        ("ok", "user-named", Some("")),
-    ] {
-        let err = store
-            .add_entity(NewEntity {
-                crm: crm.map(str::to_string),
-                ..NewEntity::new(id.clone(), name, source)
-            })
-            .await
-            .expect_err("a malformed entity field must be rejected");
-        assert!(
-            matches!(err, MemoryError::InvalidEntity(_)),
-            "expected InvalidEntity for {name:?}/{source:?}/{crm:?}, got {err:?}"
-        );
-    }
-}
-
-/// **The cross-link takes the task layer's own grammar.** `crm` points at
-/// this entity in whatever system holds the operator's tasks, and that
-/// system decides how it addresses things: `card:874` in one, `ENG-421` in
-/// another. A validator that accepted only one of those refused the link
-/// outright to every other layer, which left the entity with no way to
-/// record it at all.
-pub async fn a_cross_link_takes_the_task_layers_own_grammar(store: &LogMemory) {
-    let id = EntityId::person("person:contract-crosslink");
-    add(
-        store,
-        NewEntity {
-            crm: Some("ENG-421".into()),
-            ..NewEntity::new(id.clone(), "Beta", "user-named")
-        },
-    )
-    .await;
-    let seen = read_entity(store, &id).await;
-    assert_eq!(seen.crm.as_deref(), Some("ENG-421"));
-}
-
 /// **A frontmatter field at the validator's limit survives the store.**
 ///
 /// `source` and `crm` are screened by one rule — one plain line, at most

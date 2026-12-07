@@ -670,6 +670,32 @@ fn a_new_entity_is_refused_by_the_clause_it_breaks() {
             false,
         ),
         (
+            validate_entity(
+                &who("person:milhouse"),
+                "M",
+                &[],
+                "src",
+                Some("ENG-`421`"),
+                None,
+            ),
+            true,
+        ),
+        (
+            validate_entity(&who("person:milhouse"), "M", &[], "src", Some(""), None),
+            true,
+        ),
+        (
+            validate_entity(
+                &who("person:milhouse"),
+                "M",
+                &[],
+                "src",
+                Some("ENG-421"),
+                None,
+            ),
+            false,
+        ),
+        (
             validate_entity(&who("rhythm:alpha"), "Loop", &[], "src", None, None),
             true,
         ),

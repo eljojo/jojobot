@@ -601,8 +601,6 @@ macro_rules! all_cases {
         $m!(a_same_handle_rename_with_a_different_parent_reparents($store));
         $m!(a_same_handle_rename_naming_no_real_change_is_still_refused($store));
         $m!(a_same_handle_rename_naming_an_unknown_parent_is_blocked($store));
-        $m!(malformed_entity_fields_are_rejected($store));
-        $m!(a_cross_link_takes_the_task_layers_own_grammar($store));
         $m!(a_field_at_the_validators_limit_survives_storage($store));
 
         $m!(a_declared_type_reads_back($store));
