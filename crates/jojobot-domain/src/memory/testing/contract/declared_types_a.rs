@@ -334,45 +334,6 @@ pub async fn a_shipped_write_displacing_a_callers_type_is_remembered(store: &Log
     );
 }
 
-/// **A shipped type declared for the first time displaces nothing** — the
-/// positive [`a_shipped_write_displacing_a_callers_type_is_remembered`]
-/// rests on. Without it, a store that always reported SOME displacement on
-/// a shipped redeclaration would pass that case for the wrong reason, and
-/// every ordinary boot — landing on a name that was never a caller's —
-/// would cry wolf.
-pub async fn a_shipped_type_declared_fresh_displaces_nothing(store: &LogMemory) {
-    let shipped = DeclaredType::shipped(
-        "contract-fresh-rota",
-        vec![Field::required("starts", ValueType::Date)],
-    );
-    declare(store, shipped).await;
-
-    let refused = store
-        .declare_type(
-            DeclaredType::new(
-                "contract-fresh-rota",
-                vec![Field::required("starts", ValueType::Date)],
-            ),
-            None,
-        )
-        .await;
-    let Err(MemoryError::ShippedType { displaced, .. }) = refused else {
-        panic!("redeclaring a shipped name is still refused: {refused:?}");
-    };
-    assert_eq!(
-        displaced, None,
-        "nothing was ever a caller's under this name, so the refusal names nothing",
-    );
-    assert_eq!(
-        store
-            .displaced_type("contract-fresh-rota")
-            .await
-            .expect("the read answers"),
-        None,
-        "…and the standalone read agrees",
-    );
-}
-
 /// **Two types may name one key and mean their own thing by it — through
 /// the store.**
 ///

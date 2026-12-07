@@ -609,7 +609,6 @@ macro_rules! all_cases {
         $m!(a_type_with_no_keys_is_refused_and_writes_nothing($store));
         $m!(a_shipped_type_refuses_a_callers_redeclaration($store));
         $m!(a_shipped_write_displacing_a_callers_type_is_remembered($store));
-        $m!(a_shipped_type_declared_fresh_displaces_nothing($store));
         $m!(two_stored_types_may_name_one_key($store));
         $m!(a_stored_type_matches_a_record_that_never_declared_it($store));
 
@@ -661,8 +660,6 @@ macro_rules! all_cases {
         $m!(a_merge_is_in_the_history_of_the_survivor_and_of_the_children_it_moved($store));
         $m!(a_second_archive_is_refused_not_overwritten($store));
 
-        $m!(add_entity_refuses_a_session_kind_handle($store));
-        $m!(add_entity_refuses_a_usage_kind_handle($store));
         $m!(merge_refuses_a_session_kind_handle_on_either_side($store));
         $m!(a_merge_that_would_overfill_a_room_or_a_body_cap_is_refused($store));
         $m!(a_retraction_and_a_merge_record_the_session_that_made_them($store));

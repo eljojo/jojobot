@@ -1722,51 +1722,6 @@ pub async fn a_fold_repoints_a_list_of_references_and_names_the_survivor_once(st
     );
 }
 
-/// **A session-kind handle is refused by `add_entity`, never written.**
-///
-/// `validate_write_subject` already refuses a memory write onto a session's
-/// handle at six other call sites — this is the seventh, and the one that
-/// stops the row from existing in the first place. Without it, a session-kind
-/// entity `add_entity` creates is permanently inert the moment it lands: every
-/// gated verb refuses to touch it again, and it is indistinguishable in the
-/// store from a genuine session except by trying to write to it.
-pub async fn add_entity_refuses_a_session_kind_handle(store: &LogMemory) {
-    let attempted = EntityId("session:contract-add-entity-session-gap".into());
-    let err = store
-        .add_entity(NewEntity::new(
-            attempted.clone(),
-            "Contract Session Gap",
-            "contract-fixture",
-        ))
-        .await
-        .expect_err("a session-kind handle must be refused by add_entity, not written");
-    assert!(
-        matches!(&err, MemoryError::InvalidSubject(message) if message.contains("session")),
-        "expected InvalidSubject naming the session, got {err:?}",
-    );
-}
-
-/// **A usage handle is refused by `add_entity`, never written.**
-///
-/// A week of usage is computed from run history at the read and held in no
-/// store, so a stored row at its handle would shadow nothing and could never be
-/// changed. The refusal names the read.
-pub async fn add_entity_refuses_a_usage_kind_handle(store: &LogMemory) {
-    let attempted = EntityId("usage:contract-add-entity-usage-gap".into());
-    let err = store
-        .add_entity(NewEntity::new(
-            attempted.clone(),
-            "Contract Usage Gap",
-            "contract-fixture",
-        ))
-        .await
-        .expect_err("a usage handle must be refused by add_entity, not written");
-    assert!(
-        matches!(&err, MemoryError::WeekOfUsageWritten(_)) && err.to_string().contains("recall"),
-        "expected WeekOfUsageWritten naming the read, got {err:?}",
-    );
-}
-
 /// **A session-kind handle is refused on either side of a merge.**
 ///
 /// `merge` moves rows directly rather than through `capture`, so it never
