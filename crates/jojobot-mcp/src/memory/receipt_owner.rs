@@ -52,7 +52,7 @@ impl TeachingNote {
 /// The key the teaching notes ride under, as every other verb serves them.
 const TEACHING_SLOT: &str = "teaching";
 
-type SelectAnswer = dyn Fn(&BTreeSet<String>) -> (Value, BTreeSet<String>) + Send + Sync;
+type SelectAnswer = dyn Fn(&BTreeSet<String>, &[Layer]) -> (Value, BTreeSet<String>) + Send + Sync;
 
 /// Owned answer data and its pure final selection cross the writer boundary together.
 #[derive(Clone)]
@@ -64,7 +64,10 @@ pub(crate) struct TeachingSelection {
 impl TeachingSelection {
     pub(crate) fn new(
         domains: Vec<String>,
-        select: impl Fn(&BTreeSet<String>) -> (Value, BTreeSet<String>) + Send + Sync + 'static,
+        select: impl Fn(&BTreeSet<String>, &[Layer]) -> (Value, BTreeSet<String>)
+        + Send
+        + Sync
+        + 'static,
     ) -> Self {
         let mut seen = BTreeSet::new();
         Self {
@@ -77,7 +80,25 @@ impl TeachingSelection {
     }
 
     pub(crate) fn core(body: Value) -> Self {
-        Self::new(Vec::new(), move |_| (body.clone(), BTreeSet::new()))
+        if body.is_object() {
+            Self::answer(Answer::from_selected(body))
+        } else {
+            Self::new(Vec::new(), move |_, _| (body.clone(), BTreeSet::new()))
+        }
+    }
+
+    pub(crate) fn answer(answer: Answer) -> Self {
+        Self::new(Vec::new(), move |_, layers| {
+            (
+                crate::answer::compose::compose(
+                    &answer.with_layers(layers),
+                    crate::settings::budget(),
+                    &BTreeSet::new(),
+                )
+                .served,
+                BTreeSet::new(),
+            )
+        })
     }
 
     pub(crate) fn with_layers(self, layers: Vec<Layer>) -> Self {
@@ -87,13 +108,9 @@ impl TeachingSelection {
                 .iter()
                 .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
         );
-        Self::new(domains, move |untaught| {
-            let (mut body, mut kept) = (self.select)(untaught);
-            if !body.is_object() {
-                return (body, kept);
-            }
-            let mut seen = kept.clone();
-            let layers: Vec<_> = layers
+        Self::new(domains, move |untaught, following| {
+            let mut seen = BTreeSet::new();
+            let mut layers: Vec<_> = layers
                 .iter()
                 .filter(|layer| {
                     layer.domain.as_deref().is_none_or(|domain| {
@@ -102,12 +119,21 @@ impl TeachingSelection {
                 })
                 .cloned()
                 .collect();
+            layers.extend_from_slice(following);
+            let (body, mut kept) = (self.select)(untaught, &layers);
+            if !body.is_object() {
+                return (body, kept);
+            }
             kept.extend(
                 layers
                     .iter()
+                    .filter(|layer| {
+                        !marks_named(&body[LEFT_OUT_KEY])
+                            .iter()
+                            .any(|(name, _)| name == layer.name)
+                    })
                     .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
             );
-            crate::answer::write_legacy_layers(&mut body, layers);
             (body, kept)
         })
     }
@@ -117,9 +143,11 @@ impl TeachingSelection {
         if bar.has_pile() {
             domains.push(crate::status_bar::MAIL_PILE_DOMAIN.into());
         }
-        Self::new(domains, move |untaught| {
-            let (mut body, mut kept) = (self.select)(untaught);
-            if bar.attach(&mut body, untaught) {
+        Self::new(domains, move |untaught, following| {
+            let mut layers = bar.layers(untaught);
+            layers.extend_from_slice(following);
+            let (body, mut kept) = (self.select)(untaught, &layers);
+            if body.pointer("/status_bar/mail_pile").is_some() {
                 kept.insert(crate::status_bar::MAIL_PILE_DOMAIN.into());
             }
             (body, kept)
@@ -127,7 +155,11 @@ impl TeachingSelection {
     }
 
     pub(crate) fn untracked(&self) -> Value {
-        (self.select)(&self.domains.iter().cloned().collect()).0
+        self.selected(&self.domains.iter().cloned().collect()).0
+    }
+
+    fn selected(&self, untaught: &BTreeSet<String>) -> (Value, BTreeSet<String>) {
+        (self.select)(untaught, &[])
     }
 }
 
@@ -254,14 +286,14 @@ impl Jojobot {
         let candidate = selection.clone();
         match self
             .select_receipt(caller, &selection.domains, move |untaught| {
-                (candidate.select)(untaught)
+                candidate.selected(untaught)
             })
             .await
         {
             Ok(body) => body,
             Err(error) => {
                 tracing::warn!(%error, "answer teachings could not be recorded");
-                (selection.select)(&BTreeSet::new()).0
+                selection.selected(&BTreeSet::new()).0
             }
         }
     }
@@ -274,13 +306,16 @@ impl Jojobot {
     ) -> Result<Value, jojobot_domain::teaching::TeachingError> {
         let selected = std::sync::Arc::new(std::sync::Mutex::new(None));
         let output = selected.clone();
+        let setting = self.call_budget(Some(caller));
         let kept = self
             .teachings
             .select_contacts(
                 &caller.sid,
                 domains,
                 Box::new(move |untaught| {
-                    let (body, kept) = select(untaught);
+                    // The writer task does not inherit the caller's task locals.
+                    let (body, kept) =
+                        crate::settings::CALL_BUDGET.sync_scope(setting, || select(untaught));
                     *output.lock().expect("a receipt selection is poisoned") = Some(body);
                     kept
                 }),
@@ -325,9 +360,14 @@ pub(crate) struct CaptureSelection {
 
 impl CaptureSelection {
     pub(crate) fn into_selection(self) -> TeachingSelection {
-        TeachingSelection::new(self.domains().into_iter().collect(), move |untaught| {
-            self.clone().select(untaught)
-        })
+        TeachingSelection::new(
+            self.domains().into_iter().collect(),
+            move |untaught, layers| {
+                let mut receipt = self.clone();
+                receipt.add_layers(layers.to_vec());
+                receipt.select(untaught)
+            },
+        )
     }
     fn new(
         body: Value,
@@ -622,13 +662,23 @@ impl Jojobot {
     ) -> Value {
         let limit = crate::settings::budget().limit();
         let (candidate, domains, owned) = (body, spends.clone(), parts.clone());
-        let selection = TeachingSelection::new(spends, move |untaught| {
-            select_batch_receipt(
+        let selection = TeachingSelection::new(spends, move |untaught, layers| {
+            let (body, kept) = select_batch_receipt(
                 candidate.clone(),
                 domains.clone(),
                 owned.clone(),
                 limit,
                 untaught,
+            );
+            let answer = Answer::from_selected(body).with_layers(layers);
+            (
+                crate::answer::compose::compose(
+                    &answer,
+                    crate::settings::budget(),
+                    &BTreeSet::new(),
+                )
+                .served,
+                kept,
             )
         });
         if crate::write_receipts::defer_selection(selection.clone()) {

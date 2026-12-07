@@ -205,7 +205,8 @@ impl Jojobot {
             not_shown: "not_shown",
             by_id: None,
         }
-        .compose("runs", core, budget, |frame, count| {
+        .compose("runs", core, budget, |frame, selected| {
+            let count = selected.len();
             frame.insert("count".into(), count.into());
         })
         .served;

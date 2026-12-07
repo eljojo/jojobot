@@ -930,6 +930,52 @@ fn by_id_page(items: Vec<PageItem>) -> Page {
     }
 }
 
+#[test]
+fn s6_page_frames_measure_the_selected_item_forms() {
+    let whole = json!({"id": "alpha", "body": "x".repeat(400)});
+    let small = json!({"id": "alpha"});
+    let page = by_id_page(vec![
+        PageItem::new(whole.clone())
+            .degrade(small.clone())
+            .named("alpha"),
+    ]);
+    let full_size = super::served_len(&json!({
+        "messages": [whole], "item_characters": super::served_len(&whole),
+    }));
+    let small_size = super::served_len(&json!({
+        "messages": [small], "item_characters": super::served_len(&small),
+        "how_to_read": "some were left out",
+    }));
+    for (ceiling, expected) in [
+        (full_size, &whole),
+        (full_size - 1, &small),
+        (small_size, &small),
+    ] {
+        let composed = page.compose(
+            "messages",
+            json!({}),
+            Budget { layers: 0, ceiling },
+            |frame, selected| {
+                assert_eq!(frame["messages"], json!(selected));
+                let characters: usize = selected.iter().map(|item| super::served_len(item)).sum();
+                frame.insert("item_characters".into(), characters.into());
+            },
+        );
+        assert_eq!(composed.served["messages"], json!([expected]), "{ceiling}");
+        assert_eq!(
+            composed.served["item_characters"],
+            super::served_len(expected),
+            "{ceiling}: {}",
+            composed.served,
+        );
+        assert!(
+            super::served_len(&composed.served) <= ceiling,
+            "{}",
+            composed.served
+        );
+    }
+}
+
 fn kept_ids(composed: &Composed) -> Vec<String> {
     composed.served["messages"]
         .as_array()
@@ -982,7 +1028,8 @@ fn a_cut_page_keeps_exactly_what_fits_under_the_ceiling() {
                 layers: 1000,
                 ceiling,
             },
-            |frame, count| {
+            |frame, selected| {
+                let count = selected.len();
                 frame.insert("count".into(), count.into());
             },
         )

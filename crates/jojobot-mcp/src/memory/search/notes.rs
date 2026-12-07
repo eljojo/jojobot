@@ -103,7 +103,8 @@ impl Jojobot {
             rendered,
             fallbacks,
         } = source;
-        let fixed = page.compose("results", core.into(), budget, |frame, count| {
+        let fixed = page.compose("results", core.into(), budget, |frame, selected| {
+            let count = selected.len();
             frame.insert("count".into(), count.into());
             if has_fallbacks {
                 frame.insert(

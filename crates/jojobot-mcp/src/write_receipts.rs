@@ -544,6 +544,213 @@ mod tests {
         body
     }
 
+    #[tokio::test]
+    async fn s6_interface_counts_the_joined_status_in_the_final_floor() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        send(&handler, "otto", "epsilon", "an errand").await;
+        let result = handler
+            .read_mailbox(Parameters(
+                serde_json::from_value(json!({"sid": reader, "counts_only": true})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        let core = json_of(&result);
+        assert_eq!(core["counts"]["new"], 1, "{core}");
+        let caller = handler.caller(Some(&reader)).unwrap().unwrap();
+        let selection = TeachingSelection::core(core)
+            .with_status(handler.status_bar_candidate(Some(&reader)).await);
+        let teachings = std::sync::Arc::new(
+            jojobot_adapters::counted_rails::CountedTeachings::new(std::sync::Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    std::sync::Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            )),
+        );
+        handler.teachings = teachings.clone();
+        let body = CALL_BUDGET
+            .scope(
+                TokenSaving::with_budget(Budget {
+                    layers: 0,
+                    ceiling: 1,
+                }),
+                handler.deliver_teaching_selection(selection, &caller),
+            )
+            .await;
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert_eq!(body["counts"]["new"], 1, "{body}");
+        assert_eq!(body["delivered"], false, "{body}");
+        assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
+        let mut floor = body.clone();
+        let measured = floor.as_object_mut().unwrap().remove("over_budget");
+        assert_eq!(
+            measured,
+            Some(crate::answer::served_len(&floor).into()),
+            "the writer must compose the core and joined status at the caller's ceiling: {body}",
+        );
+    }
+
+    #[test]
+    fn s6_interface_keeps_an_earlier_floor_account() {
+        use crate::answer::compose::{Answer, Budget, Kind, Layer, Tier, compose};
+        let earlier = compose(
+            &Answer::new(
+                json!({"status": "ok"}),
+                vec![Layer::new(
+                    "detail",
+                    Kind::Detail,
+                    Tier::Low,
+                    "recall",
+                    json!("x".repeat(200)),
+                )],
+            ),
+            Budget {
+                layers: 0,
+                ceiling: 1,
+            },
+            &Default::default(),
+        )
+        .served;
+        assert!(
+            earlier["left_out"].is_object(),
+            "the composer emitted its floor account: {earlier}"
+        );
+        let selected = TeachingSelection::core(earlier.clone()).untracked();
+        assert_eq!(selected["status"], "ok");
+        assert_eq!(selected["left_out"], earlier["left_out"]);
+        assert!(
+            selected.get("over_budget").is_none(),
+            "the final budget fits this core: {selected}"
+        );
+    }
+
+    #[tokio::test]
+    async fn s6_interface_keeps_native_page_forms_until_layers_join() {
+        s6_interface_native_page(false).await;
+    }
+
+    #[tokio::test]
+    async fn s6_interface_counts_a_nested_native_page_under_its_parent() {
+        s6_interface_native_page(true).await;
+    }
+
+    async fn s6_interface_native_page(nested: bool) {
+        use crate::answer::compose::{Answer, Budget, Kind, Layer, Page, PageItem, Tier};
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use jojobot_domain::mailbox::MessageId;
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        owning(&handler, "epsilon").await;
+        let sent = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
+        let id = MessageId(sent["id"].as_str().unwrap().into());
+        let result = if nested {
+            handler
+                .post_message(Parameters(
+                    serde_json::from_value(json!({
+                        "sid": reader, "to": "epsilon", "body": "reporting in",
+                    }))
+                    .unwrap(),
+                ))
+                .await
+                .unwrap()
+        } else {
+            handler
+                .read_mailbox(Parameters(
+                    serde_json::from_value(json!({"sid": reader})).unwrap(),
+                ))
+                .await
+                .unwrap()
+        };
+        let mut core = json_of(&result);
+        assert_ne!(core["status"], "blocked", "{core}");
+        let emitted = core.clone();
+        let ceiling = crate::answer::served_len(&core);
+        let fields = if nested {
+            &mut core["your_mail"]
+        } else {
+            &mut core
+        };
+        let rows = fields.as_object_mut().unwrap().remove("messages").unwrap();
+        fields.as_object_mut().unwrap().remove("count");
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{core}");
+        assert_eq!(rows[0]["body"].as_str().map(str::len), Some(1_000));
+        let stored = handler
+            .mailboxes
+            .messages_by_id(std::slice::from_ref(&id))
+            .await
+            .unwrap();
+        let mut smaller = rows[0].clone();
+        crate::mailboxes::wire::elide_body(&mut smaller, &stored[0]);
+        let page = Page {
+            items: vec![PageItem::new(rows[0].clone()).degrade(smaller)],
+            what: "messages",
+            offset: 0,
+            limit: 1,
+            total: 1,
+            not_shown: "not_shown",
+            by_id: None,
+        };
+        let messages = Layer::items("messages", Kind::Core, Tier::High, "read_mailbox", page)
+            .with_frame(|fields, selected| {
+                fields.insert("count".into(), selected.len().into());
+            });
+        let messages = if nested {
+            messages.under_object("your_mail")
+        } else {
+            messages
+        };
+        let selection = TeachingSelection::answer(Answer::new(core, vec![messages]));
+        let full_candidate = selection.clone();
+        send(&handler, "otto", "epsilon", "another errand").await;
+        let selection = selection.with_status(handler.status_bar_candidate(Some(&reader)).await);
+        let caller = handler.caller(Some(&reader)).unwrap().unwrap();
+        let teachings = std::sync::Arc::new(
+            jojobot_adapters::counted_rails::CountedTeachings::new(std::sync::Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    std::sync::Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            )),
+        );
+        handler.teachings = teachings.clone();
+        let body = CALL_BUDGET
+            .scope(
+                TokenSaving::with_budget(Budget { layers: 0, ceiling }),
+                handler.deliver_teaching_selection(selection, &caller),
+            )
+            .await;
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
+        assert!(
+            crate::answer::served_len(&body) <= ceiling,
+            "the joined native page exceeds its observed {ceiling}-character ceiling: {body}",
+        );
+        let page = if nested { &body["your_mail"] } else { &body };
+        assert_eq!(page["messages"][0]["id"], id.as_str(), "{body}");
+        assert_eq!(page["messages"][0]["body_elided"], true, "{body}");
+        assert_eq!(page["messages"][0].get("body"), Some(&Value::Null));
+        assert_eq!(page["count"], 1, "{body}");
+        assert_eq!(full_candidate.untracked().to_string(), emitted.to_string());
+    }
+
     async fn s3_fetch_core(key: &str, name: &str) {
         use crate::answer::compose::Budget;
         use crate::settings::{CALL_BUDGET, TokenSaving};

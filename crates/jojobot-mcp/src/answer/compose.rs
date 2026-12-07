@@ -38,6 +38,18 @@ pub(crate) enum Tier {
     Low,
 }
 
+type PageFrameFn =
+    dyn Fn(&mut Map<String, Value>, &[&Value]) + Send + Sync + std::panic::RefUnwindSafe;
+
+#[derive(Clone)]
+struct PageFrame(std::sync::Arc<PageFrameFn>);
+
+impl std::fmt::Debug for PageFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PageFrame(..)")
+    }
+}
+
 /// A part of an answer that can be left out.
 #[derive(Clone, Debug)]
 pub(crate) struct Layer {
@@ -65,6 +77,11 @@ pub(crate) struct Layer {
     pub(crate) items: Option<Page>,
     /// Add fields to a core object while budgeting its note independently.
     pub(crate) merge: bool,
+    /// Keep this envelope count equal to the selected page prefix.
+    pub(crate) count: Option<&'static str>,
+    page_frame: Option<PageFrame>,
+    /// The core object that carries this layer inside the complete answer.
+    parent: Option<&'static str>,
 }
 
 impl Layer {
@@ -88,6 +105,9 @@ impl Layer {
             outside_budget: false,
             items: None,
             merge: false,
+            count: None,
+            page_frame: None,
+            parent: None,
         }
     }
 
@@ -119,10 +139,13 @@ impl Layer {
 
     /// Serve the layer inside the array under `slot`. Its cost is measured as
     /// the layer alone in that array, which counts the slot's key once for every
-    /// layer, so a fill never serves over its limit.
+    /// layer, so a fill never serves over its limit. An existing slot array
+    /// keeps its items in order beside the new notes.
     pub(crate) fn in_slot(mut self, slot: &'static str) -> Self {
         self.slot = Some(slot);
-        self.cost = super::served_len(&json!({ slot: [self.body.clone()] }));
+        self.cost = super::served_len(&json!({
+            slot: if self.body.is_array() { self.body.clone() } else { json!([self.body]) }
+        }));
         self
     }
 
@@ -132,15 +155,79 @@ impl Layer {
         self
     }
 
+    pub(crate) fn with_count(mut self, key: &'static str) -> Self {
+        self.count = Some(key);
+        self
+    }
+
+    pub(crate) fn with_frame(
+        mut self,
+        frame: impl Fn(&mut Map<String, Value>, &[&Value])
+        + Send
+        + Sync
+        + std::panic::RefUnwindSafe
+        + 'static,
+    ) -> Self {
+        self.page_frame = Some(PageFrame(std::sync::Arc::new(frame)));
+        self
+    }
+
+    fn frame(&self, fields: &mut Map<String, Value>, selected: &[&Value]) {
+        if let Some(key) = self.count {
+            fields.insert(key.into(), selected.len().into());
+        }
+        if let Some(frame) = &self.page_frame {
+            (frame.0)(fields, selected);
+        }
+    }
+
+    pub(crate) fn under_object(mut self, key: &'static str) -> Self {
+        self.parent = Some(key);
+        self
+    }
+
+    fn fields<'a>(&self, root: &'a Map<String, Value>) -> &'a Map<String, Value> {
+        self.parent.map_or(root, |key| {
+            root.get(key)
+                .and_then(Value::as_object)
+                .expect("a layer's parent is a core object")
+        })
+    }
+
+    fn in_map(
+        &self,
+        root: &mut Map<String, Value>,
+        apply: impl FnOnce(&mut Map<String, Value>, usize),
+    ) {
+        let Some(parent) = self.parent else {
+            apply(root, 0);
+            return;
+        };
+        let mut body = root.remove(parent).expect("a layer's parent");
+        root.insert(parent.into(), json!({}));
+        // The nested object pays its own braces; all surrounding text stays charged.
+        let beside = super::served_len(&Value::Object(root.clone())).saturating_sub(2);
+        apply(
+            body.as_object_mut().expect("a layer's parent object"),
+            beside,
+        );
+        root.insert(parent.into(), body);
+    }
+
     /// Render a selected scalar layer. Compatibility callers use the same shape.
     pub(crate) fn write_scalar_into(&self, served: &mut Map<String, Value>) {
-        match self.slot {
-            Some(slot) => served
-                .entry(slot.to_string())
-                .or_insert_with(|| Value::Array(Vec::new()))
-                .as_array_mut()
-                .expect("a slot holds an array")
-                .push(self.body.clone()),
+        self.in_map(served, |served, _| match self.slot {
+            Some(slot) => {
+                let held = served
+                    .entry(slot.to_string())
+                    .or_insert_with(|| Value::Array(Vec::new()))
+                    .as_array_mut()
+                    .expect("a slot holds an array");
+                match &self.body {
+                    Value::Array(items) => held.extend(items.iter().cloned()),
+                    item => held.push(item.clone()),
+                }
+            }
             None if self.merge => {
                 served
                     .entry(self.name.to_string())
@@ -152,7 +239,7 @@ impl Layer {
             None => {
                 served.insert(self.name.to_string(), self.body.clone());
             }
-        }
+        });
     }
 
     pub(crate) fn when_page(self, trigger: fn(&[Value]) -> bool) -> ConditionalNote {
@@ -180,10 +267,36 @@ pub(crate) struct ConditionalNote {
 pub(crate) struct Answer {
     core: Map<String, Value>,
     layers: Vec<Layer>,
-    excluded: Vec<Value>,
+    excluded: Option<Value>,
 }
 
 impl Answer {
+    /// A legacy selection's budget mark belongs to its earlier ceiling.
+    pub(crate) fn from_selected(mut core: Value) -> Self {
+        core.as_object_mut()
+            .expect("a selected answer")
+            .remove(OVER_BUDGET_KEY);
+        Self::new(core, Vec::new())
+    }
+
+    pub(crate) fn with_layers(&self, layers: &[Layer]) -> Self {
+        let mut core = self.core.clone();
+        let mut joined: Vec<_> = self.layers.iter().chain(layers).cloned().collect();
+        // Legacy verbs keep their earlier teaching ahead of the new candidates.
+        if joined.iter().any(|layer| layer.slot == Some("teaching"))
+            && let Some(held) = core.remove("teaching")
+        {
+            joined.insert(
+                0,
+                Layer::new("held_teaching", Kind::Core, Tier::High, "recall", held)
+                    .in_slot("teaching"),
+            );
+        }
+        if let Some(excluded) = &self.excluded {
+            core.insert(LEFT_OUT_KEY.into(), excluded.clone());
+        }
+        Self::new(Value::Object(core), joined)
+    }
     /// # Panics
     /// On a defect of the verb, never of a caller: a core that is not an
     /// object, or a layer whose name another layer or a core key already holds.
@@ -191,17 +304,16 @@ impl Answer {
         let Value::Object(mut core) = core else {
             panic!("an answer's core is an object");
         };
-        let excluded = core
-            .remove(LEFT_OUT_KEY)
-            .map(|value| {
-                value
-                    .as_array()
-                    .expect("population exclusions are an array")
-                    .clone()
-            })
-            .unwrap_or_default();
+        let excluded = core.remove(LEFT_OUT_KEY).filter(|value| {
+            assert!(
+                value.is_array() || value.is_object(),
+                "exclusions are an array or an account"
+            );
+            !value.as_array().is_some_and(Vec::is_empty)
+        });
         let mut names = BTreeSet::new();
         for layer in &layers {
+            let core = layer.fields(&core);
             assert!(
                 names.insert(layer.name) && (layer.merge || !core.contains_key(layer.name)),
                 "layer name {} is held twice",
@@ -209,6 +321,7 @@ impl Answer {
             );
         }
         for layer in &layers {
+            let core = layer.fields(&core);
             if let Some(page) = &layer.items {
                 assert!(
                     names.insert(page.not_shown) && !core.contains_key(page.not_shown),
@@ -222,6 +335,7 @@ impl Answer {
             }
         }
         for layer in &layers {
+            let core = layer.fields(&core);
             if let Some(slot) = layer.slot {
                 assert!(
                     !core.contains_key(slot) && !names.contains(slot),
@@ -339,12 +453,19 @@ pub(crate) struct ById {
 }
 
 impl Page {
-    fn floor(&self, name: &str, served: &mut Map<String, Value>) {
-        let first = self.items.first();
-        self.frame(name, usize::from(first.is_some()), served);
-        if let Some(item) = first {
-            served.insert(name.into(), json!([item.smallest()]));
-        }
+    fn floor(
+        &self,
+        name: &str,
+        served: &mut Map<String, Value>,
+        frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
+    ) {
+        let selected: Vec<_> = self
+            .items
+            .first()
+            .map(PageItem::smallest)
+            .into_iter()
+            .collect();
+        self.trial(name, served, &selected, false, frame);
     }
 
     /// What the kept items are charged beyond the bodies served for them: the
@@ -359,8 +480,16 @@ impl Page {
             .sum()
     }
 
-    fn frame(&self, name: &str, count: usize, served: &mut Map<String, Value>) {
-        served.insert(name.into(), json!([]));
+    fn trial(
+        &self,
+        name: &str,
+        served: &mut Map<String, Value>,
+        selected: &[&Value],
+        cut: bool,
+        frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
+    ) -> usize {
+        let count = selected.len();
+        served.insert(name.into(), selected.iter().copied().cloned().collect());
         let next = self.offset.saturating_add(count);
         let remaining = self.total.saturating_sub(next);
         if remaining > 0 {
@@ -398,6 +527,11 @@ impl Page {
                 self.offset, self.total, self.what
             )));
         }
+        frame(served, selected);
+        if let (true, Some(by)) = (cut, &self.by_id) {
+            served.insert(by.cut_note.0.into(), by.cut_note.1.into());
+        }
+        super::served_len(&Value::Object(served.clone()))
     }
 
     fn fit(&self, name: &str, served: &mut Map<String, Value>, ceiling: usize) {
@@ -409,39 +543,40 @@ impl Page {
         name: &str,
         served: &mut Map<String, Value>,
         ceiling: usize,
-        frame: &impl Fn(&mut Map<String, Value>, usize),
+        frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
     ) {
         let candidates = &self.items[..self.items.len().min(self.limit.max(1))];
         // Once the whole page has failed to fit, every form tried is a cut one
         // and carries the note that says so, so its room is paid for.
         let cut = std::cell::Cell::new(false);
-        let fits = |served: &mut Map<String, Value>, count: usize, cost: usize| {
-            self.frame(name, count, served);
-            frame(served, count);
-            if let (true, Some(by)) = (cut.get(), &self.by_id) {
-                served.insert(by.cut_note.0.into(), by.cut_note.1.into());
-            }
-            super::served_len(&Value::Object(served.clone())) + cost + count.saturating_sub(1)
+        let fits = |served: &mut Map<String, Value>, selected: &[&Value], cost: usize| {
+            let rendered_cost: usize = selected.iter().map(|item| super::served_len(item)).sum();
+            self.trial(name, served, selected, cut.get(), frame)
+                .saturating_add(cost)
+                .saturating_sub(rendered_cost)
                 <= ceiling
         };
         let whole_cost = candidates.iter().map(|item| item.cost).sum();
         // Finishing the collection removes its continuation. Do not reject an
         // early prefix for a pointer that the complete page would not carry.
-        let kept: Vec<&Value> = if fits(served, candidates.len(), whole_cost) {
-            candidates.iter().map(|item| &item.body).collect()
+        let whole: Vec<_> = candidates.iter().map(|item| &item.body).collect();
+        let kept: Vec<&Value> = if fits(served, &whole, whole_cost) {
+            whole
         } else {
             cut.set(true);
             let mut kept = Vec::new();
             let mut cost = 0;
             for item in candidates {
-                if fits(served, kept.len() + 1, cost + item.cost) {
+                let trial: Vec<_> = kept.iter().copied().chain([&item.body]).collect();
+                if fits(served, &trial, cost + item.cost) {
                     kept.push(&item.body);
                     cost += item.cost;
                     continue;
                 }
                 if let Some(degrade) = &item.degrade {
                     let smaller_cost = super::served_len(degrade);
-                    if fits(served, kept.len() + 1, cost + smaller_cost) {
+                    let trial: Vec<_> = kept.iter().copied().chain([degrade]).collect();
+                    if fits(served, &trial, cost + smaller_cost) {
                         kept.push(degrade);
                         cost += smaller_cost;
                         continue;
@@ -452,13 +587,15 @@ impl Page {
                     let mut complete: Vec<_> = candidates.iter().map(PageItem::smallest).collect();
                     let mut complete_cost =
                         complete.iter().map(|item| super::served_len(item)).sum();
-                    if fits(served, candidates.len(), complete_cost) {
+                    if fits(served, &complete, complete_cost) {
                         for (index, item) in candidates.iter().enumerate() {
                             let richer_cost =
                                 complete_cost - super::served_len(complete[index]) + item.cost;
-                            if fits(served, candidates.len(), richer_cost) {
-                                complete[index] = &item.body;
+                            let smaller = std::mem::replace(&mut complete[index], &item.body);
+                            if fits(served, &complete, richer_cost) {
                                 complete_cost = richer_cost;
+                            } else {
+                                complete[index] = smaller;
                             }
                         }
                         kept = complete;
@@ -470,15 +607,7 @@ impl Page {
             }
             kept
         };
-        self.frame(name, kept.len(), served);
-        frame(served, kept.len());
-        if let (true, Some(by)) = (cut.get(), &self.by_id) {
-            served.insert(by.cut_note.0.into(), by.cut_note.1.into());
-        }
-        served.insert(
-            name.into(),
-            Value::Array(kept.into_iter().cloned().collect()),
-        );
+        self.trial(name, served, &kept, cut.get(), frame);
     }
 
     /// Fit the requested data first. Conditional teachings use only the room
@@ -488,7 +617,7 @@ impl Page {
         name: &str,
         core: Value,
         budget: Budget,
-        frame: impl Fn(&mut Map<String, Value>, usize),
+        frame: impl Fn(&mut Map<String, Value>, &[&Value]),
     ) -> Composed {
         let mut served = core.as_object().expect("a page core is an object").clone();
         self.fit_with(name, &mut served, budget.ceiling, &frame);
@@ -735,7 +864,9 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     };
                 }
                 if let Some(page) = &layer.items {
-                    served.insert(layer.name.into(), json!([]));
+                    layer.in_map(&mut served, |fields, _| {
+                        fields.insert(layer.name.into(), json!([]));
+                    });
                     pages.push((*layer, page));
                     continue;
                 }
@@ -753,18 +884,21 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                 call: layer.returned_by,
             });
         }
-        if !left_out.is_empty() || !answer.excluded.is_empty() {
-            let account = if answer.excluded.is_empty() {
-                account(&left_out, form)
-            } else {
-                let mut excluded = answer.excluded.clone();
-                if !left_out.is_empty() {
+        if !left_out.is_empty() || answer.excluded.is_some() {
+            let account = match &answer.excluded {
+                None => account(&left_out, form),
+                Some(earlier) if left_out.is_empty() => earlier.clone(),
+                Some(earlier) => {
+                    let mut excluded = match earlier {
+                        Value::Array(entries) => entries.clone(),
+                        entry => vec![entry.clone()],
+                    };
                     match account(&left_out, form) {
                         Value::Array(entries) => excluded.extend(entries),
                         entry => excluded.push(entry),
                     }
+                    Value::Array(excluded)
                 }
-                Value::Array(excluded)
             };
             served.insert(LEFT_OUT_KEY.to_string(), account);
         }
@@ -774,7 +908,11 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         // Each admitted page must advance before earlier pages spend room on richer forms.
         for (layer, page) in &pages {
             let before = super::served_len(&Value::Object(served.clone()));
-            page.floor(layer.name, &mut served);
+            layer.in_map(&mut served, |fields, _| {
+                page.floor(layer.name, fields, &|fields, selected| {
+                    layer.frame(fields, selected)
+                });
+            });
             if layer.kind != Kind::Core {
                 layers_cost +=
                     super::served_len(&Value::Object(served.clone())).saturating_sub(before);
@@ -789,7 +927,14 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     .ceiling
                     .min(before + budget.layers.saturating_sub(layers_cost + account_cost))
             };
-            page.fit(layer.name, &mut served, ceiling);
+            layer.in_map(&mut served, |fields, beside| {
+                page.fit_with(
+                    layer.name,
+                    fields,
+                    ceiling.saturating_sub(beside),
+                    &|fields, selected| layer.frame(fields, selected),
+                );
+            });
             if layer.kind != Kind::Core {
                 layers_cost +=
                     super::served_len(&Value::Object(served.clone())).saturating_sub(before);
@@ -800,9 +945,11 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         // character over what a layer adds to an object.
         let mut bare = answer.core.clone();
         for layer in core_layers {
-            let key = layer.slot.unwrap_or(layer.name);
+            let key = layer.parent.or(layer.slot).unwrap_or(layer.name);
             bare.insert(key.into(), served[key].clone());
-            if let Some(page) = &layer.items {
+            if layer.parent.is_none()
+                && let Some(page) = &layer.items
+            {
                 for key in [page.not_shown, "past_the_end"] {
                     if let Some(value) = served.get(key) {
                         bare.insert(key.into(), value.clone());
@@ -818,7 +965,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         // it counts toward the answer's size and its over-budget mark.
         let beyond: usize = pages
             .iter()
-            .map(|(layer, page)| page.beyond_its_body(&served[layer.name]))
+            .map(|(layer, page)| page.beyond_its_body(&layer.fields(&served)[layer.name]))
             .sum();
         let bare_len = super::served_len(&Value::Object(bare)) + beyond;
         let actual = super::served_len(&Value::Object(served.clone())) + beyond;

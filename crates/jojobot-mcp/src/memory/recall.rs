@@ -1618,7 +1618,8 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
             not_shown: "decisions_not_shown",
             by_id: None,
         }
-        .compose("decisions", core, budget, |frame, count| {
+        .compose("decisions", core, budget, |frame, selected| {
+            let count = selected.len();
             // The pointer is a browse, not an offset.
             if held > count {
                 frame.insert(
@@ -1699,7 +1700,8 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
         not_shown: "not_shown",
         by_id: None,
     }
-    .compose("objects", body.clone(), budget, |frame, count| {
+    .compose("objects", body.clone(), budget, |frame, selected| {
+        let count = selected.len();
         frame.insert("count".into(), count.into());
     })
     .served;
@@ -4299,61 +4301,63 @@ impl Jojobot {
         let setting = self.call_budget(caller.as_ref());
         let traced = args.history.as_deref().map(str::trim).map(str::to_string);
         let limit = args.limit.map_or(usize::MAX, |limit| limit as usize);
-        let selection = super::receipt_owner::TeachingSelection::new(domains, move |untaught| {
-            crate::settings::CALL_BUDGET.sync_scope(setting, || {
-                let mut body = body.clone();
-                // Reserve the omission note before fitting, then count what remains.
-                wire::say_details_left_out(&mut body, wire::Marks::Keep);
-                crate::memory::ready::fit_under_ceiling(&mut body);
-                if let Some(traced) = traced.as_deref() {
-                    fit_run_histories(&mut body, traced, pages_history.then_some(offset));
-                }
-                fit_recall(
-                    &mut body,
-                    if pages_history { 0 } else { offset - skipped },
-                    limit,
-                    Outside {
-                        before: skipped,
-                        after: left_over,
-                    },
-                );
-                wire::say_details_left_out(&mut body, wire::Marks::Take);
-                let layers: Vec<crate::answer::compose::Layer> = notes
-                    .iter()
-                    .filter(|layer| {
-                        layer
-                            .domain
-                            .as_deref()
-                            .is_none_or(|domain| untaught.contains(domain))
-                    })
-                    .cloned()
-                    .collect();
-                // A pager that served an item over the ceiling already said so; the
-                // composer says it again for what it composes.
-                let over = body
-                    .as_object_mut()
-                    .and_then(|served| served.remove(crate::answer::compose::OVER_BUDGET_KEY));
-                let mut composed = crate::answer::compose_read(
-                    &crate::answer::compose::Answer::new(body, layers.clone()),
-                );
-                if let (Some(over), Some(served)) = (over, composed.served.as_object_mut()) {
-                    served
-                        .entry(crate::answer::compose::OVER_BUDGET_KEY)
-                        .or_insert(over);
-                }
-                let kept = layers
-                    .iter()
-                    .filter(|layer| {
-                        !composed
-                            .left_out
-                            .iter()
-                            .any(|omitted| omitted.layer == layer.name)
-                    })
-                    .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
-                    .collect();
-                (composed.served, kept)
-            })
-        });
+        let selection =
+            super::receipt_owner::TeachingSelection::new(domains, move |untaught, layers| {
+                crate::settings::CALL_BUDGET.sync_scope(setting, || {
+                    let mut body = body.clone();
+                    // Reserve the omission note before fitting, then count what remains.
+                    wire::say_details_left_out(&mut body, wire::Marks::Keep);
+                    crate::memory::ready::fit_under_ceiling(&mut body);
+                    if let Some(traced) = traced.as_deref() {
+                        fit_run_histories(&mut body, traced, pages_history.then_some(offset));
+                    }
+                    fit_recall(
+                        &mut body,
+                        if pages_history { 0 } else { offset - skipped },
+                        limit,
+                        Outside {
+                            before: skipped,
+                            after: left_over,
+                        },
+                    );
+                    wire::say_details_left_out(&mut body, wire::Marks::Take);
+                    let note_layers: Vec<crate::answer::compose::Layer> = notes
+                        .iter()
+                        .filter(|layer| {
+                            layer
+                                .domain
+                                .as_deref()
+                                .is_none_or(|domain| untaught.contains(domain))
+                        })
+                        .cloned()
+                        .collect();
+                    // A pager that served an item over the ceiling already said so; the
+                    // composer says it again for what it composes.
+                    let over = body
+                        .as_object_mut()
+                        .and_then(|served| served.remove(crate::answer::compose::OVER_BUDGET_KEY));
+                    let mut composed = crate::answer::compose_read(
+                        &crate::answer::compose::Answer::new(body, note_layers.clone())
+                            .with_layers(layers),
+                    );
+                    if let (Some(over), Some(served)) = (over, composed.served.as_object_mut()) {
+                        served
+                            .entry(crate::answer::compose::OVER_BUDGET_KEY)
+                            .or_insert(over);
+                    }
+                    let kept = note_layers
+                        .iter()
+                        .filter(|layer| {
+                            !composed
+                                .left_out
+                                .iter()
+                                .any(|omitted| omitted.layer == layer.name)
+                        })
+                        .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
+                        .collect();
+                    (composed.served, kept)
+                })
+            });
         let deferred = crate::write_receipts::defer_selection(selection.clone());
         let body = if deferred {
             selection.untracked()
@@ -4784,17 +4788,23 @@ fn records_page(answered: Vec<serde_json::Value>, offset: usize) -> serde_json::
         not_shown: "not_shown",
         by_id: None,
     }
-    .compose("records", serde_json::json!({}), budget, |frame, count| {
-        frame.insert("count".into(), count.into());
-        let mut kept = serde_json::json!({ "records": window[..count].to_vec() });
-        wire::say_details_left_out(&mut kept, wire::Marks::Take);
-        for key in wire::DETAIL_NOTE_KEYS {
-            match kept.get(key) {
-                Some(note) => frame.insert((*key).into(), note.clone()),
-                None => frame.remove(*key),
-            };
-        }
-    })
+    .compose(
+        "records",
+        serde_json::json!({}),
+        budget,
+        |frame, selected| {
+            let count = selected.len();
+            frame.insert("count".into(), count.into());
+            let mut kept = serde_json::json!({ "records": window[..count].to_vec() });
+            wire::say_details_left_out(&mut kept, wire::Marks::Take);
+            for key in wire::DETAIL_NOTE_KEYS {
+                match kept.get(key) {
+                    Some(note) => frame.insert((*key).into(), note.clone()),
+                    None => frame.remove(*key),
+                };
+            }
+        },
+    )
     .served;
     // The first record is served whole however long it is, and this read says
     // nothing about its size.

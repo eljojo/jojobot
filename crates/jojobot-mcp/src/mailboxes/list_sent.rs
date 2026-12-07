@@ -340,7 +340,8 @@ impl Jojobot {
             not_shown: "not_shown",
             by_id: None,
         }
-        .compose("messages", core, budget, |frame, count| {
+        .compose("messages", core, budget, |frame, selected| {
+            let count = selected.len();
             let shown = &page[..count];
             frame.insert("count".into(), count.into());
             let pointer = (!(bodies || shown.is_empty() && withheld > 0))

@@ -61,6 +61,28 @@ impl StatusBar {
         self.0.contains_key("mail_pile")
     }
 
+    pub(crate) fn layers(
+        &self,
+        untaught: &std::collections::BTreeSet<String>,
+    ) -> Vec<crate::answer::compose::Layer> {
+        use crate::answer::compose::{Kind, Layer, Tier};
+        let mut bar = self.0.clone();
+        if !untaught.contains(MAIL_PILE_DOMAIN) {
+            bar.remove("mail_pile");
+        }
+        if bar.is_empty() {
+            return Vec::new();
+        }
+        vec![Layer::new(
+            STATUS_BAR,
+            Kind::Core,
+            Tier::High,
+            "read_mailbox",
+            serde_json::Value::Object(bar),
+        )]
+    }
+
+    #[cfg(test)]
     pub(crate) fn attach(
         &self,
         body: &mut serde_json::Value,
