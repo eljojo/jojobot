@@ -545,6 +545,58 @@ fn a_same_handle_call_is_a_move_only_to_another_parent() {
     assert_eq!(shapes(&moved), ["revised"]);
 }
 
+/// **A rename onto a name another kind wears needs its token and a reason**, and
+/// a move that keeps the handle is not screened for that resemblance.
+#[test]
+fn a_rename_refused_on_the_name_alone_needs_its_token_and_a_reason() {
+    let mut state = world();
+    for event in thing("k-spot", "place:leftorium", "Leftorium") {
+        apply(&mut state, &event);
+    }
+    let send = |token: Option<String>, reason: Option<&str>| {
+        let mut request = rename("place:leftorium", "document:homer");
+        request.token = token;
+        request.reason = reason.map(str::to_string);
+        prepare_rename(&state, &[], &request)
+    };
+    let Err(Declined::Blocked {
+        attempted,
+        candidates,
+    }) = send(None, None)
+    else {
+        panic!("the name is another kind's");
+    };
+    let token = crate::memory::guard::override_token(&attempted, &candidates);
+    for (sent, reason) in [
+        (Some(token.clone()), None),
+        (Some(token.clone()), Some(" ")),
+        (None, Some("not that person")),
+    ] {
+        assert!(
+            matches!(send(sent, reason), Err(Declined::Blocked { .. })),
+            "the reason {reason:?} beside that token does not lift the block"
+        );
+    }
+    send(Some(token), Some("not that person")).expect("both lift it");
+
+    for event in thing("k-twin", "document:homer", "Homer") {
+        apply(&mut state, &event);
+    }
+    let moved = prepare_rename(
+        &state,
+        &[],
+        &RenameRequest {
+            parent: Some(id("person:lisa")),
+            ..rename("document:homer", "document:homer")
+        },
+    )
+    .expect("a move that keeps the handle is not screened");
+    let [ClaimEvent::ObjectRevised { body, .. }] = moved.as_slice() else {
+        panic!("a move is one revision: {moved:?}");
+    };
+    assert_eq!(body.parent, Some(object("k-lisa")));
+}
+
 #[test]
 fn engine_issued_handles_are_refused_before_entity_lookup_on_both_sides() {
     let state = world();

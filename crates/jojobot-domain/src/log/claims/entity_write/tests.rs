@@ -541,6 +541,124 @@ fn a_creation_writes_the_object_and_binds_its_handle() {
     assert!(!body.archived);
 }
 
+/// The token a block would hand back.
+fn token_of(refusal: EntityRefusal) -> String {
+    let EntityRefusal::Blocked {
+        attempted,
+        candidates,
+    } = refusal
+    else {
+        panic!("a block: {refusal:?}");
+    };
+    crate::memory::guard::override_token(&EntityId(attempted), &candidates)
+}
+
+/// **A refusal on the name alone is lifted by its token with a reason, and by
+/// neither alone**, on a creation and on a relabel. A blank reason is none.
+#[test]
+fn a_name_alone_block_needs_its_token_and_a_reason_at_both_writes() {
+    let mut state = world();
+    for event in [
+        ClaimEvent::ObjectCreated {
+            object: object("k-spot"),
+            body: body("place", "Leftorium"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("k-spot"),
+            address: "place:leftorium".into(),
+        },
+    ] {
+        apply(&mut state, &event);
+    }
+    let create = |token: Option<String>, reason: Option<&str>| {
+        let mut new = new_entity("document:homer", "Homer");
+        new.override_token = token;
+        new.override_reason = reason.map(str::to_string);
+        prepare_add_entity(&state, &new, &object("k-new")).map(|(events, _)| events.len())
+    };
+    let relabel = |token: Option<String>, reason: Option<&str>| {
+        let patch = crate::memory::EntityPatch {
+            override_token: token,
+            override_reason: reason.map(str::to_string),
+            ..rename_to("Homer")
+        };
+        prepare_update_entity(&state, "place:leftorium", &patch, &bot())
+            .map(|(events, _)| events.len())
+    };
+    type Write<'a> = &'a dyn Fn(Option<String>, Option<&str>) -> Result<usize, EntityRefusal>;
+    for write in [&create as Write, &relabel as Write] {
+        let token = token_of(write(None, None).expect_err("the name is another kind's"));
+        for (sent, reason) in [
+            (Some(token.clone()), None),
+            (Some(token.clone()), Some("")),
+            (Some(token.clone()), Some("  ")),
+            (None, Some("not that person")),
+        ] {
+            assert!(
+                matches!(write(sent, reason), Err(EntityRefusal::Blocked { .. })),
+                "the reason {reason:?} beside that token does not lift the block"
+            );
+        }
+        write(Some(token), Some("not that person")).expect("both lift it");
+    }
+}
+
+/// **A colliding name or alias is lifted by its own token** and by no other.
+#[test]
+fn a_colliding_label_is_lifted_by_its_own_token_alone() {
+    let state = world();
+    let name = rename_to("Homer");
+    let alias = crate::memory::EntityPatch {
+        aliases: Some(vec!["Homer".into()]),
+        ..Default::default()
+    };
+    for patch in [name, alias] {
+        let edit = |token: Option<String>| {
+            let patch = crate::memory::EntityPatch {
+                override_token: token,
+                ..patch.clone()
+            };
+            prepare_update_entity(&state, "person:marge", &patch, &bot()).map(|(_, entity)| entity)
+        };
+        let token = token_of(edit(None).expect_err("Homer is worn"));
+        assert!(matches!(
+            edit(Some("0000000000000000".into())),
+            Err(EntityRefusal::Blocked { .. })
+        ));
+        let entity = edit(Some(token)).expect("its own token lifts it");
+        assert!(entity.name == "Homer" || entity.aliases == ["Homer"]);
+        assert_eq!(entity.id.as_str(), "person:marge");
+    }
+}
+
+/// A patch of the source alone applies it and keeps the name, and a miss on a
+/// near handle names the thing it nearly is.
+#[test]
+fn a_source_patch_keeps_the_name_and_a_near_miss_is_named() {
+    let state = world();
+    let patch = crate::memory::EntityPatch {
+        source: Some("crm-card".into()),
+        ..Default::default()
+    };
+    let (_, entity) = prepare_update_entity(&state, "person:marge", &patch, &bot())
+        .expect("a source edit is admitted");
+    assert_eq!(
+        (entity.source.as_str(), entity.name.as_str()),
+        ("crm-card", "Marge")
+    );
+    let Err(EntityRefusal::Unknown(_, nearest)) =
+        prepare_update_entity(&state, "bot:marge", &patch, &bot())
+    else {
+        panic!("an unknown handle is a miss");
+    };
+    assert!(
+        nearest
+            .iter()
+            .any(|near| near.handle.as_str() == "person:marge"),
+        "{nearest:?}"
+    );
+}
+
 /// `person:marge` bound to the app `alpha`, archived or not.
 fn bound_world(archived: bool) -> State {
     let mut state = world();
