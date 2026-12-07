@@ -565,11 +565,9 @@ impl Jojobot {
     /// transport's field.** What a spent request id stores is this text: the
     /// answer as the caller was told it, taken before it is shaped for the wire.
     pub(crate) async fn finish_unshaped(&self, answered: &mut CallToolResponse, sid: Option<&str>) {
-        // First, while the refusal is as the verb wrote it: it carries the mark
-        // that asks for the list of runs, and the mark is removed here.
-        self.add_in_flight(answered, sid).await;
         #[cfg(test)]
         if !crate::write_receipts::active() {
+            self.add_in_flight(answered, sid).await;
             self.add_status_bar(answered, sid).await;
         }
         // **What the session holds that changed since it was served**, told on

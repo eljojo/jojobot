@@ -153,11 +153,11 @@ impl crate::Jojobot {
         let crate::CallToolResponse::Complete(result) = answered else {
             return;
         };
-        let Some((selection, selected_caller)) = SINGLE_WRITE
-            .try_with(|call| call.as_ref().and_then(Call::take_selection))
-            .ok()
-            .flatten()
-        else {
+        let Some(call) = SINGLE_WRITE.try_with(Clone::clone).ok().flatten() else {
+            return;
+        };
+        let in_flight = self.in_flight_candidate(result, sid).await;
+        let Some((selection, selected_caller)) = call.take_selection(in_flight) else {
             return;
         };
         let selection = selection.with_status(self.status_bar_candidate(sid).await);
@@ -255,11 +255,14 @@ impl Call {
 
     pub(crate) fn take_selection(
         &self,
+        in_flight: Option<crate::orientation::in_flight::InFlight>,
     ) -> Option<(TeachingSelection, Option<crate::caller::Caller>)> {
         let mut pending = self.pending.lock().expect("a write receipt is poisoned");
         let body = pending.body.take()?;
         let layers = std::mem::take(&mut pending.layers);
-        let selection = if let Some(selection) = pending.selection.take() {
+        let selection = if let Some(in_flight) = in_flight {
+            TeachingSelection::answer(in_flight.answer(body)).with_layers(layers)
+        } else if let Some(selection) = pending.selection.take() {
             selection.with_layers(layers)
         } else if self.memory_write && body["success"] == true {
             let mut receipt = pending
@@ -1147,6 +1150,84 @@ mod tests {
         assert!(
             selected.get("over_budget").is_none(),
             "the final budget fits this core: {selected}"
+        );
+    }
+
+    #[tokio::test]
+    async fn s6_an_ended_keys_run_list_is_inside_the_final_floor() {
+        s6_ended_key_floor(true).await;
+    }
+
+    #[tokio::test]
+    async fn s6_a_direct_ended_key_refusal_keeps_its_run_list_and_floor() {
+        s6_ended_key_floor(false).await;
+    }
+
+    async fn s6_ended_key_floor(native: bool) {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_handler, owning};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let handler = mailbox_handler().quiet_after(jiff::SignedDuration::ZERO);
+        let old = owning(&handler, "epsilon").await;
+        let entry = serde_json::from_value(json!({
+            "sid": old, "entry": "read the hand-off", "focus": "the dispatch",
+        }))
+        .unwrap();
+        let written = json_of(&handler.journal(Parameters(entry)).await.unwrap());
+        assert_ne!(written["status"], "blocked", "{written}");
+        let run = handler.registry.lookup_key(&old).unwrap().name;
+        let resume = serde_json::from_value(json!({
+            "bot": "epsilon", "resume": run.as_str(), "brief": true,
+        }))
+        .unwrap();
+        let resumed = json_of(&handler.start_here(Parameters(resume)).await.unwrap());
+        assert_eq!(resumed["session"]["resumed"], true, "{resumed}");
+        assert!(handler.registry.retired(&old).is_some());
+
+        let request = serde_json::from_value(json!({
+            "name": "read_mailbox", "arguments": {"sid": old},
+        }))
+        .unwrap();
+        let call = if native {
+            Call::from_request(&request)
+        } else {
+            None
+        };
+        let body = SINGLE_WRITE
+            .scope(call, async {
+                CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: 0,
+                            ceiling: 1,
+                        }),
+                        async {
+                            let args = serde_json::from_value(json!({"sid": old})).unwrap();
+                            let result = handler.read_mailbox(Parameters(args)).await.unwrap();
+                            let mut answered = result.into();
+                            handler.finish(&mut answered, Some(&old), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the refusal completed");
+                            };
+                            assert!(result.meta.is_none());
+                            json_of(&result)
+                        },
+                    )
+                    .await
+            })
+            .await;
+        assert_eq!(body["status"], "blocked", "{body}");
+        assert_eq!(body["in_flight"]["next_call"]["tool"], "start_here");
+        assert!(body.get("ended_key").is_none());
+        let mut floor = body.clone();
+        let measured = floor.as_object_mut().unwrap().remove("over_budget");
+        assert_eq!(
+            measured,
+            Some(crate::answer::served_len(&floor).into()),
+            "the complete refusal, including its run list, is the measured floor: {body}",
         );
     }
 

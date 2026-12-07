@@ -79,56 +79,51 @@ pub(crate) fn pickup_of(
     }
 }
 
-/// How a dead-key refusal says its key ended. Carried on the refusal's body as
+/// How a dead-key refusal says its key ended. Carried in the refusal's metadata as
 /// [`ENDED_KEY`] until `finish` reads it, and never shipped.
 pub(crate) const ENDED_KEY: &str = "ended_key";
 
 /// Mark a refusal as the answer to a key that stopped opening its run: `kind` is
 /// `retired` for a key a resume, a wrap or an exchange replaced, or the state a
 /// closed run reached.
-pub(crate) fn mark_ended_key(result: CallToolResult, kind: &str) -> CallToolResult {
-    let mut result = result;
-    for block in &mut result.content {
-        let Some(text) = block.as_text() else {
-            continue;
-        };
-        let Ok(serde_json::Value::Object(mut body)) =
-            serde_json::from_str::<serde_json::Value>(&text.text)
-        else {
-            continue;
-        };
-        body.insert(ENDED_KEY.into(), kind.into());
-        *block = ContentBlock::text(
-            crate::write_receipts::native_receipt(&serde_json::Value::Object(body)).to_string(),
-        );
-        break;
-    }
+pub(crate) fn mark_ended_key(mut result: CallToolResult, kind: &str) -> CallToolResult {
     result
+        .meta
+        .get_or_insert_with(Default::default)
+        .0
+        .insert(ENDED_KEY.into(), kind.into());
+    result
+}
+
+fn take_ended_key(result: &mut CallToolResult) -> Option<String> {
+    let ended = result.meta.as_mut()?.0.remove(ENDED_KEY);
+    if result.meta.as_ref().is_some_and(|meta| meta.0.is_empty()) {
+        result.meta = None;
+    }
+    ended.and_then(|value| value.as_str().map(str::to_string))
 }
 
 /// **The refusal as `finish` leaves it when it has nothing to add**: the mark
 /// removed. The snapshot of every refusal shows this, because the mark is never
 /// shipped.
 #[cfg(test)]
-pub(crate) fn unmarked(result: CallToolResult) -> CallToolResult {
-    let mut result = result;
-    for block in &mut result.content {
-        let Some(text) = block.as_text() else {
-            continue;
-        };
-        let Ok(serde_json::Value::Object(mut body)) =
-            serde_json::from_str::<serde_json::Value>(&text.text)
-        else {
-            continue;
-        };
-        body.remove(ENDED_KEY);
-        *block = ContentBlock::text(serde_json::Value::Object(body).to_string());
-        break;
-    }
+pub(crate) fn unmarked(mut result: CallToolResult) -> CallToolResult {
+    take_ended_key(&mut result);
     result
 }
 
 impl Jojobot {
+    pub(crate) async fn in_flight_candidate(
+        &self,
+        result: &mut CallToolResult,
+        sid: Option<&str>,
+    ) -> Option<InFlight> {
+        let ended = take_ended_key(result)?;
+        let (bot, wrapped) = self.bot_of_ended_key(sid?.trim(), &ended)?;
+        let listed = self.in_flight_of(&bot, wrapped).await?;
+        Some(InFlight { bot, listed })
+    }
+
     /// **Say what is in flight on a refusal for a key that stopped opening its
     /// run**, and remove the mark that asked for it.
     ///
@@ -136,32 +131,30 @@ impl Jojobot {
     /// registry remembers the bot) and a live key whose run closed. A key
     /// jojobot never held names no bot, so it carries no mark and is left
     /// exactly as the verb wrote it.
-    // TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, all ended-key tool refusals.
+    #[cfg(test)]
     pub(crate) async fn add_in_flight(&self, answered: &mut CallToolResponse, sid: Option<&str>) {
         let CallToolResponse::Complete(result) = answered else {
+            return;
+        };
+        let Some(candidate) = self.in_flight_candidate(result, sid).await else {
             return;
         };
         for block in &mut result.content {
             let Some(text) = block.as_text() else {
                 continue;
             };
-            let Ok(serde_json::Value::Object(mut body)) =
+            let Ok(body @ serde_json::Value::Object(_)) =
                 serde_json::from_str::<serde_json::Value>(&text.text)
             else {
                 continue;
             };
-            let Some(ended) = body.remove(ENDED_KEY) else {
-                continue;
-            };
-            let ended = ended.as_str().unwrap_or_default().to_string();
-            if let Some(raw) = sid.map(str::trim)
-                && let Some((bot, wrapped)) = self.bot_of_ended_key(raw, &ended)
-                && let Some(listed) = self.in_flight_of(&bot, wrapped).await
-            {
-                self.say_how_to_go_on(&mut body, &bot, &listed);
-                body.insert("in_flight".into(), listed);
-            }
-            *block = ContentBlock::text(serde_json::Value::Object(body).to_string());
+            let body = crate::answer::compose::compose(
+                &candidate.answer(body),
+                crate::settings::budget(),
+                &Default::default(),
+            )
+            .served;
+            *block = ContentBlock::text(body.to_string());
             return;
         }
     }
@@ -246,14 +239,19 @@ impl Jojobot {
         }
         Some(listed)
     }
+}
 
-    /// The sentence a refusal gains: the one call that goes on, and what it costs.
-    fn say_how_to_go_on(
-        &self,
-        body: &mut serde_json::Map<String, serde_json::Value>,
-        bot: &EntityId,
-        listed: &serde_json::Value,
-    ) {
+pub(crate) struct InFlight {
+    bot: EntityId,
+    listed: serde_json::Value,
+}
+
+impl InFlight {
+    /// The complete refusal, including the call that goes on and its cost.
+    pub(crate) fn answer(&self, mut body: serde_json::Value) -> crate::answer::compose::Answer {
+        use crate::answer::compose::{Answer, Kind, Layer, Tier};
+        let bot = &self.bot;
+        let listed = &self.listed;
         let resume = listed["next_call"]["arguments"]["resume"]
             .as_str()
             .unwrap_or(sid::NEW);
@@ -276,6 +274,24 @@ impl Jojobot {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
-        body.insert("how_to_proceed".into(), format!("{how} {sentence}").into());
+        body.as_object_mut()
+            .expect("a refusal")
+            .remove("how_to_proceed");
+        Answer::from_selected(body).with_layers(&[
+            Layer::new(
+                "how_to_proceed",
+                Kind::Core,
+                Tier::High,
+                "start_here",
+                format!("{how} {sentence}").into(),
+            ),
+            Layer::new(
+                "in_flight",
+                Kind::Core,
+                Tier::High,
+                "start_here",
+                listed.clone(),
+            ),
+        ])
     }
 }
