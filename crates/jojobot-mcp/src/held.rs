@@ -348,6 +348,7 @@ impl HeldMessages {
 
 /// The store reads needed to render held effects without changing the ledger.
 struct HeldProjection {
+    search: bool,
     reship: bool,
     collapsible: bool,
     held_before: Vec<(Held, Version)>,
@@ -364,6 +365,7 @@ struct HeldProjection {
 impl HeldProjection {
     fn project(&self, body: &mut Value) -> HeldDelivery {
         let Self {
+            search,
             reship,
             collapsible,
             held_before,
@@ -379,19 +381,38 @@ impl HeldProjection {
         let shapes_before_collapse = collapse::shapes_in(body);
         #[cfg(any(test, feature = "testing"))]
         let values_before_collapse = collapse::values_in(body);
-        let mut moved = moved.clone();
+        let served = served_in(if *search { &body["results"] } else { body });
+        let served_now: Vec<_> = served_now
+            .iter()
+            .filter(|(what, _)| served.contains(what))
+            .cloned()
+            .collect();
+        let told: Vec<_> = told
+            .iter()
+            .filter(|(what, _)| !served.contains(what))
+            .cloned()
+            .collect();
+        let mut moved: Vec<_> = moved
+            .iter()
+            .filter(|(what, _)| !served.contains(what))
+            .cloned()
+            .collect();
         // **Decided before the answer is held in turn**: what the session held
         // before this call, at the version it stands at now, is not shipped again.
         let collapsed = if *reship || !*collapsible {
             0
         } else {
-            let unchanged = collapse::unchanged(held_before, served_now);
+            let unchanged = collapse::unchanged(held_before, &served_now);
             #[cfg(any(test, feature = "testing"))]
             collapse::assert_received(body, &unchanged, held_shapes, held_values, verb);
             collapse::collapse(body, &unchanged, held_shapes)
         };
-        let received =
-            collapse::received(held_before, held_shapes, served_now, shapes_before_collapse);
+        let received = collapse::received(
+            held_before,
+            held_shapes,
+            &served_now,
+            shapes_before_collapse,
+        );
         // **A held thing that moved without being served has new text the session
         // was not handed**, whether another session or this one wrote it, so what
         // it had received of it starts again.
@@ -405,13 +426,13 @@ impl HeldProjection {
             .iter()
             .map(|(what, _)| (what.clone(), crate::seen::PartValues::new()))
             .chain(collapse::received_values(
-                &collapse::unchanged(held_before, served_now),
+                &collapse::unchanged(held_before, &served_now),
                 held_values,
                 values_before_collapse,
             ))
             .collect();
         moved.extend(served_now.iter().cloned());
-        let notices = notices_to_send(told);
+        let notices = notices_to_send(&told);
         let changed = !notices.is_empty() || collapsed > 0;
         if !notices.is_empty() {
             body[HELD_CHANGED] = Value::Array(notices);
@@ -828,13 +849,16 @@ impl Jojobot {
         let messages = self
             .held_messages(held.iter().map(|(what, _)| what).chain(served.iter()))
             .await;
+        let mut current = std::collections::HashMap::new();
+        for what in held.iter().map(|(what, _)| what).chain(served.iter()) {
+            if !current.contains_key(what) {
+                current.insert(what.clone(), self.version_of(what, &messages).await);
+            }
+        }
         let mut told: Vec<(Held, Value)> = Vec::new();
         let mut moved: Vec<(Held, Version)> = Vec::new();
         for (what, was) in &held {
-            if served.contains(what) {
-                continue;
-            }
-            let Some(now) = self.version_of(what, &messages).await else {
+            let Some(now) = current.get(what).cloned().flatten() else {
                 // **A held message no card answers for may have been quarantined**:
                 // its history still answers, and the session must stop believing
                 // it is owed.
@@ -864,7 +888,7 @@ impl Jojobot {
         }
         let mut served_now: Vec<(Held, Version)> = Vec::new();
         for what in served {
-            let Some(version) = self.version_of(&what, &messages).await else {
+            let Some(version) = current.get(&what).cloned().flatten() else {
                 continue;
             };
             if let Held::Entity(handle) = &what
@@ -893,6 +917,7 @@ impl Jojobot {
             served_now.push((what, version));
         }
         HeldProjection {
+            search,
             reship,
             collapsible,
             held_before,
@@ -1154,6 +1179,145 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
+
+    #[tokio::test]
+    async fn s6_held_projection_uses_only_selected_messages_and_delivered_news() {
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (jojobot, _) = mailbox_world();
+        let reader = owning(&jojobot, "otto").await;
+        let recipient = owning(&jojobot, "gamma").await;
+        let run = jojobot.caller(Some(&reader)).unwrap().unwrap().sid;
+        let older = send(&jojobot, "gamma", "otto", "first errand").await;
+        let newer = send(&jojobot, "gamma", "otto", "second errand").await;
+        let old_ids = [
+            older["id"].as_str().unwrap().to_string(),
+            newer["id"].as_str().unwrap().to_string(),
+        ];
+        let mut first = jojobot
+            .list_sent(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "sid": reader, "include_bodies": true,
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap()
+            .into();
+        jojobot.finish(&mut first, Some(&reader), false).await;
+        let before = jojobot.registry.held_by(run.as_str());
+        for id in &old_ids {
+            assert!(before.iter().any(|(what, version)| {
+                what == &Held::Message(id.clone()) && version == &Version::Message("new".into())
+            }));
+        }
+        let read = jojobot
+            .read_mailbox(Parameters(
+                serde_json::from_value(serde_json::json!({"sid": recipient})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(json_of(&read)["count"], 2);
+        for id in &old_ids {
+            let processed = jojobot
+                .mark_processed(Parameters(
+                    serde_json::from_value(serde_json::json!({
+                        "sid": recipient, "message_id": id,
+                    }))
+                    .unwrap(),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(json_of(&processed)["state"], "processed");
+        }
+        let fresh = send(&jojobot, "gamma", "otto", "third errand").await;
+        let candidates = json_of(
+            &jojobot
+                .list_sent(Parameters(
+                    serde_json::from_value(serde_json::json!({
+                        "sid": reader, "include_bodies": true,
+                    }))
+                    .unwrap(),
+                ))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(candidates["messages"].as_array().map(Vec::len), Some(3));
+        assert_eq!(candidates["messages"][0]["id"], fresh["id"]);
+        for id in &old_ids {
+            assert!(
+                candidates["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| {
+                        row["id"].as_str() == Some(id.as_str()) && row["state"] == "processed"
+                    })
+            );
+        }
+        let selected = json_of(
+            &jojobot
+                .list_sent(Parameters(
+                    serde_json::from_value(serde_json::json!({
+                        "sid": reader, "include_bodies": true, "offset": 1, "limit": 1,
+                    }))
+                    .unwrap(),
+                ))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(selected["messages"].as_array().map(Vec::len), Some(1));
+        let selected_id = selected["messages"][0]["id"].as_str().unwrap();
+        assert!(old_ids.iter().any(|id| id == selected_id));
+        let omitted = old_ids.iter().find(|id| *id != selected_id).unwrap();
+        assert!(!served_in(&selected).contains(&Held::Message(omitted.clone())));
+        assert!(
+            !served_in(&selected).contains(&Held::Message(fresh["id"].as_str().unwrap().into()))
+        );
+        assert_eq!(jojobot.registry.held_by(run.as_str()), before);
+        let projection = jojobot
+            .sample_held_changed(&candidates, run.as_str(), HeldMarks::default())
+            .await;
+        let mut trial = selected.clone();
+        let discarded = projection.project(&mut trial);
+        assert!(
+            trial[HELD_CHANGED].as_array().is_some_and(|notices| {
+                notices.iter().any(|notice| {
+                    notice["message"].as_str() == Some(omitted.as_str())
+                        && notice["state"] == "processed"
+                })
+            }),
+            "the omitted candidate still owes its notice: {trial}"
+        );
+        assert!(
+            !trial[HELD_CHANGED]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|notice| { notice["message"].as_str() == Some(selected_id) })
+        );
+        assert_eq!(jojobot.registry.held_by(run.as_str()), before);
+        drop(discarded);
+        let mut delivered = selected.clone();
+        let delivery = projection.project(&mut delivered);
+        assert_eq!(delivered[HELD_CHANGED], trial[HELD_CHANGED]);
+        assert_eq!(jojobot.registry.held_by(run.as_str()), before);
+        delivery.acknowledge(&jojobot, run.as_str());
+        let after = jojobot.registry.held_by(run.as_str());
+        assert!(
+            !after
+                .iter()
+                .any(|(what, _)| { what == &Held::Message(fresh["id"].as_str().unwrap().into()) }),
+            "the unseen candidate must not be held: {after:?}"
+        );
+        for id in &old_ids {
+            assert!(after.iter().any(|(what, version)| {
+                what == &Held::Message(id.clone())
+                    && version == &Version::Message("processed".into())
+            }));
+        }
+    }
 
     #[tokio::test]
     async fn s6_preparing_a_held_notice_does_not_acknowledge_an_unsent_answer() {
