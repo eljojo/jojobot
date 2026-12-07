@@ -101,7 +101,23 @@ pub(crate) fn search_answer(mut result: CallToolResult) -> CallToolResult {
     result
 }
 
-fn take_marks(result: &mut CallToolResult) -> (bool, bool, bool) {
+#[derive(Default)]
+struct HeldMarks {
+    search: bool,
+    reship: bool,
+    collapsible: bool,
+    #[cfg(any(test, feature = "testing"))]
+    verb: String,
+}
+
+fn take_marks(result: &mut CallToolResult) -> HeldMarks {
+    #[cfg(any(test, feature = "testing"))]
+    let verb = result
+        .meta
+        .as_mut()
+        .and_then(|meta| meta.0.remove(VERB))
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".into());
     let search = result
         .meta
         .as_mut()
@@ -120,7 +136,13 @@ fn take_marks(result: &mut CallToolResult) -> (bool, bool, bool) {
     if result.meta.as_ref().is_some_and(|meta| meta.0.is_empty()) {
         result.meta = None;
     }
-    (search, reship, collapsible)
+    HeldMarks {
+        search,
+        reship,
+        collapsible,
+        #[cfg(any(test, feature = "testing"))]
+        verb,
+    }
 }
 
 /// The state a quarantined message is told as.
@@ -321,6 +343,24 @@ impl HeldMessages {
             })
             .await
             .as_ref()
+    }
+}
+
+/// A prepared answer changes the held ledger only when it is delivered.
+struct HeldDelivery {
+    changed: bool,
+    versions: Vec<(Held, Version)>,
+    shapes: Vec<(Held, crate::seen::Shape)>,
+    #[cfg(any(test, feature = "testing"))]
+    values: Vec<(Held, crate::seen::PartValues)>,
+}
+
+impl HeldDelivery {
+    fn acknowledge(self, jojobot: &Jojobot, me: &str) {
+        jojobot.registry.note_held(me, self.versions);
+        jojobot.registry.note_shapes(me, self.shapes);
+        #[cfg(any(test, feature = "testing"))]
+        jojobot.registry.note_values(me, self.values);
     }
 }
 
@@ -638,14 +678,7 @@ impl Jojobot {
         let CallToolResponse::Complete(result) = answered else {
             return;
         };
-        #[cfg(any(test, feature = "testing"))]
-        let verb = result
-            .meta
-            .as_mut()
-            .and_then(|meta| meta.0.remove(VERB))
-            .and_then(|value| value.as_str().map(str::to_string))
-            .unwrap_or_else(|| "unknown".into());
-        let (search, reship, collapsible) = take_marks(result);
+        let marks = take_marks(result);
         let Ok(Some(caller)) = self.caller(sid) else {
             return;
         };
@@ -666,16 +699,38 @@ impl Jojobot {
         if !body.is_object() {
             return;
         }
-        let served = served_in(if search { &body["results"] } else { &body });
-        let shapes_before_collapse = collapse::shapes_in(&body);
+        let delivery = self.prepare_held_changed(&mut body, &me, marks).await;
+        let changed = delivery.changed;
+        delivery.acknowledge(self, &me);
+        if changed {
+            result.content[at] = ContentBlock::text(body.to_string());
+        }
+    }
+
+    /// Read versions and build the notice without acknowledging an unsent answer.
+    async fn prepare_held_changed(
+        &self,
+        body: &mut Value,
+        me: &str,
+        marks: HeldMarks,
+    ) -> HeldDelivery {
+        let HeldMarks {
+            search,
+            reship,
+            collapsible,
+            #[cfg(any(test, feature = "testing"))]
+            verb,
+        } = marks;
+        let served = served_in(if search { &body["results"] } else { body });
+        let shapes_before_collapse = collapse::shapes_in(body);
         #[cfg(any(test, feature = "testing"))]
-        let values_before_collapse = collapse::values_in(&body);
+        let values_before_collapse = collapse::values_in(body);
         let scope = if search {
             self.search_news_scope(&body["results"], &served).await
         } else {
             Vec::new()
         };
-        let held_before = self.registry.held_by(&me);
+        let held_before = self.registry.held_by(me);
         let held: Vec<_> = held_before
             .iter()
             .filter(|(what, _)| !search || scope.contains(what))
@@ -694,7 +749,7 @@ impl Jojobot {
                 // **A held message no card answers for may have been quarantined**:
                 // its history still answers, and the session must stop believing
                 // it is owed.
-                match self.quarantine_news(what, was, &me).await {
+                match self.quarantine_news(what, was, me).await {
                     Some(Some(notice)) => {
                         told.push((what.clone(), notice));
                         moved.push((what.clone(), Version::Message(QUARANTINED.into())));
@@ -707,7 +762,7 @@ impl Jojobot {
             if now == *was {
                 continue;
             }
-            match self.what_changed(what, was, &now, &me).await {
+            match self.what_changed(what, was, &now, me).await {
                 Changed::Told(notice) => {
                     told.push((what.clone(), notice));
                     moved.push((what.clone(), Self::held_after_moving(was, now)));
@@ -750,16 +805,16 @@ impl Jojobot {
         }
         // **Decided before the answer is held in turn**: what the session held
         // before this call, at the version it stands at now, is not shipped again.
-        let held_shapes = self.registry.shapes_by(&me);
+        let held_shapes = self.registry.shapes_by(me);
         #[cfg(any(test, feature = "testing"))]
-        let held_values = self.registry.values_by(&me);
+        let held_values = self.registry.values_by(me);
         let collapsed = if reship || !collapsible {
             0
         } else {
             let unchanged = collapse::unchanged(&held_before, &served_now);
             #[cfg(any(test, feature = "testing"))]
-            collapse::assert_received(&body, &unchanged, &held_shapes, &held_values, &verb);
-            collapse::collapse(&mut body, &unchanged, &held_shapes)
+            collapse::assert_received(body, &unchanged, &held_shapes, &held_values, &verb);
+            collapse::collapse(body, &unchanged, &held_shapes)
         };
         let received = collapse::received(
             &held_before,
@@ -786,18 +841,18 @@ impl Jojobot {
             ))
             .collect();
         moved.extend(served_now);
-        self.registry.note_held(&me, moved);
-        self.registry.note_shapes(&me, received);
-        #[cfg(any(test, feature = "testing"))]
-        self.registry.note_values(&me, values);
         let notices = notices_to_send(&told);
-        if notices.is_empty() && collapsed == 0 {
-            return;
-        }
+        let changed = !notices.is_empty() || collapsed > 0;
         if !notices.is_empty() {
             body[HELD_CHANGED] = Value::Array(notices);
         }
-        result.content[at] = ContentBlock::text(body.to_string());
+        HeldDelivery {
+            changed,
+            versions: moved,
+            shapes: received,
+            #[cfg(any(test, feature = "testing"))]
+            values,
+        }
     }
 
     /// **Whether the blocks an answer carries for a thing are still what a read of
@@ -1047,6 +1102,90 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
+
+    #[tokio::test]
+    async fn s6_preparing_a_held_notice_does_not_acknowledge_an_unsent_answer() {
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let jojobot = handler();
+        let reader = crate::mailboxes::testing::owning(&jojobot, "otto").await;
+        let writer = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
+        let run = jojobot.caller(Some(&reader)).unwrap().unwrap().sid;
+        ensure(&jojobot, "person:homer").await;
+        let claim =
+            address_of(&capture_ok(&jojobot, capture_args("person:homer", "likes donuts")).await);
+        let mut read = jojobot
+            .recall(Parameters(RecallArgs {
+                sid: Some(reader.clone()),
+                ..recall_args("person:homer")
+            }))
+            .await
+            .unwrap()
+            .into();
+        jojobot.add_held_changed(&mut read, Some(&reader)).await;
+        jojobot
+            .update_fact(Parameters(UpdateFactArgs {
+                sid: Some(writer),
+                content: Some("likes donuts and beer".into()),
+                provenance: Some("inference".into()),
+                ..update_args(&claim)
+            }))
+            .await
+            .unwrap();
+        let quiet = jojobot
+            .read_mailbox(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "sid": reader, "counts_only": true,
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        let before = jojobot.registry.held_by(run.as_str());
+        assert!(
+            before
+                .iter()
+                .any(|(what, _)| what == &Held::Claim(claim.clone())),
+            "the recall must actually serve the claim: held={before:?}; recall={}",
+            body_in(&read),
+        );
+        let mut first = json_of(&quiet);
+        let unsent = jojobot
+            .prepare_held_changed(&mut first, run.as_str(), HeldMarks::default())
+            .await;
+        assert!(
+            first[HELD_CHANGED].as_array().is_some_and(|notices| {
+                notices.iter().any(|notice| {
+                    notice["claims_edited"]
+                        .as_array()
+                        .is_some_and(|claims| claims.contains(&Value::String(claim.clone())))
+                })
+            }),
+            "the actual edited claim is named: {first}"
+        );
+        assert_eq!(
+            jojobot.registry.held_by(run.as_str()),
+            before,
+            "preparing an unsent notice must not advance the held ledger"
+        );
+        drop(unsent);
+        let mut next = json_of(&quiet);
+        let delivered = jojobot
+            .prepare_held_changed(&mut next, run.as_str(), HeldMarks::default())
+            .await;
+        assert_eq!(
+            next[HELD_CHANGED], first[HELD_CHANGED],
+            "a discarded answer leaves its notice for the next one"
+        );
+        delivered.acknowledge(&jojobot, run.as_str());
+        assert_ne!(jojobot.registry.held_by(run.as_str()), before);
+        let mut after = json_of(&quiet);
+        let acknowledged = jojobot
+            .prepare_held_changed(&mut after, run.as_str(), HeldMarks::default())
+            .await;
+        assert!(after.get(HELD_CHANGED).is_none(), "{after}");
+        acknowledged.acknowledge(&jojobot, run.as_str());
+    }
 
     #[tokio::test]
     async fn collapse_guard_accepts_both_received_forms_of_each_graph_root() {
