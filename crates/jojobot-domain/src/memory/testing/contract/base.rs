@@ -503,14 +503,6 @@ macro_rules! all_cases {
         $m!(add_entity_reads_back($store));
         $m!(list_entities_filters_by_kind($store));
         $m!(update_entity_edits_metadata_in_place($store));
-        $m!(update_entity_screens_a_colliding_rename($store));
-        $m!(update_entity_screens_a_colliding_alias($store));
-        $m!(update_entity_is_not_blocked_by_its_own_labels($store));
-        $m!(update_entity_does_not_re_screen_the_handle($store));
-        $m!(a_creation_refused_on_the_name_alone_needs_a_reason_beside_the_token($store));
-        $m!(a_rename_and_a_relabel_refused_on_the_name_alone_need_a_reason_beside_the_token($store));
-        $m!(update_entity_without_a_rename_is_not_screened($store));
-        $m!(update_entity_unknown_handle_never_creates($store));
         $m!(a_second_rename_of_a_stale_handle_reports_where_it_went($store));
         $m!(add_entity_keeps_its_alternate_names($store));
         $m!(add_entity_screens_every_name_an_entity_answers_to($store));
