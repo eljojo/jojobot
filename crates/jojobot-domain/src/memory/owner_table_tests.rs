@@ -841,3 +841,21 @@ fn a_new_entity_is_refused_by_the_clause_it_breaks() {
         Err(MemoryError::InvalidSubject(_))
     ));
 }
+
+/// **A reserved field key is refused by name**, and the words an edge is drawn
+/// with are ordinary keys of a claim's own fields.
+#[test]
+fn a_reserved_field_key_is_refused_by_name_and_the_edge_words_are_not_reserved() {
+    let one = |key: &str| BTreeMap::from([(key.to_string(), "a value".to_string())]);
+    for reserved in [RETRACTS, MERGED_FROM] {
+        let refused = validate_fields(&one(reserved));
+        let Err(MemoryError::InvalidFact(reason)) = refused else {
+            panic!("{reserved} is jojobot's to write: {refused:?}");
+        };
+        assert!(reason.contains(reserved), "{reason}");
+        assert!(reason.contains("record"), "{reason}");
+    }
+    for ordinary in ["kind", "type", "ref"] {
+        assert_eq!(validate_fields(&one(ordinary)), Ok(()), "{ordinary}");
+    }
+}

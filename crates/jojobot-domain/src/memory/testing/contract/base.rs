@@ -529,7 +529,6 @@ macro_rules! all_cases {
         $m!(an_archived_thought_frees_its_slot($store));
         $m!(a_dropped_thoughts_edge_survives_the_pointers_own_rename($store));
         $m!(every_edge_shape_reads_back($store));
-        $m!(a_wrong_kind_edge_object_is_refused($store));
         $m!(an_edge_object_is_screened_by_the_guard($store));
         $m!(update_fact_attaches_an_edge($store));
         $m!(update_fact_sets_and_clears_a_field($store));
@@ -544,8 +543,6 @@ macro_rules! all_cases {
         $m!(each_write_of_a_claim_records_its_own_moment($store));
 
         $m!(a_records_fields_survive_capture($store));
-        $m!(a_records_ref_is_screened_by_the_guard($store));
-        $m!(a_reserved_field_key_is_refused($store));
         $m!(retracting_a_record_marks_it_and_records_why($store));
         $m!(a_retraction_is_one_way($store));
         $m!(the_retraction_marker_is_not_one_of_the_things_fields($store));
