@@ -510,8 +510,6 @@ macro_rules! all_cases {
         $m!(a_full_rooms_refusal_serves_each_thought_whole($store));
         $m!(a_claim_made_after_a_merge_gets_an_id_nobody_holds($store));
         $m!(a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key($store));
-        $m!(the_ceiling_guard_reads_the_fold_across_every_edit_and_retract_path($store));
-        $m!(update_fact_drawing_a_connection_edge_into_a_full_room_is_refused($store));
         $m!(a_thoughts_details_count_against_its_body_cap($store));
         $m!(a_thing_cannot_set_its_own_thought_body_cap_either($store));
         $m!(an_edit_to_a_thought_already_in_an_over_capacity_room_still_lands($store));

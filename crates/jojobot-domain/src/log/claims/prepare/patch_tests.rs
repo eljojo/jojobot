@@ -335,6 +335,98 @@ fn a_thought_the_edit_makes_takes_a_seat_the_claim_beside_it_finds_held() {
     );
 }
 
+/// **An edit or a retraction that moves a bot's own ceiling is refused for that
+/// bot and lands for another**, whichever way it moves the fold: a key padded
+/// with a space, a cleared key, an archive or a retraction of the claim that
+/// holds it, and the other ceilings a bot would grant itself.
+#[test]
+fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
+    // Both claims are inferences, so an edit meets the ceiling and not the rule
+    // for testimony.
+    let inferred = |address: &str| ClaimBody {
+        provenance: Provenance::Inference,
+        standing: Standing::Open,
+        ..claim(address, "bot:alpha", "a claim about alpha", 1)
+    };
+    let mut state = replay(&[
+        ClaimEvent::ObjectCreated {
+            object: object("bot:alpha"),
+            body: body("bot", "Alpha"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("bot:alpha"),
+            address: "bot:alpha".to_string(),
+        },
+        created("r1", inferred("f1")),
+        write("r1", "bot:alpha", "thought_capacity", 1, "2"),
+        created("p1", inferred("f9")),
+    ]);
+    super::super::tests::declare_shipped_kinds(&mut state);
+    let set = |key: &str| FactPatch {
+        fields: [(key.to_string(), "5".to_string())].into(),
+        sets: [key.to_string()].into(),
+        ..FactPatch::default()
+    };
+    let cleared = FactPatch {
+        clear_fields: vec!["thought_capacity".into()],
+        ..FactPatch::default()
+    };
+    let archived = FactPatch {
+        status: Some(crate::memory::FactStatus::Archived),
+        ..FactPatch::default()
+    };
+    // `f9` holds no key; `f1` holds the bot's capacity.
+    for (address, patch, retraction, moved) in [
+        (
+            "bot:alpha#f9",
+            set(" thought_capacity"),
+            false,
+            "thought_capacity",
+        ),
+        ("bot:alpha#f9", set("rule_seats"), false, "rule_seats"),
+        ("bot:alpha#f9", set("claims_role"), false, "claims_role"),
+        ("bot:alpha#f1", cleared, false, "thought_capacity"),
+        ("bot:alpha#f1", archived.clone(), false, "thought_capacity"),
+        ("bot:alpha#f1", archived, true, "thought_capacity"),
+    ] {
+        let mut asked = request(address, patch);
+        asked.retraction = retraction;
+        asked.door.actor = Actor::Bot(EntityId("bot:alpha".into()));
+        let refused = prepare_patch(&state, &[], &asked);
+        assert!(
+            matches!(&refused, Err(Refusal::Unlicensed(MemoryError::KeyNotYours { key, .. }))
+                if key == moved),
+            "{moved} {retraction}: {refused:?}"
+        );
+        asked.door.actor = Actor::Bot(EntityId("bot:beta".into()));
+        let admitted = prepare_patch(&state, &[], &asked);
+        assert!(admitted.is_ok(), "{moved} {retraction}: {admitted:?}");
+    }
+}
+
+/// **An edit that draws a connection edge makes a thought, and a full room
+/// refuses it**; a room with a seat free takes it.
+#[test]
+fn an_edit_that_makes_a_thought_is_refused_by_a_full_room() {
+    for (kept, full) in [(2, true), (1, false)] {
+        let state = room_with_a_plain_claim(kept);
+        let draw = FactPatch {
+            edge: Some(Edge {
+                shape: EdgeShape::Connection,
+                object: EntityId("bot:alpha".to_string()),
+            }),
+            ..FactPatch::default()
+        };
+        let answer = prepare_patch(&state, &[], &request("bot:alpha#f9", draw));
+        assert_eq!(
+            matches!(answer, Err(Refusal::RoomFull { .. })),
+            full,
+            "{kept}: {answer:?}"
+        );
+        assert_eq!(answer.is_ok(), !full, "{kept}: {answer:?}");
+    }
+}
+
 /// **The account of a retraction names the claim it takes back**, under a key only
 /// jojobot writes, and says why when the caller did. A claim already taken back
 /// and one that names nothing are refused before any account exists.

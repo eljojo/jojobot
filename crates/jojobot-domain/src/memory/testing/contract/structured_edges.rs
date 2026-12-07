@@ -337,6 +337,12 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
             matches!(&refused, MemoryError::KeyNotYours { key: held, .. } if held == key),
             "expected KeyNotYours naming {key}, got {refused:?}"
         );
+        let kept = store.fields(&bot).await.expect("the settings");
+        assert_eq!(
+            kept.get(key),
+            None,
+            "a refused edit lands nothing: {kept:?}"
+        );
         store
             .update_fact(&record.address(), patch, &other_caller())
             .await
@@ -346,264 +352,6 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
         let fields = store.fields(&bot).await.expect("the changed setting");
         assert_eq!(fields.get(key).map(String::as_str), Some(value));
     }
-}
-
-/// **The ceiling guard reads the FOLD, not the key this write spells.**
-/// Four paths change a subject's own folded [`THOUGHT_CAPACITY`] without
-/// naming the key the way a fresh capture does: whitespace around the key,
-/// [`FactPatch::clear_fields`], a status flip to archived, and a retraction.
-/// Each is refused for the caller who owns the handle, and lands for
-/// another identity making the same change — proving the guard reads who is
-/// calling, not merely what changed.
-pub async fn the_ceiling_guard_reads_the_fold_across_every_edit_and_retract_path(
-    store: &LogMemory,
-) {
-    let bot = EntityId("bot:contract-ceiling-fold".into());
-    ensure(store, &bot).await;
-
-    // Path 1: a key that differs from the ceiling's only by whitespace.
-    // `apply_patch` trims the key before it lands, so the fold sees
-    // `THOUGHT_CAPACITY` even though this write never spells it exactly.
-    let whitespace_target = capture(
-        store,
-        NewFact::about(
-            bot.clone(),
-            "nothing to do with capacity yet",
-            date(2026, 8, 1),
-        ),
-    )
-    .await;
-    let whitespace_patch = state_patch(FactPatch {
-        fields: [(format!(" {THOUGHT_CAPACITY}"), "5".to_string())]
-            .into_iter()
-            .collect(),
-        ..Default::default()
-    });
-    let refused = store
-        .update_fact(&whitespace_target.address(), whitespace_patch.clone(), &bot)
-        .await
-        .expect_err("a whitespace-padded ceiling key must still be refused for its own subject");
-    assert!(
-        matches!(refused, MemoryError::KeyNotYours { .. }),
-        "expected KeyNotYours, got {refused:?}"
-    );
-    store
-        .update_fact(
-            &whitespace_target.address(),
-            whitespace_patch,
-            &other_caller(),
-        )
-        .await
-        .expect("the same change lands for another identity")
-        .written()
-        .expect("the guard must not block another identity's write");
-
-    // Path 2: `clear_fields`, which names the key to take off rather than a
-    // new value — the raw-write guard this replaces only ever read `fields`.
-    let cleared = capture(
-        store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "2".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is two", date(2026, 8, 2))
-        }),
-    )
-    .await;
-    let clear_patch = FactPatch {
-        clear_fields: vec![THOUGHT_CAPACITY.to_string()],
-        ..Default::default()
-    };
-    let refused = store
-        .update_fact(&cleared.address(), clear_patch.clone(), &bot)
-        .await
-        .expect_err("clearing its own ceiling key must be refused for its own subject");
-    assert!(
-        matches!(refused, MemoryError::KeyNotYours { .. }),
-        "expected KeyNotYours, got {refused:?}"
-    );
-    store
-        .update_fact(&cleared.address(), clear_patch, &other_caller())
-        .await
-        .expect("clearing the key lands for another identity")
-        .written()
-        .expect("the guard must not block another identity's write");
-
-    // Path 3: archiving the record that carries the newest write — the
-    // fold drops the key exactly as a clear would.
-    let archived_subject = capture(
-        store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "3".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is three", date(2026, 8, 3))
-        }),
-    )
-    .await;
-    let archive_patch = FactPatch {
-        status: Some(FactStatus::Archived),
-        ..Default::default()
-    };
-    let refused = store
-        .update_fact(&archived_subject.address(), archive_patch.clone(), &bot)
-        .await
-        .expect_err("archiving the record that carries its own ceiling must be refused");
-    assert!(
-        matches!(refused, MemoryError::KeyNotYours { .. }),
-        "expected KeyNotYours, got {refused:?}"
-    );
-    store
-        .update_fact(&archived_subject.address(), archive_patch, &other_caller())
-        .await
-        .expect("archiving it lands for another identity")
-        .written()
-        .expect("the guard must not block another identity's write");
-
-    // Path 4: retracting the record that carries the newest write — the
-    // one-way twin of archiving, through its own verb.
-    let retracted_subject = capture(
-        store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "4".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is four", date(2026, 8, 4))
-        }),
-    )
-    .await;
-    let refused = store
-        .retract(
-            &retracted_subject.address(),
-            Some("testing the ceiling guard"),
-            date(2026, 8, 5),
-            &bot,
-            None,
-        )
-        .await
-        .expect_err("retracting the record that carries its own ceiling must be refused");
-    assert!(
-        matches!(refused, MemoryError::KeyNotYours { .. }),
-        "expected KeyNotYours, got {refused:?}"
-    );
-    store
-        .retract(
-            &retracted_subject.address(),
-            Some("testing the ceiling guard"),
-            date(2026, 8, 5),
-            &other_caller(),
-            None,
-        )
-        .await
-        .expect("retracting it lands for another identity");
-}
-
-/// **`update_fact` can turn an ordinary claim into a thought**, by drawing
-/// the connection edge that makes it one — a path `capture`'s own room
-/// check never sees, because nothing was ever added. A full room refuses
-/// that edit exactly as it refuses a new thought with no drop named; a room
-/// with space still takes it.
-pub async fn update_fact_drawing_a_connection_edge_into_a_full_room_is_refused(store: &LogMemory) {
-    let bot = EntityId("bot:contract-ceiling-room-via-edit".into());
-    let a = EntityId("thing:jukebox".into());
-    let c = EntityId("thing:the-fern".into());
-    ensure(store, &bot).await;
-
-    capture(
-        store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "1".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "capacity is one", date(2026, 8, 6))
-        }),
-    )
-    .await;
-    capture(
-        store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, a.clone())),
-            ..NewFact::about(bot.clone(), "the jukebox needs a needle", date(2026, 8, 7))
-        },
-    )
-    .await;
-
-    // An ordinary claim, not yet a thought: it draws no edge.
-    let plain = capture(
-        store,
-        NewFact::about(
-            bot.clone(),
-            "the fern is on the windowsill",
-            date(2026, 8, 8),
-        ),
-    )
-    .await;
-
-    ensure(store, &c).await;
-    let refused = store
-        .update_fact(
-            &plain.address(),
-            FactPatch {
-                edge: Some(Edge::new(EdgeShape::Connection, c.clone())),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect_err("drawing a connection edge into a full room must be refused, not written");
-    assert!(
-        matches!(refused, MemoryError::RoomFull { .. }),
-        "expected RoomFull, got {refused:?}"
-    );
-
-    // With room to spare, the same edit lands.
-    let roomy = EntityId("bot:contract-ceiling-room-with-space".into());
-    ensure(store, &roomy).await;
-    capture(
-        store,
-        state(NewFact {
-            fields: [(THOUGHT_CAPACITY.to_string(), "2".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(roomy.clone(), "capacity is two", date(2026, 8, 6))
-        }),
-    )
-    .await;
-    capture(
-        store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, a.clone())),
-            ..NewFact::about(
-                roomy.clone(),
-                "the jukebox needs a needle",
-                date(2026, 8, 7),
-            )
-        },
-    )
-    .await;
-    let plain_in_roomy = capture(
-        store,
-        NewFact::about(
-            roomy.clone(),
-            "the fern is on the windowsill",
-            date(2026, 8, 8),
-        ),
-    )
-    .await;
-    let landed = store
-        .update_fact(
-            &plain_in_roomy.address(),
-            FactPatch {
-                edge: Some(Edge::new(EdgeShape::Connection, c.clone())),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect("a room with space still takes the edit")
-        .written()
-        .expect("the guard must not block a write that fits");
-    assert_eq!(landed.id, plain_in_roomy.id);
 }
 
 /// **A thought's details count against its body cap, and an ordinary claim's do
@@ -772,9 +520,8 @@ pub async fn a_thoughts_details_count_against_its_body_cap(store: &LogMemory) {
     );
 }
 
-/// **The body cap is a self-ceiling too, on the fold** — the same rule
-/// [`the_ceiling_guard_reads_the_fold_across_every_edit_and_retract_path`]
-/// proves for [`THOUGHT_CAPACITY`], proven here for [`THOUGHT_BODY_CAP`]:
+/// **The body cap is a self-ceiling too, on the fold**, as
+/// [`THOUGHT_CAPACITY`] is, proven here for [`THOUGHT_BODY_CAP`]:
 /// once set, the container it binds cannot change it through an edit that
 /// moves the fold, and another identity still can. (The raw check on a
 /// fresh capture's own fields is `refuses_unlicensed_write`, which this suite

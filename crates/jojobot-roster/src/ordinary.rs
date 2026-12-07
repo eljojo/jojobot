@@ -333,8 +333,6 @@ pub const ORDINARY: &[&str] = &[
     "bot:contract-fold-ridge",
     "bot:contract-fold-spur",
     "bot:contract-fold-summit",
-    "bot:contract-ceiling-room-via-edit",
-    "bot:contract-ceiling-room-with-space",
     "bot:contract-edit-ages-room",
     "bot:contract-keep-aged-room",
     "bot:upgrade-fixture-chatterer",
