@@ -425,55 +425,6 @@ pub async fn a_refutation_is_an_ordinary_content_edit(store: &LogMemory) {
     );
 }
 
-/// Promotion to testimony is gated on the user's explicit confirmation —
-/// and a refused promotion leaves the fact exactly as it was.
-pub async fn promotion_to_testimony_needs_confirmation(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-promotable");
-    let captured = capture(
-        store,
-        NewFact::about(subject.clone(), "prefers mornings", date(2026, 7, 1)),
-    )
-    .await;
-    assert_eq!(captured.provenance, Provenance::Inference);
-
-    let err = store
-        .update_fact(
-            &captured.address(),
-            FactPatch {
-                provenance: Some(Provenance::Testimony),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect_err("an unconfirmed promotion must be refused");
-    assert!(
-        matches!(err, MemoryError::UnconfirmedPromotion),
-        "expected UnconfirmedPromotion, got {err:?}"
-    );
-    assert_eq!(
-        read_back(store, &subject, &captured.id).await.provenance,
-        Provenance::Inference,
-        "a refused promotion must leave the fact untouched"
-    );
-
-    let promoted = edit(
-        store,
-        &captured.address(),
-        FactPatch {
-            provenance: Some(Provenance::Testimony),
-            confirmed_by_user: true,
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(promoted.provenance, Provenance::Testimony);
-    assert_eq!(
-        read_back(store, &subject, &captured.id).await.provenance,
-        Provenance::Testimony
-    );
-}
-
 /// **An observation's content replacement must restate how the new words are
 /// known.** Editing `content` with no `provenance` named would leave a system
 /// named as the source of words it never held. A refusal makes the caller
@@ -787,29 +738,6 @@ pub async fn a_patch_moves_only_the_axis_it_names(store: &LogMemory) {
     .await;
     assert_eq!(demoted.provenance, Provenance::Inference);
     assert_eq!(demoted.standing, Standing::Settled);
-}
-
-/// Demotion needs no ceremony — only promotion is gated.
-pub async fn demotion_to_inference_is_free(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-demotable");
-    let captured = capture(
-        store,
-        NewFact {
-            provenance: Provenance::Testimony,
-            ..NewFact::about(subject.clone(), "said to like winter", date(2026, 7, 1))
-        },
-    )
-    .await;
-    let demoted = edit(
-        store,
-        &captured.address(),
-        FactPatch {
-            provenance: Some(Provenance::Inference),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(demoted.provenance, Provenance::Inference);
 }
 
 /// An unknown address errors with the addresses that do exist, and writes

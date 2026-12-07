@@ -215,6 +215,42 @@ fn happened_span_patches_use_the_resulting_claim_and_leave_a_refusal_untouched()
     }
 }
 
+/// **Only the user's confirmation moves a claim to testimony, from anywhere**; every
+/// other provenance move is free, and a refused patch changes nothing.
+#[test]
+fn a_patch_moves_to_testimony_only_with_the_users_confirmation() {
+    let all = [
+        Provenance::Testimony,
+        Provenance::Observation,
+        Provenance::Inference,
+    ];
+    for held in all {
+        for requested in all {
+            for confirmed_by_user in [false, true] {
+                let mut fact = stored("f1", FactStatus::Active, &[(READ_FROM, "the till")]);
+                fact.provenance = held;
+                let before = fact.clone();
+                let patch = FactPatch {
+                    provenance: Some(requested),
+                    confirmed_by_user,
+                    ..Default::default()
+                };
+                let answer = apply_fact_patch(&mut fact, &patch);
+                let refused = held != Provenance::Testimony
+                    && requested == Provenance::Testimony
+                    && !confirmed_by_user;
+                if refused {
+                    assert_eq!(answer, Err(MemoryError::UnconfirmedPromotion), "{held:?}");
+                    assert_eq!(fact, before, "a refused promotion changes nothing");
+                } else {
+                    assert_eq!(answer, Ok(()), "{held:?} to {requested:?}");
+                    assert_eq!(fact.provenance, requested);
+                }
+            }
+        }
+    }
+}
+
 /// **Only the keys jojobot writes itself are refused when cleared**: the one a
 /// retraction writes and the one a merge writes. Every other key, however alike,
 /// is the caller's to clear; the check is on the trimmed key, and one reserved

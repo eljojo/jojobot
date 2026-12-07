@@ -565,8 +565,6 @@ macro_rules! all_cases {
         $m!(a_text_edit_lands_on_the_text_it_read_and_is_refused_when_the_claim_moved($store));
         $m!(an_edit_can_carry_a_new_day_and_omitted_leaves_it_alone($store));
         $m!(a_refutation_is_an_ordinary_content_edit($store));
-        $m!(promotion_to_testimony_needs_confirmation($store));
-        $m!(demotion_to_inference_is_free($store));
 
         $m!(a_hedged_claim_round_trips($store));
         $m!(standing_defaults_to_what_the_provenance_implies($store));
