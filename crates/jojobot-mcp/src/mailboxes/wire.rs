@@ -647,7 +647,16 @@ pub(crate) fn delivery_selection(
     mut core: serde_json::Value,
     delivery: &Delivery,
 ) -> crate::memory::receipt_owner::TeachingSelection {
-    use crate::answer::compose::{Answer, ById, Kind, Layer, Page, PageItem, Tier};
+    use crate::answer::compose::Answer;
+    let page = delivery_layer(&mut core, delivery);
+    crate::memory::receipt_owner::TeachingSelection::answer(Answer::new(core, vec![page]))
+}
+
+pub(crate) fn delivery_layer(
+    core: &mut serde_json::Value,
+    delivery: &Delivery,
+) -> crate::answer::compose::Layer {
+    use crate::answer::compose::{ById, Kind, Layer, Page, PageItem, Tier};
     let messages = core
         .as_object_mut()
         .expect("a delivery")
@@ -678,107 +687,12 @@ pub(crate) fn delivery_selection(
             cut_note: ("how_to_read", HOW_TO_READ_A_CUT),
         }),
     };
-    crate::memory::receipt_owner::TeachingSelection::answer(Answer::new(
-        core,
-        vec![
-            Layer::items("messages", Kind::Core, Tier::High, "read_message", page)
-                .with_count("count"),
-        ],
-    ))
-}
-
-/// **Fit a delivery's messages under the answer ceiling, and take none of them
-/// back.** Every message the delivery covers was taken before this runs, so this
-/// only decides how much of each the answer carries. In order, oldest first: the
-/// bodies that fit come whole; from the first that does not, a message comes as
-/// an envelope with its body left out and flagged (`body_elided`, `body_bytes`,
-/// `body_head`, the shape a write's receipt has); and a message that does not fit
-/// even so is named by id in `not_shown`. `read_message` returns any of them
-/// whole, and the next read names the ones this one took as leftovers.
-///
-/// `beside` is the size of everything else the answer carries: a read's
-/// delivery is the whole answer and passes none, and the delivery that rides on
-/// a post passes the size of the post's own receipt, which it shares the
-/// ceiling with.
-///
-/// Silent when everything fits: the answer is untouched and carries neither key.
-// TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, read_mailbox/post_message.
-pub(crate) fn fit_delivery(rendered: &mut serde_json::Value, delivery: &Delivery, beside: usize) {
-    use jojobot_domain::text::ANSWER_CEILING;
-    let Some(messages) = rendered
-        .get_mut("messages")
-        .and_then(|m| m.as_array_mut())
-        .map(std::mem::take)
-    else {
-        return;
-    };
-    let size = |json: &serde_json::Value| crate::answer::served_len(json) + 1;
-    let rest = rendered.to_string().chars().count() + beside + crate::answer::STATUS_BAR_ROOM;
-    if rest + messages.iter().map(size).sum::<usize>() <= ANSWER_CEILING {
-        rendered["messages"] = messages.into();
-        return;
-    }
-    let ids: Vec<&str> = delivery
-        .messages
-        .iter()
-        .map(|delivered| delivered.message.id.as_str())
-        .collect();
-    // **Everything a cut adds is measured at its widest**: the block that names
-    // the messages left out, naming every one of them, and the sentence that
-    // says why, each with the key it rides under.
-    let reserve = serde_json::json!({
-        "not_shown": not_shown_ids(&ids),
-        "how_to_read": HOW_TO_READ_A_CUT,
-    })
-    .to_string()
-    .chars()
-    .count();
-    let mut room = ANSWER_CEILING.saturating_sub(rest + reserve);
-    let mut shipped: Vec<serde_json::Value> = Vec::new();
-    let mut named: Vec<&str> = Vec::new();
-    let mut whole_fits = true;
-    let mut elided = false;
-    for (mut json, delivered) in messages.into_iter().zip(&delivery.messages) {
-        if whole_fits && size(&json) <= room {
-            room -= size(&json);
-            shipped.push(json);
-            continue;
-        }
-        whole_fits = false;
-        elide_body(&mut json, &delivered.message);
-        if named.is_empty() && size(&json) <= room {
-            room -= size(&json);
-            elided = true;
-            shipped.push(json);
-        } else {
-            named.push(delivered.message.id.as_str());
-        }
-    }
-    rendered["count"] = shipped.len().into();
-    rendered["messages"] = shipped.into();
-    if !named.is_empty() {
-        rendered["not_shown"] = not_shown_ids(&named);
-    }
-    if elided || !named.is_empty() {
-        rendered["how_to_read"] = HOW_TO_READ_A_CUT.into();
-    }
+    Layer::items("messages", Kind::Core, Tier::High, "read_message", page).with_count("count")
 }
 
 /// What a delivery says when it was cut to fit the ceiling.
 const HOW_TO_READ_A_CUT: &str = "every message was taken, and a body that did not fit under the \
     answer ceiling is left out: read_message returns one whole by id";
-
-/// What an answer says of the messages it took and did not carry: how many, and
-/// which. The same name and the same `count` as the block a list cut at the
-/// ceiling carries.
-fn not_shown_ids(ids: &[&str]) -> serde_json::Value {
-    serde_json::json!({
-        "count": ids.len(),
-        "ids": ids,
-        "how_to_proceed": "these were taken with the rest and are owed like them: read_message \
-                           returns one by id, and the next read_mailbox names them as leftovers",
-    })
-}
 
 /// One of the mailbox guard's candidates on the wire.
 pub(crate) fn mailbox_candidate_json(candidate: &MailboxMatch) -> serde_json::Value {

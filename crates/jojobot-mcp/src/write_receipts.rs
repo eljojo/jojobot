@@ -1154,6 +1154,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn s6_a_post_budgets_its_collected_mail_with_the_status_bar() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        owning(&handler, "epsilon").await;
+        for n in 0..19 {
+            send(&handler, "otto", "epsilon", &format!("earlier {n}")).await;
+        }
+        handler
+            .read_mailbox(Parameters(
+                serde_json::from_value(json!({"sid": reader})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        let fresh = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let args = json!({"sid": reader, "to": "epsilon", "body": "reporting in"});
+        let request = serde_json::from_value(json!({
+            "name": "post_message", "arguments": args,
+        }))
+        .unwrap();
+        let (body, ceiling) = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                let result = handler
+                    .post_message(Parameters(serde_json::from_value(args).unwrap()))
+                    .await
+                    .unwrap();
+                let preview = json_of(&result);
+                assert_ne!(preview["status"], "blocked", "{preview}");
+                assert_eq!(
+                    preview["your_mail"]["messages"][0]["body"]
+                        .as_str()
+                        .map(str::len),
+                    Some(1_000),
+                    "{preview}",
+                );
+                let ceiling = crate::answer::served_len(&preview);
+                let mut answered = result.into();
+                let body = CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: ceiling,
+                            ceiling,
+                        }),
+                        async {
+                            handler.finish(&mut answered, Some(&reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the post completed");
+                            };
+                            json_of(&result)
+                        },
+                    )
+                    .await;
+                (body, ceiling)
+            })
+            .await;
+        assert_eq!(body["status_bar"]["mail_pile"]["read_and_not_closed"], 20);
+        assert_eq!(body["your_mail"]["count"], 1);
+        assert_eq!(body["your_mail"]["messages"][0]["id"], fresh["id"]);
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert!(
+            crate::answer::served_len(&body) <= ceiling,
+            "the complete post has {} characters above its declared ceiling {ceiling}",
+            crate::answer::served_len(&body),
+        );
+        assert_eq!(body["your_mail"]["messages"][0]["body_elided"], true);
+        assert!(
+            body["your_mail"]["how_to_read"]
+                .as_str()
+                .is_some_and(|how| how.contains("read_message"))
+        );
+    }
+
+    #[tokio::test]
     async fn s6_an_ended_keys_run_list_is_inside_the_final_floor() {
         s6_ended_key_floor(true).await;
     }

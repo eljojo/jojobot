@@ -511,17 +511,18 @@ impl Jojobot {
         {
             crate::answer::note_teaching(&mut body, crate::teaching::OPERATOR_QUOTE_TEACHING);
         }
+        let mut layers = Vec::new();
         if let Some((mut delivered, delivery)) = delivered {
-            // **The delivery shares the ceiling with the receipt.**
-            // Fitted last, against everything else the answer holds,
-            // and a key and its comma for the delivery to ride under.
-            let beside = body.to_string().chars().count() + ",\"your_mail\":".len();
-            fit_delivery(&mut delivered, &delivery, beside);
-            if let Some(object) = body.as_object_mut() {
-                object.insert("your_mail".into(), delivered);
+            if delivered.get("messages").is_some() {
+                layers.push(delivery_layer(&mut delivered, &delivery).under_object("your_mail"));
             }
+            body["your_mail"] = delivered;
         }
-        json_result(&body)
+        let selection = crate::memory::receipt_owner::TeachingSelection::answer(
+            crate::answer::compose::Answer::new(body, layers),
+        );
+        crate::write_receipts::defer_selection(selection.clone());
+        json_result(&selection.untracked())
     }
 }
 
@@ -540,6 +541,9 @@ impl Jojobot {
 /// over whole.**
 const LEFTOVER_IDS_ROOM: usize = 25;
 
+/// Room the admission gate keeps for notices beside its widest message probe.
+const POST_NOTICE_ROOM: usize = 200;
+
 /// **A moment written with every fractional digit a timestamp can carry.** A
 /// timestamp prints without its trailing zeros, so the same message prints a
 /// few characters longer or shorter from one moment to the next. The probe in
@@ -550,9 +554,8 @@ const WIDEST_TIMESTAMP: &str = "2026-10-08T15:30:12.123456789Z";
 /// **`Some(room)` when this message could not be handed to a reader whole**,
 /// with `room` the longest body that could be.
 ///
-/// The question is asked of the same fill a read of the box uses
-/// ([`fit_delivery`]), on a probe of the message as it would be delivered, so
-/// the refusal and the delivery cannot come to disagree. The probe wears the
+/// Admission measures the whole single-message probe and leaves room for
+/// notices beside it. The probe wears the
 /// widest id a message may have and the widest timestamp, which keeps the answer
 /// on the safe side: a body this lets through is delivered whole whatever id the
 /// store draws and whenever it is sent.
@@ -560,7 +563,7 @@ const WIDEST_TIMESTAMP: &str = "2026-10-08T15:30:12.123456789Z";
 /// **What the guarantee covers**: a body this lets through is delivered whole
 /// while the addressee's box holds at most [`LEFTOVER_IDS_ROOM`] leftovers, a
 /// read naming each of them beside the message. Past that, and when other fresh
-/// mail arrives in the same read, the body can still be left out of the answer;
+/// mail or additional layers join the same read, the body can still be left out of the answer;
 /// `read_message` returns it whole by id. A read names every leftover and there
 /// is no bound on how many a box holds, so no probe can promise more.
 pub(crate) fn body_room_beyond(new: &NewMessage) -> Option<usize> {
@@ -612,8 +615,16 @@ pub(crate) fn body_room_beyond(new: &NewMessage) -> Option<usize> {
             note_written_by_other_run(&mut rendered["messages"][0], run, Some(false));
         }
         rendered = with_layers(rendered, leftovers_layers(&leftovers));
-        fit_delivery(&mut rendered, &delivery, 0);
-        rendered.get("not_shown").is_none() && rendered["messages"][0].get("body_elided").is_none()
+        let messages = rendered["messages"]
+            .as_array()
+            .expect("the probe's messages");
+        let cost = messages
+            .iter()
+            .map(|message| crate::answer::served_len(message) + 1)
+            .sum::<usize>();
+        rendered["messages"] = serde_json::json!([]);
+        rendered.to_string().chars().count() + cost + POST_NOTICE_ROOM
+            <= jojobot_domain::text::ANSWER_CEILING
     };
     if whole(new.body.clone()) {
         return None;
@@ -987,6 +998,7 @@ mod tests {
     /// Twenty-five messages waiting for `otto`, each `body_len` characters, and
     /// the answer to a post that collects them.
     async fn a_post_collecting_a_box(body_len: usize) -> (Jojobot, serde_json::Value) {
+        use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
         let jojobot = mailbox_handler();
         make_box(&jojobot, "otto").await;
         make_box(&jojobot, "epsilon").await;
@@ -994,7 +1006,36 @@ mod tests {
         for _ in 0..25 {
             send(&jojobot, "otto", "epsilon", &body).await;
         }
-        let posted = send(&jojobot, "epsilon", "otto", "reporting in").await;
+        let request = serde_json::from_value(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "post_message", "arguments": {
+                "to": "epsilon", "sid": as_bot(&jojobot, "otto"),
+                "body": "reporting in",
+            }},
+        }))
+        .unwrap();
+        let (transport, mut replies) =
+            rmcp::transport::OneshotTransport::<rmcp::RoleServer>::new(request);
+        let mut info = ClientInfo::new(
+            ClientCapabilities::default(),
+            Implementation::new("post-ceiling-case", "0.0.1"),
+        );
+        info.protocol_version = ProtocolVersion::V_2024_11_05;
+        let server = rmcp::service::serve_directly(jojobot.clone(), transport, Some(info));
+        let reply = replies.recv().await.expect("the served post answers");
+        server.waiting().await.expect("the post request ends");
+        let reply = serde_json::to_value(reply).unwrap();
+        let posted: serde_json::Value = serde_json::from_str(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("a post body: {reply}")),
+        )
+        .unwrap();
+        assert_ne!(posted["status"], "blocked", "{posted}");
+        assert_eq!(
+            posted["status_bar"]["mail_pile"]["read_and_not_closed"], 25,
+            "the real status bar shares the post's ceiling: {posted}",
+        );
         (jojobot, posted)
     }
 
@@ -1034,7 +1075,7 @@ mod tests {
 
         let size = crate::answer::served_len(&posted);
         assert!(
-            size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+            size <= jojobot_domain::text::ANSWER_CEILING,
             "the post's whole answer is {size} characters"
         );
         let (accounted, named) = accounted_for(&posted);
@@ -1111,7 +1152,7 @@ mod tests {
             let (jojobot, posted) = a_post_collecting_a_box(body_len).await;
             let size = crate::answer::served_len(&posted);
             assert!(
-                size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+                size <= jojobot_domain::text::ANSWER_CEILING,
                 "bodies of {body_len}: the post's whole answer is {size} characters"
             );
             let (accounted, _) = accounted_for(&posted);
