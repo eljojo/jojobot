@@ -560,8 +560,6 @@ macro_rules! all_cases {
         $m!(a_hedged_claim_round_trips($store));
         $m!(standing_defaults_to_what_the_provenance_implies($store));
         $m!(a_capture_declares_its_own_standing($store));
-        $m!(settling_a_hedge_needs_confirmation_and_keeps_its_provenance($store));
-        $m!(reopening_a_settled_claim_needs_no_ceremony($store));
         $m!(a_patch_moves_only_the_axis_it_names($store));
         $m!(update_fact_unknown_address_never_creates($store));
         $m!(update_fact_tells_an_unknown_handle_from_an_empty_entity($store));

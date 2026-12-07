@@ -251,6 +251,48 @@ fn a_patch_moves_to_testimony_only_with_the_users_confirmation() {
     }
 }
 
+/// **Settling an open claim needs a receipt, and nothing else about standing
+/// does.** A patch that names only the standing leaves who backs the claim
+/// alone, and a refused patch changes nothing.
+#[test]
+fn a_patch_settles_an_open_claim_only_with_a_receipt() {
+    let standings = [Standing::Open, Standing::Settled];
+    for backed in [Provenance::Testimony, Provenance::Inference] {
+        for held in standings {
+            for requested in standings {
+                for receipted in [false, true] {
+                    // A receipt rides only with a claim that will stand settled.
+                    if receipted && requested == Standing::Open {
+                        continue;
+                    }
+                    let mut fact = stored("f1", FactStatus::Active, &[]);
+                    fact.provenance = backed;
+                    fact.standing = held;
+                    let before = fact.clone();
+                    let patch = FactPatch {
+                        standing: Some(requested),
+                        receipt: receipted.then(|| Receipt::Confirmed {
+                            on: day(1),
+                            at: "message m4k9xz".into(),
+                        }),
+                        ..Default::default()
+                    };
+                    let answer = apply_fact_patch(&mut fact, &patch);
+                    let case = format!("{backed:?} {held:?} to {requested:?}, {receipted}");
+                    if held == Standing::Open && requested == Standing::Settled && !receipted {
+                        assert_eq!(answer, Err(MemoryError::UnreceiptedSettling), "{case}");
+                        assert_eq!(fact, before, "{case}: a refused settling changes nothing");
+                    } else {
+                        assert_eq!(answer, Ok(()), "{case}");
+                        assert_eq!(fact.standing, requested, "{case}");
+                        assert_eq!(fact.provenance, backed, "{case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// **Only the keys jojobot writes itself are refused when cleared**: the one a
 /// retraction writes and the one a merge writes. Every other key, however alike,
 /// is the caller's to clear; the check is on the trimmed key, and one reserved
