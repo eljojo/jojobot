@@ -67,8 +67,9 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
     }
 }
 
-/// The parts the finisher of a single write reads or trims in the body.
-const FINISHED_IN_THE_BODY: [&str; 8] = [
+/// The parts a single write renders at once: those its finisher reads or trims,
+/// and the teaching that stays ahead of the ranked notes.
+const FINISHED_IN_THE_BODY: [&str; 9] = [
     "changed",
     "changed_left_out",
     "changed_note",
@@ -77,11 +78,12 @@ const FINISHED_IN_THE_BODY: [&str; 8] = [
     "derived",
     "dropped_keys",
     "dropped_keys_note",
+    "unstars_without_a_summary",
 ];
 
 /// **The body a later composition starts from.** A single write hands its layers
-/// to the composition at the end of the call, all but the parts its finisher
-/// reads first. A batch's item has no such composition, so its body takes them
+/// to the composition at the end of the call, all but the parts it renders at
+/// once. A batch's item has no such composition, so its body takes them
 /// all.
 pub(crate) fn deferred(
     mut body: serde_json::Value,

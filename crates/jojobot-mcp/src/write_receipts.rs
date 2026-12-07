@@ -555,6 +555,45 @@ mod tests {
         body
     }
 
+    /// **The teaching about unstarred rules stays ahead of the ranked notes** on
+    /// a capture that earns both it and a note of a higher tier.
+    #[tokio::test]
+    async fn the_unstars_teaching_stays_ahead_of_the_ranked_notes_of_a_capture() {
+        let handler = crate::harness::handler();
+        crate::harness::make_bot(&handler, "gamma").await;
+        for rule in ["first rule", "second rule", "third rule"] {
+            let made = served(
+                &handler,
+                "capture",
+                json!({"subject":"bot:gamma", "content":rule, "fields":{"starred":"true"}}),
+            )
+            .await;
+            served(
+                &handler,
+                "update_fact",
+                json!({"address":made["address"], "fields":{"starred":"false"}}),
+            )
+            .await;
+        }
+        let body = served(
+            &handler,
+            "capture",
+            json!({"subject":"bot:gamma", "content":"a note", "fields":{"status":"open"}}),
+        )
+        .await;
+        let said = body["teaching"].as_array().expect("teaching notes");
+        let at = |text: &str| said.iter().position(|line| line == text);
+        let unstars = at(crate::memory::starred::UNSTARS_WITHOUT_A_SUMMARY);
+        let shadow = at(&crate::teaching::field_shadows_argument_teaching(
+            "status",
+            "update_fact",
+        ));
+        assert!(
+            unstars.is_some() && shadow.is_some() && unstars < shadow,
+            "{body}"
+        );
+    }
+
     #[tokio::test]
     async fn s6_interface_alias_teaching_preserves_the_core_field_with_its_name() {
         use crate::mailboxes::testing::{mailbox_world, owning, send};
