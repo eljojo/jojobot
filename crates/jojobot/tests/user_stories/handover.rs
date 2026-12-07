@@ -204,7 +204,11 @@ async fn the_answer_to_the_offer_carries_only_what_is_new_and_names_the_call_for
     );
 
     // Each left-out part is named, with the call that returns it.
-    let left_out = &answered["left_out"];
+    let exclusions = answered["left_out"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the answer names what it left out in an array: {answered}"));
+    assert_eq!(exclusions.len(), 1, "{answered}");
+    let left_out = &exclusions[0];
     let parts: Vec<&str> = left_out["parts"]
         .as_array()
         .unwrap_or_else(|| panic!("the answer names what it left out: {answered}"))
