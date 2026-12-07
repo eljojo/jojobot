@@ -1537,13 +1537,18 @@ struct Outside {
 /// never cut and still comes back whole. What was left out is counted under `not_shown` with the
 /// `offset` that reads on. `limit` caps how many of what `offset` counts a part
 /// holds, and the ceiling can still cut a part shorter.
-fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside: Outside) {
+fn fit_recall(
+    body: &mut serde_json::Value,
+    offset: usize,
+    limit: usize,
+    outside: Outside,
+) -> Option<crate::answer::compose::Layer> {
     let Some(objects) = body
         .get_mut("objects")
         .and_then(|o| o.as_array_mut())
         .map(std::mem::take)
     else {
-        return;
+        return None;
     };
     let widest = crate::answer::widest_not_shown("objects");
     let total = objects.len();
@@ -1562,7 +1567,7 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
     if total == 1 && !windowed && !arrays.is_empty() {
         let object = objects.into_iter().next().expect("one object");
         fit_facts_of_one(body, object, offset, limit, 0, &arrays);
-        return;
+        return None;
     }
 
     // **A thread read with standing decisions in front of it.** The decisions
@@ -1580,7 +1585,7 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
         if offset > 0 {
             body["count"] = 1.into();
             fit_facts_of_one(body, thread, offset, limit, 0, &["facts"]);
-            return;
+            return None;
         }
         // The decisions that fit while the thread keeps room for itself.
         let mut skeleton = thread.clone();
@@ -1660,7 +1665,7 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
         );
         body["count"] = served.len().into();
         body["objects"] = served.into();
-        return;
+        return None;
     }
 
     // Counted over the whole selection: the objects the body holds and the ones
@@ -1669,18 +1674,21 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
     let total = outside.before + total + outside.after;
     let window: Vec<serde_json::Value> =
         objects.into_iter().skip(offset - outside.before).collect();
-    let budget = crate::answer::budget();
-    let budget = crate::answer::compose::Budget {
-        ceiling: crate::answer::read_ceiling(budget),
-        ..budget
-    };
     // The first object that cannot be served whole is served with its entries
     // and facts cut where the room ends, as the first of a part always is.
-    let room = budget
-        .ceiling
+    let room = crate::answer::read_ceiling(crate::answer::budget())
         .saturating_sub(crate::answer::served_len(body))
         .saturating_sub(widest);
-    let items: Vec<crate::answer::compose::PageItem> = window
+    body.as_object_mut()?.remove("objects");
+    // **The page goes to the call's one compose**, so what joins the answer
+    // after this is chosen against every candidate. The marks stay on a copy,
+    // and the notes about details are said off the objects the page keeps.
+    let built_on = body.get("built_on").cloned();
+    let mut clean = serde_json::json!({ "objects": window.clone() });
+    wire::say_details_left_out(&mut clean, wire::Marks::Take);
+    let items = clean["objects"]
+        .as_array()
+        .expect("the objects of the window")
         .iter()
         .enumerate()
         .map(|(at, object)| {
@@ -1691,7 +1699,7 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
             }
         })
         .collect();
-    let mut served = crate::answer::compose::Page {
+    let page = crate::answer::compose::Page {
         items,
         what: "objects",
         offset,
@@ -1699,20 +1707,36 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
         total,
         not_shown: "not_shown",
         by_id: None,
-    }
-    .compose("objects", body.clone(), budget, |frame, selected| {
-        let count = selected.len();
-        frame.insert("count".into(), count.into());
-    })
-    .served;
-    if served.get("past_the_end").is_some() || (offset > 0 && total == 0) {
-        served["past_the_end"] = format!(
-            "offset {offset} is past the last of the {total} objects this call selected, so \
-             nothing is left to read"
-        )
-        .into();
-    }
-    *body = served;
+    };
+    let layer = crate::answer::compose::Layer::items(
+        "objects",
+        crate::answer::compose::Kind::Core,
+        crate::answer::compose::Tier::High,
+        "recall",
+        page,
+    )
+    .with_count("count")
+    .with_frame(move |frame, selected| {
+        let mut kept = serde_json::json!({ "objects": window[..selected.len()].to_vec() });
+        if let Some(built_on) = &built_on {
+            kept["built_on"] = built_on.clone();
+        }
+        wire::say_details_left_out(&mut kept, wire::Marks::Take);
+        for key in wire::DETAIL_NOTE_KEYS {
+            match kept.get(key) {
+                Some(note) => frame.insert((*key).into(), note.clone()),
+                None => frame.remove(*key),
+            };
+        }
+        if frame.contains_key("past_the_end") || (offset > 0 && total == 0) {
+            let words = format!(
+                "offset {offset} is past the last of the {total} objects this call selected, so \
+                 nothing is left to read"
+            );
+            frame.insert("past_the_end".into(), words.into());
+        }
+    });
+    Some(layer)
 }
 
 /// **An object with its entries and facts cut where the room ends**, whole
@@ -4311,7 +4335,7 @@ impl Jojobot {
                     if let Some(traced) = traced.as_deref() {
                         fit_run_histories(&mut body, traced, pages_history.then_some(offset));
                     }
-                    fit_recall(
+                    let page = fit_recall(
                         &mut body,
                         if pages_history { 0 } else { offset - skipped },
                         limit,
@@ -4336,9 +4360,12 @@ impl Jojobot {
                     let over = body
                         .as_object_mut()
                         .and_then(|served| served.remove(crate::answer::compose::OVER_BUDGET_KEY));
+                    let parts = page
+                        .into_iter()
+                        .chain(note_layers.iter().cloned())
+                        .collect();
                     let mut composed = crate::answer::compose_read(
-                        &crate::answer::compose::Answer::new(body, note_layers.clone())
-                            .with_layers(layers),
+                        &crate::answer::compose::Answer::new(body, parts).with_layers(layers),
                     );
                     if let (Some(over), Some(served)) = (over, composed.served.as_object_mut()) {
                         served
