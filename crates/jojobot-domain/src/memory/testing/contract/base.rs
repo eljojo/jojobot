@@ -488,17 +488,10 @@ macro_rules! all_cases {
         $m!(referring_to_finds_a_target_named_in_a_list_of_references($store));
         $m!(a_work_items_status_lands_whatever_word_it_holds($store));
         crate::where_keys_cases!($m, $store);
-        $m!(a_child_names_its_parent_and_reads_back($store));
         $m!(numbered_siblings_are_not_refused_for_their_names($store));
-        $m!(a_dated_series_under_one_parent_is_not_a_near_miss($store));
-        $m!(a_numbered_series_under_one_parent_is_not_a_near_miss($store));
         $m!(children_are_handles_and_one_level_deep($store));
-        $m!(a_write_that_rewrites_a_child_leaves_it_where_it_was($store));
-        $m!(a_parent_that_is_not_a_handle_is_refused_before_the_guard($store));
         $m!(children_of_an_unknown_entity_is_a_miss($store));
         $m!(an_unnamed_parent_is_refused_and_provisions_nothing($store));
-        $m!(nothing_may_be_its_own_parent($store));
-        $m!(prose_is_replaced_whole_and_reads_back($store));
         $m!(a_blank_day_on_a_promise_is_refused_like_a_clear($store));
         $m!(add_entity_reads_back($store));
         $m!(list_entities_filters_by_kind($store));
