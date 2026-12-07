@@ -379,12 +379,8 @@ pub const ORDINARY: &[&str] = &[
     "bot:contract-thought-aging",
     "bot:contract-thought-archive",
     "bot:contract-thought-badge",
-    "bot:contract-thought-body-cap-custom",
-    "bot:contract-thought-body-cap-default",
     "bot:contract-thought-body-cap-self",
-    "bot:contract-thought-body-cap-via-edit",
     "bot:contract-thought-borrow",
-    "bot:contract-thought-cap-grandfathered",
     "bot:contract-thought-capacity",
     "bot:contract-thought-details-cap",
     "bot:contract-thought-details-seeded",
@@ -508,7 +504,6 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-chainless",
     "person:contract-never-made",
     "person:contract-occasion-deadline",
-    "person:contract-no-capacity-long-thought",
     "person:contract-claim-histories",
     "person:contract-claim-histories-ghost",
     "person:contract-corrected",
@@ -715,12 +710,11 @@ pub const ORDINARY: &[&str] = &[
     "thing:standing-desk",
     "thing:that-search-summary",
     "thing:the-furnace",
-    "topic:tarps",                        // made up: part of a market stall
-    "topic:pegs",                         // made up: part of the tarps
-    "topic:flea",                         // made up: a market whose opening day is not a date
-    "thing:the-bins",                     // made up: a chore two people share
-    "list:bin-turns",                     // made up: whose go it is at that chore
-    "bot:contract-thought-body-cap-none", // made up: a bot with neither thought key
+    "topic:tarps",    // made up: part of a market stall
+    "topic:pegs",     // made up: part of the tarps
+    "topic:flea",     // made up: a market whose opening day is not a date
+    "thing:the-bins", // made up: a chore two people share
+    "list:bin-turns", // made up: whose go it is at that chore
     "thing:marge-wrench",
     "thing:fern",   // made up: a houseplant watered on a schedule
     "thing:wrench", // made up: a tool that has to go back
@@ -1232,7 +1226,6 @@ pub const ORDINARY: &[&str] = &[
     "thing:contract-short-history",
     "thing:contract-the-ledger",
     "thing:contract-the-scrap",
-    "thing:contract-capacity-long-thought",
     "thing:contract-thought-other-pointer",
     "thing:contract-thought-pointer-v1",
     "thing:contract-thought-pointer-v2",

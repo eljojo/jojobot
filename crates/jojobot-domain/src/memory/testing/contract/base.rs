@@ -523,16 +523,8 @@ macro_rules! all_cases {
         $m!(a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key($store));
         $m!(the_ceiling_guard_reads_the_fold_across_every_edit_and_retract_path($store));
         $m!(update_fact_drawing_a_connection_edge_into_a_full_room_is_refused($store));
-        $m!(a_thoughts_body_is_capped_at_its_containers_own_value_or_the_default($store));
-        $m!(the_default_body_cap_binds_only_a_thing_that_carries_a_capacity($store));
         $m!(a_thoughts_details_count_against_its_body_cap($store));
-        $m!(
-            update_fact_over_the_body_cap_is_refused_on_content_and_on_the_edge_that_makes_it_a_thought(
-                $store
-            )
-        );
         $m!(a_thing_cannot_set_its_own_thought_body_cap_either($store));
-        $m!(an_edit_that_leaves_an_over_cap_thoughts_content_untouched_still_lands($store));
         $m!(an_edit_to_a_thought_already_in_an_over_capacity_room_still_lands($store));
         $m!(an_uncapped_thing_is_refused_nothing($store));
         $m!(a_non_bots_room_enforces_its_capacity_too($store));

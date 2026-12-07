@@ -561,9 +561,9 @@ async fn june(room: &Surface, sid: &str) {
 enum LinkToButters {
     /// No link.
     None,
-    /// An edge on a claim of her own.
+    /// An edge on a claim of the partner's own.
     Edge,
-    /// A field on a claim of her own that holds his handle.
+    /// A field on a claim of the partner's own that holds the handle of Butters.
     Field,
 }
 

@@ -974,3 +974,98 @@ fn a_fill_is_written_by_the_bot_its_envelope_names_with_no_run_lookup() {
     let admitted = prepare_patch(&state, &[], &raise);
     assert!(admitted.is_ok(), "{admitted:?}");
 }
+
+/// **An edit meets the body cap when it changes a thought's words or makes a
+/// claim a thought, and never otherwise.** The words already held by a thought
+/// over a cap written later stay editable around. A thing with a capacity and no
+/// cap of its own is bound by the default; a thing with neither is not bound.
+#[test]
+fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
+    let at: jiff::Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
+    // `f2` is a thought of nine characters and `f9` a plain claim of thirteen,
+    // both inferences, so a rewrite meets the cap and not the testimony rule.
+    let own = || {
+        let mut state = super::tests::roomy(0, Actor::Operator, at);
+        let inferred = |address: &str, content: &str| ClaimBody {
+            provenance: Provenance::Inference,
+            standing: Standing::Open,
+            ..claim(address, "bot:alpha", content, 1)
+        };
+        let thought = ClaimBody {
+            edge: Some((EdgeShape::Connection.to_string(), object("bot:alpha"))),
+            ..inferred("f2", "a thought")
+        };
+        for payload in [
+            created("t0", thought),
+            created("p1", inferred("f9", "a plain claim")),
+        ] {
+            super::super::tests::apply(&mut state, &payload);
+        }
+        state
+    };
+    let capped = |cap: &str| {
+        let mut state = own();
+        super::super::tests::apply(
+            &mut state,
+            &write("r0", "bot:alpha", "thought_body_cap", 1, cap),
+        );
+        state
+    };
+    let drawn = || FactPatch {
+        edge: Some(Edge {
+            shape: EdgeShape::Connection,
+            object: EntityId("bot:alpha".to_string()),
+        }),
+        ..FactPatch::default()
+    };
+    let moved = FactPatch {
+        stale_after: Some(jiff::civil::date(2026, 12, 1)),
+        ..FactPatch::default()
+    };
+    let try_on = |state: &State, address: &str, patch: FactPatch| {
+        let mut asked = request(address, patch);
+        asked.today = at.to_zoned(jiff::tz::TimeZone::UTC).date();
+        prepare_patch(state, &[], &asked)
+    };
+    let too_long = |got: &Result<_, Refusal>| {
+        matches!(
+            got,
+            Err(Refusal::Invalid(MemoryError::ThoughtTooLong { .. }))
+        )
+    };
+
+    let narrow = capped("5");
+    let kept = try_on(&narrow, "bot:alpha#f2", moved);
+    assert!(
+        kept.is_ok(),
+        "unchanged words are not judged again: {kept:?}"
+    );
+    let over = try_on(&narrow, "bot:alpha#f2", reworded("123456"));
+    assert!(too_long(&over), "new words over the cap: {over:?}");
+
+    let ten = capped("10");
+    assert!(try_on(&ten, "bot:alpha#f2", reworded("0123456789")).is_ok());
+    assert!(too_long(&try_on(
+        &ten,
+        "bot:alpha#f2",
+        reworded("01234567890")
+    )));
+    assert!(too_long(&try_on(&ten, "bot:alpha#f9", drawn())));
+
+    // The default cap, on a thing that holds a capacity and no cap of its own.
+    let bound = own();
+    let long = "x".repeat(crate::memory::DEFAULT_THOUGHT_BODY_CAP + 1);
+    assert!(too_long(&try_on(&bound, "bot:alpha#f2", reworded(&long))));
+
+    // A thing with neither key takes the same words and the same edge.
+    let free = world();
+    let edge_to_itself = FactPatch {
+        edge: Some(Edge {
+            shape: EdgeShape::Connection,
+            object: EntityId("thing:alpha".to_string()),
+        }),
+        ..reworded(&long)
+    };
+    let landed = try_on(&free, "thing:alpha#f3", edge_to_itself);
+    assert!(landed.is_ok(), "no cap and no capacity: {landed:?}");
+}
