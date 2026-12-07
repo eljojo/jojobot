@@ -303,7 +303,7 @@ impl Answer {
     }
     /// # Panics
     /// On a defect of the verb, never of a caller: a core that is not an
-    /// object, or a layer whose name another layer or a core key already holds.
+    /// object, repeated layer names, or competing keys in the rendered object.
     pub(crate) fn new(core: Value, layers: Vec<Layer>) -> Self {
         let Value::Object(mut core) = core else {
             panic!("an answer's core is an object");
@@ -318,8 +318,12 @@ impl Answer {
         let mut names = BTreeSet::new();
         for layer in &layers {
             let core = layer.fields(&core);
+            // A scalar's name identifies its omission; its slot holds its data.
             assert!(
-                names.insert(layer.name) && (layer.merge || !core.contains_key(layer.name)),
+                names.insert(layer.name)
+                    && (layer.merge
+                        || layer.slot.is_some() && layer.items.is_none()
+                        || !core.contains_key(layer.name)),
                 "layer name {} is held twice",
                 layer.name
             );

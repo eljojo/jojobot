@@ -544,6 +544,66 @@ mod tests {
         body
     }
 
+    #[tokio::test]
+    async fn s6_interface_alias_teaching_preserves_the_core_field_with_its_name() {
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+
+        let (mut handler, world) = mailbox_world();
+        owning(&handler, "otto").await;
+        owning(&handler, "gamma").await;
+        let sent = send(&handler, "otto", "gamma", "alpha").await;
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let canonical = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            served(&handler, "read_message", json!({"message_id": sent["id"]})),
+        )
+        .await
+        .expect("the canonical native answer completes");
+        assert_eq!(canonical["id"], sent["id"]);
+        assert_eq!(canonical["body"], "alpha");
+        for first in [true, false] {
+            let alias = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                served(&handler, "read_message", json!({"id": sent["id"]})),
+            )
+            .await
+            .expect("the aliased native answer completes");
+            assert_eq!(alias["id"], canonical["id"]);
+            assert_eq!(alias["body"], canonical["body"]);
+            if first {
+                assert_eq!(alias["teaching"].as_array().map(Vec::len), Some(1));
+                assert!(alias["teaching"].to_string().contains("message_id"));
+            } else {
+                assert!(alias.get("teaching").is_none(), "{alias}");
+            }
+        }
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&3));
+    }
+
+    #[test]
+    fn s6_interface_an_alias_teaching_cannot_replace_its_core_slot() {
+        let layers =
+            crate::arguments::aliases::teaching_layers(&[("read_message", "id", "message_id")]);
+        assert!(
+            std::panic::catch_unwind(|| crate::answer::compose::Answer::new(
+                json!({"teaching": []}),
+                layers,
+            ))
+            .is_err()
+        );
+    }
+
     async fn native_answer_teaching_once(joined: bool) {
         use crate::answer::compose::{Answer, Budget, Tier};
         use crate::harness::json_of;
