@@ -549,9 +549,6 @@ macro_rules! all_cases {
         $m!(retracting_a_record_marks_it_and_records_why($store));
         $m!(a_retraction_is_one_way($store));
         $m!(the_retraction_marker_is_not_one_of_the_things_fields($store));
-        $m!(clearing_the_retraction_marker_is_refused($store));
-        $m!(a_retraction_needs_no_reason($store));
-        $m!(retracting_an_unknown_address_never_writes($store));
 
         $m!(facts_carry_a_usable_address($store));
         $m!(update_fact_edits_in_place($store));

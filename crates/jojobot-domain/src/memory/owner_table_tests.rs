@@ -276,6 +276,17 @@ fn only_the_reserved_keys_are_refused_when_cleared() {
             "{cleared:?}: {outcome:?}"
         );
         assert!(outcome.is_ok() || refused, "{cleared:?}: {outcome:?}");
+        // The refusal names the key it stopped, and the verb that records what
+        // is so now.
+        if let Err(MemoryError::InvalidFact(reason)) = &outcome {
+            let stopped = cleared
+                .iter()
+                .map(|key| key.trim())
+                .find(|key| [RETRACTS, MERGED_FROM].contains(key))
+                .expect("a refused row clears a reserved key");
+            assert!(reason.contains(stopped), "{cleared:?}: {reason}");
+            assert!(reason.contains("capture"), "{cleared:?}: {reason}");
+        }
     }
 }
 

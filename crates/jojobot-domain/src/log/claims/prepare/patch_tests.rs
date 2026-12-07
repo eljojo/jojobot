@@ -1069,3 +1069,77 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
     let landed = try_on(&free, "thing:alpha#f3", edge_to_itself);
     assert!(landed.is_ok(), "no cap and no capacity: {landed:?}");
 }
+
+/// **An edit may not clear a key jojobot writes**, so the marker of a retraction
+/// account stays on it. An ordinary key beside it is the caller's to clear.
+#[test]
+fn an_edit_that_clears_the_retraction_marker_is_refused() {
+    let state = world();
+    let clear = |key: &str| FactPatch {
+        clear_fields: vec![key.to_string()],
+        ..FactPatch::default()
+    };
+    let refused = prepare_patch(
+        &state,
+        &[],
+        &request("thing:alpha#f3", clear(crate::memory::RETRACTS)),
+    );
+    assert!(
+        matches!(refused, Err(Refusal::Invalid(MemoryError::InvalidFact(_)))),
+        "{refused:?}"
+    );
+    let ordinary = prepare_patch(&state, &[], &request("thing:alpha#f3", clear("size")));
+    assert!(ordinary.is_ok(), "{ordinary:?}");
+}
+
+/// **A retraction account stays repairable**: clearing an ordinary key takes
+/// that key off the account and leaves the marker that makes it an account.
+#[test]
+fn clearing_an_ordinary_key_of_a_retraction_account_keeps_its_marker() {
+    use super::super::{FieldValue, WriteClass};
+    let mut state = world();
+    let own = |key: &str, value: &str| ClaimEvent::FieldWritten {
+        record: super::super::tests::record("r9"),
+        subject: object("thing:alpha"),
+        key: super::super::tests::key(key),
+        ordinal: 1,
+        class: WriteClass::Own,
+        write: FieldValue::Set(value.to_string()),
+        targets: Vec::new(),
+    };
+    let account = ClaimBody {
+        provenance: Provenance::Inference,
+        standing: Standing::Open,
+        ..claim("f9", "thing:alpha", "written wrong", 1)
+    };
+    for event in [
+        created("r9", account),
+        own(crate::memory::RETRACTS, "thing:alpha#f1"),
+        own("filed_by", "the desk"),
+    ] {
+        super::super::tests::apply(&mut state, &event);
+    }
+    let held = |state: &State| {
+        state
+            .document_scan(&object("thing:alpha"), &[])
+            .expect("the thing is held")
+            .facts
+            .into_iter()
+            .find(|fact| fact.id.0 == "f9")
+            .expect("the account is held")
+    };
+    assert!(held(&state).fields.contains_key("filed_by"), "the setup");
+
+    let clear = FactPatch {
+        clear_fields: vec!["filed_by".to_string()],
+        ..FactPatch::default()
+    };
+    let events = prepare_patch(&state, &[], &request("thing:alpha#f9", clear))
+        .expect("an ordinary key of an account is the caller's to clear");
+    for event in &events {
+        super::super::tests::apply(&mut state, event);
+    }
+    let after = held(&state);
+    assert!(!after.fields.contains_key("filed_by"), "{after:?}");
+    assert!(after.is_retraction(), "{after:?}");
+}
