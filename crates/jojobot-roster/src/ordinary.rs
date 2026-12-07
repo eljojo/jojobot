@@ -65,6 +65,7 @@ pub const ORDINARY: &[&str] = &[
     "bot:contract-fold-inherit",
     "role:contract-inherit-alpha",
     "role:contract-inherit-beta",
+    "person:contract-reopening",
     "person:contract-inherit-homer",
     "bot:contract-fold-release",
     "role:contract-release-alpha",

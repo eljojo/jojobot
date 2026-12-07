@@ -580,6 +580,32 @@ pub async fn a_capture_declares_its_own_standing(store: &LogMemory) {
     assert_eq!(open.standing, Standing::Open);
 }
 
+/// **A settled claim reopens, and the store keeps it open.**
+pub async fn a_reopened_claim_reads_back_open(store: &LogMemory) {
+    let subject = EntityId::person("person:contract-reopening");
+    let settled = capture(
+        store,
+        NewFact {
+            provenance: Provenance::Testimony,
+            ..NewFact::about(subject.clone(), "opens at seven", date(2026, 7, 1))
+        },
+    )
+    .await;
+    edit(
+        store,
+        &settled.address(),
+        FactPatch {
+            standing: Some(Standing::Open),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        read_back(store, &subject, &settled.id).await.standing,
+        Standing::Open
+    );
+}
+
 /// **One axis moves at a time.** A patch names what it changes: promoting a
 /// guess says who backs it now and nothing about how sure anyone is, so a
 /// caller who means both says both. The alternative is the coupling the
