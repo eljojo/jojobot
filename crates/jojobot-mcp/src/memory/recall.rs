@@ -4532,6 +4532,7 @@ impl Jojobot {
     /// here reads a second way, and none of the writes behind the newest ride
     /// along. An address that names nothing is named in its own place in the
     /// list and the others are served.
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall.
     async fn recall_records(
         &self,
         args: &RecallArgs,
