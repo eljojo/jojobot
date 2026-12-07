@@ -59,6 +59,7 @@ type SelectAnswer = dyn Fn(&BTreeSet<String>, &[Layer]) -> (Value, BTreeSet<Stri
 pub(crate) struct TeachingSelection {
     domains: Vec<String>,
     select: std::sync::Arc<SelectAnswer>,
+    native: Option<std::sync::Arc<Answer>>,
 }
 
 impl TeachingSelection {
@@ -76,6 +77,7 @@ impl TeachingSelection {
                 .filter(|domain| seen.insert(domain.clone()))
                 .collect(),
             select: std::sync::Arc::new(select),
+            native: None,
         }
     }
 
@@ -90,28 +92,35 @@ impl TeachingSelection {
     pub(crate) fn answer(mut answer: Answer) -> Self {
         // Native layers use the same domain owner as following layers.
         let layers = answer.take_layers();
-        Self::new(Vec::new(), move |_, layers| {
+        let native = std::sync::Arc::new(answer);
+        let candidate = native.clone();
+        let mut selection = Self::new(Vec::new(), move |_, layers| {
             (
                 crate::answer::compose::compose(
-                    &answer.with_layers(layers),
+                    &candidate.with_layers(layers),
                     crate::settings::budget(),
                     &BTreeSet::new(),
                 )
                 .served,
                 BTreeSet::new(),
             )
-        })
-        .with_layers(layers)
+        });
+        selection.native = Some(native);
+        selection.with_layers(layers)
     }
 
     pub(crate) fn with_layers(self, layers: Vec<Layer>) -> Self {
+        let native = self
+            .native
+            .as_ref()
+            .map(|answer| std::sync::Arc::new(answer.with_layers(&layers)));
         let mut domains = self.domains.clone();
         domains.extend(
             layers
                 .iter()
                 .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
         );
-        Self::new(domains, move |untaught, following| {
+        let mut selection = Self::new(domains, move |untaught, following| {
             let mut seen = BTreeSet::new();
             let layers: Vec<_> = layers
                 .iter()
@@ -138,15 +147,18 @@ impl TeachingSelection {
                     .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
             );
             (body, kept)
-        })
+        });
+        selection.native = native;
+        selection
     }
 
     pub(crate) fn with_status(self, bar: crate::status_bar::StatusBar) -> Self {
+        let native = self.native.clone();
         let mut domains = self.domains.clone();
         if bar.has_pile() {
             domains.push(crate::status_bar::MAIL_PILE_DOMAIN.into());
         }
-        Self::new(domains, move |untaught, following| {
+        let mut selection = Self::new(domains, move |untaught, following| {
             let mut layers = bar.layers(untaught);
             layers.extend_from_slice(following);
             let (body, mut kept) = (self.select)(untaught, &layers);
@@ -154,11 +166,27 @@ impl TeachingSelection {
                 kept.insert(crate::status_bar::MAIL_PILE_DOMAIN.into());
             }
             (body, kept)
-        })
+        });
+        selection.native = native;
+        selection
     }
 
     pub(crate) fn untracked(&self) -> Value {
         self.selected(&self.domains.iter().cloned().collect()).0
+    }
+
+    pub(crate) fn candidates(&self) -> Option<Value> {
+        self.native.as_ref().map(|answer| answer.candidates())
+    }
+
+    /// The call owner keeps native forms until the writer's final selection.
+    pub(crate) fn before_delivery(&self) -> Value {
+        if crate::write_receipts::defer_selection(self.clone())
+            && let Some(candidates) = self.candidates()
+        {
+            return candidates;
+        }
+        self.untracked()
     }
 
     fn selected(&self, untaught: &BTreeSet<String>) -> (Value, BTreeSet<String>) {

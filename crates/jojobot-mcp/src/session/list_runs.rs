@@ -204,8 +204,7 @@ impl Jojobot {
         let runs =
             Layer::items("runs", Kind::Core, Tier::High, "list_runs", page).with_count("count");
         let selection = TeachingSelection::answer(Answer::new(core, vec![runs]));
-        crate::write_receipts::defer_selection(selection.clone());
-        json_result(&selection.untracked())
+        json_result(&selection.before_delivery())
     }
 }
 

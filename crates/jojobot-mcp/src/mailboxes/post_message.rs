@@ -521,8 +521,7 @@ impl Jojobot {
         let selection = crate::memory::receipt_owner::TeachingSelection::answer(
             crate::answer::compose::Answer::new(body, layers),
         );
-        crate::write_receipts::defer_selection(selection.clone());
-        json_result(&selection.untracked())
+        json_result(&selection.before_delivery())
     }
 }
 

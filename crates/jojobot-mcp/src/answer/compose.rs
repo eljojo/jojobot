@@ -336,6 +336,37 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
+    /// All requested native forms, before any budget removes or degrades them.
+    pub(crate) fn candidates(&self) -> Value {
+        let mut served = self.core.clone();
+        for layer in &self.layers {
+            if layer.derived.is_some() {
+                continue;
+            }
+            if let Some(page) = &layer.items {
+                let selected: Vec<_> = page
+                    .items
+                    .iter()
+                    .take(page.limit.max(1))
+                    .map(|item| &item.body)
+                    .collect();
+                layer.in_map(&mut served, |fields| {
+                    page.trial(
+                        layer.name,
+                        fields,
+                        &selected,
+                        false,
+                        &|fields, selected| layer.frame(fields, selected),
+                        &|_| 0,
+                    );
+                });
+            } else {
+                layer.write_scalar_into(&mut served);
+            }
+        }
+        served.into()
+    }
+
     /// A legacy selection's budget mark belongs to its earlier ceiling.
     pub(crate) fn from_selected(mut core: Value) -> Self {
         core.as_object_mut()

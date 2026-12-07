@@ -310,8 +310,7 @@ impl Jojobot {
                     .await;
                 self.mark_replaces_seen(&mut rendered, &delivery).await;
                 let selection = delivery_selection(rendered, &delivery);
-                crate::write_receipts::defer_selection(selection.clone());
-                json_result(&selection.untracked())
+                json_result(&selection.before_delivery())
             }
             mailbox::Guarded::Blocked {
                 attempted,

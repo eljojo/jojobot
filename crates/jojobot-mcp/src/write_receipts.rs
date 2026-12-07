@@ -1324,6 +1324,81 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn s6_native_candidates_keep_the_unfitted_requested_page() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{a_persons_box, mailbox_world, owning, send, send_titled};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        owning(&handler, "epsilon").await;
+        a_persons_box(&handler, "milhouse").await;
+        let older = send(&handler, "epsilon", "otto", "gamma").await;
+        let ordinary = send(&handler, "epsilon", "otto", &"x".repeat(2000)).await;
+        let private = send_titled(&handler, "person:milhouse", "otto", Some("beta"), "kappa").await;
+        let args = json!({"sid": reader, "limit": 2, "include_bodies": true});
+        let expected = json_of(
+            &handler
+                .list_sent(Parameters(serde_json::from_value(args.clone()).unwrap()))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(expected["messages"].as_array().map(Vec::len), Some(2));
+        assert_eq!(expected["messages"][0]["id"], private["id"]);
+        assert_eq!(expected["messages"][1]["id"], ordinary["id"]);
+        assert_ne!(expected["messages"][1]["id"], older["id"]);
+        assert_eq!(
+            expected["messages"][1]["body"].as_str().map(str::len),
+            Some(2000)
+        );
+        assert!(!expected.to_string().contains("kappa"));
+
+        let request = serde_json::from_value(json!({
+            "name": "list_sent", "arguments": args,
+        }))
+        .unwrap();
+        let call = Call::from_request(&request).unwrap();
+        let candidates = SINGLE_WRITE
+            .scope(Some(call.clone()), async {
+                CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: 0,
+                            ceiling: 1,
+                        }),
+                        async {
+                            let result = handler
+                                .list_sent(Parameters(serde_json::from_value(args).unwrap()))
+                                .await
+                                .unwrap();
+                            let preview = json_of(&result);
+                            assert_eq!(preview["messages"], expected["messages"]);
+                            let (selection, _) = call.take_selection(None).unwrap();
+                            let selection = selection
+                                .with_layers(Vec::new())
+                                .with_status(handler.status_bar_candidate(Some(&reader)).await);
+                            let fitted = selection.untracked();
+                            assert_eq!(fitted["messages"].as_array().map(Vec::len), Some(1));
+                            selection
+                                .candidates()
+                                .expect("the native answer stays owned")
+                        },
+                    )
+                    .await
+            })
+            .await;
+        assert_eq!(candidates["messages"], expected["messages"]);
+        assert_eq!(candidates["count"], 2);
+        assert_eq!(candidates["sent_total"], 3);
+        assert_eq!(candidates["not_shown"]["offset"], 2);
+        assert_eq!(candidates["not_shown"]["count"], 1);
+        assert!(candidates.get("over_budget").is_none());
+        assert!(!candidates.to_string().contains("kappa"));
+    }
+
     #[test]
     fn s6_an_earlier_floor_account_survives_final_selection() {
         use crate::answer::compose::{Answer, Budget, Kind, Layer, Tier, compose};

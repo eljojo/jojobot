@@ -346,8 +346,7 @@ impl Jojobot {
                 frame.insert("how_to_read".into(), pointer.into());
             });
         let selection = TeachingSelection::answer(Answer::new(core, vec![messages]));
-        crate::write_receipts::defer_selection(selection.clone());
-        json_result(&selection.untracked())
+        json_result(&selection.before_delivery())
     }
 }
 
