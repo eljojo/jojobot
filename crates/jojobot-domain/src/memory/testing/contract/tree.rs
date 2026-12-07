@@ -2678,3 +2678,95 @@ pub async fn update_entity_edits_metadata_in_place(store: &LogMemory) {
     assert_eq!(seen.name, "Red Bike (the gravel one)");
     assert_eq!(seen.crm.as_deref(), Some("card:551"));
 }
+
+/// Renaming an entity onto a name the index already holds is screened by the
+/// same guard that screens creation. Otherwise the guard is trivially
+/// side-steppable: create under a throwaway name, then rename onto the
+/// collision — and two people wear one name with no confirmation asked.
+pub async fn update_entity_screens_a_colliding_rename(store: &LogMemory) {
+    let first = EntityId::person("person:contract-renamed-onto");
+    let second = EntityId::person("person:contract-renamer");
+    add(
+        store,
+        NewEntity::new(first.clone(), "Renamed Onto", "user-named"),
+    )
+    .await;
+    add(
+        store,
+        NewEntity::new(second.clone(), "Renamer", "user-named"),
+    )
+    .await;
+
+    let outcome = store
+        .update_entity(
+            &second,
+            EntityPatch {
+                name: Some("Renamed Onto".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("the call itself succeeds; the guard answers in the result");
+    let Guarded::Blocked {
+        attempted,
+        candidates,
+    } = outcome
+    else {
+        panic!("a rename onto an existing name must be blocked");
+    };
+    assert!(
+        candidates.iter().any(|m| m.handle == first),
+        "the guard must name the entity already wearing it: {candidates:?}"
+    );
+    let token = guard::override_token(&attempted, &candidates);
+
+    let entities = store.list_entities(None).await.expect("list");
+    let wearing_the_name: Vec<&EntityId> = entities
+        .iter()
+        .filter(|e| e.name == "Renamed Onto")
+        .map(|e| &e.id)
+        .collect();
+    assert_eq!(
+        wearing_the_name,
+        vec![&first],
+        "an unconfirmed rename onto an existing name must not land"
+    );
+
+    // A token nobody minted must not resolve it, or the mechanism is a
+    // boolean with more ceremony.
+    assert!(
+        matches!(
+            store
+                .update_entity(
+                    &second,
+                    EntityPatch {
+                        name: Some("Renamed Onto".into()),
+                        override_token: Some("0000000000000000".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .expect("the call itself succeeds; the guard answers in the result"),
+            Guarded::Blocked { .. }
+        ),
+        "a token this refusal did not mint resolves nothing"
+    );
+
+    // The token this refusal minted clears a rename, exactly as it clears a
+    // creation — one mechanism over both gates.
+    let forced = store
+        .update_entity(
+            &second,
+            EntityPatch {
+                name: Some("Renamed Onto".into()),
+                override_token: Some(token),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("update should succeed")
+        .written()
+        .expect("the refusal's own token resolves the rename");
+    assert_eq!(forced.name, "Renamed Onto");
+    assert_eq!(forced.id, second, "the handle is untouched by a rename");
+}

@@ -503,6 +503,7 @@ macro_rules! all_cases {
         $m!(add_entity_reads_back($store));
         $m!(list_entities_filters_by_kind($store));
         $m!(update_entity_edits_metadata_in_place($store));
+        $m!(update_entity_screens_a_colliding_rename($store));
         $m!(a_second_rename_of_a_stale_handle_reports_where_it_went($store));
         $m!(add_entity_keeps_its_alternate_names($store));
         $m!(add_entity_screens_every_name_an_entity_answers_to($store));
