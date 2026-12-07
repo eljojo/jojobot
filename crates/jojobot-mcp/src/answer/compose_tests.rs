@@ -1451,6 +1451,34 @@ fn a7c_helper_layers_append_and_filter_taught_domains() {
 }
 
 #[test]
+fn scalar_slot_metadata_preserves_a_core_field_outside_teaching() {
+    use jiff::civil::date;
+    use jojobot_domain::memory::types::{Displaced, Field, ValueType};
+
+    let layers = super::type_displaced_layers(
+        "id",
+        "roster-a",
+        Some(&Displaced {
+            name: "roster-a".into(),
+            fields: vec![Field::new("shift_lead", ValueType::Reference)],
+            replaced_on: date(2026, 4, 18),
+        }),
+        Tier::High,
+        "recall",
+    );
+    let result = within(
+        &Answer::new(core(), layers),
+        jojobot_domain::text::ANSWER_CEILING,
+        &BTreeSet::new(),
+    );
+    assert_eq!(result.served["id"], "thing:kettle");
+    let notes = result.served["type_displaced"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].as_str().unwrap().contains("shift_lead"));
+    assert!(result.served.get("teaching").is_none());
+}
+
+#[test]
 fn a7c_type_displaced_layers_preserve_both_arguments() {
     use jiff::civil::date;
     use jojobot_domain::memory::types::{Displaced, Field, ValueType};

@@ -196,6 +196,43 @@ async fn mark_processed_accepts_ids() {
 }
 
 #[tokio::test]
+async fn combined_alias_teachings_use_cost_order_once() {
+    let jojobot = handler();
+    let sid = owning(&jojobot, "otto").await;
+    owning(&jojobot, "gamma").await;
+    for (first, notes) in [(true, "alpha"), (false, "beta")] {
+        let sent = send(&jojobot, "otto", "gamma", "a job completed").await;
+        let id = sent["id"].as_str().unwrap();
+        let answer = served(
+            &jojobot,
+            "mark_processed",
+            json!({"sid": sid, "ids": [id], "note": notes}),
+        )
+        .await;
+        assert_ne!(answer["status"], "blocked", "{answer}");
+        if first {
+            let teaching = answer["teaching"].as_array().unwrap();
+            assert_eq!(teaching.len(), 2, "{answer}");
+            assert!(teaching[0].as_str().unwrap().contains("notes"), "{answer}");
+            assert!(
+                teaching[1].as_str().unwrap().contains("message_ids"),
+                "{answer}"
+            );
+        } else {
+            assert!(answer.get("teaching").is_none(), "{answer}");
+        }
+        let stored = served(
+            &jojobot,
+            "read_message",
+            json!({"message_id": id, "sid": sid}),
+        )
+        .await;
+        assert_eq!(stored["state"], "processed", "{stored}");
+        assert_eq!(stored["notes"], notes, "{stored}");
+    }
+}
+
+#[tokio::test]
 async fn mark_processed_accepts_note() {
     closing_alias("note", "notes").await;
 }
