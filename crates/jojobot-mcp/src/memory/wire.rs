@@ -1090,7 +1090,7 @@ mod tests {
         use crate::answer::compose::Layer;
         let layers = [
             Layer::core("alpha_note", "a".into()),
-            Layer::core("beta_note", serde_json::json!({"because": null})),
+            Layer::core("beta_note", "b".into()),
         ];
         let at = |over: usize| {
             let mut body = serde_json::json!({"id": "person:alpha", "alternateName": ["Al"]});
