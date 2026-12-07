@@ -279,6 +279,10 @@ impl Answer {
         Self::new(core, Vec::new())
     }
 
+    pub(crate) fn take_layers(&mut self) -> Vec<Layer> {
+        std::mem::take(&mut self.layers)
+    }
+
     pub(crate) fn with_layers(&self, layers: &[Layer]) -> Self {
         let mut core = self.core.clone();
         let mut joined: Vec<_> = self.layers.iter().chain(layers).cloned().collect();

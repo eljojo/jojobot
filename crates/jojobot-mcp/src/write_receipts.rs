@@ -545,6 +545,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn s6_interface_spends_native_answer_teaching_once() {
+        use crate::answer::compose::{Answer, Tier};
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        let core = json_of(
+            &handler
+                .read_mailbox(Parameters(
+                    serde_json::from_value(json!({"sid": reader, "counts_only": true})).unwrap(),
+                ))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(core["delivered"], false);
+        let caller = handler.caller(Some(&reader)).unwrap().unwrap();
+        let teachings = std::sync::Arc::new(
+            jojobot_adapters::counted_rails::CountedTeachings::new(std::sync::Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    std::sync::Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            )),
+        );
+        handler.teachings = teachings.clone();
+        let selection = TeachingSelection::answer(Answer::new(
+            core,
+            vec![
+                crate::answer::teaching_layer(
+                    "claims_note",
+                    Tier::Medium,
+                    "recall",
+                    crate::teaching::CLAIMS_TEACHING,
+                )
+                .taught_once(crate::teaching::CLAIMS_DOMAIN),
+            ],
+        ));
+        let first = handler
+            .deliver_teaching_selection(selection.clone(), &caller)
+            .await;
+        let second = handler.deliver_teaching_selection(selection, &caller).await;
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&2));
+        assert_eq!(first["teaching"].as_array().map(Vec::len), Some(1));
+        assert!(second.get("teaching").is_none(), "{second}");
+        assert!(second.get("left_out").is_none(), "{second}");
+        assert!(
+            !handler
+                .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
+                .await
+        );
+    }
+
+    #[tokio::test]
     async fn s6_interface_counts_the_joined_status_in_the_final_floor() {
         use crate::answer::compose::Budget;
         use crate::harness::json_of;

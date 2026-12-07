@@ -87,7 +87,9 @@ impl TeachingSelection {
         }
     }
 
-    pub(crate) fn answer(answer: Answer) -> Self {
+    pub(crate) fn answer(mut answer: Answer) -> Self {
+        // Native layers use the same domain owner as following layers.
+        let layers = answer.take_layers();
         Self::new(Vec::new(), move |_, layers| {
             (
                 crate::answer::compose::compose(
@@ -99,6 +101,7 @@ impl TeachingSelection {
                 BTreeSet::new(),
             )
         })
+        .with_layers(layers)
     }
 
     pub(crate) fn with_layers(self, layers: Vec<Layer>) -> Self {
