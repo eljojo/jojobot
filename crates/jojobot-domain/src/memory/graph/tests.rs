@@ -18,6 +18,7 @@ fn resolve(
 mod ask;
 mod fixtures;
 mod roots;
+mod unreadable;
 use ask::*;
 use fixtures::*;
 
