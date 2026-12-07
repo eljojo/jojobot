@@ -346,6 +346,86 @@ impl HeldMessages {
     }
 }
 
+/// The store reads needed to render held effects without changing the ledger.
+struct HeldProjection {
+    reship: bool,
+    collapsible: bool,
+    held_before: Vec<(Held, Version)>,
+    served_now: Vec<(Held, Version)>,
+    told: Vec<(Held, Value)>,
+    moved: Vec<(Held, Version)>,
+    held_shapes: std::collections::HashMap<Held, crate::seen::Shape>,
+    #[cfg(any(test, feature = "testing"))]
+    held_values: std::collections::HashMap<Held, crate::seen::PartValues>,
+    #[cfg(any(test, feature = "testing"))]
+    verb: String,
+}
+
+impl HeldProjection {
+    fn project(&self, body: &mut Value) -> HeldDelivery {
+        let Self {
+            reship,
+            collapsible,
+            held_before,
+            served_now,
+            told,
+            moved,
+            held_shapes,
+            #[cfg(any(test, feature = "testing"))]
+            held_values,
+            #[cfg(any(test, feature = "testing"))]
+            verb,
+        } = self;
+        let shapes_before_collapse = collapse::shapes_in(body);
+        #[cfg(any(test, feature = "testing"))]
+        let values_before_collapse = collapse::values_in(body);
+        let mut moved = moved.clone();
+        // **Decided before the answer is held in turn**: what the session held
+        // before this call, at the version it stands at now, is not shipped again.
+        let collapsed = if *reship || !*collapsible {
+            0
+        } else {
+            let unchanged = collapse::unchanged(held_before, served_now);
+            #[cfg(any(test, feature = "testing"))]
+            collapse::assert_received(body, &unchanged, held_shapes, held_values, verb);
+            collapse::collapse(body, &unchanged, held_shapes)
+        };
+        let received =
+            collapse::received(held_before, held_shapes, served_now, shapes_before_collapse);
+        // **A held thing that moved without being served has new text the session
+        // was not handed**, whether another session or this one wrote it, so what
+        // it had received of it starts again.
+        let received: Vec<_> = moved
+            .iter()
+            .map(|(what, _)| (what.clone(), crate::seen::Shape::new()))
+            .chain(received)
+            .collect();
+        #[cfg(any(test, feature = "testing"))]
+        let values = moved
+            .iter()
+            .map(|(what, _)| (what.clone(), crate::seen::PartValues::new()))
+            .chain(collapse::received_values(
+                &collapse::unchanged(held_before, served_now),
+                held_values,
+                values_before_collapse,
+            ))
+            .collect();
+        moved.extend(served_now.iter().cloned());
+        let notices = notices_to_send(told);
+        let changed = !notices.is_empty() || collapsed > 0;
+        if !notices.is_empty() {
+            body[HELD_CHANGED] = Value::Array(notices);
+        }
+        HeldDelivery {
+            changed,
+            versions: moved,
+            shapes: received,
+            #[cfg(any(test, feature = "testing"))]
+            values,
+        }
+    }
+}
+
 /// A prepared answer changes the held ledger only when it is delivered.
 struct HeldDelivery {
     changed: bool,
@@ -714,6 +794,18 @@ impl Jojobot {
         me: &str,
         marks: HeldMarks,
     ) -> HeldDelivery {
+        self.sample_held_changed(body, me, marks)
+            .await
+            .project(body)
+    }
+
+    /// Sample the held versions and histories once before rendering the answer.
+    async fn sample_held_changed(
+        &self,
+        body: &Value,
+        me: &str,
+        marks: HeldMarks,
+    ) -> HeldProjection {
         let HeldMarks {
             search,
             reship,
@@ -722,9 +814,6 @@ impl Jojobot {
             verb,
         } = marks;
         let served = served_in(if search { &body["results"] } else { body });
-        let shapes_before_collapse = collapse::shapes_in(body);
-        #[cfg(any(test, feature = "testing"))]
-        let values_before_collapse = collapse::values_in(body);
         let scope = if search {
             self.search_news_scope(&body["results"], &served).await
         } else {
@@ -803,55 +892,18 @@ impl Jojobot {
             }
             served_now.push((what, version));
         }
-        // **Decided before the answer is held in turn**: what the session held
-        // before this call, at the version it stands at now, is not shipped again.
-        let held_shapes = self.registry.shapes_by(me);
-        #[cfg(any(test, feature = "testing"))]
-        let held_values = self.registry.values_by(me);
-        let collapsed = if reship || !collapsible {
-            0
-        } else {
-            let unchanged = collapse::unchanged(&held_before, &served_now);
+        HeldProjection {
+            reship,
+            collapsible,
+            held_before,
+            served_now,
+            told,
+            moved,
+            held_shapes: self.registry.shapes_by(me),
             #[cfg(any(test, feature = "testing"))]
-            collapse::assert_received(body, &unchanged, &held_shapes, &held_values, &verb);
-            collapse::collapse(body, &unchanged, &held_shapes)
-        };
-        let received = collapse::received(
-            &held_before,
-            &held_shapes,
-            &served_now,
-            shapes_before_collapse,
-        );
-        // **A held thing that moved without being served has new text the session
-        // was not handed**, whether another session or this one wrote it, so what
-        // it had received of it starts again.
-        let received: Vec<_> = moved
-            .iter()
-            .map(|(what, _)| (what.clone(), crate::seen::Shape::new()))
-            .chain(received)
-            .collect();
-        #[cfg(any(test, feature = "testing"))]
-        let values = moved
-            .iter()
-            .map(|(what, _)| (what.clone(), crate::seen::PartValues::new()))
-            .chain(collapse::received_values(
-                &collapse::unchanged(&held_before, &served_now),
-                &held_values,
-                values_before_collapse,
-            ))
-            .collect();
-        moved.extend(served_now);
-        let notices = notices_to_send(&told);
-        let changed = !notices.is_empty() || collapsed > 0;
-        if !notices.is_empty() {
-            body[HELD_CHANGED] = Value::Array(notices);
-        }
-        HeldDelivery {
-            changed,
-            versions: moved,
-            shapes: received,
+            held_values: self.registry.values_by(me),
             #[cfg(any(test, feature = "testing"))]
-            values,
+            verb,
         }
     }
 
