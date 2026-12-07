@@ -168,7 +168,6 @@ pub const ORDINARY: &[&str] = &[
     "usage:bart-",
     "usage:assistant-",
     "usage:contract-gamma-2026-w42",
-    "usage:contract-add-entity-usage-gap",
     "bot:assistant",
     "bot:em", // the fictional test chart's engineering-manager role
     "bot:defrag",
@@ -968,7 +967,6 @@ pub const ORDINARY: &[&str] = &[
     "session:bart-run",
     "session:contract-gamma-run",
     "session:contract-delta-run",
-    "session:contract-add-entity-session-gap",
     "session:contract-merge-session-gap",
     "person:contract-filed",
     "person:contract-graph-coming",
