@@ -1124,6 +1124,11 @@ async fn a_rhythm_with_half_a_schedule_is_overdue_rather_than_invisible() {
         quiet["objects"][0]["fields"]["advances_from"], "due_date",
         "and it arrives with what it does hold, so the gap is readable: {quiet}",
     );
+    assert_eq!(
+        quiet["objects"][0].get("overdue_by_days"),
+        Some(&serde_json::Value::Null),
+        "nothing can say how late it is, so the distance is served and null: {quiet}",
+    );
 }
 
 /// **An unknown handle is a miss at the wire too.** A read of a
