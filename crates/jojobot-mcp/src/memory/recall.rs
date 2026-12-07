@@ -1543,13 +1543,10 @@ fn fit_recall(
     limit: usize,
     outside: Outside,
 ) -> Option<crate::answer::compose::Layer> {
-    let Some(objects) = body
+    let objects = body
         .get_mut("objects")
         .and_then(|o| o.as_array_mut())
-        .map(std::mem::take)
-    else {
-        return None;
-    };
+        .map(std::mem::take)?;
     let widest = crate::answer::widest_not_shown("objects");
     let total = objects.len();
     let windowed = outside.before + outside.after > 0;
