@@ -50,6 +50,18 @@ impl std::fmt::Debug for PageFrame {
     }
 }
 
+type DerivedCoreFn =
+    dyn Fn(&Map<String, Value>) -> Option<Value> + Send + Sync + std::panic::RefUnwindSafe;
+
+#[derive(Clone)]
+struct DerivedCore(std::sync::Arc<DerivedCoreFn>);
+
+impl std::fmt::Debug for DerivedCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DerivedCore(..)")
+    }
+}
+
 /// A part of an answer that can be left out.
 #[derive(Clone, Debug)]
 pub(crate) struct Layer {
@@ -82,6 +94,7 @@ pub(crate) struct Layer {
     page_frame: Option<PageFrame>,
     /// The core object that carries this layer inside the complete answer.
     parent: Option<&'static str>,
+    derived: Option<DerivedCore>,
 }
 
 impl Layer {
@@ -108,12 +121,29 @@ impl Layer {
             count: None,
             page_frame: None,
             parent: None,
+            derived: None,
         }
     }
 
     /// A part that ships whole under any budget, so no call has to return it.
     pub(crate) fn core(name: &'static str, body: Value) -> Self {
         Self::new(name, Kind::Core, Tier::High, "recall", body)
+    }
+
+    /// A mandatory root field whose value follows the complete selected trial.
+    pub(crate) fn derived_core(
+        name: &'static str,
+        returned_by: &'static str,
+        derive: impl Fn(&Map<String, Value>) -> Option<Value>
+        + Send
+        + Sync
+        + std::panic::RefUnwindSafe
+        + 'static,
+    ) -> Self {
+        let mut layer = Self::new(name, Kind::Core, Tier::High, returned_by, Value::Null);
+        layer.cost = 0;
+        layer.derived = Some(DerivedCore(std::sync::Arc::new(derive)));
+        layer
     }
 
     pub(crate) fn items(
@@ -199,29 +229,20 @@ impl Layer {
         })
     }
 
-    fn in_map(
-        &self,
-        root: &mut Map<String, Value>,
-        apply: impl FnOnce(&mut Map<String, Value>, usize),
-    ) {
-        let Some(parent) = self.parent else {
-            apply(root, 0);
-            return;
+    fn in_map(&self, root: &mut Map<String, Value>, apply: impl FnOnce(&mut Map<String, Value>)) {
+        let fields = match self.parent {
+            Some(parent) => root
+                .get_mut(parent)
+                .and_then(Value::as_object_mut)
+                .expect("a layer's parent object"),
+            None => root,
         };
-        let mut body = root.remove(parent).expect("a layer's parent");
-        root.insert(parent.into(), json!({}));
-        // The nested object pays its own braces; all surrounding text stays charged.
-        let beside = super::served_len(&Value::Object(root.clone())).saturating_sub(2);
-        apply(
-            body.as_object_mut().expect("a layer's parent object"),
-            beside,
-        );
-        root.insert(parent.into(), body);
+        apply(fields);
     }
 
     /// Render a selected scalar layer. Compatibility callers use the same shape.
     pub(crate) fn write_scalar_into(&self, served: &mut Map<String, Value>) {
-        self.in_map(served, |served, _| match self.slot {
+        self.in_map(served, |served| match self.slot {
             Some(slot) => {
                 let held = served
                     .entry(slot.to_string())
@@ -265,6 +286,45 @@ impl Layer {
 pub(crate) struct ConditionalNote {
     pub(crate) layer: Layer,
     pub(crate) trigger: fn(&[Value]) -> bool,
+}
+
+fn resolve_derived(layers: &[&Layer], served: &mut Map<String, Value>) {
+    // Each trial starts without values left by a previous selection.
+    for layer in layers.iter().filter(|layer| layer.derived.is_some()) {
+        served.remove(layer.name);
+    }
+    for layer in layers {
+        if let Some(derive) = &layer.derived
+            && let Some(body) = (derive.0)(served)
+        {
+            served.insert(layer.name.into(), body);
+        }
+    }
+}
+
+fn resolved_len(layers: &[&Layer], served: &Map<String, Value>) -> usize {
+    let mut resolved = served.clone();
+    resolve_derived(layers, &mut resolved);
+    super::served_len(&Value::Object(resolved))
+}
+
+fn trial_lengths(
+    layer: &Layer,
+    base: &Map<String, Value>,
+    fields: &Map<String, Value>,
+    layers: &[&Layer],
+) -> (usize, usize) {
+    let mut trial = if let Some(parent) = layer.parent {
+        // The nested object pays its own braces; all surrounding text stays charged.
+        let mut root = base.clone();
+        root.insert(parent.into(), Value::Object(fields.clone()));
+        root
+    } else {
+        fields.clone()
+    };
+    let raw = super::served_len(&Value::Object(trial.clone()));
+    resolve_derived(layers, &mut trial);
+    (super::served_len(&Value::Object(trial)), raw)
 }
 
 /// A verb's whole answer before the budget decides what ships.
@@ -471,6 +531,7 @@ impl Page {
         name: &str,
         served: &mut Map<String, Value>,
         frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
+        measure: &impl Fn(&Map<String, Value>) -> usize,
     ) {
         let selected: Vec<_> = self
             .items
@@ -478,7 +539,7 @@ impl Page {
             .map(PageItem::smallest)
             .into_iter()
             .collect();
-        self.trial(name, served, &selected, false, frame);
+        self.trial(name, served, &selected, false, frame, measure);
     }
 
     /// What the kept items are charged beyond the bodies served for them: the
@@ -500,6 +561,7 @@ impl Page {
         selected: &[&Value],
         cut: bool,
         frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
+        measure: &impl Fn(&Map<String, Value>) -> usize,
     ) -> usize {
         let count = selected.len();
         served.insert(name.into(), selected.iter().copied().cloned().collect());
@@ -544,7 +606,7 @@ impl Page {
         if let (true, Some(by)) = (cut, &self.by_id) {
             served.insert(by.cut_note.0.into(), by.cut_note.1.into());
         }
-        super::served_len(&Value::Object(served.clone()))
+        measure(served)
     }
 
     fn fit(&self, name: &str, served: &mut Map<String, Value>, ceiling: usize) {
@@ -558,13 +620,26 @@ impl Page {
         ceiling: usize,
         frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
     ) {
+        self.fit_measured(name, served, ceiling, frame, &|fields| {
+            super::served_len(&Value::Object(fields.clone()))
+        });
+    }
+
+    fn fit_measured(
+        &self,
+        name: &str,
+        served: &mut Map<String, Value>,
+        ceiling: usize,
+        frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
+        measure: &impl Fn(&Map<String, Value>) -> usize,
+    ) {
         let candidates = &self.items[..self.items.len().min(self.limit.max(1))];
         // Once the whole page has failed to fit, every form tried is a cut one
         // and carries the note that says so, so its room is paid for.
         let cut = std::cell::Cell::new(false);
         let fits = |served: &mut Map<String, Value>, selected: &[&Value], cost: usize| {
             let rendered_cost: usize = selected.iter().map(|item| super::served_len(item)).sum();
-            self.trial(name, served, selected, cut.get(), frame)
+            self.trial(name, served, selected, cut.get(), frame, measure)
                 .saturating_add(cost)
                 .saturating_sub(rendered_cost)
                 <= ceiling
@@ -597,21 +672,30 @@ impl Page {
                 }
                 if kept.is_empty() {
                     // A forced prefix can be larger than the complete degraded page.
-                    let mut complete: Vec<_> = candidates.iter().map(PageItem::smallest).collect();
-                    let mut complete_cost =
-                        complete.iter().map(|item| super::served_len(item)).sum();
-                    if fits(served, &complete, complete_cost) {
-                        for (index, item) in candidates.iter().enumerate() {
+                    // A shorter prefix can also fit when its Core news is smaller.
+                    let mut prefix: Vec<_> = candidates.iter().map(PageItem::smallest).collect();
+                    let mut prefix_cost = prefix.iter().map(|item| super::served_len(item)).sum();
+                    let prefix_fits = loop {
+                        if fits(served, &prefix, prefix_cost) {
+                            break true;
+                        }
+                        if prefix.len() == 1 {
+                            break false;
+                        }
+                        prefix_cost -= super::served_len(prefix.pop().unwrap());
+                    };
+                    if prefix_fits {
+                        for (index, item) in candidates.iter().take(prefix.len()).enumerate() {
                             let richer_cost =
-                                complete_cost - super::served_len(complete[index]) + item.cost;
-                            let smaller = std::mem::replace(&mut complete[index], &item.body);
-                            if fits(served, &complete, richer_cost) {
-                                complete_cost = richer_cost;
+                                prefix_cost - super::served_len(prefix[index]) + item.cost;
+                            let smaller = std::mem::replace(&mut prefix[index], &item.body);
+                            if fits(served, &prefix, richer_cost) {
+                                prefix_cost = richer_cost;
                             } else {
-                                complete[index] = smaller;
+                                prefix[index] = smaller;
                             }
                         }
-                        kept = complete;
+                        kept = prefix;
                     } else {
                         kept.push(item.smallest());
                     }
@@ -620,7 +704,7 @@ impl Page {
             }
             kept
         };
-        self.trial(name, served, &kept, cut.get(), frame);
+        self.trial(name, served, &kept, cut.get(), frame, measure);
     }
 
     /// Fit the requested data first. Conditional teachings use only the room
@@ -877,7 +961,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     };
                 }
                 if let Some(page) = &layer.items {
-                    layer.in_map(&mut served, |fields, _| {
+                    layer.in_map(&mut served, |fields| {
                         fields.insert(layer.name.into(), json!([]));
                     });
                     pages.push((*layer, page));
@@ -921,31 +1005,13 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         // Each admitted page must advance before earlier pages spend room on richer forms.
         for (layer, page) in &pages {
             let before = super::served_len(&Value::Object(served.clone()));
-            layer.in_map(&mut served, |fields, _| {
-                page.floor(layer.name, fields, &|fields, selected| {
-                    layer.frame(fields, selected)
-                });
-            });
-            if layer.kind != Kind::Core {
-                layers_cost +=
-                    super::served_len(&Value::Object(served.clone())).saturating_sub(before);
-            }
-        }
-        for (layer, page) in pages.iter().copied() {
-            let before = super::served_len(&Value::Object(served.clone()));
-            let ceiling = if layer.kind == Kind::Core {
-                budget.ceiling
-            } else {
-                budget
-                    .ceiling
-                    .min(before + budget.layers.saturating_sub(layers_cost + account_cost))
-            };
-            layer.in_map(&mut served, |fields, beside| {
-                page.fit_with(
+            let base = served.clone();
+            layer.in_map(&mut served, |fields| {
+                page.floor(
                     layer.name,
                     fields,
-                    ceiling.saturating_sub(beside),
                     &|fields, selected| layer.frame(fields, selected),
+                    &|fields| trial_lengths(layer, &base, fields, &ranked).0,
                 );
             });
             if layer.kind != Kind::Core {
@@ -953,6 +1019,40 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     super::served_len(&Value::Object(served.clone())).saturating_sub(before);
             }
         }
+        for (layer, page) in pages.iter().copied() {
+            let raw_before = super::served_len(&Value::Object(served.clone()));
+            let before = resolved_len(&ranked, &served);
+            let base = served.clone();
+            let ceiling = if layer.kind == Kind::Core {
+                budget.ceiling
+            } else {
+                budget
+                    .ceiling
+                    .min(before + budget.layers.saturating_sub(layers_cost + account_cost))
+            };
+            layer.in_map(&mut served, |fields| {
+                page.fit_measured(
+                    layer.name,
+                    fields,
+                    ceiling,
+                    &|fields, selected| layer.frame(fields, selected),
+                    &|fields| {
+                        let (measured, raw) = trial_lengths(layer, &base, fields, &ranked);
+                        if layer.kind == Kind::Core {
+                            measured
+                        } else {
+                            // A shrinking Core dependency does not fund optional data.
+                            measured.max(before + raw.saturating_sub(raw_before))
+                        }
+                    },
+                );
+            });
+            if layer.kind != Kind::Core {
+                layers_cost +=
+                    super::served_len(&Value::Object(served.clone())).saturating_sub(raw_before);
+            }
+        }
+        resolve_derived(&ranked, &mut served);
         // The core and the account as they stand, plus what each served layer
         // is charged: the charge the fill has always made, which is one
         // character over what a layer adds to an object.

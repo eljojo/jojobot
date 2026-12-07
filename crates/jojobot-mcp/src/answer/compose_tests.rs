@@ -976,6 +976,253 @@ fn s6_page_frames_measure_the_selected_item_forms() {
     }
 }
 
+fn derived_core_measures_selected_values(nested: bool) {
+    let whole = json!({"id": "alpha", "body": "x".repeat(400)});
+    let small = json!({"id": "alpha"});
+    let page = Page {
+        items: vec![PageItem::new(whole.clone()).degrade(small.clone())],
+        what: "values",
+        offset: 0,
+        limit: 1,
+        total: 1,
+        not_shown: "not_shown",
+        by_id: None,
+    };
+    let mut values =
+        Layer::items("values", Kind::Core, Tier::High, "recall", page).with_count("count");
+    let core = if nested {
+        values = values.under_object("payload");
+        json!({"tag": "alpha", "payload": {}})
+    } else {
+        json!({"tag": "alpha"})
+    };
+    let derived = Layer::derived_core("context", "recall", |root| {
+        let fields = root
+            .get("payload")
+            .and_then(Value::as_object)
+            .unwrap_or(root);
+        let characters: usize = fields["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(super::served_len)
+            .sum();
+        Some(json!({"tag": root["tag"], "characters": characters, "text": "x".repeat(180)}))
+    });
+    let answer = Answer::new(core, vec![values, derived]);
+    let expected = |item: &Value| {
+        let mut root = json!({
+            "tag": "alpha",
+            "context": {"tag": "alpha", "characters": super::served_len(item), "text": "x".repeat(180)},
+        });
+        let fields = json!({"values": [item], "count": 1});
+        if nested {
+            root["payload"] = fields;
+        } else {
+            root.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+        }
+        root
+    };
+    let full_size = super::served_len(&expected(&whole));
+    let small_size = super::served_len(&expected(&small));
+    for (ceiling, item) in [
+        (full_size, &whole),
+        (full_size - 1, &small),
+        (small_size, &small),
+        (1, &small),
+    ] {
+        let composed = compose(&answer, Budget { layers: 0, ceiling }, &BTreeSet::new());
+        assert_eq!(
+            composed.served["context"]["tag"], "alpha",
+            "{}",
+            composed.served
+        );
+        assert_eq!(
+            composed.served["context"]["characters"],
+            super::served_len(item),
+            "{ceiling}: {}",
+            composed.served,
+        );
+        let fields = if nested {
+            &composed.served["payload"]
+        } else {
+            &composed.served
+        };
+        assert_eq!(
+            fields["values"],
+            json!([item]),
+            "{ceiling}: {}",
+            composed.served
+        );
+        assert_eq!(fields["count"], 1);
+        let mut actual = composed.served.clone();
+        let measured = actual.as_object_mut().unwrap().remove("over_budget");
+        if ceiling < small_size {
+            assert_eq!(measured, Some(super::served_len(&actual).into()));
+        } else {
+            assert!(measured.is_none());
+            assert!(super::served_len(&actual) <= ceiling);
+        }
+    }
+}
+
+#[test]
+fn s6_derived_core_measures_the_selected_root() {
+    derived_core_measures_selected_values(false);
+}
+
+#[test]
+fn s6_derived_core_measures_the_selected_nested_root() {
+    derived_core_measures_selected_values(true);
+}
+
+#[test]
+fn s6_derived_core_does_not_fund_optional_data() {
+    let page = Page {
+        items: ["alpha", "beta"]
+            .into_iter()
+            .map(|id| PageItem::new(json!({"id": id, "body": "x".repeat(400)})))
+            .collect(),
+        what: "values",
+        offset: 0,
+        limit: 2,
+        total: 2,
+        not_shown: "not_shown",
+        by_id: None,
+    };
+    let render = |ceiling| {
+        page.compose(
+            "values",
+            json!({}),
+            Budget {
+                layers: usize::MAX,
+                ceiling,
+            },
+            |fields, selected| {
+                fields.insert("count".into(), selected.len().into());
+            },
+        )
+        .served
+    };
+    let mut floor = render(1);
+    floor.as_object_mut().unwrap().remove("over_budget");
+    assert_eq!(floor["values"].as_array().map(Vec::len), Some(1));
+    let allowance = super::served_len(&floor);
+    let mut full = render(usize::MAX);
+    assert_eq!(full["values"].as_array().map(Vec::len), Some(2));
+    assert!(super::served_len(&full) > allowance);
+    floor["pressure"] = "x".repeat(1000).into();
+    full["pressure"] = "".into();
+    assert!(super::served_len(&full) < super::served_len(&floor));
+    let pressure = Layer::derived_core("pressure", "recall", |root| {
+        let count = root
+            .get("values")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        Some(json!("x".repeat(2usize.saturating_sub(count) * 1000)))
+    });
+    let values =
+        Layer::items("values", Kind::Detail, Tier::High, "recall", page).with_count("count");
+    let composed = compose(
+        &Answer::new(json!({}), vec![pressure, values]),
+        Budget {
+            layers: allowance,
+            ceiling: usize::MAX,
+        },
+        &BTreeSet::new(),
+    );
+    assert_eq!(
+        composed.served["values"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        composed.served
+    );
+    assert_eq!(composed.served["values"][0]["id"], "alpha");
+    assert_eq!(composed.served["count"], 1);
+    assert_eq!(composed.served["not_shown"]["count"], 1);
+    assert_eq!(
+        composed.served["pressure"].as_str().map(str::len),
+        Some(1000)
+    );
+    assert!(
+        composed.served.get("left_out").is_none(),
+        "{}",
+        composed.served
+    );
+}
+
+#[test]
+fn s6_derived_core_keeps_a_larger_prefix_that_fits() {
+    let page = Page {
+        items: ["alpha", "beta", "gamma"]
+            .into_iter()
+            .map(|id| PageItem::new(json!({"id": id, "body": "x".repeat(400)})))
+            .collect(),
+        what: "values",
+        offset: 0,
+        limit: 3,
+        total: 3,
+        not_shown: "not_shown",
+        by_id: None,
+    };
+    let render = |limit| {
+        let mut requested = page.clone();
+        requested.limit = limit;
+        requested
+            .compose(
+                "values",
+                json!({}),
+                Budget {
+                    layers: 0,
+                    ceiling: usize::MAX,
+                },
+                |fields, selected| {
+                    fields.insert("count".into(), selected.len().into());
+                },
+            )
+            .served
+    };
+    let mut expected = render(2);
+    assert_eq!(expected["values"].as_array().map(Vec::len), Some(2));
+    expected["pressure"] = "".into();
+    let ceiling = super::served_len(&expected);
+    let mut one = render(1);
+    assert_eq!(one["values"].as_array().map(Vec::len), Some(1));
+    one["pressure"] = "x".repeat(1000).into();
+    assert!(super::served_len(&one) > ceiling);
+    let mut all = render(3);
+    assert_eq!(all["values"].as_array().map(Vec::len), Some(3));
+    all["pressure"] = "".into();
+    assert!(super::served_len(&all) > ceiling);
+    let pressure = Layer::derived_core("pressure", "recall", |root| {
+        let count = root
+            .get("values")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        Some(json!(if count == 1 {
+            "x".repeat(1000)
+        } else {
+            String::new()
+        }))
+    });
+    let values = Layer::items("values", Kind::Core, Tier::High, "recall", page).with_count("count");
+    let composed = compose(
+        &Answer::new(json!({}), vec![pressure, values]),
+        Budget { layers: 0, ceiling },
+        &BTreeSet::new(),
+    );
+    assert_eq!(
+        composed.served["values"].as_array().map(Vec::len),
+        Some(2),
+        "{}",
+        composed.served
+    );
+    assert_eq!(composed.served, expected);
+    assert!(composed.over_budget.is_none());
+}
+
 fn kept_ids(composed: &Composed) -> Vec<String> {
     composed.served["messages"]
         .as_array()
