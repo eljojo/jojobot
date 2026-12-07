@@ -492,6 +492,7 @@ macro_rules! all_cases {
         $m!(children_are_handles_and_one_level_deep($store));
         $m!(children_of_an_unknown_entity_is_a_miss($store));
         $m!(an_unnamed_parent_is_refused_and_provisions_nothing($store));
+        $m!(prose_is_replaced_whole_and_reads_back($store));
         $m!(a_blank_day_on_a_promise_is_refused_like_a_clear($store));
         $m!(add_entity_reads_back($store));
         $m!(list_entities_filters_by_kind($store));

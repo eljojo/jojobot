@@ -819,6 +819,7 @@ pub const ORDINARY: &[&str] = &[
     // them.** They were invisible until the fixtures named their handles whole:
     // a slug handed to a constructor carries no handle for this scan to read.
     // Most are labels saying what a case is about rather than names of anybody.
+    "bot:contract-epsilon",
     "bot:contract-graph-one",
     "bot:contract-graph-two",
     "event:contract-archived-link-party",

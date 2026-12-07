@@ -2186,6 +2186,57 @@ pub async fn an_unnamed_parent_is_refused_and_provisions_nothing(store: &LogMemo
     );
 }
 
+/// **A page is replaced whole through the store.** A page of several lines reads
+/// back as written, a second write leaves none of the first, the claims beside
+/// it are untouched, and a refused write changes nothing.
+pub async fn prose_is_replaced_whole_and_reads_back(store: &LogMemory) {
+    let bot = EntityId("bot:contract-epsilon".into());
+    add(
+        store,
+        NewEntity::new(bot.clone(), "Contract Epsilon", "contract-fixture"),
+    )
+    .await;
+    let fact = capture(
+        store,
+        NewFact::about(bot.clone(), "answers before noon", date(2026, 7, 25)),
+    )
+    .await;
+    let page = || async {
+        store
+            .scan_entity(&bot)
+            .await
+            .expect("scan_entity ok")
+            .expect("an entity that exists has a doc")
+            .prose
+    };
+
+    let charter = "Keeps the schedule.\n\nHard line: never writes to the ledger.";
+    let stored = store
+        .set_prose(&bot, charter, None)
+        .await
+        .expect("set_prose ok");
+    assert_eq!(stored, charter, "the verb returns what a read will return");
+    assert_eq!(page().await, charter);
+
+    let rewritten = "Keeps the schedule. Nothing else.";
+    store
+        .set_prose(&bot, rewritten, None)
+        .await
+        .expect("set_prose ok");
+    assert_eq!(page().await, rewritten, "the first page is gone");
+
+    assert!(store.set_prose(&bot, "   ", None).await.is_err());
+    assert_eq!(page().await, rewritten, "a refused write changes nothing");
+
+    let facts = store.recall(&bot).await.expect("recall ok");
+    assert!(
+        facts
+            .iter()
+            .any(|f| f.id == fact.id && f.content == "answers before noon"),
+        "a prose write must not disturb the facts beside it: {facts:?}"
+    );
+}
+
 /// `list_entities(kind)` narrows to one kind and never leaks another's.
 pub async fn list_entities_filters_by_kind(store: &LogMemory) {
     let place = EntityId("place:contract-daredevil-gorge".into());
