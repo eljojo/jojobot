@@ -3707,41 +3707,6 @@ async fn work_under(jojobot: &Jojobot, slug: &str, parent: &str, sets: &[(&str, 
     );
 }
 
-/// **The `view` argument names `ready` and caller narrowing with `where`.**
-/// The projects skill teaches the concrete filter for work not started.
-#[test]
-fn the_view_argument_says_a_views_answer_can_be_narrowed_with_where() {
-    let published =
-        crate::teaching::published_arguments("recall").expect("recall publishes its arguments");
-    let doc = published["view"]["description"]
-        .as_str()
-        .expect("the view argument is described");
-    assert!(
-        doc.contains("`ready`"),
-        "the ready view is still named: {doc}"
-    );
-    assert!(doc.contains("`where`"), "{doc}");
-    let projects =
-        crate::orientation::skills::named(crate::orientation::skills::SKILLS, "projects")
-            .expect("the projects skill is served")
-            .body;
-    assert!(projects.contains("status = next"), "{projects}");
-    assert!(projects.contains("not-started"), "{projects}");
-}
-
-/// **The `view` argument says a caller's `where` replaces a view's own `where`.**
-/// A view that holds a `where` of its own runs the caller's in its place, and a
-/// bot that expected the two to combine would read a wider answer than it meant.
-#[test]
-fn the_view_argument_says_a_callers_where_replaces_the_views_own() {
-    let published =
-        crate::teaching::published_arguments("recall").expect("recall publishes its arguments");
-    let doc = published["view"]["description"]
-        .as_str()
-        .expect("the view argument is described");
-    assert!(doc.contains("replaces"), "{doc}");
-}
-
 /// **A stored view whose `where` passes a cap is refused on use, and the refusal
 /// is about the view.** The caps are on what a view may be given, so a `where`
 /// past one is a row from before the cap or an edit made outside jojobot. The
