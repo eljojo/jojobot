@@ -1959,6 +1959,36 @@ mod tests {
             !screen_under(&typo, &name, Some(&alpha), &filed).is_empty(),
             "a typo-shaped neighbour is still screened"
         );
+
+        // A new number does not excuse a typo in the letters: the series is the
+        // same only when the letters are the same.
+        let cards = vec![under(
+            Some("work:alpha-queue"),
+            "event:contract-queue-card-1001-on-homer",
+            "Queue: card 1001 on homer",
+        )];
+        let sibling = EntityId("event:contract-queue-card-1002-on-homer".into());
+        assert!(
+            screen_under(
+                &sibling,
+                &["Queue: card 1002 on homer"],
+                Some(&alpha),
+                &cards
+            )
+            .is_empty(),
+            "the next card of the series is another entry"
+        );
+        let misspelt = EntityId("event:contract-queue-card-1005-on-homr".into());
+        assert!(
+            !screen_under(
+                &misspelt,
+                &["Queue: card 1005 on homr"],
+                Some(&alpha),
+                &cards
+            )
+            .is_empty(),
+            "a misspelt neighbour with a new number is still screened"
+        );
     }
 
     #[test]
@@ -2052,6 +2082,22 @@ mod tests {
         assert!(
             screen_under(&incoming, &name, Some(&widgets), &filed).is_empty(),
             "a different day under the same parent is another entry"
+        );
+        let rehearsals = vec![under(
+            Some("topic:widgets"),
+            "event:contract-rehearsal-2026-10-05",
+            "Rehearsal 2026-10-05",
+        )];
+        let again = EntityId("event:contract-rehearsal-2026-10-05-final".into());
+        assert!(
+            !screen_under(
+                &again,
+                &["Rehearsal 2026-10-05 final"],
+                Some(&widgets),
+                &rehearsals
+            )
+            .is_empty(),
+            "a day already filed stays a near miss under the same parent"
         );
         assert!(
             !screen_under(&incoming, &name, Some(&other), &filed).is_empty(),

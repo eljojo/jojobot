@@ -659,6 +659,98 @@ fn a_source_patch_keeps_the_name_and_a_near_miss_is_named() {
     );
 }
 
+/// **A creation under a parent that is no handle is refused as a bad subject,
+/// and nothing may be its own parent.** The self-parent block is not lifted by
+/// its own token.
+#[test]
+fn a_creation_is_refused_for_a_parent_that_is_no_handle_or_is_itself() {
+    let state = world();
+    let create = |parent: &str, token: Option<String>| {
+        let mut new = new_entity("person:nelson", "Nelson");
+        new.parent = Some(EntityId(parent.into()));
+        new.override_token = token;
+        prepare_add_entity(&state, &new, &object("k-new")).map(|(events, _)| events.len())
+    };
+    for parent in ["Some Project", "person:", "notakind:atlas", "person:Alpha"] {
+        assert!(
+            matches!(
+                create(parent, None),
+                Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+            ),
+            "{parent}"
+        );
+    }
+    let refused = create("person:nelson", None).expect_err("its own parent");
+    assert!(
+        matches!(
+            &refused,
+            EntityRefusal::Blocked { candidates, .. }
+                if candidates
+                    .iter()
+                    .any(|c| c.reason == crate::memory::guard::MatchReason::SelfParent)
+        ),
+        "{refused:?}"
+    );
+    assert!(matches!(
+        create("person:nelson", Some(token_of(refused))),
+        Err(EntityRefusal::Blocked { .. })
+    ));
+}
+
+/// **An edit of labels and a new page both keep the thing under its parent**,
+/// and the newest page replaces the one before it whole.
+#[test]
+fn a_rewrite_of_a_child_keeps_its_parent_and_a_new_page_replaces_the_old() {
+    let mut state = numbered_world();
+    let (edited, _) = prepare_update_entity(&state, "thing:alpha", &rename_to("Stool"), &bot())
+        .expect("an uncontested rename is admitted");
+    let [ClaimEvent::ObjectRevised { body, .. }] = edited.as_slice() else {
+        panic!("an edit is one revision: {edited:?}");
+    };
+    assert_eq!(body.parent, Some(object("k-marge")));
+    for event in &edited {
+        apply(&mut state, event);
+    }
+    for words in ["The first page, with a ledger.", "The second page."] {
+        let (events, stored) =
+            prepare_set_prose(&state, &prose("thing:alpha", words)).expect("a page is admitted");
+        let [ClaimEvent::ObjectRevised { body, .. }] = events.as_slice() else {
+            panic!("a page is one revision: {events:?}");
+        };
+        assert_eq!(body.parent, Some(object("k-marge")));
+        assert_eq!(body.metadata["prose"], words);
+        assert_eq!(stored, words);
+        for event in &events {
+            apply(&mut state, event);
+        }
+    }
+}
+
+/// **A page that carries the facts header as a line of its own is refused**, and
+/// a sentence that only mentions facts is prose.
+#[test]
+fn a_page_with_the_facts_header_is_refused_and_a_mention_of_facts_is_not() {
+    let state = world();
+    let header = crate::memory::FACTS_HEADER;
+    for forged in [
+        format!("a charter\n\n{header}\n\n| id | subject |"),
+        header.to_string(),
+        format!("   {header}   "),
+    ] {
+        assert!(
+            matches!(
+                prepare_set_prose(&state, &prose("person:marge", &forged)),
+                Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+            ),
+            "{forged:?}"
+        );
+    }
+    let mentioning = "the facts table is at the bottom of this page";
+    let (_, stored) =
+        prepare_set_prose(&state, &prose("person:marge", mentioning)).expect("a mention is prose");
+    assert_eq!(stored, mentioning);
+}
+
 /// `person:marge` bound to the app `alpha`, archived or not.
 fn bound_world(archived: bool) -> State {
     let mut state = world();
