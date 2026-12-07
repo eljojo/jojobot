@@ -1376,50 +1376,56 @@ impl Jojobot {
                     }
                 }
             }
+            // A failed retry does not undo a release or a close that already landed.
+            let retry_unknown = matches!(&written, Err(MemoryError::Indeterminate));
+            let account_takeover = |mut extra: serde_json::Value| {
+                if let Some((run, takeover)) = &took_over_from {
+                    let wrote = takeover.abandoned || !takeover.released_roles.is_empty();
+                    let write_unknown = takeover.write_unknown || retry_unknown;
+                    extra["wrote"] = if wrote {
+                        true.into()
+                    } else if write_unknown {
+                        "unknown".into()
+                    } else {
+                        false.into()
+                    };
+                    if !takeover.released_roles.is_empty() {
+                        extra["released_roles"] = serde_json::json!(takeover.released_roles);
+                    }
+                    if takeover.abandoned {
+                        extra["abandoned_run"] = run.clone().into();
+                    }
+                    if write_unknown {
+                        extra["note"] = MemoryError::Indeterminate.to_string().into();
+                    }
+                }
+                extra
+            };
             match written {
                 Ok(()) => {
                     let mut taken = serde_json::json!({
                         "role": role,
                         "status": "taken",
                     });
-                    if let Some((run, displaced)) = took_over_from {
+                    if let Some((run, displaced)) = &took_over_from {
                         taken["took_over_from"] = run.clone().into();
                         taken["note"] =
-                            super::takeover_note::of(&run, displaced.was, displaced.left_open).into();
+                            super::takeover_note::of(run, displaced.was, displaced.left_open).into();
                         if let Some(word) = by_word.filter(|_| holder_runs) {
                             taken["abandoned_by"] = "the operator's word".into();
                             taken["challenge"] = word.handle.as_str().into();
                         }
                         if displaced.left_open {
-                            taken["holder_still_active"] = run.into();
+                            taken["holder_still_active"] = run.clone().into();
                         }
                     }
                     taken
                 }
                 Err(MemoryError::RoleTaken { holder, until, .. }) => {
-                    let mut extra = serde_json::json!({
+                    let extra = account_takeover(serde_json::json!({
                         "role": role, "status": "refused", "holder": holder,
                         "until": until.to_string(),
-                    });
-                    if let Some((run, takeover)) = &took_over_from {
-                        let wrote = takeover.abandoned || !takeover.released_roles.is_empty();
-                        extra["wrote"] = if wrote {
-                            true.into()
-                        } else if takeover.write_unknown {
-                            "unknown".into()
-                        } else {
-                            false.into()
-                        };
-                        if !takeover.released_roles.is_empty() {
-                            extra["released_roles"] = serde_json::json!(takeover.released_roles);
-                        }
-                        if takeover.abandoned {
-                            extra["abandoned_run"] = run.clone().into();
-                        }
-                        if takeover.write_unknown {
-                            extra["note"] = MemoryError::Indeterminate.to_string().into();
-                        }
-                    }
+                    }));
                     crate::answer::refuse(
                         "HandleDeclined",
                         WayForward::retry(crate::memory::role_taken_way_forward(
@@ -1433,13 +1439,13 @@ impl Jojobot {
                     )
                 }
                 // **The store's own optimistic concurrency, not a defect.** Two
-                // writes landed on the same instant; nothing here was written,
+                // claim writes met on the same instant; this claim wrote nothing,
                 // and the store answered promptly and correctly. Retrying is the
                 // right response to this one specifically, which is why it gets
                 // its own status rather than folding into `unavailable` below.
                 Err(MemoryError::Conflict) => {
                     tracing::info!(%bot, role, "a role claim collided with another write; retry");
-                    serde_json::json!({
+                    account_takeover(serde_json::json!({
                         "role": role,
                         "status": "conflict",
                         FixBy::KEY: FixBy::Retry.as_token(),
@@ -1447,7 +1453,7 @@ impl Jojobot {
                                  Nothing is held. Retry the same claim: it is a transient \
                                  collision on a store that is working correctly, not a mistake in \
                                  what you sent.",
-                    })
+                    }))
                 }
                 // **A claim name that builds no role handle is the caller's to change**,
                 // not a failure of the store: retrying it, or calling the operator,
@@ -1459,16 +1465,16 @@ impl Jojobot {
                         "HandleDeclined",
                         crate::memory::role_name_way_forward(role),
                         None,
-                        serde_json::json!({"role": role, "status": "refused"}),
+                        account_takeover(serde_json::json!({"role": role, "status": "refused"})),
                     )
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, %bot, role, "a role claim could not be written");
-                    unavailable_claim(
+                    account_takeover(unavailable_claim(
                         role,
                         "the claim was decided but could not be written. Nothing is held.",
                     )
-                    .body
+                    .body)
                 }
             }
         }

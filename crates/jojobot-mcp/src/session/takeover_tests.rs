@@ -49,6 +49,16 @@ async fn claiming_at_the_operators_word(
     bot: &str,
     role: &str,
 ) -> serde_json::Value {
+    let args = claim_args_at_the_operators_word(jojobot, bot, role).await;
+    json_of(
+        &jojobot
+            .start_here(Parameters(args))
+            .await
+            .expect("start_here ok"),
+    )
+}
+
+async fn claim_args_at_the_operators_word(jojobot: &Jojobot, bot: &str, role: &str) -> OrientArgs {
     crate::mailboxes::testing::name_the_operator(jojobot, "milhouse").await;
     let today = jojobot.clock().today_in(&jiff::tz::TimeZone::UTC);
     let asked = json_of(
@@ -74,29 +84,24 @@ async fn claiming_at_the_operators_word(
         .expect("the code is in the operator's mail")
         .trim_end_matches('.')
         .to_string();
-    json_of(
-        &jojobot
-            .start_here(Parameters(OrientArgs {
-                agent: None,
-                request_id: None,
-                compacted: None,
-                claim: Some(role.into()),
-                timezone: None,
-                bot: Some(bot.into()),
-                brief: None,
-                skill: None,
-                section: None,
-                resume: Some("new".into()),
-                sid: None,
-                today: None,
-                ask_for_code: None,
-                challenge: Some(handle),
-                code: Some(code),
-                offer_code: None,
-            }))
-            .await
-            .expect("start_here ok"),
-    )
+    OrientArgs {
+        agent: None,
+        request_id: None,
+        compacted: None,
+        claim: Some(role.into()),
+        timezone: None,
+        bot: Some(bot.into()),
+        brief: None,
+        skill: None,
+        section: None,
+        resume: Some("new".into()),
+        sid: None,
+        today: None,
+        ask_for_code: None,
+        challenge: Some(handle),
+        code: Some(code),
+        offer_code: None,
+    }
 }
 
 async fn wrapped(jojobot: &Jojobot, sid: String) -> serde_json::Value {
@@ -469,6 +474,146 @@ async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
         "a refused retry must account for its takeover writes: {second}"
     );
     assert_eq!(claim["refusal_code"], "HandleDeclined", "{second}");
+    assert_eq!(
+        claim["released_roles"],
+        serde_json::json!(["role:dev-dispatch"]),
+        "{second}"
+    );
+    assert_eq!(claim["abandoned_run"], first_run, "{second}");
+}
+
+/// A claim of the released role meets the caller's typed conflict; other writes land.
+struct ConflictsRoleClaim {
+    inner: std::sync::Arc<dyn jojobot_domain::log::claims::WritePort>,
+    hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl jojobot_domain::log::claims::ClaimsLender for ConflictsRoleClaim {
+    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        self.inner.lend(read)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::claims::WritePort for ConflictsRoleClaim {
+    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        self.inner.settle().await
+    }
+
+    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
+        self.inner.read_ledger(read)
+    }
+
+    fn needs_the_writer(&self) -> bool {
+        self.inner.needs_the_writer()
+    }
+
+    async fn submit(
+        &self,
+        receipt: Option<(jojobot_domain::request::Reservation, String)>,
+        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
+        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        at: jiff::Timestamp,
+    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+        use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
+
+        let mut retry = false;
+        for event in &claims {
+            if let ClaimEvent::FieldWritten {
+                subject,
+                key,
+                write: FieldValue::Set(holder),
+                ..
+            } = &event.payload
+                && key.0 == jojobot_domain::session::ROLE_HOLDER
+                && !holder.is_empty()
+            {
+                self.inner.lend(&mut |state| {
+                    retry |= state
+                        .handle(subject)
+                        .is_some_and(|handle| handle.as_str() == "role:dev-dispatch");
+                });
+            }
+        }
+        if retry {
+            self.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some((reservation, _)) = receipt {
+                reservation.failed();
+            }
+            return Err(jojobot_domain::memory::MemoryError::Conflict);
+        }
+        self.inner.submit(receipt, ledger, claims, at).await
+    }
+
+    fn app_attempt(
+        &self,
+        key: &jojobot_domain::request::events::AppKey,
+    ) -> Result<
+        Option<(String, jojobot_domain::app::AppReceipt)>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        self.inner.app_attempt(key)
+    }
+}
+
+#[tokio::test]
+async fn s3_a_conflicted_takeover_reports_the_roles_and_run_it_changed() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    };
+
+    let world = Served::bare();
+    let healthy = handler_on(&world);
+    make_bot(&healthy, "gamma").await;
+    let first = claiming(&healthy, "gamma", "dev-dispatch").await;
+    assert_eq!(first["session"]["claim"]["status"], "taken", "{first}");
+    let first_sid = sid_of(&first).expect("the holder's key");
+    let first_run = run_of(&first).expect("the holder's run");
+    let args = claim_args_at_the_operators_word(&healthy, "gamma", "dev-dispatch").await;
+    let hits = Arc::new(AtomicUsize::new(0));
+    let conflicting_world = world.over({
+        let hits = hits.clone();
+        move |inner| Arc::new(ConflictsRoleClaim { inner, hits })
+    });
+    let conflicting = healthy
+        .clone()
+        .with_writes(conflicting_world.writes.clone());
+    let second = json_of(
+        &conflicting
+            .start_here(Parameters(args))
+            .await
+            .expect("the boot reports the conflict"),
+    );
+    let claim = &second["session"]["claim"];
+    assert!(
+        hits.load(SeqCst) > 0,
+        "the retry reaches the typed conflict"
+    );
+    assert_eq!(claim["status"], "conflict", "{second}");
+    assert_eq!(claim["fix_by"], "retry", "{second}");
+    let fields = healthy
+        .reads
+        .fields(&EntityId("role:dev-dispatch".into()))
+        .await
+        .expect("the released role remains readable");
+    assert!(
+        fields.get("holder").is_none_or(String::is_empty),
+        "{fields:?}"
+    );
+    assert!(
+        crate::session::probes::runs_of(&healthy, "bot:gamma")
+            .iter()
+            .any(|run| run.sid.as_deref() == Some(first_run.as_str())
+                && run.state == SessionState::Abandoned),
+        "the takeover closed the original holder"
+    );
+    let old = journalled(&healthy, &first_sid).await;
+    assert_eq!(old["status"], "blocked", "{old}");
+    assert_eq!(
+        claim["wrote"], true,
+        "a conflicted retry must account for its takeover writes: {second}"
+    );
     assert_eq!(
         claim["released_roles"],
         serde_json::json!(["role:dev-dispatch"]),
