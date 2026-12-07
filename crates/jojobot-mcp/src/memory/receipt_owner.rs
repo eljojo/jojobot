@@ -113,8 +113,9 @@ impl TeachingSelection {
         );
         Self::new(domains, move |untaught, following| {
             let mut seen = BTreeSet::new();
-            let mut layers: Vec<_> = layers
+            let layers: Vec<_> = layers
                 .iter()
+                .chain(following)
                 .filter(|layer| {
                     layer.domain.as_deref().is_none_or(|domain| {
                         untaught.contains(domain) && seen.insert(domain.to_string())
@@ -122,7 +123,6 @@ impl TeachingSelection {
                 })
                 .cloned()
                 .collect();
-            layers.extend_from_slice(following);
             let (body, mut kept) = (self.select)(untaught, &layers);
             if !body.is_object() {
                 return (body, kept);

@@ -544,9 +544,8 @@ mod tests {
         body
     }
 
-    #[tokio::test]
-    async fn s6_interface_spends_native_answer_teaching_once() {
-        use crate::answer::compose::{Answer, Tier};
+    async fn native_answer_teaching_once(joined: bool) {
+        use crate::answer::compose::{Answer, Budget, Tier};
         use crate::harness::json_of;
         use crate::mailboxes::testing::{mailbox_world, owning};
         use rmcp::handler::server::wrapper::Parameters;
@@ -575,24 +574,36 @@ mod tests {
             )),
         );
         handler.teachings = teachings.clone();
-        let selection = TeachingSelection::answer(Answer::new(
-            core,
-            vec![
-                crate::answer::teaching_layer(
-                    "claims_note",
-                    Tier::Medium,
-                    "recall",
-                    crate::teaching::CLAIMS_TEACHING,
-                )
-                .taught_once(crate::teaching::CLAIMS_DOMAIN),
-            ],
-        ));
+        let native = crate::answer::teaching_layer(
+            "claims_note",
+            Tier::Medium,
+            "recall",
+            crate::teaching::CLAIMS_TEACHING,
+        )
+        .taught_once(crate::teaching::CLAIMS_DOMAIN);
+        let expected = native.body.clone();
+        let following = crate::answer::teaching_layer(
+            "following_claims_note",
+            Tier::High,
+            "recall",
+            core["note"].as_str().unwrap(),
+        )
+        .taught_once(crate::teaching::CLAIMS_DOMAIN);
+        assert_ne!(native.body, following.body);
+        assert!(native.cost + following.cost <= Budget::of_setting(false).layers);
+        let selection = TeachingSelection::answer(Answer::new(core, vec![native]));
+        let selection = if joined {
+            selection.with_layers(vec![following])
+        } else {
+            selection
+        };
         let first = handler
             .deliver_teaching_selection(selection.clone(), &caller)
             .await;
         let second = handler.deliver_teaching_selection(selection, &caller).await;
         assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&2));
         assert_eq!(first["teaching"].as_array().map(Vec::len), Some(1));
+        assert_eq!(first["teaching"], json!([expected]));
         assert!(second.get("teaching").is_none(), "{second}");
         assert!(second.get("left_out").is_none(), "{second}");
         assert!(
@@ -600,6 +611,16 @@ mod tests {
                 .untaught(crate::teaching::CLAIMS_DOMAIN, &caller)
                 .await
         );
+    }
+
+    #[tokio::test]
+    async fn s6_interface_spends_native_answer_teaching_once() {
+        native_answer_teaching_once(false).await;
+    }
+
+    #[tokio::test]
+    async fn s6_interface_spends_joined_native_and_following_teaching_once() {
+        native_answer_teaching_once(true).await;
     }
 
     #[tokio::test]
