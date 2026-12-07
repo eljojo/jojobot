@@ -643,6 +643,50 @@ pub(crate) fn with_layers(
     compose(&Answer::new(core, layers), budget, &Default::default()).served
 }
 
+pub(crate) fn delivery_selection(
+    mut core: serde_json::Value,
+    delivery: &Delivery,
+) -> crate::memory::receipt_owner::TeachingSelection {
+    use crate::answer::compose::{Answer, ById, Kind, Layer, Page, PageItem, Tier};
+    let messages = core
+        .as_object_mut()
+        .expect("a delivery")
+        .remove("messages")
+        .and_then(|value| value.as_array().cloned())
+        .expect("delivery messages");
+    let items = messages
+        .into_iter()
+        .zip(&delivery.messages)
+        .map(|(body, delivered)| {
+            let mut smaller = body.clone();
+            elide_body(&mut smaller, &delivered.message);
+            PageItem::new(body)
+                .named(delivered.message.id.as_str())
+                .degrade(smaller)
+        })
+        .collect::<Vec<_>>();
+    let total = items.len();
+    let page = Page {
+        items,
+        what: "messages",
+        offset: 0,
+        limit: usize::MAX,
+        total,
+        not_shown: "not_shown",
+        by_id: Some(ById {
+            how_to_proceed: "these were taken with the rest and are owed like them: read_message returns one by id, and the next read_mailbox names them as leftovers",
+            cut_note: ("how_to_read", HOW_TO_READ_A_CUT),
+        }),
+    };
+    crate::memory::receipt_owner::TeachingSelection::answer(Answer::new(
+        core,
+        vec![
+            Layer::items("messages", Kind::Core, Tier::High, "read_message", page)
+                .with_count("count"),
+        ],
+    ))
+}
+
 /// **Fit a delivery's messages under the answer ceiling, and take none of them
 /// back.** Every message the delivery covers was taken before this runs, so this
 /// only decides how much of each the answer carries. In order, oldest first: the

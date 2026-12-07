@@ -309,10 +309,9 @@ impl Jojobot {
                 self.mark_other_runs(&mut rendered, &delivery, viewer.as_ref())
                     .await;
                 self.mark_replaces_seen(&mut rendered, &delivery).await;
-                // Last, so the sizes it fits against include everything the
-                // answer carries.
-                fit_delivery(&mut rendered, &delivery, 0);
-                json_result(&rendered)
+                let selection = delivery_selection(rendered, &delivery);
+                crate::write_receipts::defer_selection(selection.clone());
+                json_result(&selection.untracked())
             }
             mailbox::Guarded::Blocked {
                 attempted,

@@ -528,7 +528,10 @@ mod tests {
     use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
 
     async fn served(handler: &crate::Jojobot, verb: &str, mut args: Value) -> Value {
-        args["sid"] = TEST_SID.into();
+        args.as_object_mut()
+            .expect("tool arguments")
+            .entry("sid")
+            .or_insert_with(|| TEST_SID.into());
         let request = serde_json::from_value(json!({
             "jsonrpc":"2.0", "id":1, "method":"tools/call",
             "params":{"name":verb, "arguments":args}
@@ -938,6 +941,213 @@ mod tests {
         assert_eq!(page["messages"][0].get("body"), Some(&Value::Null));
         assert_eq!(page["count"], 1, "{body}");
         assert_eq!(full_candidate.untracked().to_string(), emitted.to_string());
+    }
+
+    #[tokio::test]
+    async fn s6_a_full_status_bar_and_delivery_share_the_served_ceiling() {
+        use crate::harness::{as_bot, json_of};
+        use crate::mailboxes::testing::{mailbox_handler, owning, send};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        for slug in ["otto".to_string(), format!("alpha{}", "x".repeat(59))] {
+            let handler = mailbox_handler();
+            let reader = owning(&handler, &slug).await;
+            for n in 0..19 {
+                send(&handler, &slug, "epsilon", &format!("earlier {n}")).await;
+            }
+            handler
+                .read_mailbox(Parameters(crate::ReadMailboxArgs {
+                    counts_only: None,
+                    new_only: None,
+                    sid: Some(reader.clone()),
+                }))
+                .await
+                .expect("the earlier mail is taken");
+            let refused = json_of(
+                &handler
+                    .post_message(Parameters(crate::PostMessageArgs {
+                        request_id: None,
+                        to: slug.clone(),
+                        sid: as_bot(&handler, "epsilon"),
+                        subject: None,
+                        body: "x".repeat(40_000),
+                        in_reply_to: None,
+                        supersedes: None,
+                    }))
+                    .await
+                    .expect("the size guard answers"),
+            );
+            let room: usize = refused["how_to_proceed"]
+                .as_str()
+                .and_then(|said| said.split("about ").nth(1))
+                .and_then(|rest| {
+                    rest.chars()
+                        .take_while(char::is_ascii_digit)
+                        .collect::<String>()
+                        .parse()
+                        .ok()
+                })
+                .expect("the guard names the accepted body size");
+            let posted = send(&handler, &slug, "epsilon", &"x".repeat(room)).await;
+            handler
+                .set_charter(Parameters(
+                    serde_json::from_value(json!({
+                        "bot": format!("bot:{slug}"),
+                        "prose": "Holds the plan.",
+                        "sid": as_bot(&handler, "epsilon"),
+                    }))
+                    .expect("charter arguments"),
+                ))
+                .await
+                .expect("another bot changes the charter");
+
+            let body = served(&handler, "read_mailbox", json!({"sid": reader})).await;
+            assert_eq!(body["status_bar"]["mail_pile"]["read_and_not_closed"], 20);
+            assert!(body["status_bar"]["charter_changed"].is_object());
+            assert_eq!(body["messages"][0]["id"], posted["id"]);
+            let size = crate::answer::served_len(&body);
+            assert!(
+                size <= jojobot_domain::text::ANSWER_CEILING,
+                "a {}-character bot handle served {size} characters",
+                slug.len() + 4,
+            );
+            let message = &body["messages"][0];
+            if message["body_elided"] == true {
+                assert!(
+                    body["how_to_read"]
+                        .as_str()
+                        .is_some_and(|how| how.contains("read_message"))
+                );
+                let read = served(
+                    &handler,
+                    "read_message",
+                    json!({"sid": reader, "message_id": posted["id"]}),
+                )
+                .await;
+                assert_eq!(read["body"].as_str().map(str::len), Some(room));
+            } else {
+                assert_eq!(message["body"].as_str().map(str::len), Some(room));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn s6_delivery_and_status_use_the_call_owners_actual_budget() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        for n in 0..19 {
+            send(&handler, "otto", "epsilon", &format!("earlier {n}")).await;
+        }
+        let read = || crate::ReadMailboxArgs {
+            counts_only: None,
+            new_only: None,
+            sid: Some(reader.clone()),
+        };
+        handler.read_mailbox(Parameters(read())).await.unwrap();
+        let posted = send(&handler, "otto", "epsilon", &"x".repeat(1_000)).await;
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let request = serde_json::from_value(json!({
+            "name": "read_mailbox", "arguments": {"sid": reader},
+        }))
+        .expect("the native call owner reads the request");
+        let (body, ceiling) = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                let result = handler
+                    .read_mailbox(Parameters(read()))
+                    .await
+                    .expect("the delivery answers");
+                let preview = json_of(&result);
+                assert_eq!(
+                    preview["messages"][0]["body"].as_str().map(str::len),
+                    Some(1_000)
+                );
+                let ceiling = crate::answer::served_len(&preview);
+                let mut answered = result.into();
+                let body = CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: ceiling,
+                            ceiling,
+                        }),
+                        async {
+                            crate::held::mark_call(&mut answered, "read_mailbox", false);
+                            handler.finish(&mut answered, Some(&reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the call completed");
+                            };
+                            json_of(&result)
+                        },
+                    )
+                    .await;
+                (body, ceiling)
+            })
+            .await;
+        assert_eq!(body["status_bar"]["mail_pile"]["read_and_not_closed"], 20);
+        assert_eq!(body["count"], 1);
+        assert_eq!(body["messages"][0]["id"], posted["id"]);
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert!(
+            crate::answer::served_len(&body) <= ceiling,
+            "the final call has {} characters, above its declared ceiling",
+            crate::answer::served_len(&body),
+        );
+        assert_eq!(body["messages"][0]["body_elided"], true);
+        assert!(
+            body["how_to_read"]
+                .as_str()
+                .is_some_and(|how| how.contains("read_message"))
+        );
+    }
+
+    #[test]
+    fn s6_an_earlier_floor_account_survives_final_selection() {
+        use crate::answer::compose::{Answer, Budget, Kind, Layer, Tier, compose};
+        let earlier = compose(
+            &Answer::new(
+                json!({"status": "ok"}),
+                vec![Layer::new(
+                    "detail",
+                    Kind::Detail,
+                    Tier::Low,
+                    "recall",
+                    json!("x".repeat(200)),
+                )],
+            ),
+            Budget {
+                layers: 0,
+                ceiling: 1,
+            },
+            &Default::default(),
+        )
+        .served;
+        assert!(
+            earlier["left_out"].is_object(),
+            "the composer emitted its floor account: {earlier}"
+        );
+        let selected = TeachingSelection::core(earlier.clone()).untracked();
+        assert_eq!(selected["status"], "ok");
+        assert_eq!(selected["left_out"], earlier["left_out"]);
+        assert!(
+            selected.get("over_budget").is_none(),
+            "the final budget fits this core: {selected}"
+        );
     }
 
     async fn s3_fetch_core(key: &str, name: &str) {
