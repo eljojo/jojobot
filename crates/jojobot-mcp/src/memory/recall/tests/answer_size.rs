@@ -195,8 +195,8 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
 /// **A teaching gives way before a fact does.** The first read of a session
 /// carries a teaching the later reads do not, and the teaching fills only what
 /// the facts leave. A read that fills the ceiling serves the same facts as a
-/// later one and names the teaching it left out, which stays unspent; a read
-/// with room serves it.
+/// later one and names the teaching it left out; a read with room, later in the
+/// same session, serves it, so the row was not spent.
 #[tokio::test]
 async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
     let read = |held: usize| async move {
@@ -228,9 +228,30 @@ async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
             )
             .await
         };
-        (ask().await, ask().await)
+        let (first, later) = (ask().await, ask().await);
+        let small = EntityId::new(EntityKind::THING, spread_slug(1));
+        memory
+            .writes
+            .add_entity(NewEntity::new(small.clone(), "Widget", "user-named"))
+            .await
+            .expect("a thing lands");
+        let fact = NewFact::about(
+            small.clone(),
+            "one short claim",
+            "2026-10-01".parse().expect("a day"),
+        );
+        memory.writes.capture(fact).await.expect("a fact lands");
+        let roomy = recall_json(
+            &jojobot,
+            RecallArgs {
+                sid: Some(sid.clone()),
+                ..recall_args(small.as_str())
+            },
+        )
+        .await;
+        (first, later, roomy)
     };
-    let (first, later) = read(300).await;
+    let (first, later, roomy) = read(300).await;
     let facts = |answer: &serde_json::Value| answer["objects"][0]["facts"].as_array().map(Vec::len);
     assert!(first["not_shown"].is_object(), "the case needs a full page");
     assert_eq!(facts(&first), facts(&later), "the teaching cost a fact");
@@ -241,10 +262,9 @@ async fn a_teaching_gives_way_before_a_fact_at_the_edge_of_the_ceiling() {
             .is_some_and(|omitted| omitted.iter().any(|note| note["layer"] == "claims_note")),
         "the teaching left out is named: {first}"
     );
-    let (small, _) = read(3).await;
     assert!(
-        small["teaching"].is_array(),
-        "a read with room teaches: {small}"
+        roomy["teaching"].is_array(),
+        "the same session is taught once a read has room: {roomy}"
     );
 }
 
@@ -429,6 +449,35 @@ async fn a_thread_names_the_standing_decisions_it_left_out_by_count_and_only_the
         60 - served,
         "the count left out and the ones served are all of them"
     );
+}
+
+/// **A thread cut in its standing decisions still fills what is left with its
+/// records.** The block that names the decisions left out is charged once, so
+/// no record that fits is left for the next part. Swept over the size of a
+/// record, because the edge of the fill falls differently for each.
+#[tokio::test]
+async fn a_thread_cut_in_decisions_serves_every_record_that_fits() {
+    for pad in 0..40 {
+        let answer = a_kitchen_answer(4, 1800, 30, 60 + pad).await;
+        let thread = answer["objects"]
+            .as_array()
+            .and_then(|objects| objects.last())
+            .expect("the thread follows its decisions");
+        let last = thread["facts"]
+            .as_array()
+            .and_then(|facts| facts.last())
+            .expect("the thread serves records");
+        assert!(
+            answer["decisions_not_shown"].is_object() && answer["not_shown"].is_object(),
+            "{pad}: the case needs both cuts"
+        );
+        let served = crate::answer::served_len(&answer) + crate::answer::STATUS_BAR_ROOM;
+        let next = crate::answer::served_len(last) + 1;
+        assert!(
+            served + next + 4 > jojobot_domain::text::ANSWER_CEILING,
+            "{pad}: another record of {next} would have fit: {served}"
+        );
+    }
 }
 
 /// **A thread with no records of its own, cut in its standing decisions, keeps

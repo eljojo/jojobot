@@ -283,6 +283,29 @@ async fn a_page_of_records_keeps_the_last_record_whole_up_to_the_exact_ceiling()
     }
 }
 
+/// **A first record longer than the ceiling is served whole, with no mark of
+/// its size.**
+#[tokio::test]
+async fn a_first_record_over_the_ceiling_is_served_whole_with_no_size_mark() {
+    let jojobot = handler();
+    let long = "z".repeat(400);
+    capture_ok(&jojobot, capture_args("alpha", &long)).await;
+    let tight = crate::settings::CALL_BUDGET
+        .scope(
+            crate::settings::TokenSaving::with_budget(crate::answer::compose::Budget {
+                layers: 2400,
+                ceiling: crate::answer::STATUS_BAR_ROOM + 100,
+            }),
+            recall_json(&jojobot, of_records(&["person:alpha#f1"])),
+        )
+        .await;
+    assert_eq!(tight["records"][0]["content"], long, "{tight}");
+    assert!(
+        tight.get(crate::answer::compose::OVER_BUDGET_KEY).is_none(),
+        "{tight}"
+    );
+}
+
 /// **`records` is its own question**, so a conflicting subject or another
 /// selection beside it is refused rather than ignored, and so is an empty list.
 #[tokio::test]

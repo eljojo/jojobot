@@ -1642,12 +1642,11 @@ fn fit_recall(body: &mut serde_json::Value, offset: usize, limit: usize, outside
             .iter()
             .map(|decision| crate::answer::served_len(decision) + 1)
             .sum();
-        let block_cost = served.get("decisions_not_shown").map_or(0, |block| {
-            crate::answer::under_key("decisions_not_shown", block) + 1
-        });
+        // The block that names the decisions left out rides in the body, so only
+        // the decisions themselves are ahead of the thread's records.
         *body = served;
         if thread_has_records {
-            fit_facts_of_one(body, thread, 0, limit, used + block_cost, &["facts"]);
+            fit_facts_of_one(body, thread, 0, limit, used, &["facts"]);
         } else {
             body["objects"] = serde_json::json!([thread]);
         }
@@ -2227,6 +2226,7 @@ type FillSessionProseFuture<'a> = std::pin::Pin<
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall.
     pub(crate) async fn recall(
         &self,
         Parameters(args): Parameters<RecallArgs>,
@@ -4774,7 +4774,7 @@ fn records_page(answered: Vec<serde_json::Value>, offset: usize) -> serde_json::
         ceiling: crate::answer::read_ceiling(budget),
         ..budget
     };
-    Page {
+    let mut served = Page {
         items,
         what: "records",
         offset,
@@ -4794,7 +4794,13 @@ fn records_page(answered: Vec<serde_json::Value>, offset: usize) -> serde_json::
             };
         }
     })
-    .served
+    .served;
+    // The first record is served whole however long it is, and this read says
+    // nothing about its size.
+    if let Some(fields) = served.as_object_mut() {
+        fields.remove(crate::answer::compose::OVER_BUDGET_KEY);
+    }
+    served
 }
 
 mod refusal;
