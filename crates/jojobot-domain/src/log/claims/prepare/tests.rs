@@ -2610,7 +2610,11 @@ fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
     assert!(prepare(&full, &[], &borrowing).is_ok());
     assert!(matches!(
         prepare(&roomy(3, own(), now), &[], &borrowing),
-        Err(Refusal::RoomFull { .. })
+        Err(Refusal::RoomFull {
+            live: 3,
+            capacity: 2,
+            ..
+        })
     ));
     // A drop archives the thought in the same act, ahead of the new claim.
     let dropping = |address: &str| CaptureRequest {

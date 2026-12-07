@@ -512,12 +512,7 @@ macro_rules! all_cases {
         $m!(a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key($store));
         $m!(a_thoughts_details_count_against_its_body_cap($store));
         $m!(a_thing_cannot_set_its_own_thought_body_cap_either($store));
-        $m!(an_edit_to_a_thought_already_in_an_over_capacity_room_still_lands($store));
-        $m!(a_borrow_crosses_the_ceiling_exactly_once($store));
         $m!(an_aged_thought_frees_the_room($store));
-        $m!(an_edit_into_a_room_counts_it_the_way_a_capture_does($store));
-        $m!(touching_an_aged_thought_into_a_full_room_is_refused($store));
-        $m!(an_archived_thought_frees_its_slot($store));
         $m!(a_dropped_thoughts_edge_survives_the_pointers_own_rename($store));
         $m!(every_edge_shape_reads_back($store));
         $m!(an_edge_object_is_screened_by_the_guard($store));

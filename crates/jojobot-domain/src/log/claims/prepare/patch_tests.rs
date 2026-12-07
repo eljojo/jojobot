@@ -427,6 +427,120 @@ fn an_edit_that_makes_a_thought_is_refused_by_a_full_room() {
     }
 }
 
+/// **An edit counts a room as a capture does.** It is weighed when it makes a
+/// claim a thought or brings a quiet thought back, never when it keeps a thought
+/// already counted, and thoughts gone quiet are outside the count. The refusal
+/// serves the room by the thing's handle.
+#[test]
+fn an_edit_into_a_room_is_weighed_when_a_thought_joins_or_comes_back() {
+    let cutoff: jiff::Timestamp = "2026-04-02T00:00:00Z".parse().unwrap();
+    // `quiet` thoughts last written before the cutoff, `fresh` ones after it, and
+    // the plain claim `f9`. The thoughts take `f2` on, the quiet ones first.
+    let room = |capacity: &str, quiet: usize, fresh: usize| {
+        let inferred = |address: &str| ClaimBody {
+            provenance: Provenance::Inference,
+            standing: Standing::Open,
+            ..claim(address, "o-alpha", "a claim", 1)
+        };
+        let mut state = replay(&[
+            ClaimEvent::ObjectCreated {
+                object: object("o-alpha"),
+                body: body("bot", "Alpha"),
+            },
+            ClaimEvent::AddressBound {
+                object: object("o-alpha"),
+                address: "bot:alpha".to_string(),
+            },
+            created("r1", inferred("f1")),
+            write("r1", "o-alpha", "thought_capacity", 1, capacity),
+            created("p1", inferred("f9")),
+        ]);
+        super::super::tests::declare_shipped_kinds(&mut state);
+        for n in 0..quiet + fresh {
+            let thought = ClaimBody {
+                edge: Some((EdgeShape::Connection.to_string(), object("o-alpha"))),
+                ..inferred(&format!("f{}", n + 2))
+            };
+            let mut event = super::super::tests::under(
+                Some(Actor::Operator),
+                None,
+                created(&format!("t{n}"), thought),
+            );
+            let at = if n < quiet { "01" } else { "03" };
+            event.written_at = Some(format!("2026-04-{at}T10:00:00Z").parse().unwrap());
+            state.apply(&event);
+        }
+        state
+    };
+    let draw = || FactPatch {
+        edge: Some(Edge {
+            shape: EdgeShape::Connection,
+            object: EntityId("bot:alpha".to_string()),
+        }),
+        ..FactPatch::default()
+    };
+    let keep = || FactPatch {
+        session: Some("keeper".to_string()),
+        ..FactPatch::default()
+    };
+    let confirm = || FactPatch {
+        provenance: Some(Provenance::Testimony),
+        confirmed_by_user: true,
+        ..FactPatch::default()
+    };
+    let aged = |address: &str, patch: FactPatch, aged_before| {
+        let mut asked = request(address, patch);
+        asked.door.aged_before = aged_before;
+        asked.patch.aged_before = aged_before;
+        asked
+    };
+    let since = Some(cutoff);
+    // Each row: the room, the edit, the cutoff, and `(live, capacity, aged_out)`
+    // when the edit is refused.
+    for (held, address, patch, before, full) in [
+        (("1", 1, 0), "bot:alpha#f9", draw(), None, Some((1, 1, 0))),
+        (("1", 1, 0), "bot:alpha#f9", draw(), since, None),
+        (("1", 1, 1), "bot:alpha#f9", draw(), since, Some((1, 1, 1))),
+        (("2", 1, 2), "bot:alpha#f2", keep(), since, Some((2, 2, 0))),
+        (("2", 1, 2), "bot:alpha#f3", keep(), since, None),
+        (("2", 1, 1), "bot:alpha#f2", keep(), since, None),
+        (("1", 0, 2), "bot:alpha#f3", confirm(), None, None),
+        (("1", 0, 2), "bot:alpha#f9", draw(), None, Some((2, 1, 0))),
+    ] {
+        let state = room(held.0, held.1, held.2);
+        let answer = prepare_patch(&state, &[], &aged(address, patch, before));
+        let Some(full) = full else {
+            // Only the claim the edit names is written: ageing archives nothing.
+            let events = answer.unwrap_or_else(|refused| panic!("{held:?}: {refused:?}"));
+            assert!(
+                events.iter().all(|event| !matches!(event,
+                    ClaimEvent::RecordRevised { claim, .. }
+                        if claim.status == crate::memory::FactStatus::Archived)),
+                "{held:?}: {events:?}"
+            );
+            continue;
+        };
+        let refused = answer.expect_err("a full room");
+        let super::Declined::Refused(MemoryError::RoomFull {
+            live,
+            capacity,
+            aged_out,
+            room,
+            ..
+        }) = refused.declined(&state)
+        else {
+            panic!("{held:?}: expected a full room");
+        };
+        assert_eq!((live, capacity, aged_out), full, "{held:?}");
+        assert_eq!(room.len(), live, "{held:?}");
+        assert!(
+            room.iter()
+                .all(|f| f.address().home.as_str() == "bot:alpha"),
+            "{held:?}: {room:?}"
+        );
+    }
+}
+
 /// **The account of a retraction names the claim it takes back**, under a key only
 /// jojobot writes, and says why when the caller did. A claim already taken back
 /// and one that names nothing are refused before any account exists.
