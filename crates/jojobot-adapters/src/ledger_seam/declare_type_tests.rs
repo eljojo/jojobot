@@ -55,7 +55,8 @@ async fn a_declaration_lands_as_one_append_and_a_repeat_appends_nothing() {
     );
 }
 
-/// **A caller's declaration over a shipped one is refused and appends nothing.**
+/// **A caller's declaration over a shipped one is refused and appends nothing.** The
+/// shipped name was declared fresh, so the refusal names nothing displaced.
 #[tokio::test]
 async fn a_callers_declaration_over_a_shipped_one_is_refused() {
     let (writes, _seam, log, _) = writes_with_a_bot_and_homer().await;
@@ -70,7 +71,13 @@ async fn a_callers_declaration_over_a_shipped_one_is_refused() {
         .await;
 
     assert!(
-        matches!(refused, Err(MemoryError::ShippedType { .. })),
+        matches!(
+            refused,
+            Err(MemoryError::ShippedType {
+                displaced: None,
+                ..
+            })
+        ),
         "{refused:?}"
     );
     assert_eq!(batches(&log).await, before);
