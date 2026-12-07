@@ -1207,6 +1207,123 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn s6_list_sent_counts_only_the_final_prefix_and_pointer() {
+        s6_sent_page_with_status(false).await;
+    }
+
+    #[tokio::test]
+    async fn s6_list_sent_degrades_bodies_only_at_final_selection() {
+        s6_sent_page_with_status(true).await;
+    }
+
+    async fn s6_sent_page_with_status(include_bodies: bool) {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{a_persons_box, mailbox_world, owning, send, send_titled};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        owning(&handler, "epsilon").await;
+        a_persons_box(&handler, "milhouse").await;
+        let ordinary = send(&handler, "epsilon", "otto", &"x".repeat(2000)).await;
+        let private = send_titled(&handler, "person:milhouse", "otto", Some("beta"), "kappa").await;
+        send(&handler, "otto", "epsilon", "an errand").await;
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            ),
+        ));
+        let args = json!({"sid": reader, "limit": 20, "include_bodies": include_bodies});
+        let request = serde_json::from_value(json!({
+            "name": "list_sent", "arguments": args,
+        }))
+        .unwrap();
+        let full = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                let mut answered = handler
+                    .list_sent(Parameters(serde_json::from_value(args.clone()).unwrap()))
+                    .await
+                    .unwrap()
+                    .into();
+                handler.finish(&mut answered, Some(&reader), false).await;
+                let crate::CallToolResponse::Complete(result) = answered else {
+                    panic!("the full sent list completed");
+                };
+                json_of(&result)
+            })
+            .await;
+        assert_eq!(full["messages"].as_array().map(Vec::len), Some(2), "{full}");
+        let ceiling = crate::answer::served_len(&full) - 1;
+        handler.teachings = teachings.clone();
+        let (body, ceiling) = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                let result = handler
+                    .list_sent(Parameters(serde_json::from_value(args).unwrap()))
+                    .await
+                    .unwrap();
+                let preview = json_of(&result);
+                let messages = preview["messages"]
+                    .as_array()
+                    .expect("actual sent messages");
+                assert_eq!(messages.len(), 2, "{preview}");
+                assert_eq!(messages[0]["id"], private["id"], "{preview}");
+                assert_eq!(messages[1]["id"], ordinary["id"], "{preview}");
+                if include_bodies {
+                    assert_eq!(messages[1]["body"].as_str().map(str::len), Some(2000));
+                }
+                let mut answered = result.into();
+                let body = CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget { layers: 0, ceiling }),
+                        async {
+                            handler.finish(&mut answered, Some(&reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the sent list completed");
+                            };
+                            json_of(&result)
+                        },
+                    )
+                    .await;
+                (body, ceiling)
+            })
+            .await;
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
+        assert!(
+            crate::answer::served_len(&body) <= ceiling,
+            "the final sent list exceeds its {ceiling}-character ceiling: {body}",
+        );
+        let messages = body["messages"].as_array().expect("selected messages");
+        assert_eq!(messages[0]["id"], private["id"], "{body}");
+        assert_eq!(messages[0]["private"], true, "{body}");
+        assert!(!body.to_string().contains("kappa"), "{body}");
+        assert_eq!(body["count"], messages.len(), "{body}");
+        assert_eq!(body["sent_total"], 2, "{body}");
+        if include_bodies {
+            assert_eq!(messages.len(), 2, "{body}");
+            assert_eq!(messages[1]["id"], ordinary["id"], "{body}");
+            assert_eq!(messages[1]["body_elided"], true, "{body}");
+            assert!(messages[1]["body"].is_null(), "{body}");
+            assert!(body["not_shown"].is_null(), "{body}");
+            assert!(body["how_to_read"].is_null(), "{body}");
+        } else {
+            assert_eq!(messages.len(), 1, "{body}");
+            assert_eq!(body["not_shown"]["offset"], 1, "{body}");
+            assert_eq!(body["not_shown"]["count"], 1, "{body}");
+            let pointer = body["how_to_read"].as_str().expect("selected body pointer");
+            assert!(!pointer.contains("include_bodies"), "{body}");
+        }
+    }
+
     #[test]
     fn s6_an_earlier_floor_account_survives_final_selection() {
         use crate::answer::compose::{Answer, Budget, Kind, Layer, Tier, compose};

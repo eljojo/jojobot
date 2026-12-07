@@ -4,7 +4,8 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
-use crate::answer::compose::{Page, PageItem};
+use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
+use crate::memory::receipt_owner::TeachingSelection;
 use jojobot_domain::mailbox::visibility::MessageVisibility;
 
 /// How many messages come back when the caller does not say — the same twenty
@@ -272,11 +273,6 @@ impl Jojobot {
         // **Rendered first, so the page can be filled against the ceiling.** A
         // message with its body that cannot fit under the ceiling even alone is
         // shown with the body left out and flagged, as a write's receipt is.
-        let budget = crate::answer::budget();
-        let budget = crate::answer::compose::Budget {
-            ceiling: crate::answer::read_ceiling(budget),
-            ..budget
-        };
         let rendered: Vec<PageItem> = page
             .iter()
             .map(|m| {
@@ -296,11 +292,13 @@ impl Jojobot {
                 if !visible.reads_inside(&m.mailbox) {
                     withhold_notes(&mut json);
                 }
-                if crate::answer::served_len(&json) + 1 > budget.ceiling && json["body"].is_string()
-                {
-                    elide_body(&mut json, m);
+                if json["body"].is_string() {
+                    let mut smaller = json.clone();
+                    elide_body(&mut smaller, m);
+                    PageItem::new(json).degrade(smaller)
+                } else {
+                    PageItem::new(json)
                 }
-                PageItem::new(json)
             })
             .collect();
 
@@ -331,7 +329,7 @@ impl Jojobot {
         // message. The count and the pointer to the bodies are measured on the
         // messages it kept, so the pointer never offers a body the page does
         // not carry.
-        let answer = Page {
+        let page = Page {
             items: rendered,
             what: "messages",
             offset,
@@ -339,27 +337,27 @@ impl Jojobot {
             total: held,
             not_shown: "not_shown",
             by_id: None,
-        }
-        .compose("messages", core, budget, |frame, selected| {
-            let count = selected.len();
-            let shown = &page[..count];
-            frame.insert("count".into(), count.into());
-            let pointer = (!(bodies || shown.is_empty() && withheld > 0))
-                .then(|| how_to_read_bodies(shown, &visible));
-            frame.insert("how_to_read".into(), pointer.into());
-        })
-        .served;
-        json_result(&answer)
+        };
+        let messages = Layer::items("messages", Kind::Core, Tier::High, "list_sent", page)
+            .with_count("count")
+            .with_frame(move |frame, selected| {
+                let pointer = (!(bodies || selected.is_empty() && withheld > 0))
+                    .then(|| how_to_read_bodies(selected));
+                frame.insert("how_to_read".into(), pointer.into());
+            });
+        let selection = TeachingSelection::answer(Answer::new(core, vec![messages]));
+        crate::write_receipts::defer_selection(selection.clone());
+        json_result(&selection.untracked())
     }
 }
 
 /// **What the top of an answer says about reading bodies**, for the messages it
 /// carries. Said once, beside the list: it is the same sentence for every
 /// message, so carrying it on each one is most of the answer.
-fn how_to_read_bodies(shown: &[Message], visible: &mailbox::visibility::VisibleBoxes) -> String {
+fn how_to_read_bodies(shown: &[&serde_json::Value]) -> String {
     let withheld = shown
         .iter()
-        .filter(|m| visible.message(&m.mailbox, Some(&m.sender)) != MessageVisibility::Readable)
+        .filter(|m| m["private"] == true || m["withheld"] == true)
         .count();
     match (withheld, shown.len()) {
         (0, _) => BODIES_POINTER.to_string(),
