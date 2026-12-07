@@ -726,8 +726,9 @@ pub(crate) fn elide_aliases_past_the_ceiling(
     body: &mut serde_json::Value,
     layers: &[crate::answer::compose::Layer],
 ) {
-    let added: usize = layers.iter().map(|layer| layer.cost).sum();
-    let served = body.to_string().chars().count() + added + crate::answer::STATUS_BAR_ROOM;
+    let mut whole = body.clone();
+    crate::answer::write_legacy_layers(&mut whole, layers.iter().cloned());
+    let served = whole.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
     if served <= jojobot_domain::text::ANSWER_CEILING {
         return;
     }
@@ -1079,6 +1080,32 @@ mod tests {
             large.to_string().chars().count() <= jojobot_domain::text::ANSWER_CEILING,
             "the elided receipt fits one answer"
         );
+    }
+
+    /// **The layers a receipt is about to carry count as they are served.** A
+    /// receipt that reaches the ceiling exactly keeps its aliases, and one
+    /// character more elides them.
+    #[test]
+    fn a_receipt_counts_its_pending_layers_as_they_are_served() {
+        use crate::answer::compose::Layer;
+        let layers = [
+            Layer::core("alpha_note", "a".into()),
+            Layer::core("beta_note", serde_json::json!({"because": null})),
+        ];
+        let at = |over: usize| {
+            let mut body = serde_json::json!({"id": "person:alpha", "alternateName": ["Al"]});
+            body["filler"] = "".into();
+            let mut whole = body.clone();
+            crate::answer::write_legacy_layers(&mut whole, layers.clone());
+            let room = jojobot_domain::text::ANSWER_CEILING
+                - crate::answer::STATUS_BAR_ROOM
+                - whole.to_string().chars().count();
+            body["filler"] = "x".repeat(room + over).into();
+            elide_aliases_past_the_ceiling(&mut body, &layers);
+            body["alternateName"].is_null()
+        };
+        assert!(!at(0), "a receipt at the ceiling keeps its aliases");
+        assert!(at(1), "a receipt past it elides them");
     }
 
     /// **The names of what was folded in are elided with the aliases when they

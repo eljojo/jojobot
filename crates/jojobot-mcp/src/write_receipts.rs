@@ -108,6 +108,16 @@ pub(crate) fn defer_possible(possible: crate::memory::possible_subject::Possible
     });
 }
 
+/// Hand a single write the layers its last composition serves. Outside one
+/// there are none to hand.
+pub(crate) fn defer_layers(layers: Vec<Layer>) {
+    let _ = SINGLE_WRITE.try_with(|call| {
+        if let Some(call) = call {
+            call.add_layers(layers);
+        }
+    });
+}
+
 pub(crate) fn defer_layer(layer: &Layer, caller: Option<&crate::caller::Caller>) -> bool {
     if layer.domain.is_none() {
         return false;

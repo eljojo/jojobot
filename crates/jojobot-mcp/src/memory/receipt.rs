@@ -67,12 +67,31 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
     }
 }
 
-/// **The body a later composition starts from**, with these layers in it.
-pub(crate) fn rendered(
+/// The parts the finisher of a single write reads or trims in the body.
+const FINISHED_IN_THE_BODY: [&str; 8] = [
+    "changed",
+    "changed_left_out",
+    "changed_note",
+    "delta",
+    "delta_note",
+    "derived",
+    "dropped_keys",
+    "dropped_keys_note",
+];
+
+/// **The body a later composition starts from.** A single write hands its layers
+/// to the composition at the end of the call, all but the parts its finisher
+/// reads first. A batch's item has no such composition, so its body takes them
+/// all.
+pub(crate) fn deferred(
     mut body: serde_json::Value,
     layers: Vec<crate::answer::compose::Layer>,
 ) -> serde_json::Value {
-    crate::answer::write_legacy_layers(&mut body, layers);
+    let (read, later): (Vec<_>, Vec<_>) = layers.into_iter().partition(|layer| {
+        !crate::write_receipts::single_write() || FINISHED_IN_THE_BODY.contains(&layer.name)
+    });
+    crate::answer::write_legacy_layers(&mut body, read);
+    crate::write_receipts::defer_layers(later);
     body
 }
 
@@ -83,9 +102,8 @@ pub(crate) fn composed_receipt(
     layers: Vec<crate::answer::compose::Layer>,
 ) -> serde_json::Value {
     use crate::answer::compose::{Answer, compose};
-    // A single write is composed at the end of the call, from this body.
     if crate::write_receipts::single_write() {
-        return rendered(body, layers);
+        return deferred(body, layers);
     }
     compose(
         &Answer::new(body, layers),
