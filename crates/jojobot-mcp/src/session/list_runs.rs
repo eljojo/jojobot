@@ -5,7 +5,8 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
-use crate::answer::compose::{Page, PageItem};
+use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
+use crate::memory::receipt_owner::TeachingSelection;
 
 /// How many runs come back when the caller does not say — the same twenty
 /// `search` and `list_sent` answer with, and for the same reason: an answer
@@ -191,12 +192,7 @@ impl Jojobot {
         // none, names what it left out under not_shown with the offset that
         // reads on, and says past_the_end for an offset past the last run. The
         // count is measured on the runs it kept.
-        let budget = crate::answer::budget();
-        let budget = crate::answer::compose::Budget {
-            ceiling: crate::answer::read_ceiling(budget),
-            ..budget
-        };
-        let answer = Page {
+        let page = Page {
             items: rendered,
             what: "runs",
             offset,
@@ -204,13 +200,12 @@ impl Jojobot {
             total: held,
             not_shown: "not_shown",
             by_id: None,
-        }
-        .compose("runs", core, budget, |frame, selected| {
-            let count = selected.len();
-            frame.insert("count".into(), count.into());
-        })
-        .served;
-        json_result(&answer)
+        };
+        let runs =
+            Layer::items("runs", Kind::Core, Tier::High, "list_runs", page).with_count("count");
+        let selection = TeachingSelection::answer(Answer::new(core, vec![runs]));
+        crate::write_receipts::defer_selection(selection.clone());
+        json_result(&selection.untracked())
     }
 }
 

@@ -1119,6 +1119,94 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn s6_list_runs_keeps_candidates_until_the_final_status_bar() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::session::testing::{fixture_sid, seed_run};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        owning(&handler, "epsilon").await;
+        send(&handler, "otto", "epsilon", "an errand").await;
+        for nth in 0..3 {
+            seed_run(
+                &handler,
+                "otto",
+                fixture_sid(nth).as_str(),
+                &"x".repeat(200),
+                jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48)
+                    + jiff::SignedDuration::from_secs(i64::from(nth)),
+            )
+            .await;
+        }
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let args = json!({"sid": reader, "limit": 20});
+        let request = serde_json::from_value(json!({
+            "name": "list_runs", "arguments": args,
+        }))
+        .unwrap();
+        let (body, ceiling, ids) = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                let result = handler
+                    .list_runs(Parameters(serde_json::from_value(args).unwrap()))
+                    .await
+                    .unwrap();
+                let preview = json_of(&result);
+                let runs = preview["runs"].as_array().expect("actual listed runs");
+                assert_eq!(runs.len(), 4, "{preview}");
+                let ids: Vec<_> = runs.iter().map(|run| run["run"].clone()).collect();
+                let ceiling = crate::answer::served_len(&preview);
+                let mut answered = result.into();
+                let body = CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget { layers: 0, ceiling }),
+                        async {
+                            handler.finish(&mut answered, Some(&reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the run list completed");
+                            };
+                            json_of(&result)
+                        },
+                    )
+                    .await;
+                (body, ceiling, ids)
+            })
+            .await;
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
+        assert!(
+            crate::answer::served_len(&body) <= ceiling,
+            "the final run list exceeds its {ceiling}-character ceiling: {body}",
+        );
+        let runs = body["runs"].as_array().expect("selected runs");
+        assert!((1..4).contains(&runs.len()), "{body}");
+        assert_eq!(body["count"], runs.len(), "{body}");
+        assert_eq!(body["runs_total"], 4, "{body}");
+        assert_eq!(body["not_shown"]["offset"], runs.len(), "{body}");
+        assert_eq!(body["not_shown"]["count"], 4 - runs.len(), "{body}");
+        assert_eq!(
+            runs.iter()
+                .map(|run| run["run"].clone())
+                .collect::<Vec<_>>(),
+            ids[..runs.len()],
+        );
+    }
+
     #[test]
     fn s6_an_earlier_floor_account_survives_final_selection() {
         use crate::answer::compose::{Answer, Budget, Kind, Layer, Tier, compose};
