@@ -1844,6 +1844,34 @@ mod tests {
         );
     }
 
+    async fn served_delivery(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
+        use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
+        let request = serde_json::from_value(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "read_mailbox", "arguments": {"sid": sid}},
+        }))
+        .unwrap();
+        let (transport, mut replies) =
+            rmcp::transport::OneshotTransport::<rmcp::RoleServer>::new(request);
+        let mut info = ClientInfo::new(
+            ClientCapabilities::default(),
+            Implementation::new("delivery-ceiling-case", "0.0.1"),
+        );
+        info.protocol_version = ProtocolVersion::V_2024_11_05;
+        let server = rmcp::service::serve_directly(jojobot.clone(), transport, Some(info));
+        let reply = replies.recv().await.expect("the served delivery answers");
+        server.waiting().await.expect("the read request ends");
+        let reply = serde_json::to_value(reply).unwrap();
+        let body: serde_json::Value = serde_json::from_str(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_else(|| panic!("a delivery body: {reply}")),
+        )
+        .unwrap();
+        assert_ne!(body["status"], "blocked", "{body}");
+        body
+    }
+
     /// **A delivery counts every key it adds when it cuts, at every size of
     /// box.** Cutting adds `not_shown` and `how_to_read` to the answer after
     /// the messages are chosen. A fill that leaves room for the first and not
@@ -1858,19 +1886,14 @@ mod tests {
             for _ in 0..25 {
                 send(&jojobot, "dev", "epsilon", &"x".repeat(body_len)).await;
             }
-            let delivery = json_of(
-                &jojobot
-                    .read_mailbox(Parameters(ReadMailboxArgs {
-                        counts_only: None,
-                        new_only: None,
-                        sid: Some(sid),
-                    }))
-                    .await
-                    .expect("read_mailbox ok"),
+            let delivery = served_delivery(&jojobot, &sid).await;
+            assert_eq!(
+                delivery["status_bar"]["mail_pile"]["read_and_not_closed"],
+                25
             );
             let size = crate::answer::served_len(&delivery);
             assert!(
-                size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+                size <= jojobot_domain::text::ANSWER_CEILING,
                 "bodies of {body_len}: the delivery is {size} characters"
             );
             let carried = delivery["messages"].as_array().expect("messages").len();
@@ -1901,15 +1924,10 @@ mod tests {
             for _ in 0..25 {
                 send(&jojobot, "dev", "epsilon", &"x".repeat(body_len)).await;
             }
-            let mut delivery = json_of(
-                &jojobot
-                    .read_mailbox(Parameters(ReadMailboxArgs {
-                        counts_only: None,
-                        new_only: None,
-                        sid: Some(sid),
-                    }))
-                    .await
-                    .expect("read_mailbox ok"),
+            let mut delivery = served_delivery(&jojobot, &sid).await;
+            assert_eq!(
+                delivery["status_bar"]["mail_pile"]["read_and_not_closed"],
+                25
             );
             crate::answer::strip_nulls(&mut delivery);
             let named = delivery["not_shown"]["count"].as_u64().unwrap_or(0) as usize;
@@ -1917,7 +1935,7 @@ mod tests {
                 continue;
             }
             cut_at += 1;
-            let served = delivery.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+            let served = delivery.to_string().chars().count();
             let carried = delivery["messages"].as_array().expect("messages");
             let whole = carried[0].to_string().chars().count() + 1;
             // The envelope the cut left in place of the first body that did not
@@ -1955,26 +1973,10 @@ mod tests {
     /// Every message is still taken, and the ones left out are named.
     #[tokio::test]
     async fn a_delivery_counts_its_own_envelope_against_the_ceiling() {
-        let read = |jojobot: &Jojobot, sid: &str| {
-            let sid = sid.to_string();
-            let jojobot = jojobot.clone();
-            async move {
-                json_of(
-                    &jojobot
-                        .read_mailbox(Parameters(ReadMailboxArgs {
-                            counts_only: None,
-                            new_only: None,
-                            sid: Some(sid),
-                        }))
-                        .await
-                        .expect("read_mailbox ok"),
-                )
-            }
-        };
         let probe = mailbox_handler();
         let sid = owning(&probe, "dev").await;
         send(&probe, "dev", "epsilon", &"x".repeat(500)).await;
-        let delivery = read(&probe, &sid).await;
+        let delivery = served_delivery(&probe, &sid).await;
         let probed = delivery["messages"][0].to_string().chars().count() + 1;
 
         let one = 1_376usize;
@@ -1984,12 +1986,15 @@ mod tests {
         for _ in 0..25 {
             send(&jojobot, "dev", "epsilon", &body).await;
         }
-        let delivery = read(&jojobot, &sid).await;
+        let delivery = served_delivery(&jojobot, &sid).await;
         let size = crate::answer::served_len(&delivery);
-        // The status bar joins the answer after the verb has returned, in the room
-        // the verb left for it.
+        // The pile warning is measured with the delivery's own envelope.
+        assert_eq!(
+            delivery["status_bar"]["mail_pile"]["read_and_not_closed"],
+            25
+        );
         assert!(
-            size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+            size <= jojobot_domain::text::ANSWER_CEILING,
             "the delivery is {size} characters"
         );
         let carried = delivery["messages"].as_array().expect("messages").len();
