@@ -129,8 +129,11 @@ pub(crate) fn read_answer(body: serde_json::Value) -> Result<CallToolResult, Mcp
 }
 
 /// **A mail write's receipt, composed** as the memory writes compose theirs.
-pub(crate) fn receipt_answer(body: serde_json::Value) -> Result<CallToolResult, McpError> {
-    json_result(&crate::memory::receipt::composed_receipt(body))
+pub(crate) fn receipt_answer(
+    body: serde_json::Value,
+    layers: Vec<crate::answer::compose::Layer>,
+) -> Result<CallToolResult, McpError> {
+    json_result(&crate::memory::receipt::composed_receipt(body, layers))
 }
 
 /// **A bot holding more than one box, where a box would otherwise go.** One

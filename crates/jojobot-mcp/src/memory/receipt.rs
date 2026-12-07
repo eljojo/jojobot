@@ -67,15 +67,28 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
     }
 }
 
+/// **The body a later composition starts from**, with these layers in it.
+pub(crate) fn rendered(
+    mut body: serde_json::Value,
+    layers: Vec<crate::answer::compose::Layer>,
+) -> serde_json::Value {
+    crate::answer::write_legacy_layers(&mut body, layers);
+    body
+}
+
 /// **A write's receipt body, composed as an indivisible core.** The core
 /// ships whole; a core above the ceiling is served over budget and says so.
-pub(crate) fn composed_receipt(body: serde_json::Value) -> serde_json::Value {
+pub(crate) fn composed_receipt(
+    body: serde_json::Value,
+    layers: Vec<crate::answer::compose::Layer>,
+) -> serde_json::Value {
     use crate::answer::compose::{Answer, compose};
+    // A single write is composed at the end of the call, from this body.
     if crate::write_receipts::single_write() {
-        return body;
+        return rendered(body, layers);
     }
     compose(
-        &Answer::new(body, Vec::new()),
+        &Answer::new(body, layers),
         crate::answer::budget(),
         &std::collections::BTreeSet::new(),
     )
@@ -147,11 +160,11 @@ mod tests {
     fn a_receipt_core_above_the_ceiling_is_served_whole_and_says_so() {
         use crate::answer::compose::OVER_BUDGET_KEY;
         let small = serde_json::json!({"id": "thing:kettle", "success": true});
-        assert_eq!(composed_receipt(small.clone()), small);
+        assert_eq!(composed_receipt(small.clone(), Vec::new()), small);
 
         let words = "k".repeat(jojobot_domain::text::ANSWER_CEILING + 100);
         let large = serde_json::json!({"id": "thing:kettle", "note": words});
-        let served = composed_receipt(large.clone());
+        let served = composed_receipt(large.clone(), Vec::new());
         assert_eq!(served["note"], large["note"], "the core is not cut");
         assert!(
             served[OVER_BUDGET_KEY]

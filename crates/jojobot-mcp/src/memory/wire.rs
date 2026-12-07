@@ -722,8 +722,12 @@ pub(crate) fn entity_json(entity: &Entity) -> serde_json::Value {
 /// **Eliding is never silent**: the aliases become null, a marker and their count
 /// replace them, and `how_to_read` names the read that returns them.
 // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, add_entity/update_entity/rename_entity/archive_entity.
-pub(crate) fn elide_aliases_past_the_ceiling(body: &mut serde_json::Value) {
-    let served = body.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+pub(crate) fn elide_aliases_past_the_ceiling(
+    body: &mut serde_json::Value,
+    layers: &[crate::answer::compose::Layer],
+) {
+    let added: usize = layers.iter().map(|layer| layer.cost).sum();
+    let served = body.to_string().chars().count() + added + crate::answer::STATUS_BAR_ROOM;
     if served <= jojobot_domain::text::ANSWER_CEILING {
         return;
     }
@@ -1056,12 +1060,12 @@ mod tests {
 
         let mut small = entity_json(&entity(3));
         let before = small.clone();
-        elide_aliases_past_the_ceiling(&mut small);
+        elide_aliases_past_the_ceiling(&mut small, &[]);
         assert_eq!(small, before, "a receipt that fits is left whole");
         assert_eq!(small["alternateName"].as_array().map(Vec::len), Some(3));
 
         let mut large = entity_json(&entity(300));
-        elide_aliases_past_the_ceiling(&mut large);
+        elide_aliases_past_the_ceiling(&mut large, &[]);
         assert_eq!(large["alternateName"], serde_json::Value::Null, "{large}");
         assert_eq!(large["alternateName_elided"], true, "{large}");
         assert_eq!(large["alternateName_count"], 300, "{large}");
@@ -1103,11 +1107,11 @@ mod tests {
 
         let mut small = entity_json(&entity(3));
         let before = small.clone();
-        elide_aliases_past_the_ceiling(&mut small);
+        elide_aliases_past_the_ceiling(&mut small, &[]);
         assert_eq!(small, before, "a receipt that fits is left whole");
 
         let mut large = entity_json(&entity(300));
-        elide_aliases_past_the_ceiling(&mut large);
+        elide_aliases_past_the_ceiling(&mut large, &[]);
         assert_eq!(large["foldedNames"], serde_json::Value::Null, "{large}");
         assert_eq!(large["foldedNames_elided"], true, "{large}");
         assert_eq!(large["foldedNames_count"], 300, "{large}");

@@ -111,6 +111,11 @@ impl Layer {
         }
     }
 
+    /// A part that ships whole under any budget, so no call has to return it.
+    pub(crate) fn core(name: &'static str, body: Value) -> Self {
+        Self::new(name, Kind::Core, Tier::High, "recall", body)
+    }
+
     pub(crate) fn items(
         name: &'static str,
         kind: Kind,

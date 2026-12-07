@@ -449,6 +449,7 @@ impl Jojobot {
 
         self.beat("put_document", subject.as_str(), args.sid.as_deref())
             .await;
+        let mut layers = Vec::new();
         let mut body = serde_json::json!({
             "document": subject.as_str(),
             "sections": landed.len(),
@@ -464,13 +465,12 @@ impl Jojobot {
             None => self.changed_on(&before, &subject).await,
             Some(_) => crate::changed::Changed::not_read(),
         };
-        crate::changed::note_changed(&mut body, changed);
-        if let Some(behind) = fold_behind {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                crate::answer::fold_behind_layers(behind),
-            );
-        }
+        layers.extend(changed.layers());
+        layers.extend(
+            fold_behind
+                .into_iter()
+                .flat_map(crate::answer::fold_behind_layers),
+        );
         crate::answer::note_postcondition(
             &mut body,
             format!(
@@ -481,7 +481,7 @@ impl Jojobot {
                 subject
             ),
         );
-        json_result(&super::receipt::composed_receipt(body))
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
 

@@ -526,8 +526,9 @@ impl Jojobot {
                     .await;
                 self.fill_working_on(&caller, &entity.id, &moves_to_now, &floor_reads)
                     .await;
+                let mut layers = Vec::new();
                 let mut body = entity_json(&entity);
-                crate::answer::write_legacy_layers(&mut body, dropped_keys.layers());
+                layers.extend(dropped_keys.layers());
                 // **The claim's receipt**, so the claim has an address a later edit
                 // goes through, and the answer says the claim exists.
                 if let (Some(fact), Some(obj)) = (&claim, body.as_object_mut()) {
@@ -548,18 +549,14 @@ impl Jojobot {
                     Some(_) => crate::changed::Changed::not_read(),
                     None => self.changed_on(&before, &entity.id).await,
                 };
-                crate::changed::note_changed(&mut body, changed);
+                layers.extend(changed.layers());
                 floor_reads.note(&mut body);
-                crate::answer::write_legacy_layers(
-                    &mut body,
-                    self.view_narrows_nothing_layers(&entity.id).await,
+                layers.extend(self.view_narrows_nothing_layers(&entity.id).await);
+                layers.extend(
+                    fold_behind
+                        .into_iter()
+                        .flat_map(crate::answer::fold_behind_layers),
                 );
-                if let Some(behind) = fold_behind {
-                    crate::answer::write_legacy_layers(
-                        &mut body,
-                        crate::answer::fold_behind_layers(behind),
-                    );
-                }
                 // **The line a write ends with, when it gave the thing a day to
                 // fall due on.** Absent otherwise: a quiet answer says only what
                 // changed.
@@ -570,22 +567,15 @@ impl Jojobot {
                 // Reading a bare handle as a person is what the argument
                 // means; a sentence restating the comparison would be a
                 // manufactured justification.
-                crate::answer::write_legacy_layers(
-                    &mut body,
-                    crate::answer::delta_layers(
-                        crate::answer::Difference::between(
-                            "handle",
-                            Some(&args.handle),
-                            entity.id.as_str(),
-                        )
-                        .into_iter()
-                        .collect(),
-                        crate::answer::compose::Tier::Medium,
-                        "recall",
+                layers.extend(crate::answer::delta_layers(
+                    crate::answer::Difference::between(
+                        "handle",
+                        Some(&args.handle),
+                        entity.id.as_str(),
                     ),
-                );
-                crate::memory::wire::elide_aliases_past_the_ceiling(&mut body);
-                json_result(&super::receipt::composed_receipt(body))
+                ));
+                crate::memory::wire::elide_aliases_past_the_ceiling(&mut body, &layers);
+                json_result(&super::receipt::composed_receipt(body, layers))
             }
             Guarded::Blocked {
                 attempted,
@@ -646,6 +636,7 @@ impl Jojobot {
         self.beat("update_entity", entity.id.as_str(), args.sid.as_deref())
             .await;
         let receipt_reads = super::reads_left::ReadsLeft::default();
+        let mut layers = Vec::new();
         let mut body = entity_json(&entity);
         if let Some(obj) = body.as_object_mut() {
             obj.insert(
@@ -659,8 +650,8 @@ impl Jojobot {
         }
         receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);
-        crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());
-        json_result(&super::receipt::composed_receipt(body))
+        layers.extend(crate::changed::Changed::not_read().layers());
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
 
@@ -800,6 +791,7 @@ impl Jojobot {
         }
         // **Every thing in the list holds its mark**, so the id is spent now.
         request::finished();
+        let mut layers = Vec::new();
         let mut body = serde_json::json!({
             "reviewed": { "count": handles.len(), "handles": handles },
         });
@@ -810,7 +802,7 @@ impl Jojobot {
                 "marked_now": handles.len() - skipped.len(),
             });
         }
-        crate::changed::note_changed(&mut body, changed);
+        layers.extend(changed.layers());
         crate::answer::note_postcondition(
             &mut body,
             format!(
@@ -818,7 +810,7 @@ impl Jojobot {
                 handles.len()
             ),
         );
-        json_result(&super::receipt::composed_receipt(body))
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
 

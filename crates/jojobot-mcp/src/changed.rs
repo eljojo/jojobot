@@ -519,67 +519,69 @@ fn claim_changes(before: &Fact, after: &Fact, changes: &mut Vec<Change>) {
     }
 }
 
-/// **Put the block on a receipt.** The list, or `nothing`, or `not_read` with a
-/// line saying why; a list past [`CHANGES_SHOWN`] is cut and says how many it
-/// left out.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, write receipts.
-pub(crate) fn note_changed(body: &mut serde_json::Value, changed: Changed) {
-    let Some(fields) = body.as_object_mut() else {
-        return;
-    };
-    if changed.unread {
-        fields.insert("changed".into(), NOT_READ.into());
-        fields.insert(
-            "changed_note".into(),
-            "the write landed, and what it changed could not be read back; recall what it \
-             names to see where it stands"
-                .into(),
-        );
-        return;
-    }
-    if changed.changes.is_empty() {
-        fields.insert("changed".into(), NOTHING.into());
-        return;
-    }
-    if crate::write_receipts::single_write() {
-        // A claim's echo must not overwrite its thing's computed value when
-        // both changes name the same key.
-        let values: serde_json::Map<String, serde_json::Value> = changed
-            .changes
-            .iter()
-            .filter_map(|change| {
-                let (key, value) = (change.key.as_ref()?, change.value_after.as_ref()?);
-                crate::write_receipts::derived_value(key, value)
-                    .then(|| (key.clone(), value.clone()))
-            })
-            .collect();
-        if !values.is_empty() {
-            fields
-                .entry("derived")
-                .or_insert_with(|| serde_json::json!({}))
-                .as_object_mut()
-                .expect("derivations are an object")
-                .extend(values);
+impl Changed {
+    /// **The block a receipt carries**, whole under any budget. The list, or
+    /// `nothing`, or `not_read` with a line saying why; a list past
+    /// [`CHANGES_SHOWN`] is cut and says how many it left out.
+    pub(crate) fn layers(self) -> Vec<crate::answer::compose::Layer> {
+        use crate::answer::compose::Layer;
+        if self.unread {
+            return vec![
+                Layer::core("changed", NOT_READ.into()),
+                Layer::core(
+                    "changed_note",
+                    "the write landed, and what it changed could not be read back; recall what \
+                     it names to see where it stands"
+                        .into(),
+                ),
+            ];
         }
+        if self.changes.is_empty() {
+            return vec![Layer::core("changed", NOTHING.into())];
+        }
+        let mut layers = Vec::new();
+        if crate::write_receipts::single_write() {
+            // A claim's echo must not overwrite its thing's computed value when
+            // both changes name the same key.
+            let values: serde_json::Map<String, serde_json::Value> = self
+                .changes
+                .iter()
+                .filter_map(|change| {
+                    let (key, value) = (change.key.as_ref()?, change.value_after.as_ref()?);
+                    crate::write_receipts::derived_value(key, value)
+                        .then(|| (key.clone(), value.clone()))
+                })
+                .collect();
+            if !values.is_empty() {
+                layers.push(Layer::core("derived", values.into()).merged());
+            }
+        }
+        let total = self.changes.len();
+        let shown: Vec<serde_json::Value> = self
+            .changes
+            .into_iter()
+            .take(CHANGES_SHOWN)
+            .map(|change| serde_json::to_value(change).unwrap_or_default())
+            .collect();
+        layers.push(Layer::core("changed", shown.into()));
+        if total > CHANGES_SHOWN {
+            layers.push(Layer::core(
+                "changed_left_out",
+                serde_json::json!({
+                    "count": total - CHANGES_SHOWN,
+                    "how_to_read": "recall each thing this call wrote on, with facts: true, to \
+                                    read where the rest stand",
+                }),
+            ));
+        }
+        layers
     }
-    let total = changed.changes.len();
-    let shown: Vec<serde_json::Value> = changed
-        .changes
-        .into_iter()
-        .take(CHANGES_SHOWN)
-        .map(|change| serde_json::to_value(change).unwrap_or_default())
-        .collect();
-    fields.insert("changed".into(), shown.into());
-    if total > CHANGES_SHOWN {
-        fields.insert(
-            "changed_left_out".into(),
-            serde_json::json!({
-                "count": total - CHANGES_SHOWN,
-                "how_to_read": "recall each thing this call wrote on, with facts: true, to read \
-                                where the rest stand",
-            }),
-        );
-    }
+}
+
+/// **Put the block on a receipt that does not compose its layers yet.**
+// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail and session receipts.
+pub(crate) fn note_changed(body: &mut serde_json::Value, changed: Changed) {
+    crate::answer::write_legacy_layers(body, changed.layers());
 }
 
 impl crate::Jojobot {

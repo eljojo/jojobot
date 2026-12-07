@@ -184,7 +184,7 @@ impl Jojobot {
                             None => crate::changed::Changed::not_read(),
                         },
                     );
-                    receipt_answer(body)
+                    receipt_answer(body, Vec::new())
                 }
                 Err(e) => mailbox_declined(e),
             };
@@ -237,20 +237,11 @@ impl Jojobot {
                 // caller supplies none, and nothing gates re-processing, so
                 // comparing unconditionally made a second call report a cut
                 // of a record it never sent.
-                crate::answer::write_legacy_layers(
-                    &mut body,
-                    crate::answer::delta_layers(
-                        crate::answer::Difference::between(
-                            "notes",
-                            asked,
-                            processed.notes.as_deref().unwrap_or(""),
-                        )
-                        .into_iter()
-                        .collect(),
-                        crate::answer::compose::Tier::Medium,
-                        "recall",
-                    ),
-                );
+                let layers = crate::answer::delta_layers(crate::answer::Difference::between(
+                    "notes",
+                    asked,
+                    processed.notes.as_deref().unwrap_or(""),
+                ));
                 crate::answer::note_postcondition(
                     &mut body,
                     what_a_retirement_left_standing(&processed),
@@ -274,7 +265,7 @@ impl Jojobot {
                         None => crate::changed::Changed::not_read(),
                     },
                 );
-                receipt_answer(body)
+                receipt_answer(body, layers)
             }
             // Both misses here are answers, not failures: an id that names
             // nothing, and an id naming a card jojobot cannot read. They stay

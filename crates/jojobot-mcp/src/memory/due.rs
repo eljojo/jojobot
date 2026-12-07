@@ -569,11 +569,8 @@ impl Jojobot {
         if view_narrows(&held) {
             return Vec::new();
         }
-        vec![crate::answer::compose::Layer::new(
+        vec![crate::answer::compose::Layer::core(
             "narrows_nothing_note",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "capture",
             format!(
                 "{subject} holds none of the keys that narrow a view ({}), so asked as it is, \
                  it is refused. A kind, subject, parent, answers_type or fields sent beside it \

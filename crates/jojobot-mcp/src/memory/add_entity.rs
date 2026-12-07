@@ -425,8 +425,9 @@ impl Jojobot {
         let fill_reads = super::reads_left::ReadsLeft::default();
         self.fill_working_on(&caller, &entity.id, &moves_to_now, &fill_reads)
             .await;
+        let mut layers = Vec::new();
         let mut body = entity_json(&entity);
-        crate::answer::write_legacy_layers(&mut body, dropped_keys.layers());
+        layers.extend(dropped_keys.layers());
         fill_reads.note(&mut body);
         if placed.defaulted
             && let Some(obj) = body.as_object_mut()
@@ -509,17 +510,13 @@ impl Jojobot {
             true => crate::changed::Changed::not_read(),
             false => changed,
         };
-        crate::changed::note_changed(&mut body, changed);
-        crate::answer::write_legacy_layers(
-            &mut body,
-            self.view_narrows_nothing_layers(&entity.id).await,
+        layers.extend(changed.layers());
+        layers.extend(self.view_narrows_nothing_layers(&entity.id).await);
+        layers.extend(
+            fold_behind
+                .into_iter()
+                .flat_map(crate::answer::fold_behind_layers),
         );
-        if let Some(behind) = fold_behind {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                crate::answer::fold_behind_layers(behind),
-            );
-        }
         if let Some(obj) = body.as_object_mut() {
             for (key, value) in opened {
                 obj.insert(key.into(), value);
@@ -565,20 +562,13 @@ impl Jojobot {
         // those arguments say they are. The parent is read as a
         // person when it names no kind, exactly as a capture's
         // subject is, and that is the substitution worth naming.
-        crate::answer::write_legacy_layers(
-            &mut body,
-            crate::answer::delta_layers(
-                crate::answer::Difference::between(
-                    "parent",
-                    args.parent.as_deref(),
-                    entity.parent.as_ref().map(EntityId::as_str).unwrap_or(""),
-                )
-                .into_iter()
-                .collect(),
-                crate::answer::compose::Tier::Medium,
-                "recall",
+        layers.extend(crate::answer::delta_layers(
+            crate::answer::Difference::between(
+                "parent",
+                args.parent.as_deref(),
+                entity.parent.as_ref().map(EntityId::as_str).unwrap_or(""),
             ),
-        );
+        ));
         // **The teaching that lands before the mistake, not after
         // it.** `capture` cannot be the one to teach this — a rhythm
         // must exist before anything can be captured on it, and the
@@ -673,8 +663,8 @@ impl Jojobot {
                 crate::answer::note_teaching(&mut body, &noticed.question(entity.id.as_str()));
             }
         }
-        crate::memory::wire::elide_aliases_past_the_ceiling(&mut body);
-        json_result(&super::receipt::composed_receipt(body))
+        crate::memory::wire::elide_aliases_past_the_ceiling(&mut body, &layers);
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
 

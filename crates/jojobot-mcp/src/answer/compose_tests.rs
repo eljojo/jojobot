@@ -1524,16 +1524,12 @@ fn a7c_type_displaced_layers_preserve_both_arguments() {
 #[test]
 fn a7c_helper_facts_survive_a_zero_layer_budget() {
     use jiff::civil::date;
-    let mut layers = super::delta_layers(
-        vec![super::Difference::between("provenance", Some("inference"), "testimony").unwrap()],
-        Tier::Medium,
-        "capture",
-    );
+    let mut layers = super::delta_layers(vec![
+        super::Difference::between("provenance", Some("inference"), "testimony").unwrap(),
+    ]);
     layers.extend(super::recorded_at_mismatch_layers(
         date(2026, 3, 15),
         date(2026, 3, 1),
-        Tier::Medium,
-        "capture",
     ));
     layers.extend(super::reach_layers(
         vec!["status".into()],
@@ -1560,8 +1556,8 @@ fn a7c_helper_facts_survive_a_zero_layer_budget() {
     let note = normal.served["recorded_at_note"].as_str().unwrap();
     assert!(note.contains("2026-03-15") && note.contains("2026-03-01"));
     assert!(!note.contains('\n') && !note.contains("  "));
-    assert!(super::delta_layers(Vec::new(), Tier::Medium, "capture").is_empty());
-    assert!(super::echoes_defaults_layers(&[], Tier::Medium, "capture").is_empty());
+    assert!(super::delta_layers(Vec::new()).is_empty());
+    assert!(super::echoes_defaults_layers(&[]).is_empty());
 }
 
 #[test]

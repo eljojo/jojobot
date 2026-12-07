@@ -87,6 +87,7 @@ impl Jojobot {
         // What comes back is what the caller cannot know: which bot it landed
         // on, how many bytes the store kept, and enough of the opening to tell
         // one charter from another.
+        let mut layers = Vec::new();
         let mut body = serde_json::json!({ "bot": bot.as_str() });
         crate::answer::elide_prose(
             &mut body,
@@ -111,9 +112,9 @@ impl Jojobot {
             true => crate::changed::Changed::not_read(),
             false => self.changed_on(&before, &bot).await,
         };
-        crate::changed::note_changed(&mut body, changed);
+        layers.extend(changed.layers());
         reads.note(&mut body);
-        json_result(&super::receipt::composed_receipt(body))
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
 

@@ -126,6 +126,7 @@ impl Jojobot {
         if !superseded.is_empty() {
             body["superseded"] = superseded.iter().map(MessageId::as_str).collect();
         }
+        let mut layers = Vec::new();
         // **The notes are what the store kept**, and a cut is announced the way the
         // single close announces it. A call that closed nothing wrote no note.
         if let Some(stored) = stored.as_deref() {
@@ -135,16 +136,9 @@ impl Jojobot {
                 .as_deref()
                 .map(str::trim)
                 .filter(|n| !n.is_empty());
-            crate::answer::write_legacy_layers(
-                &mut body,
-                crate::answer::delta_layers(
-                    crate::answer::Difference::between("notes", asked, stored)
-                        .into_iter()
-                        .collect(),
-                    crate::answer::compose::Tier::Medium,
-                    "recall",
-                ),
-            );
+            layers.extend(crate::answer::delta_layers(
+                crate::answer::Difference::between("notes", asked, stored),
+            ));
         }
         crate::answer::note_postcondition(
             &mut body,
@@ -156,6 +150,6 @@ impl Jojobot {
             ),
         );
         crate::changed::note_changed(&mut body, changed);
-        receipt_answer(body)
+        receipt_answer(body, layers)
     }
 }

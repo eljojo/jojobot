@@ -262,7 +262,7 @@ impl Jojobot {
                 // **A declaration is a write, and a write renews the caller's claim.**
                 // It has no beat of its own to do it.
                 self.renew_role_claims_of(sid.as_deref()).await;
-                json_result(&super::receipt::composed_receipt(body))
+                json_result(&body)
             }
             Err(refused) => Ok(refused),
         }
@@ -376,6 +376,7 @@ impl Jojobot {
         // Read back from the store rather than echoed, so the answer is what a
         // later reader gets and not what this call believed it sent.
         let known = self.reads.declared_types().await.map_err(memory_error)?;
+        let mut layers = Vec::new();
         let mut body = serde_json::json!({
             "type": declared_type_json(&declared),
             // **A name and where it came from — not the keys.** A caller
@@ -412,10 +413,7 @@ impl Jojobot {
                 )
             })
             .collect();
-        crate::answer::write_legacy_layers(
-            &mut body,
-            crate::answer::delta_layers(trimmed, crate::answer::compose::Tier::Medium, "recall"),
-        );
+        layers.extend(crate::answer::delta_layers(trimmed));
         if !moved.is_empty()
             && let Some(reason) = args.override_reason().map(str::trim)
         {
@@ -435,14 +433,14 @@ impl Jojobot {
                 })
                 .collect();
         }
-        crate::changed::note_changed(
-            &mut body,
-            match &before {
+        layers.extend(
+            (match &before {
                 Ok(before) => crate::changed::Changed::of_type(before.as_ref(), &declared),
                 Err(_) => crate::changed::Changed::not_read(),
-            },
+            })
+            .layers(),
         );
-        Ok(Ok(body))
+        Ok(Ok(super::receipt::composed_receipt(body, layers)))
     }
 }
 

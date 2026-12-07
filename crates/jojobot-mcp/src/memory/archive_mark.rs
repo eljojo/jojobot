@@ -126,16 +126,8 @@ impl Jojobot {
 
 /// **What the receipt says about the mark.**
 pub(crate) fn marked_layers(marked: &Marked) -> Vec<crate::answer::compose::Layer> {
-    use crate::answer::compose::{Kind, Layer, Tier};
-    let core = |name, body: serde_json::Value| {
-        vec![Layer::new(
-            name,
-            Kind::Core,
-            Tier::High,
-            "update_fact",
-            body,
-        )]
-    };
+    use crate::answer::compose::Layer;
+    let core = |name, body| vec![Layer::core(name, body)];
     match marked {
         Marked::Made => core("reviewed", true.into()),
         Marked::NotMade(why, _) => core(

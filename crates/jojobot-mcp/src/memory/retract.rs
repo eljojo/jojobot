@@ -173,6 +173,7 @@ impl Jojobot {
         };
         self.beat("retract", &address.to_string(), args.sid.as_deref())
             .await;
+        let mut layers = Vec::new();
         let mut body = serde_json::json!({
             // **Both rows, because both were written.** The mark alone would
             // leave a caller holding a record it could not explain, and the
@@ -199,16 +200,15 @@ impl Jojobot {
                     .await
             }
         };
-        crate::changed::note_changed(&mut body, changed);
-        if let Some(behind) = fold_behind {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                crate::answer::fold_behind_layers(behind),
-            );
-        }
+        layers.extend(changed.layers());
+        layers.extend(
+            fold_behind
+                .into_iter()
+                .flat_map(crate::answer::fold_behind_layers),
+        );
         if let Some((subject, before)) = held_before {
             let left = self.what_left_layers(&subject, before, &reads).await;
-            crate::answer::write_legacy_layers(&mut body, left);
+            layers.extend(left);
         }
         reads.note(&mut body);
         crate::answer::note_postcondition(
@@ -218,7 +218,7 @@ impl Jojobot {
         if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
             crate::answer::note_teaching(&mut body, CLAIMS_TEACHING);
         }
-        json_result(&super::receipt::composed_receipt(body))
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
 

@@ -646,6 +646,7 @@ impl Jojobot {
         self.beat("put_document", subject.as_str(), Some(caller.sid.as_str()))
             .await;
         let changed_count = rewritten.len() + recreated.len() + archived.len();
+        let mut layers = Vec::new();
         let mut body = serde_json::json!({
             "document": subject.as_str(),
             "restored": {
@@ -661,13 +662,12 @@ impl Jojobot {
             Some(_) => crate::changed::Changed::not_read(),
             None => self.changed_on(&before, subject).await,
         };
-        crate::changed::note_changed(&mut body, changed);
-        if let Some(behind) = fold_behind {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                crate::answer::fold_behind_layers(behind),
-            );
-        }
+        layers.extend(changed.layers());
+        layers.extend(
+            fold_behind
+                .into_iter()
+                .flat_map(crate::answer::fold_behind_layers),
+        );
         crate::answer::note_postcondition(
             &mut body,
             format!(
@@ -676,7 +676,7 @@ impl Jojobot {
                 crate::answer::counted(changed_count, "write", "writes")
             ),
         );
-        json_result(&body)
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 
     /// **Rebuild a document's records as they stood at `moment`.** Each record

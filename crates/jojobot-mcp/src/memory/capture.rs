@@ -817,17 +817,18 @@ impl Jojobot {
         // reading still stands today — and the read that follows this
         // write answers as of today, so a receipt answering as of the
         // claim's day contradicts it inside one session.
+        let mut layers = Vec::new();
         let mut body = fact_receipt_json(
             &reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
         );
-        crate::answer::write_legacy_layers(&mut body, dropped_keys.layers());
+        layers.extend(dropped_keys.layers());
         let changed = match fold_behind {
             Some(_) => crate::changed::Changed::not_read(),
             None => self.changed_on(&before, &fact.subject).await,
         };
-        crate::changed::note_changed(&mut body, changed);
+        layers.extend(changed.layers());
         if let Some((entry, act, link)) = &ticked {
             // **A tick says the list item is done, never that the work is.**
             // The receipt names whether the work it points at is still open.
@@ -854,20 +855,12 @@ impl Jojobot {
             }
             body["ticked"] = block;
         }
-        if let Some(behind) = fold_behind {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                crate::answer::fold_behind_layers(behind),
-            );
-        }
-        crate::answer::write_legacy_layers(
-            &mut body,
-            crate::answer::echoes_defaults_layers(
-                &echoed_defaults,
-                crate::answer::compose::Tier::Medium,
-                "recall",
-            ),
+        layers.extend(
+            fold_behind
+                .into_iter()
+                .flat_map(crate::answer::fold_behind_layers),
         );
+        layers.extend(crate::answer::echoes_defaults_layers(&echoed_defaults));
         // **Only when the caller named a day AND their run has one of
         // its own AND the two disagree.** `recorded_at` above is
         // already the resolved day — equal to what the caller sent
@@ -876,25 +869,15 @@ impl Jojobot {
             && let Some(stated) = caller.day
             && stated != recorded_at
         {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                crate::answer::recorded_at_mismatch_layers(
-                    stated,
-                    recorded_at,
-                    crate::answer::compose::Tier::Medium,
-                    "recall",
-                ),
-            );
+            layers.extend(crate::answer::recorded_at_mismatch_layers(
+                stated,
+                recorded_at,
+            ));
         }
         let why_demoted = (due_on_set && !checked_in).then_some(WHY_A_MOVED_DUE_MOMENT_DERIVES);
-        crate::answer::write_legacy_layers(
-            &mut body,
-            crate::answer::delta_layers(
-                declared.not_stored(&fact, why_demoted),
-                crate::answer::compose::Tier::Medium,
-                "recall",
-            ),
-        );
+        layers.extend(crate::answer::delta_layers(
+            declared.not_stored(&fact, why_demoted),
+        ));
         let mut line = self
             .what_a_capture_left_standing(
                 &fact,
@@ -967,10 +950,7 @@ impl Jojobot {
                     .into(),
             );
         }
-        crate::answer::write_legacy_layers(
-            &mut body,
-            self.view_narrows_nothing_layers(&fact.subject).await,
-        );
+        layers.extend(self.view_narrows_nothing_layers(&fact.subject).await);
         self.note_status_word(&fact, &mut body).await;
         reads.note(&mut body);
         self.note_depends_on_read(&fact, &caller, &mut body).await;
@@ -994,10 +974,7 @@ impl Jojobot {
             object.insert("possible_subject_note".into(), possible.note().into());
         }
         let owed_unlocks = Vec::new();
-        crate::answer::write_legacy_layers(
-            &mut body,
-            self.unstars_without_a_summary_layers(&fact, false, caller.sid.as_str()),
-        );
+        layers.extend(self.unstars_without_a_summary_layers(&fact, false, caller.sid.as_str()));
         // **Every teaching note is a candidate and none is spent here**: its
         // gate is checked and its domain is only peeked at. The owner serves
         // the ones its budget keeps and spends exactly those.
@@ -1098,7 +1075,14 @@ impl Jojobot {
         }
         json_result(
             &self
-                .own_capture_receipt(body, &caller, carry_hint, &owed_unlocks, possible, notes)
+                .own_capture_receipt(
+                    super::receipt::rendered(body, layers),
+                    &caller,
+                    carry_hint,
+                    &owed_unlocks,
+                    possible,
+                    notes,
+                )
                 .await,
         )
     }
@@ -1916,21 +1900,21 @@ impl Jojobot {
         self.beat("capture", fact.subject.as_str(), args.sid.as_deref())
             .await;
         let reads = super::reads_left::ReadsLeft::default();
+        let mut layers = Vec::new();
         let mut body = fact_receipt_json(
             &reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
         );
         reads.note(&mut body);
-        if let Some(behind) = schedule_behind {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                crate::answer::fold_behind_layers(behind),
-            );
-        }
+        layers.extend(
+            schedule_behind
+                .into_iter()
+                .flat_map(crate::answer::fold_behind_layers),
+        );
         crate::request::note_resumed(&mut body);
-        crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());
-        json_result(&body)
+        layers.extend(crate::changed::Changed::not_read().layers());
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 
     /// **The licence check every write that sets fields makes, in one place.**

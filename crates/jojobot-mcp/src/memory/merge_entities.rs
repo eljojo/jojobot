@@ -185,6 +185,7 @@ impl Jojobot {
             args.sid.as_deref(),
         )
         .await;
+        let mut layers = Vec::new();
         let mut body = serde_json::json!({
             "survivor": entity_json(&done.survivor),
             // **The handle that went, said back with where it now sends a
@@ -218,18 +219,17 @@ impl Jojobot {
                 .await
                 .and(self.changed_on(&survivor_before, &done.survivor.id).await),
         };
-        crate::changed::note_changed(&mut body, changed);
+        layers.extend(changed.layers());
         floor_reads.note(&mut body);
-        if let Some(behind) = fold_behind {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                crate::answer::fold_behind_layers(behind),
-            );
-        }
+        layers.extend(
+            fold_behind
+                .into_iter()
+                .flat_map(crate::answer::fold_behind_layers),
+        );
         if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
             crate::answer::note_teaching(&mut body, CLAIMS_TEACHING);
         }
-        json_result(&super::receipt::composed_receipt(body))
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
 

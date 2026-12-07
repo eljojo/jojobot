@@ -17,23 +17,14 @@ pub(super) struct DroppedKeys(std::collections::BTreeSet<String>);
 
 impl DroppedKeys {
     pub(super) fn layers(&self) -> Vec<crate::answer::compose::Layer> {
-        use crate::answer::compose::{Kind, Layer, Tier};
+        use crate::answer::compose::Layer;
         if self.0.is_empty() {
             return Vec::new();
         }
         vec![
-            Layer::new(
-                "dropped_keys",
-                Kind::Core,
-                Tier::High,
-                "capture",
-                serde_json::json!(self.0),
-            ),
-            Layer::new(
+            Layer::core("dropped_keys", serde_json::json!(self.0)),
+            Layer::core(
                 "dropped_keys_note",
-                Kind::Core,
-                Tier::High,
-                "capture",
                 "These keys are written by the server; their copied values were dropped.".into(),
             ),
         ]

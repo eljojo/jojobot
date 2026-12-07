@@ -1084,29 +1084,24 @@ impl Jojobot {
                     args.sid.as_deref(),
                 )
                 .await;
+                let mut layers = Vec::new();
                 let mut body = fact_receipt_json(
                     &reads.kinds(&self.reads).await,
                     &fact,
                     self.dated(None, args.sid.as_deref()).await?,
                 );
-                crate::answer::write_legacy_layers(&mut body, dropped_keys.layers());
-                if let Some(marked) = &marked {
-                    crate::answer::write_legacy_layers(
-                        &mut body,
-                        super::archive_mark::marked_layers(marked),
-                    );
-                }
+                layers.extend(dropped_keys.layers());
+                layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
                 let changed = match fold_behind {
                     Some(_) => crate::changed::Changed::not_read(),
                     None => self.changed_on(&before, &fact.subject).await,
                 };
-                crate::changed::note_changed(&mut body, changed);
-                if let Some(behind) = fold_behind {
-                    crate::answer::write_legacy_layers(
-                        &mut body,
-                        crate::answer::fold_behind_layers(behind),
-                    );
-                }
+                layers.extend(changed.layers());
+                layers.extend(
+                    fold_behind
+                        .into_iter()
+                        .flat_map(crate::answer::fold_behind_layers),
+                );
                 let echoed_defaults = match self
                     .reads
                     .echoed_defaults(&fact.subject, &patch_fields)
@@ -1118,14 +1113,7 @@ impl Jojobot {
                         Vec::new()
                     }
                 };
-                crate::answer::write_legacy_layers(
-                    &mut body,
-                    crate::answer::echoes_defaults_layers(
-                        &echoed_defaults,
-                        crate::answer::compose::Tier::Medium,
-                        "recall",
-                    ),
-                );
+                layers.extend(crate::answer::echoes_defaults_layers(&echoed_defaults));
                 // **Only when the caller named a day AND their run has one of
                 // its own AND the two disagree.** Reparsed rather than
                 // threaded through the moved patch — `parse_date` already
@@ -1135,30 +1123,14 @@ impl Jojobot {
                     && let Some(stated) = caller.day
                     && stated != explicit
                 {
-                    crate::answer::write_legacy_layers(
-                        &mut body,
-                        crate::answer::recorded_at_mismatch_layers(
-                            stated,
-                            explicit,
-                            crate::answer::compose::Tier::Medium,
-                            "recall",
-                        ),
-                    );
+                    layers.extend(crate::answer::recorded_at_mismatch_layers(stated, explicit));
                 }
-                crate::answer::write_legacy_layers(
-                    &mut body,
-                    crate::answer::delta_layers(
-                        declared.not_stored(&fact),
-                        crate::answer::compose::Tier::Medium,
-                        "recall",
-                    ),
+                layers.extend(crate::answer::delta_layers(declared.not_stored(&fact)));
+                layers.extend(
+                    edited_words
+                        .iter()
+                        .flat_map(crate::answer::text_edit_layers),
                 );
-                if let Some(edited) = &edited_words {
-                    crate::answer::write_legacy_layers(
-                        &mut body,
-                        crate::answer::text_edit_layers(edited),
-                    );
-                }
                 // **The claim's write count after this edit**, the number `recall`
                 // serves as `revision_count`, so a second guarded edit sends it
                 // without a read in between. Left out when the store cannot say.
@@ -1210,13 +1182,10 @@ impl Jojobot {
                 }
                 self.note_reach_and_hint(&mut body, &fact, &own_sent, &sets_named)
                     .await;
-                crate::answer::write_legacy_layers(
-                    &mut body,
-                    self.view_narrows_nothing_layers(&fact.subject).await,
-                );
+                layers.extend(self.view_narrows_nothing_layers(&fact.subject).await);
                 if let Some((subject, before)) = held_before_archive {
                     let left = self.what_left_layers(&subject, before, &reads).await;
-                    crate::answer::write_legacy_layers(&mut body, left);
+                    layers.extend(left);
                 }
                 reads.note(&mut body);
                 self.note_status_word(&fact, &mut body).await;
@@ -1227,14 +1196,11 @@ impl Jojobot {
                 let unstarred_this_write =
                     was_starred && fact.fields.get("starred").is_none_or(|v| v != "true");
                 self.note_unstarred(&fact, was_starred, caller.sid.as_str());
-                crate::answer::write_legacy_layers(
-                    &mut body,
-                    self.unstars_without_a_summary_layers(
-                        &fact,
-                        unstarred_this_write,
-                        caller.sid.as_str(),
-                    ),
-                );
+                layers.extend(self.unstars_without_a_summary_layers(
+                    &fact,
+                    unstarred_this_write,
+                    caller.sid.as_str(),
+                ));
                 if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
                     crate::write_receipts::teaching(&mut body, CLAIMS_DOMAIN, CLAIMS_TEACHING);
                 }
@@ -1313,7 +1279,7 @@ impl Jojobot {
                         &crate::teaching::field_shadows_argument_teaching(shadowed, &owning_verb),
                     );
                 }
-                json_result(&super::receipt::composed_receipt(body))
+                json_result(&super::receipt::composed_receipt(body, layers))
             }
             Guarded::Blocked {
                 attempted,
@@ -1819,21 +1785,17 @@ impl Jojobot {
         self.beat("update_fact", &address.to_string(), args.sid.as_deref())
             .await;
         let receipt_reads = super::reads_left::ReadsLeft::default();
+        let mut layers = Vec::new();
         let mut body = fact_receipt_json(
             &receipt_reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
         );
-        if let Some(marked) = &marked {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                super::archive_mark::marked_layers(marked),
-            );
-        }
+        layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
         receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);
-        crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());
-        json_result(&super::receipt::composed_receipt(body))
+        layers.extend(crate::changed::Changed::not_read().layers());
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 
     /// **The end of a move whose section an earlier call wrote**: the chunks that
@@ -1912,22 +1874,18 @@ impl Jojobot {
         self.beat("update_fact", &address.to_string(), args.sid.as_deref())
             .await;
         let receipt_reads = super::reads_left::ReadsLeft::default();
+        let mut layers = Vec::new();
         let mut body = fact_receipt_json(
             &receipt_reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
         );
         body["moved"] = moved.into();
-        if let Some(marked) = &marked {
-            crate::answer::write_legacy_layers(
-                &mut body,
-                super::archive_mark::marked_layers(marked),
-            );
-        }
+        layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
         receipt_reads.note(&mut body);
         crate::request::note_resumed(&mut body);
-        crate::changed::note_changed(&mut body, crate::changed::Changed::not_read());
-        json_result(&super::receipt::composed_receipt(body))
+        layers.extend(crate::changed::Changed::not_read().layers());
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
 

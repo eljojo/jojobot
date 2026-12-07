@@ -67,11 +67,8 @@ impl TokenSaving {
         if self.readable {
             return Vec::new();
         }
-        vec![crate::answer::compose::Layer::new(
+        vec![crate::answer::compose::Layer::core(
             "token_saving",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "recall",
             serde_json::json!({
                 "mode": "normal",
                 "setting_read": false,

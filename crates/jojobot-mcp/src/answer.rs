@@ -774,18 +774,14 @@ impl Difference {
 /// same reason a reader must never infer withheld from missing — here there is
 /// nothing withheld to tell them about.
 pub(crate) fn delta_layers(
-    differences: Vec<Difference>,
-    tier: compose::Tier,
-    returned_by: &'static str,
+    differences: impl IntoIterator<Item = Difference>,
 ) -> Vec<compose::Layer> {
+    let differences: Vec<Difference> = differences.into_iter().collect();
     if differences.is_empty() {
         return Vec::new();
     }
-    let layer_delta = compose::Layer::new(
+    let layer_delta = compose::Layer::core(
         "delta",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
         differences
             .iter()
             .map(|d| {
@@ -805,8 +801,8 @@ pub(crate) fn delta_layers(
     let layer_delta_note = compose::Layer::new(
         "delta_note",
         compose::Kind::Note,
-        tier,
-        returned_by,
+        compose::Tier::Medium,
+        "recall",
         format!(
             "stored differs from sent on: {}; see delta",
             differences
@@ -851,34 +847,25 @@ pub(crate) fn text_edit_layers(
             shown[format!("{key}_bytes")] = words.len().into();
         }
     }
-    let layer_text_edit = compose::Layer::new(
-        "text_edit",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
-        shown,
-    );
-    vec![layer_text_edit]
+    vec![compose::Layer::core("text_edit", shown)]
 }
 
 /// **Say when an explicit `recorded_at` differs from the day this run is
 /// in.** Call it only when both are true — the caller sent one and it does
 /// not match the run's own stated day — so the note stays silent on an
 /// omitted date, a matching one, and a run with no stated day to differ
-/// from. A different question from [`note_delta`]: that one is about what
+/// from. A different question from [`delta_layers`]: that one is about what
 /// the STORE kept versus what was sent; this is about the caller's own
 /// argument versus the frame their run is already working in.
 pub(crate) fn recorded_at_mismatch_layers(
     run_day: jiff::civil::Date,
     recorded_at: jiff::civil::Date,
-    tier: compose::Tier,
-    returned_by: &'static str,
 ) -> Vec<compose::Layer> {
     let layer_recorded_at_note = compose::Layer::new(
         "recorded_at_note",
         compose::Kind::Note,
-        tier,
-        returned_by,
+        compose::Tier::Medium,
+        "recall",
         format!(
             "recorded_at names {recorded_at}, which differs from the day this run is in, \
              {run_day}. Leaving recorded_at off would record this under {run_day}."
@@ -894,11 +881,7 @@ pub(crate) fn recorded_at_mismatch_layers(
 /// what the coincidence means. Silent when nothing echoes, which is every
 /// ordinary call: most fields have no shipped default to echo, and most
 /// callers are not sending one back.
-pub(crate) fn echoes_defaults_layers(
-    keys: &[String],
-    tier: compose::Tier,
-    returned_by: &'static str,
-) -> Vec<compose::Layer> {
+pub(crate) fn echoes_defaults_layers(keys: &[String]) -> Vec<compose::Layer> {
     if keys.is_empty() {
         return Vec::new();
     }
@@ -913,14 +896,13 @@ pub(crate) fn echoes_defaults_layers(
             .into()
         })
         .collect();
-    let layer_echoes_defaults = compose::Layer::new(
+    vec![compose::Layer::new(
         "echoes_defaults",
         compose::Kind::Note,
-        tier,
-        returned_by,
+        compose::Tier::Medium,
+        "recall",
         notes.into(),
-    );
-    vec![layer_echoes_defaults]
+    )]
 }
 
 /// **State what now stands, and what this write left alone.**
@@ -939,14 +921,7 @@ pub(crate) fn note_postcondition(body: &mut serde_json::Value, line: String) {
 }
 
 pub(crate) fn postcondition_layers(line: String) -> Vec<compose::Layer> {
-    let layer_postcondition = compose::Layer::new(
-        "postcondition",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
-        line.into(),
-    );
-    vec![layer_postcondition]
+    vec![compose::Layer::core("postcondition", line.into())]
 }
 
 /// **Say that the keys a write set landed on its subject and a thing it names
@@ -957,14 +932,10 @@ pub(crate) fn note_keys_missed_a_named_thing(body: &mut serde_json::Value, said:
 }
 
 pub(crate) fn keys_missed_a_named_thing_layers(said: String) -> Vec<compose::Layer> {
-    let layer_a_named_thing_did_not_receive_them = compose::Layer::new(
+    vec![compose::Layer::core(
         "a_named_thing_did_not_receive_them",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
         said.into(),
-    );
-    vec![layer_a_named_thing_did_not_receive_them]
+    )]
 }
 
 /// **Which keys of a claim reached the thing it is about, and which stayed on
@@ -975,20 +946,8 @@ pub(crate) fn note_reach(body: &mut serde_json::Value, reached: Vec<String>, sta
 }
 
 pub(crate) fn reach_layers(reached: Vec<String>, stayed: Vec<String>) -> Vec<compose::Layer> {
-    let layer_reached_the_thing = compose::Layer::new(
-        "reached_the_thing",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
-        reached.into(),
-    );
-    let layer_stayed_on_the_record = compose::Layer::new(
-        "stayed_on_the_record",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
-        stayed.into(),
-    );
+    let layer_reached_the_thing = compose::Layer::core("reached_the_thing", reached.into());
+    let layer_stayed_on_the_record = compose::Layer::core("stayed_on_the_record", stayed.into());
     vec![layer_reached_the_thing, layer_stayed_on_the_record]
 }
 
@@ -1015,14 +974,10 @@ pub(crate) fn keys_stayed_off_the_thing_layers(
         })
         .collect::<Vec<_>>()
         .join(" ");
-    let layer_a_key_stayed_off_the_thing = compose::Layer::new(
+    vec![compose::Layer::core(
         "a_key_stayed_off_the_thing",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
         said.into(),
-    );
-    vec![layer_a_key_stayed_off_the_thing]
+    )]
 }
 
 /// **The sentence that ends a write's line when the write gave the thing a day to
@@ -1048,14 +1003,7 @@ pub(crate) fn falls_due_sentence(
 /// the receipt of an archive or a retraction, empty included, so a caller reads
 /// "no key left" rather than inferring it from a missing field.
 pub(crate) fn left_the_thing_layers(left: Vec<String>) -> Vec<compose::Layer> {
-    let layer_left_the_thing = compose::Layer::new(
-        "left_the_thing",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
-        left.into(),
-    );
-    vec![layer_left_the_thing]
+    vec![compose::Layer::core("left_the_thing", left.into())]
 }
 
 /// **A hint, for the release in which it is useful.** One sentence on the receipt
@@ -1069,14 +1017,13 @@ pub(crate) fn hint_layers(
     tier: compose::Tier,
     returned_by: &'static str,
 ) -> Vec<compose::Layer> {
-    let layer_hint = compose::Layer::new(
+    vec![compose::Layer::new(
         "hint",
         compose::Kind::Suggestion,
         tier,
         returned_by,
         hint.into(),
-    );
-    vec![layer_hint]
+    )]
 }
 
 /// **State that a write landed even though the in-process fold behind it
@@ -1100,14 +1047,10 @@ pub(crate) fn fold_behind_layers(behind: Behind) -> Vec<compose::Layer> {
             "unreachable: a write-path fold gap is always reported as stale, never unscanned"
         }
     };
-    let layer_fold = compose::Layer::new(
+    vec![compose::Layer::core(
         "fold",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
         serde_json::json!({ "behind": behind.as_token(), "note": note }),
-    );
-    vec![layer_fold]
+    )]
 }
 
 /// **Say what day a resumed run is in, when the resuming call named none of
@@ -1119,14 +1062,7 @@ pub(crate) fn resumed_day_layers(started_on: Option<jiff::civil::Date>) -> Vec<c
         Some(day) => format!("This run is in {day}, set by an earlier call."),
         None => "This run has no stated day. The server's clock is used.".to_string(),
     };
-    let layer_day_note = compose::Layer::new(
-        "day_note",
-        compose::Kind::Core,
-        compose::Tier::High,
-        "recall",
-        note.into(),
-    );
-    vec![layer_day_note]
+    vec![compose::Layer::core("day_note", note.into())]
 }
 
 /// **Ride a teaching on the answer that triggered it**, rather than a

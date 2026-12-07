@@ -276,6 +276,7 @@ impl Jojobot {
         // it is not something `Memory::rename_entity` could have
         // done for us.
         self.registry.rebind_bot(from, &entity.id);
+        let mut layers = Vec::new();
         let mut body = entity_json(&entity);
         let (box_answer, box_stopped) = self.repoint_mailbox(&entity.id).await;
         if let Some(cause) = &box_stopped
@@ -315,9 +316,9 @@ impl Jojobot {
         }
         crate::request::note_resumed(&mut body);
         floor_reads.note(&mut body);
-        crate::changed::note_changed(&mut body, self.changed_on(&before, &entity.id).await);
-        crate::memory::wire::elide_aliases_past_the_ceiling(&mut body);
-        json_result(&super::receipt::composed_receipt(body))
+        layers.extend(self.changed_on(&before, &entity.id).await.layers());
+        crate::memory::wire::elide_aliases_past_the_ceiling(&mut body, &layers);
+        json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
 
