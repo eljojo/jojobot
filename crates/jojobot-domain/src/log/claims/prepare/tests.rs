@@ -2670,6 +2670,86 @@ fn a_thought_joining_a_full_room_gives_up_one_or_is_refused() {
     assert!(prepare(&mixed, &[], &thinking()).is_ok());
 }
 
+/// **A capacity binds whatever thing carries it, and a thing without one is
+/// refused nothing.** A thought counts by its edge's shape, whatever kind it
+/// points at. The refusal and each thought it serves name the thing by its
+/// handle, never by its object's id, and a thought that holds a manager is not
+/// given up to make room.
+#[test]
+fn a_room_binds_any_thing_that_carries_a_capacity_and_names_it_by_handle() {
+    let thing = |kind: &str, id: &str, handle: &str| {
+        [
+            ClaimEvent::ObjectCreated {
+                object: object(id),
+                body: body(kind, handle),
+            },
+            ClaimEvent::AddressBound {
+                object: object(id),
+                address: handle.to_string(),
+            },
+        ]
+    };
+    let world = |capacity: Option<&str>, thoughts: usize| {
+        let mut state = super::super::tests::shipped_state();
+        let mut events = thing("pet", "o-pet", "pet:alpha").to_vec();
+        events.extend(thing("thread", "o-thread", "thread:alpha"));
+        if let Some(capacity) = capacity {
+            events.push(created("r0", claim("f1", "o-pet", "c", 1)));
+            events.push(write("r0", "o-pet", "thought_capacity", 1, capacity));
+        }
+        for n in 0..thoughts {
+            let thought = ClaimBody {
+                edge: Some((EdgeShape::Connection.to_string(), object("o-thread"))),
+                ..claim(&format!("f{}", n + 2), "o-pet", "a thought", 1)
+            };
+            events.push(created(&format!("t{n}"), thought));
+        }
+        for event in &events {
+            apply(&mut state, event);
+        }
+        state
+    };
+    let joining = CaptureRequest {
+        edge: Some((EdgeShape::Connection, "thread:alpha".into())),
+        ..request("pet:alpha")
+    };
+    assert!(prepare(&world(None, 5), &[], &joining).is_ok(), "uncapped");
+
+    let full = world(Some("1"), 1);
+    let refusal = prepare(&full, &[], &joining).expect_err("a full room on a pet");
+    let Declined::Refused(MemoryError::RoomFull {
+        subject,
+        live,
+        capacity,
+        room,
+        ..
+    }) = refusal.declined(&full)
+    else {
+        panic!("expected a full room");
+    };
+    assert_eq!((subject.as_str(), live, capacity), ("pet:alpha", 1, 1));
+    assert_eq!(room.len(), 1, "{room:?}");
+    assert_eq!(room[0].address().home.as_str(), "pet:alpha");
+
+    let mut managed = world(Some("1"), 1);
+    apply(
+        &mut managed,
+        &write("t0", "o-pet", "reports_to", 1, "bot:beta"),
+    );
+    let dropping = CaptureRequest {
+        drop: Some(("pet:alpha#f2".into(), "no longer earns it".into())),
+        ..joining.clone()
+    };
+    assert!(
+        prepare(&full, &[], &dropping).is_ok(),
+        "an ordinary thought"
+    );
+    assert!(matches!(
+        prepare(&managed, &[], &dropping),
+        Err(Refusal::RoomFull { live: 1, .. })
+    ));
+}
+
 /// **A thought that holds a request's word (`model`) is no setting of the room**, so
 /// a full room may drop it: only a key that binds a ceiling or the chart keeps a
 /// thought from being dropped.

@@ -482,8 +482,6 @@ macro_rules! all_cases {
         $m!(ordered_first_k_places_things_by_value_and_never_cuts_a_tie($store));
         $m!(undoing_the_newest_manager_cannot_close_a_loop($store));
         $m!(restating_the_same_manager_is_not_a_change($store));
-        $m!(a_thought_carrying_a_guarded_key_cannot_be_dropped_to_make_room($store));
-        $m!(a_thought_carrying_a_request_word_is_dropped_to_make_room($store));
         $m!(a_manager_folded_into_another_keeps_its_reports_in_the_chain($store));
         $m!(referring_to_finds_a_target_named_in_a_list_of_references($store));
         $m!(a_work_items_status_lands_whatever_word_it_holds($store));
@@ -508,9 +506,6 @@ macro_rules! all_cases {
         $m!(field_ages_say_when_each_key_was_taken_in_and_when_anything_was($store));
         $m!(a_bookkeeping_write_is_no_change_of_the_thing($store));
         $m!(a_creation_writes_the_records_beside_its_first_claim_in_one_act($store));
-        $m!(a_thought_pointing_at_a_thread_is_in_the_room($store));
-        $m!(a_room_fulls_subject_is_never_a_bare_badge($store));
-        $m!(a_bots_room_enforces_its_capacity($store));
         $m!(a_refused_capture_does_not_drop_the_thought_it_named($store));
         $m!(a_full_rooms_refusal_serves_each_thought_whole($store));
         $m!(a_claim_made_after_a_merge_gets_an_id_nobody_holds($store));
@@ -520,8 +515,6 @@ macro_rules! all_cases {
         $m!(a_thoughts_details_count_against_its_body_cap($store));
         $m!(a_thing_cannot_set_its_own_thought_body_cap_either($store));
         $m!(an_edit_to_a_thought_already_in_an_over_capacity_room_still_lands($store));
-        $m!(an_uncapped_thing_is_refused_nothing($store));
-        $m!(a_non_bots_room_enforces_its_capacity_too($store));
         $m!(a_borrow_crosses_the_ceiling_exactly_once($store));
         $m!(an_aged_thought_frees_the_room($store));
         $m!(an_edit_into_a_room_counts_it_the_way_a_capture_does($store));
