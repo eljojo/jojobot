@@ -13,7 +13,9 @@ use crate::app::AppId;
 use crate::memory::numbered::NUMBERS_BY;
 use crate::memory::receipt::Receipt;
 use crate::memory::types::{DeclaredType, Field, ValueType};
-use crate::memory::{EdgeShape, FactStatus, MemoryError, Provenance, Standing};
+use crate::memory::{
+    EdgeShape, EntityId, FactStatus, MemoryError, NewFact, Provenance, READ_FROM, Standing,
+};
 
 /// A State built by hand from `events`, declaring the shipped kinds as a booted
 /// store's State does, because a handle is judged against the kinds the State holds.
@@ -177,6 +179,51 @@ pub(super) fn request(subject: &str) -> CaptureRequest {
         borrow: false,
         drop: None,
         must_override: None,
+    }
+}
+
+#[test]
+fn capture_standing_uses_the_declaration_or_provenance_default() {
+    let state = replay(&thing("thing:alpha"));
+    for (provenance, default) in [
+        (Provenance::Testimony, Standing::Settled),
+        (Provenance::Observation, Standing::Settled),
+        (Provenance::Inference, Standing::Open),
+    ] {
+        for (standing, expected) in [
+            (None, default),
+            (Some(Standing::Open), Standing::Open),
+            (Some(Standing::Settled), Standing::Settled),
+        ] {
+            let mut fact = NewFact {
+                provenance,
+                standing,
+                ..NewFact::about(EntityId("thing:alpha".into()), "keeps the ledger", day(3))
+            };
+            if provenance == Provenance::Observation {
+                fact.fields.insert(READ_FROM.into(), "fixture".into());
+            }
+            let sent = CaptureRequest::of_fact(
+                &fact,
+                record("new"),
+                Route::Verb,
+                request("thing:alpha").door,
+            );
+            let events = prepare(&state, &[], &sent)
+                .unwrap_or_else(|why| panic!("{provenance:?}/{standing:?}: {why:?}"));
+            let made = events
+                .iter()
+                .find_map(|event| match event {
+                    ClaimEvent::RecordCreated { claim, .. } => Some(claim),
+                    _ => None,
+                })
+                .expect("the admitted capture creates its claim");
+            assert_eq!(
+                (made.provenance, made.standing),
+                (provenance, expected),
+                "{provenance:?}/{standing:?}"
+            );
+        }
     }
 }
 
