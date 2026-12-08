@@ -1415,6 +1415,32 @@ fn a_merge_is_refused_for_a_missing_side_for_itself_and_for_a_document_against_a
         "a document is not folded into a thing"
     );
     folding(&state, "thing:alpha", "thing:beta").expect("the control: two things merge");
+    // A record the build supplies is refused as one, on either side.
+    let supplied = replay(
+        &[
+            of_kind("view", "beta"),
+            vec![
+                ClaimEvent::ObjectCreated {
+                    object: object("supplied/view:loops"),
+                    body: body("view", "view:loops"),
+                },
+                ClaimEvent::AddressBound {
+                    object: object("supplied/view:loops"),
+                    address: "view:loops".into(),
+                },
+            ],
+        ]
+        .concat(),
+    );
+    for (folded, survivor) in [("view:loops", "view:beta"), ("view:beta", "view:loops")] {
+        assert!(
+            matches!(
+                refused(folding(&supplied, folded, survivor)),
+                MemoryError::SuppliedHandle { attempted } if attempted == "view:loops"
+            ),
+            "{folded} into {survivor}"
+        );
+    }
 }
 
 /// **A duplicate that holds a ceiling is not folded into the bot that asks for the merge.** The

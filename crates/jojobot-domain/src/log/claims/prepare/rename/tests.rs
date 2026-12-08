@@ -509,6 +509,22 @@ fn a_rename_is_refused_for_each_fault_it_meets() {
     ));
 }
 
+/// **A record the build supplies has no row to move**, and the refusal says that
+/// rather than a miss.
+#[test]
+fn a_rename_of_a_supplied_record_is_refused_as_one() {
+    let mut state = world();
+    for event in thing("supplied/view:loops", "view:loops", "Loops") {
+        apply(&mut state, &event);
+    }
+    assert_eq!(
+        refused(&state, &rename("view:loops", "view:beta")),
+        MemoryError::SuppliedHandle {
+            attempted: "view:loops".into()
+        }
+    );
+}
+
 /// **A same-handle call moves only when the parent differs**, and a parent the
 /// thing already has is no move whatever spelling names it.
 #[test]

@@ -868,24 +868,6 @@ mod supplied_contract_tests {
     }
 
     #[tokio::test]
-    async fn a_rename_of_a_supplied_handle_is_refused_over_the_log() {
-        let world = a_world_supplying_a_view().await;
-        contract::a_rename_of_a_supplied_handle_is_refused_not_a_silent_no_op(&LogMemory::of(
-            &world,
-        ))
-        .await;
-    }
-
-    #[tokio::test]
-    async fn a_merge_naming_a_supplied_handle_is_refused_over_the_log() {
-        let world = a_world_supplying_a_view().await;
-        contract::a_merge_naming_a_supplied_handle_is_refused_not_a_silent_no_op(&LogMemory::of(
-            &world,
-        ))
-        .await;
-    }
-
-    #[tokio::test]
     async fn a_stale_address_after_a_fold_says_where_it_went_over_the_log() {
         let world = a_world_supplying_nothing().await;
         contract::a_stale_address_after_a_fold_says_where_it_went(&LogMemory::of(&world)).await;
