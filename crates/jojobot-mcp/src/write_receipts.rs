@@ -636,7 +636,7 @@ mod tests {
                 "add_entity",
                 json!({
                     "sid": reader, "kind": "thing", "handle": slug,
-                    "name": slug, "source": "x".repeat(1_000),
+                    "name": slug, "source": "x".repeat(200),
                 }),
             )
             .await;
@@ -649,7 +649,7 @@ mod tests {
             "{whole}"
         );
         for entity in whole["entities"].as_array().unwrap() {
-            assert_eq!(entity["source"].as_str().map(str::len), Some(1_000));
+            assert_eq!(entity["source"].as_str().map(str::len), Some(200));
         }
         let held = served(&handler, "list_entities", args.clone()).await;
         assert_eq!(held["held_collapsed"]["count"], 2, "{held}");
@@ -691,7 +691,7 @@ mod tests {
                 assert_eq!(body["entities"].as_array().map(Vec::len), Some(1), "{body}");
                 assert_eq!(
                     body["entities"][0]["source"].as_str().map(str::len),
-                    Some(1_000)
+                    Some(200)
                 );
                 assert!(body.get("held_collapsed").is_none(), "{body}");
                 let mut counted = body.clone();
