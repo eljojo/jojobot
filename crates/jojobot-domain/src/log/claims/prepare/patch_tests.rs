@@ -359,6 +359,8 @@ fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
         },
         created("r1", inferred("f1")),
         write("r1", "bot:alpha", "thought_capacity", 1, "2"),
+        created("r2", inferred("f2")),
+        write("r2", "bot:alpha", "thought_body_cap", 1, "60"),
         created("p1", inferred("f9")),
     ]);
     super::super::tests::declare_shipped_kinds(&mut state);
@@ -371,11 +373,15 @@ fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
         clear_fields: vec!["thought_capacity".into()],
         ..FactPatch::default()
     };
+    let uncapped = FactPatch {
+        clear_fields: vec!["thought_body_cap".into()],
+        ..FactPatch::default()
+    };
     let archived = FactPatch {
         status: Some(crate::memory::FactStatus::Archived),
         ..FactPatch::default()
     };
-    // `f9` holds no key; `f1` holds the bot's capacity.
+    // `f9` holds no key; `f1` holds the bot's capacity and `f2` its body cap.
     for (address, patch, retraction, moved) in [
         (
             "bot:alpha#f9",
@@ -388,6 +394,7 @@ fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
         ("bot:alpha#f1", cleared, false, "thought_capacity"),
         ("bot:alpha#f1", archived.clone(), false, "thought_capacity"),
         ("bot:alpha#f1", archived, true, "thought_capacity"),
+        ("bot:alpha#f2", uncapped, false, "thought_body_cap"),
     ] {
         let mut asked = request(address, patch);
         asked.retraction = retraction;
@@ -1262,6 +1269,50 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
     let bound = own();
     let long = "x".repeat(crate::memory::DEFAULT_THOUGHT_BODY_CAP + 1);
     assert!(too_long(&try_on(&bound, "bot:alpha#f2", reworded(&long))));
+
+    // Details count with the words. A thought over a cap written later takes a
+    // resend of its details, edge whitespace and all, and keeps them as stored.
+    let mut seeded = capped("10");
+    let held = "s".repeat(30);
+    super::super::tests::apply(
+        &mut seeded,
+        &created(
+            "t1",
+            ClaimBody {
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                edge: Some((EdgeShape::Connection.to_string(), object("bot:alpha"))),
+                details: Some(held.clone()),
+                ..claim("f3", "bot:alpha", "abcde", 1)
+            },
+        ),
+    );
+    let detailed = |details: &str| FactPatch {
+        details: Some(details.to_string()),
+        stale_after: Some(jiff::civil::date(2026, 12, 1)),
+        ..FactPatch::default()
+    };
+    assert!(try_on(&ten, "bot:alpha#f2", detailed("x")).is_ok());
+    assert!(too_long(&try_on(&ten, "bot:alpha#f2", detailed("xx"))));
+    let resent = try_on(&seeded, "bot:alpha#f3", detailed(&format!("  {held}\n")))
+        .expect("unchanged details are not judged again");
+    assert!(
+        matches!(&resent[0], ClaimEvent::RecordRevised { claim, .. }
+            if claim.details.as_deref() == Some(held.as_str())),
+        "{resent:?}"
+    );
+    let changed = try_on(&seeded, "bot:alpha#f3", detailed(&"s".repeat(31)));
+    assert!(
+        matches!(
+            changed,
+            Err(Refusal::Invalid(MemoryError::ThoughtTooLong {
+                len: 36,
+                cap: 10,
+                ..
+            }))
+        ),
+        "{changed:?}"
+    );
 
     // A thing with neither key takes the same words and the same edge.
     let free = world();

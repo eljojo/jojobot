@@ -2434,6 +2434,26 @@ fn a_thought_over_its_containers_body_cap_is_refused() {
     ));
     let another = Actor::Bot(crate::memory::EntityId("bot:beta".into()));
     assert!(prepare(&state, &[], &thought("01234567890", another)).is_ok());
+    // Details count with the words, as they are stored: trimmed.
+    let detailed = |details: &str| {
+        let mut request = thought("012345678", own());
+        request.draft.details = Some(details.to_string());
+        prepare(&state, &[], &request)
+    };
+    assert!(detailed("  y  ").is_ok());
+    assert!(matches!(
+        detailed("yz"),
+        Err(Refusal::Invalid(MemoryError::ThoughtTooLong {
+            len: 11,
+            cap: 10,
+            ..
+        }))
+    ));
+    // The same details on a claim with no connection edge land at any length.
+    let mut plain = thought("012345678", own());
+    plain.edge = None;
+    plain.draft.details = Some("d".repeat(800));
+    assert!(prepare(&state, &[], &plain).is_ok());
     // A run that belongs to another bot writes another's claim too.
     let mut by_run = thought("01234567890", Actor::Operator);
     by_run.door.run = Some(super::super::super::RunId("sb01".into()));

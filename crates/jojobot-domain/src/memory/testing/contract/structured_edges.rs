@@ -1,10 +1,7 @@
 use super::base::{read_back, thing_fields};
 use super::support::{add, capture, edit, ensure, other_caller, state, state_patch};
 use super::*;
-use crate::memory::{
-    CLAIMS_ROLE, DEFAULT_THOUGHT_BODY_CAP, RULE_SEATS, THOUGHT_BODY_CAP, THOUGHT_CAPACITY,
-    thought_room,
-};
+use crate::memory::{CLAIMS_ROLE, RULE_SEATS, THOUGHT_CAPACITY, thought_room};
 
 // --- structured edges at capture -----------------------------------------
 
@@ -303,6 +300,8 @@ pub async fn a_capture_with_a_reserved_key_and_an_empty_receipt_is_told_the_key(
         ),
         other => panic!("expected InvalidFact, got {other:?}"),
     }
+    let kept = store.recall(&subject).await.expect("recall ok");
+    assert!(kept.is_empty(), "a refused capture lands nothing: {kept:?}");
 }
 
 /// **A bot's own boot seats, and the role its boot claims, are not its own to
@@ -352,216 +351,6 @@ pub async fn a_bots_own_boot_seats_are_not_its_own_to_set(store: &LogMemory) {
         let fields = store.fields(&bot).await.expect("the changed setting");
         assert_eq!(fields.get(key).map(String::as_str), Some(value));
     }
-}
-
-/// **A thought's details count against its body cap, and an ordinary claim's do
-/// not.** The cap measures content and details together, with the details as
-/// they are stored (trimmed): at the cap lands, one character over is refused,
-/// through a fresh capture and through an edit of the details. The same details
-/// on a claim with no connection edge land at any length, and an edit that
-/// touches neither content nor details still lands on a thought that was
-/// seeded over the cap. Each refusal rests on the landing beside it.
-pub async fn a_thoughts_details_count_against_its_body_cap(store: &LogMemory) {
-    let bot = EntityId("bot:contract-thought-details-cap".into());
-    let a = EntityId("thing:jukebox".into());
-    let b = EntityId("thing:battery".into());
-    let c = EntityId("thing:the-fern".into());
-    for id in [&bot, &a, &b, &c] {
-        ensure(store, id).await;
-    }
-    let cap_of = |cap: &str, day: i8| {
-        state(NewFact {
-            fields: [(THOUGHT_BODY_CAP.to_string(), cap.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), format!("cap is {cap}"), date(2026, 11, day))
-        })
-    };
-    capture(store, cap_of("10", 1)).await;
-    let thought = |to: &EntityId, content: &str, details: &str, day: i8| NewFact {
-        edge: Some(Edge::new(EdgeShape::Connection, to.clone())),
-        details: Some(details.to_string()),
-        ..NewFact::about(bot.clone(), content, date(2026, 11, day))
-    };
-
-    // At the cap lands: five of content and five of details are ten. The
-    // details' edge whitespace is not stored, so it is not counted.
-    capture(store, thought(&a, "abcde", "  fghij  ", 2)).await;
-    // One over is refused, and says the length of both together.
-    let refused = store
-        .capture(thought(&b, "abcde", "fghijk", 3))
-        .await
-        .expect_err("content and details one character over the cap must be refused");
-    match refused {
-        MemoryError::ThoughtTooLong { len, cap, .. } => {
-            assert_eq!((len, cap), (11, 10), "the refusal counts both together");
-        }
-        other => panic!("expected ThoughtTooLong, got {other:?}"),
-    }
-    // The same details on an ordinary claim, with no connection edge, land.
-    let long = "d".repeat(DEFAULT_THOUGHT_BODY_CAP * 4);
-    let plain = capture(
-        store,
-        NewFact {
-            details: Some(long.clone()),
-            ..NewFact::about(bot.clone(), "abcde", date(2026, 11, 4))
-        },
-    )
-    .await;
-    assert_eq!(plain.details.as_deref(), Some(long.as_str()));
-
-    // An edit of the details that pushes a thought over is refused; one that
-    // keeps it under lands.
-    let held = capture(store, thought(&c, "abc", "def", 5)).await;
-    let refused = store
-        .update_fact(
-            &held.address(),
-            FactPatch {
-                details: Some("defghijklmnop".into()),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect_err("an edit of the details that passes the cap must be refused");
-    assert!(
-        matches!(
-            refused,
-            MemoryError::ThoughtTooLong {
-                len: 16,
-                cap: 10,
-                ..
-            }
-        ),
-        "expected ThoughtTooLong 16 over 10, got {refused:?}"
-    );
-    store
-        .update_fact(
-            &held.address(),
-            FactPatch {
-                details: Some("defg".into()),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect("update_fact ok")
-        .written()
-        .expect("details that keep the thought under the cap land");
-
-    // A thought seeded over the cap, before the cap was written, still takes an
-    // edit that touches neither its content nor its details, including a resend
-    // of the same details with the edge whitespace the store trims.
-    let seeded = EntityId("bot:contract-thought-details-seeded".into());
-    ensure(store, &seeded).await;
-    let over = capture(
-        store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Connection, a.clone())),
-            details: Some("s".repeat(30)),
-            ..NewFact::about(seeded.clone(), "abcde", date(2026, 11, 6))
-        },
-    )
-    .await;
-    capture(
-        store,
-        state(NewFact {
-            fields: [(THOUGHT_BODY_CAP.to_string(), "10".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(seeded.clone(), "cap is 10", date(2026, 11, 7))
-        }),
-    )
-    .await;
-    for (day, details) in [
-        (1, None),
-        (2, Some("s".repeat(30))),
-        (3, Some(format!("  {}\n", "s".repeat(30)))),
-    ] {
-        store
-            .update_fact(
-                &over.address(),
-                FactPatch {
-                    stale_after: Some(date(2026, 12, day)),
-                    details,
-                    ..Default::default()
-                },
-                &other_caller(),
-            )
-            .await
-            .expect("a metadata edit with unchanged normalized details must land")
-            .written()
-            .expect("nothing blocks the metadata edit");
-        let read = read_back(store, &seeded, &over.id).await;
-        assert_eq!(read.stale_after, Some(date(2026, 12, day)));
-        assert_eq!(read.details, over.details, "the body stays as stored");
-    }
-    let refused = store
-        .update_fact(
-            &over.address(),
-            FactPatch {
-                details: Some("s".repeat(31)),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect_err("changed details still recheck the legacy thought's cap");
-    assert!(
-        matches!(
-            refused,
-            MemoryError::ThoughtTooLong {
-                len: 36,
-                cap: 10,
-                ..
-            }
-        ),
-        "expected ThoughtTooLong 36 over 10, got {refused:?}"
-    );
-}
-
-/// **The body cap is a self-ceiling too, on the fold**, as
-/// [`THOUGHT_CAPACITY`] is, proven here for [`THOUGHT_BODY_CAP`]:
-/// once set, the container it binds cannot change it through an edit that
-/// moves the fold, and another identity still can. (The raw check on a
-/// fresh capture's own fields is `refuses_unlicensed_write`, which this suite
-/// does not reach — it runs at the MCP boundary, not inside the domain
-/// trait's `capture`, exactly as it already did for `THOUGHT_CAPACITY`
-/// before this change.)
-pub async fn a_thing_cannot_set_its_own_thought_body_cap_either(store: &LogMemory) {
-    let bot = EntityId("bot:contract-thought-body-cap-self".into());
-    ensure(store, &bot).await;
-
-    // Clearing it out from under the fold is refused for the bot, and lands
-    // for another identity — the same fold-based path proven for capacity.
-    let setter = capture(
-        store,
-        state(NewFact {
-            fields: [(THOUGHT_BODY_CAP.to_string(), "60".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(bot.clone(), "cap is sixty", date(2026, 8, 20))
-        }),
-    )
-    .await;
-    let clear_patch = FactPatch {
-        clear_fields: vec![THOUGHT_BODY_CAP.to_string()],
-        ..Default::default()
-    };
-    let refused = store
-        .update_fact(&setter.address(), clear_patch.clone(), &bot)
-        .await
-        .expect_err("clearing its own body cap must be refused for its own subject");
-    assert!(
-        matches!(refused, MemoryError::KeyNotYours { .. }),
-        "expected KeyNotYours, got {refused:?}"
-    );
-    store
-        .update_fact(&setter.address(), clear_patch, &other_caller())
-        .await
-        .expect("clearing the key lands for another identity")
-        .written()
-        .expect("the guard must not block another identity's write");
 }
 
 /// 🚨 **An aged thought frees a room's slot without archiving anything.**

@@ -1,7 +1,6 @@
 //! **The value rule of a thought's body cap, as a table.** The cap measures a
 //! thought's content and details together, in characters, against the
-//! container's own cap or the default one. Storage answers the same rule through
-//! the contract case `a_thoughts_details_count_against_its_body_cap`.
+//! container's own cap or the default one.
 
 use crate::memory::{DEFAULT_THOUGHT_BODY_CAP, EntityId, MemoryError, refuses_thought_over_cap};
 
