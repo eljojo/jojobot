@@ -400,13 +400,9 @@ macro_rules! all_cases {
         $m!(the_write_summary_of_a_store_with_no_writes_answers_and_names_no_moment($store));
         $m!(preserves_all_fields($store));
         $m!(a_document_split_into_sections_joins_back_to_the_bytes_put($store));
-        $m!(a_move_of_a_document_section_is_layout_and_its_words_stay_protected($store));
         $m!(a_content_replacement_without_provenance_is_refused($store));
         $m!(a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it($store));
-        $m!(a_rewrite_of_testimony_details_belongs_to_the_session_that_wrote_it($store));
-        $m!(a_testimony_claims_value_fields_belong_to_the_session_that_wrote_it($store));
         $m!(a_resend_of_a_handle_valued_field_on_another_sessions_testimony_is_not_a_rewrite($store));
-        $m!(a_ceiling_key_on_another_sessions_testimony_gets_the_key_refusal($store));
         $m!(a_setting_bag_reaches_the_thing_and_a_key_stays_in_its_bag($store));
         $m!(a_key_that_stays_on_its_record_is_in_the_trails_with_its_moment($store));
         $m!(a_write_answers_with_the_bags_a_read_of_the_claim_serves($store));

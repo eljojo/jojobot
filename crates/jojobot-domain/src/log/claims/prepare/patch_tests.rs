@@ -475,6 +475,48 @@ fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
     }
 }
 
+/// **On another session's testimony a ceiling key answers first**: the bot the
+/// ceiling binds is told the key is not its to write, a bot the key admits meets
+/// the testimony refusal, and a value key meets it for anybody.
+#[test]
+fn a_ceiling_key_on_testimony_is_refused_for_the_key_before_the_words() {
+    let mut state = replay(&[
+        ClaimEvent::ObjectCreated {
+            object: object("bot:alpha"),
+            body: body("bot", "Alpha"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("bot:alpha"),
+            address: "bot:alpha".to_string(),
+        },
+        created("r1", claim("f1", "bot:alpha", "keeps a mug", 1)),
+    ]);
+    super::super::tests::declare_shipped_kinds(&mut state);
+    for (key, bot, ceiling) in [
+        ("rule_seats", "bot:alpha", true),
+        ("rule_seats", "bot:beta", false),
+        ("mug", "bot:alpha", false),
+    ] {
+        let mut asked = request(
+            "bot:alpha#f1",
+            FactPatch {
+                fields: [(key.to_string(), "9".to_string())].into(),
+                ..FactPatch::default()
+            },
+        );
+        asked.door.actor = Actor::Bot(EntityId(bot.into()));
+        let refused = prepare_patch(&state, &[], &asked);
+        let told = match &refused {
+            Err(Refusal::Invalid(MemoryError::KeyNotYours { key: named, .. })) => {
+                ceiling && named == key
+            }
+            Err(Refusal::Invalid(MemoryError::TestimonyRewritten { .. })) => !ceiling,
+            _ => false,
+        };
+        assert!(told, "{key} by {bot}: {refused:?}");
+    }
+}
+
 /// **An edit that draws a connection edge makes a thought, and a full room
 /// refuses it**; a room with a seat free takes it.
 #[test]

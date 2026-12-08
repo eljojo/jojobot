@@ -370,6 +370,220 @@ fn a_rhythm_write_is_refused_by_the_schedule_it_would_leave() {
     }
 }
 
+/// **Only the session that wrote a testimony claim may change what it says**:
+/// its words, details and values. A resend of what it holds, a key that only
+/// describes it, the due moment jojobot works out, an archive with its reason
+/// and a move of a document's section are nobody's rewrite, and an inference is
+/// anybody's.
+#[test]
+fn only_the_writing_session_rewrites_what_testimony_says() {
+    let bag = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    };
+    let declared = [types::DeclaredType::shipped(
+        "testified-label",
+        vec![types::Field::describing("label")],
+    )];
+    let said = {
+        let mut fact = stored(
+            "f1",
+            FactStatus::Active,
+            &[("mug", "blue"), ("due_on", "2026-10-01")],
+        );
+        fact.details = Some("brews it for four minutes".into());
+        fact
+    };
+    let guessed = Fact {
+        provenance: Provenance::Inference,
+        ..said.clone()
+    };
+    let section = {
+        let mut fact = stored(
+            "f2",
+            FactStatus::Active,
+            &[(document::LEVEL, "1"), (document::ORDER, "V")],
+        );
+        fact.home = who("document:homer");
+        fact.subject = who("document:homer");
+        fact
+    };
+    let keeps_order = stored("f3", FactStatus::Active, &[(document::ORDER, "1")]);
+    let values = |fields: &[(&str, &str)], clear: &[&str]| FactPatch {
+        fields: bag(fields),
+        clear_fields: clear.iter().map(|key| key.to_string()).collect(),
+        ..Default::default()
+    };
+    let setting = {
+        let mut fact = stored("f4", FactStatus::Active, &[("weight", "90")]);
+        fact.sets = ["weight".to_string()].into_iter().collect();
+        fact
+    };
+    let reset = FactPatch {
+        sets: ["weight".to_string()].into_iter().collect(),
+        ..values(&[("weight", "95")], &[])
+    };
+    let words = |content: &str| FactPatch {
+        content: Some(content.to_string()),
+        ..Default::default()
+    };
+    let details = |details: &str| FactPatch {
+        details: Some(details.to_string()),
+        ..Default::default()
+    };
+    let stating = |provenance| FactPatch {
+        provenance: Some(provenance),
+        ..details("brews it for ten minutes")
+    };
+    let archive = FactPatch {
+        status: Some(FactStatus::Archived),
+        ..details("the operator corrected this")
+    };
+    let resend = FactPatch {
+        content: Some("keeps the ledger".into()),
+        ..values(&[("mug", "blue"), ("label", "resent")], &[])
+    };
+    //   (claim, the session that wrote it, the caller, patch, refused)
+    let rows = [
+        (&said, Some("a"), "b", resend, false),
+        // A key in the setting bag is a value the claim says, like any other.
+        (&setting, Some("a"), "b", reset, true),
+        (&said, Some("a"), "b", values(&[("mug", "red")], &[]), true),
+        (
+            &said,
+            Some("a"),
+            "b",
+            values(&[("handle", "wooden")], &[]),
+            true,
+        ),
+        (&said, Some("a"), "b", values(&[], &["mug"]), true),
+        (&said, None, "a", values(&[("mug", "red")], &[]), true),
+        (&said, Some("a"), "a", values(&[("mug", "red")], &[]), false),
+        (&said, Some("a"), "a", values(&[], &["mug"]), false),
+        (
+            &said,
+            Some("a"),
+            "b",
+            values(&[("label", "a note")], &[]),
+            false,
+        ),
+        (&said, Some("a"), "b", values(&[], &["due_on"]), false),
+        (
+            &guessed,
+            Some("a"),
+            "b",
+            values(&[("mug", "green")], &[]),
+            false,
+        ),
+        (
+            &said,
+            Some("a"),
+            "b",
+            details("brews it for ten minutes"),
+            true,
+        ),
+        (&said, Some("a"), "b", details(""), true),
+        (&said, Some("a"), "b", stating(Provenance::Testimony), true),
+        (&said, Some("a"), "b", stating(Provenance::Inference), true),
+        (
+            &said,
+            Some("a"),
+            "b",
+            stating(Provenance::Observation),
+            true,
+        ),
+        (&said, None, "a", details("brews it for ten minutes"), true),
+        (
+            &said,
+            Some("a"),
+            "b",
+            details("  brews it for four minutes\n"),
+            false,
+        ),
+        (
+            &said,
+            Some("a"),
+            "a",
+            details("brews it for five minutes"),
+            false,
+        ),
+        (
+            &guessed,
+            Some("a"),
+            "b",
+            details("brews it for ten minutes"),
+            false,
+        ),
+        (&said, Some("a"), "b", archive.clone(), false),
+        (
+            &section,
+            Some("a"),
+            "b",
+            values(&[(document::ORDER, "W")], &[]),
+            false,
+        ),
+        (
+            &section,
+            Some("a"),
+            "b",
+            words("# Said by somebody else"),
+            true,
+        ),
+        (
+            &section,
+            Some("a"),
+            "b",
+            values(&[(document::ORDER, "X"), (document::LEVEL, "2")], &[]),
+            true,
+        ),
+        (
+            &keeps_order,
+            Some("a"),
+            "b",
+            values(&[(document::ORDER, "2")], &[]),
+            true,
+        ),
+    ];
+    for (fact, written_in, caller, patch, refused) in rows {
+        let patch = FactPatch {
+            session: Some(caller.to_string()),
+            ..patch
+        };
+        let case = format!("{} by {caller}: {patch:?}", fact.address());
+        let outcome = settle_rewrite(&fact.address(), fact, patch, written_in, &declared);
+        assert_eq!(
+            matches!(outcome, Err(MemoryError::TestimonyRewritten { .. })),
+            refused,
+            "{case}: {outcome:?}"
+        );
+        assert!(outcome.is_ok() || refused, "{case}: {outcome:?}");
+    }
+    // The writer's own rewrite of the details keeps the claim testimony.
+    let own = FactPatch {
+        session: Some("a".to_string()),
+        ..details("brews it for five minutes")
+    };
+    let own = settle_rewrite(&said.address(), &said, own, Some("a"), &declared)
+        .expect("the writing session rewrites its details");
+    let mut rewritten = said.clone();
+    apply_fact_patch(&mut rewritten, &own).expect("the rewrite applies");
+    assert_eq!(rewritten.provenance, Provenance::Testimony);
+    assert_eq!(
+        rewritten.details.as_deref(),
+        Some("brews it for five minutes")
+    );
+    // The reason of an archive goes to its own field and leaves the details.
+    let settled = settle_rewrite(&said.address(), &said, archive, Some("a"), &declared)
+        .expect("an archive lands");
+    assert_eq!(settled.details, None);
+    assert_eq!(
+        settled.fields.get(ARCHIVE_REASON).map(String::as_str),
+        Some("the operator corrected this")
+    );
+}
+
 /// **Only the keys jojobot writes itself are refused when cleared**: the one a
 /// retraction writes and the one a merge writes. Every other key, however alike,
 /// is the caller's to clear; the check is on the trimmed key, and one reserved
