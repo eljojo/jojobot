@@ -966,8 +966,8 @@ impl Jojobot {
         if let Some(call) = &receipt_call {
             call.add_layers(arguments::aliases::teaching_layers(&aliases));
         }
-        self.select_call_answer(&mut answered, sid.as_deref()).await;
         held::mark_call(&mut answered, &verb, reship);
+        self.select_call_answer(&mut answered, sid.as_deref()).await;
         self.finish_unshaped(&mut answered, sid.as_deref()).await;
         // **What a spent id stores is the answer as the caller was told it**, so a
         // repeat gives back the same words. Taken before the answer is shaped for
