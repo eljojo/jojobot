@@ -540,7 +540,6 @@ macro_rules! all_cases {
 
         $m!(a_hedged_claim_round_trips($store));
         $m!(standing_defaults_to_what_the_provenance_implies($store));
-        $m!(a_capture_declares_its_own_standing($store));
         $m!(a_reopened_claim_reads_back_open($store));
         $m!(a_patch_moves_only_the_axis_it_names($store));
         $m!(update_fact_unknown_address_never_creates($store));

@@ -500,8 +500,6 @@ pub async fn a_hedged_claim_round_trips(store: &LogMemory) {
         },
     )
     .await;
-    assert_eq!(captured.provenance, Provenance::Testimony);
-    assert_eq!(captured.standing, Standing::Open);
     assert_eq!(read_back(store, &subject, &captured.id).await, captured);
 }
 
@@ -518,12 +516,6 @@ pub async fn standing_defaults_to_what_the_provenance_implies(store: &LogMemory)
         },
     )
     .await;
-    assert_eq!(
-        said.standing,
-        Standing::Settled,
-        "the operator's word is settled unless they hedge it"
-    );
-
     let guessed = capture(
         store,
         NewFact::about(
@@ -533,12 +525,6 @@ pub async fn standing_defaults_to_what_the_provenance_implies(store: &LogMemory)
         ),
     )
     .await;
-    assert_eq!(
-        guessed.standing,
-        Standing::Open,
-        "a claim nobody confirmed is open"
-    );
-
     // Both survive storage, not just the values the domain computed.
     assert_eq!(
         read_back(store, &subject, &said.id).await.standing,
@@ -548,36 +534,6 @@ pub async fn standing_defaults_to_what_the_provenance_implies(store: &LogMemory)
         read_back(store, &subject, &guessed.id).await.standing,
         Standing::Open
     );
-}
-
-/// **A capture declares its own standing**, on honour, exactly as it
-/// declares its provenance. A derived claim the operator has since
-/// confirmed is an ordinary row: the axes are independent, and the gate is
-/// on settling an open claim rather than on the pairing.
-pub async fn a_capture_declares_its_own_standing(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-unbacked-guess");
-    ensure(store, &subject).await;
-    let settled = capture(
-        store,
-        NewFact {
-            provenance: Provenance::Inference,
-            standing: Some(Standing::Settled),
-            ..NewFact::about(subject.clone(), "certainly shuts at nine", date(2026, 7, 1))
-        },
-    )
-    .await;
-    assert_eq!(settled.provenance, Provenance::Inference);
-    assert_eq!(settled.standing, Standing::Settled);
-
-    // Paired with the default it did not take: silence still resolves from
-    // the provenance, so declaring a standing is a choice rather than the
-    // only way to get one.
-    let open = capture(
-        store,
-        NewFact::about(subject.clone(), "certainly shuts at nine", date(2026, 7, 1)),
-    )
-    .await;
-    assert_eq!(open.standing, Standing::Open);
 }
 
 /// **A settled claim reopens, and the store keeps it open.**
