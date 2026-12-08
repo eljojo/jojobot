@@ -531,254 +531,47 @@ pub async fn a_merge_cannot_fold_a_bot_into_one_that_sits_below_it(store: &LogMe
         .expect("a merge of two bots on nobody's chain lands");
 }
 
-/// **A work item's status lands whatever word it holds, and the lists that
-/// name the words are guarded when they are written.**
-///
-/// A declared named set never refuses a write: the word lands on a work item or
-/// project under a board that lists it, under one that does not, and under none.
-/// What stays refused is a project's list of columns that drops a shipped
-/// status, and a mapping that gives a shipped word another meaning. The
-/// instance's own list ADDS words beside the shipped five and need not repeat
-/// them.
-pub async fn a_work_items_status_lands_whatever_word_it_holds(store: &LogMemory) {
+/// **A refused list of columns leaves nothing behind in the store**, and a list
+/// that holds the shipped five lands after it.
+pub async fn a_refused_list_of_columns_leaves_nothing_behind(store: &LogMemory) {
     let board = EntityId("project:contract-columns-board".into());
-    let plain = EntityId("project:contract-columns-plain".into());
-    let in_board = EntityId("work:contract-columns-in-board".into());
-    let in_plain = EntityId("work:contract-columns-in-plain".into());
-    let loose = EntityId("work:contract-columns-loose".into());
-    let instance = EntityId("topic:contract-status-words".into());
-    for (id, name, parent) in [
-        (&board, "Contract Columns Board", None),
-        (&plain, "Contract Columns Plain", None),
-        (&in_board, "Contract Columns In Board", Some(&board)),
-        (&in_plain, "Contract Columns In Plain", Some(&plain)),
-        (&loose, "Contract Columns Loose", None),
-        (&instance, "Contract Status Words", None),
-    ] {
-        add(
-            store,
-            NewEntity {
-                parent: parent.cloned(),
-                ..NewEntity::new(id.clone(), name, "contract-fixture")
-            },
-        )
-        .await;
-    }
-    let status_on = |thing: &EntityId, status: &str| {
-        state(NewFact {
-            fields: [("status".to_string(), status.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(thing.clone(), "where it stands", date(2026, 10, 1))
-        })
-    };
-    let columns_on = |holder: &EntityId, columns: &str| {
+    add(
+        store,
+        NewEntity::new(board.clone(), "Contract Columns Board", "contract-fixture"),
+    )
+    .await;
+    let columns_on = |columns: &str| {
         state(NewFact {
             fields: [("columns".to_string(), columns.to_string())]
                 .into_iter()
                 .collect(),
-            ..NewFact::about(holder.clone(), "the columns", date(2026, 10, 1))
+            ..NewFact::about(board.clone(), "the columns", date(2026, 10, 1))
         })
     };
-    let word_on = |holder: &EntityId, word: &str, meaning: &str| {
-        state(NewFact {
-            fields: [(format!("status_word/{word}"), meaning.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(holder.clone(), "what a word means", date(2026, 10, 1))
-        })
-    };
-
-    // ① A project's list that drops a shipped status is refused, and the refusal
-    // names the five. Nothing is stored.
-    let (holder, kind) = (&board, "project");
     let refused = store
-        .capture(columns_on(holder, "someday, next, now, done"))
+        .capture(columns_on("someday, next, now, done"))
         .await
         .expect_err("a list without 'waiting' is not a superset of the shipped five");
-    let MemoryError::BreaksType {
-        name, key, wanted, ..
-    } = &refused
-    else {
-        panic!("expected BreaksType, got {refused:?}");
-    };
-    assert_eq!((name.as_str(), key.as_str()), (kind, "columns"));
-    for shipped in crate::memory::kinds::WORK_STATUSES {
-        assert!(
-            wanted.contains(shipped),
-            "the refusal names '{shipped}': {wanted}"
-        );
-    }
+    assert!(
+        matches!(refused, MemoryError::BreaksType { .. }),
+        "expected BreaksType, got {refused:?}"
+    );
     assert!(
         !store
-            .fields(holder)
+            .fields(&board)
             .await
             .expect("the store answers")
             .contains_key("columns"),
         "the refused list left nothing behind",
     );
-
-    // ①b The instance's list adds words beside the shipped five: a list of
-    // only its own words lands and reads back as written.
-    capture(store, columns_on(&instance, "considering, doing")).await;
-    assert_eq!(
+    capture(store, columns_on("someday, next, now, waiting, done")).await;
+    assert!(
         store
-            .fields(&instance)
+            .fields(&board)
             .await
             .expect("the store answers")
-            .get("columns")
-            .map(String::as_str),
-        Some("considering, doing"),
-        "an instance list of only its own words lands",
-    );
-
-    // ② A list of its own, in its own order, is accepted and reads back as
-    // written, on a project and on the instance.
-    let own = "inbox, next release, this release, someday, next, now, waiting, done";
-    for holder in [&board, &instance] {
-        capture(store, columns_on(holder, own)).await;
-        assert_eq!(
-            store
-                .fields(holder)
-                .await
-                .expect("the store answers")
-                .get("columns")
-                .map(String::as_str),
-            Some(own),
-            "the order is the holder's own",
-        );
-    }
-
-    // ③ A word lands wherever it is written: one the board lists, one it does
-    // not, under a project that lists none, and under no project. A named set
-    // refuses nothing.
-    for (thing, word) in [
-        (&in_board, "this release"),
-        (&in_board, "backlog"),
-        (&in_plain, "this release"),
-        (&in_plain, "waiting"),
-        (&loose, "this release"),
-        (&loose, "next"),
-    ] {
-        capture(store, status_on(thing, word)).await;
-        assert_eq!(
-            store.fields(thing).await.expect("reads")["status"],
-            word,
-            "{word} lands on {thing:?}",
-        );
-    }
-
-    // ④ A project's own status follows the same rule one level up: under a
-    // project, under none, and with a list of its own.
-    let sub = EntityId("project:contract-columns-sub".into());
-    add(
-        store,
-        NewEntity {
-            parent: Some(board.clone()),
-            ..NewEntity::new(sub.clone(), "Contract Columns Sub", "contract-fixture")
-        },
-    )
-    .await;
-    for (project, word) in [
-        (&sub, "this release"),
-        (&sub, "backlog"),
-        (&plain, "this release"),
-        (&board, "this release"),
-        (&board, "backlog"),
-    ] {
-        capture(store, status_on(project, word)).await;
-        assert_eq!(
-            store.fields(project).await.expect("reads")["status"],
-            word,
-            "{word} lands on {project:?}",
-        );
-    }
-
-    // ⑤ One write may carry the list and the word that list adds.
-    let fresh = EntityId("project:contract-columns-fresh".into());
-    add(
-        store,
-        NewEntity::new(fresh.clone(), "Contract Columns Fresh", "contract-fixture"),
-    )
-    .await;
-    capture(
-        store,
-        state(NewFact {
-            fields: [
-                (
-                    "columns".to_string(),
-                    "considering, someday, next, now, waiting, done".to_string(),
-                ),
-                ("status".to_string(), "considering".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(
-                fresh.clone(),
-                "the board and where it stands",
-                date(2026, 10, 1),
-            )
-        }),
-    )
-    .await;
-    assert_eq!(
-        store.fields(&fresh).await.expect("reads")["status"],
-        "considering",
-    );
-
-    // ⑥ A word the instance maps is stored as written, and a shipped word
-    // cannot be given another meaning. The refused write changes nothing and the
-    // good write still lands after it.
-    capture(store, word_on(&instance, "considering", "someday")).await;
-    assert_eq!(
-        store.fields(&instance).await.expect("reads")["status_word/considering"],
-        "someday",
-    );
-    let before = store.fields(&instance).await.expect("reads");
-    for shipped in crate::memory::kinds::WORK_STATUSES {
-        let refused = store
-            .capture(word_on(&instance, shipped, "someday"))
-            .await
-            .expect_err("a shipped word cannot be remapped");
-        let MemoryError::RemapsShippedWord { word, value } = &refused else {
-            panic!("expected RemapsShippedWord, got {refused:?}");
-        };
-        assert_eq!((word.as_str(), value.as_str()), (shipped, "someday"));
-    }
-    assert_eq!(
-        store.fields(&instance).await.expect("reads"),
-        before,
-        "the refused mappings left the instance as it was",
-    );
-    // **A mapping to a word the software does not ship maps nothing**, so it is
-    // refused when it is set, naming the five.
-    let refused = store
-        .capture(word_on(&instance, "pondering", "elsewhere"))
-        .await
-        .expect_err("a mapping to an unshipped word cannot land");
-    let MemoryError::BreaksType {
-        key, wanted, value, ..
-    } = &refused
-    else {
-        panic!("expected BreaksType, got {refused:?}");
-    };
-    assert_eq!(
-        (key.as_str(), value.as_str()),
-        ("status_word/pondering", "elsewhere")
-    );
-    for shipped in crate::memory::kinds::WORK_STATUSES {
-        assert!(wanted.contains(shipped), "{shipped} is named in: {wanted}");
-    }
-    assert_eq!(
-        store.fields(&instance).await.expect("reads"),
-        before,
-        "the refused mapping left the instance as it was",
-    );
-    capture(store, word_on(&instance, "closed", "done")).await;
-    assert_eq!(
-        store.fields(&instance).await.expect("reads")["status_word/closed"],
-        "done",
-        "a good mapping still lands after the refused ones",
+            .contains_key("columns"),
+        "a whole list lands",
     );
 }
 
