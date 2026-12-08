@@ -5,20 +5,6 @@ use crate::memory::{READ_FROM, READ_REF};
 
 // --- the tree ------------------------------------------------------------
 
-/// **An entity can name a parent, and it survives the read path.** A root
-/// names none, which is what most entities are.
-/// **Who points here, read from the far end.**
-///
-/// A reference key makes a value a link, and a store has to answer that
-/// link from the thing it points AT — otherwise the only way to find the
-/// records naming something is to read every record there is.
-///
-/// Every store answers the same three ways: a record naming the handle
-/// comes back whatever key it used, a record naming something else does
-/// not, and a key that was overwritten stops pointing. **The third is what
-/// separates reading the writes from reading the records**: the write row
-/// that named the old target is still in the store, and the record no
-/// longer carries it.
 /// **The two clocks, and they are allowed to disagree.**
 ///
 /// A claim's date says when it is TRUE OF. The stamp says when this store
@@ -170,28 +156,6 @@ pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
     );
 }
 
-/// **Lineage, walked from the source's end.**
-///
-/// A claim names what it was worked out from; this is the question nobody
-/// could ask — **what was built on this** — and it is asked the moment a
-/// claim is taken back.
-///
-/// Three legs, and the second two are what make the first mean anything: a
-/// claim derived from this one is found · a claim about the same subject
-/// that was derived from nothing is NOT found there · and **a claim that
-/// stops resting on it stops being found**, which no test that only adds
-/// records can catch.
-/// **A folded value says which claim it came from and who backs it.**
-///
-/// The same string arrives whether the user said it this morning or an
-/// assistant guessed it two years ago, and a reader that cannot tell them
-/// apart has to treat both alike. **Under the default fold exactly one
-/// write wins**, so the honest answer is that claim's own certainty.
-///
-/// Three legs. The winning write's certainty is reported · the loser's is
-/// NOT, which is what stops this passing on a build that reports whatever
-/// it finds first · and **the answer changes when the winning write
-/// changes**, which no test that only adds one claim can reach.
 /// **A claim an agent read out of a system of record, and what it costs to
 /// say so.**
 ///
@@ -331,6 +295,18 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
     );
 }
 
+/// **Who points here, read from the far end.**
+///
+/// A reference key makes a value a link, and a store has to answer that
+/// link from the thing it points AT — otherwise the only way to find the
+/// records naming something is to read every record there is.
+///
+/// Every store answers the same three ways: a record naming the handle
+/// comes back whatever key it used, a record naming something else does
+/// not, and a key that was overwritten stops pointing. **The third is what
+/// separates reading the writes from reading the records**: the write row
+/// that named the old target is still in the store, and the record no
+/// longer carries it.
 pub async fn referring_to_answers_from_the_far_end(store: &LogMemory) {
     let gate = EntityId("event:contract-krusty-fest".into());
     let other = EntityId("event:contract-leaving-party".into());
