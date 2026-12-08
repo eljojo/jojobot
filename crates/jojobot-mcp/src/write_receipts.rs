@@ -17,19 +17,6 @@ pub(crate) fn single_write() -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn held_delivered() -> bool {
-    SINGLE_WRITE
-        .try_with(|call| {
-            call.as_ref().is_some_and(|call| {
-                call.pending
-                    .lock()
-                    .expect("a write receipt is poisoned")
-                    .held
-            })
-        })
-        .unwrap_or(false)
-}
-
 #[cfg(test)]
 pub(crate) fn active() -> bool {
     SINGLE_WRITE.try_with(Option::is_some).unwrap_or(false)
@@ -81,7 +68,6 @@ struct Pending {
     selection: Option<TeachingSelection>,
     layers: Vec<Layer>,
     delivered: bool,
-    held: bool,
     caller: Option<crate::caller::Caller>,
 }
 
@@ -177,28 +163,25 @@ impl crate::Jojobot {
         let mut selection = selection.with_status(self.status_bar_candidate(sid).await);
         let caller = selected_caller.or_else(|| self.caller(sid).ok().flatten());
         let body = if let Some(caller) = caller {
-            let held = if matches!(
-                call.verb.as_str(),
-                "mark_processed" | "post_message" | "read_mailbox" | "read_message"
-            ) && let Some(candidates) = selection.candidates()
-            {
-                Some(Arc::new(
-                    self.sample_held_changed(&candidates, caller.sid.as_str(), Default::default())
-                        .await,
-                ))
+            let marks = crate::held::take_marks(result);
+            let receipt = if let Some(candidates) = selection.candidates() {
+                let (finish, receipt) = self
+                    .sample_held_changed(&candidates, caller.sid.as_str(), marks)
+                    .await
+                    .finish();
+                selection = selection.with_finish(finish);
+                Some(receipt)
             } else {
                 None
             };
-            if let Some(held) = &held {
-                selection = selection.with_layers(vec![held.clone().notice_layer()]);
-            }
             let body = self.deliver_teaching_selection(selection, &caller).await;
-            if let Some(held) = held {
-                held.acknowledge_selected(self, caller.sid.as_str(), &body);
-                call.pending
+            if let Some(receipt) = receipt {
+                receipt
                     .lock()
-                    .expect("a write receipt is poisoned")
-                    .held = true;
+                    .expect("a held delivery is poisoned")
+                    .take()
+                    .expect("the final finish retains its delivery")
+                    .acknowledge(self, caller.sid.as_str());
             }
             body
         } else {

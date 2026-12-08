@@ -570,9 +570,10 @@ impl Jojobot {
             self.add_in_flight(answered, sid).await;
             self.add_status_bar(answered, sid).await;
         }
-        // **What the session holds that changed since it was served**, told on
-        // whatever answer comes next, and what this answer serves held in turn.
-        self.add_held_changed(answered, sid).await;
+        #[cfg(test)]
+        if !crate::write_receipts::active() {
+            self.add_held_changed(answered, sid).await;
+        }
         // A refusal can leave the held pass before it takes dispatch marks off.
         crate::held::take_call_marks(answered);
         // Before the answer is counted and before it moves: what is charged to

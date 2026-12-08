@@ -2,8 +2,8 @@
 //!
 //! Every answer a session is handed names things: entities, claims, messages.
 //! The ledger ([`crate::seen`]) keeps, per session, how each stood when it was
-//! served. Every answer is checked here, once, at the shared hook
-//! ([`Jojobot::finish_unshaped`]) and never per verb: each thing the session
+//! served. The call owner samples the held data once. Its pure finish checks
+//! each complete selection inside the composer: each thing the session
 //! holds is read as it stands now, and one that moved since, by a write the
 //! session did not make itself, is named under `held_changed`.
 //!
@@ -110,7 +110,7 @@ pub(crate) struct HeldMarks {
     verb: String,
 }
 
-fn take_marks(result: &mut CallToolResult) -> HeldMarks {
+pub(crate) fn take_marks(result: &mut CallToolResult) -> HeldMarks {
     #[cfg(any(test, feature = "testing"))]
     let verb = result
         .meta
@@ -381,17 +381,21 @@ pub(crate) struct HeldProjection {
 }
 
 impl HeldProjection {
-    pub(crate) fn notice_layer(self: std::sync::Arc<Self>) -> crate::answer::compose::Layer {
-        crate::answer::compose::Layer::derived_core(HELD_CHANGED, "recall", move |root| {
-            let mut trial = Value::Object(root.clone());
-            self.project(&mut trial);
-            // The mandatory slot stays present; wire null stripping omits an empty notice.
-            Some(trial.get(HELD_CHANGED).cloned().unwrap_or(Value::Null))
-        })
-    }
-
-    pub(crate) fn acknowledge_selected(&self, jojobot: &Jojobot, me: &str, body: &Value) {
-        self.project(&mut body.clone()).acknowledge(jojobot, me);
+    pub(crate) fn finish(
+        self,
+    ) -> (
+        crate::answer::compose::Finish,
+        std::sync::Arc<std::sync::Mutex<Option<HeldDelivery>>>,
+    ) {
+        let receipt = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let retained = receipt.clone();
+        let finish = crate::answer::compose::Finish::new(move |root| {
+            let mut body = Value::Object(std::mem::take(root));
+            let delivery = self.project(&mut body);
+            *root = std::mem::take(body.as_object_mut().expect("a finished answer"));
+            *retained.lock().expect("a held delivery is poisoned") = Some(delivery);
+        });
+        (finish, receipt)
     }
 
     fn project(&self, body: &mut Value) -> HeldDelivery {
@@ -441,14 +445,12 @@ impl HeldProjection {
             .collect();
         // **Decided before the answer is held in turn**: what the session held
         // before this call, at the version it stands at now, is not shipped again.
-        let collapsed = if *reship || !*collapsible {
-            0
-        } else {
+        if !*reship && *collapsible {
             let unchanged = collapse::unchanged(held_before, &served_now);
             #[cfg(any(test, feature = "testing"))]
             collapse::assert_received(body, &unchanged, held_shapes, held_values, verb);
-            collapse::collapse(body, &unchanged, held_shapes)
-        };
+            collapse::collapse(body, &unchanged, held_shapes);
+        }
         let received = collapse::received(
             held_before,
             held_shapes,
@@ -475,12 +477,10 @@ impl HeldProjection {
             .collect();
         moved.extend(served_now.iter().cloned());
         let notices = notices_to_send(&told);
-        let changed = !notices.is_empty() || collapsed > 0;
         if !notices.is_empty() {
             body[HELD_CHANGED] = Value::Array(notices);
         }
         HeldDelivery {
-            changed,
             versions: moved,
             shapes: received,
             #[cfg(any(test, feature = "testing"))]
@@ -490,8 +490,7 @@ impl HeldProjection {
 }
 
 /// A prepared answer changes the held ledger only when it is delivered.
-struct HeldDelivery {
-    changed: bool,
+pub(crate) struct HeldDelivery {
     versions: Vec<(Held, Version)>,
     shapes: Vec<(Held, crate::seen::Shape)>,
     #[cfg(any(test, feature = "testing"))]
@@ -499,7 +498,7 @@ struct HeldDelivery {
 }
 
 impl HeldDelivery {
-    fn acknowledge(self, jojobot: &Jojobot, me: &str) {
+    pub(crate) fn acknowledge(self, jojobot: &Jojobot, me: &str) {
         jojobot.registry.note_held(me, self.versions);
         jojobot.registry.note_shapes(me, self.shapes);
         #[cfg(any(test, feature = "testing"))]
@@ -803,22 +802,13 @@ impl Jojobot {
         }
     }
 
-    /// **Add `held_changed` to an answer, and remember what it served.**
-    ///
-    /// Each eligible thing the session holds that this answer does not serve again is
-    /// read as it stands. One whose version moved is told when another session
-    /// made the write; a move the session made itself is taken in silently.
-    /// Search defers unrelated things without advancing their held versions.
-    /// Whatever this answer serves is then held at the version it has now.
-    // TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, all completed tool answers.
+    /// Direct-call tests use the same finished composition as the call owner.
+    #[cfg(test)]
     pub(crate) async fn add_held_changed(
         &self,
         answered: &mut CallToolResponse,
         sid: Option<&str>,
     ) {
-        if crate::write_receipts::held_delivered() {
-            return;
-        }
         let CallToolResponse::Complete(result) = answered else {
             return;
         };
@@ -826,7 +816,6 @@ impl Jojobot {
         let Ok(Some(caller)) = self.caller(sid) else {
             return;
         };
-        let me = caller.sid.as_str().to_string();
         let Some(at) = result
             .content
             .iter()
@@ -834,24 +823,33 @@ impl Jojobot {
         else {
             return;
         };
-        let Some(text) = result.content[at].as_text().map(|text| text.text.clone()) else {
+        let Some(text) = result.content[at].as_text() else {
             return;
         };
-        let Ok(mut body) = serde_json::from_str::<Value>(&text) else {
+        let Ok(body) = serde_json::from_str::<Value>(&text.text) else {
             return;
         };
         if !body.is_object() {
             return;
         }
-        let delivery = self.prepare_held_changed(&mut body, &me, marks).await;
-        let changed = delivery.changed;
-        delivery.acknowledge(self, &me);
-        if changed {
-            result.content[at] = ContentBlock::text(body.to_string());
-        }
+        let (finish, receipt) = self
+            .sample_held_changed(&body, caller.sid.as_str(), marks)
+            .await
+            .finish();
+        let body = crate::memory::receipt_owner::TeachingSelection::core(body)
+            .with_finish(finish)
+            .untracked();
+        receipt
+            .lock()
+            .expect("a held delivery is poisoned")
+            .take()
+            .expect("the final finish retains its delivery")
+            .acknowledge(self, caller.sid.as_str());
+        result.content[at] = ContentBlock::text(body.to_string());
     }
 
     /// Read versions and build the notice without acknowledging an unsent answer.
+    #[cfg(test)]
     async fn prepare_held_changed(
         &self,
         body: &mut Value,

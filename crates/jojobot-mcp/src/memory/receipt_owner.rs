@@ -15,7 +15,7 @@ use super::possible_subject::PossibleSubject;
 use super::unlocks::OwedUnlock;
 
 use crate::answer::compose::{
-    Answer, Composed, Form, Kind, LEFT_OUT_KEY, Layer, OVER_BUDGET_KEY, Tier, account_of,
+    Answer, Composed, Finish, Form, Kind, LEFT_OUT_KEY, Layer, OVER_BUDGET_KEY, Tier, account_of,
     compose_within,
 };
 use crate::{Jojobot, caller::Caller};
@@ -52,7 +52,8 @@ impl TeachingNote {
 /// The key the teaching notes ride under, as every other verb serves them.
 const TEACHING_SLOT: &str = "teaching";
 
-type SelectAnswer = dyn Fn(&BTreeSet<String>, &[Layer]) -> (Value, BTreeSet<String>) + Send + Sync;
+type SelectAnswer =
+    dyn Fn(&BTreeSet<String>, &[Layer], Option<&Finish>) -> (Value, BTreeSet<String>) + Send + Sync;
 
 /// Owned answer data and its pure final selection cross the writer boundary together.
 #[derive(Clone)]
@@ -60,12 +61,13 @@ pub(crate) struct TeachingSelection {
     domains: Vec<String>,
     select: std::sync::Arc<SelectAnswer>,
     native: Option<std::sync::Arc<Answer>>,
+    finish: Option<Finish>,
 }
 
 impl TeachingSelection {
     pub(crate) fn new(
         domains: Vec<String>,
-        select: impl Fn(&BTreeSet<String>, &[Layer]) -> (Value, BTreeSet<String>)
+        select: impl Fn(&BTreeSet<String>, &[Layer], Option<&Finish>) -> (Value, BTreeSet<String>)
         + Send
         + Sync
         + 'static,
@@ -78,6 +80,7 @@ impl TeachingSelection {
                 .collect(),
             select: std::sync::Arc::new(select),
             native: None,
+            finish: None,
         }
     }
 
@@ -85,7 +88,7 @@ impl TeachingSelection {
         if body.is_object() {
             Self::answer(Answer::from_selected(body))
         } else {
-            Self::new(Vec::new(), move |_, _| (body.clone(), BTreeSet::new()))
+            Self::new(Vec::new(), move |_, _, _| (body.clone(), BTreeSet::new()))
         }
     }
 
@@ -94,10 +97,10 @@ impl TeachingSelection {
         let layers = answer.take_layers();
         let native = std::sync::Arc::new(answer);
         let candidate = native.clone();
-        let mut selection = Self::new(Vec::new(), move |_, layers| {
+        let mut selection = Self::new(Vec::new(), move |_, layers, finish| {
             (
                 crate::answer::compose::compose(
-                    &candidate.with_layers(layers),
+                    &candidate.with_layers(layers).with_finisher(finish),
                     crate::settings::budget(),
                     &BTreeSet::new(),
                 )
@@ -110,6 +113,7 @@ impl TeachingSelection {
     }
 
     pub(crate) fn with_layers(self, layers: Vec<Layer>) -> Self {
+        let finish = self.finish.clone();
         let native = self
             .native
             .as_ref()
@@ -120,7 +124,7 @@ impl TeachingSelection {
                 .iter()
                 .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
         );
-        let mut selection = Self::new(domains, move |untaught, following| {
+        let mut selection = Self::new(domains, move |untaught, following, finish| {
             let mut seen = BTreeSet::new();
             let layers: Vec<_> = layers
                 .iter()
@@ -132,7 +136,7 @@ impl TeachingSelection {
                 })
                 .cloned()
                 .collect();
-            let (body, mut kept) = (self.select)(untaught, &layers);
+            let (body, mut kept) = (self.select)(untaught, &layers, finish);
             if !body.is_object() {
                 return (body, kept);
             }
@@ -149,26 +153,41 @@ impl TeachingSelection {
             (body, kept)
         });
         selection.native = native;
+        selection.finish = finish;
         selection
     }
 
     pub(crate) fn with_status(self, bar: crate::status_bar::StatusBar) -> Self {
+        let finish = self.finish.clone();
         let native = self.native.clone();
         let mut domains = self.domains.clone();
         if bar.has_pile() {
             domains.push(crate::status_bar::MAIL_PILE_DOMAIN.into());
         }
-        let mut selection = Self::new(domains, move |untaught, following| {
+        let mut selection = Self::new(domains, move |untaught, following, finish| {
             let mut layers = bar.layers(untaught);
             layers.extend_from_slice(following);
-            let (body, mut kept) = (self.select)(untaught, &layers);
+            let (body, mut kept) = (self.select)(untaught, &layers, finish);
             if body.pointer("/status_bar/mail_pile").is_some() {
                 kept.insert(crate::status_bar::MAIL_PILE_DOMAIN.into());
             }
             (body, kept)
         });
         selection.native = native;
+        selection.finish = finish;
         selection
+    }
+
+    pub(crate) fn with_candidates(mut self, body: Value) -> Self {
+        self.native = body
+            .is_object()
+            .then(|| std::sync::Arc::new(Answer::from_selected(body)));
+        self
+    }
+
+    pub(crate) fn with_finish(mut self, finish: Finish) -> Self {
+        self.finish = Some(finish);
+        self
     }
 
     pub(crate) fn untracked(&self) -> Value {
@@ -190,7 +209,7 @@ impl TeachingSelection {
     }
 
     fn selected(&self, untaught: &BTreeSet<String>) -> (Value, BTreeSet<String>) {
-        (self.select)(untaught, &[])
+        (self.select)(untaught, &[], self.finish.as_ref())
     }
 }
 
@@ -393,14 +412,16 @@ pub(crate) struct CaptureSelection {
 
 impl CaptureSelection {
     pub(crate) fn into_selection(self) -> TeachingSelection {
+        let candidates = self.body.clone();
         TeachingSelection::new(
             self.domains().into_iter().collect(),
-            move |untaught, layers| {
+            move |untaught, layers, finish| {
                 let mut receipt = self.clone();
                 receipt.add_layers(layers.to_vec());
-                receipt.select(untaught)
+                receipt.select_with_finish(untaught, finish)
             },
         )
+        .with_candidates(candidates)
     }
     fn new(
         body: Value,
@@ -459,7 +480,15 @@ impl CaptureSelection {
         domains
     }
 
-    fn select(mut self, untaught: &BTreeSet<String>) -> (Value, BTreeSet<String>) {
+    fn select(self, untaught: &BTreeSet<String>) -> (Value, BTreeSet<String>) {
+        self.select_with_finish(untaught, None)
+    }
+
+    fn select_with_finish(
+        mut self,
+        untaught: &BTreeSet<String>,
+        finish: Option<&Finish>,
+    ) -> (Value, BTreeSet<String>) {
         let lost = self.domains().difference(untaught).cloned().collect();
         if let Some(possible) = self.possible.take() {
             self.possible = possible.without(&lost);
@@ -507,7 +536,8 @@ impl CaptureSelection {
                 .as_deref()
                 .is_none_or(|domain| untaught.contains(domain) && seen.insert(domain.to_string()))
         });
-        let composed = compose_receipt_within(self.body, &self.notes, &self.layers, self.limit);
+        let composed =
+            compose_receipt_within(self.body, &self.notes, &self.layers, self.limit, finish);
         let mut kept = BTreeSet::new();
         if composed.served.get("possible_subject_note").is_some() {
             kept.extend(
@@ -626,7 +656,7 @@ fn own_batch_receipt_within(
         .map(|(key, _)| *key)
         .filter(|key| body.get(*key).is_some())
         .collect();
-    let mut served = compose_receipt_within(body, &[], &[], limit).served;
+    let mut served = compose_receipt_within(body, &[], &[], limit, None).served;
     let dropped: Vec<&'static str> = held
         .into_iter()
         .filter(|key| served.get(*key).is_none())
@@ -694,8 +724,9 @@ impl Jojobot {
         caller: &Caller,
     ) -> Value {
         let limit = crate::settings::budget().limit();
+        let candidates = body.clone();
         let (candidate, domains, owned) = (body, spends.clone(), parts.clone());
-        let selection = TeachingSelection::new(spends, move |untaught, layers| {
+        let selection = TeachingSelection::new(spends, move |untaught, layers, finish| {
             let (body, kept) = select_batch_receipt(
                 candidate.clone(),
                 domains.clone(),
@@ -703,7 +734,9 @@ impl Jojobot {
                 limit,
                 untaught,
             );
-            let answer = Answer::from_selected(body).with_layers(layers);
+            let answer = Answer::from_selected(body)
+                .with_layers(layers)
+                .with_finisher(finish);
             (
                 crate::answer::compose::compose(
                     &answer,
@@ -713,9 +746,12 @@ impl Jojobot {
                 .served,
                 kept,
             )
-        });
+        })
+        .with_candidates(candidates);
         if crate::write_receipts::defer_selection(selection.clone()) {
-            return selection.untracked();
+            return selection
+                .candidates()
+                .expect("a batch receipt is an object");
         }
         self.deliver_teaching_selection(selection, caller).await
     }
@@ -842,7 +878,7 @@ const RETURNED_BY: &str = "recall";
 /// it, and it ships whatever the budget says. Teaching already in the core ships first and unranked, as every
 /// other verb's does.
 fn compose_receipt(body: Value, notes: &[TeachingNote]) -> Composed {
-    compose_receipt_within(body, notes, &[], crate::settings::budget().limit())
+    compose_receipt_within(body, notes, &[], crate::settings::budget().limit(), None)
 }
 
 fn compose_receipt_within(
@@ -850,6 +886,7 @@ fn compose_receipt_within(
     notes: &[TeachingNote],
     extra: &[Layer],
     limit: usize,
+    finish: Option<&Finish>,
 ) -> Composed {
     let Value::Object(mut core) = body else {
         return Composed::of(body);
@@ -875,26 +912,22 @@ fn compose_receipt_within(
         .outside_the_budget()
     }));
     layers.extend_from_slice(extra);
-    let mut composed = if layers.is_empty() {
+    if let Some(held) = held {
+        layers.insert(
+            0,
+            Layer::new("held_teaching", Kind::Core, Tier::High, RETURNED_BY, held)
+                .in_slot(TEACHING_SLOT),
+        );
+    }
+    if layers.is_empty() && finish.is_none() {
         Composed::of(Value::Object(core))
     } else {
         compose_within(
-            &Answer::new(Value::Object(core), layers),
+            &Answer::new(Value::Object(core), layers).with_finisher(finish),
             limit,
             &BTreeSet::new(),
         )
-    };
-    if let (Some(Value::Array(held)), Value::Object(served)) = (held, &mut composed.served) {
-        let shipped = served
-            .remove(TEACHING_SLOT)
-            .and_then(|notes| notes.as_array().cloned())
-            .unwrap_or_default();
-        served.insert(
-            TEACHING_SLOT.to_string(),
-            Value::Array(held.into_iter().chain(shipped).collect()),
-        );
     }
-    composed
 }
 
 #[cfg(test)]

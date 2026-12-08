@@ -4322,8 +4322,10 @@ impl Jojobot {
         let setting = self.call_budget(caller.as_ref());
         let traced = args.history.as_deref().map(str::trim).map(str::to_string);
         let limit = args.limit.map_or(usize::MAX, |limit| limit as usize);
-        let selection =
-            super::receipt_owner::TeachingSelection::new(domains, move |untaught, layers| {
+        let candidates = body.clone();
+        let selection = super::receipt_owner::TeachingSelection::new(
+            domains,
+            move |untaught, layers, finish| {
                 crate::settings::CALL_BUDGET.sync_scope(setting, || {
                     let mut body = body.clone();
                     // Reserve the omission note before fitting, then count what remains.
@@ -4362,7 +4364,9 @@ impl Jojobot {
                         .chain(note_layers.iter().cloned())
                         .collect();
                     let mut composed = crate::answer::compose_read(
-                        &crate::answer::compose::Answer::new(body, parts).with_layers(layers),
+                        &crate::answer::compose::Answer::new(body, parts)
+                            .with_layers(layers)
+                            .with_finisher(finish),
                     );
                     if let (Some(over), Some(served)) = (over, composed.served.as_object_mut()) {
                         served
@@ -4381,10 +4385,14 @@ impl Jojobot {
                         .collect();
                     (composed.served, kept)
                 })
-            });
+            },
+        );
+        let selection = selection.with_candidates(candidates);
         let deferred = crate::write_receipts::defer_selection(selection.clone());
         let body = if deferred {
-            selection.untracked()
+            selection
+                .candidates()
+                .expect("a recall answer is an object")
         } else if let Some(caller) = &caller {
             self.deliver_teaching_selection(selection, caller).await
         } else {

@@ -976,7 +976,7 @@ fn s6_page_frames_measure_the_selected_item_forms() {
     }
 }
 
-fn derived_core_measures_selected_values(nested: bool) {
+fn finish_measures_selected_values(nested: bool) {
     let whole = json!({"id": "alpha", "body": "x".repeat(400)});
     let small = json!({"id": "alpha"});
     let page = Page {
@@ -996,20 +996,26 @@ fn derived_core_measures_selected_values(nested: bool) {
     } else {
         json!({"tag": "alpha"})
     };
-    let derived = Layer::derived_core("context", "recall", |root| {
-        let fields = root
-            .get("payload")
-            .and_then(Value::as_object)
-            .unwrap_or(root);
-        let characters: usize = fields["values"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(super::served_len)
-            .sum();
-        Some(json!({"tag": root["tag"], "characters": characters, "text": "x".repeat(180)}))
-    });
-    let answer = Answer::new(core, vec![values, derived]);
+    let answer = Answer::new(core, vec![values])
+        .with_finish(|root| {
+            let fields = root
+                .get("payload")
+                .and_then(Value::as_object)
+                .unwrap_or(root);
+            let characters: usize = fields["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(super::served_len)
+                .sum();
+            let context = json!({
+                "tag": root["tag"], "characters": characters, "text": "x".repeat(180),
+            });
+            root.insert("context".into(), context);
+        })
+        .with_layers(&[]);
+    let candidates = answer.candidates();
+    assert!(candidates.get("context").is_none());
     let expected = |item: &Value| {
         let mut root = json!({
             "tag": "alpha",
@@ -1034,11 +1040,7 @@ fn derived_core_measures_selected_values(nested: bool) {
         (1, &small),
     ] {
         let composed = compose(&answer, Budget { layers: 0, ceiling }, &BTreeSet::new());
-        assert_eq!(
-            composed.served["context"]["tag"], "alpha",
-            "{}",
-            composed.served
-        );
+        assert_eq!(composed.served["context"]["tag"], "alpha");
         assert_eq!(
             composed.served["context"]["characters"],
             super::served_len(item),
@@ -1050,36 +1052,32 @@ fn derived_core_measures_selected_values(nested: bool) {
         } else {
             &composed.served
         };
-        assert_eq!(
-            fields["values"],
-            json!([item]),
-            "{ceiling}: {}",
-            composed.served
-        );
+        assert_eq!(fields["values"], json!([item]), "{ceiling}");
         assert_eq!(fields["count"], 1);
-        let mut actual = composed.served.clone();
-        let measured = actual.as_object_mut().unwrap().remove("over_budget");
+        let mut counted = composed.served.clone();
+        let over = counted.as_object_mut().unwrap().remove("over_budget");
         if ceiling < small_size {
-            assert_eq!(measured, Some(super::served_len(&actual).into()));
+            assert_eq!(over, Some(super::served_len(&counted).into()));
         } else {
-            assert!(measured.is_none());
-            assert!(super::served_len(&actual) <= ceiling);
+            assert!(over.is_none());
+            assert!(super::served_len(&counted) <= ceiling);
         }
     }
+    assert_eq!(answer.candidates(), candidates);
 }
 
 #[test]
-fn s6_derived_core_measures_the_selected_root() {
-    derived_core_measures_selected_values(false);
+fn s6_finish_measures_the_selected_root() {
+    finish_measures_selected_values(false);
 }
 
 #[test]
-fn s6_derived_core_measures_the_selected_nested_root() {
-    derived_core_measures_selected_values(true);
+fn s6_finish_measures_the_selected_nested_root() {
+    finish_measures_selected_values(true);
 }
 
 #[test]
-fn s6_derived_core_does_not_fund_optional_data() {
+fn s6_finish_charges_the_root_after_replacement() {
     let page = Page {
         items: ["alpha", "beta"]
             .into_iter()
@@ -1092,69 +1090,72 @@ fn s6_derived_core_does_not_fund_optional_data() {
         not_shown: "not_shown",
         by_id: None,
     };
-    let render = |ceiling| {
-        page.compose(
-            "values",
-            json!({}),
-            Budget {
-                layers: usize::MAX,
-                ceiling,
-            },
-            |fields, selected| {
-                fields.insert("count".into(), selected.len().into());
-            },
-        )
-        .served
-    };
-    let mut floor = render(1);
-    floor.as_object_mut().unwrap().remove("over_budget");
-    assert_eq!(floor["values"].as_array().map(Vec::len), Some(1));
-    let allowance = super::served_len(&floor);
-    let mut full = render(usize::MAX);
-    assert_eq!(full["values"].as_array().map(Vec::len), Some(2));
-    assert!(super::served_len(&full) > allowance);
-    floor["pressure"] = "x".repeat(1000).into();
-    full["pressure"] = "".into();
-    assert!(super::served_len(&full) < super::served_len(&floor));
-    let pressure = Layer::derived_core("pressure", "recall", |root| {
-        let count = root
-            .get("values")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        Some(json!("x".repeat(2usize.saturating_sub(count) * 1000)))
+    let answer = Answer::new(
+        json!({}),
+        vec![Layer::items("values", Kind::Core, Tier::High, "recall", page).with_count("count")],
+    )
+    .with_finish(|root| {
+        for value in root.get_mut("values").unwrap().as_array_mut().unwrap() {
+            value.as_object_mut().unwrap().remove("body");
+        }
+        root.insert("finished".into(), true.into());
     });
-    let values =
-        Layer::items("values", Kind::Detail, Tier::High, "recall", page).with_count("count");
+    let candidates = answer.candidates();
+    let expected =
+        json!({"values": [{"id": "alpha"}, {"id": "beta"}], "count": 2, "finished": true});
     let composed = compose(
-        &Answer::new(json!({}), vec![pressure, values]),
+        &answer,
         Budget {
-            layers: allowance,
-            ceiling: usize::MAX,
+            layers: 0,
+            ceiling: super::served_len(&expected),
         },
         &BTreeSet::new(),
     );
-    assert_eq!(
-        composed.served["values"].as_array().map(Vec::len),
-        Some(1),
-        "{}",
-        composed.served
-    );
-    assert_eq!(composed.served["values"][0]["id"], "alpha");
-    assert_eq!(composed.served["count"], 1);
-    assert_eq!(composed.served["not_shown"]["count"], 1);
-    assert_eq!(
-        composed.served["pressure"].as_str().map(str::len),
-        Some(1000)
-    );
-    assert!(
-        composed.served.get("left_out").is_none(),
-        "{}",
-        composed.served
-    );
+    assert_eq!(composed.served, expected);
+    assert_eq!(answer.candidates(), candidates);
 }
 
 #[test]
-fn s6_derived_core_keeps_a_larger_prefix_that_fits() {
+fn s6_finish_retains_the_final_pre_replacement_receipt() {
+    let receipt = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let retained = receipt.clone();
+    let answer = Answer::new(
+        json!({"body": "x".repeat(400)}),
+        vec![Layer::new(
+            "detail",
+            Kind::Detail,
+            Tier::Low,
+            "recall",
+            json!("y".repeat(1000)),
+        )],
+    )
+    .with_finish(move |root| {
+        *retained.lock().unwrap() = Some(root.clone());
+        root.remove("body");
+        let finishes = root.get("finishes").and_then(Value::as_u64).unwrap_or(0);
+        root.insert("finishes".into(), (finishes + 1).into());
+    });
+    let composed = compose(
+        &answer,
+        Budget {
+            layers: usize::MAX,
+            ceiling: 250,
+        },
+        &BTreeSet::new(),
+    );
+    assert_eq!(composed.served["finishes"], 1);
+    assert!(composed.served.get("body").is_none());
+    assert!(composed.served.get("detail").is_none());
+    assert!(composed.served.get("over_budget").is_none());
+    let receipt = receipt.lock().unwrap();
+    let receipt = receipt.as_ref().expect("the final run retains its receipt");
+    assert_eq!(receipt["body"], "x".repeat(400));
+    assert!(!receipt.contains_key("detail"));
+    assert!(!receipt.contains_key("finishes"));
+}
+
+#[test]
+fn s6_finish_keeps_a_larger_prefix_that_fits() {
     let page = Page {
         items: ["alpha", "beta", "gamma"]
             .into_iter()
@@ -1196,20 +1197,23 @@ fn s6_derived_core_keeps_a_larger_prefix_that_fits() {
     assert_eq!(all["values"].as_array().map(Vec::len), Some(3));
     all["pressure"] = "".into();
     assert!(super::served_len(&all) > ceiling);
-    let pressure = Layer::derived_core("pressure", "recall", |root| {
+    let finish = |root: &mut serde_json::Map<String, Value>| {
         let count = root
             .get("values")
             .and_then(Value::as_array)
             .map_or(0, Vec::len);
-        Some(json!(if count == 1 {
-            "x".repeat(1000)
-        } else {
-            String::new()
-        }))
-    });
+        root.insert(
+            "pressure".into(),
+            json!(if count == 1 {
+                "x".repeat(1000)
+            } else {
+                String::new()
+            }),
+        );
+    };
     let values = Layer::items("values", Kind::Core, Tier::High, "recall", page).with_count("count");
     let composed = compose(
-        &Answer::new(json!({}), vec![pressure, values]),
+        &Answer::new(json!({}), vec![values]).with_finish(finish),
         Budget { layers: 0, ceiling },
         &BTreeSet::new(),
     );

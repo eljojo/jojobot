@@ -50,15 +50,22 @@ impl std::fmt::Debug for PageFrame {
     }
 }
 
-type DerivedCoreFn =
-    dyn Fn(&Map<String, Value>) -> Option<Value> + Send + Sync + std::panic::RefUnwindSafe;
+type FinishFn = dyn Fn(&mut Map<String, Value>) + Send + Sync + std::panic::RefUnwindSafe;
 
 #[derive(Clone)]
-struct DerivedCore(std::sync::Arc<DerivedCoreFn>);
+pub(crate) struct Finish(std::sync::Arc<FinishFn>);
 
-impl std::fmt::Debug for DerivedCore {
+impl Finish {
+    pub(crate) fn new(
+        finish: impl Fn(&mut Map<String, Value>) + Send + Sync + std::panic::RefUnwindSafe + 'static,
+    ) -> Self {
+        Self(std::sync::Arc::new(finish))
+    }
+}
+
+impl std::fmt::Debug for Finish {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("DerivedCore(..)")
+        f.write_str("Finish(..)")
     }
 }
 
@@ -94,7 +101,6 @@ pub(crate) struct Layer {
     page_frame: Option<PageFrame>,
     /// The core object that carries this layer inside the complete answer.
     parent: Option<&'static str>,
-    derived: Option<DerivedCore>,
 }
 
 impl Layer {
@@ -121,29 +127,12 @@ impl Layer {
             count: None,
             page_frame: None,
             parent: None,
-            derived: None,
         }
     }
 
     /// A part that ships whole under any budget, so no call has to return it.
     pub(crate) fn core(name: &'static str, body: Value) -> Self {
         Self::new(name, Kind::Core, Tier::High, "recall", body)
-    }
-
-    /// A mandatory root field whose value follows the complete selected trial.
-    pub(crate) fn derived_core(
-        name: &'static str,
-        returned_by: &'static str,
-        derive: impl Fn(&Map<String, Value>) -> Option<Value>
-        + Send
-        + Sync
-        + std::panic::RefUnwindSafe
-        + 'static,
-    ) -> Self {
-        let mut layer = Self::new(name, Kind::Core, Tier::High, returned_by, Value::Null);
-        layer.cost = 0;
-        layer.derived = Some(DerivedCore(std::sync::Arc::new(derive)));
-        layer
     }
 
     pub(crate) fn items(
@@ -288,33 +277,13 @@ pub(crate) struct ConditionalNote {
     pub(crate) trigger: fn(&[Value]) -> bool,
 }
 
-fn resolve_derived(layers: &[&Layer], served: &mut Map<String, Value>) {
-    // Each trial starts without values left by a previous selection.
-    for layer in layers.iter().filter(|layer| layer.derived.is_some()) {
-        served.remove(layer.name);
-    }
-    for layer in layers {
-        if let Some(derive) = &layer.derived
-            && let Some(body) = (derive.0)(served)
-        {
-            served.insert(layer.name.into(), body);
-        }
-    }
-}
-
-fn resolved_len(layers: &[&Layer], served: &Map<String, Value>) -> usize {
-    let mut resolved = served.clone();
-    resolve_derived(layers, &mut resolved);
-    super::served_len(&Value::Object(resolved))
-}
-
-fn trial_lengths(
+fn trial_len(
+    answer: &Answer,
     layer: &Layer,
     base: &Map<String, Value>,
     fields: &Map<String, Value>,
-    layers: &[&Layer],
-) -> (usize, usize) {
-    let mut trial = if let Some(parent) = layer.parent {
+) -> usize {
+    let trial = if let Some(parent) = layer.parent {
         // The nested object pays its own braces; all surrounding text stays charged.
         let mut root = base.clone();
         root.insert(parent.into(), Value::Object(fields.clone()));
@@ -322,9 +291,7 @@ fn trial_lengths(
     } else {
         fields.clone()
     };
-    let raw = super::served_len(&Value::Object(trial.clone()));
-    resolve_derived(layers, &mut trial);
-    (super::served_len(&Value::Object(trial)), raw)
+    answer.measured_len(&trial)
 }
 
 /// A verb's whole answer before the budget decides what ships.
@@ -333,16 +300,41 @@ pub(crate) struct Answer {
     core: Map<String, Value>,
     layers: Vec<Layer>,
     excluded: Option<Value>,
+    finish: Option<Finish>,
 }
 
 impl Answer {
+    /// The finish belongs to the complete selection, outside the layer ranking.
+    #[cfg(test)]
+    pub(crate) fn with_finish(
+        mut self,
+        finish: impl Fn(&mut Map<String, Value>) + Send + Sync + std::panic::RefUnwindSafe + 'static,
+    ) -> Self {
+        self.finish = Some(Finish::new(finish));
+        self
+    }
+
+    pub(crate) fn with_finisher(mut self, finish: Option<&Finish>) -> Self {
+        self.finish = finish.cloned();
+        self
+    }
+
+    fn finish_root(&self, root: &mut Map<String, Value>) {
+        if let Some(finish) = &self.finish {
+            (finish.0)(root);
+        }
+    }
+
+    fn measured_len(&self, root: &Map<String, Value>) -> usize {
+        let mut finished = root.clone();
+        self.finish_root(&mut finished);
+        super::served_len(&Value::Object(finished))
+    }
+
     /// All requested native forms, before any budget removes or degrades them.
     pub(crate) fn candidates(&self) -> Value {
         let mut served = self.core.clone();
         for layer in &self.layers {
-            if layer.derived.is_some() {
-                continue;
-            }
             if let Some(page) = &layer.items {
                 let selected: Vec<_> = page
                     .items
@@ -395,7 +387,9 @@ impl Answer {
         if let Some(excluded) = &self.excluded {
             core.insert(LEFT_OUT_KEY.into(), excluded.clone());
         }
-        Self::new(Value::Object(core), joined)
+        let mut answer = Self::new(Value::Object(core), joined);
+        answer.finish = self.finish.clone();
+        answer
     }
     /// # Panics
     /// On a defect of the verb, never of a caller: a core that is not an
@@ -457,6 +451,7 @@ impl Answer {
             core,
             layers,
             excluded,
+            finish: None,
         }
     }
 }
@@ -975,16 +970,13 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         let mut taken = 0;
         let mut layers_cost = 0;
         let mut pages = Vec::new();
-        let mut core_layers = Vec::new();
         for layer in &ranked {
             let mandatory = layer.outside_budget || layer.kind == Kind::Core;
             if mandatory || taken < k {
                 if !mandatory {
                     taken += 1;
                 }
-                if layer.kind == Kind::Core {
-                    core_layers.push(*layer);
-                } else {
+                if layer.kind != Kind::Core {
                     layers_cost += if layer.items.is_some() {
                         super::served_len(&json!({ layer.name: [] }))
                     } else {
@@ -1042,7 +1034,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     layer.name,
                     fields,
                     &|fields, selected| layer.frame(fields, selected),
-                    &|fields| trial_lengths(layer, &base, fields, &ranked).0,
+                    &|fields| trial_len(answer, layer, &base, fields),
                 );
             });
             if layer.kind != Kind::Core {
@@ -1052,7 +1044,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         }
         for (layer, page) in pages.iter().copied() {
             let raw_before = super::served_len(&Value::Object(served.clone()));
-            let before = resolved_len(&ranked, &served);
+            let before = answer.measured_len(&served);
             let base = served.clone();
             let ceiling = if layer.kind == Kind::Core {
                 budget.ceiling
@@ -1067,42 +1059,13 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                     fields,
                     ceiling,
                     &|fields, selected| layer.frame(fields, selected),
-                    &|fields| {
-                        let (measured, raw) = trial_lengths(layer, &base, fields, &ranked);
-                        if layer.kind == Kind::Core {
-                            measured
-                        } else {
-                            // A shrinking Core dependency does not fund optional data.
-                            measured.max(before + raw.saturating_sub(raw_before))
-                        }
-                    },
+                    &|fields| trial_len(answer, layer, &base, fields),
                 );
             });
             if layer.kind != Kind::Core {
                 layers_cost +=
                     super::served_len(&Value::Object(served.clone())).saturating_sub(raw_before);
             }
-        }
-        resolve_derived(&ranked, &mut served);
-        // The core and the account as they stand, plus what each served layer
-        // is charged: the charge the fill has always made, which is one
-        // character over what a layer adds to an object.
-        let mut bare = answer.core.clone();
-        for layer in core_layers {
-            let key = layer.parent.or(layer.slot).unwrap_or(layer.name);
-            bare.insert(key.into(), served[key].clone());
-            if layer.parent.is_none()
-                && let Some(page) = &layer.items
-            {
-                for key in [page.not_shown, "past_the_end"] {
-                    if let Some(value) = served.get(key) {
-                        bare.insert(key.into(), value.clone());
-                    }
-                }
-            }
-        }
-        if let Some(account) = served.get(LEFT_OUT_KEY) {
-            bare.insert(LEFT_OUT_KEY.to_string(), account.clone());
         }
         // What a kept item is charged beyond the body the page serves for it
         // (see [`PageItem::served_as`]): served by the verb after composing, so
@@ -1111,23 +1074,19 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
             .iter()
             .map(|(layer, page)| page.beyond_its_body(&layer.fields(&served)[layer.name]))
             .sum();
-        let bare_len = super::served_len(&Value::Object(bare)) + beyond;
-        let actual = super::served_len(&Value::Object(served.clone())) + beyond;
+        let actual = answer.measured_len(&served) + beyond;
         (
             Value::Object(served),
             left_out,
-            if k == 0 {
-                actual
-            } else {
-                actual.max(bare_len + layers_cost)
-            },
+            actual,
             layers_cost + account_cost,
         )
     };
     for k in (0..=fillable).rev() {
         for form in Form::RICHEST_FIRST {
-            let (served, left_out, len, layers_cost) = attempt(k, form);
+            let (mut served, left_out, len, layers_cost) = attempt(k, form);
             if len <= budget.ceiling && layers_cost <= budget.layers {
+                answer.finish_root(served.as_object_mut().expect("a selected answer"));
                 return Composed {
                     served,
                     left_out,
@@ -1144,6 +1103,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
     // Mandatory parts and the minimum account survive a tight layer allowance.
     // A floor that also exceeds the answer ceiling says how big it is.
     let (mut served, left_out, floor, _) = attempt(0, Form::Floor);
+    answer.finish_root(served.as_object_mut().expect("a selected floor"));
     let over_budget = (floor > budget.ceiling).then_some(floor);
     if let (Some(_), Value::Object(served)) = (over_budget, &mut served) {
         served.insert(OVER_BUDGET_KEY.to_string(), json!(floor));
