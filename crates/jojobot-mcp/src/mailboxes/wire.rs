@@ -122,18 +122,18 @@ pub(crate) fn mailbox_json(mailbox: &Mailbox) -> serde_json::Value {
 
 /// The call owner fits this core with its final status and held notices.
 pub(crate) fn read_answer(body: serde_json::Value) -> Result<CallToolResult, McpError> {
-    use crate::answer::compose::Answer;
-    use crate::memory::receipt_owner::TeachingSelection;
-
-    json_result(&TeachingSelection::answer(Answer::new(body, Vec::new())).before_delivery())
+    receipt_answer(body, Vec::new())
 }
 
-/// **A mail write's receipt, composed** as the memory writes compose theirs.
+/// The call owner fits this receipt with its final status and held notices.
 pub(crate) fn receipt_answer(
     body: serde_json::Value,
     layers: Vec<crate::answer::compose::Layer>,
 ) -> Result<CallToolResult, McpError> {
-    json_result(&crate::memory::receipt::composed_receipt(body, layers))
+    use crate::answer::compose::Answer;
+    use crate::memory::receipt_owner::TeachingSelection;
+
+    json_result(&TeachingSelection::answer(Answer::new(body, layers)).before_delivery())
 }
 
 /// **A bot holding more than one box, where a box would otherwise go.** One
