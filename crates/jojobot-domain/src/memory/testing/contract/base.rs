@@ -544,7 +544,7 @@ macro_rules! all_cases {
         $m!(a_thing_reads_back_as_its_fields_folded($store));
         $m!(a_filter_tree_gives_the_same_answer_from_every_store($store));
         $m!(a_reference_keeps_the_kind_it_points_at($store));
-        $m!(a_reference_must_name_an_entity_that_exists($store));
+        $m!(a_field_value_naming_nobody_is_blocked_and_lands_nothing($store));
         $m!(a_handle_under_an_undeclared_key_follows_a_rename($store));
         $m!(an_archived_entity_is_restored_and_nothing_else_moves($store));
         $m!(a_walk_flags_a_link_drawn_by_a_claim_archived_through_an_ordinary_edit($store));

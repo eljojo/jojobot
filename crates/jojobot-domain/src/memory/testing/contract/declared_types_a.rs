@@ -1870,10 +1870,10 @@ pub async fn a_reference_keeps_the_kind_it_points_at(store: &LogMemory) {
     );
 }
 
-/// **A write that names nobody is blocked and lands nothing**, on a capture and
+/// **A field value naming nobody is blocked and lands nothing**, on a capture and
 /// on an edit. What counts as a name is the decider's own table; this holds the
 /// store's half.
-pub async fn a_reference_must_name_an_entity_that_exists(store: &LogMemory) {
+pub async fn a_field_value_naming_nobody_is_blocked_and_lands_nothing(store: &LogMemory) {
     let ledger = EntityId("thing:contract-the-ledger".into());
     ensure(store, &ledger).await;
     let nobody = "person:contract-nobody";
@@ -1888,7 +1888,7 @@ pub async fn a_reference_must_name_an_entity_that_exists(store: &LogMemory) {
         .expect("a miss is an answer, not a failure");
     assert!(
         matches!(&missing, Guarded::Blocked { attempted, .. } if attempted.as_str() == nobody),
-        "a reference to nobody is blocked, got {missing:?}",
+        "a field value naming nobody is blocked, got {missing:?}",
     );
     let held = store.recall(&ledger).await.expect("the ledger reads");
     assert!(held.is_empty(), "a blocked capture landed: {held:?}");
