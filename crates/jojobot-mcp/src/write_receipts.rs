@@ -621,6 +621,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn s6_inventory_fits_native_candidates_after_collapse() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        for slug in ["alpha", "beta"] {
+            served(
+                &handler,
+                "add_entity",
+                json!({
+                    "sid": reader, "kind": "thing", "handle": slug,
+                    "name": slug, "source": "x".repeat(1_000),
+                }),
+            )
+            .await;
+        }
+        let args = json!({"sid": reader, "kind": "thing"});
+        let whole = served(&handler, "list_entities", args.clone()).await;
+        assert_eq!(
+            whole["entities"].as_array().map(Vec::len),
+            Some(2),
+            "{whole}"
+        );
+        for entity in whole["entities"].as_array().unwrap() {
+            assert_eq!(entity["source"].as_str().map(str::len), Some(1_000));
+        }
+        let held = served(&handler, "list_entities", args.clone()).await;
+        assert_eq!(held["held_collapsed"]["count"], 2, "{held}");
+        let ceiling = crate::answer::served_len(&held);
+        assert!(ceiling < crate::answer::served_len(&whole));
+
+        for reship in [false, true] {
+            let mut args = args.clone();
+            args["reship"] = reship.into();
+            let request = serde_json::from_value(json!({
+                "name": "list_entities", "arguments": args,
+            }))
+            .unwrap();
+            let body = SINGLE_WRITE
+                .scope(Call::from_request(&request), async {
+                    CALL_BUDGET
+                        .scope(
+                            TokenSaving::with_budget(Budget { layers: 0, ceiling }),
+                            async {
+                                let mut answered = handler
+                                    .list_entities(Parameters(
+                                        serde_json::from_value(args).unwrap(),
+                                    ))
+                                    .await
+                                    .unwrap()
+                                    .into();
+                                crate::held::mark_call(&mut answered, "list_entities", reship);
+                                handler.finish(&mut answered, Some(&reader), false).await;
+                                let crate::CallToolResponse::Complete(result) = answered else {
+                                    panic!("the inventory completes");
+                                };
+                                json_of(&result)
+                            },
+                        )
+                        .await
+                })
+                .await;
+            if reship {
+                assert_eq!(body["entities"].as_array().map(Vec::len), Some(1), "{body}");
+                assert_eq!(
+                    body["entities"][0]["source"].as_str().map(str::len),
+                    Some(1_000)
+                );
+                assert!(body.get("held_collapsed").is_none(), "{body}");
+                let mut counted = body.clone();
+                let over = counted.as_object_mut().unwrap().remove("over_budget");
+                assert_eq!(
+                    over,
+                    Some(crate::answer::served_len(&counted).into()),
+                    "{body}"
+                );
+            } else {
+                assert_eq!(body["entities"].as_array().map(Vec::len), Some(2), "{body}");
+                assert_eq!(body["count"], 2, "{body}");
+                assert_eq!(body["held_collapsed"]["count"], 2, "{body}");
+                assert!(body.get("not_shown").is_none(), "{body}");
+                assert!(body.get("over_budget").is_none(), "{body}");
+                assert!(crate::answer::served_len(&body) <= ceiling, "{body}");
+                let ids: Vec<_> = body["entities"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|entity| entity["id"].as_str().unwrap())
+                    .collect();
+                assert_eq!(ids, ["thing:alpha", "thing:beta"]);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn s6_mail_notice_is_measured_and_acknowledged_with_the_final_answer() {
         use crate::answer::compose::Budget;
         use crate::harness::json_of;
