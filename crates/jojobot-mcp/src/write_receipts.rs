@@ -628,6 +628,38 @@ mod tests {
         use crate::settings::{CALL_BUDGET, TokenSaving};
         use rmcp::handler::server::wrapper::Parameters;
 
+        async fn inventory(
+            handler: &crate::Jojobot,
+            reader: &str,
+            budget: Budget,
+            reship: bool,
+        ) -> Value {
+            let args = json!({"sid": reader, "kind": "thing", "reship": reship});
+            let request = serde_json::from_value(json!({
+                "name": "list_entities", "arguments": args,
+            }))
+            .unwrap();
+            SINGLE_WRITE
+                .scope(Call::from_request(&request), async {
+                    CALL_BUDGET
+                        .scope(TokenSaving::with_budget(budget), async {
+                            let mut answered = handler
+                                .list_entities(Parameters(serde_json::from_value(args).unwrap()))
+                                .await
+                                .unwrap()
+                                .into();
+                            crate::held::mark_call(&mut answered, "list_entities", reship);
+                            handler.finish(&mut answered, Some(reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the inventory completes");
+                            };
+                            json_of(&result)
+                        })
+                        .await
+                })
+                .await
+        }
+
         let (handler, _) = mailbox_world();
         let reader = owning(&handler, "otto").await;
         for slug in ["alpha", "beta"] {
@@ -641,8 +673,7 @@ mod tests {
             )
             .await;
         }
-        let args = json!({"sid": reader, "kind": "thing"});
-        let whole = served(&handler, "list_entities", args.clone()).await;
+        let whole = inventory(&handler, &reader, crate::settings::budget(), true).await;
         assert_eq!(
             whole["entities"].as_array().map(Vec::len),
             Some(2),
@@ -651,42 +682,13 @@ mod tests {
         for entity in whole["entities"].as_array().unwrap() {
             assert_eq!(entity["source"].as_str().map(str::len), Some(200));
         }
-        let held = served(&handler, "list_entities", args.clone()).await;
+        let held = inventory(&handler, &reader, crate::settings::budget(), false).await;
         assert_eq!(held["held_collapsed"]["count"], 2, "{held}");
         let ceiling = crate::answer::served_len(&held);
         assert!(ceiling < crate::answer::served_len(&whole));
 
         for reship in [false, true] {
-            let mut args = args.clone();
-            args["reship"] = reship.into();
-            let request = serde_json::from_value(json!({
-                "name": "list_entities", "arguments": args,
-            }))
-            .unwrap();
-            let body = SINGLE_WRITE
-                .scope(Call::from_request(&request), async {
-                    CALL_BUDGET
-                        .scope(
-                            TokenSaving::with_budget(Budget { layers: 0, ceiling }),
-                            async {
-                                let mut answered = handler
-                                    .list_entities(Parameters(
-                                        serde_json::from_value(args).unwrap(),
-                                    ))
-                                    .await
-                                    .unwrap()
-                                    .into();
-                                crate::held::mark_call(&mut answered, "list_entities", reship);
-                                handler.finish(&mut answered, Some(&reader), false).await;
-                                let crate::CallToolResponse::Complete(result) = answered else {
-                                    panic!("the inventory completes");
-                                };
-                                json_of(&result)
-                            },
-                        )
-                        .await
-                })
-                .await;
+            let body = inventory(&handler, &reader, Budget { layers: 0, ceiling }, reship).await;
             if reship {
                 assert_eq!(body["entities"].as_array().map(Vec::len), Some(1), "{body}");
                 assert_eq!(
