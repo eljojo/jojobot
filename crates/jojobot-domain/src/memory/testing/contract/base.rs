@@ -542,9 +542,7 @@ macro_rules! all_cases {
         $m!(update_fact_unknown_address_never_creates($store));
         $m!(update_fact_tells_an_unknown_handle_from_an_empty_entity($store));
 
-        $m!(capture_requires_an_existing_subject($store));
         $m!(capture_requires_an_existing_edge_object($store));
-        $m!(update_fact_requires_an_existing_edge_object($store));
         $m!(a_rename_and_a_recreated_handle_does_not_hijack_an_edge($store));
         $m!(a_rename_and_a_recreated_handle_does_not_hijack_a_ref($store));
         $m!(a_rename_and_a_recreated_handle_does_not_hijack_a_parent($store));

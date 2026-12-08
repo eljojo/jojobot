@@ -612,6 +612,34 @@ fn an_edit_into_a_room_is_weighed_when_a_thought_joins_or_comes_back() {
     }
 }
 
+/// **An edit that draws an edge at a name nothing holds is blocked**, naming it,
+/// and the same edit at a thing that exists is admitted.
+#[test]
+fn an_edit_whose_edge_object_nobody_holds_is_blocked_and_names_it() {
+    let state = world();
+    let drawn = |object: &str| {
+        let edge = Edge {
+            shape: EdgeShape::About,
+            object: EntityId(object.to_string()),
+        };
+        let patch = FactPatch {
+            edge: Some(edge),
+            ..FactPatch::default()
+        };
+        prepare_patch(&state, &[], &request("thing:alpha#f3", patch))
+    };
+    let refused = drawn("thing:sigma").expect_err("nothing holds the name");
+    assert_eq!(
+        refused.declined(&state),
+        super::Declined::Blocked {
+            attempted: EntityId("thing:sigma".to_string()),
+            candidates: Vec::new(),
+        }
+    );
+    let admitted = drawn("thing:alpha");
+    assert!(admitted.is_ok(), "{admitted:?}");
+}
+
 /// **The account of a retraction names the claim it takes back**, under a key only
 /// jojobot writes, and says why when the caller did. A claim already taken back
 /// and one that names nothing are refused before any account exists.
