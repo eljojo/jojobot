@@ -1,5 +1,5 @@
 /// **Handles that name nobody.** A bike, a kitchen floor, a pair of chairs, a case
-/// label such as `thing:contract-clear-off-address` that says what a fixture is
+/// label such as `thing:contract-folded-thing` that says what a fixture is
 /// about. Entries here are not printed by the bar: the check is that the handle
 /// is a thing or a label and not a name, which the diff shows.
 ///
@@ -1051,13 +1051,10 @@ pub const ORDINARY: &[&str] = &[
     "role:groceries",
     "role:laundry",
     "role:upgrade-fixture-holder",
-    "thing:contract-cleared-key",
-    "thing:contract-clear-off-address",
     "thing:contract-edit-lands-stored",
     "thing:contract-edit-refs-first",
     "thing:contract-edit-refs-second",
     "thing:contract-retract-lands-stored",
-    "thing:contract-edited-older-record",
     "thing:contract-folded-thing",
     "thing:contract-gated-read-stored",
     "thing:contract-kettle",

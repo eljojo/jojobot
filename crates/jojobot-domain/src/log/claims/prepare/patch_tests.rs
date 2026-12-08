@@ -1628,3 +1628,71 @@ fn an_edit_of_an_address_that_names_nothing_says_which_half_is_missing() {
         "{nearest:?}"
     );
 }
+
+/// **What a thing holds after an edit is the edit's newest write**: an edit of
+/// the older claim wins over the newer claim, a clear by the claim that holds
+/// the key takes it off with nothing older returning, and a clear sent to a
+/// claim that never carried the key writes nothing.
+#[test]
+fn an_edit_moves_what_the_thing_holds_only_where_its_claim_reaches() {
+    use super::super::tests::{apply, declare_shipped_kinds};
+
+    let mut events = thing("thing:alpha");
+    for (id, label, ordinal, value) in [("r1", "f1", 1, "10"), ("r2", "f2", 2, "20")] {
+        // An inference, so no rule about who wrote a testimony decides the row.
+        let sitting = ClaimBody {
+            provenance: Provenance::Inference,
+            standing: Standing::Open,
+            ..claim(label, "thing:alpha", "a sitting", 1)
+        };
+        events.push(created(id, sitting));
+        events.push(write(id, "thing:alpha", "distance", ordinal, value));
+    }
+    events.push(created("r3", claim("f3", "thing:alpha", "bare", 1)));
+    let mut before = replay(&events);
+    declare_shipped_kinds(&mut before);
+
+    let rewrite = FactPatch {
+        fields: [("distance".to_string(), "30".to_string())].into(),
+        sets: ["distance".to_string()].into(),
+        ..Default::default()
+    };
+    let clear = FactPatch {
+        clear_fields: vec!["distance".to_string()],
+        ..Default::default()
+    };
+    for (what, address, patch, holds) in [
+        (
+            "the older claim rewritten",
+            "thing:alpha#f1",
+            rewrite,
+            Some("30"),
+        ),
+        (
+            "the holding claim cleared",
+            "thing:alpha#f2",
+            clear.clone(),
+            None,
+        ),
+        (
+            "a claim without the key",
+            "thing:alpha#f3",
+            clear,
+            Some("20"),
+        ),
+    ] {
+        let mut state = before.clone();
+        let changes = prepare_patch(&state, &[], &request(address, patch)).expect(what);
+        for event in &changes {
+            apply(&mut state, event);
+        }
+        let fields = state.fields(&object("thing:alpha"), &[]);
+        assert_eq!(fields.get("distance").map(String::as_str), holds, "{what}");
+        let last = state.key_history(&object("thing:alpha"), "distance");
+        let last = last.last().expect("written").value.clone();
+        match what {
+            "the holding claim cleared" => assert_eq!(last, None, "{what}"),
+            _ => assert_eq!(last.as_deref(), holds, "{what}"),
+        }
+    }
+}

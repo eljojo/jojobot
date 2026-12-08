@@ -543,9 +543,6 @@ macro_rules! all_cases {
         $m!(a_bots_own_boot_seats_are_not_its_own_to_set($store));
         $m!(a_thing_reads_back_as_its_fields_folded($store));
         $m!(a_filter_tree_gives_the_same_answer_from_every_store($store));
-        $m!(the_newest_write_wins_however_old_the_record_it_landed_in($store));
-        $m!(a_cleared_key_is_not_resurrected_by_an_older_record($store));
-        $m!(clearing_a_key_the_record_never_carried_changes_nothing($store));
         $m!(a_reference_keeps_the_kind_it_points_at($store));
         $m!(a_reference_must_name_an_entity_that_exists($store));
         $m!(a_field_naming_nothing_is_refused_under_any_key($store));
