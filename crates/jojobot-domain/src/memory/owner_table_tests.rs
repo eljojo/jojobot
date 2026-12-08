@@ -315,7 +315,8 @@ fn a_rhythm_write_is_refused_by_the_schedule_it_would_leave() {
     };
     let policy = ("advances_from", "due_date");
     let cadence = ("cadence_days", "30");
-    let rows: Vec<(Vec<(&str, &str)>, Vec<(&str, &str)>, Verdict)> = vec![
+    type Bag = Vec<(&'static str, &'static str)>;
+    let rows: Vec<(Bag, Bag, Verdict)> = vec![
         (vec![], vec![policy], Verdict::Breaks),
         (vec![cadence, policy], vec![policy], Verdict::Breaks),
         (
