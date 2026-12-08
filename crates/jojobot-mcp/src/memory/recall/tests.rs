@@ -1864,7 +1864,7 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-field-edit",
         "contract-folded-kept",
         "contract-fold-rename-before",
-        "contract-gene",
+        "contract-reopening",
         "contract-filed",
         "contract-graph-coming",
         "contract-hedged-word",
