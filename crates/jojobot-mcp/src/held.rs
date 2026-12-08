@@ -102,7 +102,7 @@ pub(crate) fn search_answer(mut result: CallToolResult) -> CallToolResult {
 }
 
 #[derive(Default)]
-struct HeldMarks {
+pub(crate) struct HeldMarks {
     search: bool,
     reship: bool,
     collapsible: bool,
@@ -365,7 +365,7 @@ fn search_news_scope(results: &Value, served: &[Held], claims: &SearchClaims) ->
 }
 
 /// The store reads needed to render held effects without changing the ledger.
-struct HeldProjection {
+pub(crate) struct HeldProjection {
     search_claims: Option<SearchClaims>,
     reship: bool,
     collapsible: bool,
@@ -381,6 +381,19 @@ struct HeldProjection {
 }
 
 impl HeldProjection {
+    pub(crate) fn notice_layer(self: std::sync::Arc<Self>) -> crate::answer::compose::Layer {
+        crate::answer::compose::Layer::derived_core(HELD_CHANGED, "recall", move |root| {
+            let mut trial = Value::Object(root.clone());
+            self.project(&mut trial);
+            // The mandatory slot stays present; wire null stripping omits an empty notice.
+            Some(trial.get(HELD_CHANGED).cloned().unwrap_or(Value::Null))
+        })
+    }
+
+    pub(crate) fn acknowledge_selected(&self, jojobot: &Jojobot, me: &str, body: &Value) {
+        self.project(&mut body.clone()).acknowledge(jojobot, me);
+    }
+
     fn project(&self, body: &mut Value) -> HeldDelivery {
         let Self {
             search_claims,
@@ -803,6 +816,9 @@ impl Jojobot {
         answered: &mut CallToolResponse,
         sid: Option<&str>,
     ) {
+        if crate::write_receipts::held_delivered() {
+            return;
+        }
         let CallToolResponse::Complete(result) = answered else {
             return;
         };
@@ -848,7 +864,7 @@ impl Jojobot {
     }
 
     /// Sample the held versions and histories once before rendering the answer.
-    async fn sample_held_changed(
+    pub(crate) async fn sample_held_changed(
         &self,
         body: &Value,
         me: &str,

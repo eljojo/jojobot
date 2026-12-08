@@ -17,6 +17,19 @@ pub(crate) fn single_write() -> bool {
         .unwrap_or(false)
 }
 
+pub(crate) fn held_delivered() -> bool {
+    SINGLE_WRITE
+        .try_with(|call| {
+            call.as_ref().is_some_and(|call| {
+                call.pending
+                    .lock()
+                    .expect("a write receipt is poisoned")
+                    .held
+            })
+        })
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 pub(crate) fn active() -> bool {
     SINGLE_WRITE.try_with(Option::is_some).unwrap_or(false)
@@ -68,6 +81,7 @@ struct Pending {
     selection: Option<TeachingSelection>,
     layers: Vec<Layer>,
     delivered: bool,
+    held: bool,
     caller: Option<crate::caller::Caller>,
 }
 
@@ -160,10 +174,33 @@ impl crate::Jojobot {
         let Some((selection, selected_caller)) = call.take_selection(in_flight) else {
             return;
         };
-        let selection = selection.with_status(self.status_bar_candidate(sid).await);
+        let mut selection = selection.with_status(self.status_bar_candidate(sid).await);
         let caller = selected_caller.or_else(|| self.caller(sid).ok().flatten());
         let body = if let Some(caller) = caller {
-            self.deliver_teaching_selection(selection, &caller).await
+            let held = if matches!(
+                call.verb.as_str(),
+                "mark_processed" | "post_message" | "read_mailbox" | "read_message"
+            ) && let Some(candidates) = selection.candidates()
+            {
+                Some(Arc::new(
+                    self.sample_held_changed(&candidates, caller.sid.as_str(), Default::default())
+                        .await,
+                ))
+            } else {
+                None
+            };
+            if let Some(held) = &held {
+                selection = selection.with_layers(vec![held.clone().notice_layer()]);
+            }
+            let body = self.deliver_teaching_selection(selection, &caller).await;
+            if let Some(held) = held {
+                held.acknowledge_selected(self, caller.sid.as_str(), &body);
+                call.pending
+                    .lock()
+                    .expect("a write receipt is poisoned")
+                    .held = true;
+            }
+            body
         } else {
             selection.untracked()
         };
@@ -598,6 +635,203 @@ mod tests {
             unstars.is_some() && shadow.is_some() && unstars < shadow,
             "{body}"
         );
+    }
+
+    #[tokio::test]
+    async fn s6_mail_notice_is_measured_and_acknowledged_with_the_final_answer() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::seen::{Held, Version};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        let recipient = owning(&handler, "gamma").await;
+        let sent = send(&handler, "gamma", "otto", "an errand").await;
+        let id = sent["id"].as_str().unwrap();
+        served(&handler, "list_sent", json!({"sid": reader})).await;
+        let processed = handler
+            .mark_processed(Parameters(
+                serde_json::from_value(json!({"sid": recipient, "message_id": id})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(json_of(&processed)["state"], "processed");
+        let run = handler.caller(Some(&reader)).unwrap().unwrap().sid;
+        assert!(
+            handler
+                .registry
+                .held_by(run.as_str())
+                .iter()
+                .any(|(what, version)| {
+                    what == &Held::Message(id.into()) && version == &Version::Message("new".into())
+                })
+        );
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let mail_reads = crate::mailboxes::testing::MailFaults::over(&world);
+        handler.mailboxes = crate::mailboxes::testing::mail_with_faults(&world, mail_reads.clone());
+        let args = json!({"sid": reader, "counts_only": true});
+        let request = serde_json::from_value(json!({
+            "name": "read_mailbox", "arguments": args,
+        }))
+        .unwrap();
+        let body = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                let mut answered = handler
+                    .read_mailbox(Parameters(serde_json::from_value(args).unwrap()))
+                    .await
+                    .unwrap()
+                    .into();
+                let before = mail_reads.reads();
+                CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: 0,
+                            ceiling: 1,
+                        }),
+                        handler.finish(&mut answered, Some(&reader), false),
+                    )
+                    .await;
+                assert_eq!(
+                    mail_reads.reads() - before,
+                    3,
+                    "one status read, one held-message batch, and one moved-message history",
+                );
+                let crate::CallToolResponse::Complete(result) = answered else {
+                    panic!("the poll completes");
+                };
+                json_of(&result)
+            })
+            .await;
+        assert_eq!(body["held_changed"][0]["message"], id, "{body}");
+        assert_eq!(body["held_changed"][0]["state"], "processed", "{body}");
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+        let mut counted = body.clone();
+        counted.as_object_mut().unwrap().remove("over_budget");
+        assert_eq!(
+            body["over_budget"].as_u64(),
+            Some(crate::answer::served_len(&counted) as u64),
+            "{body}"
+        );
+        assert!(
+            handler
+                .registry
+                .held_by(run.as_str())
+                .iter()
+                .any(|(what, version)| {
+                    what == &Held::Message(id.into())
+                        && version == &Version::Message("processed".into())
+                })
+        );
+        let next = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            served(
+                &handler,
+                "read_mailbox",
+                json!({"sid": reader, "counts_only": true}),
+            ),
+        )
+        .await
+        .expect("the quiet follow-up poll completes");
+        assert!(next.get("held_changed").is_none(), "{next}");
+    }
+
+    #[tokio::test]
+    async fn s6_mail_notice_holds_only_the_selected_delivery_candidates() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::seen::{Held, Version};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        owning(&handler, "gamma").await;
+        let first = send(&handler, "otto", "gamma", &"a".repeat(1_000)).await;
+        let second = send(&handler, "otto", "gamma", &"b".repeat(1_000)).await;
+        let ids = [
+            first["id"].as_str().unwrap(),
+            second["id"].as_str().unwrap(),
+        ];
+        let run = handler.caller(Some(&reader)).unwrap().unwrap().sid;
+        for id in ids {
+            assert!(
+                !handler
+                    .registry
+                    .held_by(run.as_str())
+                    .iter()
+                    .any(|(what, _)| { what == &Held::Message(id.into()) })
+            );
+        }
+        handler.teachings = Arc::new(
+            jojobot_adapters::teaching_log::LoggedTeachings::open(
+                Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                &[],
+            )
+            .await
+            .unwrap()
+            .with_writer(world.writer()),
+        );
+        let args = json!({"sid": reader});
+        let request = serde_json::from_value(json!({
+            "name": "read_mailbox", "arguments": args,
+        }))
+        .unwrap();
+        let body = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                let result = handler
+                    .read_mailbox(Parameters(serde_json::from_value(args).unwrap()))
+                    .await
+                    .unwrap();
+                let candidates = json_of(&result);
+                assert_eq!(candidates["messages"].as_array().map(Vec::len), Some(2));
+                let mut answered = result.into();
+                CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: 0,
+                            ceiling: 1,
+                        }),
+                        handler.finish(&mut answered, Some(&reader), false),
+                    )
+                    .await;
+                let crate::CallToolResponse::Complete(result) = answered else {
+                    panic!("the delivery completes");
+                };
+                json_of(&result)
+            })
+            .await;
+        assert_eq!(body["count"], 1);
+        assert_eq!(body["messages"].as_array().map(Vec::len), Some(1), "{body}");
+        assert!(body.get("held_changed").is_none(), "{body}");
+        let selected = body["messages"][0]["id"].as_str().unwrap();
+        assert!(ids.contains(&selected));
+        let held = handler.registry.held_by(run.as_str());
+        for id in ids {
+            assert_eq!(
+                held.iter()
+                    .find(|(what, _)| what == &Held::Message(id.into()))
+                    .map(|(_, version)| version),
+                (id == selected)
+                    .then_some(Version::Message("read".into()))
+                    .as_ref(),
+                "only the emitted candidate is held: {body}; {held:?}",
+            );
+        }
     }
 
     #[tokio::test]
