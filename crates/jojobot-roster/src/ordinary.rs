@@ -141,12 +141,9 @@ pub const ORDINARY: &[&str] = &[
     "rhythm:pay-rent-late",
     "rhythm:pay-the-water",
     "rhythm:read-the-meter",
-    "rhythm:rent",
     "rhythm:renew-the-licence",
-    "rhythm:sand",
     "rhythm:swap-the-filter",
     "rhythm:take-out-bins",
-    "rhythm:wax",
     // The usage records: a week of one bot's runs, named for the bot and the
     // ISO week, computed at the read. They name nobody.
     "usage:bart-2026-w41",
@@ -592,8 +589,6 @@ pub const ORDINARY: &[&str] = &[
     "rhythm:deep-clean",
     "rhythm:descale",
     "rhythm:leap-check", // made up: a rule that recurs from some years and from no others
-    "rhythm:contract-leap-odd",
-    "rhythm:contract-leap-even",
     "rhythm:contract-leap-moved",
     "rhythm:oil-the-chain",
     "rhythm:road-bike-chain-check",

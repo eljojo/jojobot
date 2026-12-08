@@ -293,6 +293,82 @@ fn a_patch_settles_an_open_claim_only_with_a_receipt() {
     }
 }
 
+/// **A rhythm's schedule is judged on what a write would leave.** A policy with
+/// no cadence is refused naming the missing key; two ways of repeating, a rule
+/// finer than a day and a rule that no day from the loop's own basis satisfies
+/// are each refused for their own reason; a cadence, a rule, or no schedule at
+/// all lands.
+#[test]
+fn a_rhythm_write_is_refused_by_the_schedule_it_would_leave() {
+    enum Verdict {
+        Lands,
+        Breaks,
+        Told(&'static [&'static str], &'static [&'static str]),
+    }
+    let leap = "FREQ=YEARLY;INTERVAL=2;BYMONTH=2;BYMONTHDAY=29";
+    let monthly = "FREQ=MONTHLY;BYMONTHDAY=1";
+    let bag = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    };
+    let policy = ("advances_from", "due_date");
+    let cadence = ("cadence_days", "30");
+    let rows: Vec<(Vec<(&str, &str)>, Vec<(&str, &str)>, Verdict)> = vec![
+        (vec![], vec![policy], Verdict::Breaks),
+        (vec![cadence, policy], vec![policy], Verdict::Breaks),
+        (
+            vec![],
+            vec![cadence, ("rrule", monthly)],
+            Verdict::Told(&["cadence_days", "rrule"], &[]),
+        ),
+        (
+            vec![],
+            vec![("rrule", "FREQ=HOURLY")],
+            Verdict::Told(&["HOURLY"], &["cadence_days"]),
+        ),
+        (
+            vec![],
+            vec![("rrule", leap), ("counts_from", "2027-03-01")],
+            Verdict::Told(&["2027-03-01", "counts_from"], &[]),
+        ),
+        (
+            vec![],
+            vec![("rrule", leap), ("counts_from", "2028-03-01")],
+            Verdict::Lands,
+        ),
+        (vec![], vec![cadence], Verdict::Lands),
+        (vec![], vec![("rrule", monthly)], Verdict::Lands),
+        (
+            vec![],
+            vec![("last_check_in", "2026-08-01")],
+            Verdict::Lands,
+        ),
+        (vec![], vec![cadence, policy], Verdict::Lands),
+        (vec![cadence, policy], vec![cadence], Verdict::Lands),
+    ];
+    for (before, after, verdict) in rows {
+        let outcome = guard_fit("rhythm", &bag(&before), &bag(&after), &[]);
+        let case = format!("{before:?} to {after:?}: {outcome:?}");
+        match verdict {
+            Verdict::Lands => assert!(outcome.is_ok(), "{case}"),
+            Verdict::Breaks => assert!(
+                matches!(&outcome, Err(MemoryError::BreaksSchedule { missing, .. })
+                    if missing == "cadence_days"),
+                "{case}"
+            ),
+            Verdict::Told(named, unnamed) => {
+                let Err(MemoryError::InvalidFact(why)) = &outcome else {
+                    panic!("{case}");
+                };
+                assert!(named.iter().all(|word| why.contains(word)), "{case}");
+                assert!(!unnamed.iter().any(|word| why.contains(word)), "{case}");
+            }
+        }
+    }
+}
+
 /// **Only the keys jojobot writes itself are refused when cleared**: the one a
 /// retraction writes and the one a merge writes. Every other key, however alike,
 /// is the caller's to clear; the check is on the trimmed key, and one reserved
