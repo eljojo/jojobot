@@ -2401,12 +2401,49 @@ fn a_role_is_taken_only_when_its_lease_has_lapsed_or_is_the_claimants() {
         ]),
         ..request("role:alpha")
     };
-    assert!(matches!(
-        prepare(&state, &[], &claim_at("sb01", "2026-04-03T10:10:00Z")),
-        Err(Refusal::Invalid(MemoryError::RoleTaken { .. }))
-    ));
+    let refused = prepare(&state, &[], &claim_at("sb01", "2026-04-03T10:10:00Z"));
+    assert!(
+        matches!(&refused, Err(Refusal::Invalid(MemoryError::RoleTaken { role, holder, .. }))
+            if role == "alpha" && holder == "sa01"),
+        "{refused:?}"
+    );
     assert!(prepare(&state, &[], &claim_at("sa01", "2026-04-03T10:10:00Z")).is_ok());
     assert!(prepare(&state, &[], &claim_at("sb01", "2026-04-03T12:00:00Z")).is_ok());
+
+    // A write that names no holder is no claim: it lands under a fresh lease and
+    // leaves the holder where it was.
+    let marking = CaptureRequest {
+        route: Route::Engine,
+        fields: BTreeMap::from([("agent".into(), "alpha".into())]),
+        sets: BTreeSet::from(["agent".to_string()]),
+        ..request("role:alpha")
+    };
+    let mut marked = state.clone();
+    for event in prepare(&state, &[], &marking).expect("no lease question") {
+        apply(&mut marked, &event);
+    }
+    let fields = marked.fields(&object("role:alpha"), &[]);
+    assert_eq!(fields["agent"], "alpha");
+    assert_eq!(fields["holder"], "sa01");
+
+    // A released role keeps its moment and holds nobody, whatever else on the
+    // world still names the old holder.
+    let released = replay(
+        &[
+            held(
+                "bot",
+                "bot:alpha",
+                &[("o1", "f1", "role/alpha/holder", "sa01")],
+            ),
+            held(
+                "role",
+                "role:alpha",
+                &[("r1", "f1", "claimed_at", "1970-01-01T00:00:00Z")],
+            ),
+        ]
+        .concat(),
+    );
+    assert!(prepare(&released, &[], &claim_at("sb01", "2026-04-03T10:10:00Z")).is_ok());
 }
 
 /// **A thought is capped by its container's own body cap**, and another bot's

@@ -682,6 +682,67 @@ fn an_edit_whose_edge_object_nobody_holds_is_blocked_and_names_it() {
     assert!(admitted.is_ok(), "{admitted:?}");
 }
 
+/// **A claim of a role by edit is judged against the lease the role holds.** A
+/// rival is refused naming the holder while the lease is fresh and takes it once
+/// it has lapsed; after that the former holder's own release and renewal are
+/// refused, naming the new one.
+#[test]
+fn a_role_claimed_by_edit_is_judged_against_the_lease_it_holds() {
+    let inferred = ClaimBody {
+        provenance: Provenance::Inference,
+        standing: Standing::Open,
+        ..claim("f1", "role:alpha", "a claim of the role", 1)
+    };
+    let mut state = replay(&[
+        ClaimEvent::ObjectCreated {
+            object: object("role:alpha"),
+            body: body("role", "alpha"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("role:alpha"),
+            address: "role:alpha".to_string(),
+        },
+        created("r1", inferred),
+        write("r1", "role:alpha", "holder", 1, "sa01"),
+        write("r1", "role:alpha", "claimed_at", 1, "2026-04-03T10:00:00Z"),
+    ]);
+    super::super::tests::declare_shipped_kinds(&mut state);
+    let claiming = |holder: &str, at: &str| {
+        let fields: BTreeMap<String, String> = BTreeMap::from([
+            ("holder".to_string(), holder.to_string()),
+            ("claimed_at".to_string(), at.to_string()),
+        ]);
+        let patch = FactPatch {
+            derived: fields.keys().cloned().collect(),
+            fields,
+            ..FactPatch::default()
+        };
+        // The engine writes a lease; the same edit by a caller is refused for the
+        // key itself.
+        let mut asked = request("role:alpha#f1", patch);
+        asked.door.actor = Actor::System("jojobot".into());
+        asked
+    };
+    let taken = |state: &State, holder: &str, at: &str, by: &str| {
+        let answer = prepare_patch(state, &[], &claiming(holder, at));
+        assert!(
+            matches!(&answer, Err(Refusal::Invalid(MemoryError::RoleTaken { role, holder, .. }))
+                if role == "alpha" && holder == by),
+            "{holder} at {at}: {answer:?}"
+        );
+    };
+    taken(&state, "sb01", "2026-04-03T10:10:00Z", "sa01");
+    let events = prepare_patch(&state, &[], &claiming("sb01", "2026-04-03T12:00:00Z"))
+        .expect("a lapsed lease is taken");
+    for event in &events {
+        super::super::tests::apply(&mut state, event);
+    }
+    // The former holder's release writes the epoch and its renewal a later moment.
+    taken(&state, "sa01", "1970-01-01T00:00:00Z", "sb01");
+    taken(&state, "sa01", "2026-04-03T12:00:01Z", "sb01");
+    assert_eq!(state.fields(&object("role:alpha"), &[])["holder"], "sb01");
+}
+
 /// **The account of a retraction names the claim it takes back**, under a key only
 /// jojobot writes, and says why when the caller did. A claim already taken back
 /// and one that names nothing are refused before any account exists.
