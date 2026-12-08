@@ -120,12 +120,12 @@ pub(crate) fn mailbox_json(mailbox: &Mailbox) -> serde_json::Value {
     body
 }
 
-/// **A mail read's answer, composed.** The body is the core and ships whole; a
-/// body past the read ceiling is served over budget and says so.
+/// The call owner fits this core with its final status and held notices.
 pub(crate) fn read_answer(body: serde_json::Value) -> Result<CallToolResult, McpError> {
-    json_result(
-        &crate::answer::compose_read(&crate::answer::compose::Answer::new(body, Vec::new())).served,
-    )
+    use crate::answer::compose::Answer;
+    use crate::memory::receipt_owner::TeachingSelection;
+
+    json_result(&TeachingSelection::answer(Answer::new(body, Vec::new())).before_delivery())
 }
 
 /// **A mail write's receipt, composed** as the memory writes compose theirs.
