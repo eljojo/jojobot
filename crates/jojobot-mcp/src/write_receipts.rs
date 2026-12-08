@@ -619,6 +619,95 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn s6_document_keeps_native_sections_until_final_selection() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        ensure(&handler, "document:alpha").await;
+        let parts = ["# Alpha\n\nfirst\n\n", "# Beta\n\nsecond\n"];
+        let markdown = parts.concat();
+        served(
+            &handler,
+            "put_document",
+            json!({"sid": reader, "document": "document:alpha", "markdown": markdown}),
+        )
+        .await;
+        let observed = served(
+            &handler,
+            "read_document",
+            json!({"sid": reader, "document": "document:alpha"}),
+        )
+        .await;
+        assert_eq!(observed["markdown"], markdown, "{observed}");
+        let addresses = observed["addresses"].as_array().unwrap();
+        assert_eq!(addresses.len(), 2, "{observed}");
+        for offset in 0..parts.len() {
+            let args = json!({"sid": reader, "document": "document:alpha", "offset": offset});
+            let request = serde_json::from_value(json!({
+                "name": "read_document", "arguments": args,
+            }))
+            .unwrap();
+            let body = SINGLE_WRITE
+                .scope(Call::from_request(&request), async {
+                    CALL_BUDGET
+                        .scope(
+                            TokenSaving::with_budget(Budget {
+                                layers: 0,
+                                ceiling: 1,
+                            }),
+                            async {
+                                let result = handler
+                                    .read_document(Parameters(
+                                        serde_json::from_value(args).unwrap(),
+                                    ))
+                                    .await
+                                    .unwrap();
+                                let candidates = json_of(&result);
+                                assert_eq!(
+                                    candidates["addresses"],
+                                    json!(&addresses[offset..]),
+                                    "native document candidates: {candidates}"
+                                );
+                                assert_eq!(candidates["markdown"], parts[offset..].concat());
+                                assert!(candidates.get("over_budget").is_none(), "{candidates}");
+                                let mut answered = result.into();
+                                crate::held::mark_call(&mut answered, "read_document", false);
+                                handler.finish(&mut answered, Some(&reader), false).await;
+                                let crate::CallToolResponse::Complete(result) = answered else {
+                                    panic!("the document completes");
+                                };
+                                json_of(&result)
+                            },
+                        )
+                        .await
+                })
+                .await;
+            assert_eq!(body["addresses"], json!([addresses[offset]]), "{body}");
+            assert_eq!(body["markdown"], parts[offset], "{body}");
+            if offset == 0 {
+                assert_eq!(body["next_offset"], 1, "{body}");
+                assert_eq!(body["not_shown"]["offset"], 1, "{body}");
+                assert_eq!(body["not_shown"]["count"], 1, "{body}");
+            } else {
+                assert!(body.get("next_offset").is_none(), "{body}");
+                assert!(body.get("not_shown").is_none(), "{body}");
+            }
+            let mut counted = body.clone();
+            let over = counted.as_object_mut().unwrap().remove("over_budget");
+            assert_eq!(
+                over,
+                Some(crate::answer::served_len(&counted).into()),
+                "{body}"
+            );
+        }
+    }
+
     async fn retirement_native_core(batch: bool) {
         use crate::answer::compose::Budget;
         use crate::harness::json_of;
