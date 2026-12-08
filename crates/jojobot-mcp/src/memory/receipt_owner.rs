@@ -166,6 +166,16 @@ impl TeachingSelection {
     }
 }
 
+/// **A capture's body and the layers it hands the composer.** A bare body has
+/// none.
+pub(crate) struct LayeredBody(pub(crate) Value, pub(crate) Vec<Layer>);
+
+impl From<Value> for LayeredBody {
+    fn from(body: Value) -> Self {
+        Self(body, Vec::new())
+    }
+}
+
 impl Jojobot {
     /// **The skill offers an act makes, as teaching notes**: one per skill, the
     /// least urgent kind, each spent under its own domain only if served.
@@ -192,32 +202,24 @@ impl Jojobot {
     /// core without the teachings it could not record.
     pub(crate) async fn own_capture_receipt(
         &self,
-        body: Value,
+        receipt: impl Into<LayeredBody>,
         caller: &Caller,
         carry_hint: bool,
         owed: &[OwedUnlock],
         possible: Option<PossibleSubject>,
         notes: Vec<TeachingNote>,
     ) -> Value {
+        let LayeredBody(body, layers) = receipt.into();
+        let (body, layers) = super::receipt::split(body, layers);
+        let mut receipt = CaptureSelection::new(body.clone(), carry_hint, owed, possible, notes);
+        receipt.add_layers(layers);
         if crate::write_receipts::single_write() {
-            crate::write_receipts::defer_capture(CaptureSelection::new(
-                body.clone(),
-                carry_hint,
-                owed,
-                possible,
-                notes,
-            ));
+            crate::write_receipts::defer_capture(receipt);
             return body;
         }
         if crate::teaching::BATCH_SPENDS.try_with(|_| ()).is_err() {
-            return self
-                .deliver_capture_receipt(
-                    CaptureSelection::new(body, carry_hint, owed, possible, notes),
-                    caller,
-                )
-                .await;
+            return self.deliver_capture_receipt(receipt, caller).await;
         }
-        let receipt = CaptureSelection::new(body, carry_hint, owed, possible, notes);
         let mut available = BTreeSet::new();
         for domain in receipt.domains() {
             if self.untaught(&domain, caller).await {

@@ -67,9 +67,11 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
     }
 }
 
-/// The parts a single write renders at once: those its finisher reads or trims,
-/// and the teaching that stays ahead of the ranked notes.
-const FINISHED_IN_THE_BODY: [&str; 9] = [
+/// The teaching that stays ahead of the ranked notes, so it is rendered at once.
+const AHEAD_OF_THE_NOTES: &str = "unstars_without_a_summary";
+
+/// The parts the finisher of a single write reads or trims in the body.
+const FINISHED_IN_THE_BODY: [&str; 8] = [
     "changed",
     "changed_left_out",
     "changed_note",
@@ -78,23 +80,20 @@ const FINISHED_IN_THE_BODY: [&str; 9] = [
     "derived",
     "dropped_keys",
     "dropped_keys_note",
-    "unstars_without_a_summary",
 ];
 
-/// **The body a later composition starts from.** A single write hands its layers
-/// to the composition at the end of the call, all but the parts it renders at
-/// once. A batch's item has no such composition, so its body takes them
-/// all.
-pub(crate) fn deferred(
+/// **The body a later composition starts from, and the layers it still takes.**
+/// A single write renders what its finisher reads or trims.
+pub(crate) fn split(
     mut body: serde_json::Value,
     layers: Vec<crate::answer::compose::Layer>,
-) -> serde_json::Value {
-    let (read, later): (Vec<_>, Vec<_>) = layers.into_iter().partition(|layer| {
-        !crate::write_receipts::single_write() || FINISHED_IN_THE_BODY.contains(&layer.name)
+) -> (serde_json::Value, Vec<crate::answer::compose::Layer>) {
+    let single = crate::write_receipts::single_write();
+    let (now, later): (Vec<_>, Vec<_>) = layers.into_iter().partition(|layer| {
+        layer.name == AHEAD_OF_THE_NOTES || single && FINISHED_IN_THE_BODY.contains(&layer.name)
     });
-    crate::answer::write_legacy_layers(&mut body, read);
-    crate::write_receipts::defer_layers(later);
-    body
+    crate::answer::write_legacy_layers(&mut body, now);
+    (body, later)
 }
 
 /// **A write's receipt body, composed as an indivisible core.** The core
@@ -105,7 +104,9 @@ pub(crate) fn composed_receipt(
 ) -> serde_json::Value {
     use crate::answer::compose::{Answer, compose};
     if crate::write_receipts::single_write() {
-        return deferred(body, layers);
+        let (body, later) = split(body, layers);
+        crate::write_receipts::defer_layers(later);
+        return body;
     }
     compose(
         &Answer::new(body, layers),

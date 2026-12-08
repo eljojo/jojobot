@@ -1076,7 +1076,7 @@ impl Jojobot {
         json_result(
             &self
                 .own_capture_receipt(
-                    super::receipt::deferred(body, layers),
+                    super::receipt_owner::LayeredBody(body, layers),
                     &caller,
                     carry_hint,
                     &owed_unlocks,
