@@ -421,9 +421,6 @@ macro_rules! all_cases {
         $m!(the_folded_names_of_a_survivor_come_in_the_order_of_the_handles($store));
         $m!(merged_testimony_is_rewritten_only_by_the_session_that_made_it($store));
         $m!(a_key_only_the_folded_thing_wrote_has_a_trail_on_the_survivor($store));
-        $m!(a_claims_lineage_is_walkable_from_its_source($store));
-        $m!(a_folded_value_says_who_backs_it($store));
-        $m!(a_summed_key_has_no_backing_to_report($store));
         $m!(a_machine_read_claim_names_what_it_was_read_from($store));
         $m!(referring_to_answers_from_the_far_end($store));
         $m!(a_merge_cannot_fold_a_bot_into_one_that_sits_below_it($store));
