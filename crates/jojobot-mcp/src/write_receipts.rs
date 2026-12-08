@@ -881,6 +881,126 @@ mod tests {
         assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&3));
     }
 
+    async fn s6_read_message_native(history: bool, peek: bool) {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let author = owning(&handler, "otto").await;
+        let owner = owning(&handler, "gamma").await;
+        let sent = send(&handler, "gamma", "otto", "alpha").await;
+        let reader = if peek { author } else { owner };
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            Arc::new(
+                jojobot_adapters::teaching_log::LoggedTeachings::open(
+                    Arc::new(jojobot_domain::log::testing::InMemoryLog::default()),
+                    &[],
+                )
+                .await
+                .unwrap()
+                .with_writer(world.writer()),
+            ),
+        ));
+        handler.teachings = teachings.clone();
+        let args = json!({"sid": reader, "message_id": sent["id"], "history": history});
+        let request = serde_json::from_value(json!({
+            "name": "read_message", "arguments": args,
+        }))
+        .unwrap();
+        let call = Call::from_request(&request).unwrap();
+        let body = SINGLE_WRITE
+            .scope(Some(call.clone()), async {
+                CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: 0,
+                            ceiling: 1,
+                        }),
+                        async {
+                            let result = handler
+                                .read_message(Parameters(serde_json::from_value(args).unwrap()))
+                                .await
+                                .unwrap();
+                            let preview = json_of(&result);
+                            assert_ne!(preview["status"], "blocked", "{preview}");
+                            assert_eq!(preview["id"], sent["id"], "{preview}");
+                            assert!(
+                                preview.get("over_budget").is_none(),
+                                "the call owner must receive an unfitted message: {preview}",
+                            );
+                            let selection = call
+                                .pending
+                                .lock()
+                                .unwrap()
+                                .selection
+                                .clone()
+                                .expect("the message retains a native answer");
+                            let candidates = selection.candidates().unwrap();
+                            assert_eq!(candidates["id"], sent["id"]);
+                            assert!(candidates.get("over_budget").is_none());
+                            assert!(!teachings.calls.seen().contains_key("select_contacts"));
+                            let mut answered = result.into();
+                            handler.finish(&mut answered, Some(&reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the message completes");
+                            };
+                            json_of(&result)
+                        },
+                    )
+                    .await
+            })
+            .await;
+        assert_eq!(body["id"], sent["id"], "{body}");
+        if history {
+            assert!(body["history"]["events"].is_array(), "{body}");
+            assert!(body.get("body").is_none(), "{body}");
+            assert_eq!(body["taken"], false);
+        } else {
+            assert_eq!(body["body"], "alpha", "{body}");
+            if peek {
+                assert_eq!(body["taken"], false);
+            }
+        }
+        let stored = handler
+            .mailboxes
+            .message_by_id(&jojobot_domain::mailbox::MessageId(
+                sent["id"].as_str().unwrap().into(),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.state.as_token(),
+            if history || peek { "new" } else { "read" },
+        );
+        let mut counted = body.clone();
+        counted.as_object_mut().unwrap().remove("over_budget");
+        assert_eq!(
+            body["over_budget"].as_u64(),
+            Some(crate::answer::served_len(&counted) as u64),
+            "{body}",
+        );
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn s6_read_message_delivery_stays_native_until_final_selection() {
+        s6_read_message_native(false, false).await;
+    }
+
+    #[tokio::test]
+    async fn s6_read_message_history_stays_native_until_final_selection() {
+        s6_read_message_native(true, false).await;
+    }
+
+    #[tokio::test]
+    async fn s6_read_message_sender_peek_stays_native_until_final_selection() {
+        s6_read_message_native(false, true).await;
+    }
+
     #[test]
     fn s6_interface_an_alias_teaching_cannot_replace_its_core_slot() {
         let layers =
