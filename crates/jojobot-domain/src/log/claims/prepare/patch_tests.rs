@@ -1534,3 +1534,97 @@ fn clearing_an_ordinary_key_of_a_retraction_account_keeps_its_marker() {
     assert!(!after.fields.contains_key("filed_by"), "{after:?}");
     assert!(after.is_retraction(), "{after:?}");
 }
+
+/// **An edit lands on the revision it names, or on none.** The claim has been
+/// written twice, so every other number is refused with both.
+#[test]
+fn an_edit_naming_a_revision_is_taken_only_at_that_revision() {
+    use super::super::tests::apply;
+
+    let mut state = world();
+    apply(
+        &mut state,
+        &ClaimEvent::RecordRevised {
+            record: super::super::tests::record("r3"),
+            claim: ClaimBody {
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                ..claim("f3", "thing:alpha", "third, again", 2)
+            },
+        },
+    );
+    //   (revision named, the revision refused as stale)
+    let table = [
+        (None, None),
+        (Some(2), None),
+        (Some(1), Some(1)),
+        (Some(3), Some(3)),
+    ];
+    for (named, stale) in table {
+        let patch = FactPatch {
+            expected_revision: named,
+            ..reworded("x")
+        };
+        let answered = prepare_patch(&state, &[], &request("thing:alpha#f3", patch));
+        match (stale, answered) {
+            (None, Ok(_)) => {}
+            (
+                Some(sent),
+                Err(Refusal::Invalid(MemoryError::StaleRevision {
+                    expected, current, ..
+                })),
+            ) => assert_eq!((expected, current), (sent, 2)),
+            (_, answered) => panic!("{named:?}: {answered:?}"),
+        }
+    }
+}
+
+/// **An address that names nothing says which half is missing.** A thing that
+/// exists answers with the claims it does hold, and an unknown handle with the
+/// things it resembles. A list with nothing in it does not trail off.
+#[test]
+fn an_edit_of_an_address_that_names_nothing_says_which_half_is_missing() {
+    use super::super::tests::apply;
+    use crate::log::claims::prepare::Declined;
+
+    let mut state = world();
+    for event in thing("thing:omega") {
+        apply(&mut state, &event);
+    }
+    let declined = |address: &str| {
+        prepare_patch(&state, &[], &request(address, reworded("x")))
+            .expect_err("an address that names nothing is refused")
+            .declined(&state)
+    };
+
+    let Declined::Refused(MemoryError::UnknownFact { nearest, .. }) = declined("thing:alpha#f999")
+    else {
+        panic!("a real thing with no such claim is a claim miss");
+    };
+    assert!(
+        nearest.contains(&"thing:alpha#f1".to_string()),
+        "{nearest:?}"
+    );
+
+    let Declined::Refused(error @ MemoryError::UnknownFact { .. }) = declined("thing:omega#f1")
+    else {
+        panic!("a real thing with no claims is a claim miss");
+    };
+    assert!(
+        matches!(&error, MemoryError::UnknownFact { nearest, .. } if nearest.is_empty()),
+        "{error:?}"
+    );
+    assert!(!error.to_string().trim_end().ends_with(':'), "{error}");
+
+    let Declined::Refused(MemoryError::UnknownEntity { nearest, .. }) =
+        declined("thing:alpha-beta#f1")
+    else {
+        panic!("a handle that names nothing is a thing miss");
+    };
+    assert!(
+        nearest
+            .iter()
+            .any(|near| near.handle.as_str() == "thing:alpha"),
+        "{nearest:?}"
+    );
+}

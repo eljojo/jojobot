@@ -1150,3 +1150,115 @@ fn a_reserved_field_key_is_refused_by_name_and_the_edge_words_are_not_reserved()
         assert_eq!(validate_fields(&one(ordinary)), Ok(()), "{ordinary}");
     }
 }
+
+/// **A patch moves what it names and nothing else.** Each row names a patch and
+/// the whole claim it leaves, so a day, a status, a standing or a backing that
+/// moved unasked is seen.
+#[test]
+fn a_patch_moves_only_what_it_names() {
+    let mut guess = stored("f1", FactStatus::Active, &[]);
+    guess.provenance = Provenance::Inference;
+    guess.standing = Standing::Open;
+    let mut said = guess.clone();
+    said.provenance = Provenance::Testimony;
+    said.standing = Standing::Settled;
+    let reworded = FactPatch {
+        content: Some("does not keep the ledger".into()),
+        provenance: Some(Provenance::Inference),
+        ..Default::default()
+    };
+    let receipt = Receipt::Check("read it off the door".into());
+
+    let mut refuted = guess.clone();
+    refuted.content = "does not keep the ledger".into();
+    let mut redated = refuted.clone();
+    redated.recorded_at = day(5);
+    let mut promoted = guess.clone();
+    promoted.provenance = Provenance::Testimony;
+    let mut settled = guess.clone();
+    settled.standing = Standing::Settled;
+    settled.receipt = Some(receipt.clone());
+    let mut demoted = said.clone();
+    demoted.provenance = Provenance::Inference;
+
+    //   (name, claim before, patch, claim after)
+    let table = [
+        ("new words", &guess, reworded.clone(), refuted),
+        (
+            "new words on a new day",
+            &guess,
+            FactPatch {
+                recorded_at: Some(day(5)),
+                ..reworded
+            },
+            redated,
+        ),
+        (
+            "a promotion",
+            &guess,
+            FactPatch {
+                provenance: Some(Provenance::Testimony),
+                confirmed_by_user: true,
+                ..Default::default()
+            },
+            promoted,
+        ),
+        (
+            "a settling",
+            &guess,
+            FactPatch {
+                standing: Some(Standing::Settled),
+                receipt: Some(receipt),
+                ..Default::default()
+            },
+            settled,
+        ),
+        (
+            "a demotion",
+            &said,
+            FactPatch {
+                provenance: Some(Provenance::Inference),
+                ..Default::default()
+            },
+            demoted,
+        ),
+    ];
+    for (name, before, patch, after) in table {
+        let mut fact = before.clone();
+        assert_eq!(apply_fact_patch(&mut fact, &patch), Ok(()), "{name}");
+        assert_eq!(fact, after, "{name}");
+    }
+}
+
+/// **A text edit is read off the claim's newest write, at that revision.** A
+/// caller's own revision that is not the claim's is refused before the text is
+/// looked at.
+#[test]
+fn a_text_edit_reads_the_newest_write_and_its_revision_first() {
+    use super::text_edit::{TextEdit, TextField, read_text_edit};
+
+    let mut first = stored("f1", FactStatus::Active, &[]);
+    first.details = Some("one fish".into());
+    let mut second = first.clone();
+    second.details = Some("two fish".into());
+    let chain = [
+        ClaimWrite::of(&first, 1, None),
+        ClaimWrite::of(&second, 2, None),
+    ];
+    let edit = |find: &str| TextEdit {
+        field: TextField::Details,
+        find: find.into(),
+        replace: "red".into(),
+    };
+
+    let read = read_text_edit(&chain, &first.address(), &edit("two"), Some(2)).expect("current");
+    assert_eq!((read.text.as_str(), read.revision), ("red fish", 2));
+    assert!(matches!(
+        read_text_edit(&chain, &first.address(), &edit("nowhere"), Some(1)),
+        Err(MemoryError::StaleRevision {
+            expected: 1,
+            current: 2,
+            ..
+        })
+    ));
+}

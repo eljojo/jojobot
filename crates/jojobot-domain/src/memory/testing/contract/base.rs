@@ -502,17 +502,10 @@ macro_rules! all_cases {
 
         $m!(facts_carry_a_usable_address($store));
         $m!(update_fact_edits_in_place($store));
-        $m!(an_edit_against_a_stale_revision_is_refused_and_writes_nothing($store));
-        $m!(a_text_edit_lands_on_the_text_it_read_and_is_refused_when_the_claim_moved($store));
-        $m!(an_edit_can_carry_a_new_day_and_omitted_leaves_it_alone($store));
-        $m!(a_refutation_is_an_ordinary_content_edit($store));
 
         $m!(a_hedged_claim_round_trips($store));
         $m!(standing_defaults_to_what_the_provenance_implies($store));
         $m!(a_reopened_claim_reads_back_open($store));
-        $m!(a_patch_moves_only_the_axis_it_names($store));
-        $m!(update_fact_unknown_address_never_creates($store));
-        $m!(update_fact_tells_an_unknown_handle_from_an_empty_entity($store));
 
         $m!(capture_requires_an_existing_edge_object($store));
         $m!(a_rename_and_a_recreated_handle_does_not_hijack_an_edge($store));
