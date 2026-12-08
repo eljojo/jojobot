@@ -1242,6 +1242,62 @@ fn a_duplicates_thought_written_by_another_bots_run_takes_no_seat_in_the_survivo
     }
 }
 
+/// **A merge brings the duplicate's thoughts into the survivor's room, and the
+/// room and the body cap hold against them.** The refusal for the room serves it
+/// by the survivor's handle; the refusal for the cap names the thought where it
+/// is now. A free slot, and a thought exactly at the cap, land.
+#[test]
+fn a_merge_is_judged_by_the_survivors_room_and_body_cap() {
+    let thought = |home: &str, content: &str| ClaimBody {
+        edge: Some(("connection".into(), object("thing:kettle"))),
+        ..claim("f1", home, content, 1)
+    };
+    let merged = |key: &str, limit: &str, held: bool, arriving: &str| {
+        let mut state = replay(&[bot("beta"), bot("eta")].concat());
+        apply(
+            &mut state,
+            &created("r-key", claim("f9", "bot:beta", "a limit", 1)),
+        );
+        apply(&mut state, &write("r-key", "bot:beta", key, 1, limit));
+        if held {
+            apply(&mut state, &created("r-own", thought("bot:beta", "held")));
+        }
+        apply(&mut state, &created("r-new", thought("bot:eta", arriving)));
+        folding(&state, "bot:eta", "bot:beta")
+    };
+    match refused(merged("thought_capacity", "1", true, "arriving")) {
+        MemoryError::MergeOverfillsRoom {
+            subject,
+            live,
+            capacity,
+            incoming,
+            room,
+        } => {
+            assert_eq!(
+                (subject.as_str(), live, capacity, incoming),
+                ("bot:beta", 1, 1, 1)
+            );
+            let served: Vec<String> = room.iter().map(|f| f.address().to_string()).collect();
+            assert_eq!(served, ["bot:beta#f1"]);
+        }
+        other => panic!("expected an overfilled room, got {other:?}"),
+    }
+    merged("thought_capacity", "1", false, "arriving").expect("a free slot takes it");
+    match refused(merged("thought_body_cap", "5", false, "abcdef")) {
+        MemoryError::MergeThoughtTooLong {
+            subject,
+            thought,
+            len,
+            cap,
+        } => assert_eq!(
+            (subject.as_str(), thought.as_str(), len, cap),
+            ("bot:beta", "bot:eta#f1", 6, 5)
+        ),
+        other => panic!("expected a thought over the cap, got {other:?}"),
+    }
+    merged("thought_body_cap", "5", false, "abcde").expect("at the cap it lands");
+}
+
 /// **A chained merge gives no two writes of a key one place on the survivor.** The
 /// account of an earlier merge into the duplicate moves to the survivor, and the new
 /// merge's own account is written beside it: the two hold different places for each key

@@ -1,7 +1,7 @@
 use super::base::{claim_at, read_back};
 use super::support::{add, capture, edit, ensure, other_caller, state, state_patch};
 use super::*;
-use crate::memory::{THOUGHT_BODY_CAP, THOUGHT_CAPACITY};
+use crate::memory::THOUGHT_CAPACITY;
 
 /// **A rhythm is a noun of its own, and it is refused without a parent.**
 ///
@@ -1559,18 +1559,14 @@ pub async fn merge_refuses_a_session_kind_handle_on_either_side(store: &LogMemor
     );
 }
 
-/// **A merge brings the duplicate's thoughts into the survivor's room, and
-/// the room and the body cap hold against them as they hold against a
-/// capture.** A refusal moves nothing, the room rides on it, and a thought
-/// that arrives is judged against the survivor's own cap. The positive halves
-/// sit beside each: a room with space and a thought exactly at the cap land.
-pub async fn a_merge_that_would_overfill_a_room_or_a_body_cap_is_refused(store: &LogMemory) {
+/// **A merge the survivor's room refuses moves nothing.** The room rides on the
+/// refusal, and the duplicate is still a thing of its own.
+pub async fn a_merge_that_would_overfill_a_room_moves_nothing(store: &LogMemory) {
     let bot = EntityId("bot:contract-merge-room".into());
     let gutter = EntityId("thing:the-gutter".into());
     let needle = EntityId("thing:the-air-filter".into());
     let jukebox = EntityId("thing:contract-merge-room-dup".into());
-    let kettle = EntityId("thing:contract-merge-cap-dup".into());
-    for handle in [&bot, &gutter, &needle, &jukebox, &kettle] {
+    for handle in [&bot, &gutter, &needle, &jukebox] {
         ensure(store, handle).await;
     }
     let thought = |home: &EntityId, content: &str, object: &EntityId| NewFact {
@@ -1637,85 +1633,6 @@ pub async fn a_merge_that_would_overfill_a_room_or_a_body_cap_is_refused(store: 
         on_duplicate.iter().any(|f| f.content.contains("jukebox")),
         "the refused merge took the thought off the duplicate: {on_duplicate:?}"
     );
-
-    // A room with space takes the same merge.
-    edit(
-        store,
-        &held.address(),
-        FactPatch {
-            status: Some(FactStatus::Archived),
-            details: Some("no longer earns its slot".into()),
-            ..FactPatch::default()
-        },
-    )
-    .await;
-    store
-        .merge(
-            &jukebox,
-            &bot,
-            None,
-            date(2026, 10, 3),
-            &other_caller(),
-            None,
-        )
-        .await
-        .expect("with one slot free the same merge lands");
-
-    // **The body cap, at its own boundary.** The survivor's cap is five, so a
-    // thought of six is refused and names where it is now; one of five lands.
-    let narrow = EntityId("bot:contract-merge-cap".into());
-    ensure(store, &narrow).await;
-    capture(
-        store,
-        state(NewFact {
-            fields: [(THOUGHT_BODY_CAP.to_string(), "5".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(narrow.clone(), "cap is five", date(2026, 10, 4))
-        }),
-    )
-    .await;
-    let long = capture(store, thought(&kettle, "abcdef", &needle)).await;
-    let refused = store
-        .merge(
-            &kettle,
-            &narrow,
-            None,
-            date(2026, 10, 5),
-            &other_caller(),
-            None,
-        )
-        .await
-        .expect_err("a merge that lands a thought over the cap must be refused");
-    match refused {
-        MemoryError::MergeThoughtTooLong {
-            subject,
-            thought,
-            len,
-            cap,
-        } => {
-            assert_eq!(
-                (subject, thought, len, cap),
-                (narrow.to_string(), long.address().to_string(), 6, 5),
-                "the refusal must name the thought where it is now"
-            );
-        }
-        other => panic!("expected MergeThoughtTooLong, got {other:?}"),
-    }
-    let fits = EntityId("thing:contract-merge-cap-fits".into());
-    ensure(store, &fits).await;
-    capture(store, thought(&fits, "abcde", &needle)).await;
-    store
-        .merge(
-            &fits,
-            &narrow,
-            None,
-            date(2026, 10, 6),
-            &other_caller(),
-            None,
-        )
-        .await
-        .expect("a thought exactly at the cap lands");
 }
 
 /// **Testimony is rewritten in place only by the session that wrote it.**

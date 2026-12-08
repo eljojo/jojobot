@@ -603,7 +603,7 @@ macro_rules! all_cases {
         $m!(a_second_archive_is_refused_not_overwritten($store));
 
         $m!(merge_refuses_a_session_kind_handle_on_either_side($store));
-        $m!(a_merge_that_would_overfill_a_room_or_a_body_cap_is_refused($store));
+        $m!(a_merge_that_would_overfill_a_room_moves_nothing($store));
         $m!(a_retraction_and_a_merge_record_the_session_that_made_them($store));
         $m!(an_archive_with_a_reason_keeps_the_details_and_records_the_reason($store));
         $m!(a_claim_is_a_thought_of_its_home_by_one_test_on_a_bot_and_on_anything_else($store));
