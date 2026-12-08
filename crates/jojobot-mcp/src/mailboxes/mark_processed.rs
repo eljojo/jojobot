@@ -78,7 +78,6 @@ pub struct MarkProcessedArgs {
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, mark_processed.
     pub(crate) async fn mark_processed(
         &self,
         Parameters(args): Parameters<MarkProcessedArgs>,

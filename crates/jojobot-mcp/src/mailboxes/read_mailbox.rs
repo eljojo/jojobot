@@ -225,7 +225,6 @@ impl Jojobot {
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, read_mailbox.
     pub(crate) async fn read_mailbox(
         &self,
         Parameters(args): Parameters<ReadMailboxArgs>,
