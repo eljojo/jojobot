@@ -619,6 +619,100 @@ mod tests {
         );
     }
 
+    async fn retirement_native_core(batch: bool) {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        owning(&handler, "gamma").await;
+        let mut ids = Vec::new();
+        for content in ["alpha", "beta"] {
+            let sent = send(&handler, "otto", "gamma", content).await;
+            ids.push(sent["id"].as_str().unwrap().to_string());
+        }
+        let delivered = served(&handler, "read_mailbox", json!({"sid": reader})).await;
+        assert_eq!(delivered["count"], 2, "{delivered}");
+        let mut args = json!({"sid": reader, "notes": "done"});
+        if batch {
+            args["message_ids"] = json!(ids);
+        } else {
+            args["message_id"] = ids[0].clone().into();
+        }
+        let request = serde_json::from_value(json!({
+            "name": "mark_processed", "arguments": args,
+        }))
+        .unwrap();
+        let body = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: 0,
+                            ceiling: 1,
+                        }),
+                        async {
+                            let result = handler
+                                .mark_processed(Parameters(serde_json::from_value(args).unwrap()))
+                                .await
+                                .unwrap();
+                            let candidates = json_of(&result);
+                            if batch {
+                                assert_eq!(candidates["processed"], 2, "{candidates}");
+                            } else {
+                                assert_eq!(candidates["state"], "processed", "{candidates}");
+                            }
+                            assert!(
+                                candidates.get("over_budget").is_none(),
+                                "native retirement candidates: {candidates}"
+                            );
+                            let mut answered = result.into();
+                            crate::held::mark_call(&mut answered, "mark_processed", false);
+                            handler.finish(&mut answered, Some(&reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the retirement completes");
+                            };
+                            json_of(&result)
+                        },
+                    )
+                    .await
+            })
+            .await;
+        let mut counted = body.clone();
+        let over = counted.as_object_mut().unwrap().remove("over_budget");
+        assert_eq!(
+            over,
+            Some(crate::answer::served_len(&counted).into()),
+            "{body}"
+        );
+        let retired = if batch { &ids[..] } else { &ids[..1] };
+        for id in retired {
+            let read = served(
+                &handler,
+                "read_message",
+                json!({
+                    "sid": reader, "message_id": id,
+                }),
+            )
+            .await;
+            assert_eq!(read["state"], "processed", "{read}");
+            assert_eq!(read["notes"], "done", "{read}");
+        }
+    }
+
+    #[tokio::test]
+    async fn s6_retirement_single_keeps_native_core_until_final_selection() {
+        retirement_native_core(false).await;
+    }
+
+    #[tokio::test]
+    async fn s6_retirement_batch_keeps_native_core_until_final_selection() {
+        retirement_native_core(true).await;
+    }
+
     #[tokio::test]
     async fn s6_mail_poll_keeps_native_core_until_final_selection() {
         use crate::answer::compose::Budget;
