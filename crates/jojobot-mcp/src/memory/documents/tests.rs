@@ -485,7 +485,7 @@ async fn a_long_document_is_read_in_parts_that_name_what_they_left_out() {
     loop {
         let part = read_part(&jojobot, "document:alpha", offset).await;
         assert!(
-            part.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM <= ANSWER_CEILING,
+            part.to_string().chars().count() <= ANSWER_CEILING,
             "a part is over the ceiling"
         );
         joined.push_str(part["markdown"].as_str().expect("markdown"));

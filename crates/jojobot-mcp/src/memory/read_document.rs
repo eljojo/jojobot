@@ -4,6 +4,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::documents::{live_sections, section_text};
+use super::receipt_owner::TeachingSelection;
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
 use jojobot_domain::memory::document;
@@ -153,30 +154,16 @@ impl Jojobot {
             }
         }
 
-        // Each section is charged what it adds to the served `markdown` and
-        // `addresses`: its text as the JSON string it rides in, and its address.
-        // The page serves the addresses; the text is read back from the kept ones.
+        // The frame joins the selected sections before each trial is measured.
         let texts: std::collections::HashMap<String, String> = live[offset..]
             .iter()
             .map(|held| (held.fact.address().to_string(), section_text(held)))
             .collect();
         let items: Vec<PageItem> = live[offset..]
             .iter()
-            .map(|held| {
-                let address = held.fact.address().to_string();
-                let text = &texts[&address];
-                let cost = serde_json::Value::from(text.as_str())
-                    .to_string()
-                    .chars()
-                    .count()
-                    - 2
-                    + answer::served_len(&serde_json::Value::from(address.as_str()));
-                PageItem::new(serde_json::Value::from(address)).served_as(cost)
-            })
+            .map(|held| PageItem::new(serde_json::Value::from(held.fact.address().to_string())))
             .collect();
-        body["markdown"] = "".into();
-        // The pointer to the next part is reserved at its widest.
-        body["next_offset"] = usize::MAX.into();
+        let total = live.len();
         let page = Layer::items(
             "addresses",
             Kind::Core,
@@ -187,29 +174,25 @@ impl Jojobot {
                 what: "sections",
                 offset,
                 limit: usize::MAX,
-                total: live.len(),
+                total,
                 not_shown: "not_shown",
                 by_id: None,
             },
-        );
-        let mut body = answer::compose_read(&Answer::new(body, vec![page])).served;
-        let shown: Vec<String> = body["addresses"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|address| address.as_str().map(str::to_string))
-            .collect();
-        body["markdown"] = shown
-            .iter()
-            .map(|address| texts[address].as_str())
-            .collect::<String>()
-            .into();
-        let end = offset + shown.len();
-        if end < live.len() {
-            body["next_offset"] = end.into();
-        } else if let Some(served) = body.as_object_mut() {
-            served.remove("next_offset");
-        }
+        )
+        .with_frame(move |fields, selected| {
+            let markdown: String = selected
+                .iter()
+                .map(|address| texts[address.as_str().expect("a section address")].as_str())
+                .collect();
+            fields.insert("markdown".into(), markdown.into());
+            let end = offset + selected.len();
+            if end < total {
+                fields.insert("next_offset".into(), end.into());
+            } else {
+                fields.remove("next_offset");
+            }
+        });
+        let body = TeachingSelection::answer(Answer::new(body, vec![page])).before_delivery();
         json_result(&body)
     }
 }
