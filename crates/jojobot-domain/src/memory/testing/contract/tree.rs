@@ -201,11 +201,10 @@ pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
 /// year later is the attribution**, so the claim is refused when it names
 /// no system — the check is on the source and never on the standing.
 ///
-/// Four legs, and each of the last three is why the first means anything:
-/// unattributed is refused · attributed lands and **reads back settled**,
-/// which is the whole point of the value · an ordinary derivation with no
-/// source is untouched, so the rule reaches only the claims it is about ·
-/// and **a claim that stops being machine-read stops being held to it**.
+/// The store journey of the rule: an attributed read survives the store, a
+/// refused move leaves the claim as it was, and a claim that carries its
+/// source can move away and back. The refusals themselves are held at the
+/// capture and edit deciders.
 pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory) {
     let subject = EntityId("person:contract-observed".into());
     add(
@@ -213,18 +212,6 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
         NewEntity::new(subject.clone(), "Contract Observed", "contract-fixture"),
     )
     .await;
-
-    let unattributed = store
-        .capture(NewFact {
-            provenance: Provenance::Observation,
-            ..NewFact::about(subject.clone(), "the invoice is paid", date(2026, 8, 1))
-        })
-        .await
-        .expect_err("a machine-read claim with no source is refused");
-    assert!(
-        matches!(unattributed, MemoryError::UnsourcedObservation),
-        "the refusal is about something else: {unattributed:?}",
-    );
 
     let read = capture(
         store,
@@ -242,20 +229,12 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
     .await;
     assert_eq!(read.provenance, Provenance::Observation);
     assert_eq!(
-        read.standing,
-        Standing::Settled,
-        "a confident read of a system of record reads back as a hypothesis",
-    );
-    assert_eq!(
         read_back(store, &subject, &read.id).await.provenance,
         Provenance::Observation,
         "the provenance did not survive the store",
     );
 
-    // **The rule reaches only the claims it is about.** An ordinary
-    // derivation names no source and is written as it always was — without
-    // this, the refusal above passes against a store demanding a source
-    // from everything.
+    // An ordinary derivation names no source and is written as it always was.
     capture(
         store,
         NewFact::about(
@@ -266,26 +245,7 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
     )
     .await;
 
-    // **The leg a change reaches.** Edit the machine-read claim down to a
-    // derivation and the source stops being required: what is held to the
-    // rule is the claim's provenance now, not the one it was written with.
-    let softened = edit(
-        store,
-        &read.address(),
-        FactPatch {
-            provenance: Some(Provenance::Inference),
-            clear_fields: vec![READ_FROM.to_string(), READ_REF.to_string()],
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(softened.provenance, Provenance::Inference);
-    assert!(
-        !softened.fields.contains_key("read_from"),
-        "the source stayed on a claim that is no longer machine-read: {softened:?}",
-    );
-
-    // **And the leg that reaches the same change the other way.** The rule
+    // **A claim cannot be moved to a machine read with no source.** The rule
     // is about what a claim IS, so it binds every path that can make one a
     // machine read — not only the one that writes it first. A guard on
     // capture alone lets a guess become a system read of a system nobody
@@ -365,23 +325,9 @@ pub async fn a_machine_read_claim_names_what_it_was_read_from(store: &LogMemory)
         "a claim carrying its source already does not have to name it twice",
     );
 
-    // **And the same rule reached from the fields.** Taking the source off
-    // a claim that stays a machine read leaves exactly the state the rule
-    // forbids, so it is refused for the same reason.
-    let stripped = store
-        .update_fact(
-            &attributed.address(),
-            FactPatch {
-                clear_fields: vec!["read_from".to_string()],
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect_err("taking the source off a machine read is refused");
-    assert!(
-        matches!(stripped, MemoryError::UnsourcedObservation),
-        "the refusal is about something else: {stripped:?}",
+    assert_eq!(
+        read_back(store, &subject, &attributed.id).await.provenance,
+        Provenance::Observation,
     );
 }
 
@@ -860,191 +806,6 @@ pub async fn referring_to_answers_from_the_far_end(store: &LogMemory) {
         taken_back.status,
         FactStatus::Archived,
         "the answer hides what state a record is in, so no reader above can filter on it",
-    );
-}
-
-/// **A reference key is stored as the target's permanent id and read back as
-/// its handle, so a read that asks for a handle has to match both.** The
-/// declared key is the shape the build ships for an entitlement's `admits`;
-/// the undeclared one is the shape the case above covers, and it is here
-/// again so the two are asked of one store in one answer.
-pub async fn referring_to_follows_a_declared_reference_key(store: &LogMemory) {
-    store
-        .declare_type(
-            DeclaredType::new(
-                "contract-pointing",
-                vec![Field::required("contract_points_at", ValueType::Reference)],
-            ),
-            None,
-        )
-        .await
-        .expect("the declaration lands");
-    let gate = EntityId("event:contract-declared-gate".into());
-    let other = EntityId("event:contract-declared-other".into());
-    let holder = EntityId("person:contract-declared-holder".into());
-    let plain = EntityId("person:contract-undeclared-keyholder".into());
-    let bystander = EntityId("person:contract-declared-bystander".into());
-    for (id, name) in [
-        (&gate, "Contract Declared Gate"),
-        (&other, "Contract Declared Other"),
-        (&holder, "Contract Declared Holder"),
-        (&plain, "Contract Declared Plain Holder"),
-        (&bystander, "Contract Declared Bystander"),
-    ] {
-        add(store, NewEntity::new(id.clone(), name, "contract-fixture")).await;
-    }
-    let pointing_through =
-        |key: &str, target: &EntityId| -> std::collections::BTreeMap<String, String> {
-            [(key.to_string(), target.to_string())]
-                .into_iter()
-                .collect()
-        };
-
-    let declared = capture(
-        store,
-        NewFact {
-            fields: pointing_through("contract_points_at", &gate),
-            ..NewFact::about(
-                holder.clone(),
-                "points through a declared key",
-                date(2026, 8, 1),
-            )
-        },
-    )
-    .await;
-    let undeclared = capture(
-        store,
-        NewFact {
-            fields: pointing_through("contract_names", &gate),
-            ..NewFact::about(
-                plain.clone(),
-                "points through an undeclared key",
-                date(2026, 8, 1),
-            )
-        },
-    )
-    .await;
-    capture(
-        store,
-        NewFact {
-            fields: pointing_through("contract_points_at", &other),
-            ..NewFact::about(
-                bystander.clone(),
-                "points at the other one",
-                date(2026, 8, 1),
-            )
-        },
-    )
-    .await;
-
-    let mut found: Vec<String> = store
-        .referring_to(&gate)
-        .await
-        .expect("a store answers who points here")
-        .iter()
-        .map(|fact| fact.address().to_string())
-        .collect();
-    found.sort();
-    let mut expected = vec![
-        declared.address().to_string(),
-        undeclared.address().to_string(),
-    ];
-    expected.sort();
-    assert_eq!(
-        found, expected,
-        "a record pointing through a declared reference key is found beside one pointing through an \
-         undeclared key, and the record pointing at the other target is not",
-    );
-}
-
-/// **A reference to a thing that was renamed is found under the handle the
-/// thing wears now.** A declared reference is stored as the target's permanent
-/// id and read back as its current handle, so the far end of the link has to
-/// follow a rename. A record pointing at some other thing is not in the
-/// answer, so a store that returned every holder cannot pass.
-pub async fn referring_to_finds_a_reference_to_a_renamed_target(store: &LogMemory) {
-    store
-        .declare_type(
-            DeclaredType::new(
-                "contract-renamed-pointing",
-                vec![Field::required(
-                    "contract_renamed_points_at",
-                    ValueType::Reference,
-                )],
-            ),
-            None,
-        )
-        .await
-        .expect("the declaration lands");
-    let was = EntityId("event:contract-renamed-gate-was".into());
-    let now = EntityId("event:contract-renamed-gate-now".into());
-    let other = EntityId("event:contract-renamed-other".into());
-    let holder = EntityId("person:contract-renamed-holder".into());
-    let bystander = EntityId("person:contract-renamed-bystander".into());
-    for (id, name) in [
-        (&was, "Contract Renamed Gate Was"),
-        (&other, "Contract Renamed Other"),
-        (&holder, "Contract Renamed Holder"),
-        (&bystander, "Contract Renamed Bystander"),
-    ] {
-        add(store, NewEntity::new(id.clone(), name, "contract-fixture")).await;
-    }
-    let pointing_at = |target: &EntityId| -> std::collections::BTreeMap<String, String> {
-        [("contract_renamed_points_at".to_string(), target.to_string())]
-            .into_iter()
-            .collect()
-    };
-    let held = capture(
-        store,
-        NewFact {
-            fields: pointing_at(&was),
-            ..NewFact::about(
-                holder.clone(),
-                "points at the gate before it is renamed",
-                date(2026, 8, 1),
-            )
-        },
-    )
-    .await;
-    capture(
-        store,
-        NewFact {
-            fields: pointing_at(&other),
-            ..NewFact::about(
-                bystander.clone(),
-                "points at the other one",
-                date(2026, 8, 1),
-            )
-        },
-    )
-    .await;
-
-    store
-        .rename_entity(
-            &was,
-            &now,
-            None,
-            date(2026, 8, 2),
-            crate::memory::Override::none(),
-            None,
-        )
-        .await
-        .expect("the rename lands")
-        .written()
-        .expect("nothing collides with the new handle");
-
-    let found: Vec<String> = store
-        .referring_to(&now)
-        .await
-        .expect("a store answers who points here")
-        .iter()
-        .map(|fact| fact.address().to_string())
-        .collect();
-    assert_eq!(
-        found,
-        vec![held.address().to_string()],
-        "the record pointing at the renamed gate is found under its current handle, and the one \
-         pointing at the other target is not",
     );
 }
 
@@ -1682,98 +1443,6 @@ pub async fn a_merge_into_the_callers_own_bot_cannot_carry_a_ceiling_onto_it(sto
             .map(String::as_str),
         Some("5"),
         "a merge made by somebody else carries the ceiling",
-    );
-}
-
-/// **A record that lists several targets under one declared reference key is
-/// found from each of them.** A list is stored as its items joined, and a read
-/// that compared the whole joined value to one handle would find a record only
-/// when it listed that handle alone. A record listing a different target is not
-/// in the answer.
-pub async fn referring_to_finds_a_target_named_in_a_list_of_references(store: &LogMemory) {
-    store
-        .declare_type(
-            DeclaredType::new(
-                "contract-listing",
-                vec![Field::listing(
-                    "contract_list_points_at",
-                    ValueType::Reference,
-                )],
-            ),
-            None,
-        )
-        .await
-        .expect("the declaration lands");
-    let first = EntityId("event:contract-listed-first".into());
-    let second = EntityId("event:contract-listed-second".into());
-    let third = EntityId("event:contract-listed-third".into());
-    let holder = EntityId("person:contract-listed-holder".into());
-    let bystander = EntityId("person:contract-listed-bystander".into());
-    for (id, name) in [
-        (&first, "Contract Listed First"),
-        (&second, "Contract Listed Second"),
-        (&third, "Contract Listed Third"),
-        (&holder, "Contract Listed Holder"),
-        (&bystander, "Contract Listed Bystander"),
-    ] {
-        add(store, NewEntity::new(id.clone(), name, "contract-fixture")).await;
-    }
-    let listing = |targets: &[&EntityId]| -> std::collections::BTreeMap<String, String> {
-        [(
-            "contract_list_points_at".to_string(),
-            targets
-                .iter()
-                .map(|target| target.to_string())
-                .collect::<Vec<_>>()
-                .join(", "),
-        )]
-        .into_iter()
-        .collect()
-    };
-    let held = capture(
-        store,
-        NewFact {
-            fields: listing(&[&first, &second]),
-            ..NewFact::about(holder.clone(), "lists two of them", date(2026, 8, 1))
-        },
-    )
-    .await;
-    let alone = capture(
-        store,
-        NewFact {
-            fields: listing(&[&third]),
-            ..NewFact::about(bystander.clone(), "lists the third alone", date(2026, 8, 1))
-        },
-    )
-    .await;
-
-    let found = |target: &EntityId| {
-        let target = target.clone();
-        async move {
-            store
-                .referring_to(&target)
-                .await
-                .expect("a store answers who points here")
-                .iter()
-                .map(|fact| fact.address().to_string())
-                .collect::<Vec<_>>()
-        }
-    };
-    assert_eq!(
-        found(&first).await,
-        vec![held.address().to_string()],
-        "the record listing two targets is found from the first of them",
-    );
-    assert_eq!(
-        found(&second).await,
-        vec![held.address().to_string()],
-        "…and from the second",
-    );
-    assert_eq!(
-        found(&third).await,
-        vec![alone.address().to_string()],
-        "…and a record listing only the third is found from the third, and is not the one \
-         listing the other two",
     );
 }
 

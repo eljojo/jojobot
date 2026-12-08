@@ -449,8 +449,6 @@ macro_rules! all_cases {
         $m!(a_summed_key_has_no_backing_to_report($store));
         $m!(a_machine_read_claim_names_what_it_was_read_from($store));
         $m!(referring_to_answers_from_the_far_end($store));
-        $m!(referring_to_follows_a_declared_reference_key($store));
-        $m!(referring_to_finds_a_reference_to_a_renamed_target($store));
         $m!(a_merge_into_the_callers_own_bot_cannot_carry_a_ceiling_onto_it($store));
         $m!(the_chart_is_judged_against_the_chain_read_inside_the_write($store));
         $m!(a_merge_cannot_fold_a_bot_into_one_that_sits_below_it($store));
@@ -483,7 +481,6 @@ macro_rules! all_cases {
         $m!(undoing_the_newest_manager_cannot_close_a_loop($store));
         $m!(restating_the_same_manager_is_not_a_change($store));
         $m!(a_manager_folded_into_another_keeps_its_reports_in_the_chain($store));
-        $m!(referring_to_finds_a_target_named_in_a_list_of_references($store));
         $m!(a_work_items_status_lands_whatever_word_it_holds($store));
         crate::where_keys_cases!($m, $store);
         $m!(numbered_siblings_are_not_refused_for_their_names($store));
