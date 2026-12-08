@@ -339,9 +339,10 @@ async fn no_agent_facing_text_says_a_kind_holds_a_thing_to_nothing() {
 /// saying a thing's fields are the fields of every RECORD about it, folded
 /// together — the union of its records' keys — describes a different store. An
 /// agent reading that concludes that clearing a key on one record leaves the
-/// key alive from another, and plans a write on that basis. The shipped contract says which system exists: two records
-/// projecting `{chain_wear: 9}` and `{}`, and the thing does not hold the key
-/// (`a_cleared_key_is_not_resurrected_by_an_older_record`).
+/// key alive from another, and plans a write on that basis. The shipped contract
+/// says which system exists: a clear sent to the claim that backs a value takes
+/// the key off the thing, though an older claim wrote it too
+/// (`a_clear_on_an_older_claim_leaves_the_value_and_one_on_the_backing_claim_takes_the_key_off`).
 ///
 /// `no_agent_facing_text_teaches_the_store` cannot reach this one. That guard
 /// sweeps for retired WORDS, and every word in the false sentence is current —
