@@ -669,10 +669,6 @@ fn testimony_fixture_words_do_not_gender_the_speaker() {
             "crates/jojobot-mcp/src/memory/recall/tests.rs",
             "a_read_can_ask_who_backs_the_value_it_is_about_to_act_on",
         ),
-        (
-            "crates/jojobot-domain/src/memory/testing/contract/tree.rs",
-            "a_folded_value_says_who_backs_it",
-        ),
     ];
     let mut unattached = Vec::new();
     for (path, case) in fixtures {
