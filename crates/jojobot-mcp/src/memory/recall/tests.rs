@@ -1871,7 +1871,6 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-inked",
         "contract-hijack-subject",
         "contract-injector",
-        "contract-late-edge",
         "contract-lineage",
         "contract-listed-pointer-alpha",
         "contract-many-labelled",
