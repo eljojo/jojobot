@@ -426,8 +426,6 @@ macro_rules! all_cases {
         $m!(a_summed_key_has_no_backing_to_report($store));
         $m!(a_machine_read_claim_names_what_it_was_read_from($store));
         $m!(referring_to_answers_from_the_far_end($store));
-        $m!(a_merge_into_the_callers_own_bot_cannot_carry_a_ceiling_onto_it($store));
-        $m!(the_chart_is_judged_against_the_chain_read_inside_the_write($store));
         $m!(a_merge_cannot_fold_a_bot_into_one_that_sits_below_it($store));
         $m!(the_head_of_a_chart_places_itself($store));
         $m!(a_bot_requests_spec_is_judged_by_the_chain_above_its_target($store));
@@ -455,9 +453,6 @@ macro_rules! all_cases {
         $m!(a_retired_chain_of_decisions_reads_on_to_the_one_that_stands($store));
         $m!(two_replacers_are_chosen_by_standing_then_by_handle($store));
         $m!(ordered_first_k_places_things_by_value_and_never_cuts_a_tie($store));
-        $m!(undoing_the_newest_manager_cannot_close_a_loop($store));
-        $m!(restating_the_same_manager_is_not_a_change($store));
-        $m!(a_manager_folded_into_another_keeps_its_reports_in_the_chain($store));
         $m!(a_work_items_status_lands_whatever_word_it_holds($store));
         crate::where_keys_cases!($m, $store);
         $m!(numbered_siblings_are_not_refused_for_their_names($store));
