@@ -707,4 +707,6 @@ mod done_needs_tests;
 #[cfg(test)]
 mod patch_tests;
 #[cfg(test)]
+mod status_word_tests;
+#[cfg(test)]
 mod tests;
