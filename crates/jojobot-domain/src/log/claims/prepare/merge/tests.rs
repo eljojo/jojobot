@@ -1458,3 +1458,126 @@ fn a_duplicates_ceiling_is_refused_when_the_survivor_is_the_callers_own_bot() {
     }
     merging_into_own(&state, "lisa").expect("a duplicate that holds none still merges");
 }
+
+/// One claim of `slug` filed as `record` under `label`, as `body` shapes it.
+fn said(record: &str, label: &str, slug: &str, body: impl FnOnce(&mut ClaimBody)) -> ClaimEvent {
+    let mut said = claim(label, &format!("thing:{slug}"), record, 1);
+    body(&mut said);
+    created(record, said)
+}
+
+/// A write by `slug` of `key` naming `targets`, kept as the marks a store keeps.
+fn names(slug: &str, key: &str, targets: &[&str]) -> Vec<ClaimEvent> {
+    let (record, home) = (format!("r-{slug}"), format!("thing:{slug}"));
+    let ids: Vec<String> = targets.iter().map(|t| format!("thing:{t}")).collect();
+    let value: Vec<String> = ids.iter().map(|id| format!("@#{id}")).collect();
+    let ClaimEvent::FieldWritten {
+        record: id,
+        subject,
+        key,
+        ordinal,
+        class,
+        write,
+        ..
+    } = write(&record, &home, key, 1, &value.join(", "))
+    else {
+        unreachable!("a write is a field written");
+    };
+    vec![
+        said(&record, "f1", slug, |_| {}),
+        ClaimEvent::FieldWritten {
+            record: id,
+            subject,
+            key,
+            ordinal,
+            class,
+            write,
+            targets: ids.iter().map(|id| object(id)).collect(),
+        },
+    ]
+}
+
+/// **Every pointer at a folded thing is served as its survivor**: a child's
+/// parent, a claim's edge, refs and lineage, and a field or list that names it.
+/// A list that named both sides names the survivor once, where the first of them
+/// stood. What pointed elsewhere is served as it was.
+#[test]
+fn every_pointer_at_a_folded_thing_is_served_as_its_survivor() {
+    use crate::log::claims::tests::record;
+    let mut events: Vec<ClaimEvent> = [
+        "alpha", "beta", "gamma", "delta", "middle", "both", "neither", "single", "aside",
+    ]
+    .iter()
+    .flat_map(|slug| thing(slug, None))
+    .collect();
+    events.extend(thing("child", Some("alpha")));
+    events.extend([
+        said("r-moves", "f1", "alpha", |_| {}),
+        said("r-stays", "f1", "beta", |_| {}),
+        said("r-built", "f1", "gamma", |c| {
+            c.derived_from = Some(record("r-moves"));
+            c.edge = Some(("connection".into(), object("thing:alpha")));
+            c.refs = vec![object("thing:alpha")];
+        }),
+        said("r-steady", "f2", "gamma", |c| {
+            c.derived_from = Some(record("r-stays"));
+        }),
+        said("r-alone", "f3", "gamma", |_| {}),
+    ]);
+    events.extend(names("single", "points_at", &["alpha"]));
+    events.extend(names("aside", "points_at", &["delta"]));
+    events.extend(names("middle", "list", &["gamma", "alpha", "delta"]));
+    events.extend(names("both", "list", &["alpha", "gamma", "beta"]));
+    events.extend(names("neither", "list", &["gamma", "delta"]));
+    let mut state = replay(&events);
+
+    let plan = merging(&state).expect("the merge lands");
+    apply(
+        &mut state,
+        &ClaimEvent::ObjectsMerged {
+            folded: plan.folded.clone(),
+            survivor: plan.survivor.clone(),
+            records: plan.records,
+            writes: plan.writes,
+        },
+    );
+
+    let fact = |id: &str| state.fact(&record(id)).expect("the claim is held");
+    let built = fact("r-built");
+    assert_eq!(built.edge.map(|e| e.object), Some(handle("beta")), "edge");
+    assert_eq!(built.refs, vec![handle("beta")], "refs");
+    let moved = fact("r-moves").address();
+    assert_eq!(moved.home, handle("beta"), "the source moved");
+    assert_ne!(moved, fact("r-stays").address(), "under its own label");
+    assert_eq!(built.derived_from, Some(moved), "the moved source");
+    assert_eq!(
+        fact("r-steady").derived_from,
+        Some(fact("r-stays").address()),
+        "a source the merge did not move"
+    );
+    assert_eq!(fact("r-alone").derived_from, None, "no source");
+
+    let listing = state.listing();
+    let children: Vec<&EntityId> = crate::memory::children_in(&listing, &handle("beta"))
+        .into_iter()
+        .map(|row| &row.id)
+        .collect();
+    assert_eq!(children, vec![&handle("child")], "parent");
+
+    for (holder, key, served) in [
+        ("single", "points_at", &["beta"][..]),
+        ("aside", "points_at", &["delta"]),
+        ("middle", "list", &["gamma", "beta", "delta"]),
+        ("both", "list", &["beta", "gamma"]),
+        ("neither", "list", &["gamma", "delta"]),
+    ] {
+        let links: Vec<EntityId> = served.iter().map(|slug| handle(slug)).collect();
+        let text: Vec<&str> = links.iter().map(|link| link.0.as_str()).collect();
+        let text = text.join(", ");
+        let record = fact(&format!("r-{holder}"));
+        assert_eq!(record.fields.get(key), Some(&text), "{holder}: the claim");
+        assert_eq!(record.field_links.get(key), Some(&links), "{holder}: links");
+        let held = state.fields_served(&object(&format!("thing:{holder}")), &[]);
+        assert_eq!(held.get(key), Some(&text), "{holder}: the thing");
+    }
+}

@@ -49,22 +49,6 @@ pub(super) async fn read_back(store: &LogMemory, subject: &EntityId, id: &FactId
         .unwrap_or_else(|| panic!("recall must return the captured fact (id {id})"))
 }
 
-/// **The claim an address names, or nothing** — followed the ordinary way,
-/// through a recall of the doc the address points into.
-///
-/// This is what "a pointer resolves" means to a caller: it has an address
-/// and nothing else, so it goes to the home and looks for the id. **It
-/// re-computes no part of the answer** — a case that worked out for itself
-/// where a claim ought to have ended up would stay green over a store that
-/// put it somewhere else.
-pub(super) async fn claim_at(store: &LogMemory, address: &FactAddress) -> Option<Fact> {
-    store
-        .recall(&address.home)
-        .await
-        .ok()
-        .and_then(|facts| facts.into_iter().find(|f| f.id == address.local))
-}
-
 /// **What the thing IS**, read the way the served answer reads it: one
 /// dense row, folded, off the store rather than off records the caller
 /// folded for itself.
@@ -415,12 +399,9 @@ macro_rules! all_cases {
 
         $m!(a_claim_carries_when_it_was_taken_in($store));
         $m!(folding_a_duplicate_makes_the_split_answer_whole($store));
-        $m!(a_fold_carries_the_lineage_that_points_at_what_it_moved($store));
         $m!(a_fold_names_the_duplicates_names_on_the_survivor_and_moves_none($store));
         $m!(a_fold_repoints_a_pointer_wearing_a_former_handle_of_the_folded_side($store));
         $m!(a_survivor_renamed_after_a_fold_is_not_a_near_miss_of_its_folded_side($store));
-        $m!(a_fold_repoints_a_reference_field_naming_the_folded_side($store));
-        $m!(a_fold_repoints_a_list_of_references_and_names_the_survivor_once($store));
         $m!(a_walk_from_a_folded_handle_says_where_it_went($store));
         $m!(a_merge_reads_back_as_an_event_with_its_session_and_the_claim_map($store));
         $m!(two_documents_merged_leave_one_document_holding_both_in_order($store));
