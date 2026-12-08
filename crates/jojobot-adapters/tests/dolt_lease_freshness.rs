@@ -109,6 +109,14 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         matches!(rival, Err(MemoryError::RoleTaken { .. })),
         "the rival took a role whose holder renewed minutes ago: {rival:?}"
     );
+    let held = memory
+        .reads
+        .at(|state| {
+            let object = state.resolve(role.as_str()).expect("the role is held");
+            state.fields(object, &state.declared_types_shared())[ROLE_HOLDER].clone()
+        })
+        .expect("the State reads");
+    assert_eq!(held, "delta", "a refused claim lands nothing");
     memory
         .store
         .heartbeat_home()

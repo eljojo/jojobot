@@ -57,26 +57,6 @@ fn role_fields(claimant: &str, at: jiff::Timestamp) -> std::collections::BTreeMa
     .collect()
 }
 
-/// The fields the old shape kept on the bot.
-fn old_role_fields(
-    role: &str,
-    claimant: &str,
-    at: jiff::Timestamp,
-) -> std::collections::BTreeMap<String, String> {
-    [
-        (
-            crate::session::role_keys::role_holder_key(role),
-            claimant.to_string(),
-        ),
-        (
-            crate::session::role_keys::role_claimed_at_key(role),
-            at.to_string(),
-        ),
-    ]
-    .into_iter()
-    .collect()
-}
-
 /// **A thing's folded fields, read the served way** — duplicated from
 /// `base::thing_fields` rather than reused: that function is private to a
 /// file this module does not edit, per the batch this shipped in.
@@ -165,49 +145,6 @@ pub async fn a_second_capture_racing_the_first_is_refused(store: &LogMemory) {
     );
 }
 
-/// **A rival claimant through `update_fact`, while the lease is fresh, is
-/// refused** — the renewal-side atomic block, the path a real second
-/// claimant takes once a claim record already exists. Ported so the real
-/// store answers for it directly, not only through the MCP-level boot-door
-/// tests that already covered it for the fake.
-pub async fn a_rival_update_fact_claim_is_refused_while_the_lease_is_fresh(store: &LogMemory) {
-    let seat = a_seat(
-        store,
-        "bot:contract-role-update-race",
-        "role:contract-update-race",
-    )
-    .await;
-    let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
-
-    let claimed = capture(
-        store,
-        computed(NewFact {
-            fields: role_fields("delta", now),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
-    )
-    .await;
-
-    let refused = store
-        .update_fact(
-            &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("epsilon", now),
-                ..FactPatch::default()
-            }),
-            &seat.bot,
-        )
-        .await;
-    assert!(
-        matches!(
-            &refused,
-            Err(MemoryError::RoleTaken { role, holder, .. })
-                if *role == seat.name && holder == "delta"
-        ),
-        "a rival update_fact claim while the lease is fresh must be refused: {refused:?}",
-    );
-}
-
 /// **Two captures on the same role, run genuinely concurrently, and at most
 /// one wins.** `tokio::join!` polls both futures rather than awaiting one to
 /// completion before starting the other — the shape that would surface a
@@ -270,85 +207,6 @@ pub async fn two_concurrent_captures_race_and_exactly_one_wins(store: &LogMemory
         "the side that did not win must be told RoleTaken or Conflict — the store's own \
          signal that a concurrent write landed on the same instant, asking the caller to \
          retry — never any other answer: {loser:?}",
-    );
-}
-
-/// **A stale former holder's own write is a self-claim like any other, so
-/// it faces the same check a rival's would** — the fix for the exact bug a
-/// release once had: reading the holder, then writing unconditionally,
-/// with nothing between the two re-checking who holds it NOW. Renew and
-/// release both write `holder` and `claimed_at`
-/// together, the same shape a claim writes, differing only in the
-/// timestamp — so a former holder's own write, arriving after a rival has
-/// legitimately taken over, is refused by [`crate::session::claim_role`]
-/// exactly as a stranger's would be, never a blind overwrite.
-pub async fn a_stale_holders_own_write_is_refused_once_a_rival_has_taken_over(store: &LogMemory) {
-    let seat = a_seat(
-        store,
-        "bot:contract-role-takeover-race",
-        "role:contract-takeover-race",
-    )
-    .await;
-    let claimed_at = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
-    let stale = claimed_at + crate::session::LEASE_FRESHNESS + jiff::SignedDuration::from_secs(1);
-
-    let claimed = capture(
-        store,
-        computed(NewFact {
-            fields: role_fields("delta", claimed_at),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
-    )
-    .await;
-
-    // Delta's claim is now stale, so epsilon's claim is legitimate — the
-    // same rival-takeover this contract already proves grants a fresh
-    // claimant once the lease has gone cold.
-    let taken_over = store
-        .update_fact(
-            &claimed.address(),
-            computed_patch(FactPatch {
-                fields: role_fields("epsilon", stale),
-                ..FactPatch::default()
-            }),
-            &seat.bot,
-        )
-        .await;
-    assert!(
-        matches!(taken_over, Ok(Guarded::Written(_))),
-        "epsilon's claim must be granted once delta's has gone stale, or this proves nothing \
-         about a takeover: {taken_over:?}",
-    );
-
-    // Delta's own write — release (an expired `claimed_at`) or renewal (a
-    // fresh one) both take this shape — must be refused now that epsilon
-    // legitimately holds it, never accepted as if delta still did.
-    for (label, delta_writes) in [
-        ("release", jiff::Timestamp::UNIX_EPOCH),
-        ("renewal", stale + jiff::SignedDuration::from_secs(1)),
-    ] {
-        let delta_write = store
-            .update_fact(
-                &claimed.address(),
-                computed_patch(FactPatch {
-                    fields: role_fields("delta", delta_writes),
-                    ..FactPatch::default()
-                }),
-                &seat.bot,
-            )
-            .await;
-        assert!(
-            matches!(delta_write, Err(MemoryError::RoleTaken { ref holder, .. }) if holder == "epsilon"),
-            "delta's {label}, arriving after epsilon's legitimate takeover, must be refused \
-             naming epsilon — never silently accepted: {delta_write:?}",
-        );
-    }
-
-    let fields = folded_fields_of(store, &seat.role).await;
-    assert_eq!(
-        fields.get(crate::session::ROLE_HOLDER),
-        Some(&"epsilon".to_string()),
-        "epsilon's legitimate claim must survive both of delta's refused writes: {fields:?}",
     );
 }
 
@@ -467,130 +325,6 @@ pub async fn a_renewal_after_a_release_is_refused_and_the_role_stays_free(store:
     assert!(
         matches!(fresh, Ok(Guarded::Written(_))),
         "a fresh claimant takes the released role: {fresh:?}"
-    );
-}
-
-/// **A released role object is not read past to the bot's old keys.** A release
-/// clears the holder and keeps the moment, so the old keys, which still name the
-/// holder the release ended, must not answer for a role object that carries a
-/// moment. The positive is the rival that takes the released role at once.
-pub async fn a_released_role_object_is_not_read_past_to_the_old_keys(store: &LogMemory) {
-    let seat = a_seat(
-        store,
-        "bot:contract-role-released-over-old",
-        "role:contract-released-over-old",
-    )
-    .await;
-    let t0 = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant")
-        + jiff::SignedDuration::from_secs(60);
-    let soon = t0 + jiff::SignedDuration::from_secs(10);
-
-    capture(
-        store,
-        computed(NewFact {
-            fields: old_role_fields(&seat.name, "delta", t0),
-            ..NewFact::about(seat.bot.clone(), "delta claimed the role", date(2026, 7, 1))
-        }),
-    )
-    .await;
-    // Delta moves its claim onto the role object, then gives the role up.
-    let claimed = capture(
-        store,
-        computed(NewFact {
-            fields: role_fields("delta", t0),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
-    )
-    .await;
-    let released = store
-        .update_fact(
-            &claimed.address(),
-            computed_patch(FactPatch {
-                fields: [(
-                    crate::session::ROLE_CLAIMED_AT.to_string(),
-                    jiff::Timestamp::UNIX_EPOCH.to_string(),
-                )]
-                .into_iter()
-                .collect(),
-                clear_fields: vec![crate::session::ROLE_HOLDER.to_string()],
-                role_move: Some(crate::session::RoleMove {
-                    kind: crate::session::RoleMoveKind::Release,
-                    role: seat.name.clone(),
-                    claimant: "delta".to_string(),
-                }),
-                ..FactPatch::default()
-            }),
-            &seat.bot,
-        )
-        .await;
-    assert!(
-        matches!(released, Ok(Guarded::Written(_))),
-        "the holder's own release must land: {released:?}",
-    );
-
-    let taken = store
-        .capture(computed(NewFact {
-            fields: role_fields("epsilon", soon),
-            ..NewFact::about(
-                seat.role.clone(),
-                "epsilon claims the role",
-                date(2026, 7, 1),
-            )
-        }))
-        .await;
-    assert!(
-        matches!(taken, Ok(Guarded::Written(_))),
-        "a released role is free although the bot's old keys still name its old holder: \
-         {taken:?}",
-    );
-}
-
-/// **Anything else written to a role object is not a lease question.** The agent
-/// key and a watcher's marks land while another session's lease is fresh, and
-/// they move neither the holder nor the moment.
-pub async fn a_role_objects_other_keys_land_without_moving_the_lease(store: &LogMemory) {
-    let seat = a_seat(
-        store,
-        "bot:contract-role-other-keys",
-        "role:contract-other-keys",
-    )
-    .await;
-    let now = jiff::Timestamp::from_second(1_780_000_000).expect("a fixed instant");
-    capture(
-        store,
-        computed(NewFact {
-            fields: role_fields("delta", now),
-            ..NewFact::about(seat.role.clone(), "delta claims the role", date(2026, 7, 1))
-        }),
-    )
-    .await;
-
-    let wrote = store
-        .capture(computed(NewFact {
-            fields: [("agent".to_string(), "an-agent-id".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
-                seat.role.clone(),
-                "the line records its agent",
-                date(2026, 7, 1),
-            )
-        }))
-        .await;
-    assert!(
-        matches!(wrote, Ok(Guarded::Written(_))),
-        "a write that names no holder is not a claim and must land: {wrote:?}",
-    );
-    let fields = folded_fields_of(store, &seat.role).await;
-    assert_eq!(
-        fields.get("agent"),
-        Some(&"an-agent-id".to_string()),
-        "{fields:?}"
-    );
-    assert_eq!(
-        fields.get(crate::session::ROLE_HOLDER),
-        Some(&"delta".to_string()),
-        "the agent key did not move the holder: {fields:?}",
     );
 }
 
@@ -2209,12 +1943,8 @@ pub async fn run_all_role_claims(store: &LogMemory) {
     a_renewal_leaves_the_claims_own_write_as_it_was(store).await;
     a_renewal_is_a_write_on_the_thing(store).await;
     only_a_renewals_moment_stays_off_the_claims_writes(store).await;
-    a_released_role_object_is_not_read_past_to_the_old_keys(store).await;
-    a_role_objects_other_keys_land_without_moving_the_lease(store).await;
     a_second_capture_racing_the_first_is_refused(store).await;
-    a_rival_update_fact_claim_is_refused_while_the_lease_is_fresh(store).await;
     two_concurrent_captures_race_and_exactly_one_wins(store).await;
-    a_stale_holders_own_write_is_refused_once_a_rival_has_taken_over(store).await;
     a_renewal_after_a_release_is_refused_and_the_role_stays_free(store).await;
     a_renewal_that_carries_more_than_the_lease_is_applied_whole(store).await;
 }

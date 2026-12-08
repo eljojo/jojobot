@@ -2426,23 +2426,32 @@ fn a_role_is_taken_only_when_its_lease_has_lapsed_or_is_the_claimants() {
     assert_eq!(fields["agent"], "alpha");
     assert_eq!(fields["holder"], "sa01");
 
-    // A released role keeps its moment and holds nobody, whatever else on the
-    // world still names the old holder.
-    let released = replay(
+    // A released role keeps its moment and holds nobody. The bot above it still
+    // holds both keys of the older shape, inside the lease, and they say nothing.
+    let mut old = held(
+        "bot",
+        "bot:alpha",
         &[
-            held(
-                "bot",
-                "bot:alpha",
-                &[("o1", "f1", "role/alpha/holder", "sa01")],
-            ),
-            held(
-                "role",
-                "role:alpha",
-                &[("r1", "f1", "claimed_at", "1970-01-01T00:00:00Z")],
-            ),
-        ]
-        .concat(),
+            ("o1", "f1", "role/alpha/holder", "sa01"),
+            ("o2", "f2", "role/alpha/claimed_at", "2026-04-03T10:05:00Z"),
+        ],
     );
+    old.extend([
+        ClaimEvent::ObjectCreated {
+            object: object("role:alpha"),
+            body: ObjectBody {
+                parent: Some(object("bot:alpha")),
+                ..body("role", "role:alpha")
+            },
+        },
+        ClaimEvent::AddressBound {
+            object: object("role:alpha"),
+            address: "role:alpha".to_string(),
+        },
+        created("r1", claim("f1", "role:alpha", "released", 1)),
+        write("r1", "role:alpha", "claimed_at", 1, "1970-01-01T00:00:00Z"),
+    ]);
+    let released = replay(&old);
     assert!(prepare(&released, &[], &claim_at("sb01", "2026-04-03T10:10:00Z")).is_ok());
 }
 
