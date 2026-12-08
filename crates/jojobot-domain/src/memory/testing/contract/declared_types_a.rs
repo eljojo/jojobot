@@ -1870,204 +1870,39 @@ pub async fn a_reference_keeps_the_kind_it_points_at(store: &LogMemory) {
     );
 }
 
-/// **A reference naming an entity nobody recorded is refused, the way a
-/// missing edge object already is.**
-///
-/// A reference is a walkable link, so a value naming nothing is a link into
-/// a node no question can reach — the same hole an edge into a missing
-/// entity leaves, arrived at through a key instead of an edge. It comes
-/// back blocked with candidates rather than as an error, because the repair
-/// is the caller's and the near handles are what it needs.
-///
-/// **Only a value that is a HANDLE is asked about.** A reference key
-/// holding a phrase is a value that fails its declaration, which is the
-/// floor's business and not this one's — asking whether "the airport"
-/// exists would refuse loose prose in the name of a link nobody drew.
-///
-/// The real target is written in the same shape, so this cannot pass on a
-/// build that refuses every reference.
+/// **A write that names nobody is blocked and lands nothing**, on a capture and
+/// on an edit. What counts as a name is the decider's own table; this holds the
+/// store's half.
 pub async fn a_reference_must_name_an_entity_that_exists(store: &LogMemory) {
-    store
-        .declare_type(
-            DeclaredType::new(
-                "contract-loan",
-                vec![Field::required("loaned_to", ValueType::Reference)],
-            ),
-            None,
-        )
-        .await
-        .expect("declaring a type of my own is accepted");
-
-    let borrower = EntityId("person:contract-milhouse".into());
-    ensure(store, &borrower).await;
     let ledger = EntityId("thing:contract-the-ledger".into());
     ensure(store, &ledger).await;
+    let nobody = "person:contract-nobody";
+    let naming = || [("loaned_to".to_string(), nobody.to_string())].into();
 
     let missing = store
         .capture(NewFact {
-            fields: [(
-                "loaned_to".to_string(),
-                "person:contract-nobody".to_string(),
-            )]
-            .into_iter()
-            .collect(),
+            fields: naming(),
             ..NewFact::about(ledger.clone(), "lent it to somebody", date(2026, 5, 1))
         })
         .await
         .expect("a miss is an answer, not a failure");
-    let Guarded::Blocked { attempted, .. } = &missing else {
-        panic!("a reference to nobody must be blocked, got {missing:?}");
-    };
-    assert_eq!(
-        attempted.as_str(),
-        "person:contract-nobody",
-        "the answer names the handle that missed",
+    assert!(
+        matches!(&missing, Guarded::Blocked { attempted, .. } if attempted.as_str() == nobody),
+        "a reference to nobody is blocked, got {missing:?}",
     );
+    let held = store.recall(&ledger).await.expect("the ledger reads");
+    assert!(held.is_empty(), "a blocked capture landed: {held:?}");
 
-    // …and the same key naming somebody who exists goes straight through.
-    store
-        .capture(NewFact {
-            fields: [("loaned_to".to_string(), borrower.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(ledger.clone(), "lent it to Milhouse", date(2026, 5, 2))
-        })
-        .await
-        .expect("capture succeeds")
-        .written()
-        .expect("a reference to somebody real lands");
-
-    // **The edit path names entities too.** A patch setting a reference key
-    // is a write that names one, so it faces the same rule — otherwise the
-    // link nobody could capture could still be edited into place.
     let lent = capture(
         store,
-        NewFact {
-            fields: [("loaned_to".to_string(), borrower.to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(ledger.clone(), "out on loan", date(2026, 5, 4))
-        },
+        NewFact::about(ledger.clone(), "out on loan", date(2026, 5, 4)),
     )
     .await;
     let edited = store
         .update_fact(
             &lent.address(),
             FactPatch {
-                fields: [(
-                    "loaned_to".to_string(),
-                    "person:contract-nobody".to_string(),
-                )]
-                .into_iter()
-                .collect(),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect("a miss is an answer, not a failure");
-    assert!(
-        matches!(&edited, Guarded::Blocked { attempted, .. }
-                 if attempted.as_str() == "person:contract-nobody"),
-        "an edit to a reference nobody recorded is blocked too, got {edited:?}",
-    );
-
-    // **A value that is no handle is not asked to exist.** It fails its
-    // declaration and that is the floor's question; this thing fits no
-    // type, so nothing refuses it and the note stays writable.
-    let scrap = EntityId("thing:contract-the-scrap".into());
-    ensure(store, &scrap).await;
-    store
-        .capture(NewFact {
-            fields: [("loaned_to".to_string(), "somebody at the shop".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(scrap, "lent it to somebody, no idea who", date(2026, 5, 3))
-        })
-        .await
-        .expect("capture succeeds")
-        .written()
-        .expect("a phrase under a reference key is messy, not a broken link");
-}
-
-/// **A field value that names another thing must name one that exists, under
-/// whatever key it sits.**
-///
-/// A field whose value is a handle is a link whether or not a type declared the
-/// key, and the walk draws it. A write that stored one naming nothing would
-/// leave a link into a node nobody recorded, which is what an edge's object and
-/// a declared reference key are already refused for.
-///
-/// **Five halves, and each alone passes on a store nobody wants.** A miss is
-/// refused with the handle that missed, on capture and on an edit. The same key
-/// naming a thing that exists lands, or the rule is a wall. A list of handles is
-/// held to every item. And prose that merely looks like a handle stays prose: a
-/// handle inside a longer sentence, and a list with an item that is no handle.
-pub async fn a_field_naming_nothing_is_refused_under_any_key(store: &LogMemory) {
-    let ledger = EntityId("thing:contract-blocks-ledger".into());
-    ensure(store, &ledger).await;
-    let real = EntityId("work:contract-blocks-real".into());
-    ensure(store, &real).await;
-    let nobody = "work:contract-blocks-nobody";
-    let on = |value: &str, said: &str| NewFact {
-        fields: [("blocks".to_string(), value.to_string())]
-            .into_iter()
-            .collect(),
-        ..NewFact::about(ledger.clone(), said, date(2026, 6, 1))
-    };
-
-    // A miss is refused, naming what missed.
-    let missing = store
-        .capture(on(nobody, "waits on work that is not recorded"))
-        .await
-        .expect("a miss is an answer, not a failure");
-    assert!(
-        matches!(&missing, Guarded::Blocked { attempted, .. } if attempted.as_str() == nobody),
-        "a handle under an undeclared key that names nothing is blocked, got {missing:?}",
-    );
-
-    // The same key naming a thing that exists goes straight through.
-    let landed = store
-        .capture(on(real.as_str(), "waits on the real work"))
-        .await
-        .expect("capture succeeds")
-        .written()
-        .expect("a handle naming a real thing lands");
-
-    // A list is held to every item: one missing item refuses the whole write.
-    let listed_missing = store
-        .capture(on(
-            &format!("{}, {nobody}", real.as_str()),
-            "waits on two things, one of them not recorded",
-        ))
-        .await
-        .expect("a miss is an answer, not a failure");
-    assert!(
-        matches!(&listed_missing, Guarded::Blocked { attempted, .. } if attempted.as_str() == nobody),
-        "an item of a list that names nothing blocks the list, got {listed_missing:?}",
-    );
-
-    // Prose that looks handle-like stays prose.
-    for prose in [
-        format!("held up by {nobody} until Friday"),
-        format!("{}, and whatever else turns up", real.as_str()),
-    ] {
-        store
-            .capture(on(&prose, "a note, not a link"))
-            .await
-            .expect("capture succeeds")
-            .written()
-            .expect("a value that is not a handle is not asked to exist");
-    }
-
-    // The edit path names things too.
-    let edited = store
-        .update_fact(
-            &landed.address(),
-            FactPatch {
-                fields: [("blocks".to_string(), nobody.to_string())]
-                    .into_iter()
-                    .collect(),
+                fields: naming(),
                 ..Default::default()
             },
             &other_caller(),
@@ -2076,8 +1911,10 @@ pub async fn a_field_naming_nothing_is_refused_under_any_key(store: &LogMemory) 
         .expect("a miss is an answer, not a failure");
     assert!(
         matches!(&edited, Guarded::Blocked { attempted, .. } if attempted.as_str() == nobody),
-        "an edit that sets a handle naming nothing is blocked too, got {edited:?}",
+        "an edit naming nobody is blocked, got {edited:?}",
     );
+    let held = read_back(store, &ledger, &lent.id).await;
+    assert!(held.fields.is_empty(), "a blocked edit landed: {held:?}");
 }
 
 /// **A handle under a key nobody declared follows the thing it names through a

@@ -1386,6 +1386,24 @@ fn a_field_value_names_a_thing_where_the_link_decision_says() {
         Err(Refusal::UnknownFieldTarget("person:moe".into())),
         "a handle under a key no type declares must exist"
     );
+    assert_eq!(
+        prepare(
+            &state,
+            &declared,
+            &writing("free-key", "person:gamma, person:moe")
+        ),
+        Err(Refusal::UnknownFieldTarget("person:moe".into())),
+        "every item of a list of handles must exist"
+    );
+    for prose in [
+        "held up by person:moe until Friday",
+        "person:gamma, and whatever else turns up",
+    ] {
+        assert!(
+            prepare(&state, &declared, &writing("free-key", prose)).is_ok(),
+            "words that only hold a handle are prose: {prose}"
+        );
+    }
     assert!(
         prepare(&state, &declared, &writing("ref-key", "some loose prose")).is_ok(),
         "prose under a reference key names nothing"

@@ -1696,3 +1696,22 @@ fn an_edit_moves_what_the_thing_holds_only_where_its_claim_reaches() {
         }
     }
 }
+
+/// **An edit names things too**: a handle that names nothing is refused with the
+/// handle, and one that names a held thing lands.
+#[test]
+fn an_edit_that_sets_a_handle_naming_nothing_is_refused() {
+    let state = world();
+    let setting = |value: &str| {
+        let patch = FactPatch {
+            fields: [("blocks".to_string(), value.to_string())].into(),
+            ..Default::default()
+        };
+        prepare_patch(&state, &[], &request("thing:alpha#f3", patch))
+    };
+    assert!(matches!(
+        setting("thing:omega"),
+        Err(Refusal::UnknownFieldTarget(target)) if target == "thing:omega"
+    ));
+    setting("thing:alpha").expect("a held handle lands");
+}
