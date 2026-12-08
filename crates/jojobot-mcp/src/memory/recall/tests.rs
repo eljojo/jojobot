@@ -1838,7 +1838,7 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-stands-for-decoy",
         "contract-archived-link-moved-on",
         "contract-addressable",
-        "contract-reopening",
+        "contract-order-edge-ref",
         "contract-pumpback",
         "contract-summertime",
         "contract-appended",
