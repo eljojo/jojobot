@@ -63,6 +63,7 @@ impl TokenSaving {
         }
     }
 
+    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, search and the four single writes.
     pub(crate) fn explain_layers(&self) -> Vec<crate::answer::compose::Layer> {
         if self.readable {
             return Vec::new();
