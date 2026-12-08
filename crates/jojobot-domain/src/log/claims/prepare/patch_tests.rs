@@ -65,6 +65,70 @@ fn request(address: &str, patch: FactPatch) -> PatchRequest {
     }
 }
 
+/// **An edit may not leave a machine read without its source.** A move to
+/// observation is refused with no source and admitted with one, and the source
+/// of a claim that stays an observation cannot be taken off. A claim that stops
+/// being one may drop it.
+#[test]
+fn an_edit_may_not_leave_a_machine_read_without_its_source() {
+    use super::super::tests::{apply, declare_shipped_kinds};
+
+    let mut state = world();
+    for event in [
+        created(
+            "r4",
+            ClaimBody {
+                provenance: Provenance::Observation,
+                ..claim("f4", "thing:alpha", "fourth", 1)
+            },
+        ),
+        write("r4", "thing:alpha", "read_from", 1, "the ledger"),
+    ] {
+        apply(&mut state, &event);
+    }
+    declare_shipped_kinds(&mut state);
+    let edit = |address: &str, patch: FactPatch| {
+        prepare_patch(&state, &[], &request(address, patch)).map(|_| ())
+    };
+    let to = |provenance| FactPatch {
+        provenance: Some(provenance),
+        ..Default::default()
+    };
+    let source = BTreeMap::from([("read_from".to_string(), "the ledger".to_string())]);
+    let clear = vec!["read_from".to_string()];
+
+    assert!(matches!(
+        edit("thing:alpha#f3", to(Provenance::Observation)),
+        Err(Refusal::Invalid(MemoryError::UnsourcedObservation))
+    ));
+    edit(
+        "thing:alpha#f3",
+        FactPatch {
+            fields: source,
+            ..to(Provenance::Observation)
+        },
+    )
+    .expect("a move that names its source lands");
+    assert!(matches!(
+        edit(
+            "thing:alpha#f4",
+            FactPatch {
+                clear_fields: clear.clone(),
+                ..Default::default()
+            }
+        ),
+        Err(Refusal::Invalid(MemoryError::UnsourcedObservation))
+    ));
+    edit(
+        "thing:alpha#f4",
+        FactPatch {
+            clear_fields: clear,
+            ..to(Provenance::Inference)
+        },
+    )
+    .expect("a claim that is no machine read may drop its source");
+}
+
 #[test]
 fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
     use super::super::tests::{apply, declare_shipped_kinds, record};
