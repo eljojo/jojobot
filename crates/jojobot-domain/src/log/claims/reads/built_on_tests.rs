@@ -109,6 +109,30 @@ fn the_claims_built_on_a_claim_are_the_claims_that_name_it_as_their_source() {
     );
 }
 
+/// **A claim that names another source leaves the first one's answer** and is
+/// found under the one it names now.
+#[test]
+fn a_revised_source_moves_the_claim_to_the_source_it_names() {
+    let events = made("k1", "person:alpha").into_iter().chain([
+        created("k1/f1", "f1", "k1", None),
+        created("k1/f2", "f2", "k1", None),
+        created("k1/f3", "f3", "k1", Some("k1/f1")),
+        ClaimEvent::RecordRevised {
+            record: record("k1/f3"),
+            claim: ClaimBody {
+                derived_from: Some(record("k1/f2")),
+                ..claim("f3", "k1", "a claim", 1)
+            },
+        },
+    ]);
+    let state = state_of(events);
+    assert!(standing_on(&state, "person:alpha", "f1").is_empty());
+    assert_eq!(
+        standing_on(&state, "person:alpha", "f2"),
+        vec![("person:alpha".to_string(), "f3".to_string())]
+    );
+}
+
 /// **The claims built on a claim come in the order of their label numbers**, so
 /// the eleventh claim of a thing follows the tenth and does not come before the
 /// second.

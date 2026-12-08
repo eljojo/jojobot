@@ -117,6 +117,12 @@ fn a_key_that_is_not_held_has_no_backing() {
     let backing = plain(&again).backing(&home, &[]);
     assert_eq!(backing["owner"].fact, FactId("f1".to_string()));
     assert_eq!(backing.len(), 2, "owner and visits");
+    let beside = plain(&again).backing(&home, &[counter("visits")]);
+    assert_eq!(
+        beside.into_keys().collect::<Vec<_>>(),
+        vec!["owner".to_string()],
+        "a key beside the summed one keeps its backing"
+    );
 }
 
 /// **The moment of a key is the moment of the write that holds it**, not of the
