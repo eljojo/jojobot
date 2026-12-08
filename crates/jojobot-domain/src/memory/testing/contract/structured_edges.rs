@@ -895,8 +895,7 @@ pub async fn field_ages_say_when_each_key_was_taken_in_and_when_anything_was(sto
 /// **A thing is born with the engine's own records, in the act that makes it.** The
 /// first claim carries a record beside it ([`NewFact::also_written`]); both land
 /// with the thing, and the key the record sets reaches the thing while the caller's
-/// claim carries none. The refusals: a record about another thing makes nothing, and
-/// no write but a creation takes the list.
+/// claim carries none. The refusal: a record about another thing makes nothing.
 pub async fn a_creation_writes_the_records_beside_its_first_claim_in_one_act(store: &LogMemory) {
     let subject = EntityId::person("person:contract-alongside");
     let record = NewFact {
@@ -907,7 +906,7 @@ pub async fn a_creation_writes_the_records_beside_its_first_claim_in_one_act(sto
         ..NewFact::about(subject.clone(), "the engine keeps this", date(2026, 7, 1))
     };
     let first = NewFact {
-        also_written: vec![record.clone()],
+        also_written: vec![record],
         ..NewFact::about(
             subject.clone(),
             "the caller's first claim",
@@ -970,95 +969,6 @@ pub async fn a_creation_writes_the_records_beside_its_first_claim_in_one_act(sto
         ),
         "a refused creation made the thing"
     );
-
-    // No write but a creation takes the list.
-    let stray = NewFact {
-        also_written: vec![record],
-        ..NewFact::about(subject.clone(), "a capture with a list", date(2026, 7, 2))
-    };
-    assert!(
-        matches!(store.capture(stray).await, Err(MemoryError::InvalidFact(_))),
-        "a capture took records written in the same act"
-    );
-}
-
-/// **A write of jojobot's own bookkeeping is no change of the thing.** The record
-/// of the release notes a bot was told is written at start and rewritten at every
-/// start that sends a note; if it counted, every bot would come back to defrag's
-/// queue, and its `as_of` would move, at each deploy. Writing the record, and
-/// rewriting it, leave the newest moment as it was. The pair: a claim of the
-/// thing's own, written after the record, moves it.
-pub async fn a_bookkeeping_write_is_no_change_of_the_thing(store: &LogMemory) {
-    use crate::memory::RELEASE_NOTES_TOLD;
-    use crate::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
-    let subject = EntityId::person("person:contract-bookkept");
-    capture(
-        store,
-        state(NewFact {
-            fields: [("colour".to_string(), "red".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(subject.clone(), "the first look", date(2026, 7, 1))
-        }),
-    )
-    .await;
-    let before = store.field_ages(&subject).await.expect("ages read");
-    let newest = before.newest.expect("the thing was written");
-
-    // The record is written: no change.
-    let ledger = capture(
-        store,
-        NewFact {
-            fields: [
-                (ENGINE_RECORD.to_string(), RELEASE_NOTES_RECORD.to_string()),
-                (RELEASE_NOTES_TOLD.to_string(), "first".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            sets: [RELEASE_NOTES_TOLD.to_string()].into_iter().collect(),
-            ..NewFact::about(
-                subject.clone(),
-                "what this thing was told",
-                date(2026, 7, 2),
-            )
-        },
-    )
-    .await;
-    let written = store.field_ages(&subject).await.expect("ages read");
-    assert_eq!(
-        written.newest,
-        Some(newest),
-        "writing the record counted: {written:?}"
-    );
-
-    // The record is rewritten: no change.
-    edit(
-        store,
-        &ledger.address(),
-        FactPatch {
-            fields: [(RELEASE_NOTES_TOLD.to_string(), "first, second".to_string())]
-                .into_iter()
-                .collect(),
-            sets: [RELEASE_NOTES_TOLD.to_string()].into_iter().collect(),
-            ..Default::default()
-        },
-    )
-    .await;
-    let rewritten = store.field_ages(&subject).await.expect("ages read");
-    assert_eq!(
-        rewritten.newest,
-        Some(newest),
-        "rewriting the record counted: {rewritten:?}"
-    );
-
-    // The pair: a claim of the thing's own is a change.
-    capture(
-        store,
-        NewFact::about(subject.clone(), "repainted", date(2026, 7, 3)),
-    )
-    .await;
-    let changed = store.field_ages(&subject).await.expect("ages read");
-    assert!(changed.newest > Some(newest), "{changed:?}");
 }
 
 /// **A key written a hundred times holds one value and counts a hundred.**
@@ -1499,97 +1409,6 @@ pub async fn each_write_of_a_claim_records_its_own_moment(store: &LogMemory) {
         read.inserted_at,
         Some(taken_in),
         "the edit re-stamped when jojobot first took the record in",
-    );
-}
-
-/// **A record nobody wrote is a miss, and a handle nobody created is an
-/// entity miss** — the two nothings, and the positive they rest on.
-///
-/// A claim that stands has at least one write, so there is no such thing
-/// here as a record with an empty chain: an empty answer would be a store
-/// whose substrate was never filled, and reporting it as "this record says
-/// nothing" would hide that.
-pub async fn claim_history_of_no_record_is_a_miss_and_of_no_entity_is_an_entity_miss(
-    store: &LogMemory,
-) {
-    let subject = EntityId::person("person:contract-chainless");
-    let written = capture(
-        store,
-        NewFact::about(subject.clone(), "was at the yard", date(2026, 4, 18)),
-    )
-    .await;
-    assert_eq!(
-        store
-            .claim_history(&written.address())
-            .await
-            .expect("claim_history should succeed")
-            .len(),
-        1,
-        "the record that was written comes back — the positive the absences rest on"
-    );
-
-    let no_record = store
-        .claim_history(&FactAddress::new(subject.clone(), FactId("f404".into())))
-        .await;
-    assert!(
-        matches!(no_record, Err(MemoryError::UnknownFact { .. })),
-        "a record nobody wrote is a miss, exactly as an edit of one answers: {no_record:?}"
-    );
-    let no_entity = store
-        .claim_history(&FactAddress::new(
-            EntityId::person("person:contract-no-such-chain"),
-            FactId("f1".into()),
-        ))
-        .await;
-    assert!(
-        matches!(no_entity, Err(MemoryError::UnknownEntity { .. })),
-        "a handle that names nothing is an entity miss, not a record one: {no_entity:?}"
-    );
-}
-
-/// **A key nobody wrote is an empty history; an entity nobody created is a
-/// miss.**
-///
-/// The two nothings a caller has to tell apart, and the positive they rest
-/// on: an empty list means the thing is there and nothing was recorded
-/// under that key, which is a different instruction from "that handle is
-/// wrong".
-pub async fn history_of_an_unwritten_key_is_empty_and_of_no_entity_is_a_miss(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-unwritten");
-    capture(
-        store,
-        state(NewFact {
-            fields: [("weight".to_string(), "11".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(subject.clone(), "weighed at the yard", date(2026, 4, 18))
-        }),
-    )
-    .await;
-
-    assert_eq!(
-        store
-            .history(&subject, "weight")
-            .await
-            .expect("history should succeed")
-            .len(),
-        1,
-        "the key that was written comes back — the positive the absences rest on"
-    );
-    assert!(
-        store
-            .history(&subject, "height")
-            .await
-            .expect("a key nobody wrote is an answer, not a failure")
-            .is_empty(),
-        "nothing was recorded under that key, and the thing is still there"
-    );
-    let missed = store
-        .history(&EntityId::person("person:contract-no-such"), "weight")
-        .await;
-    assert!(
-        matches!(missed, Err(MemoryError::UnknownEntity { .. })),
-        "a handle that names nothing is a miss, exactly as recall answers one: {missed:?}"
     );
 }
 

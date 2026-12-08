@@ -1824,7 +1824,6 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
     // the write guard's near-slug screen (edit distance <= 2) would
     // otherwise block a set this size before the walk is ever reached.
     let admirers = [
-        "contract-chainless",
         "contract-citation-editpath",
         "contract-claim-histories",
         "contract-corrected",

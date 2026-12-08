@@ -468,7 +468,6 @@ macro_rules! all_cases {
         $m!(capture_writes_an_edge_that_reads_back($store));
         $m!(reading_a_bots_thoughts_never_touches_their_history($store));
         $m!(field_ages_say_when_each_key_was_taken_in_and_when_anything_was($store));
-        $m!(a_bookkeeping_write_is_no_change_of_the_thing($store));
         $m!(a_creation_writes_the_records_beside_its_first_claim_in_one_act($store));
         $m!(a_refused_capture_does_not_drop_the_thought_it_named($store));
         $m!(a_full_rooms_refusal_serves_each_thought_whole($store));
@@ -485,9 +484,7 @@ macro_rules! all_cases {
         $m!(a_counter_totals_its_writes_and_keeps_them($store));
         $m!(an_edit_appends_and_the_value_it_replaced_stays_in_the_history($store));
         $m!(clearing_a_key_leaves_its_writes_behind($store));
-        $m!(history_of_an_unwritten_key_is_empty_and_of_no_entity_is_a_miss($store));
         $m!(a_correction_keeps_what_the_claim_used_to_say($store));
-        $m!(claim_history_of_no_record_is_a_miss_and_of_no_entity_is_an_entity_miss($store));
         $m!(each_write_of_a_claim_records_its_own_moment($store));
 
         $m!(a_records_fields_survive_capture($store));

@@ -332,6 +332,10 @@ async fn read_handles_recall_keeps_hits_and_candidates() {
 #[tokio::test]
 async fn read_handles_history_keeps_hits_and_candidates() {
     read_handle_case("history").await;
+    // A key nobody wrote, on a thing that is there, is an answer and not a miss.
+    let home = crate::memory::EntityId("work:alpha".into());
+    let unwritten = read_handle_fixture().history(&home, "height").await;
+    assert!(unwritten.unwrap().is_empty());
 }
 
 #[tokio::test]
