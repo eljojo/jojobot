@@ -115,9 +115,8 @@ impl Jojobot {
         entities.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         let held = entities.len();
         let offset = args.offset.map_or(0, |o| o as usize);
-        // **The ceiling is spent in this order, whole entities only**, by the one
-        // pager. It counts the answer's own core and its pointer, and the
-        // composer keeps the status bar's room.
+        // **The final selection spends the ceiling in this order**, whole
+        // entities only, with the status bar and held effects measured too.
         let rendered: Vec<PageItem> = entities
             .iter()
             .skip(offset)
@@ -170,10 +169,19 @@ impl Jojobot {
                 not_shown: "not_shown",
                 by_id: None,
             },
-        );
-        let mut body = answer::compose_read(&Answer::new(core, vec![page])).served;
-        body["count"] = body["entities"].as_array().map_or(0, Vec::len).into();
-        if let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
+        )
+        .with_count("count");
+        let selection =
+            super::receipt_owner::TeachingSelection::answer(Answer::new(core, vec![page]));
+        let deferred = crate::write_receipts::defer_selection(selection.clone());
+        let body = if deferred {
+            selection
+                .candidates()
+                .expect("an inventory answer is an object")
+        } else {
+            selection.untracked()
+        };
+        if !deferred && let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
             self.registry.note_shown(caller.sid.as_str(), &body);
         }
         json_result(&body)
@@ -275,7 +283,7 @@ mod tests {
     }
 
     /// **The listing is composed under the budget the dispatch sets**, with the
-    /// status bar's room kept: under a ceiling no entity fits, the first one
+    /// complete answer charged: under a ceiling no entity fits, the first one
     /// ships whole and the answer says how far over it is.
     #[tokio::test]
     async fn a_listing_under_a_tiny_ceiling_serves_one_entity_and_says_it_is_over() {
@@ -287,7 +295,7 @@ mod tests {
             .scope(
                 crate::settings::TokenSaving::with_budget(Budget {
                     layers: 2400,
-                    ceiling: crate::answer::STATUS_BAR_ROOM + 20,
+                    ceiling: 20,
                 }),
                 jojobot.list_entities(Parameters(ListEntitiesArgs {
                     kind: None,
@@ -807,7 +815,7 @@ mod tests {
     }
 
     /// **A listing past the ceiling fits it, and a walk on returns each entity
-    /// once, in order.** The answer plus the status bar is under the ceiling,
+    /// once, in order.** The complete selected answer is under the ceiling,
     /// what it left out is counted with the offset that reads on, and the parts
     /// together are exactly the entities in the store, ordered by handle.
     #[tokio::test]
@@ -822,7 +830,7 @@ mod tests {
             assert!(parts < 20, "the walk never ends");
             let size = crate::answer::served_len(&body);
             assert!(
-                size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+                size <= jojobot_domain::text::ANSWER_CEILING,
                 "part {parts} is {size} characters"
             );
             let entities = body["entities"].as_array().expect("a list of entities");
@@ -863,7 +871,7 @@ mod tests {
             let body = listed(&jojobot, None).await;
             let size = crate::answer::served_len(&body);
             assert!(
-                size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+                size <= jojobot_domain::text::ANSWER_CEILING,
                 "sources of {source_len}: the answer is {size} characters"
             );
             let carried = body["entities"].as_array().expect("entities").len();
@@ -899,7 +907,7 @@ mod tests {
                     .count();
             crate::answer::strip_nulls(&mut page);
             crate::answer::strip_nulls(&mut after);
-            let served = page.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+            let served = page.to_string().chars().count();
             let next = after["entities"][0].to_string().chars().count() + 1;
             assert!(
                 shown > 1 && shown < 100,

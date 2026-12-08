@@ -187,10 +187,9 @@ impl crate::Jojobot {
         } else {
             selection.untracked()
         };
-        let recall = SINGLE_WRITE
-            .try_with(|call| call.as_ref().is_some_and(|call| call.verb == "recall"))
-            .unwrap_or(false);
-        if recall && let Ok(Some(caller)) = self.caller(sid) {
+        if matches!(call.verb.as_str(), "recall" | "list_entities")
+            && let Ok(Some(caller)) = self.caller(sid)
+        {
             self.registry.note_shown(caller.sid.as_str(), &body);
         }
         result.content = vec![rmcp::model::ContentBlock::text(body.to_string())];
@@ -719,6 +718,46 @@ mod tests {
                 assert_eq!(ids, ["thing:alpha", "thing:beta"]);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn s6_inventory_dispatch_marks_reach_final_selection() {
+        use crate::mailboxes::testing::{mailbox_world, owning};
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        served(
+            &handler,
+            "add_entity",
+            json!({
+                "sid": reader, "kind": "thing", "handle": "alpha",
+                "name": "alpha", "source": "x".repeat(200),
+            }),
+        )
+        .await;
+        let args = json!({"sid": reader, "kind": "thing"});
+        let mut reship = args.clone();
+        reship["reship"] = true.into();
+        let whole = served(&handler, "list_entities", reship.clone()).await;
+        assert_eq!(
+            whole["entities"].as_array().map(Vec::len),
+            Some(1),
+            "{whole}"
+        );
+        assert_eq!(
+            whole["entities"][0]["source"].as_str().map(str::len),
+            Some(200)
+        );
+        let held = served(&handler, "list_entities", args).await;
+        assert_eq!(held["held_collapsed"]["count"], 1, "{held}");
+        assert_eq!(held["entities"][0]["id"], "thing:alpha", "{held}");
+        assert!(held["entities"][0].get("source").is_none(), "{held}");
+        let whole_again = served(&handler, "list_entities", reship).await;
+        assert_eq!(
+            whole_again["entities"][0]["source"].as_str().map(str::len),
+            Some(200)
+        );
+        assert!(whole_again.get("held_collapsed").is_none(), "{whole_again}");
     }
 
     #[tokio::test]
