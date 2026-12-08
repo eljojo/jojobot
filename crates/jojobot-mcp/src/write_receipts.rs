@@ -620,6 +620,146 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn s6_mail_poll_keeps_native_core_until_final_selection() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        let args = json!({"sid": reader, "counts_only": true});
+        let request = serde_json::from_value(json!({
+            "name": "read_mailbox", "arguments": args,
+        }))
+        .unwrap();
+        let body = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: 0,
+                            ceiling: 1,
+                        }),
+                        async {
+                            let result = handler
+                                .read_mailbox(Parameters(serde_json::from_value(args).unwrap()))
+                                .await
+                                .unwrap();
+                            let candidates = json_of(&result);
+                            assert_eq!(candidates["counts"]["new"], 0, "{candidates}");
+                            assert!(
+                                candidates.get("over_budget").is_none(),
+                                "native poll candidates: {candidates}"
+                            );
+                            let mut answered = result.into();
+                            crate::held::mark_call(&mut answered, "read_mailbox", false);
+                            handler.finish(&mut answered, Some(&reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the poll completes");
+                            };
+                            json_of(&result)
+                        },
+                    )
+                    .await
+            })
+            .await;
+        let mut counted = body.clone();
+        let over = counted.as_object_mut().unwrap().remove("over_budget");
+        assert_eq!(
+            over,
+            Some(crate::answer::served_len(&counted).into()),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn s6_search_keeps_native_candidates_until_final_selection() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use jojobot_adapters::search::Retrieval;
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (mut handler, world) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        let mut addresses = std::collections::BTreeSet::new();
+        for subject in ["thing:alpha", "thing:beta"] {
+            ensure(&handler, subject).await;
+            let claim = capture_ok(
+                &handler,
+                crate::CaptureArgs {
+                    sid: Some(reader.clone()),
+                    ..capture_args(subject, &format!("kiln {}", "x".repeat(400)))
+                },
+            )
+            .await;
+            addresses.insert(claim["address"].as_str().unwrap().to_string());
+        }
+        let indexed = world.indexed().await;
+        handler.search = Arc::new(Retrieval::new(indexed.index(), vec![indexed]));
+        let args = json!({
+            "sid": reader, "query": "kiln", "kind": "thing", "status": "active",
+            "limit": 2, "reship": true,
+        });
+        let observed = served(&handler, "search", args.clone()).await;
+        let results = observed["results"].as_array().expect("real indexed claims");
+        assert_eq!(results.len(), 2, "{observed}");
+        let observed_addresses: std::collections::BTreeSet<_> = results
+            .iter()
+            .map(|hit| hit["address"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(observed_addresses, addresses, "{observed}");
+        let request = serde_json::from_value(json!({
+            "name": "search", "arguments": args,
+        }))
+        .unwrap();
+        let body = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: 0,
+                            ceiling: 1,
+                        }),
+                        async {
+                            let result = handler
+                                .search(Parameters(serde_json::from_value(args).unwrap()))
+                                .await
+                                .unwrap();
+                            let candidates = json_of(&result);
+                            assert_eq!(
+                                candidates["results"].as_array().map(Vec::len),
+                                Some(2),
+                                "native search candidates: {candidates}"
+                            );
+                            assert!(candidates.get("over_budget").is_none(), "{candidates}");
+                            let mut answered = result.into();
+                            crate::held::mark_call(&mut answered, "search", true);
+                            handler.finish(&mut answered, Some(&reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the search completes");
+                            };
+                            json_of(&result)
+                        },
+                    )
+                    .await
+            })
+            .await;
+        assert_eq!(body["results"].as_array().map(Vec::len), Some(1), "{body}");
+        assert_eq!(body["not_shown"]["count"], 1, "{body}");
+        let mut counted = body.clone();
+        let over = counted.as_object_mut().unwrap().remove("over_budget");
+        assert_eq!(
+            over,
+            Some(crate::answer::served_len(&counted).into()),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
     async fn s6_inventory_fits_native_candidates_after_collapse() {
         use crate::answer::compose::Budget;
         use crate::harness::json_of;
