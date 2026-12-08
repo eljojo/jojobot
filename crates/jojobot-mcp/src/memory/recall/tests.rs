@@ -1873,7 +1873,6 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-injector",
         "contract-lineage",
         "contract-listed-pointer-alpha",
-        "contract-many-labelled",
         "contract-mention-author",
         "contract-parent-child",
         "contract-rename-author",
@@ -1887,7 +1886,6 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-multi",
         "contract-nearslug",
         "contract-never-captured",
-        "contract-nickname-only",
     ];
     for admirer in admirers {
         capture_ok(

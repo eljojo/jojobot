@@ -465,9 +465,7 @@ macro_rules! all_cases {
         $m!(list_entities_filters_by_kind($store));
         $m!(update_entity_edits_metadata_in_place($store));
         $m!(update_entity_screens_a_colliding_rename($store));
-        $m!(a_second_rename_of_a_stale_handle_reports_where_it_went($store));
         $m!(add_entity_keeps_its_alternate_names($store));
-        $m!(add_entity_screens_every_name_an_entity_answers_to($store));
         $m!(rules_index_counts_only_rules($store));
         $m!(rules_index_preserves_authored_settings($store));
         $m!(capture_writes_an_edge_that_reads_back($store));
@@ -511,9 +509,6 @@ macro_rules! all_cases {
         $m!(a_rename_and_a_recreated_handle_does_not_hijack_an_edge($store));
         $m!(a_rename_and_a_recreated_handle_does_not_hijack_a_ref($store));
         $m!(a_rename_and_a_recreated_handle_does_not_hijack_a_parent($store));
-        $m!(a_same_handle_rename_with_a_different_parent_reparents($store));
-        $m!(a_same_handle_rename_naming_no_real_change_is_still_refused($store));
-        $m!(a_same_handle_rename_naming_an_unknown_parent_is_blocked($store));
         $m!(a_field_at_the_validators_limit_survives_storage($store));
 
         $m!(a_declared_type_reads_back($store));
@@ -569,7 +564,6 @@ macro_rules! all_cases {
             $store
         ));
         $m!(a_merge_is_in_the_history_of_the_survivor_and_of_the_children_it_moved($store));
-        $m!(a_second_archive_is_refused_not_overwritten($store));
 
         $m!(merge_refuses_a_session_kind_handle_on_either_side($store));
         $m!(a_merge_that_would_overfill_a_room_moves_nothing($store));

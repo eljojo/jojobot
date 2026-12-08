@@ -543,6 +543,18 @@ fn a_same_handle_call_is_a_move_only_to_another_parent() {
     );
     let moved = prepare_rename(&state, &[], &under("person:lisa")).expect("another parent moves");
     assert_eq!(shapes(&moved), ["revised"]);
+    // A parent nothing holds is a parent asked for, even on a thing with none.
+    assert!(matches!(
+        prepare_rename(
+            &state,
+            &[],
+            &RenameRequest {
+                parent: Some(id("person:maggie")),
+                ..rename("person:homer", "person:homer")
+            }
+        ),
+        Err(Declined::Blocked { attempted, .. }) if attempted == id("person:maggie")
+    ));
 }
 
 /// **A rename onto a name another kind wears needs its token and a reason**, and
