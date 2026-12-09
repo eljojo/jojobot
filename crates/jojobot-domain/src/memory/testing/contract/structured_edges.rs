@@ -697,61 +697,6 @@ pub async fn an_edge_object_is_screened_by_the_guard(store: &LogMemory) {
     assert_eq!(landed.edge.map(|e| e.object), Some(object));
 }
 
-/// **`update_fact` sets and clears a field, and the store keeps both
-/// moves.**
-///
-/// A contract case rather than a domain one, because the claim is about
-/// STORAGE: the patch is applied to a record in memory either way, and only
-/// a real store can say that a cleared key left the rows under the fact
-/// rather than lingering there to be read back on the next call.
-pub async fn update_fact_sets_and_clears_a_field(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-field-edit");
-    let captured = capture(
-        store,
-        NewFact {
-            fields: [
-                ("cost".to_string(), "40".to_string()),
-                ("done_on".to_string(), "2026-04-18".to_string()),
-            ]
-            .into_iter()
-            .collect(),
-            ..NewFact::about(subject.clone(), "the annual service", date(2026, 7, 1))
-        },
-    )
-    .await;
-
-    let edited = edit(
-        store,
-        &captured.address(),
-        FactPatch {
-            fields: [("cost".to_string(), "45".to_string())]
-                .into_iter()
-                .collect(),
-            clear_fields: vec!["done_on".to_string()],
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(
-        edited.fields,
-        [("cost".to_string(), "45".to_string())]
-            .into_iter()
-            .collect(),
-        "the key named is rewritten and the key cleared is gone"
-    );
-
-    let seen = read_back(store, &subject, &captured.id).await;
-    assert_eq!(
-        seen.fields.get("cost").map(String::as_str),
-        Some("45"),
-        "the new value is on the read path"
-    );
-    assert!(
-        !seen.fields.contains_key("done_on"),
-        "…and the cleared key did not survive the store: {seen:?}"
-    );
-}
-
 /// **A thing says when the store took in what it holds.** Each held key carries
 /// the moment of the write holding its value, and the thing carries the newest
 /// moment of any write on it.

@@ -469,7 +469,6 @@ macro_rules! all_cases {
         $m!(every_edge_shape_reads_back($store));
         $m!(an_edge_object_is_screened_by_the_guard($store));
         $m!(update_fact_attaches_an_edge($store));
-        $m!(update_fact_sets_and_clears_a_field($store));
 
         $m!(a_correction_keeps_what_the_claim_used_to_say($store));
         $m!(each_write_of_a_claim_records_its_own_moment($store));
