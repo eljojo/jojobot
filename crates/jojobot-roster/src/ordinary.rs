@@ -931,7 +931,6 @@ pub const ORDINARY: &[&str] = &[
     "pet:contract-mention-dog",
     "pet:contract-mention-goat",
     "pet:contract-view-walk-pet",
-    "pet:contract-pet-cat",
     "pet:contract-scope-pet",
     "place:contract-faraway",
     "place:contract-mention-inn",

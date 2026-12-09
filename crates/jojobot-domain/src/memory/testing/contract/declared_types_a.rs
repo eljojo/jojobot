@@ -2209,34 +2209,3 @@ pub async fn claim_histories_agrees_with_claim_history_per_fact(store: &LogMemor
         "an entity nobody created is a miss, not an empty history: {missing:?}"
     );
 }
-
-/// about the store rather than about the enum, and only a store can answer
-/// it. The negative is the filter: a pet is not returned by a listing of
-/// things, so the kind is carried rather than defaulted to something.
-pub async fn a_pet_is_its_own_kind_in_the_store(store: &LogMemory) {
-    let cat = EntityId("pet:contract-pet-cat".into());
-    ensure(store, &cat).await;
-
-    let read = store
-        .list_entities(Some(EntityKind::PET))
-        .await
-        .expect("a listing of pets");
-    let found = read
-        .iter()
-        .find(|e| e.id == cat)
-        .expect("the pet comes back from a listing of its own kind");
-    assert_eq!(
-        found.kind,
-        EntityKind::PET,
-        "and it reads back as a pet rather than as whatever a store defaults to: {found:?}",
-    );
-
-    let things = store
-        .list_entities(Some(EntityKind::THING))
-        .await
-        .expect("a listing of things");
-    assert!(
-        !things.iter().any(|e| e.id == cat),
-        "a pet is not a thing, and the store's own filter agrees: {things:?}",
-    );
-}

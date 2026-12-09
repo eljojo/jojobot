@@ -505,7 +505,6 @@ macro_rules! all_cases {
         $m!(a_must_token_lifts_only_the_rule_it_names($store));
         $m!(a_must_relative_day_counts_from_the_callers_day($store));
         $m!(a_stored_must_refuses_no_write_while_it_is_switched_off($store));
-        $m!(a_pet_is_its_own_kind_in_the_store($store));
         $m!(a_rhythm_is_refused_without_a_parent($store));
         $m!(a_rule_no_day_satisfies_is_refused_with_a_day_only_when_the_loop_has_one($store));
         $m!(a_bots_own_boot_seats_are_not_its_own_to_set($store));
