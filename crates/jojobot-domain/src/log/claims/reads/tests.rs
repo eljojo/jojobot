@@ -1,8 +1,12 @@
-use super::super::tests::{archived, body, claim, clear, created, moment, object, stamped, write};
-use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
+use super::super::tests::{
+    archived, body, claim, clear, created, key, moment, object, record, stamped, write,
+};
+use super::super::{ClaimBody, ClaimEvent, FieldValue, ObjectBody, State};
 use crate::log::claims::Reads;
 use crate::memory::types::{DeclaredType, Field, Fold, ValueType};
-use crate::memory::{EntityId, FactAddress, FactId, FactStatus, MemoryError, Provenance, Standing};
+use crate::memory::{
+    EntityId, FactAddress, FactId, FactStatus, MemoryError, Provenance, Standing, WriteClass,
+};
 
 fn thing() -> Vec<ClaimEvent> {
     vec![
@@ -368,4 +372,182 @@ async fn read_handles_hit_and_unknown_claim_control() {
         matches!(absent, MemoryError::UnknownFact { .. }),
         "{absent:?}"
     );
+}
+
+/// A State that supplies `view:loops` as the boot writes it (kinds, shipped
+/// declarations and the supply list), beside a stored
+/// `work:alpha`. Each holds a claim `f1` and a `holds` key; the stored claim is
+/// built on the supplied one, and a second stored claim points at the supplied
+/// record through a key.
+fn supplying_fixture() -> Reads {
+    use crate::log::claims::import::{SuppliedRow, reconcile_kinds, reconcile_supply_list};
+    use std::sync::{Arc, Mutex};
+    let mut state = State::default();
+    for event in reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[]) {
+        state.apply(&event);
+    }
+    for event in crate::log::claims::import::reconcile_shipped_declarations(
+        &state,
+        &crate::memory::kinds::shipped_declarations(),
+        jiff::Timestamp::from_second(1_800_000_000).unwrap(),
+    ) {
+        state.apply(&event);
+    }
+    let row = SuppliedRow {
+        handle: "view:loops".into(),
+        first_handle: "view:loops".into(),
+        kind: "view".into(),
+        name: "Loops".into(),
+        source: "jojobot".into(),
+    };
+    for event in reconcile_supply_list(&state, &[row], jiff::civil::date(2026, 5, 11)) {
+        state.apply(&event);
+    }
+    let shipped = crate::log::claims::import::supply_identity("view:loops");
+    let events = [
+        thing(),
+        vec![
+            created(
+                "r1",
+                claim("f1", &shipped.0, "written on the shipped record", 3),
+            ),
+            write("r1", &shipped.0, "holds", 1, "the operator's own"),
+            created(
+                "r2",
+                ClaimBody {
+                    derived_from: Some(record("r1")),
+                    ..claim("f1", "work:alpha", "built on the shipped one", 4)
+                },
+            ),
+            write("r2", "work:alpha", "holds", 1, "the operator's own"),
+            created(
+                "r3",
+                claim("f2", "work:alpha", "points at the shipped one", 5),
+            ),
+            ClaimEvent::FieldWritten {
+                record: record("r3"),
+                subject: object("work:alpha"),
+                key: key("asks"),
+                ordinal: 1,
+                class: WriteClass::Sets,
+                write: FieldValue::Set("view:loops".into()),
+                targets: vec![shipped],
+            },
+        ],
+    ]
+    .concat();
+    for event in events {
+        state.apply(&stamped(None, None, event));
+    }
+    Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())))
+}
+
+/// **Every read that gates on a thing existing answers alike for a record the
+/// build supplies and a stored one, and misses a handle nobody has.** The miss
+/// half carries the case: a read with no gate of its own answers everything.
+/// `built_on` and `referring_to` select by a pointer, so for a handle nobody has
+/// the right answer is an empty one.
+#[tokio::test]
+async fn every_gated_read_answers_alike_for_a_supplied_and_a_stored_thing_and_misses_a_nobodys() {
+    let reads = supplying_fixture();
+    assert!(
+        reads
+            .declared_types()
+            .await
+            .unwrap()
+            .iter()
+            .any(|t| t.name == "view"),
+        "the shipped view type is declared"
+    );
+    let first = FactId("f1".into());
+    for home in ["view:loops", "work:alpha"].map(|h| EntityId(h.into())) {
+        let at = FactAddress::new(home.clone(), first.clone());
+        let recalled = reads.recall(&home).await.unwrap();
+        assert!(recalled.iter().any(|f| f.id == first), "recall of {home}");
+        assert_eq!(
+            reads
+                .fields(&home)
+                .await
+                .unwrap()
+                .get("holds")
+                .map(String::as_str),
+            Some("the operator's own"),
+            "fields of {home}"
+        );
+        assert_eq!(
+            reads.history(&home, "holds").await.unwrap().len(),
+            1,
+            "history of {home}"
+        );
+        assert_eq!(
+            reads.claim_history(&at).await.unwrap().len(),
+            1,
+            "claim_history of {home}"
+        );
+        assert!(
+            reads
+                .claim_histories(&home)
+                .await
+                .unwrap()
+                .contains_key(&first),
+            "claim_histories of {home}"
+        );
+        assert!(
+            reads.backing(&home).await.unwrap().contains_key("holds"),
+            "backing of {home}"
+        );
+    }
+
+    let nobodys = EntityId("view:contract-no-such-view".into());
+    let misses = [
+        ("recall", reads.recall(&nobodys).await.map(|_| ())),
+        ("fields", reads.fields(&nobodys).await.map(|_| ())),
+        (
+            "history",
+            reads.history(&nobodys, "holds").await.map(|_| ()),
+        ),
+        (
+            "claim_history",
+            reads
+                .claim_history(&FactAddress::new(nobodys.clone(), first.clone()))
+                .await
+                .map(|_| ()),
+        ),
+        (
+            "claim_histories",
+            reads.claim_histories(&nobodys).await.map(|_| ()),
+        ),
+        ("backing", reads.backing(&nobodys).await.map(|_| ())),
+    ];
+    for (read, answer) in misses {
+        assert!(
+            matches!(answer, Err(MemoryError::UnknownEntity { .. })),
+            "{read} of a handle nobody has: {answer:?}"
+        );
+    }
+
+    let supplied = EntityId("view:loops".into());
+    let built = reads
+        .built_on(&FactAddress::new(supplied.clone(), first.clone()))
+        .await
+        .unwrap();
+    assert!(
+        built
+            .iter()
+            .any(|f| f.home.0 == "work:alpha" && f.id == first),
+        "built_on of a claim on a supplied record: {built:?}"
+    );
+    assert!(
+        reads
+            .built_on(&FactAddress::new(nobodys.clone(), first))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let pointing = reads.referring_to(&supplied).await.unwrap();
+    assert!(
+        pointing.iter().any(|f| f.id == FactId("f2".into())),
+        "referring_to a supplied record: {pointing:?}"
+    );
+    assert!(reads.referring_to(&nobodys).await.unwrap().is_empty());
 }
