@@ -4221,7 +4221,6 @@ async fn dolt_keeps_the_bag_each_write_was_made_under() {
     // setting afterwards, a setting taken off and written again as an own field,
     // and a key that only describes its claim. The rule that decides each is held
     // at the State; this holds that the real store keeps each class.
-    use jojobot_domain::memory::{FactPatch, NewEntity, NewFact};
     let contract = log_contract(&opened);
     let thing = EntityId("thing:contract-bags".into());
     contract

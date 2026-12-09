@@ -126,11 +126,16 @@ fn a_key_stays_in_its_bag_and_only_a_setting_reaches_the_thing() {
     first.draft.standing = Standing::Open;
     let events = prepare(&state, &declared, &first).expect("the claim lands");
     applied(&mut state, events);
-    let address = state
-        .fact(&record("new"))
-        .expect("the claim reads")
-        .address()
-        .to_string();
+    let written = state.fact(&record("new")).expect("the claim reads");
+    assert_eq!(
+        (written.fields.clone(), written.sets.clone()),
+        (
+            pairs(&[("own_key", "o"), ("set_key", "s")]),
+            named(&["set_key"])
+        ),
+        "the claim carries both bags and sets only one"
+    );
+    let address = written.address().to_string();
     let thing_fields = |state: &State| state.fields(&object("thing:alpha"), &declared);
     let edit = |state: &State, fields: &[(&str, &str)], sets: &[&str], clear: &[&str]| {
         let asked = PatchRequest {
