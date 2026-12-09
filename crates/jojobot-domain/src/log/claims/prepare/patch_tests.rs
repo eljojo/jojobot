@@ -1940,7 +1940,7 @@ fn an_edit_moving_only_the_basis_meets_the_stored_rule() {
 /// rewrite.
 #[test]
 fn the_session_of_the_first_write_is_the_owner_of_testimony() {
-    use super::super::tests::under;
+    use super::super::tests::{record, under};
     use crate::memory::types::{DeclaredType, Field};
 
     let declared = vec![DeclaredType::shipped(
@@ -2040,12 +2040,33 @@ fn the_session_of_the_first_write_is_the_owner_of_testimony() {
     assert!(!owned(&after), "{after:?}");
 
     // The first writer rewrites it and keeps what it is without saying so.
-    let own = rewrite(&state, "f10", Some("session-a"), "prefers green tea", None);
-    assert!(own.is_ok(), "{own:?}");
-    // An inference is anybody's.
-    for session in ["session-a", "session-b"] {
-        let outcome = rewrite(&state, "f11", Some(session), "rides a tricycle", None);
-        assert!(outcome.is_ok(), "{session}: {outcome:?}");
+    let own = rewrite(&state, "f10", Some("session-a"), "prefers green tea", None)
+        .expect("the writing session rewrites its own claim");
+    for event in &own {
+        state.apply(&under(None, Some("session-a"), event.clone()));
+    }
+    let kept = state.fact(&record("rf10")).expect("the claim reads");
+    assert_eq!(
+        (kept.content.as_str(), kept.provenance),
+        ("prefers green tea", Provenance::Testimony),
+        "the words changed and the claim stayed testimony"
+    );
+    // An inference is anybody's, and stays an inference whoever rewrites it.
+    for (session, words) in [
+        ("session-b", "rides a tricycle"),
+        ("session-a", "rides a unicycle"),
+    ] {
+        let outcome = rewrite(&state, "f11", Some(session), words, None)
+            .unwrap_or_else(|refused| panic!("{session}: {refused:?}"));
+        for event in &outcome {
+            state.apply(&under(None, Some(session), event.clone()));
+        }
+        let held = state.fact(&record("rf11")).expect("the claim reads");
+        assert_eq!(
+            (held.content.as_str(), held.provenance),
+            (words, Provenance::Inference),
+            "{session}"
+        );
     }
     // Promotion to testimony stays gated for the session that wrote it.
     let promote = rewrite(

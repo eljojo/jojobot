@@ -4094,9 +4094,10 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
 /// **A rewrite of testimony belongs to the session that wrote it, over the real
 /// store, and the session is kept in the write's own column.**
 ///
-/// The State holds the rule; this holds the two things only the real
-/// store can say. The session of a claim's first write is in `fact_write`, so
-/// it survives a restart, and a claim written with no session reads as none.
+/// The State holds the rule; this holds what only the real store can say. The
+/// store refuses another session's rewrite of testimony and allows the writing
+/// session's. The session of a claim's first write is in `fact_write`, and a
+/// claim written with no session reads as none.
 #[tokio::test]
 async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
     let scratch = Scratch::new("session-rewrite");
@@ -4176,26 +4177,23 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
         .written()
         .expect("nothing blocks it");
 
-    let mut kept: Vec<(String, Option<String>)> = Vec::new();
-    for local in ["f1", "f2", "f3"] {
+    let mut kept: Vec<Option<String>> = Vec::new();
+    for claim in &claims {
         let first = reads
-            .claim_history(&FactAddress::new(
-                home.clone(),
-                jojobot_domain::memory::FactId(local.into()),
-            ))
+            .claim_history(&FactAddress::new(home.clone(), claim.id.clone()))
             .await
             .expect("the chain is readable")
             .into_iter()
             .next()
             .expect("a claim holds a first write");
-        kept.push((local.to_string(), first.session));
+        kept.push(first.session);
     }
     assert_eq!(
         kept,
         vec![
-            ("f1".to_string(), Some("session-a".to_string())),
-            ("f2".to_string(), Some("session-a".to_string())),
-            ("f3".to_string(), None),
+            Some("session-a".to_string()),
+            Some("session-a".to_string()),
+            None,
         ],
         "each claim's first write carries the session that wrote it, and none where none did",
     );
