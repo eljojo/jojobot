@@ -4094,7 +4094,7 @@ async fn a_merge_of_two_things_linking_the_same_target_under_one_key_keeps_both_
 /// **A rewrite of testimony belongs to the session that wrote it, over the real
 /// store, and the session is kept in the write's own column.**
 ///
-/// The contract case holds the rule; this holds the two things only the real
+/// The State holds the rule; this holds the two things only the real
 /// store can say. The session of a claim's first write is in `fact_write`, so
 /// it survives a restart, and a claim written with no session reads as none.
 #[tokio::test]
@@ -4112,10 +4112,70 @@ async fn dolt_keeps_the_session_that_wrote_a_claim_and_holds_a_rewrite_to_it() {
     let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = opened.reads.clone();
     let folded = opened;
-    memory::a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it(&log_contract(&folded))
-        .await;
-
+    // **Three claims through the store**: testimony and an inference from one
+    // session, and testimony from none. The rule that holds a rewrite to the
+    // session of the first write is held at the State; this holds that the
+    // real store refuses and allows it the same way and keeps the session.
+    let contract = log_contract(&folded);
     let home = EntityId("person:contract-session-rewrite".into());
+    contract
+        .add_entity(NewEntity::new(
+            home.clone(),
+            "Session Rewrite",
+            "contract-fixture",
+        ))
+        .await
+        .expect("the person is added");
+    let written_in = |session: Option<&str>, provenance: Provenance, words: &str| NewFact {
+        provenance,
+        session: session.map(str::to_string),
+        ..NewFact::about(home.clone(), words, date(2026, 7, 1))
+    };
+    let mut claims = Vec::new();
+    for fact in [
+        written_in(Some("session-a"), Provenance::Testimony, "prefers tea"),
+        written_in(Some("session-a"), Provenance::Inference, "rides a bicycle"),
+        written_in(None, Provenance::Testimony, "owns a ferret"),
+    ] {
+        claims.push(
+            contract
+                .capture(fact)
+                .await
+                .expect("capture ok")
+                .written()
+                .expect("the claim lands"),
+        );
+    }
+    let caller = EntityId("bot:sigma".into());
+    let rewrite = |session: &str| FactPatch {
+        content: Some("prefers coffee".to_string()),
+        provenance: Some(Provenance::Testimony),
+        session: Some(session.to_string()),
+        ..Default::default()
+    };
+    let refused = contract
+        .update_fact(&claims[0].address(), rewrite("session-b"), &caller)
+        .await;
+    assert!(
+        matches!(refused, Err(MemoryError::TestimonyRewritten { .. })),
+        "another session's rewrite is refused: {:?}",
+        refused.map(|_| ())
+    );
+    contract
+        .update_fact(
+            &claims[0].address(),
+            FactPatch {
+                content: Some("prefers green tea".to_string()),
+                session: Some("session-a".to_string()),
+                ..Default::default()
+            },
+            &caller,
+        )
+        .await
+        .expect("the writing session rewrites its own claim")
+        .written()
+        .expect("nothing blocks it");
+
     let mut kept: Vec<(String, Option<String>)> = Vec::new();
     for local in ["f1", "f2", "f3"] {
         let first = reads
