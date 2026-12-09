@@ -2,13 +2,13 @@
 //! A status lands whatever word it holds; the lists that name the words are
 //! guarded when they are written.
 
-use super::super::tests::{apply, body, object, shipped_state};
+use super::super::tests::{apply, body, claim, created, object, shipped_state, write};
 use super::super::{ClaimEvent, ObjectBody, State};
 use super::{CaptureRequest, Refusal, prepare};
 use crate::memory::MemoryError;
 use crate::memory::kinds::WORK_STATUSES;
 
-/// A project with a work item and a project under it, a project and a work item
+/// A project with a board of its own and a work item and a project under it, a project and a work item
 /// that stand alone, and a topic.
 fn world() -> State {
     let mut state = shipped_state();
@@ -39,6 +39,21 @@ fn world() -> State {
             },
         );
     }
+    // The first project lists a board of its own.
+    apply(
+        &mut state,
+        &created("r-board", claim("f1", "project:alpha", "the board", 1)),
+    );
+    apply(
+        &mut state,
+        &write(
+            "r-board",
+            "project:alpha",
+            "columns",
+            1,
+            "inbox, someday, next, now, waiting, done",
+        ),
+    );
     state
 }
 
@@ -61,6 +76,8 @@ fn a_status_word_and_a_list_of_the_boards_own_words_land() {
         ("topic:alpha", vec![("columns", "considering, doing")]),
         ("topic:alpha", vec![("columns", own)]),
         ("project:alpha", vec![("columns", own)]),
+        // Under a board: a word it lists, and words it does not.
+        ("work:alpha", vec![("status", "inbox")]),
         ("work:alpha", vec![("status", "this release")]),
         ("work:alpha", vec![("status", "backlog")]),
         ("work:beta", vec![("status", "waiting")]),

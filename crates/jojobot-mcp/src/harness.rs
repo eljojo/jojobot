@@ -2202,10 +2202,9 @@ mod tests {
         );
     }
 
-    /// **Every plain handler holds a project to its own columns.** The shared
-    /// contract case covers the store and the double; this asks the handlers a
-    /// verb test defaults to, through the verbs a caller uses, so one that
-    /// falls back to a store which declares no keys reddens by name.
+    /// **Every plain handler holds a project to its own columns.** This asks the
+    /// handlers a verb test defaults to, through the verbs a caller uses, so one
+    /// that falls back to a store which declares no keys reddens by name.
     #[tokio::test]
     async fn every_plain_handler_holds_a_project_to_its_own_columns() {
         for (label, jojobot) in plain_handlers() {

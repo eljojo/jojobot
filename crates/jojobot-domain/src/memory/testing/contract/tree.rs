@@ -532,7 +532,7 @@ pub async fn a_merge_cannot_fold_a_bot_into_one_that_sits_below_it(store: &LogMe
 }
 
 /// **A refused list of columns leaves nothing behind in the store**, and a list
-/// that holds the shipped five lands after it.
+/// that holds the shipped five lands after it, read back as written.
 pub async fn a_refused_list_of_columns_leaves_nothing_behind(store: &LogMemory) {
     let board = EntityId("project:contract-columns-board".into());
     add(
@@ -564,14 +564,17 @@ pub async fn a_refused_list_of_columns_leaves_nothing_behind(store: &LogMemory) 
             .contains_key("columns"),
         "the refused list left nothing behind",
     );
-    capture(store, columns_on("someday, next, now, waiting, done")).await;
-    assert!(
+    let own = "inbox, done, waiting, now, next, someday";
+    capture(store, columns_on(own)).await;
+    assert_eq!(
         store
             .fields(&board)
             .await
             .expect("the store answers")
-            .contains_key("columns"),
-        "a whole list lands",
+            .get("columns")
+            .map(String::as_str),
+        Some(own),
+        "a whole list lands as written, in the holder's own order",
     );
 }
 
