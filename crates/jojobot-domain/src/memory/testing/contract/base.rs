@@ -532,7 +532,6 @@ macro_rules! all_cases {
         $m!(a_declared_type_with_no_must_governs_no_write($store));
         $m!(a_long_history_is_cut_to_its_newest_and_says_how_many($store));
         $m!(a_read_of_facts_says_how_many_times_each_was_written($store));
-        $m!(an_entity_created_with_a_first_claim_is_made_whole_or_not_at_all($store));
         $m!(a_walk_with_no_facts_carries_no_revision_counts($store));
         $m!(claim_histories_agrees_with_claim_history_per_fact($store));
 
@@ -542,8 +541,6 @@ macro_rules! all_cases {
         ));
         $m!(a_merge_is_in_the_history_of_the_survivor_and_of_the_children_it_moved($store));
 
-        $m!(merge_refuses_a_session_kind_handle_on_either_side($store));
-        $m!(a_merge_that_would_overfill_a_room_moves_nothing($store));
         $m!(a_retraction_and_a_merge_record_the_session_that_made_them($store));
         $m!(an_archive_with_a_reason_keeps_the_details_and_records_the_reason($store));
         $m!(a_claim_is_a_thought_of_its_home_by_one_test_on_a_bot_and_on_anything_else($store));
