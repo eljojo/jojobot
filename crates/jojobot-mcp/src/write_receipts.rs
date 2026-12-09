@@ -1061,6 +1061,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn s6_recall_held_finish_spends_the_declared_ceiling() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        async fn recall(
+            handler: &crate::Jojobot,
+            reader: &str,
+            budget: Budget,
+            reship: bool,
+        ) -> Value {
+            let args = json!({"sid": reader, "kind": "thing", "reship": reship});
+            let request = serde_json::from_value(json!({
+                "name": "recall", "arguments": args,
+            }))
+            .unwrap();
+            SINGLE_WRITE
+                .scope(Call::from_request(&request), async {
+                    CALL_BUDGET
+                        .scope(TokenSaving::with_budget(budget), async {
+                            let mut answered = handler
+                                .recall(Parameters(serde_json::from_value(args).unwrap()))
+                                .await
+                                .unwrap()
+                                .into();
+                            crate::held::mark_call(&mut answered, "recall", reship);
+                            handler.finish(&mut answered, Some(reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the recall completes");
+                            };
+                            json_of(&result)
+                        })
+                        .await
+                })
+                .await
+        }
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        for slug in ["alpha", "beta"] {
+            served(
+                &handler,
+                "add_entity",
+                json!({
+                    "sid": reader, "kind": "thing", "handle": slug,
+                    "name": slug, "source": "x".repeat(200),
+                }),
+            )
+            .await;
+        }
+        let budget = Budget {
+            layers: 0,
+            ceiling: jojobot_domain::text::ANSWER_CEILING,
+        };
+        let whole = recall(&handler, &reader, budget, true).await;
+        assert_eq!(
+            whole["objects"].as_array().map(Vec::len),
+            Some(2),
+            "{whole}"
+        );
+        for object in whole["objects"].as_array().unwrap() {
+            assert_eq!(object["source"].as_str().map(str::len), Some(200));
+        }
+        let held = recall(&handler, &reader, budget, false).await;
+        assert_eq!(held["held_collapsed"]["count"], 2, "{held}");
+        let ceiling = crate::answer::served_len(&held);
+        assert!(ceiling < crate::answer::served_len(&whole));
+        let selected = recall(&handler, &reader, Budget { layers: 0, ceiling }, false).await;
+        assert_eq!(
+            selected["objects"].as_array().map(Vec::len),
+            Some(2),
+            "{selected}"
+        );
+        assert_eq!(selected["count"], 2, "{selected}");
+        assert_eq!(selected["held_collapsed"]["count"], 2, "{selected}");
+        assert!(selected.get("not_shown").is_none(), "{selected}");
+        assert!(selected.get("over_budget").is_none(), "{selected}");
+        assert!(
+            crate::answer::served_len(&selected) <= ceiling,
+            "{selected}"
+        );
+        let ids: Vec<_> = selected["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|object| object["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["thing:alpha", "thing:beta"]);
+    }
+
+    #[tokio::test]
     async fn s6_search_keeps_native_candidates_until_final_selection() {
         use crate::answer::compose::Budget;
         use crate::harness::json_of;

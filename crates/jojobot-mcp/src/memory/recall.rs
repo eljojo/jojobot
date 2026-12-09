@@ -4363,10 +4363,12 @@ impl Jojobot {
                         .into_iter()
                         .chain(note_layers.iter().cloned())
                         .collect();
-                    let mut composed = crate::answer::compose_read(
+                    let mut composed = crate::answer::compose::compose(
                         &crate::answer::compose::Answer::new(body, parts)
                             .with_layers(layers)
                             .with_finisher(finish),
+                        crate::settings::budget(),
+                        &std::collections::BTreeSet::new(),
                     );
                     if let (Some(over), Some(served)) = (over, composed.served.as_object_mut()) {
                         served
