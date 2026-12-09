@@ -754,12 +754,22 @@ fn a_survivor_is_renamed_without_an_override_and_never_near_misses_its_folded_si
         }
         other => panic!("a near miss of another thing is blocked: {other:?}"),
     }
-    prepare_rename(
+    let again = prepare_rename(
         &state,
         &[],
         &rename(heir, "person:contract-survives-ordinal"),
     )
     .expect("the exemption holds for a second rename");
+    for event in &again {
+        apply(&mut state, event);
+    }
+    // The forwarding row names the survivor as it is called now, after both renames.
+    let forwarded = state
+        .listing()
+        .into_iter()
+        .find(|row| row.id == id("person:contract-survives-first"))
+        .and_then(|row| row.merged_into);
+    assert_eq!(forwarded, Some(id("person:contract-survives-ordinal")));
 }
 
 #[tokio::test]

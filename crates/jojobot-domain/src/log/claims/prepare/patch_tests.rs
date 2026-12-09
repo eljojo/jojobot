@@ -1812,12 +1812,18 @@ fn an_address_on_a_folded_thing_that_names_no_claim_says_where_it_went() {
     let mut live = request("thing:beta#f999", reworded("x"));
     for retraction in [false, true] {
         live.retraction = retraction;
+        let refused = prepare_patch(&state, &[], &live)
+            .expect_err("a live thing with no such claim is refused");
+        assert!(
+            matches!(refused, Refusal::UnknownSourceClaim(_)),
+            "a live thing with no such claim is a claim miss, retraction {retraction}"
+        );
         assert!(
             matches!(
-                prepare_patch(&state, &[], &live),
-                Err(Refusal::UnknownSourceClaim(_))
+                refused.declined(&state),
+                crate::log::claims::Declined::Refused(MemoryError::UnknownFact { .. })
             ),
-            "a live thing with no such claim is a claim miss, retraction {retraction}"
+            "and it reaches the caller as an unknown fact, retraction {retraction}"
         );
     }
 }
