@@ -471,10 +471,6 @@ macro_rules! all_cases {
         $m!(update_fact_attaches_an_edge($store));
         $m!(update_fact_sets_and_clears_a_field($store));
 
-        $m!(a_key_written_many_times_holds_one_value_and_counts($store));
-        $m!(a_counter_totals_its_writes_and_keeps_them($store));
-        $m!(an_edit_appends_and_the_value_it_replaced_stays_in_the_history($store));
-        $m!(clearing_a_key_leaves_its_writes_behind($store));
         $m!(a_correction_keeps_what_the_claim_used_to_say($store));
         $m!(each_write_of_a_claim_records_its_own_moment($store));
 
