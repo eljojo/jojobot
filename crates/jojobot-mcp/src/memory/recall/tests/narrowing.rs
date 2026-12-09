@@ -274,7 +274,7 @@ async fn narrowing_table_keeps_requested_fields_identity_and_walk_controls() {
 /// Make `count` pieces of work with long, unlike slugs under one parent.
 async fn hostile_children(jojobot: &Jojobot, parent: &str, count: u64) {
     for n in 0..count {
-        let slug = unlike_slug(n, None);
+        let slug: String = unlike_slug(n, None).chars().take(64).collect();
         work_under(
             jojobot,
             &slug,
@@ -286,7 +286,7 @@ async fn hostile_children(jojobot: &Jojobot, parent: &str, count: u64) {
 }
 
 /// **A narrowed read of many long-named things is far smaller than the same read
-/// that brings `held` back, and the answer says once what it left out.** Sixty
+/// that brings `held` back, and the answer says once what it left out.** Two hundred
 /// ready pieces of work with long slugs under one project: each object of a
 /// narrowed read carries its handle, name, the key asked and `ready`, so more of
 /// them fit under the answer ceiling.
@@ -294,7 +294,7 @@ async fn hostile_children(jojobot: &Jojobot, parent: &str, count: u64) {
 async fn a_narrowed_read_of_many_things_is_smaller_than_one_that_asks_for_held() {
     let jojobot = crate::harness::handler_shipped();
     project_named(&jojobot, "atlas").await;
-    hostile_children(&jojobot, "project:atlas", 60).await;
+    hostile_children(&jojobot, "project:atlas", 200).await;
 
     let narrowed = ready_under(&jojobot, "project:atlas", Some(&["status"]), None).await;
     let with_held = recall_json(

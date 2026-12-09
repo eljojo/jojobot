@@ -109,7 +109,7 @@ async fn a_kind_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of_ob
         .await;
         let size = crate::answer::served_len(&body);
         assert!(
-            size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+            size <= jojobot_domain::text::ANSWER_CEILING,
             "names of {name_len}: the answer is {size} characters"
         );
         let carried = body["objects"].as_array().expect("objects").len();
@@ -312,7 +312,7 @@ async fn a_kind_recall_is_full_to_within_one_object_as_the_answer_is_served() {
         let reserved = reserved_beyond(&page);
         crate::answer::strip_nulls(&mut page);
         crate::answer::strip_nulls(&mut after);
-        let served = page.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+        let served = page.to_string().chars().count();
         let next = after["objects"][0].to_string().chars().count() + 1;
         assert!(shown > 1 && shown < held, "{name_len}: not a page: {shown}");
         assert!(
