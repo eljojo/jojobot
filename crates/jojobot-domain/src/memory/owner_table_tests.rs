@@ -339,6 +339,50 @@ fn a_rhythm_write_is_refused_by_the_schedule_it_would_leave() {
             vec![("rrule", leap), ("counts_from", "2028-03-01")],
             Verdict::Lands,
         ),
+        // A write that moves only the day the rule runs from is judged against
+        // the stored rule: the basis alone, then the anchor alone.
+        (
+            vec![("rrule", leap), ("counts_from", "2028-03-01")],
+            vec![("rrule", leap), ("counts_from", "2029-03-01")],
+            Verdict::Told(&["2029-03-01", "counts_from"], &[]),
+        ),
+        (
+            vec![("rrule", leap), ("counts_from", "2028-03-01")],
+            vec![
+                ("rrule", leap),
+                ("counts_from", "2028-03-01"),
+                ("anchored_on", "2029-03-01"),
+            ],
+            Verdict::Told(&["2029-03-01", "anchored_on"], &[]),
+        ),
+        (
+            vec![("rrule", leap), ("counts_from", "2028-03-01")],
+            vec![("rrule", leap), ("counts_from", "2030-03-01")],
+            Verdict::Lands,
+        ),
+        (
+            vec![("rrule", leap), ("counts_from", "2028-03-01")],
+            vec![
+                ("rrule", leap),
+                ("counts_from", "2028-03-01"),
+                ("anchored_on", "2030-03-01"),
+            ],
+            Verdict::Lands,
+        ),
+        // Once anchored, the basis is not the day the rule runs from.
+        (
+            vec![
+                ("rrule", leap),
+                ("counts_from", "2028-03-01"),
+                ("anchored_on", "2028-03-01"),
+            ],
+            vec![
+                ("rrule", leap),
+                ("counts_from", "2029-03-01"),
+                ("anchored_on", "2028-03-01"),
+            ],
+            Verdict::Lands,
+        ),
         (vec![], vec![cadence], Verdict::Lands),
         (vec![], vec![("rrule", monthly)], Verdict::Lands),
         (

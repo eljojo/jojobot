@@ -1872,3 +1872,62 @@ fn a_resent_handle_on_testimony_is_not_a_rewrite_and_another_handle_is() {
         "another handle is a rewrite of the testimony"
     );
 }
+
+/// **An edit that moves only the day a rule runs from is judged against the rule
+/// the loop already holds.** The basis moved to a year the stored rule never
+/// recurs from is refused naming the day, and a year it does recur from lands.
+#[test]
+fn an_edit_moving_only_the_basis_meets_the_stored_rule() {
+    let mut events = vec![
+        ClaimEvent::ObjectCreated {
+            object: object("rhythm:alpha"),
+            body: body("rhythm", "rhythm:alpha"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("rhythm:alpha"),
+            address: "rhythm:alpha".to_string(),
+        },
+    ];
+    events.push(created(
+        "r1",
+        ClaimBody {
+            provenance: Provenance::Inference,
+            standing: Standing::Open,
+            ..claim("f1", "rhythm:alpha", "every other leap day", 1)
+        },
+    ));
+    events.push(write(
+        "r1",
+        "rhythm:alpha",
+        "rrule",
+        1,
+        "FREQ=YEARLY;INTERVAL=2;BYMONTH=2;BYMONTHDAY=29",
+    ));
+    events.push(write("r1", "rhythm:alpha", "counts_from", 2, "2028-03-01"));
+    let mut state = replay(&events);
+    super::super::tests::declare_shipped_kinds(&mut state);
+    let moved = |day: &str| {
+        prepare_patch(
+            &state,
+            &[],
+            &request(
+                "rhythm:alpha#f1",
+                FactPatch {
+                    fields: [("counts_from".to_string(), day.to_string())].into(),
+                    sets: ["counts_from".to_string()].into(),
+                    ..FactPatch::default()
+                },
+            ),
+        )
+    };
+    let odd = moved("2029-03-01");
+    assert!(
+        matches!(&odd, Err(Refusal::BreaksKind(MemoryError::InvalidFact(why)))
+            if why.contains("2029-03-01") && why.contains("counts_from")),
+        "{odd:?}"
+    );
+    assert!(
+        moved("2030-03-01").is_ok(),
+        "a day the rule recurs from lands"
+    );
+}

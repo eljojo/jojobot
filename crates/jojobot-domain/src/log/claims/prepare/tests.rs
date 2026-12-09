@@ -574,6 +574,63 @@ fn a_value_outside_a_closed_set_of_a_kind_is_refused() {
     ));
 }
 
+/// **A capture that moves only the day a rule runs from is judged against the
+/// rule the loop already holds.** The basis alone and the anchor alone are
+/// refused when the stored rule never recurs from them, naming the day and the
+/// key, and land when it does. Once the loop is anchored, the basis moved alone
+/// asks nothing.
+#[test]
+fn a_capture_moving_only_the_day_a_rule_runs_from_meets_the_stored_rule() {
+    let leap = "FREQ=YEARLY;INTERVAL=2;BYMONTH=2;BYMONTHDAY=29";
+    let rhythm = |anchored: bool| {
+        let mut events = held("rhythm", "rhythm:alpha", &[]);
+        events.push(created(
+            "k1",
+            claim("f1", "rhythm:alpha", "every other leap day", 1),
+        ));
+        events.push(write("k1", "rhythm:alpha", "rrule", 1, leap));
+        events.push(write("k1", "rhythm:alpha", "counts_from", 2, "2028-03-01"));
+        if anchored {
+            events.push(write("k1", "rhythm:alpha", "anchored_on", 3, "2028-03-01"));
+        }
+        replay(&events)
+    };
+    let refused = |state: &State, key: &str, day: &str| match prepare(
+        state,
+        &[],
+        &setting("rhythm:alpha", key, day),
+    ) {
+        Err(Refusal::BreaksKind(MemoryError::InvalidFact(why))) => why,
+        other => panic!("{key} {day}: {other:?}"),
+    };
+    let loose = rhythm(false);
+    let why = refused(&loose, "counts_from", "2029-03-01");
+    assert!(
+        why.contains("2029-03-01") && why.contains("counts_from"),
+        "{why}"
+    );
+    let why = refused(&loose, "anchored_on", "2029-03-01");
+    assert!(
+        why.contains("2029-03-01") && why.contains("anchored_on"),
+        "{why}"
+    );
+    for key in ["counts_from", "anchored_on"] {
+        assert!(
+            prepare(&loose, &[], &setting("rhythm:alpha", key, "2030-03-01")).is_ok(),
+            "{key}: a day the rule recurs from lands"
+        );
+    }
+    assert!(
+        prepare(
+            &rhythm(true),
+            &[],
+            &setting("rhythm:alpha", "counts_from", "2029-03-01")
+        )
+        .is_ok(),
+        "once anchored, the basis moved alone asks nothing"
+    );
+}
+
 /// **A name that is a number under a collection names that collection's member**,
 /// as the subject, an edge's object or a ref of a capture.
 #[test]
