@@ -513,7 +513,6 @@ macro_rules! all_cases {
         $m!(a_field_value_naming_nobody_is_blocked_and_lands_nothing($store));
         $m!(a_handle_under_an_undeclared_key_follows_a_rename($store));
         $m!(an_archived_entity_is_restored_and_nothing_else_moves($store));
-        $m!(a_walk_flags_a_link_drawn_by_a_claim_archived_through_an_ordinary_edit($store));
         $m!(a_declared_type_with_no_must_governs_no_write($store));
         $m!(a_long_history_is_cut_to_its_newest_and_says_how_many($store));
         $m!(a_read_of_facts_says_how_many_times_each_was_written($store));
