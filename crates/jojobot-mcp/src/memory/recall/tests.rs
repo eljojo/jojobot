@@ -1861,7 +1861,7 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-editable",
         "contract-evented",
         "contract-field-edit",
-        "contract-folded-kept",
+        "contract-order-first-ref",
         "contract-fold-rename-before",
         "contract-retraction-hit",
         "contract-filed",
