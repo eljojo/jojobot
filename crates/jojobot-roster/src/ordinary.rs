@@ -547,7 +547,6 @@ pub const ORDINARY: &[&str] = &[
     "rhythm:deep-clean",
     "rhythm:descale",
     "rhythm:leap-check", // made up: a rule that recurs from some years and from no others
-    "rhythm:contract-leap-moved",
     "rhythm:oil-the-chain",
     "rhythm:road-bike-chain-check",
     "rhythm:half-made",
