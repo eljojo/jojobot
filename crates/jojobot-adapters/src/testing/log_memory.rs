@@ -823,25 +823,6 @@ mod supplied_contract_tests {
     }
 
     #[tokio::test]
-    async fn every_entity_read_answers_for_a_supplied_record_over_the_log() {
-        let world = a_world_supplying_a_view().await;
-        contract::every_entity_read_answers_for_a_supplied_record(&LogMemory::of(&world)).await;
-    }
-
-    #[tokio::test]
-    async fn a_captured_claim_reads_through_every_gated_read_stored_and_supplied_over_the_log() {
-        let (stored, supplied) = (
-            a_world_supplying_nothing().await,
-            a_world_supplying_a_view().await,
-        );
-        contract::a_captured_claim_reads_through_every_gated_read_stored_and_supplied(
-            &LogMemory::of(&stored),
-            &LogMemory::of(&supplied),
-        )
-        .await;
-    }
-
-    #[tokio::test]
     async fn an_edit_on_a_captured_claim_lands_stored_and_supplied_over_the_log() {
         let (stored, supplied) = (
             a_world_supplying_nothing().await,

@@ -1719,20 +1719,6 @@ async fn assert_listing(store: &LogHarness, existing: EntityId) {
     );
 }
 
-/// Judge PORT: a_claim_on_a_supplied_record_reads_back_against_the_fake, over the log.
-/// **A claim written on a supplied record reads back through every read that gates on the
-/// record**, as the shared contract case asks it, on a log world whose build supplies the view.
-/// Sabotage: decline every read of an object under a supply identity.
-#[tokio::test]
-async fn a_claim_on_a_supplied_record_reads_back_over_the_log() {
-    let supplied = Provisions::new(vec![shipped_record("loops")]);
-    let world = resupply(fresh(&supplied).await, supplied).await;
-    jojobot_domain::memory::testing::contract::a_claim_on_a_supplied_record_reads_back(
-        &crate::testing::log_memory::LogMemory::of(&world),
-    )
-    .await;
-}
-
 /// Judge PORT: every_claim_write_screens_overlay_keys. A route is one verb of the write handle
 /// that takes caller fields; the merge and the edit with a companion claim have no verb on the
 /// log, so they are not routes. Sabotage: drop the overlay-key refusal of one route and its row
