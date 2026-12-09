@@ -1650,7 +1650,7 @@ fn the_next_number_counts_only_what_a_member_was_given_in_the_collection() {
 }
 
 /// **A session handle is refused on either side of a merge**, by its kind alone and
-/// before either side is looked up, whether or not a row for it exists.
+/// before either side is looked up. No row exists for the handle in this case.
 #[test]
 fn a_session_handle_is_refused_on_either_side_of_a_merge() {
     let state = replay(&[of_kind("thing", "alpha"), of_kind("thing", "beta")].concat());
