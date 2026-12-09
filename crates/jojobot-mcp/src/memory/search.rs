@@ -3375,17 +3375,22 @@ mod tests {
 
     /// One call of `search` over scripted hits, read as the body it served.
     async fn searched_over(hits: Vec<Hit>, limit: u32, offset: u32) -> serde_json::Value {
-        json_of(
-            &handler_with(Arc::new(SpySearch::answering(hits)))
-                .search(Parameters(SearchArgs {
-                    query: Some("kiln".into()),
-                    limit: Some(limit),
-                    offset: Some(offset),
-                    ..search_args()
-                }))
-                .await
-                .expect("search ok"),
-        )
+        let handler = handler_with(Arc::new(SpySearch::answering(hits)));
+        let mut answer = handler
+            .search(Parameters(SearchArgs {
+                query: Some("kiln".into()),
+                limit: Some(limit),
+                offset: Some(offset),
+                ..search_args()
+            }))
+            .await
+            .expect("search ok")
+            .into();
+        handler.finish(&mut answer, None, false).await;
+        let crate::CallToolResponse::Complete(answer) = answer else {
+            panic!("a complete search answer")
+        };
+        json_of(&answer)
     }
 
     /// The ranks a body's results carry, read from the titles.

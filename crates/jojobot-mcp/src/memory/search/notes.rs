@@ -73,6 +73,7 @@ pub(super) fn selection(
         );
     }
     core.remove("results");
+    let past_the_end = core.remove("past_the_end");
     let has_fallbacks = core
         .get("rank_fallbacks")
         .is_some_and(|value| !value.is_null());
@@ -86,6 +87,9 @@ pub(super) fn selection(
         move |frame, selected| {
             let count = selected.len();
             frame.insert("count".into(), count.into());
+            if let Some(note) = &past_the_end {
+                frame.insert("past_the_end".into(), note.clone());
+            }
             if has_fallbacks {
                 frame.insert(
                     "rank_fallbacks".into(),
