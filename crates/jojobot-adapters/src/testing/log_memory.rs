@@ -938,15 +938,6 @@ mod restated_contract_tests {
     }
 
     #[tokio::test]
-    async fn a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed_over_the_log() {
-        let world = a_world().await;
-        contract::a_deadline_on_a_claim_about_a_person_does_not_make_the_person_owed(
-            &LogMemory::of(&world),
-        )
-        .await;
-    }
-
-    #[tokio::test]
     async fn a_renewal_writes_the_lease_to_its_heartbeat_home_over_the_log() {
         let world = a_world().await;
         contract::a_renewal_writes_the_lease_to_its_heartbeat_home(

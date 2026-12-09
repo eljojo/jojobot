@@ -449,7 +449,6 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-alongside-refused",
     "person:contract-blank-slate",
     "person:contract-never-made",
-    "person:contract-occasion-deadline",
     "person:contract-claim-histories",
     "person:contract-claim-histories-ghost",
     "person:contract-corrected",
