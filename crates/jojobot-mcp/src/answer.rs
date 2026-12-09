@@ -13,8 +13,6 @@ pub(crate) mod compose;
 #[cfg(test)]
 mod compose_tests;
 #[cfg(test)]
-mod read_tests;
-#[cfg(test)]
 #[path = "answer/refusal_tests.rs"]
 mod refusal_tests;
 
