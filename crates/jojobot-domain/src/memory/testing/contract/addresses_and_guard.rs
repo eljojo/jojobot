@@ -45,7 +45,7 @@ pub async fn facts_carry_a_usable_address(store: &LogMemory) {
 /// named as the source of words it never held. A refusal makes the caller
 /// decide: name provenance again, even to say it is known the same way as
 /// before. An inference is not asked: its new words are an inference whoever
-/// writes them (see `a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it`).
+/// writes them (see `the_session_of_the_first_write_is_the_owner_of_testimony`).
 pub async fn a_content_replacement_without_provenance_is_refused(store: &LogMemory) {
     let subject = EntityId::person("person:contract-wordswap");
     let captured = capture(

@@ -385,7 +385,6 @@ macro_rules! all_cases {
         $m!(preserves_all_fields($store));
         $m!(a_document_split_into_sections_joins_back_to_the_bytes_put($store));
         $m!(a_content_replacement_without_provenance_is_refused($store));
-        $m!(a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it($store));
         $m!(a_key_that_stays_on_its_record_is_in_the_trails_with_its_moment($store));
         $m!(multiple_facts_all_recallable($store));
         $m!(subjects_are_isolated($store));
