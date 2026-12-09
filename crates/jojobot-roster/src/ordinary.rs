@@ -903,8 +903,6 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-nelson",
     "person:contract-rename-no-badge-was",
     "person:contract-relation-owner",
-    "person:contract-relic-forwarded",
-    "person:contract-relic-survivor",
     "person:contract-merge-event-homer",
     "person:contract-renamed-onto",
     "person:contract-renamer",

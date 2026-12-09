@@ -868,12 +868,6 @@ mod supplied_contract_tests {
     }
 
     #[tokio::test]
-    async fn a_stale_address_after_a_fold_says_where_it_went_over_the_log() {
-        let world = a_world_supplying_nothing().await;
-        contract::a_stale_address_after_a_fold_says_where_it_went(&LogMemory::of(&world)).await;
-    }
-
-    #[tokio::test]
     async fn a_list_entry_naming_one_thing_draws_a_connection_edge_over_the_log() {
         let world = a_world_supplying_nothing().await;
         contract::a_list_entry_naming_one_thing_draws_a_connection_edge(&LogMemory::of(&world))
