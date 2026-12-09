@@ -296,27 +296,31 @@ async fn a_narrowed_read_of_many_things_is_smaller_than_one_that_asks_for_held()
     project_named(&jojobot, "atlas").await;
     hostile_children(&jojobot, "project:atlas", 200).await;
 
-    let narrowed = ready_under(&jojobot, "project:atlas", Some(&["status"]), None).await;
-    let with_held = recall_json(
-        &jojobot,
-        RecallArgs {
-            view: Some("ready".into()),
-            subject: None,
-            parent: Some("project:atlas".into()),
-            keys: Some(vec!["status".into()]),
-            facts: None,
-            held: Some(true),
-            sid: Some(writing_as(&jojobot)),
-            ..recall_args("work:phi")
-        },
-    )
-    .await;
-    let (small, big) = (narrowed.to_string().len(), with_held.to_string().len());
+    let args = |held, limit| RecallArgs {
+        view: Some("ready".into()),
+        subject: None,
+        parent: Some("project:atlas".into()),
+        keys: Some(vec!["status".into()]),
+        facts: None,
+        held,
+        limit,
+        sid: Some(writing_as(&jojobot)),
+        ..recall_args("work:phi")
+    };
+    // Equal prefixes measure the per-row saving; full pages measure capacity.
+    let prefix = recall_json(&jojobot, args(None, Some(20))).await;
+    let held_prefix = recall_json(&jojobot, args(Some(true), Some(20))).await;
+    assert_eq!(listed(&prefix).len(), 20, "{prefix}");
+    assert_eq!(listed(&prefix), listed(&held_prefix));
+    let (small, big) = (prefix.to_string().len(), held_prefix.to_string().len());
+    assert!(small < big, "{small} bytes against {big}");
+
+    let narrowed = recall_json(&jojobot, args(None, None)).await;
+    let with_held = recall_json(&jojobot, args(Some(true), None)).await;
     let (small_rows, big_rows) = (
         narrowed["objects"].as_array().expect("objects").len(),
         with_held["objects"].as_array().expect("objects").len(),
     );
-    assert!(small < big, "{small} bytes against {big}");
     assert!(
         small_rows > big_rows,
         "more objects fit when none carries held: {small_rows} against {big_rows}"
