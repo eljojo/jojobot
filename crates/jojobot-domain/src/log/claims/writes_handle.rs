@@ -33,7 +33,6 @@ use super::{
 use crate::clock::Clock;
 use crate::log::{Event, ObjectId};
 use crate::memory::mention::{self, roster::NameSource};
-use crate::memory::must::MustVerdict;
 use crate::memory::{
     self as memory, Archived, Entity, EntityId, EntityPatch, Fact, FactAddress, FactPatch, Guarded,
     MemoryError, Merge, NewEntity, NewFact, Retraction, types,
@@ -46,10 +45,6 @@ pub struct Writes {
     log: Option<LogPath>,
 }
 
-/// **What a case hands the log to refuse a claim with**: asked of each claim of a capture.
-#[cfg(any(test, feature = "testing"))]
-pub type MustDecision = Arc<dyn Fn(&NewFact) -> Result<(), MemoryError> + Send + Sync>;
-
 /// The log a write body reaches, and the clock it stamps with.
 #[derive(Clone)]
 struct LogPath {
@@ -61,18 +56,6 @@ struct LogPath {
     /// Which bot each run belongs to, for a capture that carries no job.
     // TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the door reads the State.
     run_bots: Option<Arc<job::RunBotsMeasure>>,
-    /// Where what the rules of the declared types found besides a refusal goes: the
-    /// domain logs nothing, so the layer that can log tells the handle where.
-    // TEMPORARY: retires when the verdict is written as an event beside the claim and
-    // no layer has to log it; no release carries that yet.
-    must_reporter: Option<Arc<dyn Fn(MustVerdict) + Send + Sync>>,
-    /// **A refusal a case makes the log's rules give a claim**, asked of each claim of a
-    /// capture before it is decided: the override-token flow of a verb runs on the refusal as
-    /// it runs on one a rule gives. A type's `must` is not judged on this path while it is
-    /// off, so a case that needs a rule to refuse hands the judge here. Compiled with the
-    /// `testing` feature alone.
-    #[cfg(any(test, feature = "testing"))]
-    must_decision: Option<MustDecision>,
     /// HEARTBEAT (rule 743): where a role's renewals are kept, which a write that
     /// moves a lease tells after its batch has landed.
     lease_home: Option<Arc<dyn LeaseHome>>,
@@ -141,9 +124,6 @@ impl LogPath {
             clock,
             hand: None,
             run_bots: None,
-            must_reporter: None,
-            #[cfg(any(test, feature = "testing"))]
-            must_decision: None,
             lease_home: None,
             draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
             serial: None,
@@ -163,17 +143,6 @@ impl LogPath {
         Ok(memory::kinds::KindSet::new(
             self.read(|state| state.declared_kinds())?,
         ))
-    }
-
-    /// The refusal a case made the rules give this claim, when it made one. The one place the
-    /// decision is asked.
-    #[inline]
-    fn refused_by_the_case(&self, _fact: &NewFact) -> Result<(), MemoryError> {
-        #[cfg(any(test, feature = "testing"))]
-        if let Some(decide) = &self.must_decision {
-            decide(_fact)?;
-        }
-        Ok(())
     }
 
     /// **Begin a call on the log path**: settle the State, and note the moment the verb
@@ -289,13 +258,7 @@ impl LogPath {
             };
             let (reason, _) = mention::prepared_reason(self, reason, true).await?;
             let at = self.clock().now();
-            let request = patch_write::request_of(
-                address,
-                archive,
-                caller,
-                runs,
-                self.clock().today_in(&jiff::tz::TimeZone::UTC),
-            );
+            let request = patch_write::request_of(address, archive, caller, runs);
             let landed = match patch_write::admit_act(
                 &Lent(self.port.as_ref()),
                 request,
@@ -318,9 +281,6 @@ impl LogPath {
                 }
                 Err(Declined::Refused(error)) => return Err(error),
             };
-            if let Some(report) = &self.must_reporter {
-                report(landed.verdict);
-            }
             // The id of the call is spent in the batch of the write, once the write is
             // decided: a refusal or a block before this point leaves the id unspent.
             let receipt = crate::request::take().map(|reservation| {
@@ -566,27 +526,6 @@ impl Writes {
     pub fn with_after_append(mut self, hook: Arc<dyn AfterAppend>) -> Writes {
         if let Some(log) = &mut self.log {
             log.after.push(hook);
-        }
-        self
-    }
-
-    /// **Make the log's rules refuse the claims `decide` refuses**, asked of each claim of a
-    /// capture before it is decided. A refusal it answers is the capture's own, so a verb that
-    /// lifts a refusal with a token and a reason runs on it as on a rule's. A no-op for a
-    /// handle that holds no log. For a case: compiled with the `testing` feature alone.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn with_must_decision(mut self, decide: MustDecision) -> Writes {
-        if let Some(log) = &mut self.log {
-            log.must_decision = Some(decide);
-        }
-        self
-    }
-
-    /// **Tell the log path where the findings of the declared types' rules go**: a
-    /// rule that cannot be read, and a claim a written reason lifted (rule 545).
-    pub fn with_must_reporter(mut self, report: Arc<dyn Fn(MustVerdict) + Send + Sync>) -> Writes {
-        if let Some(log) = &mut self.log {
-            log.must_reporter = Some(report);
         }
         self
     }
@@ -1723,7 +1662,6 @@ impl Writes {
         if !overlay_allowed {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
         }
-        log.refused_by_the_case(&fact)?;
         memory::validate_new_fact_in(&log.kinds()?, &fact)?;
         let (fact, _) = match Box::pin(mention::prepare_fact(log, fact)).await? {
             Guarded::Written(prepared) => prepared,
@@ -1868,9 +1806,6 @@ impl Writes {
         let job = job::current()
             .ok_or_else(|| MemoryError::Store("a capture group has no admission job".into()))?;
         let call = log.entered("capture_many").await?;
-        for fact in &facts {
-            log.refused_by_the_case(fact)?;
-        }
         let kinds = log.kinds()?;
         let at = log.clock().now();
         let mut working = log.read(Clone::clone)?;
@@ -2027,13 +1962,7 @@ impl Writes {
             let heartbeat_fields = (patch.role_move.is_none()
                 && memory::role_named_by(&address.home).is_some())
             .then(|| patch.fields.clone());
-            let request = patch_write::request_of(
-                address,
-                patch,
-                caller,
-                runs,
-                log.clock().today_in(&jiff::tz::TimeZone::UTC),
-            );
+            let request = patch_write::request_of(address, patch, caller, runs);
             let patched = match patch_write::admit_patch(&Lent(log.port.as_ref()), request, at)? {
                 Ok(patched) => patched,
                 Err(Declined::Blocked {
@@ -2055,9 +1984,6 @@ impl Writes {
                     fields,
                 )
                 .await?;
-            }
-            if let Some(report) = &log.must_reporter {
-                report(patched.verdict);
             }
             // The id of the call is spent in the batch of the write, once the write is
             // decided: a refusal or a block before this point leaves the id unspent.

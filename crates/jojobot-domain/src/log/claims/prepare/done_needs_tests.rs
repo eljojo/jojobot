@@ -8,7 +8,7 @@ use super::tests::request;
 use super::{CaptureRequest, Refusal, prepare};
 use crate::log::claims::tests::{body, claim, created, key, object, record, replay};
 use crate::log::claims::{ClaimBody, ClaimEvent, FieldValue, ObjectBody, State};
-use crate::memory::{MemoryError, Provenance, Standing, WriteClass, must};
+use crate::memory::{MemoryError, Provenance, Standing, WriteClass, done_gate};
 
 /// Three works and a promise, and `needs` pairs of (the one that needs, what it
 /// needs). Each thing holds a status written by `statuses`.
@@ -188,7 +188,7 @@ fn the_token_and_a_reason_lift_the_refusal_and_nothing_else_does() {
         refused_needs(prepare(&state, &[], &setting("work:phi", "status", "done")));
     let token = crate::memory::done_gate::unmet_needs_token(&subject, &needs);
     let with = |token: &str, reason: &str| CaptureRequest {
-        must_override: Some(must::Override {
+        needs_override: Some(done_gate::Override {
             token: token.to_string(),
             reason: reason.to_string(),
         }),
@@ -281,16 +281,15 @@ fn an_edit_that_finishes_a_thing_is_held_and_lifted_by_the_patch_override() {
     use super::patch::{PatchRequest, prepare_patch};
     use crate::memory::FactPatch;
     let state = world(&[("work:phi", "work:sigma")], &[("work:sigma", "doing")]);
-    let edit = |must_override| PatchRequest {
+    let edit = |needs_override| PatchRequest {
         address: "work:phi#f1".to_string(),
         patch: FactPatch {
             fields: BTreeMap::from([("status".to_string(), "done".to_string())]),
             sets: BTreeSet::from(["status".to_string()]),
-            must_override,
+            needs_override,
             ..FactPatch::default()
         },
         door: request("work:phi").door,
-        today: jiff::civil::date(2026, 11, 18),
         retraction: false,
     };
     let first = prepare_patch(&state, &[], &edit(None));
@@ -298,7 +297,7 @@ fn an_edit_that_finishes_a_thing_is_held_and_lifted_by_the_patch_override() {
         panic!("the edit that finishes the thing is refused, got {first:?}");
     };
     let token = crate::memory::done_gate::unmet_needs_token(&subject, &needs);
-    let lifted = edit(Some(must::Override {
+    let lifted = edit(Some(done_gate::Override {
         token,
         reason: "shipped without it".to_string(),
     }));

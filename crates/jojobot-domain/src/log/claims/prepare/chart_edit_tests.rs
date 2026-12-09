@@ -75,7 +75,6 @@ fn asked(address: &str, caller: &str, patch: FactPatch, retraction: bool) -> Pat
             run: None,
             aged_before: None,
         },
-        today: jiff::civil::date(2026, 11, 18),
         retraction,
     }
 }

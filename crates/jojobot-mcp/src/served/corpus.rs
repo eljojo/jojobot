@@ -536,80 +536,24 @@ async fn refusals(doc: &mut Doc) {
          same words are in a description or an error kind's template.",
     );
     status_note(doc).await;
-    let breaks_must = |error: &jojobot_domain::memory::MemoryError| {
-        matches!(
-            error,
-            jojobot_domain::memory::MemoryError::BreaksMust { .. }
-        )
-    };
     for (label, error, _) in crate::memory::declined::tests::memory_refusal_rows() {
-        // **A refusal that cannot be raised is not catalogued.** While a type's
-        // rule is switched off no write meets `BreaksMust`, and a catalogue row for
-        // it would teach a session to expect it.
-        if breaks_must(&error) && jojobot_domain::memory::must::SWITCHED_OFF {
-            continue;
-        }
         let reads = error.to_string();
-        // **A `must` refusal is answered differently by the verbs that take an
-        // override and by those that do not.** `capture` is shown as it serves it,
-        // with the token; the generic wording follows under a verb that serves it.
-        // **A token is keyed by a secret the process makes at startup**, so it
-        // differs on every run. The file shows where it stands, not its value.
-        let token = match &error {
-            jojobot_domain::memory::MemoryError::BreaksMust {
-                subject,
-                name,
-                rule,
-                ..
-            } => Some(jojobot_domain::memory::must::override_token(
-                subject, name, rule,
-            )),
-            _ => None,
-        };
-        let said = answered(if breaks_must(&error) {
-            crate::memory::must_override::declined_or_lifted(
-                "capture",
-                error,
-                &crate::memory::declined::TokenSlot::unsent(),
-            )
+        // **The three gated moves can only be raised by `update_fact`**, so the
+        // sample is rendered as that verb answers it, not as `capture` would.
+        let verb = if matches!(
+            error,
+            jojobot_domain::memory::MemoryError::UnstatedProvenance
+                | jojobot_domain::memory::MemoryError::UnreceiptedSettling
+                | jojobot_domain::memory::MemoryError::UnconfirmedPromotion
+        ) {
+            "update_fact"
         } else {
-            // **The three gated moves can only be raised by `update_fact`**, so the
-            // sample is rendered as that verb answers it, not as `capture` would.
-            let verb = if matches!(
-                error,
-                jojobot_domain::memory::MemoryError::UnstatedProvenance
-                    | jojobot_domain::memory::MemoryError::UnreceiptedSettling
-                    | jojobot_domain::memory::MemoryError::UnconfirmedPromotion
-            ) {
-                "update_fact"
-            } else {
-                "capture"
-            };
-            crate::memory::declined::memory_declined(verb, error)
-        });
-        let said = match token {
-            Some(token) => said.replace(&token, "<override_token>"),
-            None => said,
+            "capture"
         };
+        let said = answered(crate::memory::declined::memory_declined(verb, error));
         doc.text(
             3,
             &format!("Memory refusal `{label}`"),
-            "text",
-            &format!("reads: {}\nanswer: {said}", sentence_per_line(&reads)),
-        );
-    }
-    for (label, error, _) in crate::memory::declined::tests::memory_refusal_rows() {
-        if !breaks_must(&error) || jojobot_domain::memory::must::SWITCHED_OFF {
-            continue;
-        }
-        let reads = error.to_string();
-        let said = answered(crate::memory::declined::memory_declined(
-            "add_entity",
-            error,
-        ));
-        doc.text(
-            3,
-            &format!("Memory refusal `{label}` from a verb that takes no override_token"),
             "text",
             &format!("reads: {}\nanswer: {said}", sentence_per_line(&reads)),
         );
@@ -898,14 +842,7 @@ async fn corpus_origins_cover_rendered_surfaces() {
         }
     }
     let mut expected_refusals = Vec::new();
-    for (label, error, _) in crate::memory::declined::tests::memory_refusal_rows() {
-        if matches!(
-            error,
-            jojobot_domain::memory::MemoryError::BreaksMust { .. }
-        ) && jojobot_domain::memory::must::SWITCHED_OFF
-        {
-            continue;
-        }
+    for (label, _, _) in crate::memory::declined::tests::memory_refusal_rows() {
         expected_refusals.push(format!("Memory refusal `{label}`"));
     }
     for (label, _, _) in crate::session::declined::tests::session_refusal_rows() {

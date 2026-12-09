@@ -1126,7 +1126,7 @@ impl Jojobot {
             .map(Err);
         }
         let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
-        // **What the call sent to lift a `must` refusal**, taken before the
+        // **What the call sent to lift an unmet-needs refusal**, taken before the
         // arguments are moved into the claim.
         let slot = super::declined::TokenSlot::from(&args);
         let (override_token, override_reason) =
@@ -1611,10 +1611,7 @@ impl Jojobot {
             // A caller's capture carries no label of the verb's own.
             verb_labels: Default::default(),
             also_written: Vec::new(),
-            must_override: None,
-            // **The run's day, not the day the claim is filed under**: a rule's
-            // relative day counts from the caller's today.
-            must_day: Some(day),
+            needs_override: None,
         };
         let schedule = checked_in
             .then(|| super::capture_schedule::Schedule::take_from(&mut new, clears_due_on));
@@ -1649,9 +1646,8 @@ impl Jojobot {
             let job = self.capture_job(actor, std::sync::Arc::clone(&reads));
             match jojobot_domain::log::claims::job::within(
                 job,
-                super::must_override::check_capture_lifting(
+                super::needs_override::check_capture_lifting(
                     &self.writes,
-                    &self.reads,
                     new.clone(),
                     override_token.as_deref(),
                     override_reason.as_deref(),
@@ -1720,9 +1716,8 @@ impl Jojobot {
             job,
             super::due::writing_a_claim(
                 clears_due_on && !checked_in,
-                super::must_override::capture_lifting(
+                super::needs_override::capture_lifting(
                     &self.writes,
-                    &self.reads,
                     new,
                     override_token.as_deref(),
                     override_reason.as_deref(),
@@ -1743,7 +1738,7 @@ impl Jojobot {
                 ..
             }) => (Guarded::Written(*fact), Some(behind)),
             Err(e) => {
-                return super::must_override::declined_or_lifted("capture", e, &slot).map(Err);
+                return super::needs_override::declined_or_lifted("capture", e, &slot).map(Err);
             }
         };
         let captured = match captured {

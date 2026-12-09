@@ -50,7 +50,7 @@ use crate::memory::{
 pub use declined::Declined;
 pub use limits::{BootFloor, ClaimSize, Measures};
 pub use merge::{MergePlan, MergeRequest, merge_staged_events, prepare_merge};
-pub use patch::{PatchRequest, prepare_after_edit, prepare_patch, prepare_patch_judged};
+pub use patch::{PatchRequest, prepare_after_edit, prepare_patch, prepare_patch_sized};
 pub use rename::{RenameInputs, RenameRequest, prepare_rename};
 pub use withdraw::{prepare_account_after_edit, retraction_account};
 
@@ -151,7 +151,7 @@ pub struct CaptureRequest {
     /// The thought to give up when the room is full, and why.
     pub drop: Option<(String, String)>,
     /// The token a refusal minted and the reason, sent again by a caller who insists.
-    pub must_override: Option<crate::memory::must::Override>,
+    pub needs_override: Option<crate::memory::done_gate::Override>,
 }
 
 /// **The one answer a refused request gets.** Each variant names the first

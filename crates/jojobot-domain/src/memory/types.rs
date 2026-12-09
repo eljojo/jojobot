@@ -973,10 +973,10 @@ pub struct DeclaredType {
     /// Where this declaration came from. Set by the writer that made it, never
     /// by the caller — see [`Origin`].
     pub origin: Origin,
-    /// **A rule every claim's resulting fields must satisfy**, as one saved
-    /// expression, refused at the write when they do not (see [`super::must`]).
-    /// `None` is no rule, and it is what every type written before this key
-    /// existed means.
+    /// **A rule a declaration once held for its claims**, kept as written so a
+    /// stored declaration reads back as it was. Nothing judges a write by it, and
+    /// `declare_type` refuses a call that sends one (rules 634 and 636). `None` is
+    /// no rule.
     pub must: Option<String>,
 }
 
@@ -1402,11 +1402,6 @@ pub fn validate_type_in(
 
 fn validate_type_shape(declared: &DeclaredType) -> Result<(), MemoryError> {
     label("type name", &declared.name)?;
-    // **A rule that does not read is refused here**, so no store holds one a
-    // write would have to guess about.
-    if let Some(must) = &declared.must {
-        crate::memory::must::validate_must(must)?;
-    }
     if declared.fields.is_empty() {
         return Err(MemoryError::InvalidType(format!(
             "type '{}' names no keys, and a type is the keys it names",

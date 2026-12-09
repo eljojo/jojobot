@@ -2,27 +2,7 @@
 //! writer's seam holds. The decision is
 //! the domain's ([`jojobot_domain::log::claims::patch_write`]); this adds the seam's
 //! settle before it and, after it, the staging of what it admitted in the open
-//! transaction's batch and the report of what the rules found. Nothing is read from
-//! the store before or after.
-
-/// **What the rules of the declared types found besides a refusal.** A rule that
-/// cannot be read does not refuse a write, and the type is named in the log so the
-/// damage is seen. A claim a written reason lifted is named too, so the override
-/// outlives the answer (rule 545).
-pub fn report_must(verdict: jojobot_domain::memory::must::MustVerdict) {
-    for name in verdict.unreadable {
-        tracing::warn!(
-            r#type = %name,
-            "the `must` stored for this type does not read, so it was not applied"
-        );
-    }
-    for name in verdict.overridden {
-        tracing::warn!(
-            r#type = %name,
-            "a claim that did not meet the `must` of this type was written under a written reason"
-        );
-    }
-}
+//! transaction's batch. Nothing is read from the store before or after.
 
 #[cfg(test)]
 mod tests {
@@ -48,7 +28,6 @@ mod tests {
                 RoleWrite::Release { claimant: "alpha" }.patch("alpha"),
                 &caller,
                 BTreeMap::new(),
-                jiff::civil::date(2026, 10, 9),
             )
         };
         assert_eq!(make().door.actor, Actor::Bot(caller.clone()));

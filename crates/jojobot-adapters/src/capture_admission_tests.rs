@@ -211,7 +211,7 @@ fn request(subject: &str, record: &str) -> CaptureRequest {
         derived_from: None,
         borrow: false,
         drop: None,
-        must_override: None,
+        needs_override: None,
     }
 }
 

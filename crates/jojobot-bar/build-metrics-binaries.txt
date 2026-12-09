@@ -74,6 +74,7 @@ test-dolt_claims_import_kind_refresh
 test-dolt_companion_atomic
 test-dolt_contract_parts
 test-dolt_creation_atomic
+test-dolt_displaced_backing
 test-dolt_due_pass_instance
 test-dolt_fresh_log
 test-dolt_id_case
@@ -84,7 +85,6 @@ test-dolt_kinds_per_store
 test-dolt_lease_freshness
 test-dolt_links_by_mark
 test-dolt_lock_wait_names_the_writer
-test-dolt_must_back
 test-dolt_numbered_restart
 test-dolt_race_through_writer
 test-dolt_refusal_order

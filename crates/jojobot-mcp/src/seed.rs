@@ -208,9 +208,9 @@ pub async fn ensure_shipped_types(writes: &Writes) -> Result<usize, MemoryError>
     Ok(types.len())
 }
 
-/// **The types a store holds a `must` for.** A type's rule is switched off in this
-/// release (rules 634 and 636): no write is refused by one. A store written before
-/// that, or an upgraded one, can still hold some, and the boot says so once.
+/// **The types a store holds a `must` for.** No write is refused by a type's rule
+/// (rules 634 and 636). A store written before that, or an upgraded one, can still
+/// hold some, and the boot says so once.
 pub async fn types_holding_a_switched_off_rule(reads: &Reads) -> Result<Vec<String>, MemoryError> {
     Ok(reads
         .declared_types()

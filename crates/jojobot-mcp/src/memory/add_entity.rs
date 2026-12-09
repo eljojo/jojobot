@@ -1390,7 +1390,14 @@ mod tests {
         // and the thing was shown: asked. One shared word alone is not.
         let single = created(&jojobot, &sid, "place", "harbour", "Harbour Wharf").await;
         assert!(!teaches(&single, "place:wonder-wharf"), "{single}");
-        let asked = created(&jojobot, &sid, "place", "wonder-road", "Wharf Road").await;
+        let asked = created(
+            &jojobot,
+            &sid,
+            "place",
+            "contract-wonder-road",
+            "Wharf Road",
+        )
+        .await;
         assert!(
             teaches(&asked, "place:wonder-wharf")
                 && teaches(&asked, "merge_entities")
@@ -1399,7 +1406,14 @@ mod tests {
         );
 
         // Asked about once: a second creation beside the same thing is not.
-        let again = created(&jojobot, &sid, "place", "wonder-lane", "Wharf Lane").await;
+        let again = created(
+            &jojobot,
+            &sid,
+            "place",
+            "contract-wonder-lane",
+            "Wharf Lane",
+        )
+        .await;
         assert!(
             !teaches(&again, "place:wonder-wharf"),
             "the same thing was asked about twice: {again}",
@@ -1422,7 +1436,7 @@ mod tests {
             let Ok(answered) = blind
                 .add_entity(Parameters(AddEntityArgs {
                     sid: Some(sid.clone()),
-                    ..add_args("place", "wonder-road", "Wharf Road")
+                    ..add_args("place", "contract-wonder-road", "Wharf Road")
                 }))
                 .await
             else {
@@ -1617,14 +1631,26 @@ mod tests {
         browsed(&jojobot, &reader, "place").await;
 
         // The positive the negative rests on: the session that read them is asked.
-        let asked_of_the_reader =
-            created(&jojobot, &reader, "place", "wonder-road", "Wharf Road").await;
+        let asked_of_the_reader = created(
+            &jojobot,
+            &reader,
+            "place",
+            "contract-wonder-road",
+            "Wharf Road",
+        )
+        .await;
         assert!(
             teaches(&asked_of_the_reader, "place:wonder-wharf"),
             "the session that read the places was not asked: {asked_of_the_reader}",
         );
-        let asked_of_the_writer =
-            created(&jojobot, &writer, "place", "wonder-lane", "Wharf Lane").await;
+        let asked_of_the_writer = created(
+            &jojobot,
+            &writer,
+            "place",
+            "contract-wonder-lane",
+            "Wharf Lane",
+        )
+        .await;
         assert!(
             !teaches(&asked_of_the_writer, "place:wonder-wharf"),
             "a thing this session never saw was asked about: {asked_of_the_writer}",

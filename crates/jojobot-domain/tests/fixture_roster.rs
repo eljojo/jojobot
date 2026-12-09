@@ -94,15 +94,13 @@ const SOMEBODY_KINDS: [&str; 4] = ["person", "pet", "place", "org"];
 const SYNTHETIC_PREFIXES: [&str; 1] = ["contract-"];
 
 /// **Why a handle is allowed on ORDINARY without a synthetic prefix.** There are
-/// four reasons, and each is a fact about the test, the fixture or the history
+/// three reasons, and each is a fact about the test, the fixture or the history
 /// that cannot be changed by renaming the handle.
 const NEAR_MISS: &str = "a test measures how close this handle is to another, and a prefix would change \
                          the distance";
 const ROOM_PLACEHOLDER: &str = "a room's furniture and its document name this handle, and a model \
                                 creates it under that name";
 const RECORDED: &str = "a recorded store holds this handle, and the store is frozen";
-const PUSHED_MESSAGE: &str = "a commit message on the release trunk quotes this handle, and a pushed message is \
-                               not rewritten; the entry leaves when a deploy tag moves the boundary past it";
 
 /// **The person, pet, place and organisation handles on ORDINARY that carry no
 /// synthetic prefix, each with its reason.** An entry earns its place by being
@@ -140,8 +138,6 @@ const EXEMPT: &[(&str, &str)] = &[
     ("place:bet", NEAR_MISS),
     ("person:upgrade-fixture-person", RECORDED),
     ("place:upgrade-fixture-place", RECORDED),
-    ("place:wonder-lane", PUSHED_MESSAGE),
-    ("place:wonder-road", PUSHED_MESSAGE),
 ];
 
 /// **The handles on `ordinary` that name somebody and say nothing that shows
@@ -456,21 +452,18 @@ fn unpushed_commits() -> Vec<(String, String)> {
     commits_in_range("origin/main..HEAD")
 }
 
-/// **The commit that introduced the handle check on commit messages.**
+/// **The commit up to which messages are no longer rescanned.**
 /// [`commits_checked_for_handles`] reads from here, never from `origin/main`.
 ///
-/// **A fixed ref, not the pushed boundary, and that is deliberate.** The
-/// handle check is new; commits already in the unpushed range were written
-/// before it existed and were swept by hand at this boundary instead — two
-/// hits, a `thing` named `phone` and a `thing` named `already-here`, each
-/// quoting a pre-rename fixture handle to explain the rename, read as
-/// synthetic labels rather than life specifics. Judging them by a rule they
-/// could not have known about would make the very first run of this check
-/// red on `main`, which is the one outcome this whole file exists to
-/// prevent. A message written AFTER this commit has no such excuse.
+/// **A fixed ref, not the pushed boundary, and that is deliberate.** A message up
+/// to this commit is pushed and in a deploy tag, so it cannot be rewritten; the
+/// handles it quotes were judged when it was written, against the roster of that
+/// day. A later message has no such excuse. The ref moves only to a commit a deploy
+/// tag holds, and only when a roster entry would otherwise have to stay for a
+/// handle that nothing but a pushed message still uses.
 const COMMIT_HANDLE_CHECK_BOUNDARY: &str = jojobot_roster::COMMIT_HANDLE_CHECK_BOUNDARY;
 
-/// **Every commit this checkout has made since the handle check began**, as
+/// **Every commit this checkout holds after the handle check's boundary**, as
 /// its short name and its message. [`off_roster_handles_in`] is asked of
 /// this range, never of [`unpushed_commits`]'s — see
 /// [`COMMIT_HANDLE_CHECK_BOUNDARY`] for why the two checks read different

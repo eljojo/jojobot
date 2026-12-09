@@ -47,7 +47,7 @@ pub(super) fn refuses_a_kind_misfit(
         classes
             .get(memory::kinds::STATUS)
             .is_some_and(|class| memory::reaches_the_thing(*class)),
-        request.must_override.as_ref(),
+        request.needs_override.as_ref(),
     )
 }
 
@@ -61,7 +61,7 @@ pub(super) fn refuses_a_kind_change(
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
     status_reaches: bool,
-    overriding: Option<&memory::must::Override>,
+    overriding: Option<&memory::done_gate::Override>,
 ) -> Option<MemoryError> {
     let kind = state.object(home)?.kind.0.clone();
     let keys = memory::kinds::keys_of(&kind);
@@ -166,7 +166,7 @@ fn refuses_unmet_needs(
     declared: &[DeclaredType],
     home: &ObjectId,
     after: &BTreeMap<String, String>,
-    overriding: Option<&memory::must::Override>,
+    overriding: Option<&memory::done_gate::Override>,
 ) -> Option<MemoryError> {
     let held = after.get(memory::readiness::DEPENDS_ON)?;
     let held = state.serve_handles(held).unwrap_or_else(|| held.clone());

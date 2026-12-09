@@ -15,8 +15,9 @@ pub const ROSTER_FILE: &str = "crates/jojobot-roster/src/cast.rs";
 pub const LEGACY_ROSTER_FILE: &str = "crates/jojobot-domain/tests/fixture_roster.rs";
 pub const ORDINARY_FILE: &str = "crates/jojobot-roster/src/ordinary.rs";
 
-/// Messages written before the handle gate existed are outside its audit.
-pub const COMMIT_HANDLE_CHECK_BOUNDARY: &str = "99681a26";
+/// Messages up to this commit are outside the handle gate's audit: it is the commit
+/// of the `deploy-9.3.5` tag, so no message it covers can be rewritten.
+pub const COMMIT_HANDLE_CHECK_BOUNDARY: &str = "90682d5b5";
 
 /// A commit after this one must end with a `Card: work:q-<slug>` trailer. The
 /// commits up to it were made before the trailer was required.

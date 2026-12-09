@@ -87,7 +87,6 @@ fn a_claim_names_as_settings_only_the_keys_it_still_holds() {
                 ..FactPatch::default()
             },
             door: capture_of("thing:alpha").door,
-            today: jiff::civil::date(2026, 11, 18),
             retraction: false,
         };
         let events = prepare_patch(&state, &[], &asked).expect("the edit lands");
@@ -147,7 +146,6 @@ fn a_key_stays_in_its_bag_and_only_a_setting_reaches_the_thing() {
                 ..FactPatch::default()
             },
             door: capture_of("thing:alpha").door,
-            today: jiff::civil::date(2026, 11, 18),
             retraction: false,
         };
         prepare_patch(state, &declared, &asked)

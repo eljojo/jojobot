@@ -270,7 +270,7 @@ fn a_refusal_naming_the_assistant_says_nothing_of_the_operator() {
 }
 
 /// **The texts that say a type's keys refuse no write do not offer a rule that
-/// does** (rules 634 and 636): a type's `must` is switched off in this release. The
+/// does** (rules 634 and 636): a type's `must` is not offered. The
 /// two argument descriptions of `declare_type` that speak of refusing are read off
 /// the published schema, where a caller declaring a type reads them; the schema
 /// publishes no `must` argument either.

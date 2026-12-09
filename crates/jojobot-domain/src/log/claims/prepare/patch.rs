@@ -31,18 +31,10 @@ pub struct PatchRequest {
     pub address: String,
     pub patch: FactPatch,
     pub door: Door,
-    /// **The writer's current day**: a relative day in a type's rule is read against
-    /// it when the patch names no `must_day`.
-    pub today: jiff::civil::Date,
     /// **This edit is the archive a retraction makes.** A retraction takes a claim
     /// back and writes nothing new, so the thing's kind, the rule of a type and the
     /// thing's numbering do not judge it.
     pub retraction: bool,
-}
-
-/// **The day a type's rule is judged on**: the caller's, else the writer's own.
-pub(super) fn judged_on(request: &PatchRequest) -> jiff::civil::Date {
-    request.patch.must_day.unwrap_or(request.today)
 }
 
 /// The claim an address names, or the refusal of an address that names none.
@@ -136,42 +128,17 @@ pub fn prepare_patch(
     declared: &[DeclaredType],
     request: &PatchRequest,
 ) -> Result<Admitted, Refusal> {
-    prepare_patch_by(state, declared, request, None, memory::must::judge)
-        .map(|(admitted, _)| admitted)
+    prepare_patch_sized(state, declared, request, None)
 }
 
-/// **The edit and what the rules of the types found besides a refusal**: the types
-/// whose rule could not be read, and the claims a written reason lifted (rule 545).
-/// The writer reports both, so the override outlives the answer. `size` is the
-/// job's measure, which holds the edited claim to the room one answer has for it.
-pub fn prepare_patch_judged(
+/// **The edit decided**, `size` being the job's measure, which holds the edited claim
+/// to the room one answer has for it.
+pub fn prepare_patch_sized(
     state: &State,
     declared: &[DeclaredType],
     request: &PatchRequest,
     size: Option<&SizeMeasure>,
-) -> Result<(Admitted, memory::must::MustVerdict), Refusal> {
-    prepare_patch_by(state, declared, request, size, memory::must::judge)
-}
-
-/// The edit decided with `judge` as the judge of a type's rule: [`memory::must::judge`],
-/// or the rule itself while that is switched off, which a case calls to pin what the
-/// verdict carries.
-pub(super) fn prepare_patch_by(
-    state: &State,
-    declared: &[DeclaredType],
-    request: &PatchRequest,
-    size: Option<&SizeMeasure>,
-    judge: impl Fn(
-        &[DeclaredType],
-        &str,
-        Option<&BTreeMap<String, String>>,
-        &BTreeMap<String, String>,
-        &[String],
-        Option<&memory::must::Override>,
-        jiff::civil::Date,
-    ) -> Result<memory::must::MustVerdict, MemoryError>,
-) -> Result<(Admitted, memory::must::MustVerdict), Refusal> {
-    let mut verdict = memory::must::MustVerdict::default();
+) -> Result<Admitted, Refusal> {
     let patch = &request.patch;
     if !matches!(&request.door.actor, crate::actor::Actor::System(_))
         && let Some((home, _)) = request.address.rsplit_once('#')
@@ -424,28 +391,10 @@ pub(super) fn prepare_patch_by(
             classes
                 .get(memory::kinds::STATUS)
                 .is_some_and(|class| memory::reaches_the_thing(*class)),
-            patch.must_override.as_ref(),
+            patch.needs_override.as_ref(),
         )
     {
         return Err(Refusal::BreaksKind(refused));
-    }
-    if fact.app_stamp.is_none() && !request.retraction {
-        let named: Vec<String> = patch
-            .fields
-            .keys()
-            .chain(patch.clear_fields.iter())
-            .cloned()
-            .collect();
-        verdict = judge(
-            declared,
-            &address.to_string(),
-            Some(&fields_before),
-            &fact.fields,
-            &named,
-            patch.must_override.as_ref(),
-            judged_on(request),
-        )
-        .map_err(Refusal::Invalid)?;
     }
     if !request.retraction
         && let Some(refused) =
@@ -538,7 +487,7 @@ pub(super) fn prepare_patch_by(
             key,
         });
     }
-    Ok((events, verdict))
+    Ok(events)
 }
 
 fn whole(fold: &BTreeMap<String, String>, key: &str) -> Option<usize> {

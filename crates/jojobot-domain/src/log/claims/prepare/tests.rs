@@ -178,7 +178,7 @@ pub(super) fn request(subject: &str) -> CaptureRequest {
         derived_from: None,
         borrow: false,
         drop: None,
-        must_override: None,
+        needs_override: None,
     }
 }
 

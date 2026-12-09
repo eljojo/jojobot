@@ -3251,7 +3251,7 @@ mod tests {
                     &jojobot
                         .add_entity(Parameters(AddEntityArgs {
                             sid: Some(sid),
-                            ..add_args("place", "wonder-road", "Wharf Road")
+                            ..add_args("place", "contract-wonder-road", "Wharf Road")
                         }))
                         .await
                         .expect("add ok"),
@@ -3279,7 +3279,7 @@ mod tests {
                 &jojobot
                     .add_entity(Parameters(AddEntityArgs {
                         sid: Some(sid),
-                        ..add_args("place", "wonder-lane", "Wharf Lane")
+                        ..add_args("place", "contract-wonder-lane", "Wharf Lane")
                     }))
                     .await
                     .expect("add ok"),

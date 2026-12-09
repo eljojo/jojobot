@@ -296,7 +296,7 @@ async fn a_key_added_to_a_kind_refuses_no_write_that_worked_before() {
     // the edit was allowed; it does not say anything was ever guarding. So the
     // same kind, on a thing that DOES hold every key it names, must still
     // refuse a write that takes one away — otherwise a build with the floor
-    // switched off entirely passes this case unchanged.
+    // removed entirely passes this case unchanged.
     let fitting = EntityId::new(kiosk, "tau");
     added(&store, &fitting, "the complete one").await;
     let whole = store

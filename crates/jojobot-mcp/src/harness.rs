@@ -227,21 +227,6 @@ impl Served {
         }
     }
 
-    /// **This world, with its log's rules refusing the claims `decide` refuses**: the reads, the
-    /// State and the log are the same ones, and the writes ask `decide` of each claim of a
-    /// capture before it is decided, as the rules of a type would.
-    pub(crate) fn deciding(&self, decide: jojobot_domain::log::claims::MustDecision) -> Served {
-        Served {
-            reads: self.reads.clone(),
-            writes: self.writes.clone().with_must_decision(decide),
-            mail: self.mail.clone(),
-            sessions: self.sessions.clone(),
-            counting: self.counting.clone(),
-            harness: self.harness.clone(),
-            indexes: self.indexes.clone(),
-        }
-    }
-
     /// **The permanent identity a handle's thing is stored under**: the id a stored mention of
     /// the thing carries behind its mark.
     pub(crate) fn key_of(&self, handle: &str) -> String {

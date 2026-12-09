@@ -2198,8 +2198,6 @@ mod writes_handle;
 mod writes_port;
 pub use after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by};
 pub use reads_handle::{LeaseGate, ReadGate, Reads};
-#[cfg(any(test, feature = "testing"))]
-pub use writes_handle::MustDecision;
 pub use writes_handle::{Serial, Writes};
 pub use writes_port::WritePort;
 mod rules;
@@ -2211,7 +2209,7 @@ pub use prepare::{
     Admitted, BootFloor, CaptureRequest, ClaimSize, Declined, Door, Draft, Measures, MergePlan,
     MergeRequest, PatchRequest, Refusal, RenameInputs, RenameRequest, Route, merge_staged_events,
     prepare, prepare_account_after_edit, prepare_after_edit, prepare_merge, prepare_patch,
-    prepare_patch_judged, prepare_rename, retraction_account, server_written_error,
+    prepare_patch_sized, prepare_rename, retraction_account, server_written_error,
     server_written_key,
 };
 pub use rules::{HeldRecord, StarredRule};

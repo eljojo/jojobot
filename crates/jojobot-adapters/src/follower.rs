@@ -45,7 +45,6 @@ pub fn served_writes(
     jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
         .serialised_by(writer.serial())
         .with_run_bots(served_run_bots(writer))
-        .with_must_reporter(Arc::new(crate::report_must))
         .with_lease_home(Arc::new(home.clone()))
         .with_after_append(Arc::new(Follower::over(writer.clone())))
 }

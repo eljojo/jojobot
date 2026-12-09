@@ -1,5 +1,5 @@
 use super::super::tests::{
-    apply, archived, body, claim, created, day, declare_shipped_kinds, object, record, replay,
+    apply, archived, body, claim, created, declare_shipped_kinds, object, record, replay,
 };
 use super::{CaptureRequest, Declined, PatchRequest, State, prepare, prepare_patch};
 use crate::log::claims::ClaimEvent;
@@ -50,7 +50,6 @@ fn citation_table(edit: bool) {
                         ..FactPatch::default()
                     },
                     door: sent.door,
-                    today: day(3),
                     retraction: false,
                 },
             )

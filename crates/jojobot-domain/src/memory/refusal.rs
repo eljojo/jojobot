@@ -180,34 +180,6 @@ pub enum MemoryError {
         /// stays under the size clippy holds an error to.
         needs: Box<[String]>,
     },
-    /// **The claim's resulting fields do not meet a rule a type declared.**
-    ///
-    /// The write is well formed. A type carries a `must`, one saved expression
-    /// over a record's fields, and this record would stand without meeting it.
-    /// The refusal names the type, the rule as it was written and the keys the
-    /// rule names that the record does not carry, so the way forward is to
-    /// send the same call with one of them.
-    #[error(
-        "this record does not meet the rule of '{name}': {rule}. {}",
-        must::reason(missing, unmet)
-    )]
-    BreaksMust {
-        /// The thing the claim is about, as its handle, or the claim's address for
-        /// an edit.
-        subject: String,
-        /// The type whose rule it is.
-        name: String,
-        /// The rule, exactly as the declaration wrote it.
-        rule: String,
-        /// The keys the rule names that the record does not carry.
-        missing: Vec<String>,
-        /// What the rule asks of a key the record carries but holds the wrong
-        /// value under, one sentence for each comparison that failed. Filled
-        /// only when no key is missing. **A boxed slice and not a `Vec`**: the
-        /// error is returned from many functions, and one more `Vec` here puts it
-        /// over the size clippy holds an error to.
-        unmet: Box<[String]>,
-    },
     /// **The write would leave a rhythm holding `advances_from` and no cadence.**
     ///
     /// A cadence, a number of days or a calendar rule, says how long a cycle is,

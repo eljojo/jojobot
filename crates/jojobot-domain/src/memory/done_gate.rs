@@ -23,20 +23,27 @@ pub fn moves_to_done(
     kinds::holds_columns(kind) && says_done(after) && !says_done(before)
 }
 
+/// **What a caller who insists sends**: the token a refusal minted and the
+/// written reason, checked by the verb for a reason that counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Override {
+    pub token: String,
+    pub reason: String,
+}
+
 /// **The token the refusal of an unmet need mints**, by the one mint every refusal
 /// uses (rule 766). It answers for the thing and the needs as they stand, so it
 /// lifts no other refusal and no other thing's.
 pub fn unmet_needs_token(subject: &str, needs: &[String]) -> String {
-    super::must::override_token(subject, "needs", &needs.join("\n"))
+    super::guard::override_token(
+        &super::EntityId(format!("needs:{subject}#{}", needs.join("\n"))),
+        &[],
+    )
 }
 
 /// **Whether this override lifts the refusal of these unmet needs**: it carries the
 /// token that refusal mints and a reason that is not blank.
-pub fn lifts_unmet_needs(
-    subject: &str,
-    needs: &[String],
-    overriding: Option<&super::must::Override>,
-) -> bool {
+pub fn lifts_unmet_needs(subject: &str, needs: &[String], overriding: Option<&Override>) -> bool {
     overriding.is_some_and(|insisting| {
         !insisting.reason.trim().is_empty() && insisting.token == unmet_needs_token(subject, needs)
     })
@@ -129,7 +136,7 @@ pub fn refusal_of_unmet_needs(
     subject: &str,
     held: &str,
     read: &NeedsRead,
-    overriding: Option<&super::must::Override>,
+    overriding: Option<&Override>,
 ) -> Option<MemoryError> {
     let unmet = unmet_needs(held, read);
     if unmet.is_empty() || lifts_unmet_needs(subject, &unmet, overriding) {

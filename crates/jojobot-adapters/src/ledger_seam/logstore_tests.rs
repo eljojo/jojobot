@@ -1307,69 +1307,6 @@ async fn update_fact_through_the_writes_handle_refuses_an_unknown_claim_and_appe
     assert_eq!(batches.len(), 2, "the import and the thing: nothing more");
 }
 
-/// **What the rules of the declared types found besides a refusal goes to the reporter
-/// the handle holds, once for each edit.** The domain logs nothing, so the handle tells
-/// the layer that can. While a type's `must` is switched off (`must::SWITCHED_OFF`) the
-/// verdict is empty, so this pins that the reporter is reached, not what it is told.
-#[tokio::test]
-async fn update_fact_tells_the_reporter_once_for_each_edit() {
-    use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::claims::Writes;
-
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-    seam.submit(vec![], creating(&seam, "person:homer", "badge-1"), at(1))
-        .await
-        .expect("the thing commits");
-    let homer = EntityId("person:homer".into());
-    let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let sink = Arc::clone(&told);
-    let writes = Writes::over_log(
-        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
-        Clock::Real,
-    )
-    .with_must_reporter(Arc::new(move |_verdict| {
-        sink.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }));
-    let claim = writes
-        .capture(NewFact::about(
-            homer.clone(),
-            "likes donuts",
-            jiff::civil::date(2026, 11, 1),
-        ))
-        .await
-        .expect("the capture answers")
-        .written()
-        .expect("nothing blocks it");
-    assert_eq!(
-        told.load(std::sync::atomic::Ordering::SeqCst),
-        0,
-        "a capture reports nothing"
-    );
-
-    for content in ["likes pearls", "likes tea"] {
-        writes
-            .update_fact(
-                &claim.address(),
-                jojobot_domain::memory::FactPatch {
-                    content: Some(content.into()),
-                    ..Default::default()
-                },
-                &EntityId("bot:homer".into()),
-            )
-            .await
-            .expect("the edit answers")
-            .written()
-            .expect("nothing blocks it");
-    }
-
-    assert_eq!(
-        told.load(std::sync::atomic::Ordering::SeqCst),
-        2,
-        "the reporter is told once for each edit"
-    );
-}
-
 /// **An edit that carries an id spends it in the batch of the edit**: the ledger holds
 /// the id with the address and key the claim is filed under.
 #[tokio::test]

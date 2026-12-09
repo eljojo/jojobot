@@ -60,7 +60,6 @@ fn request(address: &str, patch: FactPatch) -> PatchRequest {
             run: None,
             aged_before: None,
         },
-        today: jiff::civil::date(2026, 11, 18),
         retraction: false,
     }
 }
@@ -172,31 +171,6 @@ fn an_own_field_named_like_a_ceiling_leaves_the_fold_unchanged() {
         "5"
     );
     assert_eq!(state.fields(&object("bot:alpha"), &[]), before);
-}
-
-/// **A type's rule is judged on the day the caller names, else on the writer's
-/// day.** A relative day in a rule reads against it, so an edit that omits the
-/// optional `must_day` is judged on the store clock's day, as the edit always
-/// was, and never on a default date. The judge itself is switched off in this
-/// release (`must::SWITCHED_OFF`), so the day is pinned where it is chosen.
-#[test]
-fn a_rule_is_judged_on_the_callers_day_else_the_writers() {
-    let plain = request("thing:alpha#f1", FactPatch::default());
-    assert_eq!(
-        super::patch::judged_on(&plain),
-        jiff::civil::date(2026, 11, 18)
-    );
-    let named = request(
-        "thing:alpha#f1",
-        FactPatch {
-            must_day: Some(jiff::civil::date(2026, 1, 2)),
-            ..FactPatch::default()
-        },
-    );
-    assert_eq!(
-        super::patch::judged_on(&named),
-        jiff::civil::date(2026, 1, 2)
-    );
 }
 
 /// A case: its name, the request, and what the refusal must be.
@@ -777,47 +751,6 @@ fn the_account_of_a_retraction_names_the_claim_it_takes_back() {
     ));
 }
 
-/// **A rule a written reason lifted reaches the writer, which reports it** (rule
-/// 545). An edit that does not meet the rule of a type, sent with the token and a
-/// reason, is admitted, and its verdict names the type. The judge is the rule's own
-/// while the release has the rule switched off.
-#[test]
-fn an_edit_that_a_written_reason_lifted_carries_the_override_in_its_verdict() {
-    let state = world();
-    let declared = vec![
-        crate::memory::types::DeclaredType::new(
-            "tally",
-            vec![crate::memory::types::Field::new(
-                "a",
-                crate::memory::types::ValueType::Text,
-            )],
-        )
-        .with_must("a"),
-    ];
-    let address = "thing:alpha#f3";
-    let sent = request(
-        address,
-        FactPatch {
-            must_override: Some(crate::memory::must::Override {
-                token: crate::memory::must::override_token(address, "tally", "a"),
-                reason: "because".to_string(),
-            }),
-            clear_fields: vec!["a".to_string()],
-            ..FactPatch::default()
-        },
-    );
-    let (events, verdict) = super::patch::prepare_patch_by(
-        &state,
-        &declared,
-        &sent,
-        None,
-        crate::memory::must::guard_must,
-    )
-    .expect("the written reason lifts the rule");
-    assert!(!events.is_empty());
-    assert_eq!(verdict.overridden, ["tally"]);
-}
-
 fn bookkeeping_world(kind: &str) -> State {
     use crate::session::role_write::RoleWrite;
     let now = "2026-04-01T00:00:00Z".parse().expect("a moment");
@@ -1241,7 +1174,7 @@ fn an_edit_is_refused_when_its_measured_record_exceeds_the_answer() {
         }
     };
     let edit = |content: &str, room: usize| {
-        super::prepare_patch_judged(
+        super::prepare_patch_sized(
             &state,
             &[],
             &request("thing:alpha#f3", reworded(content)),
@@ -1431,8 +1364,7 @@ fn an_edit_meets_the_body_cap_on_new_words_or_a_new_thought_only() {
         ..FactPatch::default()
     };
     let try_on = |state: &State, address: &str, patch: FactPatch| {
-        let mut asked = request(address, patch);
-        asked.today = at.to_zoned(jiff::tz::TimeZone::UTC).date();
+        let asked = request(address, patch);
         prepare_patch(state, &[], &asked)
     };
     let too_long = |got: &Result<_, Refusal>| {

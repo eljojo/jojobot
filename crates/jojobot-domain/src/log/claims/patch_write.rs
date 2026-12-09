@@ -1,13 +1,8 @@
 //! **The admission of an edit, decided over the claims State and committed by the
 //! caller**, as [`capture_write`](super::capture_write) decides a capture. The door is
-//! filled and [`prepare_patch_judged`] decides. What it admits comes back as events;
+//! filled and [`prepare_patch_sized`] decides. What it admits comes back as events;
 //! the caller appends them as one batch through the
 //! [`WritePort`](super::WritePort). Nothing is read from the store before or after.
-//!
-//! The rules of the declared types may find something besides a refusal: a rule that
-//! cannot be read, and a claim a written reason lifted. The decision answers that
-//! verdict beside the events and the caller reports it, because the domain logs
-//! nothing.
 
 use std::collections::BTreeMap;
 
@@ -18,11 +13,10 @@ use super::capture_write::{Staged, StateView, request_of_fact, stage};
 use super::job::{self, CaptureJob};
 use super::{
     ClaimEvent, Declined, Door, PatchRequest, Refusal, Route, prepare_account_after_edit,
-    prepare_after_edit, prepare_patch_judged, retraction_account,
+    prepare_after_edit, prepare_patch_sized, retraction_account,
 };
 use crate::actor::Actor;
 use crate::log::{RecordId, RunId};
-use crate::memory::must::MustVerdict;
 use crate::memory::{EntityId, FactAddress, FactPatch, MemoryError, NewFact, RETRACTS};
 
 /// **The request of an edit**, with its door. `runs` names the bot each run belongs
@@ -33,7 +27,6 @@ pub fn request_of(
     patch: FactPatch,
     caller: &EntityId,
     runs: BTreeMap<RunId, EntityId>,
-    today: Date,
 ) -> PatchRequest {
     let door = Door {
         actor: job::current().map_or_else(|| Actor::Bot(caller.clone()), |job| job.actor),
@@ -48,7 +41,6 @@ pub fn request_of(
         address: address.to_string(),
         patch,
         door,
-        today,
         retraction: false,
     }
 }
@@ -100,12 +92,10 @@ fn revised(admitted: &[ClaimEvent]) -> Option<(&RecordId, Date)> {
     })
 }
 
-/// **What an edit admitted**: the events, the record it revised, and what the rules
-/// of the declared types found besides a refusal.
+/// **What an edit admitted**: the events and the record it revised.
 pub struct Patched {
     pub staged: Staged,
     pub edited: RecordId,
-    pub verdict: MustVerdict,
 }
 
 /// **Decide the edit of the claim at `address`.** A refusal stages nothing.
@@ -116,22 +106,19 @@ pub fn admit_patch(
 ) -> Result<Result<Patched, Declined>, MemoryError> {
     let (actor, run) = (request.door.actor.clone(), request.door.run.clone());
     let mut edited = None;
-    let mut found = None;
     let size = job::current().map(|job| job.size);
     let staged = stage(view, &actor, run, at, |state, declared| {
-        let (admitted, verdict) = prepare_patch_judged(state, declared, &request, size.as_deref())?;
+        let admitted = prepare_patch_sized(state, declared, &request, size.as_deref())?;
         let (record, day) = revised(&admitted).map_or_else(
             || (None, at.to_zoned(jiff::tz::TimeZone::UTC).date()),
             |(record, day)| (Some(record.clone()), day),
         );
         edited = record;
-        found = Some(verdict);
         Ok((admitted, day))
     })?;
     Ok(staged.map(|staged| Patched {
         staged,
         edited: edited.expect("an admitted edit revises its claim"),
-        verdict: found.expect("a decided edit has a verdict"),
     }))
 }
 
@@ -144,8 +131,6 @@ pub struct Landed {
     pub account: Option<RecordId>,
     /// The companion claim.
     pub claimed: Option<RecordId>,
-    /// What the rules of the declared types found besides a refusal.
-    pub verdict: MustVerdict,
 }
 
 /// **Decide the edit of the claim at `address` and what is written beside it as one
@@ -195,11 +180,8 @@ pub async fn admit_act(
         beside.push((capture, edited, None));
     }
     let mut edited = None;
-    let mut found = None;
     let staged = stage(view, &actor, run.clone(), at, |state, declared| {
-        let (mut admitted, verdict) =
-            prepare_patch_judged(state, declared, &request, Some(job.size.as_ref()))?;
-        found = Some(verdict);
+        let mut admitted = prepare_patch_sized(state, declared, &request, Some(job.size.as_ref()))?;
         let record = revised(&admitted)
             .expect("an admitted edit revises its claim")
             .0
@@ -261,6 +243,5 @@ pub async fn admit_act(
         edited: edited.expect("an admitted edit revises its claim"),
         account,
         claimed,
-        verdict: found.expect("a decided edit has a verdict"),
     }))
 }

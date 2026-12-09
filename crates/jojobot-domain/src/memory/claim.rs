@@ -288,11 +288,9 @@ pub struct FactPatch {
     /// claim's writes only ([`refuses_a_displaced_backing`]). Empty is the edit as it
     /// always was.
     pub must_back: std::collections::BTreeSet<String>,
-    /// **The token and written reason of a caller who insists on an edit a
-    /// type's `must` turns away**, as [`NewFact::must_override`].
-    pub must_override: Option<must::Override>,
-    /// **The caller's day**, as [`NewFact::must_day`].
-    pub must_day: Option<Date>,
+    /// **The token and written reason of a caller who insists on an edit that
+    /// finishes a thing while a need is unmet**, as [`NewFact::needs_override`].
+    pub needs_override: Option<done_gate::Override>,
 }
 
 /// **A find and replace reaches a store only after the mention layer applied
@@ -1348,16 +1346,12 @@ pub struct NewFact {
     /// that is not empty ([`validate_new_fact`]), so a record is never dropped
     /// without a word.
     pub also_written: Vec<NewFact>,
-    /// **The token and written reason of a caller who insists on a claim a
-    /// type's `must` turns away** (see [`must`]). The store matches the token
-    /// against the rules the claim fails, lifts the rule it was minted for and the
-    /// rules refused before it, and the claim lands. A verb sets it only from the
-    /// two arguments the caller sent and a reason that counts.
-    pub must_override: Option<must::Override>,
-    /// **The caller's day**, which a relative day in a type's `must` is counted
-    /// from: the day the run stated, else today in its zone. `None` is the
-    /// store's own day.
-    pub must_day: Option<Date>,
+    /// **The token and written reason of a caller who insists on a claim that
+    /// finishes a thing while a need is unmet** (see [`done_gate`]). The store
+    /// matches the token against the refusal it would mint, and the claim lands. A
+    /// verb sets it only from the two arguments the caller sent and a reason that
+    /// counts.
+    pub needs_override: Option<done_gate::Override>,
 }
 
 impl NewFact {
@@ -1391,8 +1385,7 @@ impl NewFact {
             derived: std::collections::BTreeSet::new(),
             verb_labels: std::collections::BTreeSet::new(),
             also_written: Vec::new(),
-            must_override: None,
-            must_day: None,
+            needs_override: None,
         }
     }
 }

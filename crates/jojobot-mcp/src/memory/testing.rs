@@ -760,8 +760,6 @@ pub(crate) async fn a_role_and_an_ordinary_claim_under_a_former_handle(
     (claim, ordinary)
 }
 
-pub(crate) mod must_refusing;
-
 /// **One listing of the entities that is held after it has read**, so a case can
 /// land a write between that read and whatever the caller does with its answer.
 /// Armed, it stops the next listing exactly once.

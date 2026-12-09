@@ -343,8 +343,7 @@ pub fn stood_after_record(
 ///
 /// **Both are the KIND's, and a type a caller declared is neither.** A type's
 /// keys are the vocabulary a reader asks with; they hold no write to anything.
-/// The one thing a type can hold a write to is its `must`, judged by
-/// [`must::guard_must`] and not here.
+/// A type holds no write to anything.
 ///
 /// Strict is a **floor, not a ceiling**: what a kind requires has to survive,
 /// and anything else a caller wants to say is welcome. Adding a key is never

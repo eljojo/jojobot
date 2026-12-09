@@ -11,7 +11,6 @@ const PLAN: &str = "check_in_schedule:";
 pub(super) struct Schedule {
     fields: std::collections::BTreeMap<String, String>,
     pub(super) clears_due_on: bool,
-    must_day: Option<Date>,
 }
 
 impl Schedule {
@@ -24,7 +23,6 @@ impl Schedule {
         Self {
             fields,
             clears_due_on,
-            must_day: claim.must_day,
         }
     }
 
@@ -74,7 +72,6 @@ impl Jojobot {
             derived,
             session: by_session.map(str::to_string),
             written_by_bot: Some(author.clone()),
-            must_day: schedule.must_day,
             ..NewFact::about(
                 source.subject.clone(),
                 "The schedule computed from this check-in.",

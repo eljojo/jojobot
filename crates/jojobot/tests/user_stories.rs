@@ -574,9 +574,9 @@ mod trip_kind;
 /// Declaring a counter over a key things already hold asks first.
 #[path = "user_stories/type_folds.rs"]
 mod type_folds;
-/// A type's `must` turns a claim away when its fields do not meet the rule.
-#[path = "user_stories/type_must.rs"]
-mod type_must;
+/// Declaring a type with a rule is refused: a type's rule is not offered.
+#[path = "user_stories/type_rule_not_offered.rs"]
+mod type_rule_not_offered;
 #[path = "user_stories/typed_address_kinds.rs"]
 mod typed_address_kinds;
 #[path = "user_stories/typed_address_views.rs"]

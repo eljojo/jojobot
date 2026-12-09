@@ -22,7 +22,6 @@ memory_refusal_code, MEMORY_REFUSAL_CODES, MemoryError;
     RepeatsShipped,
     BreaksFit { .. },
     UnmetNeeds { .. },
-    BreaksMust { .. },
     BreaksSchedule { .. },
     ViewNarrowsNothing { .. },
     NumberTaken { .. },

@@ -442,7 +442,7 @@ impl Jojobot {
         {
             return self.finish_the_edit(&args, &caller, recorded).await;
         }
-        // **What the call sent to lift a `must` refusal**, taken before the
+        // **What the call sent to lift an unmet-needs refusal**, taken before the
         // arguments are moved into the patch.
         let slot = super::declined::TokenSlot::from(&args);
         let (override_token, override_reason) =
@@ -760,8 +760,7 @@ impl Jojobot {
             derived,
             expected_revision: None,
             must_back: Default::default(),
-            must_override: None,
-            must_day: None,
+            needs_override: None,
         };
         // **`keep` is the one designed way to re-assert a claim on purpose,
         // and the one thing this call refuses rather than silently
@@ -871,8 +870,6 @@ impl Jojobot {
         // above, because it names no change.
         let mut patch = patch;
         patch.session = Some(caller.sid.as_str().to_string());
-        // **The run's day**, which a relative day in a type's rule counts from.
-        patch.must_day = Some(self.dated(None, args.sid.as_deref()).await?);
         patch.expected_revision = args
             .expected_revision
             .map(|revision| revision as usize)
@@ -951,9 +948,8 @@ impl Jojobot {
                 &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
                 std::sync::Arc::clone(&reads),
             ),
-            super::must_override::update_fact_lifting(
+            super::needs_override::update_fact_lifting(
                 &self.writes,
-                &self.reads,
                 &address,
                 patch,
                 &caller.bot,
@@ -1016,7 +1012,7 @@ impl Jojobot {
                 }
                 return memory_declined("update_fact", e);
             }
-            Err(e) => return super::must_override::declined_or_lifted("update_fact", e, &slot),
+            Err(e) => return super::needs_override::declined_or_lifted("update_fact", e, &slot),
         };
         match written {
             Guarded::Written(fact) => {

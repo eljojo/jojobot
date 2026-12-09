@@ -66,7 +66,7 @@ impl CaptureRequest {
                 .as_ref()
                 .zip(fact.drop_because.as_ref())
                 .map(|(victim, why)| (victim.to_string(), why.clone())),
-            must_override: fact.must_override.clone(),
+            needs_override: fact.needs_override.clone(),
         }
     }
 }
