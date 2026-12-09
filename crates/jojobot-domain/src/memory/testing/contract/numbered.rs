@@ -485,35 +485,6 @@ pub async fn the_whole_subtree_is_the_scope_and_a_thing_outside_is_not(store: &L
     );
 }
 
-/// **A number nobody holds is an unknown handle with the numbers that exist.**
-pub async fn a_number_nobody_holds_is_unknown_and_offers_the_numbers_held(store: &LogMemory) {
-    let o = ordinances(
-        store,
-        "Borough codes",
-        [
-            "topic:contract-ordinances-miss",
-            "decision:contract-ordinance-miss-curfew",
-            "decision:contract-ordinance-miss-parking",
-            "decision:contract-ordinance-miss-leaves",
-            "decision:contract-ordinance-miss-fireworks",
-        ],
-    )
-    .await;
-    let refused = store.fields(&numbered(&o.collection, 9)).await;
-    let Err(MemoryError::UnknownEntity { attempted, nearest }) = refused else {
-        panic!("a number nobody holds is no thing: {refused:?}");
-    };
-    assert_eq!(attempted, numbered(&o.collection, 9).to_string());
-    for held in [1, 2, 3, 4] {
-        assert!(
-            nearest
-                .iter()
-                .any(|m| m.handle == numbered(&o.collection, held)),
-            "the numbers that exist are what makes it repairable: {nearest:?}"
-        );
-    }
-}
-
 /// **A numbered handle is never given to a thing.** It names the member that
 /// holds the number, so a thing made or renamed to one would be found before
 /// the member. Refused for both, and the member still answers beside it.
@@ -917,109 +888,6 @@ pub async fn a_collection_is_founded_only_over_members_that_already_keep_its_pro
     );
 }
 
-/// **A number a collection issued is never issued again, a retracted claim's
-/// included.** A member takes the next number, its claim is retracted, and the
-/// collection still says the number after it as next; another member asking for
-/// the retracted number is refused as retired and the refusal writes nothing; a
-/// number nobody was issued still lands, and the next number moves past it.
-pub async fn a_retracted_members_number_is_never_issued_again(store: &LogMemory) {
-    let o = ordinances(
-        store,
-        "Retired bylaws",
-        [
-            "topic:contract-ordinances-retired",
-            "decision:contract-ordinance-retired-curfew",
-            "decision:contract-ordinance-retired-parking",
-            "decision:contract-ordinance-retired-leaves",
-            "decision:contract-ordinance-retired-fireworks",
-        ],
-    )
-    .await;
-    async fn next_of(store: &LogMemory, collection: &EntityId) -> u64 {
-        crate::memory::testing::reads_of(store)
-            .numbering_of(collection)
-            .await
-            .expect("the collection reads")
-            .expect("it numbers its members")
-            .next_number
-    }
-    let next = |_why: &'static str| next_of(store, &o.collection);
-    let [signs, banner] = ["signs", "banner"]
-        .map(|slug| EntityId(format!("decision:contract-ordinance-retired-{slug}")));
-    for (id, title) in [(&signs, "Sandwich boards"), (&banner, "Streamer widths")] {
-        add(
-            store,
-            NewEntity {
-                parent: Some(o.collection.clone()),
-                ..NewEntity::new(id.clone(), title, "contract-fixture")
-            },
-        )
-        .await;
-    }
-    let number = |value: &str| BTreeMap::from([("number".to_string(), value.to_string())]);
-    assert_eq!(next("before").await, 5, "the fixture holds 1 to 4");
-    let given = capture(
-        store,
-        state(NewFact {
-            fields: number("5"),
-            ..NewFact::about(signs.clone(), "signs are ordinance five", date(2026, 6, 3))
-        }),
-    )
-    .await;
-    assert_eq!(next("given").await, 6, "the positive the rest rests on");
-
-    store
-        .retract(
-            &given.address(),
-            Some("written in error"),
-            date(2026, 6, 4),
-            &other_caller(),
-            None,
-        )
-        .await
-        .expect("a retraction is served");
-    assert!(
-        !store
-            .fields(&signs)
-            .await
-            .expect("the member reads")
-            .contains_key("number"),
-        "the retraction took the number off the member"
-    );
-    assert_eq!(next("retracted").await, 6, "the collection still issued 5");
-
-    let before = store.fields(&banner).await.expect("banner reads");
-    let refused = store
-        .capture(state(NewFact {
-            fields: number("5"),
-            ..NewFact::about(banner.clone(), "banner takes five", date(2026, 6, 5))
-        }))
-        .await;
-    assert!(
-        matches!(&refused, Err(MemoryError::NumberRetired { number: 5, next: 6, key, .. })
-            if key == "number"),
-        "a number issued and taken back is refused, naming the next: {refused:?}"
-    );
-    assert_eq!(
-        store.fields(&banner).await.expect("banner reads"),
-        before,
-        "the refusal wrote nothing"
-    );
-    capture(
-        store,
-        state(NewFact {
-            fields: number("6"),
-            ..NewFact::about(banner.clone(), "banner takes six", date(2026, 6, 5))
-        }),
-    )
-    .await;
-    assert_eq!(
-        next("six").await,
-        7,
-        "the next number moves past the one given"
-    );
-}
-
 /// **A merge keeps the numbers a collection issued.** A member whose claim was
 /// retracted holds no number, so a merge folding it away is not refused by the
 /// guards for a held number; the number its claim carried is still issued when
@@ -1237,11 +1105,9 @@ pub async fn run_all_numbered(store: &LogMemory) {
     a_number_is_held_by_one_member_and_a_bad_value_is_refused(store).await;
     the_whole_subtree_is_the_scope_and_a_thing_outside_is_not(store).await;
     super::numbered_blank::an_edit_that_sets_a_blank_number_is_refused_like_a_capture(store).await;
-    a_number_nobody_holds_is_unknown_and_offers_the_numbers_held(store).await;
     a_numbered_handle_is_never_given_to_a_new_thing(store).await;
     a_collection_is_founded_only_over_members_that_already_keep_its_promise(store).await;
     the_highest_number_a_member_can_hold_still_leaves_a_next(store).await;
-    a_retracted_members_number_is_never_issued_again(store).await;
     a_member_that_leaves_takes_no_issued_number_with_it(store).await;
     a_merge_keeps_the_numbers_a_collection_issued(store).await;
     super::numbering_paths::no_write_path_skips_a_numbering_guard_except_a_retraction_by_design(

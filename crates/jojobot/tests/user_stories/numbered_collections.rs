@@ -145,7 +145,10 @@ async fn a_member_is_found_by_its_number_and_a_number_is_never_held_twice() {
     let miss = s
         .refused("recall", json!({"subject": format!("{COLLECTION}/9")}))
         .await;
-    miss.says(&format!("{COLLECTION}/2"));
+    // Every held number is offered, the archived 3 among them.
+    for held in 1..=4 {
+        miss.says(&format!("{COLLECTION}/{held}"));
+    }
 }
 
 /// **A number names one member for good, whatever verb moves the member.**
