@@ -104,7 +104,7 @@ impl Jojobot {
         self.beat("archive_entity", entity.id.as_str(), args.sid.as_deref())
             .await;
         let mut layers = Vec::new();
-        let mut body = entity_json(&entity);
+        let body = entity_json(&entity);
         // **No reason given, and that is the honest answer.** Reading a bare
         // handle as a person is what the argument means; a sentence
         // restating the comparison would be a manufactured justification.
@@ -112,7 +112,6 @@ impl Jojobot {
             crate::answer::Difference::between("handle", Some(&args.handle), entity.id.as_str()),
         ));
         layers.extend(self.changed_on(&before, &entity.id).await.layers());
-        crate::memory::wire::elide_aliases_past_the_ceiling(&mut body, &layers);
         json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
@@ -207,7 +206,6 @@ impl Jojobot {
             false => self.changed_on(&before, &entity.id).await,
         };
         layers.extend(changed.layers());
-        crate::memory::wire::elide_aliases_past_the_ceiling(&mut body, &layers);
         json_result(&super::receipt::composed_receipt(body, layers))
     }
 }

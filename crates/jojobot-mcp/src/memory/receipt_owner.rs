@@ -882,12 +882,13 @@ fn compose_receipt(body: Value, notes: &[TeachingNote]) -> Composed {
 }
 
 fn compose_receipt_within(
-    body: Value,
+    mut body: Value,
     notes: &[TeachingNote],
     extra: &[Layer],
     limit: usize,
     finish: Option<&Finish>,
 ) -> Composed {
+    let aliases = super::receipt::alias_layer(&mut body);
     let Value::Object(mut core) = body else {
         return Composed::of(body);
     };
@@ -912,6 +913,7 @@ fn compose_receipt_within(
         .outside_the_budget()
     }));
     layers.extend_from_slice(extra);
+    layers.extend(aliases);
     if let Some(held) = held {
         layers.insert(
             0,

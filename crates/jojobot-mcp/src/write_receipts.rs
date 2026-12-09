@@ -484,11 +484,13 @@ fn trim_record(body: &mut Value) {
     let Some(map) = body.as_object_mut() else {
         return;
     };
+    if let Some(aliases) = map.get("alternateName").and_then(Value::as_array) {
+        let count = aliases.len();
+        map.insert("alternateName_count".into(), count.into());
+    }
     for key in [
         "name",
         "alternateName",
-        "alternateName_elided",
-        "alternateName_count",
         "type",
         "source",
         "crm",
@@ -617,6 +619,207 @@ mod tests {
             unstars.is_some() && shadow.is_some() && unstars < shadow,
             "{body}"
         );
+    }
+
+    async fn alias_write_native(count: usize, folded: bool) {
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        use jojobot_domain::memory::{EntityId, NewEntity};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        // Stored rows can predate the read-size guard. The writer emits the row
+        // that archive reads, without constructing a receipt by hand.
+        let mut new = NewEntity::new(EntityId::person("thing:alpha"), "Alpha", "fixture");
+        new.aliases = (0..count)
+            .map(|at| format!("{at} {}", "alpha".repeat(30)))
+            .collect();
+        let created = handler
+            .writes
+            .add_entity(new)
+            .await
+            .unwrap()
+            .written()
+            .expect("the writer emits the stored row");
+        if folded {
+            let duplicate = handler
+                .writes
+                .add_entity(NewEntity::new(
+                    EntityId::person("thing:beta"),
+                    "Beta",
+                    "fixture",
+                ))
+                .await
+                .unwrap()
+                .written()
+                .unwrap();
+            let caller = handler.caller(Some(&reader)).unwrap().unwrap();
+            handler
+                .writes
+                .merge(
+                    &duplicate.id,
+                    &created.id,
+                    Some("fixture"),
+                    jiff::civil::date(2026, 12, 8),
+                    &caller.bot,
+                    Some(&reader),
+                )
+                .await
+                .unwrap();
+        }
+        let stored = handler
+            .reads
+            .scan_entity(&created.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .entity
+            .unwrap();
+        assert_eq!(stored.aliases, created.aliases);
+        assert_eq!(stored.aliases.len(), count);
+        assert_eq!(stored.folded_names.len(), if folded { 1 } else { 0 });
+        let row = crate::memory::wire::entity_json(&stored);
+        assert_eq!(
+            crate::answer::served_len(&row) > jojobot_domain::text::ANSWER_CEILING,
+            count > 3,
+            "the paired rows must straddle the real answer ceiling"
+        );
+        let expected = json!(stored.aliases);
+        let folded_names = json!(stored.folded_names);
+        let args = json!({"sid": reader, "handle": stored.id.as_str(), "reason": "done"});
+        let request = serde_json::from_value(json!({
+            "name": "archive_entity", "arguments": args,
+        }))
+        .unwrap();
+        let body = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                let result = handler
+                    .archive_entity(Parameters(serde_json::from_value(args).unwrap()))
+                    .await
+                    .unwrap();
+                let candidates = json_of(&result);
+                assert_ne!(candidates["status"], "blocked", "{candidates}");
+                assert_eq!(candidates["id"], stored.id.as_str(), "{candidates}");
+                assert_eq!(candidates["archived"]["reason"], "done", "{candidates}");
+                assert_eq!(
+                    candidates["alternateName"].as_array().map(Vec::len),
+                    Some(count),
+                    "native alias count: {candidates}"
+                );
+                assert!(
+                    candidates["alternateName"] == expected,
+                    "native aliases differ from the stored row"
+                );
+                if folded {
+                    assert_eq!(candidates["foldedNames"], folded_names, "{candidates}");
+                }
+                assert!(
+                    candidates.get("alternateName_elided").is_none(),
+                    "{candidates}"
+                );
+                let mut answered = result.into();
+                crate::held::mark_call(&mut answered, "archive_entity", false);
+                handler.finish(&mut answered, Some(&reader), false).await;
+                let crate::CallToolResponse::Complete(result) = answered else {
+                    panic!("the archive completes");
+                };
+                json_of(&result)
+            })
+            .await;
+        assert_eq!(body["id"], stored.id.as_str(), "{body}");
+        assert_eq!(body["archived"]["reason"], "done", "{body}");
+        assert_eq!(body["alternateName_count"], count, "{body}");
+        assert!(body.get("alternateName_elided").is_none(), "{body}");
+        assert!(body.get("foldedNames_elided").is_none(), "{body}");
+        assert!(body.get("how_to_read").is_none(), "{body}");
+        if folded {
+            assert_eq!(body["foldedNames_count"], 1, "{body}");
+        }
+        if count > 3 {
+            assert!(body.get("alternateName").is_none(), "{body}");
+            assert!(body.get("foldedNames").is_none(), "{body}");
+            assert_eq!(body["left_out"][0]["layer"], "aliases", "{body}");
+            assert_eq!(body["left_out"][0]["call"], "recall", "{body}");
+        } else {
+            assert_eq!(body["alternateName"], expected, "{body}");
+            if folded {
+                assert_eq!(body["foldedNames"], folded_names, "{body}");
+            }
+            assert!(body.get("left_out").is_none(), "{body}");
+        }
+        assert!(
+            crate::answer::served_len(&body) <= jojobot_domain::text::ANSWER_CEILING,
+            "{body}"
+        );
+        let after = handler
+            .reads
+            .scan_entity(&stored.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .entity
+            .unwrap();
+        assert_eq!(json!(after.aliases), expected);
+        assert_eq!(json!(after.folded_names), folded_names);
+        assert_eq!(after.archived.unwrap().reason, "done");
+    }
+
+    #[tokio::test]
+    async fn s6_alias_write_keeps_small_native_aliases_until_final_selection() {
+        alias_write_native(3, false).await;
+    }
+
+    #[tokio::test]
+    async fn s6_alias_write_keeps_large_native_aliases_until_final_selection() {
+        alias_write_native(300, false).await;
+    }
+
+    #[tokio::test]
+    async fn s6_alias_write_keeps_small_native_folded_names_until_final_selection() {
+        alias_write_native(3, true).await;
+    }
+
+    #[tokio::test]
+    async fn s6_alias_write_keeps_large_native_folded_names_until_final_selection() {
+        alias_write_native(300, true).await;
+    }
+
+    #[tokio::test]
+    async fn s6_alias_write_counts_survive_single_write_normalization() {
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        use jojobot_domain::memory::EntityId;
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        let created = served(
+            &handler,
+            "add_entity",
+            json!({
+                "sid": reader, "kind": "thing", "handle": "thing:alpha", "name": "Alpha",
+                "aliases": ["Beta", "Gamma"], "source": "fixture",
+            }),
+        )
+        .await;
+        assert_eq!(created["alternateName_count"], 2, "{created}");
+        assert!(created.get("alternateName").is_none(), "{created}");
+        let updated = served(
+            &handler,
+            "update_entity",
+            json!({"sid": reader, "handle": "thing:alpha", "aliases": ["Delta"]}),
+        )
+        .await;
+        assert_eq!(updated["alternateName_count"], 1, "{updated}");
+        assert!(updated.get("alternateName").is_none(), "{updated}");
+        let stored = handler
+            .reads
+            .scan_entity(&EntityId::person("thing:alpha"))
+            .await
+            .unwrap()
+            .unwrap()
+            .entity
+            .unwrap();
+        assert_eq!(stored.aliases, vec!["Delta".to_string()]);
     }
 
     #[tokio::test]

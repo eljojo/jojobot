@@ -663,7 +663,6 @@ impl Jojobot {
                 crate::answer::note_teaching(&mut body, &noticed.question(entity.id.as_str()));
             }
         }
-        crate::memory::wire::elide_aliases_past_the_ceiling(&mut body, &layers);
         json_result(&super::receipt::composed_receipt(body, layers))
     }
 }

@@ -96,24 +96,45 @@ pub(crate) fn split(
     (body, later)
 }
 
-/// **A write's receipt body, composed as an indivisible core.** The core
-/// ships whole; a core above the ceiling is served over budget and says so.
+/// Count names even when their shared layer is omitted.
+pub(crate) fn alias_layer(body: &mut serde_json::Value) -> Option<crate::answer::compose::Layer> {
+    use crate::answer::compose::{Kind, Layer, Tier};
+    let fields = body.as_object_mut()?;
+    let mut names = serde_json::Map::new();
+    for (key, count) in [
+        ("alternateName", "alternateName_count"),
+        ("foldedNames", "foldedNames_count"),
+    ] {
+        if let Some(value) = fields.remove(key) {
+            fields.insert(
+                count.into(),
+                value
+                    .as_array()
+                    .expect("receipt names are arrays")
+                    .len()
+                    .into(),
+            );
+            names.insert(key.into(), value);
+        }
+    }
+    (!names.is_empty())
+        .then(|| Layer::new("aliases", Kind::Detail, Tier::High, "recall", names.into()).merged())
+}
+
+/// **A write's core always ships.** Its aliases and advisory parts share the
+/// final answer's ceiling; an oversized core is served whole and says so.
 pub(crate) fn composed_receipt(
-    body: serde_json::Value,
-    layers: Vec<crate::answer::compose::Layer>,
+    mut body: serde_json::Value,
+    mut layers: Vec<crate::answer::compose::Layer>,
 ) -> serde_json::Value {
-    use crate::answer::compose::{Answer, compose};
+    use crate::answer::compose::Answer;
     if crate::write_receipts::single_write() {
         let (body, later) = split(body, layers);
         crate::write_receipts::defer_layers(later);
         return body;
     }
-    compose(
-        &Answer::new(body, layers),
-        crate::answer::budget(),
-        &std::collections::BTreeSet::new(),
-    )
-    .served
+    layers.extend(alias_layer(&mut body));
+    super::receipt_owner::TeachingSelection::answer(Answer::new(body, layers)).before_delivery()
 }
 
 #[cfg(test)]

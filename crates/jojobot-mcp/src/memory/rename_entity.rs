@@ -317,7 +317,6 @@ impl Jojobot {
         crate::request::note_resumed(&mut body);
         floor_reads.note(&mut body);
         layers.extend(self.changed_on(&before, &entity.id).await.layers());
-        crate::memory::wire::elide_aliases_past_the_ceiling(&mut body, &layers);
         json_result(&super::receipt::composed_receipt(body, layers))
     }
 }
