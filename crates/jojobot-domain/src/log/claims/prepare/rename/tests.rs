@@ -689,6 +689,79 @@ fn a_folded_source_is_refused_and_its_survivor_can_be_renamed() {
     );
 }
 
+/// **A survivor renamed after a fold is not a near miss of its folded side**, and the
+/// folded side is no candidate when it nears another thing. The rename lands without
+/// an override, and again after the survivor was renamed once; a rename that nears
+/// another thing is blocked, naming that thing alone.
+#[test]
+fn a_survivor_is_renamed_without_an_override_and_never_near_misses_its_folded_side() {
+    let mut state = replay(
+        &[
+            thing(
+                "k-first",
+                "person:contract-survives-first",
+                "Survives First",
+            ),
+            thing(
+                "k-second",
+                "person:contract-survives-second",
+                "Survives Second",
+            ),
+            thing(
+                "k-other",
+                "person:contract-survives-other",
+                "Survives Other",
+            ),
+        ]
+        .concat(),
+    );
+    declare_shipped_kinds(&mut state);
+    state.apply(&crate::log::claims::emit::merge(
+        object("k-first"),
+        object("k-second"),
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+    ));
+    let heir = "person:contract-survives-first-heir";
+    let renamed = prepare_rename(
+        &state,
+        &[],
+        &rename("person:contract-survives-second", heir),
+    )
+    .expect("a survivor's own earlier self is not a near miss");
+    for event in &renamed {
+        apply(&mut state, event);
+    }
+    match prepare_rename(
+        &state,
+        &[],
+        &rename(heir, "person:contract-survives-other-later"),
+    ) {
+        Err(Declined::Blocked { candidates, .. }) => {
+            assert!(
+                candidates
+                    .iter()
+                    .any(|c| c.handle == id("person:contract-survives-other")),
+                "the other thing is the candidate: {candidates:?}"
+            );
+            assert!(
+                candidates
+                    .iter()
+                    .all(|c| c.handle != id("person:contract-survives-first")),
+                "the folded side is no candidate: {candidates:?}"
+            );
+        }
+        other => panic!("a near miss of another thing is blocked: {other:?}"),
+    }
+    prepare_rename(
+        &state,
+        &[],
+        &rename(heir, "person:contract-survives-ordinal"),
+    )
+    .expect("the exemption holds for a second rename");
+}
+
 #[tokio::test]
 async fn rename_inputs_cross_an_owned_context_and_end_with_its_scope() {
     let wanted = super::RenameInputs {

@@ -1776,3 +1776,48 @@ fn an_edit_that_sets_a_handle_naming_nothing_is_refused() {
     ));
     setting("thing:alpha").expect("a held handle lands");
 }
+
+/// **An address that names no claim on a thing folded into another says where the
+/// thing went**, for an edit and for a retraction, and a live thing with no such
+/// claim stays a claim miss.
+#[test]
+fn an_address_on_a_folded_thing_that_names_no_claim_says_where_it_went() {
+    let mut state = replay(&[thing("thing:alpha"), thing("thing:beta")].concat());
+    super::super::tests::declare_shipped_kinds(&mut state);
+    super::super::tests::apply(
+        &mut state,
+        &created("r1", claim("f1", "thing:beta", "kept", 1)),
+    );
+    state.apply(&crate::log::claims::emit::merge(
+        object("thing:alpha"),
+        object("thing:beta"),
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+    ));
+    for retraction in [false, true] {
+        let mut asked = request("thing:alpha#f999", reworded("x"));
+        asked.retraction = retraction;
+        match prepare_patch(&state, &[], &asked) {
+            Err(Refusal::Invalid(MemoryError::AlreadyMerged { attempted, into })) => {
+                assert_eq!(
+                    (attempted.as_str(), into.as_str()),
+                    ("thing:alpha", "thing:beta"),
+                    "retraction {retraction}"
+                );
+            }
+            other => panic!("retraction {retraction}: {other:?}"),
+        }
+    }
+    let mut live = request("thing:beta#f999", reworded("x"));
+    for retraction in [false, true] {
+        live.retraction = retraction;
+        assert!(
+            matches!(
+                prepare_patch(&state, &[], &live),
+                Err(Refusal::UnknownSourceClaim(_))
+            ),
+            "a live thing with no such claim is a claim miss, retraction {retraction}"
+        );
+    }
+}

@@ -543,3 +543,42 @@ async fn a_scan_over_a_state_that_lists_a_thing_it_cannot_place_says_the_state_c
         "{refused:?}"
     );
 }
+
+/// **The history of an address on a thing folded into another says where the thing
+/// went when it names no claim there**, and a live thing with no such claim stays a
+/// claim miss.
+#[tokio::test]
+async fn a_claim_history_at_an_address_on_a_folded_thing_names_the_survivor() {
+    use std::sync::{Arc, Mutex};
+    let mut state = state_of(
+        made("k1", "person:alpha")
+            .into_iter()
+            .chain(made("k2", "person:beta"))
+            .map(plain),
+    );
+    state.apply(&crate::log::claims::emit::merge(
+        object("k1"),
+        object("k2"),
+        Vec::new(),
+        Vec::new(),
+        &Default::default(),
+    ));
+    let reads = super::super::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
+    let at = |home: &str| crate::memory::FactAddress::new(handle(home), FactId("f999".into()));
+    match reads.claim_history(&at("person:alpha")).await {
+        Err(crate::memory::MemoryError::AlreadyMerged { attempted, into }) => {
+            assert_eq!(
+                (attempted.as_str(), into.as_str()),
+                ("person:alpha", "person:beta")
+            );
+        }
+        other => panic!("an address on a folded thing names the survivor: {other:?}"),
+    }
+    assert!(
+        matches!(
+            reads.claim_history(&at("person:beta")).await,
+            Err(crate::memory::MemoryError::UnknownFact { .. })
+        ),
+        "a live thing with no such claim is a claim miss"
+    );
+}
