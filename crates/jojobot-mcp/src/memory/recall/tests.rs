@@ -1858,7 +1858,6 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-duet",
         "contract-edged",
         "contract-edge-guarded",
-        "contract-editable",
         "contract-evented",
         "contract-field-edit",
         "contract-order-first-ref",

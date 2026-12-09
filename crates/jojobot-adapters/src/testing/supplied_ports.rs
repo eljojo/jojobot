@@ -1157,7 +1157,7 @@ async fn a_key_set_on_a_supplied_record_scans_beside_the_fields_the_build_ships(
     );
 }
 
-/// Judge PORT: an_existing_thing_appears_in_its_kinds_listing_stored_and_supplied.
+/// The listing of a stored thing and a supplied one, by kind and unfiltered.
 /// Sabotage: ignore the kind filter in the served listing.
 #[tokio::test]
 async fn an_existing_thing_appears_in_its_kinds_listing_stored_and_supplied() {

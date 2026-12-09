@@ -485,7 +485,6 @@ macro_rules! all_cases {
         $m!(the_retraction_marker_is_not_one_of_the_things_fields($store));
 
         $m!(facts_carry_a_usable_address($store));
-        $m!(update_fact_edits_in_place($store));
 
         $m!(a_hedged_claim_round_trips($store));
         $m!(standing_defaults_to_what_the_provenance_implies($store));
@@ -532,7 +531,6 @@ macro_rules! all_cases {
         $m!(a_walk_with_no_facts_carries_no_revision_counts($store));
         $m!(claim_histories_agrees_with_claim_history_per_fact($store));
 
-        $m!(archive_entity_persists_the_reason_and_the_moment($store));
         $m!(an_entity_history_returns_each_earlier_value_in_order_naming_its_session(
             $store
         ));

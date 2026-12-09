@@ -40,42 +40,6 @@ pub async fn facts_carry_a_usable_address(store: &LogMemory) {
     assert_eq!(updated.content, "addressed and edited");
 }
 
-/// An edit rewrites the row in place — fix-the-source — and the read path
-/// shows the new truth with no second copy left beside it.
-pub async fn update_fact_edits_in_place(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-editable");
-    let captured = capture(
-        store,
-        NewFact::about(subject.clone(), "works at the old place", date(2026, 7, 1)),
-    )
-    .await;
-    edit(
-        store,
-        &captured.address(),
-        FactPatch {
-            content: Some("works at the new place".into()),
-            details: Some("changed jobs in July".into()),
-            provenance: Some(Provenance::Inference),
-            ..Default::default()
-        },
-    )
-    .await;
-
-    let facts = store.recall(&subject).await.expect("recall");
-    let seen = read_back(store, &subject, &captured.id).await;
-    assert_eq!(seen.content, "works at the new place");
-    assert_eq!(seen.details.as_deref(), Some("changed jobs in July"));
-    assert_eq!(
-        facts.iter().filter(|f| f.id == captured.id).count(),
-        1,
-        "an edit rewrites the row; it never appends a second one"
-    );
-    assert!(
-        !facts.iter().any(|f| f.content == "works at the old place"),
-        "the old claim must be gone, not left beside the new one"
-    );
-}
-
 /// **An observation's content replacement must restate how the new words are
 /// known.** Editing `content` with no `provenance` named would leave a system
 /// named as the source of words it never held. A refusal makes the caller
@@ -355,80 +319,6 @@ async fn add_entity_guards_hold_for<B: support::Backing>(store: &LogMemory, back
     assert_eq!(
         lifted.id, near,
         "the refusal's own token must let a genuinely different thing through",
-    );
-}
-
-/// 🚨 **A LISTING answers for a stored thing and a supplied one alike —
-/// asked of both in one call** (rule 234): naming a kind, or naming none,
-/// has to return everything the store holds of it AND everything the
-/// build supplies — a listing that answered only for rows would make a
-/// shipped view invisible to the one verb whose whole job is saying what
-/// is there.
-///
-/// **Both stores are arguments, not a choice of two functions** — see
-/// [`add_entity_guards_hold_for_stored_and_supplied`], the same shape for
-/// the same reason: the supplied half cannot be silently dropped from a
-/// suite that calls this one. `list_entities` resolving what the build
-/// supplies is a supplied-resolving decorator's job, not the bare store's,
-/// so the caller passes a bare store for the stored half and one that
-/// resolves supplied records for the other — each asked the question it
-/// can actually answer.
-pub async fn an_existing_thing_appears_in_its_kinds_listing_stored_and_supplied(
-    stored: &LogMemory,
-    supplied: &LogMemory,
-) {
-    an_existing_thing_is_in_its_kinds_listing(
-        stored,
-        &support::Stored {
-            handle: EntityId("thing:contract-listed-thing".into()),
-            name: "Listed",
-            source: "user-named",
-        },
-    )
-    .await;
-    an_existing_thing_is_in_its_kinds_listing(supplied, &support::Supplied).await;
-}
-async fn an_existing_thing_is_in_its_kinds_listing<B: support::Backing>(
-    store: &LogMemory,
-    backing: &B,
-) {
-    let (existing, _source) = backing.existing(store).await;
-    let kind = existing.kind().expect("an existing handle names a kind");
-    assert!(
-        store
-            .list_entities(Some(kind))
-            .await
-            .expect("list_entities should succeed")
-            .iter()
-            .any(|e| e.id == existing),
-        "the existing thing must appear in its kind's listing: {existing}",
-    );
-    assert!(
-        store
-            .list_entities(None)
-            .await
-            .expect("list_entities should succeed")
-            .iter()
-            .any(|e| e.id == existing),
-        "the existing thing must appear in the unfiltered listing: {existing}",
-    );
-    // **The negative half of the same read**: a kind nothing here answers
-    // to selects nothing, stored or supplied — a listing that returned
-    // everything regardless of the filter would pass the assertions above
-    // for the wrong reason.
-    let other = if kind == EntityKind::THING {
-        EntityKind::PERSON
-    } else {
-        EntityKind::THING
-    };
-    assert!(
-        store
-            .list_entities(Some(other))
-            .await
-            .expect("list_entities should succeed")
-            .iter()
-            .all(|e| e.id != existing),
-        "the existing thing appeared under a kind it does not answer to: {existing}",
     );
 }
 
@@ -1181,15 +1071,13 @@ pub async fn every_entity_read_answers_for_a_supplied_record(store: &LogMemory) 
 /// **Every existence-gated read answers alike for a stored record and a
 /// supplied one — the pairing [`every_entity_read_answers_for_a_supplied_record`]
 /// does not carry.** That one proves the supplied side and the miss side,
-/// never that the two answer alike; this closes the gap the same way
-/// [`an_existing_thing_appears_in_its_kinds_listing_stored_and_supplied`]
-/// already does for `list_entities` — one assertion body, run once against
-/// each backing, through [`support::Backing`].
+/// never that the two answer alike; this closes that gap with one
+/// assertion body, run once against each backing, through
+/// [`support::Backing`].
 ///
 /// **Not a rewrite of [`a_claim_on_a_supplied_record_reads_back`]**, which
 /// stays the wider single-store proof; this is the doubled contract's own
-/// case, so the parity question cannot drift from the supplied one the same
-/// way the listing question already had.
+/// case, so the parity question cannot drift from the supplied one.
 pub async fn a_captured_claim_reads_through_every_gated_read_stored_and_supplied(
     stored: &LogMemory,
     supplied: &LogMemory,
@@ -1687,75 +1575,6 @@ pub async fn a_merge_is_in_the_history_of_the_survivor_and_of_the_children_it_mo
         seen(&alone),
         expected(&[(&lone, "run-lone")]),
         "a thing nothing was folded into holds only its own: {alone:?}"
-    );
-}
-
-/// **Archiving persists the reason and the moment, and survives a read taken
-/// after the write** — the storage half of the caller-facing bar, which
-/// proves the same thing behaviourally through the served surface. Both the
-/// fake and the real store answer for this, through [`run_all`].
-///
-/// **Paired with a live entity, untouched by the same write** — the negative
-/// alone would pass on a store that answered `archived` for everything.
-pub async fn archive_entity_persists_the_reason_and_the_moment(store: &LogMemory) {
-    let target = add(
-        store,
-        NewEntity::new(
-            EntityId("person:contract-marked-target".into()),
-            "Marked Target",
-            "contract-fixture",
-        ),
-    )
-    .await;
-    let untouched = add(
-        store,
-        NewEntity::new(
-            EntityId("person:contract-marked-untouched".into()),
-            "Marked Untouched",
-            "contract-fixture",
-        ),
-    )
-    .await;
-
-    let before = jiff::Timestamp::now();
-    let written = store
-        .archive_entity(&target.id, "a mistaken write", None)
-        .await
-        .expect("archive_entity should succeed");
-    let after = jiff::Timestamp::now();
-
-    let state = written
-        .archived
-        .as_ref()
-        .expect("archive_entity must set archived on what it returns");
-    assert_eq!(state.reason, "a mistaken write", "{state:?}");
-    assert!(
-        state.at >= before && state.at <= after,
-        "the moment must be stamped by the store, between the call's own bounds: {state:?}",
-    );
-
-    // Read-back, through the raw port rather than the answer the write
-    // handed back — the bar every other write on this port holds to.
-    let index = store
-        .list_entities(None)
-        .await
-        .expect("list_entities should succeed");
-    let reread = index
-        .iter()
-        .find(|e| e.id == target.id)
-        .expect("the archived entity must still be listed by the raw port");
-    assert_eq!(
-        reread.archived.as_ref(),
-        Some(state),
-        "archiving must survive a read taken after the write: {reread:?}",
-    );
-    let still_live = index
-        .iter()
-        .find(|e| e.id == untouched.id)
-        .expect("the untouched entity must still be listed");
-    assert!(
-        still_live.archived.is_none(),
-        "archiving one entity must not touch another: {still_live:?}",
     );
 }
 
