@@ -1648,3 +1648,22 @@ fn the_next_number_counts_only_what_a_member_was_given_in_the_collection() {
     apply_stamped(&mut state, &holds("delta", "num", "7", true), at);
     assert_eq!(next(&state), 8, "7 was issued and taken back");
 }
+
+/// **A session handle is refused on either side of a merge**, by its kind alone and
+/// before either side is looked up, whether or not a row for it exists.
+#[test]
+fn a_session_handle_is_refused_on_either_side_of_a_merge() {
+    let state = replay(&[of_kind("thing", "alpha"), of_kind("thing", "beta")].concat());
+    for (folded, survivor) in [
+        ("session:alpha", "thing:alpha"),
+        ("thing:alpha", "session:alpha"),
+    ] {
+        match refused(folding(&state, folded, survivor)) {
+            MemoryError::InvalidSubject(said) => {
+                assert!(said.contains("session"), "{folded} into {survivor}: {said}")
+            }
+            other => panic!("{folded} into {survivor}: {other:?}"),
+        }
+    }
+    folding(&state, "thing:alpha", "thing:beta").expect("the control: two things merge");
+}

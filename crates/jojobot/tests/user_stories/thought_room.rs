@@ -472,6 +472,10 @@ async fn a_merge_that_would_overfill_a_room_is_refused_until_a_slot_is_free() {
         .await
         .says("the mailbox flag is stuck up")
         .never_says("the couch needs a leg fixed");
+    // The thought is still on the duplicate, which is a thing of its own.
+    s.recall("thing:the-couch")
+        .await
+        .says("the couch needs a leg fixed");
 
     // **The way forward, taken as the refusal says**: one archive, then the
     // same merge lands and the thought is the survivor's.
