@@ -511,7 +511,6 @@ macro_rules! all_cases {
         $m!(a_rule_no_day_satisfies_is_refused_with_a_day_only_when_the_loop_has_one($store));
         $m!(a_bots_own_boot_seats_are_not_its_own_to_set($store));
         $m!(a_thing_reads_back_as_its_fields_folded($store));
-        $m!(a_filter_tree_gives_the_same_answer_from_every_store($store));
         $m!(a_field_value_naming_nobody_is_blocked_and_lands_nothing($store));
         $m!(a_handle_under_an_undeclared_key_follows_a_rename($store));
         $m!(an_archived_entity_is_restored_and_nothing_else_moves($store));

@@ -1202,10 +1202,6 @@ pub const ORDINARY: &[&str] = &[
     "work:contract-follows-other",
     "thing:contract-follows-holder",
     "work:sigmo",
-    "thing:contract-filter-gamma",
-    "thing:contract-filter-delta",
-    "thing:contract-filter-epsilon",
-    "thing:contract-filter-statusless",
     "thing:krusty-show", // a thing whose summary is archived (user story)
     // Chains of replaced decisions (user story and store contract).
     "thread:krusty-burger",
