@@ -284,7 +284,7 @@ impl Layer {
 }
 
 /// A teaching offered only when its trigger holds over the kept page prefix.
-#[derive(Clone, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ConditionalNote {
     pub(crate) layer: Layer,
     pub(crate) trigger: fn(&[Value]) -> bool,
