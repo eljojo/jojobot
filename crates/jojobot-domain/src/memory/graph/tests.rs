@@ -4017,3 +4017,103 @@ async fn a_walk_reading_everyone_keeps_the_linked_entities_in_order() {
         ["thing:beta", "thing:gamma"]
     );
 }
+
+/// **A walk over the State marks a link whose claim was taken back, whether it
+/// was taken back by the retract verb or archived by an ordinary edit.** The
+/// status is written by the writer, kept by the State and read by the walk, so
+/// this holds the round trip the hand-built scans above start in the middle of.
+/// Marked, never filtered; a claim that stands is unmarked; somebody no claim
+/// linked is not reached.
+#[tokio::test]
+async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
+    use crate::memory::{FactPatch, FactStatus, NewEntity, NewFact};
+
+    let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
+    let party = EntityId("event:birthday-party".into());
+    for (handle, name) in [
+        ("event:birthday-party", "Birthday Party"),
+        ("person:ralph", "Ralph"),
+        ("person:barney-gumble", "Barney Gumble"),
+        ("person:ned-flanders", "Ned Flanders"),
+        ("person:marge", "Marge"),
+    ] {
+        writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let mut claims = std::collections::BTreeMap::new();
+    for who in [
+        "person:ralph",
+        "person:barney-gumble",
+        "person:ned-flanders",
+    ] {
+        let claim = writes
+            .capture(NewFact {
+                edge: Some(Edge::new(EdgeShape::Attendance, party.clone())),
+                ..NewFact::about(EntityId(who.into()), "was there", civil("2026-08-10"))
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        claims.insert(who, claim);
+    }
+    let caller = EntityId("bot:sigma".into());
+    writes
+        .retract(
+            &claims["person:barney-gumble"].address(),
+            Some("a different evening"),
+            civil("2026-08-12"),
+            &caller,
+            None,
+        )
+        .await
+        .unwrap();
+    writes
+        .update_fact(
+            &claims["person:ned-flanders"].address(),
+            FactPatch {
+                status: Some(FactStatus::Archived),
+                ..FactPatch::default()
+            },
+            &caller,
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+
+    let found = super::walk(
+        &reads,
+        &[],
+        &about("event:birthday-party")
+            .walk(Along::Edge(EdgeShape::Attendance))
+            .going(Direction::In),
+    )
+    .await
+    .unwrap();
+    let reached = &found.objects[0].connected;
+    let marked = |who: &str| {
+        reached
+            .iter()
+            .find(|object| object.entity.id.as_str() == who)
+            .unwrap_or_else(|| panic!("{who} was not reached: {reached:?}"))
+            .via
+            .as_ref()
+            .expect("a reached object says how the walk got to it")
+            .retracted
+    };
+    assert!(!marked("person:ralph"), "a claim that stands: {reached:?}");
+    assert!(marked("person:barney-gumble"), "retracted: {reached:?}");
+    assert!(
+        marked("person:ned-flanders"),
+        "archived by an edit: {reached:?}"
+    );
+    assert!(
+        !handles(reached).contains(&"person:marge"),
+        "nobody linked her: {reached:?}"
+    );
+}
