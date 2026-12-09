@@ -118,7 +118,7 @@ pub(crate) fn alias_layer(body: &mut serde_json::Value) -> Option<crate::answer:
         }
     }
     (!names.is_empty())
-        .then(|| Layer::new("aliases", Kind::Detail, Tier::High, "recall", names.into()).merged())
+        .then(|| Layer::new("aliases", Kind::Detail, Tier::High, "recall", names.into()).at_root())
 }
 
 /// **A write's core always ships.** Its aliases and advisory parts share the

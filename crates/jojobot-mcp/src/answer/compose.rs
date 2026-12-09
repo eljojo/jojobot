@@ -96,6 +96,7 @@ pub(crate) struct Layer {
     pub(crate) items: Option<Page>,
     /// Add fields to a core object while budgeting its note independently.
     pub(crate) merge: bool,
+    root_fields: bool,
     /// Keep this envelope count equal to the selected page prefix.
     pub(crate) count: Option<&'static str>,
     page_frame: Option<PageFrame>,
@@ -124,6 +125,7 @@ impl Layer {
             outside_budget: false,
             items: None,
             merge: false,
+            root_fields: false,
             count: None,
             page_frame: None,
             parent: None,
@@ -176,6 +178,14 @@ impl Layer {
     pub(crate) fn merged(mut self) -> Self {
         assert!(self.body.is_object(), "a merged layer holds fields");
         self.merge = true;
+        self
+    }
+
+    /// Render one optional group beside the core's fields.
+    pub(crate) fn at_root(mut self) -> Self {
+        assert!(self.body.is_object(), "a root layer holds fields");
+        self.root_fields = true;
+        self.cost = super::served_len(&self.body);
         self
     }
 
@@ -242,6 +252,9 @@ impl Layer {
                     Value::Array(items) => held.extend(items.iter().cloned()),
                     item => held.push(item.clone()),
                 }
+            }
+            None if self.root_fields => {
+                served.extend(self.body.as_object().expect("root layer fields").clone());
             }
             None if self.merge => {
                 served
@@ -408,6 +421,17 @@ impl Answer {
         let mut names = BTreeSet::new();
         for layer in &layers {
             let core = layer.fields(&core);
+            if layer.root_fields {
+                assert!(
+                    layer
+                        .body
+                        .as_object()
+                        .expect("root layer fields")
+                        .keys()
+                        .all(|key| !core.contains_key(key)),
+                    "a root layer overwrites core fields"
+                );
+            }
             // A scalar's name identifies its omission; its slot holds its data.
             assert!(
                 names.insert(layer.name)
