@@ -14,9 +14,8 @@
 #[allow(unused_imports)]
 use super::{
     Archived, ClaimWrite, Edge, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress,
-    FactId, FactPatch, FactStatus, FieldWrite, FormerHandle, Guarded, MAX_KEY_CHARS, MERGED_FROM,
-    MemoryError, Merge, NewEntity, NewFact, Retraction, Standing, apply_entity_patch,
-    apply_fact_patch,
+    FactId, FactPatch, FactStatus, FieldWrite, FormerHandle, Guarded, MAX_KEY_CHARS, MemoryError,
+    Merge, NewEntity, NewFact, Retraction, Standing, apply_entity_patch, apply_fact_patch,
     guard::{self, Decision},
     merge_account, normalize_content, normalize_details, normalize_prose, resolve_handle,
     retraction_of, screen_entity_patch, search, standing_of, validate_edge_in, validate_entity,
