@@ -155,6 +155,73 @@ async fn update_entity_with_claim_commits_both_or_neither() {
     assert_eq!(batches(&log).await, before + 1, "one append for both");
 }
 
+/// **An edit to a name the screen blocks writes no claim and appends nothing.**
+#[tokio::test]
+async fn an_edit_to_a_colliding_name_with_a_claim_appends_nothing() {
+    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    writes
+        .add_entity(NewEntity::new(id("person:krusty"), "Krusty", "fixture"))
+        .await
+        .expect("the thing commits");
+    let before = batches(&log).await;
+
+    let blocked = writes
+        .update_entity_with_claim(
+            &id("person:krusty"),
+            EntityPatch {
+                name: Some("Homer".into()),
+                ..Default::default()
+            },
+            NewFact::about(id("person:krusty"), "Keeps bees.", day()),
+        )
+        .await
+        .expect("a block is an answer");
+
+    assert!(matches!(blocked, Guarded::Blocked { .. }), "{blocked:?}");
+    assert_eq!(batches(&log).await, before, "a block appends nothing");
+    assert!(claims_on(&seam, &id("person:krusty")).is_empty());
+    assert!(claims_on(&seam, &homer).is_empty());
+}
+
+/// **A claim a guard blocks after the edit is staged takes the edit back.** The
+/// claim sets a key naming a handle nobody holds, so it is blocked once the
+/// edit is in the same act; the thing keeps its name and nothing is appended.
+#[tokio::test]
+async fn a_claim_blocked_after_the_edit_is_staged_takes_the_edit_back() {
+    let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
+    let before = batches(&log).await;
+
+    let blocked = writes
+        .update_entity_with_claim(
+            &homer,
+            EntityPatch {
+                name: Some("Homer Second Name".into()),
+                ..Default::default()
+            },
+            NewFact {
+                fields: [(
+                    "blocks".to_string(),
+                    "work:contract-claimed-nobody".to_string(),
+                )]
+                .into(),
+                sets: ["blocks".to_string()].into(),
+                ..NewFact::about(homer.clone(), "Sets a link to nothing.", day())
+            },
+        )
+        .await
+        .expect("a block is an answer");
+
+    assert!(matches!(blocked, Guarded::Blocked { .. }), "{blocked:?}");
+    assert_eq!(batches(&log).await, before, "a block appends nothing");
+    assert!(claims_on(&seam, &homer).is_empty());
+    let name = seam.read_claims(|state| state.resolved_entity(&homer).map(|entity| entity.name));
+    assert_ne!(
+        name.as_deref(),
+        Some("Homer Second Name"),
+        "the edit is taken back"
+    );
+}
+
 /// **A creation with a first claim writes both as one append; a claim that blocks
 /// creates nothing.**
 #[tokio::test]

@@ -1827,3 +1827,48 @@ fn an_address_on_a_folded_thing_that_names_no_claim_says_where_it_went() {
         );
     }
 }
+
+/// **A resend of a handle a field already holds is no rewrite of another
+/// session's testimony.** The State stores the link as a marked handle and serves
+/// it as the handle it names, and the edit compares what it is sent with what is
+/// served. Paired: a field sent a different handle is the rewrite.
+#[test]
+fn a_resent_handle_on_testimony_is_not_a_rewrite_and_another_handle_is() {
+    let mut events = [
+        thing("thing:alpha"),
+        thing("thing:beta"),
+        thing("thing:gamma"),
+    ]
+    .concat();
+    events.push(created(
+        "r1",
+        claim("f1", "thing:alpha", "keeps with a friend", 1),
+    ));
+    events.push(ClaimEvent::FieldWritten {
+        record: super::super::tests::record("r1"),
+        subject: object("thing:alpha"),
+        key: super::super::tests::key("keeps_with"),
+        ordinal: 1,
+        class: crate::memory::WriteClass::Stays,
+        write: super::super::FieldValue::Set(crate::memory::marked_stored_handle("thing:beta")),
+        targets: Vec::new(),
+    });
+    let mut state = replay(&events);
+    super::super::tests::declare_shipped_kinds(&mut state);
+    let sending = |handle: &str| {
+        let patch = FactPatch {
+            fields: [("keeps_with".to_string(), handle.to_string())].into(),
+            session: Some("other".to_string()),
+            ..Default::default()
+        };
+        prepare_patch(&state, &[], &request("thing:alpha#f1", patch))
+    };
+    sending("thing:beta").expect("a resend of the handle the field holds is not a rewrite");
+    assert!(
+        matches!(
+            sending("thing:gamma"),
+            Err(Refusal::Invalid(MemoryError::TestimonyRewritten { .. }))
+        ),
+        "another handle is a rewrite of the testimony"
+    );
+}
