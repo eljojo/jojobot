@@ -235,20 +235,6 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         )
         .await
         .unwrap();
-    // The account on the survivor keeps the handle it folded, under the key
-    // every stored account spells.
-    let account = fixture
-        .reads
-        .recall(&survivor)
-        .await
-        .expect("the survivor reads")
-        .into_iter()
-        .find(|fact| fact.content == "filed twice")
-        .expect("the merge account is on the survivor");
-    assert_eq!(
-        account.fields.get("merged_from").map(String::as_str),
-        Some("person:skinner")
-    );
     stray_event.actor = None;
     stray_event.run = None;
     assert!(stray_event.written_at.is_some());
@@ -281,6 +267,20 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         .await
         .into_folded();
     folded.rebuild().await.expect("the fold loads");
+    // The account on the survivor keeps the handle it folded, under the key
+    // every stored account spells.
+    let account = folded
+        .reads()
+        .recall(&survivor)
+        .await
+        .expect("the survivor reads")
+        .into_iter()
+        .find(|fact| fact.content == "filed twice")
+        .expect("the merge account is on the survivor");
+    assert_eq!(
+        account.fields.get("merged_from").map(String::as_str),
+        Some("person:skinner")
+    );
     assert_eq!(
         folded
             .reads()
