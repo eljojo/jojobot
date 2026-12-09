@@ -474,6 +474,11 @@ fn own_fields_stay_while_settings_and_computed_keys_reach() {
 /// A container `coll` numbering by `num`, with a live member holding 1, an
 /// archived member holding 2, and a member `m3` holding nothing yet.
 fn numbered_world() -> (State, Vec<DeclaredType>) {
+    numbered_world_holding("1")
+}
+
+/// The numbered world with `first` as the number the live member m1 holds.
+fn numbered_world_holding(first: &str) -> (State, Vec<DeclaredType>) {
     let member = |id: &str, archived: bool| {
         vec![
             ClaimEvent::ObjectCreated {
@@ -500,7 +505,7 @@ fn numbered_world() -> (State, Vec<DeclaredType>) {
         thing("coll"),
         holds("c1", "coll", NUMBERS_BY, "num"),
         member("m1", false),
-        holds("n1", "m1", "num", "1"),
+        holds("n1", "m1", "num", first),
         member("m2", true),
         holds("n2", "m2", "num", "2"),
         member("m3", false),
@@ -1264,6 +1269,34 @@ fn a_number_is_a_whole_number_and_a_member_keeps_the_one_it_holds() {
             crate::memory::MemoryError::NumberFreed { number: 1, .. }
         ))
     ));
+}
+
+/// **The numbers end below the largest a machine holds, so the next one always
+/// exists.** The highest number a member can hold leaves a next that is the
+/// largest, named by the refusal of a held number without a wrap; the largest
+/// number is no number; a smaller number lands beside the highest.
+#[test]
+fn the_highest_number_a_member_can_hold_still_leaves_a_next() {
+    let highest = (u64::MAX - 1).to_string();
+    let (state, declared) = numbered_world_holding(&highest);
+    assert_eq!(
+        prepare(&state, &declared, &numbering("m3", &highest)),
+        Err(Refusal::NumberHeld {
+            container: object("coll"),
+            key: "num".into(),
+            number: u64::MAX - 1,
+            holder: object("m1"),
+            next: u64::MAX,
+        }),
+        "a held number is refused and the next one does not overflow"
+    );
+    assert!(matches!(
+        prepare(&state, &declared, &numbering("m3", &u64::MAX.to_string())),
+        Err(Refusal::Numbering(
+            crate::memory::MemoryError::NotANumber { .. }
+        ))
+    ));
+    assert!(prepare(&state, &declared, &numbering("m3", "3")).is_ok());
 }
 
 /// **A collection is founded only over members that already keep its promise.**

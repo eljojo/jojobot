@@ -492,6 +492,12 @@ fn a_rename_is_refused_for_each_fault_it_meets() {
             attempted: "person:homer".into()
         }
     );
+    // A numbered handle names the member that holds the number, so a thing
+    // renamed to one would be found before the member.
+    assert!(matches!(
+        refused(&state, &rename("person:homer", "person:lisa/2")),
+        MemoryError::InvalidEntity(_)
+    ));
     assert!(matches!(
         prepare_rename(&state, &[], &rename("person:homer", "person:lisa")),
         Err(Declined::Blocked { attempted, .. }) if attempted == id("person:lisa")
