@@ -1607,3 +1607,44 @@ fn every_pointer_at_a_folded_thing_is_served_as_its_survivor() {
         assert_eq!(held.get(key), Some(&text), "{holder}: the thing");
     }
 }
+
+/// **A collection issued only what was written on a member while it numbered.** A
+/// number taken back before the thing numbered, or before its holder joined, is
+/// not counted by the read; one taken back since is.
+#[test]
+fn the_next_number_counts_only_what_a_member_was_given_in_the_collection() {
+    let mut events = [
+        thing("alpha", None),
+        thing("gamma", Some("alpha")),
+        thing("zeta", None),
+        thing("delta", Some("alpha")),
+    ]
+    .concat();
+    events.extend(holds("gamma", "num", "99", true));
+    events.extend(holds("alpha", NUMBERS_BY, "num", false));
+    // Taken back while the collection numbers, before its holder is a member.
+    events.extend(holds("zeta", "num", "98", true));
+    let mut state = crate::log::claims::tests::shipped_state();
+    let at = apply_stamped(&mut state, &events, 0);
+    let next = |state: &State| {
+        crate::log::claims::reads_handle::numbered_scope_in(
+            state,
+            &handle("alpha"),
+            &state.listing(),
+        )
+        .expect("the numbering reads")
+        .expect("the thing numbers its members")
+        .next()
+    };
+    let joined = [ClaimEvent::ObjectRevised {
+        object: object("thing:zeta"),
+        body: ObjectBody {
+            parent: Some(object("thing:alpha")),
+            ..body("thing", "thing:zeta")
+        },
+    }];
+    let at = apply_stamped(&mut state, &joined, at);
+    assert_eq!(next(&state), 1, "nothing was issued in the collection");
+    apply_stamped(&mut state, &holds("delta", "num", "7", true), at);
+    assert_eq!(next(&state), 8, "7 was issued and taken back");
+}

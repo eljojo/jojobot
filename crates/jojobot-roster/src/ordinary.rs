@@ -1366,11 +1366,7 @@ pub const ORDINANCES: &[&str] = &[
     "decision:contract-ordinance-left-parking",
     "decision:contract-ordinance-left-leaves",
     "decision:contract-ordinance-left-fireworks",
-    "topic:contract-ordinances-early",
-    "decision:contract-ordinance-early-",
     "decision:contract-ordinance-left-",
-    "topic:contract-ordinances-joined",
-    "decision:contract-ordinance-joined-",
     // The where-key contract cases: things named for trees and flowers.
     "thing:contract-where-walnut",
     "thing:contract-where-pecan",
