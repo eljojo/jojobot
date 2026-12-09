@@ -97,16 +97,22 @@ impl TeachingSelection {
         let layers = answer.take_layers();
         let native = std::sync::Arc::new(answer);
         let candidate = native.clone();
-        let mut selection = Self::new(Vec::new(), move |_, layers, finish| {
-            (
-                crate::answer::compose::compose(
-                    &candidate.with_layers(layers).with_finisher(finish),
-                    crate::settings::budget(),
-                    &BTreeSet::new(),
-                )
-                .served,
-                BTreeSet::new(),
-            )
+        let domains = candidate
+            .conditional_layers()
+            .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
+            .collect();
+        let mut selection = Self::new(domains, move |untaught, layers, finish| {
+            let taught = candidate
+                .conditional_layers()
+                .filter_map(|layer| layer.domain.as_deref())
+                .filter(|domain| !untaught.contains(*domain))
+                .collect();
+            let composed = crate::answer::compose::compose(
+                &candidate.with_layers(layers).with_finisher(finish),
+                crate::settings::budget(),
+                &taught,
+            );
+            (composed.served, composed.kept_domains)
         });
         selection.native = Some(native);
         selection.with_layers(layers)
@@ -114,6 +120,13 @@ impl TeachingSelection {
 
     pub(crate) fn with_layers(self, layers: Vec<Layer>) -> Self {
         let finish = self.finish.clone();
+        let reserved: BTreeSet<String> = self
+            .native
+            .as_ref()
+            .into_iter()
+            .flat_map(|answer| answer.conditional_layers())
+            .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
+            .collect();
         let native = self
             .native
             .as_ref()
@@ -125,7 +138,7 @@ impl TeachingSelection {
                 .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string)),
         );
         let mut selection = Self::new(domains, move |untaught, following, finish| {
-            let mut seen = BTreeSet::new();
+            let mut seen = reserved.clone();
             let layers: Vec<_> = layers
                 .iter()
                 .chain(following)

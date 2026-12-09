@@ -284,7 +284,7 @@ impl Layer {
 }
 
 /// A teaching offered only when its trigger holds over the kept page prefix.
-#[derive(Clone)]
+#[derive(Clone, Clone, Debug)]
 pub(crate) struct ConditionalNote {
     pub(crate) layer: Layer,
     pub(crate) trigger: fn(&[Value]) -> bool,
@@ -314,9 +314,61 @@ pub(crate) struct Answer {
     layers: Vec<Layer>,
     excluded: Option<Value>,
     finish: Option<Finish>,
+    notes: Vec<ConditionalNote>,
 }
 
 impl Answer {
+    pub(crate) fn with_notes(mut self, notes: Vec<ConditionalNote>) -> Self {
+        if notes.is_empty() {
+            self.notes = notes;
+            return self;
+        }
+        assert!(
+            self.layers
+                .iter()
+                .filter(|layer| layer.items.is_some())
+                .count()
+                == 1,
+            "conditional notes need exactly one page"
+        );
+        assert!(
+            notes
+                .iter()
+                .all(|note| note.layer.kind == Kind::Note && note.layer.items.is_none()),
+            "a conditional teaching is a scalar note"
+        );
+        let mut layers = self.layers.clone();
+        layers.extend(notes.iter().map(|note| note.layer.clone()));
+        Self::new(Value::Object(self.core.clone()), layers);
+        self.notes = notes;
+        self
+    }
+
+    pub(crate) fn conditional_layers(&self) -> impl Iterator<Item = &Layer> {
+        self.notes.iter().map(|note| &note.layer)
+    }
+
+    fn account(&self, omitted: &[LeftOut], form: Form) -> Option<Value> {
+        if omitted.is_empty() && self.excluded.is_none() {
+            return None;
+        }
+        Some(match &self.excluded {
+            None => account(omitted, form),
+            Some(earlier) if omitted.is_empty() => earlier.clone(),
+            Some(earlier) => {
+                let mut entries = match earlier {
+                    Value::Array(entries) => entries.clone(),
+                    entry => vec![entry.clone()],
+                };
+                match account(omitted, form) {
+                    Value::Array(more) => entries.extend(more),
+                    entry => entries.push(entry),
+                }
+                Value::Array(entries)
+            }
+        })
+    }
+
     /// The finish belongs to the complete selection, outside the layer ranking.
     #[cfg(test)]
     pub(crate) fn with_finish(
@@ -369,6 +421,9 @@ impl Answer {
                 layer.write_scalar_into(&mut served);
             }
         }
+        for note in &self.notes {
+            note.layer.write_scalar_into(&mut served);
+        }
         served.into()
     }
 
@@ -400,7 +455,7 @@ impl Answer {
         if let Some(excluded) = &self.excluded {
             core.insert(LEFT_OUT_KEY.into(), excluded.clone());
         }
-        let mut answer = Self::new(Value::Object(core), joined);
+        let mut answer = Self::new(Value::Object(core), joined).with_notes(self.notes.clone());
         answer.finish = self.finish.clone();
         answer
     }
@@ -476,6 +531,7 @@ impl Answer {
             layers,
             excluded,
             finish: None,
+            notes: Vec::new(),
         }
     }
 }
@@ -768,64 +824,7 @@ impl Page {
     ) -> Composed {
         let mut served = core.as_object().expect("a page core is an object").clone();
         self.fit_with(name, &mut served, budget.ceiling, &frame);
-        Self::with_notes(name, served.into(), budget, Vec::new())
-    }
-
-    pub(crate) fn with_notes(
-        name: &str,
-        core: Value,
-        budget: Budget,
-        mut notes: Vec<ConditionalNote>,
-    ) -> Composed {
-        let mut served = core.as_object().expect("a page core is an object").clone();
         served.remove(OVER_BUDGET_KEY);
-        notes.retain(|note| (note.trigger)(served[name].as_array().expect("page prefix")));
-        notes.sort_by_key(|note| (note.layer.tier, note.layer.cost));
-        let mut left_out = Vec::new();
-        let mut used = served.get(LEFT_OUT_KEY).map_or(0, |account| {
-            super::served_len(&json!({LEFT_OUT_KEY: account}))
-        });
-        for note in notes {
-            let layer = note.layer;
-            assert!(
-                layer.kind == Kind::Note && layer.items.is_none(),
-                "a conditional teaching is a scalar note"
-            );
-            let mut proposed = served.clone();
-            layer.write_scalar_into(&mut proposed);
-            if used.saturating_add(layer.cost) <= budget.layers
-                && super::served_len(&Value::Object(proposed.clone())) <= budget.ceiling
-            {
-                served = proposed;
-                used += layer.cost;
-            } else {
-                left_out.push(LeftOut {
-                    layer: layer.name,
-                    call: layer.returned_by,
-                });
-            }
-        }
-        let mut form = Form::Full;
-        if !left_out.is_empty() {
-            for candidate in Form::RICHEST_FIRST {
-                let mut proposed = served.clone();
-                let extra = account(&left_out, candidate);
-                let mut entries = proposed
-                    .remove(LEFT_OUT_KEY)
-                    .map(|held| held.as_array().expect("population exclusions").clone())
-                    .unwrap_or_default();
-                match extra {
-                    Value::Array(more) => entries.extend(more),
-                    other => entries.push(other),
-                }
-                proposed.insert(LEFT_OUT_KEY.into(), entries.into());
-                if super::served_len(&Value::Object(proposed.clone())) <= budget.ceiling {
-                    served = proposed;
-                    form = candidate;
-                    break;
-                }
-            }
-        }
         let floor = super::served_len(&Value::Object(served.clone()));
         let over_budget = (floor > budget.ceiling).then_some(floor);
         if over_budget.is_some() {
@@ -833,9 +832,10 @@ impl Page {
         }
         Composed {
             served: served.into(),
-            left_out,
-            form,
+            left_out: Vec::new(),
+            form: Form::Full,
             over_budget,
+            kept_domains: BTreeSet::new(),
         }
     }
 }
@@ -926,6 +926,7 @@ pub(crate) struct Composed {
     pub(crate) form: Form,
     /// Set when the floor exceeds the complete answer's ceiling: its size.
     pub(crate) over_budget: Option<usize>,
+    pub(crate) kept_domains: BTreeSet<String>,
 }
 
 impl Composed {
@@ -936,6 +937,7 @@ impl Composed {
             left_out: Vec::new(),
             form: Form::Full,
             over_budget: None,
+            kept_domains: BTreeSet::new(),
         }
     }
 }
@@ -1028,22 +1030,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
                 call: layer.returned_by,
             });
         }
-        if !left_out.is_empty() || answer.excluded.is_some() {
-            let account = match &answer.excluded {
-                None => account(&left_out, form),
-                Some(earlier) if left_out.is_empty() => earlier.clone(),
-                Some(earlier) => {
-                    let mut excluded = match earlier {
-                        Value::Array(entries) => entries.clone(),
-                        entry => vec![entry.clone()],
-                    };
-                    match account(&left_out, form) {
-                        Value::Array(entries) => excluded.extend(entries),
-                        entry => excluded.push(entry),
-                    }
-                    Value::Array(excluded)
-                }
-            };
+        if let Some(account) = answer.account(&left_out, form) {
             served.insert(LEFT_OUT_KEY.to_string(), account);
         }
         let account_cost = served
@@ -1104,19 +1091,95 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
             left_out,
             actual,
             layers_cost + account_cost,
+            beyond,
         )
+    };
+
+    let complete = |root: Value,
+                    mut left_out: Vec<LeftOut>,
+                    mut form: Form,
+                    mut used: usize,
+                    beyond: usize| {
+        let Value::Object(mut served) = root else {
+            unreachable!()
+        };
+        let mut kept_domains: BTreeSet<String> = ranked
+            .iter()
+            .filter(|layer| !left_out.iter().any(|omitted| omitted.layer == layer.name))
+            .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
+            .collect();
+        let mut seen = kept_domains.clone();
+        let selected = answer
+            .layers
+            .iter()
+            .find(|layer| layer.items.is_some())
+            .and_then(|layer| layer.fields(&served).get(layer.name))
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let mut notes: Vec<&Layer> = answer
+            .notes
+            .iter()
+            .filter(|note| (note.trigger)(selected))
+            .map(|note| &note.layer)
+            .filter(|layer| {
+                layer.domain.as_deref().is_none_or(|domain| {
+                    !taught.contains(domain) && seen.insert(domain.to_string())
+                })
+            })
+            .collect();
+        notes.sort_by_key(|layer| (layer.tier, layer.cost));
+        // The page is fixed. Conditional notes take only the room it left.
+        let mut omitted_notes = Vec::new();
+        for layer in notes {
+            let mut proposed = served.clone();
+            layer.write_scalar_into(&mut proposed);
+            if used.saturating_add(layer.cost) <= budget.layers
+                && answer.measured_len(&proposed) + beyond <= budget.ceiling
+            {
+                served = proposed;
+                used += layer.cost;
+                kept_domains.extend(layer.domain.as_ref().map(ToString::to_string));
+            } else {
+                omitted_notes.push(LeftOut {
+                    layer: layer.name,
+                    call: layer.returned_by,
+                });
+            }
+        }
+        if !omitted_notes.is_empty() {
+            left_out.extend(omitted_notes);
+            for candidate in Form::RICHEST_FIRST {
+                let mut proposed = served.clone();
+                proposed.insert(
+                    LEFT_OUT_KEY.into(),
+                    answer.account(&left_out, candidate).unwrap(),
+                );
+                if answer.measured_len(&proposed) + beyond <= budget.ceiling {
+                    served = proposed;
+                    form = candidate;
+                    break;
+                }
+            }
+        }
+        let floor = answer.measured_len(&served) + beyond;
+        answer.finish_root(&mut served);
+        let over_budget = (floor > budget.ceiling).then_some(floor);
+        if over_budget.is_some() {
+            served.insert(OVER_BUDGET_KEY.into(), floor.into());
+        }
+        Composed {
+            served: served.into(),
+            left_out,
+            form,
+            over_budget,
+            kept_domains,
+        }
     };
     for k in (0..=fillable).rev() {
         for form in Form::RICHEST_FIRST {
-            let (mut served, left_out, len, layers_cost) = attempt(k, form);
+            let (served, left_out, len, layers_cost, beyond) = attempt(k, form);
             if len <= budget.ceiling && layers_cost <= budget.layers {
-                answer.finish_root(served.as_object_mut().expect("a selected answer"));
-                return Composed {
-                    served,
-                    left_out,
-                    form,
-                    over_budget: None,
-                };
+                return complete(served, left_out, form, layers_cost, beyond);
             }
             // With nothing left out the forms are one and the same answer.
             if left_out.is_empty() {
@@ -1126,18 +1189,8 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
     }
     // Mandatory parts and the minimum account survive a tight layer allowance.
     // A floor that also exceeds the answer ceiling says how big it is.
-    let (mut served, left_out, floor, _) = attempt(0, Form::Floor);
-    answer.finish_root(served.as_object_mut().expect("a selected floor"));
-    let over_budget = (floor > budget.ceiling).then_some(floor);
-    if let (Some(_), Value::Object(served)) = (over_budget, &mut served) {
-        served.insert(OVER_BUDGET_KEY.to_string(), json!(floor));
-    }
-    Composed {
-        served,
-        left_out,
-        form: Form::Floor,
-        over_budget,
-    }
+    let (served, left_out, _, layers_cost, beyond) = attempt(0, Form::Floor);
+    complete(served, left_out, Form::Floor, layers_cost, beyond)
 }
 
 /// Existing scalar clients supply a layer allowance. The complete answer still

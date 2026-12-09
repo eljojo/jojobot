@@ -347,7 +347,6 @@ impl Jojobot {
             Err(refused) => return Ok(refused),
         };
         let saving = self.call_budget(asking.as_ref());
-        let budget = saving.budget;
         let mut teaching_notes = Vec::new();
         if let Err(refused) = self.attributable(args.sid.as_deref()) {
             return Ok(refused);
@@ -636,10 +635,6 @@ impl Jojobot {
                 )
             })
             .collect();
-        // **The hits fill what the rest of the answer leaves of the ceiling, in
-        // rank order, whole hits only.** The envelope is counted first, with
-        // the block that names what was left out measured at its widest, so the
-        // answer that ships is under the ceiling and not merely its hits.
         // **Whether the claims this answer renders carry their details**: only
         // when the call asked.
         crate::answer::write_legacy_layers(&mut body, saving.explain_layers());
@@ -699,29 +694,29 @@ impl Jojobot {
             .iter()
             .map(|hit| matches!(hit, Hit::Fact { fact, .. } if fact.happened_at.is_none()))
             .collect();
-        self.teach_search_notes(
-            &mut body,
-            asking.as_ref(),
-            budget,
+        let selection = notes::selection(
+            body,
             teaching_notes,
             displaced_notes,
             notes::SearchPage {
                 page,
-                rendered: &rendered,
-                fallbacks: &fallbacks,
+                rendered,
+                fallbacks,
+                hits,
             },
-        )
-        .await;
-        // Group only the prefix selected in rank order, so the next offset
-        // still advances over exactly the hits this answer served.
-        let count = body["results"].as_array().expect("served hits").len();
-        let kept = body["results"].as_array().expect("served hits").clone();
-        body["results"] = grouped_order(&hits[..count])
-            .into_iter()
-            .map(|at| kept[at].clone())
-            .collect::<Vec<_>>()
-            .into();
-        if let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
+        );
+        let deferred = crate::write_receipts::defer_selection(selection.clone());
+        let body = if deferred {
+            selection
+                .candidates()
+                .expect("a search answer is an object")
+        } else if let Some(caller) = &asking {
+            self.deliver_teaching_selection(selection, caller).await
+        } else {
+            selection.untracked()
+        };
+        // Only the selected answer enters the caller's shown ledger.
+        if !deferred && let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
             self.registry.note_shown(caller.sid.as_str(), &body);
         }
         json_result(&body)
@@ -1039,7 +1034,7 @@ mod tests {
             );
             let size = crate::answer::served_len(&body);
             assert!(
-                size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+                size <= jojobot_domain::text::ANSWER_CEILING,
                 "snippets of {snippet_len}: the answer is {size} characters"
             );
             let carried = body["results"].as_array().expect("results").len();
@@ -3420,7 +3415,7 @@ mod tests {
         let whole = searched_over(ranked_hits(100, 1_000), 100, 0).await;
         let size = whole.to_string().chars().count();
         assert!(
-            size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+            size <= jojobot_domain::text::ANSWER_CEILING,
             "the answer is {size} characters"
         );
         let ranks = ranks_of(&whole);
@@ -3475,9 +3470,7 @@ mod tests {
         let shown = page["results"].as_array().unwrap().len();
         assert!(shown > 1 && shown < 100, "{page}");
         assert!(page["matching"].get("note").is_none(), "{page}");
-        assert!(
-            crate::answer::served_len(&page) + crate::answer::STATUS_BAR_ROOM <= budget.ceiling
-        );
+        assert!(crate::answer::served_len(&page) <= budget.ceiling);
         let next = crate::settings::CALL_BUDGET
             .scope(
                 crate::settings::TokenSaving::with_budget(budget),
@@ -3492,7 +3485,7 @@ mod tests {
         page["not_shown"]["offset"] = (shown + 1).into();
         page["not_shown"]["count"] = (99 - shown).into();
         assert!(
-            crate::answer::served_len(&page) + crate::answer::STATUS_BAR_ROOM > budget.ceiling,
+            crate::answer::served_len(&page) > budget.ceiling,
             "the next whole hit fits after the optional notes were dropped: {page}"
         );
     }
@@ -3550,7 +3543,7 @@ mod tests {
                     .count();
             crate::answer::strip_nulls(&mut page);
             crate::answer::strip_nulls(&mut after);
-            let served = page.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+            let served = page.to_string().chars().count();
             let next = after["results"][0].to_string().chars().count() + 1;
             assert!(shown > 1 && shown < 100, "{source}: not a page: {shown}");
             assert!(

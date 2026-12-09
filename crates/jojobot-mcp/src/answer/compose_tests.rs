@@ -799,21 +799,24 @@ fn conditional_page_notes_do_not_displace_core_or_force_an_account_over_the_ceil
         layers: 1000,
         ceiling,
     };
-    let fixed = page.compose("entities", json!({"ok": true}), budget, |_, _| {});
-    let note = || teaching_note("claims_note", Tier::Medium, &"note ".repeat(20));
-    let tight = Page::with_notes(
-        "entities",
-        fixed.served.clone(),
-        budget,
-        vec![note().when_page(|_| true)],
+    let fixed = Answer::new(
+        json!({"ok": true}),
+        vec![Layer::items(
+            "entities",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            page,
+        )],
     );
+    let run = |budget, notes| compose(&fixed.clone().with_notes(notes), budget, &BTreeSet::new());
+    let note = || teaching_note("claims_note", Tier::Medium, &"note ".repeat(20));
+    let tight = run(budget, vec![note().when_page(|_| true)]);
     assert_eq!(tight.served, expected);
     assert_eq!(left(&tight), ["claims_note"]);
     assert_eq!(tight.over_budget, None);
 
-    let roomy = Page::with_notes(
-        "entities",
-        fixed.served.clone(),
+    let roomy = run(
         Budget {
             layers: 1000,
             ceiling: 1000,
@@ -824,9 +827,7 @@ fn conditional_page_notes_do_not_displace_core_or_force_an_account_over_the_ceil
     assert!(roomy.served["teaching"].is_array());
     assert!(roomy.left_out.is_empty());
 
-    let absent = Page::with_notes(
-        "entities",
-        fixed.served.clone(),
+    let absent = run(
         Budget {
             layers: 1000,
             ceiling: 1000,
@@ -836,9 +837,7 @@ fn conditional_page_notes_do_not_displace_core_or_force_an_account_over_the_ceil
     assert_eq!(absent.served, expected);
     assert!(absent.left_out.is_empty());
 
-    let accounted = Page::with_notes(
-        "entities",
-        fixed.served,
+    let accounted = run(
         Budget {
             layers: 0,
             ceiling: 1000,
@@ -848,6 +847,129 @@ fn conditional_page_notes_do_not_displace_core_or_force_an_account_over_the_ceil
     assert_eq!(accounted.served["entities"], expected["entities"]);
     assert_eq!(accounted.served["left_out"][0]["layer"], "claims_note");
     assert!(accounted.served.get("teaching").is_none());
+    assert_eq!(accounted.over_budget, None);
+}
+
+#[test]
+#[should_panic(expected = "conditional notes need exactly one page")]
+fn conditional_notes_require_a_native_page() {
+    Answer::new(json!({"ok": true}), Vec::new()).with_notes(vec![
+        teaching_note("alpha_note", Tier::High, "alpha").when_page(|_| true),
+    ]);
+}
+
+#[test]
+fn conditional_notes_keep_only_triggered_and_delivered_domains() {
+    let answer = Answer::new(
+        json!({"ok": true}),
+        vec![Layer::items(
+            "entities",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            Page {
+                items: vec![PageItem::new(json!("alpha")), PageItem::new(json!("beta"))],
+                what: "entities",
+                offset: 0,
+                limit: 2,
+                total: 2,
+                not_shown: "not_shown",
+                by_id: None,
+            },
+        )],
+    )
+    .with_notes(vec![
+        teaching_note("alpha_note", Tier::High, "alpha")
+            .taught_once("alpha")
+            .when_page(|items| items.iter().any(|item| item == "alpha")),
+        teaching_note("beta_note", Tier::Medium, "beta")
+            .taught_once("beta")
+            .when_page(|items| items.iter().any(|item| item == "gamma")),
+        teaching_note("delta_note", Tier::High, "delta")
+            .taught_once("alpha")
+            .when_page(|_| true),
+        teaching_note("gamma_note", Tier::Low, &"gamma".repeat(1000))
+            .taught_once("gamma")
+            .when_page(|_| true),
+    ]);
+    let budget = Budget {
+        layers: 1000,
+        ceiling: 1000,
+    };
+    let delivered = compose(&answer, budget, &BTreeSet::new());
+    assert_eq!(
+        delivered.kept_domains,
+        BTreeSet::from(["alpha".to_string()])
+    );
+    assert_eq!(delivered.served["teaching"], json!(["alpha"]));
+    assert_eq!(delivered.served["entities"], json!(["alpha", "beta"]));
+    assert_eq!(left(&delivered), ["gamma_note"]);
+    let taught = compose(&answer, budget, &BTreeSet::from(["alpha"]));
+    assert!(taught.kept_domains.is_empty());
+    assert!(taught.served.get("teaching").is_none());
+    assert_eq!(left(&taught), ["gamma_note"]);
+}
+
+#[test]
+fn conditional_notes_measure_the_finish_without_reducing_data() {
+    let answer = Answer::new(
+        json!({"ok": true}),
+        vec![Layer::items(
+            "entities",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            Page {
+                items: vec![
+                    PageItem::new(json!("alpha".repeat(200))),
+                    PageItem::new(json!("beta".repeat(200))),
+                ],
+                what: "entities",
+                offset: 0,
+                limit: 2,
+                total: 2,
+                not_shown: "not_shown",
+                by_id: None,
+            },
+        )],
+    )
+    .with_notes(vec![
+        teaching_note("alpha_note", Tier::High, "alpha")
+            .taught_once("alpha")
+            .when_page(|_| true),
+    ])
+    .with_finish(|root| {
+        for item in root.get_mut("entities").unwrap().as_array_mut().unwrap() {
+            *item = if item.as_str().unwrap().starts_with("alpha") {
+                "alpha"
+            } else {
+                "beta"
+            }
+            .into();
+        }
+    });
+    let delivered = compose(
+        &answer,
+        Budget {
+            layers: 1000,
+            ceiling: 500,
+        },
+        &BTreeSet::new(),
+    );
+    assert_eq!(delivered.served["entities"], json!(["alpha", "beta"]));
+    assert_eq!(delivered.served["teaching"], json!(["alpha"]));
+    assert_eq!(delivered.over_budget, None);
+    let accounted = compose(
+        &answer,
+        Budget {
+            layers: 0,
+            ceiling: 500,
+        },
+        &BTreeSet::new(),
+    );
+    assert_eq!(accounted.served["entities"], json!(["alpha", "beta"]));
+    assert_eq!(accounted.served["left_out"][0]["layer"], "alpha_note");
+    assert!(accounted.kept_domains.is_empty());
     assert_eq!(accounted.over_budget, None);
 }
 

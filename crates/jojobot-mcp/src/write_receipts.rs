@@ -187,7 +187,7 @@ impl crate::Jojobot {
         } else {
             selection.untracked()
         };
-        if matches!(call.verb.as_str(), "recall" | "list_entities")
+        if matches!(call.verb.as_str(), "recall" | "list_entities" | "search")
             && let Ok(Some(caller)) = self.caller(sid)
         {
             self.registry.note_shown(caller.sid.as_str(), &body);
@@ -1086,11 +1086,16 @@ mod tests {
         }
         let indexed = world.indexed().await;
         handler.search = Arc::new(Retrieval::new(indexed.index(), vec![indexed]));
+        let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+            handler.teachings.clone(),
+        ));
+        handler.teachings = teachings.clone();
         let args = json!({
             "sid": reader, "query": "kiln", "kind": "thing", "status": "active",
             "limit": 2, "reship": true,
         });
         let observed = served(&handler, "search", args.clone()).await;
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&1));
         let results = observed["results"].as_array().expect("real indexed claims");
         assert_eq!(results.len(), 2, "{observed}");
         let observed_addresses: std::collections::BTreeSet<_> = results
@@ -1143,6 +1148,7 @@ mod tests {
             Some(crate::answer::served_len(&counted).into()),
             "{body}"
         );
+        assert_eq!(teachings.calls.seen().get("select_contacts"), Some(&2));
     }
 
     #[tokio::test]
