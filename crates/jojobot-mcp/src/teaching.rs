@@ -846,41 +846,6 @@ impl Jojobot {
         }
     }
 
-    /// Read the session's taught domains before selecting answer layers.
-    pub(crate) async fn taught(
-        &self,
-        caller: &Caller,
-    ) -> Option<std::collections::BTreeSet<String>> {
-        if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone) {
-            return match snapshot.rows(self.teachings.as_ref()).await {
-                Ok(Some(rows)) => Some(
-                    rows.lock()
-                        .expect("a call's teaching snapshot is poisoned")
-                        .iter()
-                        .filter_map(|(sid, domain)| (sid == &caller.sid).then_some(domain.clone()))
-                        .collect(),
-                ),
-                Ok(None) => None,
-                Err(error) => {
-                    tracing::warn!(%error, "the teaching ledger could not be read");
-                    None
-                }
-            };
-        }
-        match self.teachings.taught().await {
-            Ok(Some(rows)) => Some(
-                rows.into_iter()
-                    .filter_map(|(sid, domain)| (sid == caller.sid).then_some(domain))
-                    .collect(),
-            ),
-            Ok(None) => None,
-            Err(error) => {
-                tracing::warn!(%error, "the teaching ledger could not be read");
-                None
-            }
-        }
-    }
-
     pub(crate) async fn read_teaching_snapshot(&self) {
         if let Ok(snapshot) = CALL_TAUGHT.try_with(std::sync::Arc::clone) {
             let _ = snapshot.rows(self.teachings.as_ref()).await;
