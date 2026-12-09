@@ -1420,9 +1420,9 @@ fn fit_facts_of_one(
     offset: usize,
     limit: usize,
     ahead: usize,
-    keys: &[&str],
+    keys: &[&'static str],
 ) {
-    use crate::answer::compose::{Page, PageItem};
+    use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier, compose};
     let what = keys.join(" and ");
     let mut sequence: Vec<(usize, serde_json::Value)> = Vec::new();
     for (at, key) in keys.iter().enumerate() {
@@ -1448,7 +1448,7 @@ fn fit_facts_of_one(
         ceiling: crate::answer::read_ceiling(budget).saturating_sub(ahead),
         ..budget
     };
-    let mut served = Page {
+    let page = Page {
         items: window
             .iter()
             .map(|(_, record)| PageItem::new(record.clone()))
@@ -1463,8 +1463,18 @@ fn fit_facts_of_one(
         total: held,
         not_shown: "not_shown",
         by_id: None,
-    }
-    .compose(keys[0], core, budget, |_, _| {})
+    };
+    let mut served = compose(
+        &Answer::from_selected(core).with_layers(&[Layer::items(
+            keys[0],
+            Kind::Core,
+            Tier::High,
+            "recall",
+            page,
+        )]),
+        budget,
+        &std::collections::BTreeSet::new(),
+    )
     .served;
     // The records the page kept go back inside the object, each under its own key.
     let kept = served
@@ -1557,7 +1567,7 @@ fn fit_recall(
     // first and then the records, and `offset` counts through both. Its `ticked`
     // and `progress` were counted over every entry before this cut and ride
     // unchanged.
-    let arrays: Vec<&str> = ["entries", "facts"]
+    let arrays: Vec<&'static str> = ["entries", "facts"]
         .into_iter()
         .filter(|key| total == 1 && objects[0][*key].is_array())
         .collect();
@@ -1607,7 +1617,7 @@ fn fit_recall(
             ceiling: crate::answer::read_ceiling(budget) + page_key,
             ..budget
         };
-        let mut served = crate::answer::compose::Page {
+        let page = crate::answer::compose::Page {
             items: decisions
                 .iter()
                 .cloned()
@@ -1619,8 +1629,15 @@ fn fit_recall(
             total: held,
             not_shown: "decisions_not_shown",
             by_id: None,
-        }
-        .compose("decisions", core, budget, |frame, selected| {
+        };
+        let layer = crate::answer::compose::Layer::items(
+            "decisions",
+            crate::answer::compose::Kind::Core,
+            crate::answer::compose::Tier::High,
+            "recall",
+            page,
+        )
+        .with_frame(move |frame, selected| {
             let count = selected.len();
             // The pointer is a browse, not an offset.
             if held > count {
@@ -1631,7 +1648,12 @@ fn fit_recall(
             } else {
                 frame.remove("decisions_not_shown");
             }
-        })
+        });
+        let mut served = crate::answer::compose::compose(
+            &crate::answer::compose::Answer::from_selected(core).with_layers(&[layer]),
+            budget,
+            &std::collections::BTreeSet::new(),
+        )
         .served;
         let kept: Vec<serde_json::Value> = served
             .as_object_mut()
