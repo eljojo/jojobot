@@ -247,7 +247,9 @@ fn a_deadline_written_as_an_own_field_does_not_make_the_thing_owed() {
         owed(&carriers, &pairs(&[(RUNS_OUT, "2026-06-01")])).owed_on(after),
         "the owed read understands the key, so the answer below means something"
     );
-    let folded = state.fields(&object("thing:alpha"), &[]);
+    // The fold a read serves: the held fold under the State's own declarations.
+    let declared = state.declared_types_shared();
+    let folded = state.fields_served(&object("thing:alpha"), &declared);
     assert!(
         !owed(&carriers, &folded).owed_on(after),
         "a thing is owed because one claim about it carries a deadline: {folded:?}"
