@@ -190,6 +190,9 @@ async fn an_edit_to_a_colliding_name_with_a_claim_appends_nothing() {
 async fn a_claim_blocked_after_the_edit_is_staged_takes_the_edit_back() {
     let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
     let before = batches(&log).await;
+    let original =
+        seam.read_claims(|state| state.resolved_entity(&homer).map(|entity| entity.name));
+    assert!(original.is_some(), "the thing has a name to keep");
 
     let blocked = writes
         .update_entity_with_claim(
@@ -214,11 +217,10 @@ async fn a_claim_blocked_after_the_edit_is_staged_takes_the_edit_back() {
     assert!(matches!(blocked, Guarded::Blocked { .. }), "{blocked:?}");
     assert_eq!(batches(&log).await, before, "a block appends nothing");
     assert!(claims_on(&seam, &homer).is_empty());
-    let name = seam.read_claims(|state| state.resolved_entity(&homer).map(|entity| entity.name));
-    assert_ne!(
-        name.as_deref(),
-        Some("Homer Second Name"),
-        "the edit is taken back"
+    let kept = seam.read_claims(|state| state.resolved_entity(&homer).map(|entity| entity.name));
+    assert_eq!(
+        kept, original,
+        "the edit is taken back with the refused claim"
     );
 }
 
