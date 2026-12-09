@@ -2727,3 +2727,41 @@ fn a_blank_number_on_a_numbered_member_is_refused_not_unset() {
         );
     }
 }
+
+/// **A listing by kind returns the things of that kind and no others, and a pet
+/// is a kind of its own.** The kind is read off the handle, so a pet is never
+/// listed with the things beside it.
+#[tokio::test]
+async fn a_listing_by_kind_holds_a_pet_apart_from_a_thing() {
+    let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
+    for (handle, name) in [("pet:snowball", "Snowball"), ("thing:alpha", "Alpha")] {
+        writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let listed = |kind| {
+        let reads = reads.clone();
+        async move {
+            reads
+                .list_entities(Some(kind))
+                .await
+                .expect("a listing by kind")
+                .into_iter()
+                .map(|entity| (entity.id.as_str().to_string(), entity.kind))
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(
+        listed(EntityKind::PET).await,
+        [("pet:snowball".to_string(), EntityKind::PET)],
+        "the pet comes back as a pet and the thing does not"
+    );
+    assert_eq!(
+        listed(EntityKind::THING).await,
+        [("thing:alpha".to_string(), EntityKind::THING)],
+        "a pet is not a thing"
+    );
+}
