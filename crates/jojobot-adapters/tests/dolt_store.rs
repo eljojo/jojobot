@@ -4216,8 +4216,71 @@ async fn dolt_keeps_the_bag_each_write_was_made_under() {
 
     let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = opened.reads.clone();
-    memory::a_setting_bag_reaches_the_thing_and_a_key_stays_in_its_bag(&log_contract(&opened))
-        .await;
+    // **The writes whose classes are read below**, made through the store: an own
+    // field moved to the settings by a call that named it there and patched as a
+    // setting afterwards, a setting taken off and written again as an own field,
+    // and a key that only describes its claim. The rule that decides each is held
+    // at the State; this holds that the real store keeps each class.
+    use jojobot_domain::memory::{FactPatch, NewEntity, NewFact};
+    let contract = log_contract(&opened);
+    let thing = EntityId("thing:contract-bags".into());
+    contract
+        .add_entity(NewEntity::new(
+            thing.clone(),
+            "Contract Bags",
+            "contract-fixture",
+        ))
+        .await
+        .expect("the thing is added");
+    let pairs = |pairs: &[(&str, &str)]| -> std::collections::BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    };
+    let named = |keys: &[&str]| -> std::collections::BTreeSet<String> {
+        keys.iter().map(|k| k.to_string()).collect()
+    };
+    let claim = contract
+        .capture(NewFact {
+            fields: pairs(&[("own_key", "o"), ("set_key", "s")]),
+            sets: named(&["set_key"]),
+            session: Some("session-bags".to_string()),
+            ..NewFact::about(thing.clone(), "one call, two bags", date(2026, 9, 1))
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("the claim lands");
+    let caller = EntityId("bot:sigma".into());
+    for (fields, sets, clear) in [
+        (pairs(&[("own_key", "p")]), named(&["own_key"]), vec![]),
+        (
+            pairs(&[("own_key", "o2"), ("set_key", "s2")]),
+            named(&["own_key", "set_key"]),
+            vec![],
+        ),
+        (pairs(&[]), named(&[]), vec!["set_key".to_string()]),
+        (pairs(&[("set_key", "own")]), named(&[]), vec![]),
+        (pairs(&[("label", "x")]), named(&[]), vec![]),
+    ] {
+        contract
+            .update_fact(
+                &claim.address(),
+                FactPatch {
+                    fields,
+                    sets,
+                    clear_fields: clear,
+                    session: Some("session-bags".to_string()),
+                    ..Default::default()
+                },
+                &caller,
+            )
+            .await
+            .expect("the edit is accepted")
+            .written()
+            .expect("nothing blocks it");
+    }
 
     // **Which writes reached the thing, by the ordinal each key gave them.** The
     // State keeps the writes that reach in the trail of a key and the ones that
