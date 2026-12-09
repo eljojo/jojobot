@@ -697,6 +697,8 @@ pub fn prepare(
 }
 
 #[cfg(test)]
+mod bag_tests;
+#[cfg(test)]
 mod chart_edit_tests;
 #[cfg(test)]
 mod citation_tests;

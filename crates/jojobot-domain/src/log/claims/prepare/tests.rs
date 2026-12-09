@@ -25,7 +25,7 @@ fn replay<'a>(events: impl IntoIterator<Item = &'a ClaimEvent>) -> State {
     state
 }
 
-fn thing(id: &str) -> Vec<ClaimEvent> {
+pub(super) fn thing(id: &str) -> Vec<ClaimEvent> {
     vec![
         ClaimEvent::ObjectCreated {
             object: object(id),
