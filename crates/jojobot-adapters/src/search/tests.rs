@@ -143,7 +143,7 @@ async fn a_search_after_a_write_finds_it_without_scanning_the_store() {
         .expect("adds")
         .written()
         .expect("lands");
-    store
+    let captured = store
         .capture(NewFact::about(
             bart.clone(),
             "keeps a lasagna in the cellar",
@@ -161,6 +161,13 @@ async fn a_search_after_a_write_finds_it_without_scanning_the_store() {
     assert!(
         a_hit_names(&hits, &bart),
         "the claim just written is found: {hits:?}"
+    );
+    assert!(
+        hits.iter().any(|hit| matches!(
+            hit,
+            Hit::Fact { fact, .. } if fact.address() == captured.address()
+        )),
+        "and it is served under its own address: {hits:?}"
     );
 }
 
