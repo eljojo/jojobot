@@ -212,3 +212,44 @@ fn a_key_stays_in_its_bag_and_only_a_setting_reaches_the_thing() {
     );
     assert!(edit(&state, &[("label", "x")], &[], &[]).is_ok());
 }
+
+/// **A deadline on a claim about a thing does not make the thing owed.** A key
+/// written as an own field stays on its claim, so the fold the owed read is
+/// handed does not hold it. The same key in a bare map is owed after its day,
+/// which says the read understands the key and the negative is no accident.
+#[test]
+fn a_deadline_written_as_an_own_field_does_not_make_the_thing_owed() {
+    use crate::attention::{RUNS_OUT, owed, shipped};
+
+    let mut state = shipped_state();
+    for event in thing("thing:alpha") {
+        apply(&mut state, &event);
+    }
+    let mut sent = CaptureRequest {
+        fields: pairs(&[(RUNS_OUT, "2026-06-01")]),
+        ..capture_of("thing:alpha")
+    };
+    sent.draft.provenance = Provenance::Inference;
+    sent.draft.standing = Standing::Open;
+    let events = prepare(&state, &[], &sent).expect("the claim lands");
+    applied(&mut state, events);
+
+    let after = jiff::civil::date(2026, 6, 2);
+    let carriers = shipped();
+    let carriers: Vec<&dyn crate::attention::Carrier> =
+        carriers.iter().map(|carrier| carrier.as_ref()).collect();
+    assert_eq!(
+        state.fact(&record("new")).expect("the claim reads").fields[RUNS_OUT],
+        "2026-06-01",
+        "the claim keeps the deadline it was written with"
+    );
+    assert!(
+        owed(&carriers, &pairs(&[(RUNS_OUT, "2026-06-01")])).owed_on(after),
+        "the owed read understands the key, so the answer below means something"
+    );
+    let folded = state.fields(&object("thing:alpha"), &[]);
+    assert!(
+        !owed(&carriers, &folded).owed_on(after),
+        "a thing is owed because one claim about it carries a deadline: {folded:?}"
+    );
+}
