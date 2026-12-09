@@ -1931,3 +1931,135 @@ fn an_edit_moving_only_the_basis_meets_the_stored_rule() {
         "a day the rule recurs from lands"
     );
 }
+
+/// **Testimony is rewritten only by the session that wrote its first record**,
+/// and an edit by another session does not make it the owner. The State keeps
+/// the run of a claim's first write; a claim written under no run belongs to no
+/// session. An inference is anybody's, and a writer that names no provenance
+/// keeps the one the claim holds. A key that only describes a claim is no
+/// rewrite.
+#[test]
+fn the_session_of_the_first_write_is_the_owner_of_testimony() {
+    use super::super::tests::under;
+    use crate::memory::types::{DeclaredType, Field};
+
+    let declared = vec![DeclaredType::shipped(
+        "owned-label",
+        vec![Field::describing("label")],
+    )];
+    let mut state = world();
+    for (label, content, provenance, run) in [
+        (
+            "f10",
+            "prefers tea",
+            Provenance::Testimony,
+            Some("session-a"),
+        ),
+        (
+            "f11",
+            "rides a bicycle",
+            Provenance::Inference,
+            Some("session-a"),
+        ),
+        ("f12", "owns a ferret", Provenance::Testimony, None),
+    ] {
+        let record = format!("r{label}");
+        let body = ClaimBody {
+            provenance,
+            standing: if provenance == Provenance::Testimony {
+                Standing::Settled
+            } else {
+                Standing::Open
+            },
+            ..claim(label, "thing:alpha", content, 1)
+        };
+        state.apply(&under(None, run, created(&record, body)));
+    }
+    let rewrite = |state: &State,
+                   label: &str,
+                   session: Option<&str>,
+                   words: &str,
+                   provenance: Option<Provenance>| {
+        prepare_patch(
+            state,
+            &declared,
+            &request(
+                &format!("thing:alpha#{label}"),
+                FactPatch {
+                    content: Some(words.to_string()),
+                    provenance,
+                    session: session.map(str::to_string),
+                    ..FactPatch::default()
+                },
+            ),
+        )
+    };
+    let owned = |outcome: &Result<Vec<ClaimEvent>, Refusal>| {
+        !matches!(
+            outcome,
+            Err(Refusal::Invalid(MemoryError::TestimonyRewritten { .. }))
+        )
+    };
+
+    // Another session, no session, and a claim no session wrote are refused.
+    for (label, session, provenance) in [
+        ("f10", Some("session-b"), Some(Provenance::Testimony)),
+        ("f10", Some("session-b"), Some(Provenance::Inference)),
+        ("f10", None, Some(Provenance::Testimony)),
+        ("f12", Some("session-a"), Some(Provenance::Testimony)),
+    ] {
+        let outcome = rewrite(&state, label, session, "prefers coffee", provenance);
+        assert!(!owned(&outcome), "{label} {session:?}: {outcome:?}");
+    }
+
+    // Another session's edit of a describing key lands, and it does not make that
+    // session the owner.
+    let label = prepare_patch(
+        &state,
+        &declared,
+        &request(
+            "thing:alpha#f10",
+            FactPatch {
+                fields: [("label".to_string(), "a note".to_string())].into(),
+                session: Some("session-b".to_string()),
+                ..FactPatch::default()
+            },
+        ),
+    )
+    .expect("a describing key is no rewrite of the operator's words");
+    for event in &label {
+        state.apply(&under(None, Some("session-b"), event.clone()));
+    }
+    let after = rewrite(
+        &state,
+        "f10",
+        Some("session-b"),
+        "prefers coffee",
+        Some(Provenance::Testimony),
+    );
+    assert!(!owned(&after), "{after:?}");
+
+    // The first writer rewrites it and keeps what it is without saying so.
+    let own = rewrite(&state, "f10", Some("session-a"), "prefers green tea", None);
+    assert!(own.is_ok(), "{own:?}");
+    // An inference is anybody's.
+    for session in ["session-a", "session-b"] {
+        let outcome = rewrite(&state, "f11", Some(session), "rides a tricycle", None);
+        assert!(outcome.is_ok(), "{session}: {outcome:?}");
+    }
+    // Promotion to testimony stays gated for the session that wrote it.
+    let promote = rewrite(
+        &state,
+        "f11",
+        Some("session-a"),
+        "rides a bicycle",
+        Some(Provenance::Testimony),
+    );
+    assert!(
+        matches!(
+            promote,
+            Err(Refusal::Invalid(MemoryError::UnconfirmedPromotion))
+        ),
+        "{promote:?}"
+    );
+}
