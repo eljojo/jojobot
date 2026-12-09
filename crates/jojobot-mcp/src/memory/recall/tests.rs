@@ -2617,6 +2617,21 @@ async fn a_merge_names_the_duplicates_names_and_leaves_both_pages() {
         survivor["prose"], "The survivor's own page.",
         "the survivor's page changed: {survivor}",
     );
+    assert_eq!(
+        survivor["name"], "Moes Tavern",
+        "the survivor was renamed: {survivor}"
+    );
+    let kept_page = jojobot
+        .reads
+        .scan_entity(&EntityId("place:ocean-avenue".into()))
+        .await
+        .expect("the folded row reads")
+        .expect("the folded row is there")
+        .prose;
+    assert_eq!(
+        kept_page, "The duplicate's page.",
+        "the duplicate's page is no longer readable on the row that forwards"
+    );
 }
 
 /// 🚨 **Moving a value to another key is one call.**

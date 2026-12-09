@@ -2189,6 +2189,15 @@ fn an_entitys_labels_are_its_name_and_its_aliases() {
         "the display name leads; it is the one the entity is filed under"
     );
     assert_eq!(entity("Alpha", Vec::new()).labels(), vec!["Alpha"]);
+    let folded_into = Entity {
+        folded_names: vec!["Beta".into()],
+        ..entity("Alpha", Vec::new())
+    };
+    assert_eq!(
+        folded_into.labels(),
+        vec!["Alpha", "Beta"],
+        "a thing answers to the names folded into it"
+    );
     assert!(
         entity("", vec!["  ".into()]).labels().is_empty(),
         "an entity with nothing written on it has no labels, not blank ones"

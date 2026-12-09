@@ -204,6 +204,21 @@ async fn a_merge_follows_a_pointer_drawn_before_the_folded_sides_own_rename() {
     )
     .await;
 
+    // A thing filed under the neighbor, and a claim that touches the neighbor,
+    // both at the typo too.
+    s.call(
+        "add_entity",
+        json!({"kind": "thing", "handle": "omega", "name": "Omega",
+               "source": "user-named", "parent": "person:ned-flander"}),
+    )
+    .await;
+    s.call(
+        "capture",
+        json!({"subject": "person:homer", "content": "asked about the hedge",
+               "refs": ["person:ned-flander"]}),
+    )
+    .await;
+
     // The typo is corrected.
     s.call(
         "rename_entity",
@@ -256,8 +271,12 @@ async fn a_merge_follows_a_pointer_drawn_before_the_folded_sides_own_rename() {
         homer.raw(),
     );
     homer
+        .says("\"refs\":[\"person:flanders-original\"]")
         .never_says("\"object\":\"person:ned-flander\"")
         .never_says("\"object\":\"person:ned-flanders\"");
+    s.call("recall", json!({"parent": "person:flanders-original"}))
+        .await
+        .says("thing:omega");
 
     s.wrap("found the neighbor was filed three times over, and put it right")
         .await;
