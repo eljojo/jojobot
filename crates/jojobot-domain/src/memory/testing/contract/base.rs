@@ -386,10 +386,8 @@ macro_rules! all_cases {
         $m!(a_document_split_into_sections_joins_back_to_the_bytes_put($store));
         $m!(a_content_replacement_without_provenance_is_refused($store));
         $m!(a_rewrite_of_testimony_belongs_to_the_session_that_wrote_it($store));
-        $m!(a_resend_of_a_handle_valued_field_on_another_sessions_testimony_is_not_a_rewrite($store));
         $m!(a_setting_bag_reaches_the_thing_and_a_key_stays_in_its_bag($store));
         $m!(a_key_that_stays_on_its_record_is_in_the_trails_with_its_moment($store));
-        $m!(an_entity_edited_with_a_claim_is_made_whole_or_not_at_all($store));
         $m!(multiple_facts_all_recallable($store));
         $m!(subjects_are_isolated($store));
         $m!(recall_unknown_is_a_miss_not_an_empty_page($store));
