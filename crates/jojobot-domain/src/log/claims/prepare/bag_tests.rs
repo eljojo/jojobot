@@ -4,11 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::tests::{apply, record, shipped_state};
+use super::super::tests::{apply, object, record, shipped_state};
 use super::super::{ClaimEvent, State};
 use super::tests::{request as capture_of, thing};
-use super::{CaptureRequest, PatchRequest, prepare, prepare_patch};
-use crate::memory::{FactPatch, Provenance, Standing};
+use super::{CaptureRequest, PatchRequest, Refusal, prepare, prepare_patch};
+use crate::memory::types::{DeclaredType, Field};
+use crate::memory::{FactPatch, MemoryError, Provenance, Standing};
 
 fn pairs(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
     pairs
@@ -98,4 +99,111 @@ fn a_claim_names_as_settings_only_the_keys_it_still_holds() {
             "{sent:?} {sets:?} {clear:?}"
         );
     }
+}
+
+/// **A key stays in the bag it was first written under, and only a setting
+/// reaches the thing.** A new own field stays on the claim. A setting named as an
+/// own field is refused by name; an own field named as a setting moves in the one
+/// call and reaches the thing from that write on. A clear takes a setting off the
+/// thing, and the same key written afterwards as an own field stays on the claim.
+/// A key that only describes a claim is no setting.
+#[test]
+fn a_key_stays_in_its_bag_and_only_a_setting_reaches_the_thing() {
+    let declared = vec![DeclaredType::shipped(
+        "bags-label",
+        vec![Field::describing("label")],
+    )];
+    let mut state = shipped_state();
+    for event in thing("thing:alpha") {
+        apply(&mut state, &event);
+    }
+    let mut first = CaptureRequest {
+        fields: pairs(&[("own_key", "o"), ("set_key", "s")]),
+        sets: named(&["set_key"]),
+        ..capture_of("thing:alpha")
+    };
+    first.draft.provenance = Provenance::Inference;
+    first.draft.standing = Standing::Open;
+    let events = prepare(&state, &declared, &first).expect("the claim lands");
+    applied(&mut state, events);
+    let address = state
+        .fact(&record("new"))
+        .expect("the claim reads")
+        .address()
+        .to_string();
+    let thing_fields = |state: &State| state.fields(&object("thing:alpha"), &declared);
+    let edit = |state: &State, fields: &[(&str, &str)], sets: &[&str], clear: &[&str]| {
+        let asked = PatchRequest {
+            address: address.clone(),
+            patch: FactPatch {
+                fields: pairs(fields),
+                sets: named(sets),
+                clear_fields: clear.iter().map(|key| key.to_string()).collect(),
+                ..FactPatch::default()
+            },
+            door: capture_of("thing:alpha").door,
+            today: jiff::civil::date(2026, 11, 18),
+            retraction: false,
+        };
+        prepare_patch(state, &declared, &asked)
+    };
+    let refused_in_other_bag = |outcome: Result<Vec<ClaimEvent>, Refusal>, key: &str| {
+        assert!(
+            matches!(&outcome, Err(Refusal::Invalid(MemoryError::KeyInOtherBag { key: named, .. }))
+                if named == key),
+            "{key} is refused by name: {outcome:?}"
+        );
+    };
+
+    let held = thing_fields(&state);
+    assert_eq!(held.get("set_key").map(String::as_str), Some("s"));
+    assert!(
+        !held.contains_key("own_key"),
+        "an own field stays on the claim"
+    );
+
+    refused_in_other_bag(edit(&state, &[("set_key", "t")], &[], &[]), "set_key");
+    let moved = edit(&state, &[("own_key", "p")], &["own_key"], &[]).expect("the move lands");
+    applied(&mut state, moved);
+    assert_eq!(
+        thing_fields(&state).get("own_key").map(String::as_str),
+        Some("p")
+    );
+
+    let both = edit(
+        &state,
+        &[("own_key", "o2"), ("set_key", "s2")],
+        &["own_key", "set_key"],
+        &[],
+    )
+    .expect("each key stays in its bag");
+    applied(&mut state, both);
+    assert_eq!(
+        thing_fields(&state).get("set_key").map(String::as_str),
+        Some("s2")
+    );
+    assert_eq!(
+        state.key_history(&object("thing:alpha"), "set_key").len(),
+        2,
+        "every write that reaches the thing is in the history of its key"
+    );
+
+    refused_in_other_bag(edit(&state, &[("own_key", "back")], &[], &[]), "own_key");
+    let cleared = edit(&state, &[], &[], &["set_key"]).expect("a clear takes a setting off");
+    applied(&mut state, cleared);
+    assert!(!thing_fields(&state).contains_key("set_key"));
+    let own = edit(&state, &[("set_key", "own")], &[], &[]).expect("now an own field");
+    applied(&mut state, own);
+    assert!(!thing_fields(&state).contains_key("set_key"));
+    assert_eq!(
+        state.fact(&record("new")).expect("the claim reads").fields["set_key"],
+        "own"
+    );
+
+    let labelled = edit(&state, &[("label", "x")], &["label"], &[]);
+    assert!(
+        matches!(&labelled, Err(Refusal::Invalid(MemoryError::InvalidFact(said))) if said.contains("label")),
+        "{labelled:?}"
+    );
+    assert!(edit(&state, &[("label", "x")], &[], &[]).is_ok());
 }
