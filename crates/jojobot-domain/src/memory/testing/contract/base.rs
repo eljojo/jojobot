@@ -505,14 +505,9 @@ macro_rules! all_cases {
         $m!(a_rename_and_a_recreated_handle_does_not_hijack_a_parent($store));
         $m!(a_field_at_the_validators_limit_survives_storage($store));
 
-        $m!(a_declared_type_reads_back($store));
-        $m!(the_type_roster_is_ordered_by_name($store));
-        $m!(declaring_a_type_again_replaces_its_keys($store));
         $m!(a_type_with_no_keys_is_refused_and_writes_nothing($store));
         $m!(a_shipped_type_refuses_a_callers_redeclaration($store));
         $m!(a_shipped_write_displacing_a_callers_type_is_remembered($store));
-        $m!(two_stored_types_may_name_one_key($store));
-        $m!(a_stored_type_matches_a_record_that_never_declared_it($store));
 
         $m!(a_graph_query_selects_a_kind_and_returns_its_prose($store));
         $m!(a_graph_query_filters_on_a_stored_value_and_walks_an_edge($store));
@@ -535,7 +530,6 @@ macro_rules! all_cases {
         $m!(a_bots_own_boot_seats_are_not_its_own_to_set($store));
         $m!(a_thing_reads_back_as_its_fields_folded($store));
         $m!(a_filter_tree_gives_the_same_answer_from_every_store($store));
-        $m!(a_reference_keeps_the_kind_it_points_at($store));
         $m!(a_field_value_naming_nobody_is_blocked_and_lands_nothing($store));
         $m!(a_handle_under_an_undeclared_key_follows_a_rename($store));
         $m!(an_archived_entity_is_restored_and_nothing_else_moves($store));

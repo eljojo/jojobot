@@ -308,4 +308,57 @@ mod tests {
             }
         );
     }
+
+    /// **What a declaration leaves is what is served**: its keys whole, in their
+    /// order and with the kinds they point at; the types in the order of their
+    /// names whenever each was declared; and a name declared again once, holding
+    /// the new keys only. Two types naming one key each keep what they declared.
+    #[test]
+    fn a_declaration_is_served_whole_by_name_and_replaces_the_one_before() {
+        use crate::memory::EntityKind;
+        let of = |name: &str, fields: Vec<Field>| DeclaredType::new(name, fields);
+        let sent = [
+            of("zebra", vec![Field::required("seats", ValueType::Text)]),
+            of(
+                "apple",
+                vec![
+                    Field::required("seats", ValueType::Number),
+                    Field::pointing_at("venue", EntityKind::PLACE).needed(),
+                    Field::pointing_at("part_of", EntityKind::PROJECT).needed(),
+                    Field::required("booked_by", ValueType::Reference),
+                ],
+            ),
+            of(
+                "mango",
+                vec![
+                    Field::required("weight", ValueType::Number),
+                    Field::required("sender", ValueType::Reference),
+                ],
+            ),
+            of(
+                "mango",
+                vec![
+                    Field::required("weight", ValueType::Number),
+                    Field::required("arrives", ValueType::Date),
+                ],
+            ),
+        ];
+        let mut state = State::default();
+        for declared in &sent {
+            let (written, events) = prepare_declare_type(
+                &state,
+                declared,
+                &KindSet::shipped(),
+                Timestamp::UNIX_EPOCH,
+                None,
+            )
+            .expect("a caller's own type is taken");
+            assert_eq!(&written, declared, "the answer is what was declared");
+            for event in &events {
+                state.apply(event);
+            }
+        }
+        let [zebra, apple, _, mango] = sent;
+        assert_eq!(state.declared_types(), vec![apple, mango, zebra]);
+    }
 }
