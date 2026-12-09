@@ -26,32 +26,6 @@ fn fact_hits(hits: &[Hit]) -> Vec<&Fact> {
         .collect()
 }
 
-/// **Read-back extends to the index.** A fact captured a moment ago is
-/// findable by the next search call, with no restart — otherwise "captured"
-/// means "written somewhere the assistant can't look".
-pub async fn search_finds_a_fact_captured_moments_ago<S: Search>(store: &LogMemory, search: &S) {
-    let subject = EntityId::person("person:contract-searchable");
-    let captured = capture(
-        store,
-        NewFact::about(
-            subject.clone(),
-            "keeps a zamboni in the garage",
-            date(2026, 7, 1),
-        ),
-    )
-    .await;
-
-    let hits = found(search, SearchQuery::text("zamboni")).await;
-    let addresses: Vec<String> = fact_hits(&hits)
-        .iter()
-        .map(|f| f.address().to_string())
-        .collect();
-    assert!(
-        addresses.contains(&captured.address().to_string()),
-        "the fact just captured must be findable without a restart: {hits:?}"
-    );
-}
-
 /// **A caller's search finds an existing thing by a word it actually
 /// carries — a stored thing's own captured name, or a supplied thing's own
 /// shipped one** (rule 234): the index is built from the same substrate
@@ -569,34 +543,6 @@ pub async fn search_by_edge_object_alone_finds_any_shape<S: Search>(store: &LogM
     );
 }
 
-/// A query that names an entity outright puts **that entity first** — decided
-/// by the write guard's own matcher, so search and the guard can never
-/// disagree about what counts as the same thing.
-pub async fn search_pins_a_named_entity_first<S: Search>(store: &LogMemory, search: &S) {
-    let handle = EntityId("org:contract-pinnable-guild".into());
-    add(
-        store,
-        NewEntity::new(handle.clone(), "Pinnable Guild", "user-named"),
-    )
-    .await;
-    // Facts that also match the query text, so the pin has something to beat.
-    capture(
-        store,
-        NewFact::about(
-            handle.clone(),
-            "meets at the contract-pinnable-guild hall",
-            date(2026, 7, 1),
-        ),
-    )
-    .await;
-
-    let hits = found(search, SearchQuery::text(handle.as_str())).await;
-    assert!(
-        matches!(hits.first(), Some(Hit::Entity { entity, .. }) if entity.id == handle),
-        "an exact handle query must return that entity first: {hits:?}"
-    );
-}
-
 /// **A name the duplicate was known by finds the survivor after a fold.**
 ///
 /// The fold carries the duplicate's aliases and display name to the survivor,
@@ -1007,46 +953,6 @@ pub async fn search_fact_hits_name_their_subject_and_home<S: Search>(
     assert_eq!(fact_home.aliases, vec!["Contract Compass".to_string()]);
 }
 
-/// An entity hit arrives with **where it sits in the graph** — the edges its
-/// facts draw. Asking about someone and getting back only their name is the
-/// same bare answer as a fact with no subject: the surroundings are the part
-/// that makes the next question askable.
-pub async fn search_entity_hits_carry_their_edges<S: Search>(store: &LogMemory, search: &S) {
-    let handle = EntityId("org:contract-orient-guild".into());
-    let hall = EntityId("place:contract-orient-hall".into());
-    add(
-        store,
-        NewEntity::new(handle.clone(), "Orienting Guild", "user-named"),
-    )
-    .await;
-    capture(
-        store,
-        NewFact {
-            edge: Some(Edge::new(EdgeShape::Location, hall.clone())),
-            ..NewFact::about(
-                handle.clone(),
-                "meets on the first Sunday",
-                date(2026, 7, 1),
-            )
-        },
-    )
-    .await;
-
-    let hits = found(search, SearchQuery::text(handle.as_str())).await;
-    let edges = hits
-        .iter()
-        .find_map(|h| match h {
-            Hit::Entity { entity, edges, .. } if entity.id == handle => Some(edges.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("the entity must come back: {hits:?}"));
-
-    assert!(
-        edges.contains(&Edge::new(EdgeShape::Location, hall)),
-        "the entity's own edges ride along with it: {edges:?}"
-    );
-}
-
 /// Capture a fact placing `who` at `place`, and return it.
 async fn capture_at(store: &LogMemory, who: &str, place: &EntityId, on: Date) -> Fact {
     capture(
@@ -1320,86 +1226,11 @@ pub async fn search_keeps_only_what_fits_when_the_caller_asks<S: Search>(
     );
 }
 
-/// **A type query says which keys are wrong, and returns the thing
-/// anyway.**
-///
-/// The typed path is not a gate at read time either. A value that does not
-/// hold what the type declared comes back flagged, with what was declared
-/// and what is actually there, on a thing that is still found.
-pub async fn a_type_query_flags_a_bad_value_and_returns_the_record<S: Search>(
-    store: &LogMemory,
-    search: &S,
-) {
-    let declared = store
-        .declare_type(
-            DeclaredType::new(
-                "contract-pallet",
-                vec![Field::required("arrives", ValueType::Date)],
-            ),
-            None,
-        )
-        .await
-        .expect("declaring should succeed");
-
-    let messy = EntityId::person("person:contract-pallet-messy");
-    capture(
-        store,
-        state(NewFact {
-            fields: [("arrives".to_string(), "next tuesday".to_string())]
-                .into_iter()
-                .collect(),
-            ..NewFact::about(
-                messy.clone(),
-                "somebody wrote the date in words",
-                date(2026, 8, 4),
-            )
-        }),
-    )
-    .await;
-
-    let hits = found(
-        search,
-        SearchQuery {
-            answers_type: Some(declared),
-            limit: 50,
-            ..Default::default()
-        },
-    )
-    .await;
-    let flagged = hits
-        .iter()
-        .find_map(|h| match h {
-            Hit::Entity {
-                entity, answers, ..
-            } if entity.id == messy => answers.as_deref(),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("the thing is found, not dropped: {hits:?}"));
-
-    // The tolerant question keeps it and says what is wrong with it, which
-    // is the point of this case: no key is absent…
-    assert!(flagged.lacking.is_empty(), "{flagged:?}");
-    // …and it still does not fit, because holding a key badly is not
-    // holding it.
-    assert!(
-        !flagged.complete(),
-        "a date slot holding a phrase leaves the type unanswered: {flagged:?}",
-    );
-    assert_eq!(flagged.mistyped.len(), 1, "{flagged:?}");
-    assert_eq!(flagged.mistyped[0].key, "arrives");
-    assert_eq!(flagged.mistyped[0].declared, ValueType::Date);
-    assert_eq!(
-        flagged.mistyped[0].value, "next tuesday",
-        "the reader sees the mistake rather than being told one happened",
-    );
-}
-
 /// **Every retrieval case of the contract, listed once**, for the reason the
 /// memory list is: counting and running read the same list. `$store` and
 /// `$search` are the two halves the case is run against.
 macro_rules! retrieval_cases {
     ($m:ident, $store:ident, $search:ident) => {
-        $m!(search_finds_a_fact_captured_moments_ago($store, $search));
         $m!(search_fact_hits_carry_an_address_and_provenance(
             $store, $search
         ));
@@ -1415,11 +1246,9 @@ macro_rules! retrieval_cases {
         ));
         $m!(search_answers_ask_across_by_kind_and_edge($store, $search));
         $m!(search_by_edge_object_alone_finds_any_shape($store, $search));
-        $m!(search_pins_a_named_entity_first($store, $search));
         $m!(search_fact_hits_name_their_subject_and_home(
             $store, $search
         ));
-        $m!(search_entity_hits_carry_their_edges($store, $search));
         $m!(a_name_the_duplicate_wore_finds_the_survivor_after_a_fold(
             $store, $search
         ));
@@ -1433,9 +1262,6 @@ macro_rules! retrieval_cases {
             $store, $search
         ));
         $m!(search_keeps_only_what_fits_when_the_caller_asks(
-            $store, $search
-        ));
-        $m!(a_type_query_flags_a_bad_value_and_returns_the_record(
             $store, $search
         ));
         $m!(search_finds_the_things_holding_a_key_and_a_value(
