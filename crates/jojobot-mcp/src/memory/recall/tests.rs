@@ -1879,7 +1879,7 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-mention-broken",
         "contract-milhouse",
         "contract-miskinded",
-        "contract-silent-standing",
+        "contract-typed-renamed",
         "contract-multi",
         "contract-nearslug",
         "contract-never-captured",

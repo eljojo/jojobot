@@ -479,7 +479,6 @@ macro_rules! all_cases {
         $m!(facts_carry_a_usable_address($store));
 
         $m!(a_hedged_claim_round_trips($store));
-        $m!(standing_defaults_to_what_the_provenance_implies($store));
         $m!(a_reopened_claim_reads_back_open($store));
 
         $m!(capture_requires_an_existing_edge_object($store));

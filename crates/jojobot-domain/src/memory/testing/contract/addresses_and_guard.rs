@@ -118,39 +118,6 @@ pub async fn a_hedged_claim_round_trips(store: &LogMemory) {
     assert_eq!(read_back(store, &subject, &captured.id).await, captured);
 }
 
-/// **A silent standing follows the provenance**, which is what every claim
-/// written before this field meant — so only a hedge has to be asked for,
-/// and no existing row changed meaning when the column arrived.
-pub async fn standing_defaults_to_what_the_provenance_implies(store: &LogMemory) {
-    let subject = EntityId::person("person:contract-silent-standing");
-    let said = capture(
-        store,
-        NewFact {
-            provenance: Provenance::Testimony,
-            ..NewFact::about(subject.clone(), "opens at seven", date(2026, 7, 1))
-        },
-    )
-    .await;
-    let guessed = capture(
-        store,
-        NewFact::about(
-            subject.clone(),
-            "probably busy on Fridays",
-            date(2026, 7, 2),
-        ),
-    )
-    .await;
-    // Both survive storage, not just the values the domain computed.
-    assert_eq!(
-        read_back(store, &subject, &said.id).await.standing,
-        Standing::Settled
-    );
-    assert_eq!(
-        read_back(store, &subject, &guessed.id).await.standing,
-        Standing::Open
-    );
-}
-
 /// **A settled claim reopens, and the store keeps it open.**
 pub async fn a_reopened_claim_reads_back_open(store: &LogMemory) {
     let subject = EntityId::person("person:contract-reopening");

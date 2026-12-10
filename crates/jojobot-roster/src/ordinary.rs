@@ -900,7 +900,6 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-writers-person",
     "person:contract-operator-two",
     "person:contract-superseded-wording",
-    "person:contract-silent-standing",
     "person:contract-solo",
     "person:contract-stamped",
     "person:contract-kept-writes",
