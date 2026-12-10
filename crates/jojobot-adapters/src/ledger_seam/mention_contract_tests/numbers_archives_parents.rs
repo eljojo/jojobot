@@ -214,7 +214,50 @@ async fn a_childs_parent_pointer_follows_a_rename() {
         .expect("children reads under the current handle");
     assert_eq!(
         kids,
-        vec![child],
+        vec![child.clone()],
         "the reverse lookup did not find the child through the renamed parent: {kids:?}",
+    );
+
+    // **A new thing at the vacated handle does not adopt the child.**
+    // The vacated handle is a former name of the renamed thing, which is a bot's
+    // to insist on with a reason.
+    let wanted = NewEntity::new(was.clone(), "Wiggum", "the roster");
+    let jojobot_domain::memory::Guarded::Blocked {
+        attempted,
+        candidates,
+    } = harness
+        .writes
+        .add_entity(wanted.clone())
+        .await
+        .expect("the newcomer is answered")
+    else {
+        panic!("a former handle is screened");
+    };
+    harness
+        .writes
+        .add_entity(NewEntity {
+            override_token: Some(jojobot_domain::memory::guard::override_token(
+                &attempted,
+                &candidates,
+            )),
+            override_reason: Some("another thing under the vacated handle".into()),
+            ..wanted
+        })
+        .await
+        .expect("the newcomer is answered")
+        .written()
+        .expect("the insisted write lands");
+    let beside = harness
+        .reads
+        .list_entities(None)
+        .await
+        .expect("the State answers")
+        .into_iter()
+        .find(|e| e.id == child)
+        .expect("the child is there");
+    assert_eq!(
+        beside.parent.as_ref(),
+        Some(&now),
+        "the newcomer took the parent: {beside:?}",
     );
 }

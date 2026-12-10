@@ -163,6 +163,27 @@ async fn a_rename_moves_the_handle_and_every_reference_still_resolves() {
         stored_after, stored_before,
         "the stored mention changed, so this is find-and-replace rather than a pointer",
     );
+
+    // **A new thing at the vacated handle takes none of the pointers.** The claim
+    // keeps pointing at the thing it was written about, now under its new handle.
+    harness
+        .writes
+        .add_entity(NewEntity::new(was.clone(), "Wiggum", "the roster"))
+        .await
+        .expect("the newcomer is written")
+        .written()
+        .expect("nothing collides with it");
+    let beside = served(&harness, &author, &written.address()).await;
+    assert_eq!(
+        beside.edge.as_ref().map(|e| &e.object),
+        Some(&now),
+        "the newcomer took the edge: {beside:?}"
+    );
+    assert_eq!(
+        beside.refs,
+        vec![now.clone()],
+        "the newcomer took the ref: {beside:?}"
+    );
 }
 
 /// 🚨 **An edit that touches only the content still leaves every pointer resolvable after a
