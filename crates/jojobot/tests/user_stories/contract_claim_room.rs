@@ -666,7 +666,7 @@ async fn a_thing_whose_own_row_is_over_names_the_row_and_the_way_out_of_it() {
     // An edit that shrinks the row lands even while the row is still over, so a
     // row can be brought down in steps, and a claim is still refused for the row.
     // The receipt of such an edit fits one answer like every other: it does not
-    // echo aliases the caller just sent; their count stays in the core.
+    // echo aliases the caller just sent.
     let stepped = otto
         .call(
             "update_entity",
@@ -678,7 +678,7 @@ async fn a_thing_whose_own_row_is_over_names_the_row_and_the_way_out_of_it() {
     assert_eq!(stepped["id"], handle.as_str(), "{stepped}");
     assert_eq!(stepped["alternateName"], Value::Null, "{stepped}");
     assert!(stepped.get("alternateName_elided").is_none(), "{stepped}");
-    assert_eq!(stepped["alternateName_count"], 190, "{stepped}");
+    assert!(stepped.get("alternateName_count").is_none(), "{stepped}");
     assert!(stepped["changed"].is_array(), "{stepped}");
     assert!(stepped.get("how_to_read").is_none(), "{stepped}");
     let still = otto
@@ -831,10 +831,10 @@ async fn a_thing_whose_aliases_are_past_one_answer(
 }
 
 /// **A receipt that left the aliases out says so and says how to read them.**
-fn assert_the_aliases_were_left_out(receipt: &Value, handle: &str, count: usize) {
+fn assert_the_aliases_were_left_out(receipt: &Value, handle: &str) {
     assert_eq!(receipt["alternateName"], Value::Null, "{receipt}");
     assert!(receipt.get("alternateName_elided").is_none(), "{receipt}");
-    assert_eq!(receipt["alternateName_count"], count, "{receipt}");
+    assert!(receipt.get("alternateName_count").is_none(), "{receipt}");
     assert!(
         receipt["left_out"].as_array().is_some_and(|parts| parts
             .iter()
@@ -868,7 +868,7 @@ async fn a_rename_receipt_leaves_out_aliases_past_one_answer_and_names_the_new_h
         to.as_str(),
         "the receipt names the change: {receipt}"
     );
-    assert_the_aliases_were_left_out(&receipt, &to, 190);
+    assert_the_aliases_were_left_out(&receipt, &to);
 }
 
 /// "I put away a thing that carries a very long list of aliases. Does the
@@ -890,7 +890,7 @@ async fn an_archive_receipt_leaves_out_aliases_past_one_answer_and_names_the_arc
         receipt["archived"]["reason"], "put away",
         "the receipt names the change: {receipt}"
     );
-    assert_the_aliases_were_left_out(&receipt, &handle, 190);
+    assert_the_aliases_were_left_out(&receipt, &handle);
 }
 
 /// "I brought back a thing that carries a very long list of aliases. Does the
@@ -917,7 +917,7 @@ async fn a_restore_receipt_leaves_out_aliases_past_one_answer_and_says_it_restor
         receipt["restored"], true,
         "the receipt names the change: {receipt}"
     );
-    assert_the_aliases_were_left_out(&receipt, &handle, 190);
+    assert_the_aliases_were_left_out(&receipt, &handle);
 }
 
 /// "I folded a duplicate into a thing that carries a very long list of aliases.

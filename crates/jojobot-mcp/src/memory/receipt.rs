@@ -96,24 +96,13 @@ pub(crate) fn split(
     (body, later)
 }
 
-/// Count names even when their shared layer is omitted.
+/// Names share one optional layer; the ordinary omission account names its read.
 pub(crate) fn alias_layer(body: &mut serde_json::Value) -> Option<crate::answer::compose::Layer> {
     use crate::answer::compose::{Kind, Layer, Tier};
     let fields = body.as_object_mut()?;
     let mut names = serde_json::Map::new();
-    for (key, count) in [
-        ("alternateName", "alternateName_count"),
-        ("foldedNames", "foldedNames_count"),
-    ] {
+    for key in ["alternateName", "foldedNames"] {
         if let Some(value) = fields.remove(key) {
-            fields.insert(
-                count.into(),
-                value
-                    .as_array()
-                    .expect("receipt names are arrays")
-                    .len()
-                    .into(),
-            );
             names.insert(key.into(), value);
         }
     }
@@ -221,8 +210,9 @@ mod tests {
 
     #[tokio::test]
     async fn s6_alias_write_exact_ceiling_counts_pending_layers_and_waiting_mail() {
-        use crate::answer::compose::Layer;
+        use crate::answer::compose::{Answer, Layer};
         use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use crate::memory::receipt_owner::TeachingSelection;
         use jojobot_domain::text::ANSWER_CEILING;
         use serde_json::json;
 
@@ -230,27 +220,29 @@ mod tests {
         let reader = owning(&handler, "otto").await;
         owning(&handler, "gamma").await;
         send(&handler, "otto", "gamma", "the shipment landed").await;
-        let mut layers = vec![
+        let layers = vec![
             Layer::core("alpha_note", "a".into()),
             Layer::core("beta_note", "b".into()),
         ];
-        layers.extend(
-            handler
-                .status_bar_candidate(Some(&reader))
-                .await
-                .layers(&std::collections::BTreeSet::new()),
-        );
+        let bar = handler.status_bar_candidate(Some(&reader)).await;
+        let render = |mut body| {
+            let mut parts = layers.clone();
+            parts.extend(alias_layer(&mut body));
+            TeachingSelection::answer(Answer::new(body, parts))
+                .with_status(bar.clone())
+                .untracked()
+        };
         let aliases = json!(["a".repeat(200)]);
         let folded = json!(["Beta"]);
         let base = json!({"id": "person:alpha", "alternateName": aliases,
                           "foldedNames": folded, "filler": ""});
-        let whole = composed_receipt(base.clone(), layers.clone());
+        let whole = render(base.clone());
         assert_eq!(whole["status_bar"]["mail_waiting"], 1, "{whole}");
         let room = ANSWER_CEILING - crate::answer::served_len(&whole);
         for over in [0, 1] {
             let mut body = base.clone();
             body["filler"] = "x".repeat(room + over).into();
-            let served = composed_receipt(body, layers.clone());
+            let served = render(body);
             assert_eq!(served["id"], "person:alpha", "{served}");
             assert_eq!(served["alpha_note"], "a", "{served}");
             assert_eq!(served["beta_note"], "b", "{served}");
@@ -264,13 +256,26 @@ mod tests {
             } else {
                 assert!(served.get("alternateName").is_none(), "{served}");
                 assert!(served.get("foldedNames").is_none(), "{served}");
-                assert_eq!(served["alternateName_count"], 1, "{served}");
-                assert_eq!(served["foldedNames_count"], 1, "{served}");
+                assert!(served.get("alternateName_count").is_none(), "{served}");
+                assert!(served.get("foldedNames_count").is_none(), "{served}");
                 assert_eq!(
                     served["left_out"],
                     json!([{"layer": "aliases", "call": "recall"}])
                 );
             }
+        }
+    }
+
+    #[test]
+    fn s6_alias_write_small_receipts_keep_their_original_bytes() {
+        for names in [serde_json::json!([]), serde_json::json!(["Al", "Beta"])] {
+            let body = serde_json::json!({"id": "person:alpha", "alternateName": names,
+                                          "foldedNames": ["Gamma"]});
+            let before = body.to_string();
+            let served = composed_receipt(body, Vec::new());
+            assert_eq!(served.to_string(), before);
+            assert!(served.get("alternateName_count").is_none(), "{served}");
+            assert!(served.get("foldedNames_count").is_none(), "{served}");
         }
     }
 }

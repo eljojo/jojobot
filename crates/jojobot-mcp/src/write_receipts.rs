@@ -484,10 +484,6 @@ fn trim_record(body: &mut Value) {
     let Some(map) = body.as_object_mut() else {
         return;
     };
-    if let Some(aliases) = map.get("alternateName").and_then(Value::as_array) {
-        let count = aliases.len();
-        map.insert("alternateName_count".into(), count.into());
-    }
     for key in [
         "name",
         "alternateName",
@@ -729,12 +725,12 @@ mod tests {
             .await;
         assert_eq!(body["id"], stored.id.as_str(), "{body}");
         assert_eq!(body["archived"]["reason"], "done", "{body}");
-        assert_eq!(body["alternateName_count"], count, "{body}");
+        assert!(body.get("alternateName_count").is_none(), "{body}");
         assert!(body.get("alternateName_elided").is_none(), "{body}");
         assert!(body.get("foldedNames_elided").is_none(), "{body}");
         assert!(body.get("how_to_read").is_none(), "{body}");
         if folded {
-            assert_eq!(body["foldedNames_count"], 1, "{body}");
+            assert!(body.get("foldedNames_count").is_none(), "{body}");
         }
         if count > 3 {
             assert!(body.get("alternateName").is_none(), "{body}");
@@ -786,7 +782,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn s6_alias_write_counts_survive_single_write_normalization() {
+    async fn s6_alias_write_single_write_normalization_adds_no_counts() {
         use crate::mailboxes::testing::{mailbox_world, owning};
         use jojobot_domain::memory::EntityId;
 
@@ -801,7 +797,8 @@ mod tests {
             }),
         )
         .await;
-        assert_eq!(created["alternateName_count"], 2, "{created}");
+        assert!(created.get("alternateName_count").is_none(), "{created}");
+        assert!(created.get("foldedNames_count").is_none(), "{created}");
         assert!(created.get("alternateName").is_none(), "{created}");
         let updated = served(
             &handler,
@@ -809,7 +806,8 @@ mod tests {
             json!({"sid": reader, "handle": "thing:alpha", "aliases": ["Delta"]}),
         )
         .await;
-        assert_eq!(updated["alternateName_count"], 1, "{updated}");
+        assert!(updated.get("alternateName_count").is_none(), "{updated}");
+        assert!(updated.get("foldedNames_count").is_none(), "{updated}");
         assert!(updated.get("alternateName").is_none(), "{updated}");
         let stored = handler
             .reads
