@@ -169,25 +169,21 @@ fn roster(summary: &mut Summary) {
         }
     }
 
-    let range = match base {
-        Some(base) => format!("{base}..HEAD"),
-        None => {
-            let boundary = jojobot_roster::COMMIT_HANDLE_CHECK_BOUNDARY;
-            let known = changes::git_stdout(&[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{boundary}^{{commit}}"),
-            ]);
-            if known.trim().is_empty() {
-                "HEAD".to_string()
-            } else {
-                format!("{boundary}..HEAD")
-            }
-        }
+    let boundary = jojobot_roster::COMMIT_HANDLE_CHECK_BOUNDARY;
+    let known = changes::git_stdout(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{boundary}^{{commit}}"),
+    ]);
+    let boundary = (!known.trim().is_empty()).then_some(boundary);
+    let range = match (base, boundary) {
+        (Some(base), _) => format!("{base}..HEAD"),
+        (None, Some(boundary)) => format!("{boundary}..HEAD"),
+        (None, None) => "HEAD".to_string(),
     };
     let out = match Command::new("git")
-        .args(["log", "--format=%h%x00%B%x01", &range])
+        .args(handle_log_args(&range, boundary))
         .output()
     {
         Ok(out) if out.status.success() => out,
@@ -222,6 +218,18 @@ fn roster(summary: &mut Summary) {
         summary.note(&jojobot_roster::refusal(&violations));
     }
     card_trailers(summary, &range);
+}
+
+/// **The commit messages the handle scan reads**: `range`, less every commit at or
+/// before `boundary`, whatever base the range was measured from. A message the
+/// boundary covers is pushed and cannot be rewritten.
+fn handle_log_args(range: &str, boundary: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = ["log", "--format=%h%x00%B%x01", range]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    args.extend(boundary.map(|boundary| format!("^{boundary}")));
+    args
 }
 
 /// A commit after `CARD_TRAILER_BOUNDARY` names its card in a trailer, so the
@@ -288,6 +296,71 @@ mod tests {
         let mut summary = Summary::new();
         judge_card_trailers(&mut summary, &commits);
         (summary.green, summary.render())
+    }
+
+    /// A repository of empty commits, one per subject, oldest first, and their ids.
+    fn history(subjects: &[&str]) -> (std::path::PathBuf, Vec<String>) {
+        let dir = std::env::temp_dir().join(format!(
+            "bar-handle-range-{}-{}",
+            std::process::id(),
+            subjects.join("-")
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args([
+                    "-c",
+                    "user.name=bar",
+                    "-c",
+                    "user.email=bar@invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        git(&["init", "-q"]);
+        let ids = subjects
+            .iter()
+            .map(|subject| {
+                git(&["commit", "-q", "--allow-empty", "-m", subject]);
+                git(&["rev-parse", "HEAD"])
+            })
+            .collect();
+        (dir, ids)
+    }
+
+    /// The subjects the handle scan reads for `range` and `boundary`, in `dir`.
+    fn scanned(dir: &std::path::Path, range: &str, boundary: &str) -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(handle_log_args(range, Some(boundary)))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// **A message at or before the boundary is not rescanned whatever the base, and
+    /// one after it still is.** The base is older than the boundary, as the branch
+    /// a dispatched run is measured against can be.
+    #[test]
+    fn the_handle_scan_never_reads_a_message_its_boundary_covers() {
+        let (dir, ids) = history(&["root", "covered", "bound", "later"]);
+        for base in [&ids[0], &ids[2]] {
+            let read = scanned(&dir, &format!("{base}..HEAD"), &ids[2]);
+            assert!(read.contains("later"), "{read}");
+            assert!(!read.contains("covered"), "{read}");
+            assert!(!read.contains("bound"), "{read}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
