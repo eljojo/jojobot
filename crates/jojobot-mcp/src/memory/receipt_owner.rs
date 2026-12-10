@@ -127,10 +127,22 @@ impl TeachingSelection {
             .flat_map(|answer| answer.conditional_layers())
             .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
             .collect();
-        let native = self
-            .native
-            .as_ref()
-            .map(|answer| std::sync::Arc::new(answer.with_layers(&layers)));
+        let native = self.native.as_ref().map(|answer| {
+            let mut answer = (**answer).clone();
+            let mut seen = reserved.clone();
+            let native_layers = answer
+                .take_layers()
+                .into_iter()
+                .chain(layers.iter().cloned())
+                .filter(|layer| {
+                    layer
+                        .domain
+                        .as_deref()
+                        .is_none_or(|domain| seen.insert(domain.to_string()))
+                })
+                .collect::<Vec<_>>();
+            std::sync::Arc::new(answer.with_layers(&native_layers))
+        });
         let mut domains = self.domains.clone();
         domains.extend(
             layers

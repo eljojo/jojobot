@@ -1099,32 +1099,50 @@ async fn a_walk_of_list_runs_returns_each_run_once_under_the_ceiling() {
 /// because it needs no continuation.
 #[tokio::test]
 async fn a_page_of_long_pantry_notes_stays_under_the_ceiling_and_the_walk_returns_each_note_once() {
-    /// Long enough that two notes together pass the ceiling by the room the
-    /// envelope takes and by nothing else.
-    const NOTE_DETAIL: usize = 13_385;
+    const PROBE_DETAIL: usize = 13_385;
     const NOTES: usize = 6;
 
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("thing:shelf", "The Shelf").await;
-    let mut written: Vec<String> = Vec::new();
-    for i in 0..NOTES {
-        let details: String = filler(NOTE_DETAIL + 80, i)
-            .chars()
-            .take(NOTE_DETAIL)
-            .collect();
-        let address = s
-            .call(
-                "capture",
-                json!({
-                    "subject": "thing:shelf",
-                    "content": format!("pantry note {i:02}"),
-                    "details": details,
-                }),
-            )
-            .await
-            .field("address");
-        written.push(address);
+    async fn pantry(detail: usize) -> (Story, Session, Vec<String>) {
+        let (story, s) = Story::begin_with_session("bot:otto").await;
+        s.add("thing:shelf", "The Shelf").await;
+        let mut written = Vec::new();
+        for i in 0..NOTES {
+            let details: String = filler(detail + 80, i).chars().take(detail).collect();
+            written.push(
+                s.call(
+                    "capture",
+                    json!({
+                        "subject": "thing:shelf",
+                        "content": format!("pantry note {i:02}"),
+                        "details": details,
+                    }),
+                )
+                .await
+                .field("address"),
+            );
+        }
+        (story, s, written)
     }
+
+    // A real first page supplies the record and continuation shapes. Leave
+    // half its envelope outside the two records, so only their envelope is over.
+    let (_probe_story, probe, _) = pantry(PROBE_DETAIL).await;
+    let page = probe
+        .call(
+            "search",
+            json!({"query": "pantry", "limit": 2, "details": true}),
+        )
+        .await;
+    let body = page.json();
+    let probe_hits = body["results"].as_array().expect("two probe notes");
+    assert_eq!(probe_hits.len(), 2, "{body}");
+    let bare_pair: usize = probe_hits
+        .iter()
+        .map(|hit| hit.to_string().chars().count())
+        .sum();
+    let envelope = page.size() - bare_pair;
+    let note_detail = PROBE_DETAIL + (ANSWER_CEILING - bare_pair - envelope / 2) / 2;
+    let (_story, s, mut written) = pantry(note_detail).await;
 
     let mut seen: Vec<String> = Vec::new();
     let bodies = walk(

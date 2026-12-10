@@ -1511,9 +1511,9 @@ async fn renaming_a_row_with_no_badge_is_a_readable_error_not_a_panic() {
 /// 🚨 **A rename to or from a handle near the domain's own limit does not
 /// fail on the forwarding row's account.**
 ///
-/// The domain accepts a handle up to 128 characters
-/// ([`jojobot_domain::memory::validate_subject`]). `entity_former_handle`
-/// used to hold `former_handle` at `VARCHAR(64)` — half that — so a rename
+/// A newly minted slug can hold 64 characters. `entity_former_handle`
+/// used to hold `former_handle` at `VARCHAR(64)`, with no room for the kind
+/// prefix, so a rename
 /// past 64 characters failed outright under the store's strict mode,
 /// naming no cause a caller could act on.
 #[tokio::test]
@@ -1525,10 +1525,10 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
     booted(&pool).await;
     let writer = jojobot_adapters::testing::TestStore::open(&pool).await;
 
-    // "person:" is 7 characters, so 115 of these keeps the whole handle at
-    // 122 — under the domain's 128-character limit and well past the
+    // "person:" is 7 characters, so a full 64-character slug keeps the whole
+    // handle at 71 — within the mint limit and past the
     // forwarding row's former 64-character one.
-    let long_slug = "x".repeat(115);
+    let long_slug = "x".repeat(64);
     let was = EntityId(format!("person:{long_slug}"));
     writer
         .writes
@@ -1542,7 +1542,7 @@ async fn a_rename_near_the_handle_length_limit_still_lands() {
         .written()
         .expect("the guard waves it through");
 
-    let now = EntityId(format!("work:{}", "y".repeat(115)));
+    let now = EntityId(format!("work:{}", "y".repeat(64)));
     writer
         .writes
         .rename_entity(

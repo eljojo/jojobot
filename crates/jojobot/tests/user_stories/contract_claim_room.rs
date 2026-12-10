@@ -232,7 +232,7 @@ async fn the_limit_for_a_claim_is_where_a_read_of_it_stops_fitting() {
     };
     let (fits, past, at) = (
         served(limit - 1).await,
-        served(limit + 3_000).await,
+        served(limit + 4_000).await,
         served(limit).await,
     );
     assert!(
@@ -241,12 +241,13 @@ async fn the_limit_for_a_claim_is_where_a_read_of_it_stops_fitting() {
     );
     assert!(
         past > ANSWER_CEILING,
-        "a record 3,000 characters past the limit is not: the guard is not looser than a read: \
+        "a record 4,000 characters past the limit is not: the guard is not looser than a read: \
          {past}"
     );
     assert!(
-        at + 3_000 > ANSWER_CEILING,
-        "the guard keeps back no more than 3,000 characters for what a read adds: {at}"
+        at + 4_000 > ANSWER_CEILING,
+        "the guard keeps back no more than 4,000 characters for the envelope, widest status \
+         and revision: {at}"
     );
 }
 
@@ -665,7 +666,7 @@ async fn a_thing_whose_own_row_is_over_names_the_row_and_the_way_out_of_it() {
     // An edit that shrinks the row lands even while the row is still over, so a
     // row can be brought down in steps, and a claim is still refused for the row.
     // The receipt of such an edit fits one answer like every other: it does not
-    // echo the aliases it leaves, and it says how to read them.
+    // echo aliases the caller just sent; their count stays in the core.
     let stepped = otto
         .call(
             "update_entity",
@@ -677,14 +678,9 @@ async fn a_thing_whose_own_row_is_over_names_the_row_and_the_way_out_of_it() {
     assert_eq!(stepped["id"], handle.as_str(), "{stepped}");
     assert_eq!(stepped["alternateName"], Value::Null, "{stepped}");
     assert!(stepped.get("alternateName_elided").is_none(), "{stepped}");
-    assert!(stepped.get("alternateName_count").is_none(), "{stepped}");
+    assert_eq!(stepped["alternateName_count"], 190, "{stepped}");
     assert!(stepped["changed"].is_array(), "{stepped}");
-    assert!(
-        stepped["how_to_read"]
-            .as_str()
-            .is_some_and(|how| how.contains("recall") && how.contains(handle.as_str())),
-        "the receipt names the read that returns the aliases: {stepped}"
-    );
+    assert!(stepped.get("how_to_read").is_none(), "{stepped}");
     let still = otto
         .refused(
             "capture",
@@ -837,14 +833,16 @@ async fn a_thing_whose_aliases_are_past_one_answer(
 /// **A receipt that left the aliases out says so and says how to read them.**
 fn assert_the_aliases_were_left_out(receipt: &Value, handle: &str, count: usize) {
     assert_eq!(receipt["alternateName"], Value::Null, "{receipt}");
-    assert_eq!(receipt["alternateName_elided"], true, "{receipt}");
+    assert!(receipt.get("alternateName_elided").is_none(), "{receipt}");
     assert_eq!(receipt["alternateName_count"], count, "{receipt}");
     assert!(
-        receipt["how_to_read"]
-            .as_str()
-            .is_some_and(|how| how.contains("recall") && how.contains(handle)),
+        receipt["left_out"].as_array().is_some_and(|parts| parts
+            .iter()
+            .any(|part| { part["layer"] == "aliases" && part["call"] == "recall" })),
         "the receipt names the read that returns the aliases: {receipt}"
     );
+    assert_eq!(receipt["id"], handle, "{receipt}");
+    assert!(receipt.get("how_to_read").is_none(), "{receipt}");
 }
 
 /// "I renamed a thing that carries a very long list of aliases. Does the

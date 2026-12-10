@@ -88,6 +88,8 @@ const RECEIPT: &[&str] = &[
     "derived",
     "possible_subject_note",
     "teaching",
+    "alternateName_count",
+    "foldedNames_count",
 ];
 
 /// Keys the server writes itself: a copy of one is dropped and named. The domain
