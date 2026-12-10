@@ -109,6 +109,11 @@ pub async fn a_shipped_write_displacing_a_callers_type_is_remembered(store: &Log
     let Err(MemoryError::ShippedType { displaced, .. }) = redeclare().await else {
         panic!("redeclaring a shipped name is still refused");
     };
+    assert_eq!(
+        read_type(store, "contract-roster").await,
+        shipped,
+        "a refused declaration lands nothing",
+    );
     let displaced =
         displaced.unwrap_or_else(|| panic!("the refusal names what the caller's own type held"));
     assert_eq!(

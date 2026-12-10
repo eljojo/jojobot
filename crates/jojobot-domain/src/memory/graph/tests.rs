@@ -4106,6 +4106,24 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
             .expect("a reached object says how the walk got to it")
             .retracted
     };
+    // A walk with facts says how many writes stand behind each of them.
+    let written = |who: &str| {
+        let object = reached
+            .iter()
+            .find(|object| object.entity.id.as_str() == who)
+            .expect("reached");
+        object.fact_revisions.get(&claims[who].id).copied()
+    };
+    assert_eq!(
+        written("person:ralph"),
+        Some(1),
+        "written once: {reached:?}"
+    );
+    assert_eq!(
+        written("person:ned-flanders"),
+        Some(2),
+        "archived by an edit: {reached:?}"
+    );
     assert!(!marked("person:ralph"), "a claim that stands: {reached:?}");
     assert!(marked("person:barney-gumble"), "retracted: {reached:?}");
     assert!(
