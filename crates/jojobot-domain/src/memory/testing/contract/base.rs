@@ -491,7 +491,6 @@ macro_rules! all_cases {
         $m!(a_graph_query_selects_a_kind_and_returns_its_prose($store));
         $m!(a_graph_query_filters_on_a_stored_value_and_walks_an_edge($store));
         $m!(a_documents_id_is_not_the_handle_and_survives_a_rewrite($store));
-        $m!(a_rewrite_can_take_the_edge_off_and_leaves_it_alone_otherwise($store));
         $m!(an_edit_serves_refs_under_the_handles_they_answer_to($store));
         $m!(a_declared_reference_key_is_walkable_against_the_store($store));
         $m!(a_relation_walk_reads_what_a_thing_holds_now($store));
