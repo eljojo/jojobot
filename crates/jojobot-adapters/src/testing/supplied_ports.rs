@@ -1179,6 +1179,58 @@ async fn a_claim_on_a_supplied_record_is_in_its_one_document_over_the_fake() {
     a_claim_on_a_supplied_record_is_in_its_one_document(&over).await;
 }
 
+/// **A claim takes new words and the read serves them, on a record the build
+/// supplies and on a stored thing.** Sabotage: the edit keeps the content the
+/// claim held.
+#[tokio::test]
+async fn a_claim_on_a_supplied_or_stored_record_takes_new_words() {
+    let supplied = Provisions::new(vec![shipped_record("loops")]);
+    let over = resupply(fresh(&supplied.clone()).await, supplied).await;
+    let stored = EntityId("thing:alpha".into());
+    over.writes
+        .add_entity(NewEntity::new(stored.clone(), "Alpha", "fixture"))
+        .await
+        .expect("the thing is added")
+        .written()
+        .expect("nothing blocks it");
+    for record in [EntityId("view:loops".into()), stored] {
+        let written = over
+            .writes
+            .capture(NewFact::about(
+                record.clone(),
+                "before the edit",
+                date(2026, 5, 22),
+            ))
+            .await
+            .expect("a claim is a write the gate allows")
+            .written()
+            .expect("nothing blocks it");
+        let edited = over
+            .writes
+            .update_fact(
+                &written.address(),
+                FactPatch {
+                    content: Some("after the edit".to_string()),
+                    provenance: Some(Provenance::Inference),
+                    ..Default::default()
+                },
+                &other_caller(),
+            )
+            .await
+            .expect("the edit is a write the gate allows")
+            .written()
+            .expect("nothing blocks it");
+        assert_eq!(edited.content, "after the edit", "{record}");
+        let recalled = over.reads.recall(&record).await.expect("recall answers");
+        assert!(
+            recalled
+                .iter()
+                .any(|fact| fact.id == written.id && fact.content == "after the edit"),
+            "the new words are what the read serves of {record}: {recalled:?}"
+        );
+    }
+}
+
 /// Judge PORT: a_stored_row_under_a_supplied_handle_stays_one_document_with_its_claims.
 /// Sabotage: shadow a stored binding with the incoming supply identity.
 #[tokio::test]
