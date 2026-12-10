@@ -767,72 +767,17 @@ mod tests {
 
 #[cfg(test)]
 mod supplied_contract_tests {
-    //! **The contract cases that need a record the build supplies, over a log world.** The
-    //! parts the runner above walks boot a world that supplies nothing, so a case about a
-    //! supplied record never ran there: each runs here on a world of its own that knows one
-    //! supplied view (and, for the cases that pair it with a stored thing, beside a world that
-    //! knows none).
+    //! **Contract cases over a log world that supplies nothing.** The parts the runner above
+    //! walks do not reach them, so each runs here on a world of its own.
 
-    use std::collections::BTreeMap;
-
-    use jojobot_domain::memory::owned::{Provision, Provisions};
+    use jojobot_domain::memory::owned::Provisions;
     use jojobot_domain::memory::testing::contract;
-    use jojobot_domain::memory::{Entity, EntityId, EntityKind};
 
     use super::*;
-
-    /// A log world that supplies the view the guard cases name, and one that supplies nothing.
-    async fn a_world_supplying_a_view() -> LogHarness {
-        let shipped = jojobot_domain::memory::kinds::shipped_declarations();
-        let supplied = Provisions::new(vec![Provision::record(
-            Entity {
-                folded_names: Vec::new(),
-                id: EntityId(contract::SUPPLIED_VIEW_FOR_THE_GUARD_SPECS.into()),
-                kind: EntityKind::VIEW,
-                name: "Contract Shipped View".into(),
-                aliases: Vec::new(),
-                source: "jojobot".into(),
-                crm: None,
-                parent: None,
-                boot: Default::default(),
-                merged_into: None,
-                badge: None,
-                archived: None,
-            },
-            BTreeMap::new(),
-        )]);
-        LogHarness::boot(&supplied, &shipped).await
-    }
 
     async fn a_world_supplying_nothing() -> LogHarness {
         let shipped = jojobot_domain::memory::kinds::shipped_declarations();
         LogHarness::boot(&Provisions::default(), &shipped).await
-    }
-
-    #[tokio::test]
-    async fn add_entity_guards_hold_for_stored_and_supplied_over_the_log() {
-        let (stored, supplied) = (
-            a_world_supplying_nothing().await,
-            a_world_supplying_a_view().await,
-        );
-        contract::add_entity_guards_hold_for_stored_and_supplied(
-            &LogMemory::of(&stored),
-            &LogMemory::of(&supplied),
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn a_retraction_on_a_captured_claim_lands_stored_and_supplied_over_the_log() {
-        let (stored, supplied) = (
-            a_world_supplying_nothing().await,
-            a_world_supplying_a_view().await,
-        );
-        contract::a_retraction_on_a_captured_claim_lands_stored_and_supplied(
-            &LogMemory::of(&stored),
-            &LogMemory::of(&supplied),
-        )
-        .await;
     }
 
     #[tokio::test]

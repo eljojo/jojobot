@@ -50,11 +50,10 @@ async fn existing_thing_is_found_by_its_own_word<S: Search>(
 /// captured name, or a supplied thing's own shipped one, asked in one
 /// call** (rule 234).
 ///
-/// **Both searches are arguments, not a choice of two functions** — see
-/// [`super::add_entity_guards_hold_for_stored_and_supplied`], the same
-/// shape for the same reason: the supplied half cannot be silently
-/// dropped from a suite that calls this one. No store for the supplied
-/// half: nothing is written, because there is nothing to write — the
+/// **Both searches are arguments, not a choice of two functions**, so the
+/// supplied half cannot be silently dropped from a suite that calls this one.
+/// No store for the supplied half: nothing is written, because there is
+/// nothing to write — the
 /// fixture wiring the supplied record is the caller's, so the word
 /// searched for on that side must match what that fixture names it.
 pub async fn a_things_own_word_is_found_stored_and_supplied<SM: Search, SS: Search>(

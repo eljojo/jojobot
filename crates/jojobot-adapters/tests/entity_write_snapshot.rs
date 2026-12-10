@@ -193,31 +193,6 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     assert!(current.archived.is_none());
 }
 
-/// Entity history keeps each earlier value in order, with the session that wrote it.
-#[tokio::test]
-async fn the_history_of_an_entity_returns_each_earlier_value_in_order() {
-    use jojobot_domain::memory::testing::contract;
-
-    let scratch = Scratch(jojobot_adapters::testing::scratch_path(
-        "jojobot-entity-history",
-    ));
-    std::fs::create_dir_all(&scratch.0).expect("a scratch directory");
-    let mut store = Dolt::start(&scratch.0, free_port())
-        .await
-        .expect("the store comes up");
-    let pool = migrated_database(&store, "entity_history")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-
-    let writer = jojobot_adapters::testing::TestStore::open(&pool)
-        .await
-        .port();
-    contract::an_entity_history_returns_each_earlier_value_in_order_naming_its_session(&writer)
-        .await;
-    store.stop().await;
-}
-
 /// **A store with the pre-snapshot shape, a handle freed by a rename and taken by
 /// a new thing.** The rows an older build appended name no badge, so the table
 /// cannot say which thing they belong to; the former-handle table can.

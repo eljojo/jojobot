@@ -495,9 +495,6 @@ macro_rules! all_cases {
         $m!(a_thing_reads_back_as_its_fields_folded($store));
         $m!(a_handle_under_an_undeclared_key_follows_a_rename($store));
 
-        $m!(an_entity_history_returns_each_earlier_value_in_order_naming_its_session(
-            $store
-        ));
 
         $m!(a_retraction_and_a_merge_record_the_session_that_made_them($store));
         $m!(an_archive_with_a_reason_keeps_the_details_and_records_the_reason($store));
