@@ -992,14 +992,22 @@ fn a_page_that_continues_by_id_names_what_it_left_out_by_id() {
             cut_note: ("how_to_read", "some were left out"),
         }),
     };
-    let roomy = page().compose(
-        "messages",
-        json!({}),
+    let roomy = compose(
+        &Answer::new(
+            json!({}),
+            vec![Layer::items(
+                "messages",
+                Kind::Core,
+                Tier::High,
+                "recall",
+                page(),
+            )],
+        ),
         Budget {
             layers: 1000,
             ceiling: 1000,
         },
-        |_, _| {},
+        &BTreeSet::new(),
     );
     assert_eq!(roomy.served["messages"].as_array().map(Vec::len), Some(3));
     assert!(roomy.served.get("not_shown").is_none(), "{}", roomy.served);
@@ -1009,14 +1017,22 @@ fn a_page_that_continues_by_id_names_what_it_left_out_by_id() {
         roomy.served
     );
 
-    let tight = page().compose(
-        "messages",
-        json!({}),
+    let tight = compose(
+        &Answer::new(
+            json!({}),
+            vec![Layer::items(
+                "messages",
+                Kind::Core,
+                Tier::High,
+                "recall",
+                page(),
+            )],
+        ),
         Budget {
             layers: 1000,
             ceiling: 140,
         },
-        |_, _| {},
+        &BTreeSet::new(),
     );
     let kept = tight.served["messages"].as_array().map_or(0, Vec::len);
     assert!((1..3).contains(&kept), "{}", tight.served);
@@ -1073,15 +1089,16 @@ fn s6_page_frames_measure_the_selected_item_forms() {
         (full_size - 1, &small),
         (small_size, &small),
     ] {
-        let composed = page.compose(
-            "messages",
-            json!({}),
-            Budget { layers: 0, ceiling },
-            |frame, selected| {
+        let layer = Layer::items("messages", Kind::Core, Tier::High, "recall", page.clone())
+            .with_frame(|frame, selected| {
                 assert_eq!(frame["messages"], json!(selected));
                 let characters: usize = selected.iter().map(|item| super::served_len(item)).sum();
                 frame.insert("item_characters".into(), characters.into());
-            },
+            });
+        let composed = compose(
+            &Answer::new(json!({}), vec![layer]),
+            Budget { layers: 0, ceiling },
+            &BTreeSet::new(),
         );
         assert_eq!(composed.served["messages"], json!([expected]), "{ceiling}");
         assert_eq!(
@@ -1293,19 +1310,17 @@ fn s6_finish_keeps_a_larger_prefix_that_fits() {
     let render = |limit| {
         let mut requested = page.clone();
         requested.limit = limit;
-        requested
-            .compose(
-                "values",
-                json!({}),
-                Budget {
-                    layers: 0,
-                    ceiling: usize::MAX,
-                },
-                |fields, selected| {
-                    fields.insert("count".into(), selected.len().into());
-                },
-            )
-            .served
+        let layer =
+            Layer::items("values", Kind::Core, Tier::High, "recall", requested).with_count("count");
+        compose(
+            &Answer::new(json!({}), vec![layer]),
+            Budget {
+                layers: 0,
+                ceiling: usize::MAX,
+            },
+            &BTreeSet::new(),
+        )
+        .served
     };
     let mut expected = render(2);
     assert_eq!(expected["values"].as_array().map(Vec::len), Some(2));
@@ -1366,14 +1381,22 @@ fn a_page_goes_on_whole_after_an_item_served_in_its_smaller_form() {
         PageItem::new(whole).degrade(small).named(id)
     };
     let page = by_id_page(vec![item("a", 10), item("b", 400), item("c", 10)]);
-    let composed = page.compose(
-        "messages",
-        json!({}),
+    let composed = compose(
+        &Answer::new(
+            json!({}),
+            vec![Layer::items(
+                "messages",
+                Kind::Core,
+                Tier::High,
+                "recall",
+                page,
+            )],
+        ),
         Budget {
             layers: 1000,
             ceiling: 260,
         },
-        |_, _| {},
+        &BTreeSet::new(),
     );
     let served = composed.served["messages"].as_array().expect("messages");
     assert_eq!(served.len(), 3, "{}", composed.served);
@@ -1394,17 +1417,21 @@ fn a_cut_page_keeps_exactly_what_fits_under_the_ceiling() {
             .collect::<Vec<_>>()
     };
     let at = |ceiling| {
-        by_id_page(items()).compose(
+        let layer = Layer::items(
             "messages",
-            json!({}),
+            Kind::Core,
+            Tier::High,
+            "recall",
+            by_id_page(items()),
+        )
+        .with_count("count");
+        compose(
+            &Answer::new(json!({}), vec![layer]),
             Budget {
                 layers: 1000,
                 ceiling,
             },
-            |frame, selected| {
-                let count = selected.len();
-                frame.insert("count".into(), count.into());
-            },
+            &BTreeSet::new(),
         )
     };
     let two = at(600);

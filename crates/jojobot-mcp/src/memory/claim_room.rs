@@ -462,7 +462,7 @@ fn read_of_a_thing(entity: &Entity, folded: &Fold) -> (usize, usize, usize) {
     object["facts"] = serde_json::json!([]);
     let skeleton = object.to_string().chars().count() + 1;
     let envelope = read_envelope(entity.kind.as_token());
-    let rest = envelope.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+    let rest = envelope.to_string().chars().count() + crate::status_bar::widest_status_bar();
     let widest = crate::answer::widest_not_shown("objects");
     (skeleton, rest, widest)
 }

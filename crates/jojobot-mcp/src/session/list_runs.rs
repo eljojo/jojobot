@@ -671,10 +671,9 @@ mod tests {
         );
     }
 
-    /// The size of an answer as the surface serves it: the body, one newline
-    /// and the status bar's room, counted in characters as the ceiling is.
+    /// The size of an answer after the surface removes its null fields.
     fn served_size(body: &serde_json::Value) -> usize {
-        body.to_string().chars().count() + 1 + crate::answer::STATUS_BAR_ROOM
+        crate::answer::served_len(body)
     }
 
     /// **A bot with more runs than one answer can hold is read in parts.** Every

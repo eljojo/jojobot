@@ -188,9 +188,7 @@ pub fn fit_under_ceiling(body: &mut serde_json::Value) {
         // The block is measured under its key, so the room is what the rest of the answer
         // leaves, and a block that does not fit is not served.
         let room = ANSWER_CEILING.saturating_sub(
-            crate::answer::served_len(body)
-                + crate::answer::STATUS_BAR_ROOM
-                + crate::answer::widest_not_shown("objects"),
+            crate::answer::served_len(body) + crate::answer::widest_not_shown("objects"),
         );
         if crate::memory::needs::fit_into_room(&mut picture, room) {
             body["dependencies"] = picture;
@@ -209,9 +207,7 @@ fn fit_objects(body: &mut serde_json::Value) {
     else {
         return;
     };
-    let rest = crate::answer::served_len(body)
-        + crate::answer::STATUS_BAR_ROOM
-        + crate::answer::widest_not_shown("objects");
+    let rest = crate::answer::served_len(body) + crate::answer::widest_not_shown("objects");
     for object in objects.iter_mut() {
         let Some(mut blockers) = object
             .get_mut("blocked_by")
@@ -345,7 +341,7 @@ mod tests {
                 .map(|fields| fields.remove("blocked_by_left_out"));
             crate::answer::served_len(&bare)
         };
-        let reserved = crate::answer::STATUS_BAR_ROOM + crate::answer::widest_not_shown("objects");
+        let reserved = crate::answer::widest_not_shown("objects");
         // Other content that leaves the blockers about 1,000 characters.
         let base = jojobot_domain::text::ANSWER_CEILING - reserved - measured - 1_000;
         let rendered_whole = object["blocked_by"].as_array().map_or(0, Vec::len);

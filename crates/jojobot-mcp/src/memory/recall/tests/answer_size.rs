@@ -48,7 +48,7 @@ async fn a_subject_recall_counts_the_block_it_adds_when_it_cuts_at_every_size_of
         let body = recall_json(&jojobot, recall_args(subject.as_str())).await;
         let size = crate::answer::served_len(&body);
         assert!(
-            size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+            size <= jojobot_domain::text::ANSWER_CEILING,
             "facts of {content_len}: the answer is {size} characters"
         );
         let carried = body["objects"][0]["facts"].as_array().expect("facts").len();
@@ -173,7 +173,7 @@ async fn a_subject_recall_is_full_to_within_one_fact_as_the_answer_is_served() {
         let reserved = reserved_beyond(&page);
         crate::answer::strip_nulls(&mut page);
         crate::answer::strip_nulls(&mut after);
-        let served = page.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+        let served = page.to_string().chars().count();
         let next = after["objects"][0]["facts"][0].to_string().chars().count() + 1;
         assert!(
             shown > 1 && shown < held,
@@ -421,10 +421,10 @@ async fn a_thread_cut_in_decisions_and_in_records_keeps_room_for_both_blocks() {
             "{pad}: the case needs both cuts: {}",
             answer.to_string().chars().take(300).collect::<String>()
         );
-        let served = crate::answer::served_len(&answer) + crate::answer::STATUS_BAR_ROOM;
+        let served = crate::answer::served_len(&answer);
         assert!(
             served <= jojobot_domain::text::ANSWER_CEILING,
-            "{pad}: the answer is {served} of {} with its status bar",
+            "{pad}: the answer is {served} of {} as served",
             jojobot_domain::text::ANSWER_CEILING
         );
     }
@@ -471,7 +471,7 @@ async fn a_thread_cut_in_decisions_serves_every_record_that_fits() {
             answer["decisions_not_shown"].is_object() && answer["not_shown"].is_object(),
             "{pad}: the case needs both cuts"
         );
-        let served = crate::answer::served_len(&answer) + crate::answer::STATUS_BAR_ROOM;
+        let served = crate::answer::served_len(&answer);
         let next = crate::answer::served_len(last) + 1;
         assert!(
             served + next + 4 > jojobot_domain::text::ANSWER_CEILING,
@@ -493,10 +493,10 @@ async fn a_thread_with_only_decisions_keeps_room_for_the_block_naming_the_rest()
             "{pad}: the case needs the cut: {}",
             answer.to_string().chars().take(300).collect::<String>()
         );
-        let served = crate::answer::served_len(&answer) + crate::answer::STATUS_BAR_ROOM;
+        let served = crate::answer::served_len(&answer);
         assert!(
             served <= jojobot_domain::text::ANSWER_CEILING,
-            "{pad}: the answer is {served} of {} with its status bar",
+            "{pad}: the answer is {served} of {} as served",
             jojobot_domain::text::ANSWER_CEILING
         );
     }

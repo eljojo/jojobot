@@ -3213,12 +3213,12 @@ async fn hostile_dependencies(jojobot: &Jojobot, count: u64) -> Vec<String> {
     handles
 }
 
-/// A 110-letter slug no other `n` shares a long run with, so the near-slug screen
+/// A 64-letter slug no other `n` shares a long run with, so the near-slug screen
 /// lets each through. `first` fixes the opening letter, which fixes where the
 /// handle sorts.
 fn unlike_slug(n: u64, first: Option<char>) -> String {
     let mut state = 0x9e37_79b9_u64.wrapping_mul(n + 1);
-    let mut slug: String = (0..110)
+    let mut slug: String = (0..64)
         .map(|_| {
             state = state
                 .wrapping_mul(6364136223846793005)

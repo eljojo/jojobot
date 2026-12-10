@@ -683,7 +683,7 @@ async fn a_first_section_above_the_ceiling_ships_whole_and_says_it_is_over() {
         .scope(
             crate::settings::TokenSaving::with_budget(Budget {
                 layers: 2400,
-                ceiling: crate::answer::STATUS_BAR_ROOM + 700,
+                ceiling: 900,
             }),
             read_part(&jojobot, "document:homer", None),
         )

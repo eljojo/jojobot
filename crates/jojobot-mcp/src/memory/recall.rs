@@ -1445,7 +1445,7 @@ fn fit_facts_of_one(
     core["objects"] = serde_json::json!([object]);
     let budget = crate::answer::budget();
     let budget = crate::answer::compose::Budget {
-        ceiling: crate::answer::read_ceiling(budget).saturating_sub(ahead),
+        ceiling: budget.ceiling.saturating_sub(ahead),
         ..budget
     };
     let page = Page {
@@ -1614,7 +1614,7 @@ fn fit_recall(
         let page_key = crate::answer::served_len(&serde_json::json!({"decisions": []}))
             - crate::answer::served_len(&serde_json::json!({}));
         let budget = crate::answer::compose::Budget {
-            ceiling: crate::answer::read_ceiling(budget) + page_key,
+            ceiling: budget.ceiling + page_key,
             ..budget
         };
         let page = crate::answer::compose::Page {
@@ -1695,7 +1695,8 @@ fn fit_recall(
         objects.into_iter().skip(offset - outside.before).collect();
     // The first object that cannot be served whole is served with its entries
     // and facts cut where the room ends, as the first of a part always is.
-    let room = crate::answer::read_ceiling(crate::answer::budget())
+    let room = crate::answer::budget()
+        .ceiling
         .saturating_sub(crate::answer::served_len(body))
         .saturating_sub(widest);
     body.as_object_mut()?.remove("objects");
@@ -2826,7 +2827,6 @@ impl Jojobot {
         .then(|| graph::Window {
             offset,
             budget: jojobot_domain::text::ANSWER_CEILING
-                .saturating_sub(crate::answer::STATUS_BAR_ROOM)
                 .saturating_sub(crate::answer::widest_not_shown("objects")),
             size_of: &floor,
         });
@@ -4592,7 +4592,6 @@ impl Jojobot {
     /// here reads a second way, and none of the writes behind the newest ride
     /// along. An address that names nothing is named in its own place in the
     /// list and the others are served.
-    // TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, recall.
     async fn recall_records(
         &self,
         args: &RecallArgs,
@@ -4654,10 +4653,11 @@ impl Jojobot {
                 record[wire::OBJECT_RECORD_KEYS_LEFT_OUT] = serde_json::json!(left_out);
             }
         }
-        json_result(&records_page(
+        let selection = super::receipt_owner::TeachingSelection::answer(records_answer(
             answered,
             args.offset.map_or(0, |offset| offset as usize),
-        ))
+        ));
+        json_result(&selection.before_delivery())
     }
 }
 
@@ -4811,12 +4811,15 @@ fn missing_record(asked: &str, why: &str) -> serde_json::Value {
 }
 
 /// **The records page, in the order asked.** `offset` is how many were already
-/// read. The shared pager serves whole records under the read ceiling and never
+/// read. The native page serves whole records under the answer ceiling and never
 /// none, counts what it left out under `not_shown` with the `offset` that reads
 /// on, and says `past_the_end` for an offset past the last record. **The notes
 /// about details and record keys are said off the records the page kept.**
-fn records_page(answered: Vec<serde_json::Value>, offset: usize) -> serde_json::Value {
-    use crate::answer::compose::{Budget, Page, PageItem};
+fn records_answer(
+    answered: Vec<serde_json::Value>,
+    offset: usize,
+) -> crate::answer::compose::Answer {
+    use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
     let total = answered.len();
     let window: Vec<serde_json::Value> = answered.into_iter().skip(offset).collect();
     // The marks stay on the window so the notes are counted on the kept prefix;
@@ -4830,12 +4833,7 @@ fn records_page(answered: Vec<serde_json::Value>, offset: usize) -> serde_json::
         .cloned()
         .map(PageItem::new)
         .collect();
-    let budget = crate::answer::budget();
-    let budget = Budget {
-        ceiling: crate::answer::read_ceiling(budget),
-        ..budget
-    };
-    let mut served = Page {
+    let page = Page {
         items,
         what: "records",
         offset,
@@ -4843,12 +4841,9 @@ fn records_page(answered: Vec<serde_json::Value>, offset: usize) -> serde_json::
         total,
         not_shown: "not_shown",
         by_id: None,
-    }
-    .compose(
-        "records",
-        serde_json::json!({}),
-        budget,
-        |frame, selected| {
+    };
+    let layer = Layer::items("records", Kind::Core, Tier::High, "recall", page).with_frame(
+        move |frame, selected| {
             let count = selected.len();
             frame.insert("count".into(), count.into());
             let mut kept = serde_json::json!({ "records": window[..count].to_vec() });
@@ -4860,14 +4855,8 @@ fn records_page(answered: Vec<serde_json::Value>, offset: usize) -> serde_json::
                 };
             }
         },
-    )
-    .served;
-    // The first record is served whole however long it is, and this read says
-    // nothing about its size.
-    if let Some(fields) = served.as_object_mut() {
-        fields.remove(crate::answer::compose::OVER_BUDGET_KEY);
-    }
-    served
+    );
+    Answer::new(serde_json::json!({}), vec![layer])
 }
 
 mod refusal;

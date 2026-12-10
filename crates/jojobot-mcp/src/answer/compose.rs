@@ -715,22 +715,6 @@ impl Page {
         measure(served)
     }
 
-    fn fit(&self, name: &str, served: &mut Map<String, Value>, ceiling: usize) {
-        self.fit_with(name, served, ceiling, &|_, _| {});
-    }
-
-    fn fit_with(
-        &self,
-        name: &str,
-        served: &mut Map<String, Value>,
-        ceiling: usize,
-        frame: &impl Fn(&mut Map<String, Value>, &[&Value]),
-    ) {
-        self.fit_measured(name, served, ceiling, frame, &|fields| {
-            super::served_len(&Value::Object(fields.clone()))
-        });
-    }
-
     fn fit_measured(
         &self,
         name: &str,
@@ -811,32 +795,6 @@ impl Page {
             kept
         };
         self.trial(name, served, &kept, cut.get(), frame, measure);
-    }
-
-    /// Fit the requested data first. Conditional teachings use only the room
-    /// left by that prefix; neither a note nor its account displaces data.
-    pub(crate) fn compose(
-        &self,
-        name: &str,
-        core: Value,
-        budget: Budget,
-        frame: impl Fn(&mut Map<String, Value>, &[&Value]),
-    ) -> Composed {
-        let mut served = core.as_object().expect("a page core is an object").clone();
-        self.fit_with(name, &mut served, budget.ceiling, &frame);
-        served.remove(OVER_BUDGET_KEY);
-        let floor = super::served_len(&Value::Object(served.clone()));
-        let over_budget = (floor > budget.ceiling).then_some(floor);
-        if over_budget.is_some() {
-            served.insert(OVER_BUDGET_KEY.into(), floor.into());
-        }
-        Composed {
-            served: served.into(),
-            left_out: Vec::new(),
-            form: Form::Full,
-            over_budget,
-            kept_domains: BTreeSet::new(),
-        }
     }
 }
 

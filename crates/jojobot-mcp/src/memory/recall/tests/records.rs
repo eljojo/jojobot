@@ -200,9 +200,7 @@ async fn recall_reads_records_whole_with_room_for_the_details_line() {
     let asked: Vec<&str> = addresses.iter().map(String::as_str).collect();
     let ask = || async { recall_json(&jojobot, of_records(&asked)).await };
 
-    let served = |answer: &serde_json::Value| {
-        crate::answer::served_len(answer) + crate::answer::STATUS_BAR_ROOM
-    };
+    let served = crate::answer::served_len;
     // The first answer to a session carries a teaching the later ones do not.
     ask().await;
     let headroom = jojobot_domain::text::ANSWER_CEILING - served(&ask().await);
@@ -226,7 +224,7 @@ async fn recall_reads_records_whole_with_room_for_the_details_line() {
         }
         assert!(
             served(&answer) <= jojobot_domain::text::ANSWER_CEILING,
-            "{width}: the answer is {} of {} with its status bar",
+            "{width}: the answer is {} of {} as served",
             served(&answer),
             jojobot_domain::text::ANSWER_CEILING
         );
@@ -236,7 +234,7 @@ async fn recall_reads_records_whole_with_room_for_the_details_line() {
 
 /// **A page of records fills the answer to the ceiling exactly.** The pager
 /// charges one separator for each gap between records, so the last record stays
-/// whole at the width that makes the answer, with its status bar room, equal the
+/// whole at the width that makes the served answer equal the
 /// ceiling, and one character more puts that record on the next page.
 #[tokio::test]
 async fn a_page_of_records_keeps_the_last_record_whole_up_to_the_exact_ceiling() {
@@ -251,9 +249,7 @@ async fn a_page_of_records_keeps_the_last_record_whole_up_to_the_exact_ceiling()
     addresses.push("person:beta#f1".into());
     let asked: Vec<&str> = addresses.iter().map(String::as_str).collect();
     let ask = || async { recall_json(&jojobot, of_records(&asked)).await };
-    let served = |answer: &serde_json::Value| {
-        crate::answer::served_len(answer) + crate::answer::STATUS_BAR_ROOM
-    };
+    let served = crate::answer::served_len;
     // The first answer to a session carries a teaching the later ones do not.
     ask().await;
     let base = ask().await;
@@ -283,10 +279,10 @@ async fn a_page_of_records_keeps_the_last_record_whole_up_to_the_exact_ceiling()
     }
 }
 
-/// **A first record longer than the ceiling is served whole, with no mark of
-/// its size.**
+/// **A first record longer than the ceiling is served whole and marked with
+/// the size of its served floor.**
 #[tokio::test]
-async fn a_first_record_over_the_ceiling_is_served_whole_with_no_size_mark() {
+async fn a_first_record_over_the_ceiling_is_served_whole_and_marked() {
     let jojobot = handler();
     let long = "z".repeat(400);
     capture_ok(&jojobot, capture_args("alpha", &long)).await;
@@ -294,16 +290,23 @@ async fn a_first_record_over_the_ceiling_is_served_whole_with_no_size_mark() {
         .scope(
             crate::settings::TokenSaving::with_budget(crate::answer::compose::Budget {
                 layers: 2400,
-                ceiling: crate::answer::STATUS_BAR_ROOM + 100,
+                ceiling: 100,
             }),
             recall_json(&jojobot, of_records(&["person:alpha#f1"])),
         )
         .await;
     assert_eq!(tight["records"][0]["content"], long, "{tight}");
-    assert!(
-        tight.get(crate::answer::compose::OVER_BUDGET_KEY).is_none(),
+    let mut floor = tight.clone();
+    let mark = floor
+        .as_object_mut()
+        .unwrap()
+        .remove(crate::answer::compose::OVER_BUDGET_KEY);
+    assert_eq!(
+        mark,
+        Some(crate::answer::served_len(&floor).into()),
         "{tight}"
     );
+    assert!(crate::answer::served_len(&floor) > 100);
 }
 
 /// **`records` is its own question**, so a conflicting subject or another

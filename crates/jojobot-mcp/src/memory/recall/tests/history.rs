@@ -912,8 +912,7 @@ async fn a_large_journal_history_reads_back_in_parts_and_a_small_one_whole() {
             parts += 1;
             assert!(parts <= 60, "the parts never end: {answer}");
             assert!(
-                crate::answer::served_len(&answer) + crate::answer::STATUS_BAR_ROOM
-                    <= ANSWER_CEILING,
+                crate::answer::served_len(&answer) <= ANSWER_CEILING,
                 "part {parts} is over the ceiling: {} characters",
                 crate::answer::served_len(&answer)
             );

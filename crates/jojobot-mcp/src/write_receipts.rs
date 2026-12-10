@@ -1153,6 +1153,207 @@ mod tests {
         assert_eq!(ids, ["thing:alpha", "thing:beta"]);
     }
 
+    async fn s6_slug_minting_boundary(rename: bool) {
+        use crate::harness::{json_of, writing_as};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        for width in [64, 65] {
+            let handler = crate::harness::handler();
+            let sid = writing_as(&handler);
+            let prefix = "contract-";
+            let slug = format!("{prefix}{}", "a".repeat(width - prefix.len()));
+            let target = format!("thing:{slug}");
+            let result = if rename {
+                ensure(&handler, "thing:alpha").await;
+                handler
+                    .rename_entity(Parameters(
+                        serde_json::from_value(json!({
+                            "sid": sid, "handle": "thing:alpha", "to": target,
+                        }))
+                        .unwrap(),
+                    ))
+                    .await
+                    .unwrap()
+            } else {
+                handler
+                    .add_entity(Parameters(
+                        serde_json::from_value(json!({
+                            "sid": sid, "kind": "thing", "handle": slug,
+                            "name": "Alpha", "source": "fixture",
+                        }))
+                        .unwrap(),
+                    ))
+                    .await
+                    .unwrap()
+            };
+            let body = json_of(&result);
+            if width == 64 {
+                assert_eq!(body["id"], target, "{body}");
+            } else {
+                assert_eq!(body["status"], "blocked", "{body}");
+                assert!(body.to_string().contains("64"), "{body}");
+                let id = jojobot_domain::memory::EntityId(target);
+                assert!(handler.reads.scan_entity(&id).await.unwrap().is_none());
+                assert!(jojobot_domain::memory::validate_form(&id).is_ok());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn s6_slug_add_entity_accepts_64_and_refuses_65() {
+        s6_slug_minting_boundary(false).await;
+    }
+
+    #[tokio::test]
+    async fn s6_slug_rename_entity_accepts_64_and_refuses_65() {
+        s6_slug_minting_boundary(true).await;
+    }
+
+    #[tokio::test]
+    async fn s6_status_widest_covers_all_entrants_at_the_slug_limit() {
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (handler, _) = mailbox_world();
+        let prefix = "contract-";
+        let caller = format!("{prefix}{}", "a".repeat(64 - prefix.len()));
+        let manager = format!("{prefix}{}", "b".repeat(64 - prefix.len()));
+        let author = format!("{prefix}{}", "c".repeat(64 - prefix.len()));
+        let reader = owning(&handler, &caller).await;
+        owning(&handler, &manager).await;
+        let writer = owning(&handler, &author).await;
+        let chart_writer = owning(&handler, "assistant").await;
+        let caller_handle = format!("bot:{caller}");
+        let manager_handle = format!("bot:{manager}");
+        let author_handle = format!("bot:{author}");
+        for (subject, reports_to) in [
+            (&manager_handle, &author_handle),
+            (&caller_handle, &manager_handle),
+        ] {
+            served(
+                &handler,
+                "capture",
+                json!({
+                    "sid": chart_writer,
+                    "subject": subject, "content": "reports", "sets": {"reports_to": reports_to},
+                }),
+            )
+            .await;
+        }
+        served(
+            &handler,
+            "set_charter",
+            json!({
+                "sid": writer, "bot": caller_handle, "prose": "Holds alpha.",
+            }),
+        )
+        .await;
+        for _ in 0..20 {
+            send(&handler, &caller, &author, "alpha").await;
+        }
+        let delivered = handler
+            .read_mailbox(Parameters(
+                serde_json::from_value(json!({
+                    "sid": reader,
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(json_of(&delivered)["count"], 20);
+        send(&handler, &caller, &author, "beta").await;
+        let bar = handler.status_bar_candidate(Some(&reader)).await;
+        let mut layers = bar.layers(&std::collections::BTreeSet::from([
+            crate::status_bar::MAIL_PILE_DOMAIN.to_string(),
+        ]));
+        assert_eq!(layers.len(), 1);
+        let status = layers.pop().unwrap().body;
+        assert_eq!(status["mail_waiting"], 1, "{status}");
+        assert_eq!(status["mail_pile"]["read_and_not_closed"], 20, "{status}");
+        assert_eq!(status["charter_changed"]["by"], author_handle, "{status}");
+        assert_eq!(
+            status["charter_changed"]["read_with"]["arguments"]["subject"],
+            caller_handle
+        );
+        let width = crate::answer::under_key("status_bar", &status);
+        assert!(
+            width <= crate::status_bar::widest_status_bar(),
+            "status width {width}: {status}"
+        );
+    }
+
+    #[tokio::test]
+    async fn s6_records_keep_native_candidates_until_final_selection() {
+        use crate::answer::compose::Budget;
+        use crate::harness::json_of;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let (handler, _) = mailbox_world();
+        let writer = owning(&handler, "gamma").await;
+        let reader = owning(&handler, "otto").await;
+        let mut addresses = Vec::new();
+        for slug in ["alpha", "beta"] {
+            let made = served(&handler, "add_entity", json!({
+                "sid": writer, "kind": "thing", "handle": slug, "name": slug, "source": "fixture",
+            })).await;
+            let captured = served(
+                &handler,
+                "capture",
+                json!({
+                    "sid": writer, "subject": made["id"], "content": slug.repeat(80),
+                }),
+            )
+            .await;
+            addresses.push(captured["address"].as_str().unwrap().to_string());
+        }
+        let args = json!({"sid": reader, "records": addresses, "reship": true});
+        let request = serde_json::from_value(json!({"name": "recall", "arguments": args})).unwrap();
+        let body = SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                CALL_BUDGET
+                    .scope(
+                        TokenSaving::with_budget(Budget {
+                            layers: 0,
+                            ceiling: 1,
+                        }),
+                        async {
+                            let result = handler
+                                .recall(Parameters(serde_json::from_value(args).unwrap()))
+                                .await
+                                .unwrap();
+                            let candidates = json_of(&result);
+                            assert_eq!(
+                                candidates["records"].as_array().map(Vec::len),
+                                Some(2),
+                                "{candidates}"
+                            );
+                            let mut answered = result.into();
+                            crate::held::mark_call(&mut answered, "recall", true);
+                            handler.finish(&mut answered, Some(&reader), false).await;
+                            let crate::CallToolResponse::Complete(result) = answered else {
+                                panic!("the records delivery completes");
+                            };
+                            json_of(&result)
+                        },
+                    )
+                    .await
+            })
+            .await;
+        assert_eq!(body["records"].as_array().map(Vec::len), Some(1), "{body}");
+        assert_eq!(body["records"][0]["address"], addresses[0], "{body}");
+        assert_eq!(body["not_shown"]["offset"], 1, "{body}");
+        let mut floor = body.clone();
+        let over = floor.as_object_mut().unwrap().remove("over_budget");
+        assert_eq!(
+            over,
+            Some(crate::answer::served_len(&floor).into()),
+            "{body}"
+        );
+    }
+
     #[tokio::test]
     async fn s6_search_keeps_native_candidates_until_final_selection() {
         use crate::answer::compose::Budget;

@@ -444,7 +444,7 @@ mod tests {
                 );
                 let size = crate::answer::served_len(&body);
                 assert!(
-                    size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+                    size <= jojobot_domain::text::ANSWER_CEILING,
                     "bodies {bodies}, {body_len} long: the answer is {size} characters"
                 );
                 let carried = body["messages"].as_array().expect("messages").len();
@@ -557,7 +557,7 @@ mod tests {
                     .count();
             crate::answer::strip_nulls(&mut page);
             crate::answer::strip_nulls(&mut after);
-            let served = page.to_string().chars().count() + crate::answer::STATUS_BAR_ROOM;
+            let served = page.to_string().chars().count();
             let next = after["messages"][0].to_string().chars().count() + 1;
             assert!(shown > 1 && shown < 300, "{body_len}: not a page: {shown}");
             assert!(
@@ -1612,10 +1612,9 @@ mod tests {
         }
         let page = bodies(&jojobot, &sid).await;
         let size = crate::answer::served_len(&page);
-        // The status bar joins the answer after the verb has returned, in the room
-        // the verb left for it.
+        // The native page spends the declared ceiling before the final selection.
         assert!(
-            size + crate::answer::STATUS_BAR_ROOM <= jojobot_domain::text::ANSWER_CEILING,
+            size <= jojobot_domain::text::ANSWER_CEILING,
             "the page is {size} characters"
         );
         assert!(

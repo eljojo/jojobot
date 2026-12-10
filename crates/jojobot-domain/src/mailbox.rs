@@ -226,9 +226,10 @@ pub fn refuse_quarantine_of(id: &MessageId, state: MessageState) -> Result<(), M
 /// to write under.
 pub fn validate_mailbox_name(name: &MailboxName) -> Result<(), MailboxError> {
     let n = name.as_str();
-    if n.chars().count() > 64 {
+    if n.chars().count() > crate::memory::MAX_SLUG_CHARS {
         return Err(MailboxError::InvalidMessage(format!(
-            "a mailbox name may be 64 characters and this one is {}",
+            "a mailbox name may be {} characters and this one is {}",
+            crate::memory::MAX_SLUG_CHARS,
             n.chars().count()
         )));
     }

@@ -427,6 +427,7 @@ pub fn prepare_add_entity(
     new: &memory::NewEntity,
     key: &ObjectId,
 ) -> Result<(Vec<ClaimEvent>, memory::Entity), EntityRefusal> {
+    memory::validate_minted_slug(&new.id).map_err(EntityRefusal::Invalid)?;
     memory::validate_entity(
         &state.kind_set(),
         &new.id,

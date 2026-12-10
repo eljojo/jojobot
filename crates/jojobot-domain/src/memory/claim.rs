@@ -838,6 +838,9 @@ pub(super) fn slug_shaped(slug: &str) -> bool {
     }
 }
 
+/// The longest slug a new handle may receive. Existing handles remain readable.
+pub const MAX_SLUG_CHARS: usize = 64;
+
 /// **What a rewrite of a claim is allowed to be, decided before the patch
 /// applies.**
 ///

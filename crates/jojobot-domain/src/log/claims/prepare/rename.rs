@@ -243,6 +243,9 @@ pub fn prepare_rename(
         }));
     }
     let effective_parent = parent.clone().or_else(|| entity.parent.clone());
+    if from != to {
+        memory::validate_minted_slug(to).map_err(Declined::Refused)?;
+    }
     memory::validate_entity(
         &state.kind_set(),
         to,

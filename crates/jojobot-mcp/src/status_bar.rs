@@ -103,6 +103,53 @@ impl StatusBar {
     }
 }
 
+fn charter_notice(by: &str, at: jiff::Timestamp, subject: &str) -> serde_json::Value {
+    serde_json::json!({
+        "by": by,
+        "at": at.to_string(),
+        "read_with": {
+            "verb": "recall",
+            "arguments": { "subject": subject, "charter": true },
+        },
+    })
+}
+
+fn pile_notice(owed: usize, manager: Option<&str>) -> serde_json::Value {
+    let tell = match manager {
+        Some(manager) => format!("tell {manager} with post_message"),
+        None => "tell the person who runs you".to_string(),
+    };
+    serde_json::json!({
+        "read_and_not_closed": owed,
+        "say": format!(
+            "You hold {owed} messages you have read and not closed. Close the ones you \
+             acted on with one mark_processed call naming message_ids. If this many is real \
+             work you cannot get through, {tell}."
+        ),
+    })
+}
+
+/// The write-time readability guard cannot sample a future caller's status.
+pub(crate) fn widest_status_bar() -> usize {
+    let kind = EntityKind::ALL
+        .into_iter()
+        .map(EntityKind::as_token)
+        .max_by_key(|token| token.len())
+        .expect("the shipped kinds");
+    let handle = format!(
+        "{kind}:{}",
+        "a".repeat(jojobot_domain::memory::MAX_SLUG_CHARS)
+    );
+    let at = jiff::Timestamp::new(jiff::Timestamp::MIN.as_second(), 123_456_789)
+        .expect("a full fraction in the first supported second");
+    let bar = serde_json::json!({
+        "mail_waiting": usize::MAX,
+        "charter_changed": charter_notice(&handle, at, &handle),
+        "mail_pile": pile_notice(usize::MAX, Some(&handle)),
+    });
+    crate::answer::under_key(STATUS_BAR, &bar)
+}
+
 impl Jojobot {
     pub(crate) async fn status_bar_candidate(&self, sid: Option<&str>) -> StatusBar {
         let mut bar = serde_json::Map::new();
@@ -192,16 +239,7 @@ impl Jojobot {
                 None => jojobot_domain::session::NEVER_TOLD,
             },
         };
-        (at > told).then(|| {
-            serde_json::json!({
-                "by": by.as_str(),
-                "at": at.to_string(),
-                "read_with": {
-                    "verb": "recall",
-                    "arguments": { "subject": asking.bot.as_str(), "charter": true },
-                },
-            })
-        })
+        (at > told).then(|| charter_notice(by.as_str(), at, asking.bot.as_str()))
     }
 
     /// **The box a bot owns**, found by its owner rather than by its name.
@@ -271,18 +309,7 @@ impl Jojobot {
             .await
             .ok()
             .and_then(|fields| fields.get(jojobot_domain::memory::REPORTS_TO).cloned());
-        let tell = match &manager {
-            Some(manager) => format!("tell {manager} with post_message"),
-            None => "tell the person who runs you".to_string(),
-        };
-        Some(serde_json::json!({
-            "read_and_not_closed": owed,
-            "say": format!(
-                "You hold {owed} messages you have read and not closed. Close the ones you \
-                 acted on with one mark_processed call naming message_ids. If this many is real \
-                 work you cannot get through, {tell}."
-            ),
-        }))
+        Some(pile_notice(owed, manager.as_deref()))
     }
 
     /// **What is genuinely waiting for a bot in its own box, right now** — the

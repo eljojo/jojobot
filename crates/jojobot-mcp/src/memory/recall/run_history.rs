@@ -18,9 +18,7 @@ pub(super) fn fit_run_histories(body: &mut serde_json::Value, traced: &str, page
         return;
     };
     let mut objects = std::mem::take(objects);
-    let rest = crate::answer::served_len(body)
-        + crate::answer::STATUS_BAR_ROOM
-        + crate::answer::widest_not_shown("objects");
+    let rest = crate::answer::served_len(body) + crate::answer::widest_not_shown("objects");
     let skip = paged.unwrap_or(0);
     let what = if traced == jojobot_domain::session::history::JOURNAL {
         "wordings"

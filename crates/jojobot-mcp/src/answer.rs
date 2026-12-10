@@ -54,10 +54,6 @@ pub(crate) fn refuse<R: RefusalOutput>(
     R::from_refusal(compose_core(extra))
 }
 
-pub(crate) fn read_ceiling(budget: compose::Budget) -> usize {
-    budget.ceiling.saturating_sub(STATUS_BAR_ROOM)
-}
-
 pub(crate) use crate::settings::budget;
 
 /// Codes owned by context constructors rather than an error enum.
@@ -635,13 +631,6 @@ impl Jojobot {
         self.counting.add_served(caller.sid.as_str(), chars, day);
     }
 }
-
-/// **The room an answer keeps for what `finish` adds after the verb has
-/// counted its own text**: the status bar. A verb that fills a collection
-/// against the answer ceiling subtracts this along with the rest of its answer,
-/// so the answer that reaches the client is under the ceiling and not merely
-/// the verb's part of it.
-pub(crate) const STATUS_BAR_ROOM: usize = 200;
 
 /// **What an answer says of the items it did not carry**: how many, and the one
 /// argument that reads them. Every list that fills against the ceiling

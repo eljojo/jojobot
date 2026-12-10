@@ -41,6 +41,17 @@ pub fn validate_new_handle(id: &EntityId) -> Result<(), MemoryError> {
     Ok(())
 }
 
+/// Bound new spellings without changing the parsing of existing handles.
+pub fn validate_minted_slug(id: &EntityId) -> Result<(), MemoryError> {
+    let length = id.slug().chars().count();
+    if length > MAX_SLUG_CHARS {
+        return Err(MemoryError::InvalidEntity(format!(
+            "a new handle's slug may be {MAX_SLUG_CHARS} characters and '{id}' has {length}"
+        )));
+    }
+    Ok(())
+}
+
 /// Validate an entity id before it is written anywhere. Ids are **structured**
 /// (`kind:slug`, slug `[a-z0-9-]+`), never free text — so an adversarial
 /// subject can neither forge markdown nor invent a kind. This is the primary
