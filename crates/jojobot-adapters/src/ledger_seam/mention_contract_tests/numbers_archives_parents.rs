@@ -219,8 +219,9 @@ async fn a_childs_parent_pointer_follows_a_rename() {
     );
 
     // **A new thing at the vacated handle does not adopt the child.**
-    // The vacated handle is a former name of the renamed thing, which is a bot's
-    // to insist on with a reason.
+    // The renamed thing keeps its name, "Contract Parent Was", which slugs to the
+    // vacated handle's own slug under another kind. The name screen blocks the
+    // newcomer for that, and the writer insists with a reason.
     let wanted = NewEntity::new(was.clone(), "Wiggum", "the roster");
     let jojobot_domain::memory::Guarded::Blocked {
         attempted,
@@ -231,7 +232,7 @@ async fn a_childs_parent_pointer_follows_a_rename() {
         .await
         .expect("the newcomer is answered")
     else {
-        panic!("a former handle is screened");
+        panic!("a name that slugs to this handle under another kind is screened");
     };
     harness
         .writes
