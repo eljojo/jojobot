@@ -110,6 +110,8 @@ async fn the_notes_of_a_single_write_are_layers_and_not_body() {
         "hint",
     ];
     is_a_layer(&handed, &served, &notes);
+    // The teaching lines are layers too, the dependency read's among them.
+    is_a_layer(&handed, &served, &["teaching"]);
 
     let (handed, served) = single_write(
         &handler,
