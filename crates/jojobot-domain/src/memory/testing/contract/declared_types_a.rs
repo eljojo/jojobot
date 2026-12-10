@@ -66,7 +66,7 @@ pub async fn a_type_with_no_keys_is_refused_and_writes_nothing(store: &LogMemory
 /// **A shipped write landing on a caller's own declaration is not a refusal,
 /// and it is not silent either.**
 ///
-/// [`a_shipped_type_refuses_a_callers_redeclaration`] covers the direction
+/// `only_a_callers_declaration_over_a_shipped_type_is_refused` covers the direction
 /// `guard_replacement` closes: a caller cannot write over a type the
 /// software ships. This is the other direction, which that guard never
 /// checked and still does not — the software's own write replaces a
