@@ -2876,3 +2876,51 @@ async fn the_histories_of_a_thing_hold_each_claims_writes_and_a_ghost_is_a_miss(
         "{ghost:?}"
     );
 }
+
+/// **Each version of a thing says when it was written and by which session**, and
+/// a handle that names nothing is a miss rather than an empty history.
+#[tokio::test]
+async fn an_entity_history_dates_each_version_and_misses_a_ghost() {
+    let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
+    let thing = EntityId("thing:alpha".into());
+    writes
+        .add_entity(NewEntity {
+            session: Some("s001".into()),
+            ..NewEntity::new(thing.clone(), "Alpha", "fixture")
+        })
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    writes
+        .update_entity(
+            &thing,
+            EntityPatch {
+                name: Some("Beta".into()),
+                session: Some("s002".into()),
+                ..EntityPatch::default()
+            },
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+
+    let versions = reads.entity_history(&thing).await.unwrap();
+    assert_eq!(
+        versions
+            .iter()
+            .map(|version| version.session.clone().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        ["s001", "s002"]
+    );
+    assert!(
+        versions.iter().all(|version| version.written_at.is_some()),
+        "{versions:?}"
+    );
+    let ghost = reads.entity_history(&EntityId("thing:omega".into())).await;
+    assert!(
+        matches!(ghost, Err(MemoryError::UnknownEntity { .. })),
+        "{ghost:?}"
+    );
+}
