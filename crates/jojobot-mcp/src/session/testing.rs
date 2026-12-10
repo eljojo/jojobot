@@ -9,6 +9,7 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::SpySearch;
+use jojobot_adapters::testing::log_harness::LogHarness;
 
 use jojobot_domain::session::Sid;
 use std::sync::Mutex;
@@ -382,36 +383,10 @@ impl jojobot_domain::log::LogStore for FaultsAppendsNaming {
     }
 }
 
-/// **A world over a log store the case wraps**, declaring the shipped kinds and no keys
-/// for them, as [`Served::bare`] does. The boot goes through the store too.
-// TEMPORARY(9.3.6) `q-935-s6-migrate-mcp`: this goes when the harness has a constructor that
-// serves a world over a log store of the case's own (`Served::over` wraps the write port).
-pub(crate) fn served_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -> Served {
-    use jojobot_adapters::testing::log_harness::LogHarness;
-    let harness = std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("a runtime for the boot")
-                    .block_on(LogHarness::boot_over_store_at(
-                        jojobot_domain::clock::Clock::Real,
-                        store,
-                        &jojobot_domain::memory::owned::Provisions::default(),
-                        &[],
-                    ))
-            })
-            .join()
-            .expect("the boot of the served stack does not panic")
-    });
-    Served::of(harness)
-}
-
 /// **The plain handler over a log store the case wraps**: the world declares the shipped
 /// kinds and no keys for them, as [`Served::bare`] does.
-pub(crate) fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -> Jojobot {
-    let served = served_over_store(store);
+pub(crate) async fn handler_over_store(store: Arc<dyn jojobot_domain::log::LogStore>) -> Jojobot {
+    let served = Served::of(LogHarness::bare_over_store(store).await);
     Jojobot::new(
         served.ports(),
         Arc::new(SpySearch::default()),

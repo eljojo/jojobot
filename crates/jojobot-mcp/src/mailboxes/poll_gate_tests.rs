@@ -11,6 +11,7 @@
 //! `settled()` is compiled for tests only, so a mutation that makes the poll wait for its
 //! renewal does not build.
 
+use jojobot_adapters::testing::log_harness::LogHarness;
 use std::sync::Arc;
 
 #[allow(unused_imports)]
@@ -53,11 +54,11 @@ impl Gate {
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::Jojobot;
-use crate::harness::{assert_lease_was_held, json_of, make_bot, run_name, sid_of};
+use crate::harness::{Served, assert_lease_was_held, json_of, make_bot, run_name, sid_of};
 use crate::mailboxes::read_mailbox::ReadMailboxArgs;
 use crate::memory::testing::SpySearch;
 use crate::orientation::OrientArgs;
-use crate::session::testing::{Fault, FaultsAppendsNaming, served_over_store};
+use crate::session::testing::{Fault, FaultsAppendsNaming};
 use rmcp::handler::server::wrapper::Parameters;
 
 /// One world: a store whose writes to one thing wait for a gate, which holds the one writer
@@ -73,10 +74,10 @@ struct World {
 }
 
 impl World {
-    fn new() -> Self {
+    async fn new() -> Self {
         let store = FaultsAppendsNaming::new();
         Self {
-            served: served_over_store(store.clone()),
+            served: Served::of(LogHarness::bare_over_store(store.clone()).await),
             store,
             gate: Arc::default(),
             entered: Arc::default(),
@@ -222,7 +223,7 @@ async fn until_renewed(world: &World, count: usize) {
 #[tokio::test]
 async fn a_poll_answers_while_the_gate_is_held_and_the_lease_renews_after() {
     for counts_only in [true, false] {
-        let world = World::new();
+        let world = World::new().await;
         let holder = world.claimed().await;
         world.hold_the_writer().await;
         let server = world.at(2000);
@@ -257,7 +258,7 @@ async fn settled_soon(server: &Jojobot) {
 /// first (held to 4700) had run out by then.
 #[tokio::test]
 async fn a_poll_renews_again_after_the_renewal_before_it_has_finished() {
-    let world = World::new();
+    let world = World::new().await;
     let holder = world.claimed().await;
 
     let first = world.at(2000);
@@ -281,7 +282,7 @@ async fn a_poll_renews_again_after_the_renewal_before_it_has_finished() {
 /// **Two polls while the renewal waits start one renewal**, not two racing.
 #[tokio::test]
 async fn two_polls_in_a_row_start_one_renewal() {
-    let world = World::new();
+    let world = World::new().await;
     let holder = world.claimed().await;
     world.hold_the_writer().await;
     let server = world.at(2000);
@@ -300,7 +301,7 @@ async fn two_polls_in_a_row_start_one_renewal() {
 /// connection, start one renewal between them** while the first is running.
 #[tokio::test]
 async fn polls_from_two_handlers_start_one_renewal() {
-    let world = World::new();
+    let world = World::new().await;
     let holder = world.claimed().await;
     world.hold_the_writer().await;
     let first = world.at(2000);
@@ -318,7 +319,7 @@ async fn polls_from_two_handlers_start_one_renewal() {
 /// **A renewal that hangs is cut off**, so the poll after it starts a new one.
 #[tokio::test]
 async fn a_hung_renewal_is_cut_off_at_its_timeout() {
-    let world = World::new();
+    let world = World::new().await;
     let holder = world.claimed().await;
     world.hold_the_writer().await;
     let server = world.at(2000);
@@ -356,7 +357,7 @@ async fn a_delayed_or_skipped_renewal_is_logged_at_debug_and_not_answered() {
             Ok(())
         }
     }
-    let world = World::new();
+    let world = World::new().await;
     let holder = world.claimed().await;
     world.hold_the_writer().await;
     let server = world.at(2000);

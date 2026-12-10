@@ -212,6 +212,11 @@ impl LogHarness {
         .await
     }
 
+    /// A world with shipped kinds and no declared keys over the case's own store.
+    pub async fn bare_over_store(store: Arc<dyn LogStore>) -> LogHarness {
+        Self::boot_over_store_at(Clock::Real, store, &Provisions::default(), &[]).await
+    }
+
     /// **[`LogHarness::boot_at`] over whatever the seam wraps.** A case that fails an append,
     /// or delays one, hands a [`LogStore`] of its own that forwards to an in-memory log and
     /// misbehaves where it wants; the seam reads and appends through it, and the boot's own

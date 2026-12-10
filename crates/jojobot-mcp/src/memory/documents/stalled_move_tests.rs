@@ -8,6 +8,7 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
+use jojobot_adapters::testing::log_harness::LogHarness;
 
 /// The address of the record of `document` whose words are `first_line`, read in
 /// as many parts as `recall` needs.
@@ -55,7 +56,7 @@ async fn a_move_behind_a_section_whose_move_stopped_after_its_heading_does_not_p
     }
     let text = format!("# Small\n\nsmall\n\n{big}# Last\n\nend\n");
     let store = crate::session::testing::FaultsAppendsNaming::new();
-    let healthy = crate::session::testing::handler_over_store(store.clone());
+    let healthy = crate::session::testing::handler_over_store(store.clone()).await;
     ensure(&healthy, "document:alpha").await;
     let put = json_of(
         &healthy
@@ -183,7 +184,7 @@ async fn a_move_under_an_id_that_stops_partway_names_the_parts_that_landed() {
     }
     let text = format!("# Small\n\nsmall\n\n{big}# Last\n\nend\n");
     let store = crate::session::testing::FaultsAppendsNaming::new();
-    let world = crate::session::testing::served_over_store(store.clone());
+    let world = Served::of(LogHarness::bare_over_store(store.clone()).await);
     let healthy = handler_on(&world).with_requests(world.requests());
     // A request is a bot's: the ledger refuses a spend by a bot the world does not hold.
     make_bot(&healthy, "otto").await;

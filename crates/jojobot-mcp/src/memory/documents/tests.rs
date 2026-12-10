@@ -989,7 +989,7 @@ async fn a_move_that_stops_partway_is_finished_by_sending_it_again() {
     }
     let text = format!("{big}# Last\n\nend\n");
     let store = crate::session::testing::FaultsAppendsNaming::new();
-    let healthy = crate::session::testing::handler_over_store(store.clone());
+    let healthy = crate::session::testing::handler_over_store(store.clone()).await;
     put_ok(&healthy, "document:alpha", &text).await;
     let big_head = address_of(&healthy, "document:alpha", "# Big").await;
     let last = address_of(&healthy, "document:alpha", "# Last").await;

@@ -6,6 +6,7 @@
 use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
+use jojobot_adapters::testing::log_harness::LogHarness;
 use std::sync::Arc;
 
 /// A handler whose store takes the first edit and refuses every one after it.
@@ -147,7 +148,7 @@ async fn a_forward_move_resent_without_an_id_writes_the_leads_the_first_call_pla
     assert_eq!(expected, MOVED, "the clean move reads as the literal does");
 
     let store = crate::session::testing::FaultsAppendsNaming::new();
-    let healthy = crate::session::testing::handler_over_store(store.clone());
+    let healthy = crate::session::testing::handler_over_store(store.clone()).await;
     assert_eq!(
         stalled_then_resent(
             &healthy,
@@ -288,7 +289,7 @@ async fn sent_under_an_id(
 async fn a_move_that_ended_what_was_owed_and_stopped_takes_the_due_moment_off_on_the_resend() {
     let text = "# Alpha\nfirst\n# Beta\nsecond\n# Gamma\nthird\n# Delta\nfourth\n";
     let store = crate::session::testing::FaultsAppendsNaming::new();
-    let world = crate::session::testing::served_over_store(store.clone());
+    let world = Served::of(LogHarness::bare_over_store(store.clone()).await);
     let healthy = handler_on(&world).with_requests(world.requests());
     // A request is a bot's: the ledger refuses a spend by a bot the world does not hold.
     make_bot(&healthy, "otto").await;

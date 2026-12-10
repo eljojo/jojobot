@@ -693,6 +693,7 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::orientation::start_here::OrientArgs;
+    use jojobot_adapters::testing::log_harness::LogHarness;
     use rmcp::handler::server::wrapper::Parameters;
     use std::sync::Arc;
     use std::time::Duration;
@@ -908,7 +909,7 @@ mod tests {
     #[tokio::test]
     async fn failed_code_delivery_reports_a_cleanup_write_failure() {
         let fault = crate::session::testing::FaultsAppendsNaming::new();
-        let served = crate::session::testing::served_over_store(fault.clone());
+        let served = Served::of(LogHarness::bare_over_store(fault.clone()).await);
         let port = served.writer().family_port();
         let serial = served.writer().serial();
         let mut jojobot = instance_over(served).await;
@@ -1173,7 +1174,7 @@ mod tests {
     async fn a_code_that_cannot_be_spent_displaces_nobody() {
         let fault = crate::session::testing::FaultsAppendsNaming::new();
         let jojobot =
-            instance_over(crate::session::testing::served_over_store(fault.clone())).await;
+            instance_over(Served::of(LogHarness::bare_over_store(fault.clone()).await)).await;
         let mut plain = boot_with_code("gamma", "none", "none");
         plain.challenge = None;
         plain.code = None;

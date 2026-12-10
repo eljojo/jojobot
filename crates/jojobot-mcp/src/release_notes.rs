@@ -986,9 +986,10 @@ mod tests {
     /// or with the write still failing. The ledger is then written from the box.
     #[tokio::test]
     async fn a_note_sent_while_the_ledger_write_failed_is_not_sent_again() {
-        use crate::session::testing::{Fault, FaultsAppendsNaming, served_over_store};
+        use crate::session::testing::{Fault, FaultsAppendsNaming};
+        use jojobot_adapters::testing::log_harness::LogHarness;
         let store = FaultsAppendsNaming::new();
-        let memory = served_over_store(store.clone());
+        let memory = Served::of(LogHarness::bare_over_store(store.clone()).await);
         let mailboxes: Arc<Mail> = memory.mail.clone();
         let homer = a_bot(&memory, &mailboxes, "homer").await;
         let told: BTreeSet<String> = ["tick".to_string()].into();
