@@ -163,6 +163,114 @@ async fn a_live_merge_keeps_six_literal_versions_after_a_later_claim() {
     assert_eq!(versions[5].written_at, Some(merge_stamp));
 }
 
+/// **A fold of a fold is in both histories.** The survivor holds every version of
+/// the things folded into it at any depth, in the order written. A child of the
+/// first thing folded gains a version at each fold that serves it under a new
+/// parent. A thing nothing was folded into holds only its own.
+/// Sabotage: version only the children filed directly under the folded thing.
+#[tokio::test]
+async fn a_second_fold_versions_the_child_the_first_one_moved() {
+    use crate::memory::{EntityPatch, EntityVersion, NewEntity};
+    let (writes, reads, _) = crate::memory::testing::state_log::state_log();
+    let id = |handle: &str| EntityId(handle.into());
+    for (handle, name, parent, session) in [
+        ("bot:beta", "Beta", None, "run-bot"),
+        ("person:homer", "Homer", None, "run-keep"),
+        ("person:bart", "Bart", None, "run-dup"),
+        ("person:lisa", "Lisa", None, "run-old"),
+        ("work:gamma", "Gamma", Some("person:lisa"), "run-child"),
+        ("work:delta", "Delta", None, "run-lone"),
+    ] {
+        writes
+            .add_entity(NewEntity {
+                parent: parent.map(id),
+                session: Some(session.into()),
+                ..NewEntity::new(id(handle), name, "fixture")
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    writes
+        .update_entity(
+            &id("person:bart"),
+            EntityPatch {
+                name: Some("Bart epsilon".into()),
+                session: Some("run-rename".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    for (folded, into, session) in [
+        ("person:lisa", "person:bart", "run-first-fold"),
+        ("person:bart", "person:homer", "run-second-fold"),
+    ] {
+        writes
+            .merge(
+                &id(folded),
+                &id(into),
+                Some("filed twice"),
+                jiff::civil::date(2026, 4, 2),
+                &id("bot:beta"),
+                Some(session),
+            )
+            .await
+            .unwrap();
+    }
+    let rows = |versions: &[EntityVersion]| -> Vec<(usize, String, String, Option<String>)> {
+        versions
+            .iter()
+            .map(|v| {
+                (
+                    v.ordinal,
+                    v.thing.to_string(),
+                    v.session.clone().unwrap_or_default(),
+                    v.snapshot
+                        .as_ref()
+                        .and_then(|s| s.parent.as_ref())
+                        .map(ToString::to_string),
+                )
+            })
+            .collect()
+    };
+    let row = |ordinal: usize, thing: &str, session: &str, parent: Option<&str>| {
+        (
+            ordinal,
+            thing.to_string(),
+            session.to_string(),
+            parent.map(ToString::to_string),
+        )
+    };
+
+    let survivor = reads.entity_history(&id("person:homer")).await.unwrap();
+    assert_eq!(
+        rows(&survivor),
+        vec![
+            row(1, "person:homer", "run-keep", None),
+            row(2, "person:bart", "run-dup", None),
+            row(3, "person:lisa", "run-old", None),
+            row(4, "person:bart", "run-rename", None),
+            row(5, "person:lisa", "run-first-fold", None),
+            row(6, "person:bart", "run-second-fold", None),
+        ]
+    );
+    let child = reads.entity_history(&id("work:gamma")).await.unwrap();
+    assert_eq!(
+        rows(&child),
+        vec![
+            row(1, "work:gamma", "run-child", Some("person:lisa")),
+            row(2, "work:gamma", "run-first-fold", Some("person:bart")),
+            row(3, "work:gamma", "run-second-fold", Some("person:homer")),
+        ]
+    );
+    let lone = reads.entity_history(&id("work:delta")).await.unwrap();
+    assert_eq!(rows(&lone), vec![row(1, "work:delta", "run-lone", None)]);
+}
+
 fn things() -> Vec<ClaimEvent> {
     ["work:alpha", "work:beta"]
         .into_iter()
