@@ -902,7 +902,7 @@ pub(crate) fn unreadable_things_json(unreadable: &[(EntityId, MemoryError)]) -> 
 /// under `unreadable`, each with the error, and nothing else. `None` when the
 /// error is no damage or names no thing, so the caller answers it as it
 /// answers any other refusal.
-fn damaged_things_unreadable(error: &MemoryError) -> Option<serde_json::Value> {
+fn damaged_things_unreadable(error: &MemoryError) -> Option<crate::answer::compose::Answer> {
     let MemoryError::StoredDamage { things, .. } = error else {
         return None;
     };
@@ -913,7 +913,13 @@ fn damaged_things_unreadable(error: &MemoryError) -> Option<serde_json::Value> {
         .iter()
         .map(|thing| (thing.clone(), error.clone()))
         .collect();
-    Some(serde_json::json!({ "unreadable": unreadable_things_json(&named) }))
+    Some(crate::answer::compose::Answer::new(
+        serde_json::json!({}),
+        vec![crate::answer::compose::Layer::core(
+            "unreadable",
+            unreadable_things_json(&named),
+        )],
+    ))
 }
 
 /// **The handle a view is named by**, whether the call sent the whole handle or
@@ -1643,7 +1649,7 @@ fn fit_recall(
     // and the notes about details are said off the objects the page keeps.
     let built_on = body.get("built_on").cloned();
     let mut clean = serde_json::json!({ "objects": window.clone() });
-    wire::say_details_left_out(&mut clean, wire::Marks::Take);
+    let _ = wire::detail_layers(&mut clean);
     let items = clean["objects"]
         .as_array()
         .expect("the objects of the window")
@@ -1665,12 +1671,11 @@ fn fit_recall(
         if let Some(built_on) = &built_on {
             kept["built_on"] = built_on.clone();
         }
-        wire::say_details_left_out(&mut kept, wire::Marks::Take);
         for key in wire::DETAIL_NOTE_KEYS {
-            match kept.get(key) {
-                Some(note) => frame.insert((*key).into(), note.clone()),
-                None => frame.remove(*key),
-            };
+            frame.remove(*key);
+        }
+        for layer in wire::detail_layers(&mut kept) {
+            layer.write_scalar_into(frame);
         }
         if frame.contains_key("past_the_end") || (offset > 0 && total == 0) {
             let words = format!(
@@ -2206,7 +2211,6 @@ type FillSessionProseFuture<'a> = std::pin::Pin<
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall.
     pub(crate) async fn recall(
         &self,
         Parameters(args): Parameters<RecallArgs>,
@@ -2833,7 +2837,9 @@ impl Jojobot {
             // thing gets when the call selected others beside it (rule 130).
             Err(damage) => {
                 return match damaged_things_unreadable(&damage) {
-                    Some(body) => json_result(&body),
+                    Some(answer) => json_result(
+                        &super::receipt_owner::TeachingSelection::answer(answer).before_delivery(),
+                    ),
                     None => self.recall_declined(through_view(damage)).await,
                 };
             }
@@ -3096,7 +3102,12 @@ impl Jojobot {
                         Some(lineage)
                     }
                     Err(e) => match damaged_things_unreadable(&e) {
-                        Some(body) => return json_result(&body),
+                        Some(answer) => {
+                            return json_result(
+                                &super::receipt_owner::TeachingSelection::answer(answer)
+                                    .before_delivery(),
+                            );
+                        }
                         None => return memory_declined("recall", e),
                     },
                 }
@@ -3496,7 +3507,7 @@ impl Jojobot {
                 .cloned()
                 .collect()
         };
-        let mut body = serde_json::json!({
+        let body = serde_json::json!({
             "count": found.len(),
             "built_on": standing_on,
             "record_history_unreached": unreached,
@@ -3731,7 +3742,7 @@ impl Jojobot {
                     );
                     // **A run's chronology is its prose**, and a run that has
                     // written a beat has some. Marked here, counted once for the
-                    // answer by `say_details_left_out`. A bot's page is its
+                    // answer by `wire::detail_layers`. A bot's page is its
                     // charter, which says it was left out on the object itself.
                     if !asked_prose
                         && o.entity.id.kind() == Some(EntityKind::SESSION)
@@ -3893,23 +3904,35 @@ impl Jojobot {
                 })
                 .collect::<Vec<_>>(),
         });
+        use crate::answer::compose::{Kind, Layer, Tier};
+        let mut read_layers = Vec::new();
+        let note = |name, body| Layer::new(name, Kind::Note, Tier::Medium, "recall", body);
         if !unreadable.is_empty() {
-            body["unreadable"] = unreadable_things_json(&unreadable);
+            read_layers.push(Layer::core(
+                "unreadable",
+                unreadable_things_json(&unreadable),
+            ));
         }
         if let Some(board) = board {
-            body["board"] = serde_json::to_value(board).expect("board metadata serializes");
+            read_layers.push(Layer::core(
+                "board",
+                serde_json::to_value(board).expect("board metadata serializes"),
+            ));
         }
         if readiness_asked.is_some()
             && let Some(root) = query.select.subject.as_ref()
         {
             match crate::memory::needs::block_of(&self.reads, root).await {
-                Ok(Some(block)) => body["dependencies"] = block,
+                Ok(Some(block)) => read_layers.push(Layer::core("dependencies", block)),
                 Ok(None) => {}
                 Err(e) => return memory_declined("recall", e),
             }
         }
         if !hidden_working_on.is_empty() && wants_key(narrowing, "working_on") {
-            body["working_on_note"] = super::working_on::hidden_note(&hidden_working_on).into();
+            read_layers.push(note(
+                "working_on_note",
+                super::working_on::hidden_note(&hidden_working_on).into(),
+            ));
         }
         // **What a read that names keys left out is said here, once**, not on
         // every row; the argument that returns each is named beside it.
@@ -3932,18 +3955,21 @@ impl Jojobot {
                 .into_iter()
                 .filter(|key| !narrowing.wants(key))
                 .collect();
-            body["narrowed"] = narrowed_note(
-                narrowing.keys,
-                if found.is_empty() {
-                    &[]
-                } else {
-                    &identity_left_out
-                },
-                &held.left_out_keys,
-                !include.facts && held.any_record,
-                !ships_held,
-                !args.backing.unwrap_or(false) && held.any_field,
-            );
+            read_layers.push(Layer::core(
+                "narrowed",
+                narrowed_note(
+                    narrowing.keys,
+                    if found.is_empty() {
+                        &[]
+                    } else {
+                        &identity_left_out
+                    },
+                    &held.left_out_keys,
+                    !include.facts && held.any_record,
+                    !ships_held,
+                    !args.backing.unwrap_or(false) && held.any_field,
+                ),
+            ));
         }
         // **An empty selection names what it looked through.** A filter that
         // matched nothing and a store with nothing look the same to a caller,
@@ -4015,12 +4041,15 @@ impl Jojobot {
                     "{own_runs_excluded} of your own runs, which the filters do not match"
                 ));
             }
-            body["searched"] = crate::answer::population_line(
-                &looked,
-                &left_out,
-                "drop a filter, or call search with the words a record would use",
-            )
-            .into();
+            read_layers.push(Layer::core(
+                "searched",
+                crate::answer::population_line(
+                    &looked,
+                    &left_out,
+                    "drop a filter, or call search with the words a record would use",
+                )
+                .into(),
+            ));
         }
         // **A filter on the thing that selected nothing says the other scope
         // exists.** A key a claim holds as one of its own `fields` is held by no
@@ -4034,14 +4063,16 @@ impl Jojobot {
                 .flatten()
                 .any(|filter| filter.scope.as_deref() != Some("record"))
         {
-            body["scope_note"] =
+            read_layers.push(note(
+                "scope_note",
                 "a key filter asks what the THING holds, and a key a claim holds as one \
                  of its own `fields` is held by no thing: to find a claim by it, ask again with \
                  `scope: record`"
-                    .into();
+                    .into(),
+            ));
         }
         if own_runs_excluded > 0 {
-            body["own_runs_excluded"] = own_runs_excluded.into();
+            read_layers.push(Layer::core("own_runs_excluded", own_runs_excluded.into()));
         }
         // **An answer that holds something and left something out says how to
         // get it.** The counts say that archived or merged-away entities are
@@ -4062,24 +4093,27 @@ impl Jojobot {
                      one and merged_into names where it went"
                 ));
             }
-            body["excluded_note"] = routes.join("; ").into();
+            read_layers.push(note("excluded_note", routes.join("; ").into()));
         }
         // **A call naming no kind judges each object by its own kind's
         // declaration**, so an object whose kind does not license a comparison
         // is not matched. Never a silent shrink: the answer counts what it
         // lost by kind and says what to declare.
         if !unlicensed.is_empty() {
-            body["left_out_unlicensed"] = unlicensed
-                .iter()
-                .map(|u| {
-                    serde_json::json!({
-                        "kind": u.kind,
-                        "count": u.count,
-                        "because": u.because,
+            read_layers.push(Layer::core(
+                "left_out_unlicensed",
+                unlicensed
+                    .iter()
+                    .map(|u| {
+                        serde_json::json!({
+                            "kind": u.kind,
+                            "count": u.count,
+                            "because": u.because,
+                        })
                     })
-                })
-                .collect::<Vec<_>>()
-                .into();
+                    .collect::<Vec<_>>()
+                    .into(),
+            ));
         }
         // **An ordering that read a key as text although its values parse as
         // numbers or dates owes the caller the line saying so**: ten sorts before
@@ -4088,18 +4122,21 @@ impl Jojobot {
         if let (Some(asked), Some(ordered)) = (args.order.as_ref(), ordered)
             && ordered.read_as_text_though_it_looks_otherwise
         {
-            body["order_note"] = format!(
-                "'{}' was ordered as text, so 10 comes before 2: no type declares it a number \
+            read_layers.push(note(
+                "order_note",
+                format!(
+                    "'{}' was ordered as text, so 10 comes before 2: no type declares it a number \
                  or a date. Declare one with declare_type to order it as one",
-                asked.key.trim()
-            )
-            .into();
+                    asked.key.trim()
+                )
+                .into(),
+            ));
         }
         // **A thread's archived decisions are named, not shown.** The decisions in
         // front are the standing ones; one that was replaced is archived with its
         // reason and still answers by its own handle.
         if !decisions_archived.is_empty() {
-            body["decisions_archived"] = serde_json::json!({
+            let mut archived = serde_json::json!({
                 "handles": decisions_archived.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
                 "how_to_proceed": "recall one of these handles to read it, with the reason it \
                                    was archived",
@@ -4107,7 +4144,7 @@ impl Jojobot {
             // **A replaced decision is counted as replaced and leads to the one that
             // replaced it.**
             if !decisions_replaced.is_empty() {
-                body["decisions_archived"]["replaced"] = serde_json::json!({
+                archived["replaced"] = serde_json::json!({
                     "count": decisions_replaced.len(),
                     "by": decisions_replaced
                         .iter()
@@ -4115,6 +4152,7 @@ impl Jojobot {
                         .collect::<serde_json::Map<String, serde_json::Value>>(),
                 });
             }
+            read_layers.push(Layer::core("decisions_archived", archived));
         }
         // Said as notes of the composed answer, after the data, so the budget
         // ranks them.
@@ -4151,12 +4189,15 @@ impl Jojobot {
             .chain(asked_fits.iter().filter(|_| nothing_reached))
             .collect();
         if !described.is_empty() {
-            body["type_keys"] = serde_json::Value::Array(
-                described
-                    .into_iter()
-                    .map(crate::memory::wire::declared_type_json)
-                    .collect(),
-            );
+            read_layers.push(Layer::core(
+                "type_keys",
+                serde_json::Value::Array(
+                    described
+                        .into_iter()
+                        .map(crate::memory::wire::declared_type_json)
+                        .collect(),
+                ),
+            ));
         }
         // **The first empty read of a type the software ships says that reading
         // again finds nothing, and where to keep what the session worked out.**
@@ -4180,19 +4221,23 @@ impl Jojobot {
         // it can see of them.** Say how to read its own, because "withheld" on
         // its own does not.
         if caller.is_none() && (wants_sessions || wants_usage) {
-            body["withheld_note"] =
-                serde_json::json!(no_sid_note(if wants_sessions { "run" } else { "week" }));
+            read_layers.push(note(
+                "withheld_note",
+                serde_json::json!(no_sid_note(if wants_sessions { "run" } else { "week" })),
+            ));
         }
         if !marks_asked.is_empty() {
-            body["keys_note"] = serde_json::json!(format!(
-                "{} describe their own claim and never fold onto the thing, so no object carries \
+            read_layers.push(note("keys_note",
+                serde_json::json!(format!(
+                    "{} describe their own claim and never fold onto the thing, so no object carries \
                  them under fields. Their values live on the claim: recall again with facts: \
                  true to read them there, or filter with a fields entry whose scope is record.",
-                marks_asked
-                    .iter()
-                    .map(|key| format!("`{key}`"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                    marks_asked
+                        .iter()
+                        .map(|key| format!("`{key}`"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )),
             ));
         }
         // **Reading its own charter is what ends the notice that it changed.** A
@@ -4269,8 +4314,13 @@ impl Jojobot {
         primary.extend(empty_type_layers);
         // **The notes ride the composed answer after the data**, so at the edge
         // of the ceiling a teaching gives way before a record does.
-        let notes: Vec<crate::answer::compose::Layer> =
-            primary.into_iter().chain(displaced_layers).collect();
+        let read_names: std::collections::BTreeSet<_> =
+            read_layers.iter().map(|layer| layer.name).collect();
+        let notes: Vec<crate::answer::compose::Layer> = read_layers
+            .into_iter()
+            .chain(primary)
+            .chain(displaced_layers)
+            .collect();
         let domains = notes
             .iter()
             .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
@@ -4283,7 +4333,6 @@ impl Jojobot {
             domains,
             move |untaught, layers, finish| {
                 crate::settings::CALL_BUDGET.sync_scope(setting, || {
-                    let original = &body;
                     let note_layers: Vec<_> = notes
                         .iter()
                         .filter(|layer| {
@@ -4294,42 +4343,43 @@ impl Jojobot {
                         })
                         .cloned()
                         .collect();
-                    let mandatory_layers: Vec<_> = layers
-                        .iter()
-                        .filter(|layer| {
-                            (layer.kind == crate::answer::compose::Kind::Core
-                                || layer.outside_budget)
-                                && layer.items.is_none()
-                        })
-                        .cloned()
-                        .collect();
-                    let mut mandatory = serde_json::json!({});
-                    crate::answer::write_legacy_layers(&mut mandatory, mandatory_layers.clone());
-                    let mandatory = mandatory.as_object().expect("mandatory fields");
-                    let restore_layers = |body: &mut serde_json::Value| {
-                        for key in mandatory.keys() {
-                            match original.get(key) {
-                                Some(value) => body[key] = value.clone(),
-                                None => {
-                                    body.as_object_mut().expect("a recall body").remove(key);
-                                }
-                            }
-                        }
-                    };
-                    // Inner pages retain raw records. Each trial is measured as
-                    // the same complete, finished answer the caller receives.
-                    let measure = |trial: &serde_json::Value| {
-                        let mut trial = trial.clone();
-                        restore_layers(&mut trial);
-                        wire::say_details_left_out(&mut trial, wire::Marks::Take);
-                        trial
+                    let native = |mut body: serde_json::Value,
+                                  page: Option<Layer>,
+                                  reserve_read_notes: bool| {
+                        let picture = body
                             .as_object_mut()
-                            .expect("a recall trial")
+                            .expect("recall candidates")
+                            .remove("dependencies")
+                            .map(|picture| Layer::core("dependencies", picture));
+                        let details = wire::detail_layers(&mut body);
+                        body.as_object_mut()
+                            .expect("recall candidates")
                             .remove(crate::answer::compose::OVER_BUDGET_KEY);
+                        let parts = details
+                            .into_iter()
+                            .chain(page)
+                            .chain(picture)
+                            .chain(
+                                note_layers
+                                    .iter()
+                                    .filter(|layer| layer.name != "dependencies")
+                                    .cloned()
+                                    .map(|mut layer| {
+                                        layer.outside_budget |=
+                                            reserve_read_notes && read_names.contains(layer.name);
+                                        layer
+                                    }),
+                            )
+                            .collect();
+                        crate::answer::compose::Answer::new(body, parts)
+                            .with_layers(layers)
+                            .with_finisher(finish)
+                    };
+                    // A fit cannot spend a read disclosure's room on more facts.
+                    // The reservation still pays its layer cost; delivery uses the requested allowance.
+                    let measure = |trial: &serde_json::Value| {
                         let composed = crate::answer::compose::compose(
-                            &crate::answer::compose::Answer::new(trial, note_layers.clone())
-                                .with_layers(layers)
-                                .with_finisher(finish),
+                            &native(trial.clone(), None, true),
                             crate::settings::budget(),
                             &std::collections::BTreeSet::new(),
                         );
@@ -4338,9 +4388,14 @@ impl Jojobot {
                             .unwrap_or_else(|| crate::answer::served_len(&composed.served))
                     };
                     let mut body = body.clone();
-                    crate::answer::write_legacy_layers(&mut body, mandatory_layers);
-                    // Reserve the omission note before fitting, then count what remains.
-                    wire::say_details_left_out(&mut body, wire::Marks::Keep);
+                    // The dependency fitter takes candidate data; native consumes
+                    // its result back into a layer before any composition.
+                    if let Some(picture) = note_layers
+                        .iter()
+                        .find(|layer| layer.name == "dependencies")
+                    {
+                        body["dependencies"] = picture.body.clone();
+                    }
                     crate::memory::ready::fit_under_ceiling(&mut body, &measure);
                     if let Some(traced) = traced.as_deref() {
                         fit_run_histories(
@@ -4360,20 +4415,8 @@ impl Jojobot {
                         },
                         &measure,
                     );
-                    wire::say_details_left_out(&mut body, wire::Marks::Take);
-                    restore_layers(&mut body);
-                    // Only the complete finished answer owns its floor mark.
-                    body.as_object_mut()
-                        .expect("a recall body")
-                        .remove(crate::answer::compose::OVER_BUDGET_KEY);
-                    let parts = page
-                        .into_iter()
-                        .chain(note_layers.iter().cloned())
-                        .collect();
                     let composed = crate::answer::compose::compose(
-                        &crate::answer::compose::Answer::new(body, parts)
-                            .with_layers(layers)
-                            .with_finisher(finish),
+                        &native(body, page, false),
                         crate::settings::budget(),
                         &std::collections::BTreeSet::new(),
                     );
@@ -4805,7 +4848,7 @@ fn records_answer(
     // The marks stay on the window so the notes are counted on the kept prefix;
     // the page charges and serves each record without them.
     let mut clean = serde_json::json!({ "records": window.clone() });
-    wire::say_details_left_out(&mut clean, wire::Marks::Take);
+    let _ = wire::detail_layers(&mut clean);
     let items: Vec<PageItem> = clean["records"]
         .as_array()
         .expect("the records of the window")
@@ -4827,12 +4870,11 @@ fn records_answer(
             let count = selected.len();
             frame.insert("count".into(), count.into());
             let mut kept = serde_json::json!({ "records": window[..count].to_vec() });
-            wire::say_details_left_out(&mut kept, wire::Marks::Take);
             for key in wire::DETAIL_NOTE_KEYS {
-                match kept.get(key) {
-                    Some(note) => frame.insert((*key).into(), note.clone()),
-                    None => frame.remove(*key),
-                };
+                frame.remove(*key);
+            }
+            for layer in wire::detail_layers(&mut kept) {
+                layer.write_scalar_into(frame);
             }
         },
     );

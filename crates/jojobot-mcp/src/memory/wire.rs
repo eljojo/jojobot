@@ -330,7 +330,7 @@ pub(crate) fn prose_unread_note(handles: &[String]) -> serde_json::Value {
     })
 }
 
-/// **The keys [`say_details_left_out`] writes** into an answer, so a caller that
+/// **The keys [`detail_layers`] names** in an answer, so a caller that
 /// says them again over a different prefix can take the ones that no longer hold.
 pub(crate) const DETAIL_NOTE_KEYS: &[&str] = &[
     "records_narrowed",
@@ -339,28 +339,18 @@ pub(crate) const DETAIL_NOTE_KEYS: &[&str] = &[
     "prose_unread",
 ];
 
-/// **What to do with the marks while the answer says how many details it left
-/// out**: leave them, because the answer is not finished, or take them off.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Marks {
-    Keep,
-    Take,
-}
-
 /// **Say once, off the answer as it stands, how many records it left their
 /// details out of, and how many objects it left their prose out of.** The one
 /// home for the counts, the lines and the marks, for every shape an answer
 /// takes: `objects` with the ones they reached (`connected`) and `built_on`,
 /// `results`, and `records`. A count above zero sets `details_left_out`
 /// (`prose_left_out`); none removes it. The record keys a read that named
-/// `record_keys` left out are joined into `records_narrowed` the same way. `Marks::Take` also takes the marks off,
-/// once the answer is finished; `Marks::Keep` leaves them for a later pass, so a
-/// ceiling that cuts objects is counted after it, on what it kept.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, recall/search.
-pub(crate) fn say_details_left_out(body: &mut serde_json::Value, marks: Marks) {
+/// `record_keys` left out are joined into `records_narrowed` the same way. The
+/// private marks are consumed; a page keeps its raw candidates to count each
+/// trial's selected prefix. The accounts are core layers, so omissions stay visible.
+pub(crate) fn detail_layers(body: &mut serde_json::Value) -> Vec<crate::answer::compose::Layer> {
     fn visit(
         object: &mut serde_json::Value,
-        take: bool,
         named: &mut Vec<String>,
         unread: &mut Vec<String>,
         keys: &mut std::collections::BTreeSet<String>,
@@ -369,11 +359,7 @@ pub(crate) fn say_details_left_out(body: &mut serde_json::Value, marks: Marks) {
             return (0, 0);
         };
         let id = map.get("id").and_then(|id| id.as_str()).map(str::to_string);
-        let narrowed = if take {
-            map.remove(OBJECT_RECORD_KEYS_LEFT_OUT)
-        } else {
-            map.get(OBJECT_RECORD_KEYS_LEFT_OUT).cloned()
-        };
+        let narrowed = map.remove(OBJECT_RECORD_KEYS_LEFT_OUT);
         keys.extend(
             narrowed
                 .iter()
@@ -383,23 +369,15 @@ pub(crate) fn say_details_left_out(body: &mut serde_json::Value, marks: Marks) {
                 .map(str::to_string),
         );
         let mut count = |key: &str| {
-            if take {
-                map.remove(key)
-            } else {
-                map.get(key).cloned()
-            }
-            .and_then(|count| count.as_u64())
-            .unwrap_or(0) as usize
+            map.remove(key)
+                .and_then(|count| count.as_u64())
+                .unwrap_or(0) as usize
         };
         let own = (count(OBJECT_LEFT_OUT), count(OBJECT_PROSE_LEFT_OUT));
         if count(OBJECT_PROSE_UNREAD) > 0 {
             unread.extend(id);
         }
-        let at = if take {
-            map.remove(OBJECT_LEFT_OUT_AT)
-        } else {
-            map.get(OBJECT_LEFT_OUT_AT).cloned()
-        };
+        let at = map.remove(OBJECT_LEFT_OUT_AT);
         named.extend(
             at.as_ref()
                 .and_then(|at| at.as_array())
@@ -412,12 +390,11 @@ pub(crate) fn say_details_left_out(body: &mut serde_json::Value, marks: Marks) {
             .and_then(|connected| connected.as_array_mut())
             .map_or((0, 0), |all| {
                 all.iter_mut()
-                    .map(|one| visit(one, take, named, unread, keys))
+                    .map(|one| visit(one, named, unread, keys))
                     .fold((0, 0), |(d, p), (a, b)| (d + a, p + b))
             });
         (own.0 + reached.0, own.1 + reached.1)
     }
-    let take = marks == Marks::Take;
     let mut named: Vec<String> = Vec::new();
     let mut unread: Vec<String> = Vec::new();
     let mut keys_left_out = std::collections::BTreeSet::new();
@@ -429,49 +406,41 @@ pub(crate) fn say_details_left_out(body: &mut serde_json::Value, marks: Marks) {
     for shape in ["objects", "results", "records"] {
         if let Some(all) = body.get_mut(shape).and_then(|all| all.as_array_mut()) {
             for one in all.iter_mut() {
-                add(visit(
-                    one,
-                    take,
-                    &mut named,
-                    &mut unread,
-                    &mut keys_left_out,
-                ));
+                add(visit(one, &mut named, &mut unread, &mut keys_left_out));
             }
         }
     }
     if let Some(built_on) = body.get_mut("built_on") {
-        add(visit(
-            built_on,
-            take,
-            &mut named,
-            &mut unread,
-            &mut keys_left_out,
-        ));
+        add(visit(built_on, &mut named, &mut unread, &mut keys_left_out));
     }
-    if !keys_left_out.is_empty() {
-        body["records_narrowed"] = record_keys_note(&keys_left_out);
-    } else if let Some(map) = body.as_object_mut() {
-        map.remove("records_narrowed");
-    }
-    if left_out > 0 {
-        body["details_left_out"] = details_note(left_out, &named);
-    } else if let Some(map) = body.as_object_mut() {
-        map.remove("details_left_out");
-    }
-    if prose_left_out > 0 {
-        body["prose_left_out"] = prose_note(prose_left_out);
-    } else if let Some(map) = body.as_object_mut() {
-        map.remove("prose_left_out");
-    }
-    if unread.is_empty() {
-        if let Some(map) = body.as_object_mut() {
-            map.remove("prose_unread");
+    if let Some(map) = body.as_object_mut() {
+        for key in DETAIL_NOTE_KEYS {
+            map.remove(*key);
         }
-    } else {
-        unread.sort();
-        unread.dedup();
-        body["prose_unread"] = prose_unread_note(&unread);
     }
+    unread.sort();
+    unread.dedup();
+    [
+        (
+            "records_narrowed",
+            (!keys_left_out.is_empty()).then(|| record_keys_note(&keys_left_out)),
+        ),
+        (
+            "details_left_out",
+            (left_out > 0).then(|| details_note(left_out, &named)),
+        ),
+        (
+            "prose_left_out",
+            (prose_left_out > 0).then(|| prose_note(prose_left_out)),
+        ),
+        (
+            "prose_unread",
+            (!unread.is_empty()).then(|| prose_unread_note(&unread)),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(name, body)| body.map(|body| crate::answer::compose::Layer::core(name, body)))
+    .collect()
 }
 
 /// **The receipt for a record somebody just wrote**: the same record with the

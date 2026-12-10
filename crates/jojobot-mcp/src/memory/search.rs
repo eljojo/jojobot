@@ -674,7 +674,7 @@ impl Jojobot {
         // The Page charges the hits as served; the private detail marks stay
         // beside the candidates so the core account follows the kept prefix.
         let mut clean = serde_json::json!({"results": rendered});
-        wire::say_details_left_out(&mut clean, wire::Marks::Take);
+        let _ = wire::detail_layers(&mut clean);
         let page = crate::answer::compose::Page {
             items: clean["results"]
                 .as_array()

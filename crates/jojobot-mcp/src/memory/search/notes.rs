@@ -97,11 +97,11 @@ pub(super) fn selection(
                 );
             }
             let mut details = serde_json::json!({"results": rendered[..count]});
-            wire::say_details_left_out(&mut details, wire::Marks::Take);
-            if let Some(account) = details.get("details_left_out") {
-                frame.insert("details_left_out".into(), account.clone());
-            } else {
-                frame.remove("details_left_out");
+            for key in wire::DETAIL_NOTE_KEYS {
+                frame.remove(*key);
+            }
+            for layer in wire::detail_layers(&mut details) {
+                layer.write_scalar_into(frame);
             }
             // The continuation counts the rank prefix even when sections are grouped.
             let grouped: Vec<_> = grouped_order(&hits[..count])

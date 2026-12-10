@@ -837,6 +837,220 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn s5_recall_body_notes_obey_the_layer_budget() {
+        use crate::answer::compose::Budget;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        served(
+            &handler,
+            "add_entity",
+            json!({
+                "sid": reader, "kind": "person", "handle": "ralph",
+                "name": "Ralph", "source": "fixture",
+            }),
+        )
+        .await;
+        served(
+            &handler,
+            "capture",
+            json!({
+                "sid": reader, "subject": "person:ralph", "content": "The rack is ready.",
+                "fields": {"mood": "happy"},
+            }),
+        )
+        .await;
+        for (handle, name) in [("lisa", "Lisa"), ("bart", "Bart")] {
+            served(
+                &handler,
+                "add_entity",
+                json!({
+                    "sid": reader, "kind": "person", "handle": handle,
+                    "name": name, "source": "fixture",
+                }),
+            )
+            .await;
+        }
+        for (subject, rank) in [("person:ralph", "10"), ("person:lisa", "2")] {
+            served(
+                &handler,
+                "capture",
+                json!({
+                    "sid": reader, "subject": subject, "content": "The rack has a place.",
+                    "sets": {"rack_order": rank},
+                }),
+            )
+            .await;
+        }
+        served(
+            &handler,
+            "archive_entity",
+            json!({
+                "sid": reader, "handle": "person:bart", "reason": "finished",
+            }),
+        )
+        .await;
+        ensure(&handler, "work:alpha").await;
+        let gamma = owning(&handler, "gamma").await;
+        served(
+            &handler,
+            "journal",
+            json!({
+                "sid": gamma, "entry": "Read the rack.", "working_on": "work:alpha",
+            }),
+        )
+        .await;
+        served(
+            &handler,
+            "wrap_session",
+            json!({
+                "sid": gamma, "story": "The rack is read.",
+            }),
+        )
+        .await;
+        let cases = [
+            (
+                "scope_note",
+                json!({"sid": reader, "kind": "person",
+                "fields": [{"key": "mood", "value": "happy"}]}),
+            ),
+            (
+                "keys_note",
+                json!({"sid": reader, "subject": "person:ralph",
+                "facts": true, "keys": ["purpose"]}),
+            ),
+            (
+                "order_note",
+                json!({"sid": reader, "kind": "person",
+                "order": {"key": "rack_order"}}),
+            ),
+            ("excluded_note", json!({"sid": reader, "kind": "person"})),
+            ("withheld_note", json!({"sid": null, "kind": "session"})),
+            (
+                "working_on_note",
+                json!({"sid": reader, "subject": "bot:gamma"}),
+            ),
+        ];
+        for (name, mut args) in cases {
+            args["reship"] = true.into();
+            for layers in [2400, 0] {
+                let body = s5_recall_with_budget(
+                    &handler,
+                    args.clone(),
+                    Budget {
+                        layers,
+                        ceiling: jojobot_domain::text::ANSWER_CEILING,
+                    },
+                )
+                .await;
+                assert!(body["count"].is_number(), "{name}: {body}");
+                if name == "scope_note" {
+                    assert_eq!(body["count"], 0, "{body}");
+                    assert!(
+                        body["searched"].is_string(),
+                        "the empty population stays: {body}"
+                    );
+                }
+                assert_eq!(body.get(name).is_some(), layers > 0, "{name}: {body}");
+                if layers == 0 {
+                    assert!(
+                        body["left_out"]["layers"]
+                            .as_array()
+                            .unwrap_or_else(|| panic!(
+                                "zero-layer account names its layers: {body}"
+                            ))
+                            .iter()
+                            .any(|omitted| omitted == name),
+                        "{name}: {body}"
+                    );
+                }
+            }
+        }
+    }
+
+    async fn s5_recall_with_budget(
+        handler: &crate::Jojobot,
+        args: Value,
+        budget: crate::answer::compose::Budget,
+    ) -> Value {
+        use crate::harness::json_of;
+        use crate::settings::{CALL_BUDGET, TokenSaving};
+        use rmcp::handler::server::wrapper::Parameters;
+        let request = serde_json::from_value(json!({"name": "recall", "arguments": args})).unwrap();
+        SINGLE_WRITE
+            .scope(Call::from_request(&request), async {
+                CALL_BUDGET
+                    .scope(TokenSaving::with_budget(budget), async {
+                        let mut answered = handler
+                            .recall(Parameters(serde_json::from_value(args.clone()).unwrap()))
+                            .await
+                            .unwrap()
+                            .into();
+                        handler
+                            .finish(&mut answered, args["sid"].as_str(), false)
+                            .await;
+                        let crate::CallToolResponse::Complete(result) = answered else {
+                            panic!("recall completes");
+                        };
+                        json_of(&result)
+                    })
+                    .await
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn s5_a_cut_recall_reserves_its_keys_note() {
+        use crate::answer::compose::Budget;
+        use crate::mailboxes::testing::{mailbox_world, owning};
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        ensure(&handler, "person:ralph").await;
+        for part in ["Alpha", "Beta", "Gamma"] {
+            served(&handler, "capture", json!({
+                "sid": reader, "subject": "person:ralph",
+                "content": format!("{part} holds the rack. {}", "The part is ready. ".repeat(30)),
+                "fields": {"purpose": "rack"},
+            })).await;
+        }
+        let args = json!({"sid": reader, "subject": "person:ralph", "facts": true,
+            "keys": ["purpose"], "reship": true});
+        let whole = s5_recall_with_budget(
+            &handler,
+            args.clone(),
+            Budget {
+                layers: 2400,
+                ceiling: jojobot_domain::text::ANSWER_CEILING,
+            },
+        )
+        .await;
+        assert!(whole["keys_note"].is_string(), "{whole}");
+        assert_eq!(
+            whole["objects"][0]["facts"].as_array().unwrap().len(),
+            3,
+            "{whole}"
+        );
+        let ceiling = crate::answer::served_len(&whole) - 1;
+        let cut = s5_recall_with_budget(
+            &handler,
+            args,
+            Budget {
+                layers: 2400,
+                ceiling,
+            },
+        )
+        .await;
+        assert!(
+            cut["keys_note"].is_string(),
+            "the cut keeps the disclosure: {cut}"
+        );
+        let kept = cut["objects"][0]["facts"].as_array().unwrap().len();
+        assert!(kept > 0 && kept < 3, "a real fact prefix is cut: {cut}");
+        assert!(crate::answer::served_len(&cut) <= ceiling, "{cut}");
+    }
+
+    #[tokio::test]
     async fn s6_document_keeps_native_sections_until_final_selection() {
         use crate::answer::compose::Budget;
         use crate::harness::json_of;
