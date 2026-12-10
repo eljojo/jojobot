@@ -230,9 +230,10 @@ async fn the_limit_for_a_claim_is_where_a_read_of_it_stops_fitting() {
             .1
         }
     };
+    // The old 3,000 bound reserved 200 for status; its widest form now costs 707.
     let (fits, past, at) = (
         served(limit - 1).await,
-        served(limit + 4_000).await,
+        served(limit + 3_507).await,
         served(limit).await,
     );
     assert!(
@@ -241,12 +242,12 @@ async fn the_limit_for_a_claim_is_where_a_read_of_it_stops_fitting() {
     );
     assert!(
         past > ANSWER_CEILING,
-        "a record 4,000 characters past the limit is not: the guard is not looser than a read: \
+        "a record 3,507 characters past the limit is not: the guard is not looser than a read: \
          {past}"
     );
     assert!(
-        at + 4_000 > ANSWER_CEILING,
-        "the guard keeps back no more than 4,000 characters for the envelope, widest status \
+        at + 3_507 > ANSWER_CEILING,
+        "the guard keeps back no more than 3,507 characters for the envelope, widest status \
          and revision: {at}"
     );
 }
