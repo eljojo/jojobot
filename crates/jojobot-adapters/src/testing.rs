@@ -1616,4 +1616,6 @@ pub mod overlay_contract;
 #[cfg(test)]
 mod stored_describing_ports;
 #[cfg(test)]
+mod supplied_guard_ports;
+#[cfg(test)]
 mod supplied_ports;
