@@ -4134,4 +4134,22 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
         !handles(reached).contains(&"person:marge"),
         "nobody linked her: {reached:?}"
     );
+
+    // The same walk, asked for no facts, counts no writes.
+    let unasked = super::walk(
+        &reads,
+        &[],
+        &about("event:birthday-party")
+            .walk(Along::Edge(EdgeShape::Attendance))
+            .going(Direction::In)
+            .bare(),
+    )
+    .await
+    .unwrap();
+    let guests = &unasked.objects[0].connected;
+    assert!(!guests.is_empty(), "the walk still reaches: {guests:?}");
+    assert!(
+        guests.iter().all(|guest| guest.fact_revisions.is_empty()),
+        "no facts, no revision counts: {guests:?}"
+    );
 }

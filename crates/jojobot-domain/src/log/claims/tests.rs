@@ -1527,3 +1527,56 @@ fn a_folded_object_with_no_handle_is_left_out_of_its_survivors_names_on_both_rea
         from_listing.folded_names
     );
 }
+
+/// **An edit answers with the handles of the refs it did not touch**, and so
+/// does the read after it. The State keeps a ref as the id of the thing it
+/// names, so the answer has to be turned back into handles on the way out.
+#[tokio::test]
+async fn an_edit_answers_refs_under_the_handles_they_answer_to() {
+    use crate::memory::{EntityId, FactPatch, NewEntity, NewFact, Provenance};
+
+    let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
+    let first = EntityId("thing:alpha".into());
+    let second = EntityId("thing:beta".into());
+    let subject = EntityId("person:ralph".into());
+    for (handle, name) in [(&first, "Alpha"), (&second, "Beta"), (&subject, "Ralph")] {
+        writes
+            .add_entity(NewEntity::new(handle.clone(), name, "fixture"))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+    }
+    let day = jiff::civil::date(2026, 8, 12);
+    let named = vec![first, second];
+    let written = writes
+        .capture(NewFact {
+            refs: named.clone(),
+            ..NewFact::about(subject.clone(), "touches two things", day)
+        })
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(written.refs, named, "the capture's answer: {written:?}");
+
+    let edited = writes
+        .update_fact(
+            &written.address(),
+            FactPatch {
+                content: Some("touches the same two things".into()),
+                provenance: Some(Provenance::Inference),
+                ..FactPatch::default()
+            },
+            &EntityId("bot:sigma".into()),
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    assert_eq!(edited.refs, named, "the edit's answer: {edited:?}");
+
+    let read = reads.recall(&subject).await.unwrap();
+    assert_eq!(read.len(), 1, "{read:?}");
+    assert_eq!(read[0].refs, named, "the read after the edit: {read:?}");
+}
