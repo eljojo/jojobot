@@ -247,12 +247,56 @@ async fn a_long_history_is_capped_on_the_wire_and_says_what_it_left_out() {
         history["writes"][0]["value"], "6",
         "the window is the newest writes, still oldest first: {history}"
     );
+    let values: Vec<&str> = history["writes"]
+        .as_array()
+        .expect("the writes come as a list")
+        .iter()
+        .filter_map(|write| write["value"].as_str())
+        .collect();
+    assert_eq!(
+        values,
+        (6..=written).map(|nth| nth.to_string()).collect::<Vec<_>>(),
+        "the whole window is in order, oldest first"
+    );
     let older = history["older"]
         .as_str()
         .expect("a cut answer says it was cut");
     assert!(
-        older.contains('5') && older.contains("history_most"),
+        older.split_whitespace().next() == Some("5") && older.contains("history_most"),
         "…how many are missing, and the way to them: {older}"
+    );
+
+    // A history inside the window comes back whole under the same default, and
+    // says nothing was left out.
+    for nth in 1..=3 {
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sets: Some(
+                    [("donuts_shared".to_string(), nth.to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                ..capture_args("alpha", &format!("shared one, number {nth}"))
+            },
+        )
+        .await;
+    }
+    let short = recall_json(
+        &jojobot,
+        RecallArgs {
+            history: Some("donuts_shared".into()),
+            facts: Some(false),
+            ..recall_args("alpha")
+        },
+    )
+    .await;
+    let history = &short["objects"][0]["history"];
+    assert_eq!(history["count"], 3, "{history}");
+    assert_eq!(history["shown"], 3, "{history}");
+    assert!(
+        history.get("older").is_none(),
+        "a history that fits leaves nothing out: {history}"
     );
 
     // Raising the window is that way, and it works — the whole history,

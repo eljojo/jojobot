@@ -4023,7 +4023,8 @@ async fn a_walk_reading_everyone_keeps_the_linked_entities_in_order() {
 /// status is written by the writer, kept by the State and read by the walk, so
 /// this holds the round trip the hand-built scans above start in the middle of.
 /// Marked, never filtered; a claim that stands is unmarked; somebody no claim
-/// linked is not reached.
+/// linked is not reached. The edge is read from the guest's end as well, and an
+/// event with no guests comes back as itself.
 #[tokio::test]
 async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
     use crate::memory::{FactPatch, FactStatus, NewEntity, NewFact};
@@ -4036,6 +4037,7 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
         ("person:barney-gumble", "Barney Gumble"),
         ("person:ned-flanders", "Ned Flanders"),
         ("person:marge", "Marge"),
+        ("event:omega", "Omega"),
     ] {
         writes
             .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
@@ -4151,5 +4153,38 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
     assert!(
         guests.iter().all(|guest| guest.fact_revisions.is_empty()),
         "no facts, no revision counts: {guests:?}"
+    );
+
+    // The same edge read from the guest's end.
+    let went = super::walk(
+        &reads,
+        &[],
+        &about("person:ralph")
+            .walk(Along::Edge(EdgeShape::Attendance))
+            .going(Direction::Out),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        handles(&went.objects[0].connected),
+        ["event:birthday-party"],
+        "the party is reached from the guest who was there"
+    );
+
+    // An event nobody came to reads back as itself and reaches nobody.
+    let lone = super::walk(
+        &reads,
+        &[],
+        &about("event:omega")
+            .walk(Along::Edge(EdgeShape::Attendance))
+            .going(Direction::In),
+    )
+    .await
+    .unwrap();
+    assert_eq!(handles(&lone.objects), ["event:omega"]);
+    assert!(
+        lone.objects[0].connected.is_empty(),
+        "nobody is reached from it: {:?}",
+        lone.objects[0]
     );
 }
