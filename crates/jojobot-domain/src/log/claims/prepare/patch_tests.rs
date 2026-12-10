@@ -5,9 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::tests::{archived, body, claim, created, object, replay, write};
-use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
+use super::super::{ClaimBody, ClaimEvent, FieldValue, ObjectBody, State};
 use super::{Door, PatchRequest, Refusal, prepare_patch};
 use crate::actor::Actor;
+use crate::memory::types::{DeclaredType, Field, ValueType};
 use crate::memory::{Edge, EdgeShape, EntityId, FactPatch, MemoryError, Provenance, Standing};
 
 fn thing(id: &str) -> Vec<ClaimEvent> {
@@ -276,6 +277,59 @@ fn an_address_is_refused_as_a_missing_handle_or_a_missing_claim() {
         prepare_patch(&state, &[], &request("thing:alpha#f9", reworded("x"))),
         Err(Refusal::UnknownSourceClaim(_))
     ));
+}
+
+/// **A declared type takes no key away.** A thing holds every key a caller's type
+/// names, and an edit clears one of them.
+/// Sabotage: a thing whose kind names no keys is governed by the declared types.
+#[test]
+fn an_edit_may_clear_a_key_that_a_declared_type_names() {
+    use super::super::tests::{apply, declare_shipped_kinds};
+
+    let mut state = replay(&thing("thing:alpha"));
+    for event in [
+        created(
+            "r1",
+            ClaimBody {
+                provenance: Provenance::Inference,
+                standing: Standing::Open,
+                ..claim("f1", "thing:alpha", "the annual service", 1)
+            },
+        ),
+        write("r1", "thing:alpha", "cost", 1, "40"),
+        write("r1", "thing:alpha", "done_on", 1, "2026-04-18"),
+    ] {
+        apply(&mut state, &event);
+    }
+    declare_shipped_kinds(&mut state);
+    let vocabulary = DeclaredType::new(
+        "vocabulary",
+        vec![
+            Field::required("cost", ValueType::Number),
+            Field::required("done_on", ValueType::Date),
+        ],
+    );
+    apply(
+        &mut state,
+        &ClaimEvent::TypeDeclared {
+            kind: object("vocabulary"),
+            declaration: vocabulary.clone(),
+        },
+    );
+
+    let cleared = FactPatch {
+        clear_fields: vec!["cost".to_string()],
+        ..Default::default()
+    };
+    let events = prepare_patch(&state, &[vocabulary], &request("thing:alpha#f1", cleared))
+        .expect("a declared type is a vocabulary to ask with, so the key goes");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            ClaimEvent::FieldWritten { key, write: FieldValue::Clear, .. } if key.0 == "cost"
+        )),
+        "{events:?}"
+    );
 }
 
 /// **An edit of words appends one revision and no write of a key**, and an edit of a

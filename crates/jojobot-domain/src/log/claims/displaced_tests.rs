@@ -258,3 +258,41 @@ fn the_reconcile_stamps_each_declaration_with_the_boots_moment() {
         "a boot that ships over a caller's type leaves the day it did so"
     );
 }
+
+/// **The refusal of a redeclaration carries the record the read serves, and a later
+/// shipped declaration leaves it.** The later one is the same again or a changed one.
+/// Sabotage: a shipped declaration over a shipped one records what it replaced.
+#[tokio::test]
+async fn a_later_shipped_declaration_leaves_the_record_the_first_one_kept() {
+    use crate::memory::MemoryError;
+
+    let (writes, reads, _) = crate::memory::testing::state_log::state_log();
+    let theirs = keys("sloth", Origin::Declared, &["mood", "hat"]);
+    let shipped = keys("sloth", Origin::Shipped, &["mood"]);
+    writes.declare_type(theirs.clone(), None).await.unwrap();
+    writes.declare_type(shipped.clone(), None).await.unwrap();
+
+    let served = reads.declared_types().await.unwrap();
+    assert_eq!(
+        served.iter().find(|held| held.name == "sloth"),
+        Some(&shipped)
+    );
+    let kept = reads
+        .displaced_type("sloth")
+        .await
+        .unwrap()
+        .expect("the type was displaced");
+    assert_eq!(kept.fields, theirs.fields);
+
+    for later in [shipped, keys("sloth", Origin::Shipped, &["tail"])] {
+        writes.declare_type(later, None).await.unwrap();
+        let refused = writes.declare_type(theirs.clone(), None).await;
+        assert!(
+            matches!(
+                &refused,
+                Err(MemoryError::ShippedType { displaced: Some(told), .. }) if *told == kept
+            ),
+            "{refused:?}"
+        );
+    }
+}

@@ -990,7 +990,6 @@ pub const ORDINARY: &[&str] = &[
     "thing:contract-view-second-thing",
     "thing:contract-view-filter-routine",
     "thing:contract-view-filter-urgent",
-    "thing:contract-vocabulary-answerer",
     "thing:green-kite",
     "thing:handcart",
     "thing:handcart-2",

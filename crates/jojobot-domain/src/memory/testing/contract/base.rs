@@ -484,8 +484,6 @@ macro_rules! all_cases {
         $m!(capture_requires_an_existing_edge_object($store));
         $m!(a_field_at_the_validators_limit_survives_storage($store));
 
-        $m!(a_type_with_no_keys_is_refused_and_writes_nothing($store));
-        $m!(a_shipped_write_displacing_a_callers_type_is_remembered($store));
 
         $m!(a_graph_query_selects_a_kind_and_returns_its_prose($store));
         $m!(a_graph_query_filters_on_a_stored_value_and_walks_an_edge($store));
@@ -496,7 +494,6 @@ macro_rules! all_cases {
         $m!(a_bots_own_boot_seats_are_not_its_own_to_set($store));
         $m!(a_thing_reads_back_as_its_fields_folded($store));
         $m!(a_handle_under_an_undeclared_key_follows_a_rename($store));
-        $m!(a_declared_type_with_no_must_governs_no_write($store));
 
         $m!(an_entity_history_returns_each_earlier_value_in_order_naming_its_session(
             $store

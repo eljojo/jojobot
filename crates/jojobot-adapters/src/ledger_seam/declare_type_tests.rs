@@ -133,6 +133,21 @@ async fn an_invalid_declaration_is_refused() {
 
     assert!(refused.is_err(), "{refused:?}");
     assert_eq!(batches(&log).await, before);
+
+    let keyless = writes
+        .declare_type(
+            DeclaredType {
+                fields: Vec::new(),
+                ..card("tally", Origin::Declared, "tusks")
+            },
+            None,
+        )
+        .await;
+    assert!(
+        matches!(keyless, Err(MemoryError::InvalidType(_))),
+        "a type is the keys it names: {keyless:?}"
+    );
+    assert_eq!(batches(&log).await, before);
 }
 
 /// **A declaration that carries an id spends it in its batch**, answered with the name.
