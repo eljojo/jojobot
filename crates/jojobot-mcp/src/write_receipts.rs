@@ -235,10 +235,16 @@ fn receipt_layers(body: &mut Value) -> Vec<Layer> {
 
 impl Call {
     pub(crate) fn from_request(request: &CallToolRequestParams) -> Option<Self> {
-        let bulk = request
-            .arguments
-            .as_ref()
-            .is_some_and(|args| args.contains_key("entries") || args.contains_key("ticks"));
+        // A list of handles marks several things, each through the single verb.
+        // As one write, every mark would hand its layers to the one answer.
+        let bulk = request.arguments.as_ref().is_some_and(|args| {
+            args.contains_key("entries")
+                || args.contains_key("ticks")
+                || args
+                    .get("handle")
+                    .and_then(Value::as_str)
+                    .is_some_and(|handle| handle.contains(','))
+        });
         let memory_write = !bulk
             && matches!(
                 request.name.as_ref(),
