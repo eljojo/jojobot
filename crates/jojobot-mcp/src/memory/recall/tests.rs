@@ -1825,7 +1825,7 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
     // otherwise block a set this size before the walk is ever reached.
     let admirers = [
         "contract-citation-editpath",
-        "contract-claim-histories",
+        "contract-old-writer",
         "contract-corrected",
         "contract-current-handle-now",
         "contract-derived",

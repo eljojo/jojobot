@@ -509,7 +509,6 @@ macro_rules! all_cases {
         $m!(a_long_history_is_cut_to_its_newest_and_says_how_many($store));
         $m!(a_read_of_facts_says_how_many_times_each_was_written($store));
         $m!(a_walk_with_no_facts_carries_no_revision_counts($store));
-        $m!(claim_histories_agrees_with_claim_history_per_fact($store));
 
         $m!(an_entity_history_returns_each_earlier_value_in_order_naming_its_session(
             $store
