@@ -3,7 +3,7 @@
 //! Every other suite here calls `jojobot::wiring::boot_store` directly, in
 //! process. That proves the sequence's decisions, but it cannot reproduce the
 //! actual outage: the bug lived in `main.rs`, reachable only by running the
-//! `jojobot` binary itself, against a store that already holds a row a
+//! `jojobot` binary itself, against a store that already holds a thing a
 //! PREVIOUS process wrote — the exact state a restart is in, and the one no
 //! in-process call reaches, because the kind set a fresh binary loads is a
 //! fresh process's own.
@@ -96,7 +96,7 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
     {
         Ok(serving) => serving,
         Err(failure) => panic!(
-            "the real server {failure} (a boot is given {:?}), against a store holding a row it \
+            "the real server {failure} (a boot is given {:?}), against a store holding a thing it \
              did not itself write — this is the exact class of the crash-loop this suite exists \
              to catch.",
             jojobot_exercise::room::READY_TIMEOUT
@@ -115,7 +115,7 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
     let read = surface
         .call("recall", serde_json::json!({"subject": "topic:instance"}))
         .await;
-    // **The row the earlier process wrote is served too**: the boot kept what the store held
+    // **The thing the earlier process wrote is served too**: the boot kept what the store held
     // as well as adding its own record.
     let kept = surface
         .call("recall", serde_json::json!({"subject": "bot:milhouse"}))

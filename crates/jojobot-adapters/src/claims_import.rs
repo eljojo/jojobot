@@ -197,8 +197,9 @@ async fn stage_the_import(
 
 /// **Begin a fresh log** for a store that holds no rows to import: the log holds
 /// the supply identity of each record the build supplies and the event that says
-/// the import ran to its end, so the claims State answers from the first read. Appends nothing when the log already
-/// holds a claims event. It reads no table and imports nothing.
+/// the import ran to its end, so the claims State answers from the first read.
+/// Appends nothing when the log already holds a claims event. It reads no table and
+/// imports nothing.
 pub async fn begin_a_fresh_log(
     writer: &Writer,
     pool: &MySqlPool,
