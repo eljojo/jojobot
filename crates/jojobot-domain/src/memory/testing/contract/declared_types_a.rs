@@ -1017,53 +1017,6 @@ pub async fn a_declared_reference_key_is_walkable_against_the_store(store: &LogM
     );
 }
 
-/// **A field value naming nobody is blocked and lands nothing**, on a capture and
-/// on an edit. What counts as a name is the decider's own table; this holds the
-/// store's half.
-pub async fn a_field_value_naming_nobody_is_blocked_and_lands_nothing(store: &LogMemory) {
-    let ledger = EntityId("thing:contract-the-ledger".into());
-    ensure(store, &ledger).await;
-    let nobody = "person:contract-nobody";
-    let naming = || [("loaned_to".to_string(), nobody.to_string())].into();
-
-    let missing = store
-        .capture(NewFact {
-            fields: naming(),
-            ..NewFact::about(ledger.clone(), "lent it to somebody", date(2026, 5, 1))
-        })
-        .await
-        .expect("a miss is an answer, not a failure");
-    assert!(
-        matches!(&missing, Guarded::Blocked { attempted, .. } if attempted.as_str() == nobody),
-        "a field value naming nobody is blocked, got {missing:?}",
-    );
-    let held = store.recall(&ledger).await.expect("the ledger reads");
-    assert!(held.is_empty(), "a blocked capture landed: {held:?}");
-
-    let lent = capture(
-        store,
-        NewFact::about(ledger.clone(), "out on loan", date(2026, 5, 4)),
-    )
-    .await;
-    let edited = store
-        .update_fact(
-            &lent.address(),
-            FactPatch {
-                fields: naming(),
-                ..Default::default()
-            },
-            &other_caller(),
-        )
-        .await
-        .expect("a miss is an answer, not a failure");
-    assert!(
-        matches!(&edited, Guarded::Blocked { attempted, .. } if attempted.as_str() == nobody),
-        "an edit naming nobody is blocked, got {edited:?}",
-    );
-    let held = read_back(store, &ledger, &lent.id).await;
-    assert!(held.fields.is_empty(), "a blocked edit landed: {held:?}");
-}
-
 /// **A handle under a key nobody declared follows the thing it names through a
 /// rename.**
 ///

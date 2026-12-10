@@ -1028,7 +1028,6 @@ pub const ORDINARY: &[&str] = &[
     "thing:contract-relation-held",
     "thing:contract-searchable-stored",
     "thing:contract-short-history",
-    "thing:contract-the-ledger",
     "thing:contract-thought-other-pointer",
     "thing:contract-thought-pointer-v1",
     "thing:contract-thought-pointer-v2",
