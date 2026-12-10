@@ -1,0 +1,13 @@
+--- a/crates/jojobot-domain/src/memory/graph.rs
++++ b/crates/jojobot-domain/src/memory/graph.rs
+@@ -3574,6 +3574,10 @@
+     store.at(|state| {
+         let error = state.recall_miss(asked);
+         let MemoryError::UnknownEntity { nearest, .. } = error else {
++            assert!(
++                std::hint::black_box(false),
++                "SABOTAGE-PROBE-REACHED-LOOKUP-REFUSAL"
++            );
+             return MemoryError::LookupFailed(Box::new(error));
+         };
+         let mut held: Vec<_> = nearest

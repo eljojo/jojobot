@@ -82,7 +82,7 @@ impl State {
     pub fn unknown_entity(&self, asked: &EntityId) -> MemoryError {
         let entities = self.listing();
         let nearest = numbered_handle(asked)
-            .and_then(|(collection, _)| {
+            .and_then(|(collection, number)| {
                 let root = self.resolve(&self.resolved_entity(&collection)?.id.0)?;
                 let declared = self.declared_types_shared();
                 let below = self.members_below(root);
@@ -91,7 +91,11 @@ impl State {
                     .filter_map(|object| Some((self.own_handle_of(object)?, object)))
                     .map(|(handle, object)| (handle, self.fields_served(object, &declared)))
                     .collect();
-                nearest_numbers(asked, &entities, &fields)
+                nearest_numbers(
+                    &EntityId(format!("{}/{number}", self.own_handle_of(root)?)),
+                    &entities,
+                    &fields,
+                )
             })
             .filter(|held| !held.is_empty())
             .unwrap_or_else(|| guard::screen(asked, &[], &entities));
@@ -99,6 +103,44 @@ impl State {
             attempted: asked.to_string(),
             nearest,
         }
+    }
+
+    /// Recall's numbered-card offers and their rows, at this State position.
+    pub(crate) fn recall_miss(&self, asked: &EntityId) -> MemoryError {
+        let Some(number) = guard::card_number(asked) else {
+            return self.unknown_entity(asked);
+        };
+        // A card lookup reads the work pool; damage there cannot mean no holder.
+        let damaged = self.declined_among(Some(EntityKind::WORK));
+        if !damaged.is_empty() {
+            return super::super::reads_handle::damage_among(damaged);
+        }
+        let mut error = self.unknown_entity(asked);
+        if let MemoryError::UnknownEntity { nearest, .. } = &mut error {
+            let held = self.keys_holding(
+                "card",
+                &crate::memory::filter::Test::Equals(number.to_string()),
+                Some(EntityKind::WORK),
+            );
+            let mut cards: Vec<_> = held
+                .iter()
+                .filter_map(|handle| {
+                    let entity = self.entity(handle)?;
+                    Some(guard::EntityMatch {
+                        handle: entity.id,
+                        kind: entity.kind,
+                        name: entity.name,
+                        source: entity.source,
+                        reason: guard::MatchReason::CardNumber,
+                        told_apart_by: None,
+                    })
+                })
+                .collect();
+            nearest.retain(|candidate| !held.contains(&candidate.handle));
+            cards.append(nearest);
+            *nearest = cards;
+        }
+        error
     }
 
     /// **The bots that wrote a thought into a thread**, each once, in the order

@@ -1,0 +1,14 @@
+--- a/crates/jojobot-domain/src/log/claims/reads/resolved.rs
++++ b/crates/jojobot-domain/src/log/claims/reads/resolved.rs
+@@ -92,7 +92,10 @@
+                     .map(|(handle, object)| (handle, self.fields_served(object, &declared)))
+                     .collect();
+                 nearest_numbers(
+-                    &EntityId(format!("{}/{number}", self.own_handle_of(root)?)),
++                    {
++                        let _ = number;
++                        asked
++                    },
+                     &entities,
+                     &fields,
+                 )

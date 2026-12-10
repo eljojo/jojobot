@@ -1,0 +1,13 @@
+--- a/crates/jojobot-mcp/src/held.rs
++++ b/crates/jojobot-mcp/src/held.rs
+@@ -688,3 +688,9 @@
+                         .ok()
+-                        .map(|version| version.map_or(Version::EntityStale, entity_version)),
++                        .map(|version| {
++                            assert!(
++                                std::hint::black_box(false),
++                                "SABOTAGE-PROBE-REACHED-FIRST-READ"
++                            );
++                            version.map_or(Version::EntityStale, entity_version)
++                        }),
+                     _ => self.version_of(what, &messages).await,

@@ -35,6 +35,31 @@ use jojobot_domain::mailbox::{Message, MessageEvent, MessageEventKind, MessageId
 use jojobot_domain::memory::FactAddress;
 use serde_json::{Map, Value};
 
+fn entity_version(version: jojobot_domain::log::claims::EntityHeld) -> Version {
+    Version::Entity {
+        own: version.own,
+        around: version.around,
+        children: (
+            version.children.live + version.children.archived,
+            version.all_descendants,
+        ),
+    }
+}
+
+pub(crate) fn mark_read_revisions(
+    mut result: CallToolResult,
+    versions: std::collections::BTreeMap<String, u64>,
+) -> CallToolResult {
+    result.meta.get_or_insert_with(Default::default).0.insert(
+        ENTITY_VERSIONS.into(),
+        serde_json::to_value(versions).expect("read revisions serialize"),
+    );
+    result
+}
+
+/// Revisions carried privately from the native document to the held join.
+const ENTITY_VERSIONS: &str = "jojobot/read-revisions";
+
 /// The key a notice rides under.
 pub(crate) const HELD_CHANGED: &str = "held_changed";
 
@@ -86,6 +111,7 @@ pub(crate) fn take_call_marks(answered: &mut CallToolResponse) {
     meta.0.remove(VERB);
     meta.0.remove(RESHIP);
     meta.0.remove(COLLAPSIBLE);
+    meta.0.remove(ENTITY_VERSIONS);
     if meta.0.is_empty() {
         result.meta = None;
     }
@@ -106,6 +132,7 @@ pub(crate) struct HeldMarks {
     search: bool,
     reship: bool,
     collapsible: bool,
+    versions: std::collections::BTreeMap<String, u64>,
     #[cfg(any(test, feature = "testing"))]
     verb: String,
 }
@@ -118,6 +145,12 @@ pub(crate) fn take_marks(result: &mut CallToolResult) -> HeldMarks {
         .and_then(|meta| meta.0.remove(VERB))
         .and_then(|value| value.as_str().map(str::to_string))
         .unwrap_or_else(|| "unknown".into());
+    let versions = result
+        .meta
+        .as_mut()
+        .and_then(|meta| meta.0.remove(ENTITY_VERSIONS))
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
     let search = result
         .meta
         .as_mut()
@@ -137,6 +170,7 @@ pub(crate) fn take_marks(result: &mut CallToolResult) -> HeldMarks {
         result.meta = None;
     }
     HeldMarks {
+        versions,
         search,
         reship,
         collapsible,
@@ -183,28 +217,6 @@ fn events_after<'a>(events: &'a [MessageEvent], held: &str) -> &'a [MessageEvent
         .and_then(|kind| events.iter().rposition(|event| event.kind == kind))
         .map_or(0, |at| at + 1);
     &events[start..]
-}
-
-/// **What a list's progress depends on, the one place that says so (rule 498).**
-/// Returns the work the list's entries link, and the things a held version of the
-/// list, or of the work that bundles it, has to watch: that work, and the record
-/// that maps the status words the count reads when any work is linked.
-fn linked_work_sources(
-    held: &[jojobot_domain::memory::Fact],
-    fields: &std::collections::BTreeMap<String, String>,
-) -> (
-    std::collections::BTreeSet<EntityId>,
-    std::collections::BTreeSet<EntityId>,
-) {
-    let setting = jojobot_domain::memory::entries::Setting::of(fields);
-    let linked = jojobot_domain::memory::entries::counted_links(held, setting);
-    let mut watched = linked.clone();
-    if !linked.is_empty() {
-        watched.insert(EntityId(
-            jojobot_domain::memory::INSTANCE_RECORD.to_string(),
-        ));
-    }
-    (linked, watched)
 }
 
 /// **A read of a held thing's history failed**: said in the log, and the thing's
@@ -311,40 +323,7 @@ pub(crate) fn without_notice(result: &mut CallToolResult) {
 /// ([`Jojobot::held_messages`]). Every version and every notice of a message in
 /// that answer is taken from here, so no message is read twice.
 #[derive(Default)]
-pub(crate) struct HeldMessages(
-    std::collections::HashMap<String, Message>,
-    /// **Who stands under whom, read once for the answer**: the held pass asks it
-    /// of every held parent, and the default `children` lists the whole inventory
-    /// on each call.
-    tokio::sync::OnceCell<Option<std::collections::HashMap<EntityId, Vec<EntityId>>>>,
-);
-
-impl HeldMessages {
-    /// The children of every parent, archived ones too, a thing folded into
-    /// another being a child of nothing. A listing the State does not serve is an
-    /// empty index; a listing that failed is `None`, which is not "nothing is counted
-    /// under anything" (rule 130).
-    async fn parents(
-        &self,
-        reads: &jojobot_domain::log::claims::Reads,
-    ) -> Option<&std::collections::HashMap<EntityId, Vec<EntityId>>> {
-        self.1
-            .get_or_init(|| async {
-                match reads.list_entities(None).await {
-                    Ok(all) => Some(jojobot_domain::memory::children_index(&all)),
-                    Err(unserved) if !crate::memory::claim_room::refuses_on(&unserved) => {
-                        Some(Default::default())
-                    }
-                    Err(failed) => {
-                        tracing::warn!(error = %failed, "the held pass could not list what stands under what");
-                        None
-                    }
-                }
-            })
-            .await
-            .as_ref()
-    }
-}
+pub(crate) struct HeldMessages(std::collections::HashMap<String, Message>);
 
 type SearchClaims = std::collections::HashMap<Held, Vec<Held>>;
 
@@ -551,113 +530,12 @@ impl Jojobot {
                     .into_iter()
                     .map(|message| (message.id.0.clone(), message))
                     .collect(),
-                Default::default(),
             ),
             Err(e) => {
                 tracing::warn!(error = %e, "held messages could not be read; their held versions stay");
                 HeldMessages::default()
             }
         }
-    }
-
-    /// **The newest write about anything this entity's served text is worked out
-    /// from**, which its own writes never count (rule 498: this is the one place
-    /// that says what a part derives from).
-    ///
-    /// A field that names another thing is served under that thing's handle; a
-    /// list reads the state of the work its entries link and where each entry was
-    /// carried, and a piece of work reads how far along its lists are from that
-    /// same work; the held block reads the records that point at the thing. A source
-    /// that cannot be read adds nothing, as an unreadable version is no change.
-    /// A plan reads the day and a walk reads every claim that names the thing,
-    /// which no version follows, so [`collapse`] never withholds them.
-    async fn around(
-        &self,
-        handle: &str,
-        below: &[EntityId],
-        direct: &[EntityId],
-    ) -> Option<Timestamp> {
-        let id = EntityId(handle.to_string());
-        let mut sources: std::collections::BTreeSet<EntityId> = below.iter().cloned().collect();
-        let fields = self.reads.fields(&id).await.ok()?;
-        let kinds = self.reads.kind_set().await.ok()?;
-        for value in fields.values() {
-            sources.extend(jojobot_domain::memory::handles_in_value(&kinds, value));
-        }
-        if let Ok(facts) = self.reads.referring_to(&id).await {
-            sources.extend(facts.into_iter().map(|fact| fact.home));
-        }
-        // **What its claims name, served under the names the targets answer to
-        // now** (rule 646): the marks of their field values, their edges and refs,
-        // and the handles in their words and notes. A target renamed since is
-        // another word in the claim with no write to the claim.
-        if let Ok(facts) = self.reads.recall(&id).await {
-            for fact in &facts {
-                sources.extend(fact.field_links.values().flatten().cloned());
-                sources.extend(fact.refs.iter().cloned());
-                sources.extend(fact.edge.iter().map(|edge| edge.object.clone()));
-                let (in_words, in_note) = jojobot_domain::memory::mention::followable_words(
-                    &kinds,
-                    &fact.content,
-                    fact.details.as_deref(),
-                );
-                sources.extend(
-                    in_words
-                        .into_iter()
-                        .chain(in_note)
-                        .map(|(_, handle)| handle),
-                );
-            }
-        }
-        if id.kind() == Some(jojobot_domain::memory::EntityKind::LIST)
-            && let Ok(held) = self.reads.recall(&id).await
-        {
-            let setting = jojobot_domain::memory::entries::Setting::of(&fields);
-            let (linked, watched) = linked_work_sources(&held, &fields);
-            // **Readiness reads what the linked work depends on, and progress
-            // reads the status words the instance maps.**
-            for work in &linked {
-                if let Ok(theirs) = self.reads.fields(work).await {
-                    for value in theirs.values() {
-                        sources.extend(jojobot_domain::memory::handles_in_value(&kinds, value));
-                    }
-                }
-            }
-            sources.extend(watched);
-            for entry in &jojobot_domain::memory::entries::view(&held, setting).entries {
-                if let Ok(built) = self.reads.built_on(&entry.fact.address()).await {
-                    sources.extend(built.into_iter().map(|fact| fact.home));
-                }
-            }
-        }
-        // **A piece of work that bundles lists reads how far along each is** from the
-        // work those lists link, which no write to the bundle moves. The rows count
-        // the lists directly under the work, so this watches those and no list
-        // further down; an archived one is watched too, an extra source and never a
-        // missing one. The lists under it are already sources through `below`; this
-        // adds the work their entries link, and the instance record that maps the
-        // status words.
-        if id.kind() == Some(jojobot_domain::memory::EntityKind::WORK) {
-            for list in direct
-                .iter()
-                .filter(|under| under.kind() == Some(jojobot_domain::memory::EntityKind::LIST))
-            {
-                let (Ok(held), Ok(list_fields)) =
-                    (self.reads.recall(list).await, self.reads.fields(list).await)
-                else {
-                    continue;
-                };
-                sources.extend(linked_work_sources(&held, &list_fields).1);
-            }
-        }
-        sources.remove(&id);
-        let mut newest = None;
-        for source in sources {
-            if let Ok(ages) = self.reads.field_ages(&source).await {
-                newest = newest.max(ages.newest);
-            }
-        }
-        newest
     }
 
     /// **The newest moment of anything a claim names**, in its served words and
@@ -718,55 +596,18 @@ impl Jojobot {
         }
     }
 
-    /// **The things that stand under an entity, archived ones too**: those
-    /// directly under it, and all of them at any depth. The counts a read of a
-    /// parent carries move when any of them is added, archived or taken away, with
-    /// no write to the parent, so they are both counted in its version and read
-    /// as sources of it. Read from the index of the answer, which is built once;
-    /// `None` when the listing failed, so the version of the parent is not read.
-    async fn below(
-        &self,
-        handle: &str,
-        messages: &HeldMessages,
-    ) -> Option<(Vec<EntityId>, Vec<EntityId>)> {
-        let index = messages.parents(&self.reads).await?;
-        let direct = index
-            .get(&EntityId(handle.to_string()))
-            .cloned()
-            .unwrap_or_default();
-        let mut all: std::collections::BTreeSet<EntityId> = Default::default();
-        let mut queue: Vec<&EntityId> = index
-            .get(&EntityId(handle.to_string()))
-            .into_iter()
-            .flatten()
-            .collect();
-        while let Some(next) = queue.pop() {
-            if all.insert(next.clone()) {
-                queue.extend(index.get(next).into_iter().flatten());
-            }
-        }
-        Some((direct, all.into_iter().collect()))
-    }
-
     /// **How a held thing stands now**, or `None` when it cannot be read (a
     /// thing that is gone, a store that cannot answer): a version nobody can read
     /// is no change. A message stands as `messages` read it.
     pub(crate) async fn version_of(&self, what: &Held, messages: &HeldMessages) -> Option<Version> {
         match what {
-            Held::Entity(handle) => {
-                let ages = self
-                    .reads
-                    .field_ages(&EntityId(handle.clone()))
-                    .await
-                    .inspect_err(|e| unread(what, e))
-                    .ok()?;
-                let (direct, below) = self.below(handle, messages).await?;
-                Some(Version::Entity {
-                    own: ages.newest,
-                    around: self.around(handle, &below, &direct).await,
-                    children: (direct.len(), below.len()),
-                })
-            }
+            Held::Entity(handle) => self
+                .reads
+                .entity_held(&EntityId(handle.clone()))
+                .await
+                .inspect_err(|error| unread(what, error))
+                .ok()
+                .map(entity_version),
             Held::Claim(address) => {
                 let chain = self
                     .reads
@@ -802,65 +643,6 @@ impl Jojobot {
         }
     }
 
-    /// Direct-call tests use the same finished composition as the call owner.
-    #[cfg(test)]
-    pub(crate) async fn add_held_changed(
-        &self,
-        answered: &mut CallToolResponse,
-        sid: Option<&str>,
-    ) {
-        let CallToolResponse::Complete(result) = answered else {
-            return;
-        };
-        let marks = take_marks(result);
-        let Ok(Some(caller)) = self.caller(sid) else {
-            return;
-        };
-        let Some(at) = result
-            .content
-            .iter()
-            .position(|block| block.as_text().is_some())
-        else {
-            return;
-        };
-        let Some(text) = result.content[at].as_text() else {
-            return;
-        };
-        let Ok(body) = serde_json::from_str::<Value>(&text.text) else {
-            return;
-        };
-        if !body.is_object() {
-            return;
-        }
-        let (finish, receipt) = self
-            .sample_held_changed(&body, caller.sid.as_str(), marks)
-            .await
-            .finish();
-        let body = crate::memory::receipt_owner::TeachingSelection::core(body)
-            .with_finish(finish)
-            .untracked();
-        receipt
-            .lock()
-            .expect("a held delivery is poisoned")
-            .take()
-            .expect("the final finish retains its delivery")
-            .acknowledge(self, caller.sid.as_str());
-        result.content[at] = ContentBlock::text(body.to_string());
-    }
-
-    /// Read versions and build the notice without acknowledging an unsent answer.
-    #[cfg(test)]
-    async fn prepare_held_changed(
-        &self,
-        body: &mut Value,
-        me: &str,
-        marks: HeldMarks,
-    ) -> HeldDelivery {
-        self.sample_held_changed(body, me, marks)
-            .await
-            .project(body)
-    }
-
     /// Sample the held versions and histories once before rendering the answer.
     pub(crate) async fn sample_held_changed(
         &self,
@@ -869,6 +651,7 @@ impl Jojobot {
         marks: HeldMarks,
     ) -> HeldProjection {
         let HeldMarks {
+            versions,
             search,
             reship,
             collapsible,
@@ -896,7 +679,17 @@ impl Jojobot {
         let mut current = std::collections::HashMap::new();
         for what in held.iter().map(|(what, _)| what).chain(served.iter()) {
             if !current.contains_key(what) {
-                current.insert(what.clone(), self.version_of(what, &messages).await);
+                let version = match what {
+                    Held::Entity(handle) if versions.contains_key(handle) => self
+                        .reads
+                        .entity_held_at(&EntityId(handle.clone()), versions[handle])
+                        .await
+                        .inspect_err(|error| unread(what, error))
+                        .ok()
+                        .map(|version| version.map_or(Version::EntityStale, entity_version)),
+                    _ => self.version_of(what, &messages).await,
+                };
+                current.insert(what.clone(), version);
             }
         }
         let mut told: Vec<(Held, Value)> = Vec::new();
@@ -935,29 +728,6 @@ impl Jojobot {
             let Some(version) = current.get(&what).cloned().flatten() else {
                 continue;
             };
-            if let Held::Entity(handle) = &what
-                && let Some(object) = body["objects"].as_array().and_then(|objects| {
-                    objects
-                        .iter()
-                        .find(|object| object["id"].as_str() == Some(handle.as_str()))
-                })
-            {
-                // Sample after the version. If the blocks that move with other
-                // things changed since rendering, do not hold the stale body; a
-                // later write leaves this version old, so the next read also
-                // serves them again.
-                match self
-                    .rendered_blocks_still_hold(&EntityId(handle.clone()), object)
-                    .await
-                {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(error) => {
-                        unread(&what, &error);
-                        continue;
-                    }
-                }
-            }
             served_now.push((what, version));
         }
         HeldProjection {
@@ -974,42 +744,6 @@ impl Jojobot {
             #[cfg(any(test, feature = "testing"))]
             verb,
         }
-    }
-
-    /// **Whether the blocks an answer carries for a thing are still what a read of
-    /// it would say**, read after the version was sampled. A piece of work carries
-    /// its lists' progress rows; a list carries its own progress and what each
-    /// linked entry's work stands at. A thing with neither is whole by its version.
-    /// Each is made by the call the read itself makes.
-    // TEMPORARY(9.3.6) `q-936-answer-path`: the re-read goes when the answer path reads a thing and its
-    // held version at one State position; the plan block and the ticks it does not
-    // compare go with it.
-    async fn rendered_blocks_still_hold(
-        &self,
-        handle: &EntityId,
-        object: &Value,
-    ) -> Result<bool, jojobot_domain::memory::MemoryError> {
-        if let Some(received) = object["progress"].as_array() {
-            return Ok(self.progress_rows(handle).await? == *received);
-        }
-        if handle.kind() != Some(jojobot_domain::memory::EntityKind::LIST) {
-            return Ok(true);
-        }
-        let now = self.list_blocks_now(handle).await?;
-        // A progress block the answer left out, or unread, is not compared.
-        if !object["progress"].is_null()
-            && object["progress"] != now.get("progress").cloned().unwrap_or(Value::Null)
-        {
-            return Ok(false);
-        }
-        let by_entry = &now["linked_by_entry"];
-        for entry in object["entries"].as_array().into_iter().flatten() {
-            let address = entry["address"].as_str().unwrap_or_default();
-            if entry["linked"] != by_entry[address] {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     /// **The notice for a held message that has been quarantined since it was
@@ -1048,6 +782,9 @@ impl Jojobot {
     /// **What another session did to a held thing since it was served.**
     async fn what_changed(&self, what: &Held, was: &Version, now: &Version, me: &str) -> Changed {
         match (what, was, now) {
+            (Held::Entity(handle), Version::EntityStale, _) => {
+                self.entity_changed(handle, None, me).await
+            }
             (Held::Entity(handle), Version::Entity { own: since, .. }, _) => {
                 self.entity_changed(handle, *since, me).await
             }
@@ -1223,6 +960,802 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
+
+    async fn missing_in_domain(
+        reads: &jojobot_domain::log::claims::Reads,
+        subject: &str,
+    ) -> MemoryError {
+        use jojobot_domain::memory::graph::{self, GraphQuery};
+        graph::walk(reads, &[], &GraphQuery::subject(EntityId(subject.into())))
+            .await
+            .unwrap_err()
+    }
+
+    impl Jojobot {
+        /// Direct-call tests use the same finished composition as the call owner.
+        pub(crate) async fn add_held_changed(
+            &self,
+            answered: &mut CallToolResponse,
+            sid: Option<&str>,
+        ) {
+            let CallToolResponse::Complete(result) = answered else {
+                return;
+            };
+            let marks = take_marks(result);
+            let Ok(Some(caller)) = self.caller(sid) else {
+                return;
+            };
+            let Some(at) = result
+                .content
+                .iter()
+                .position(|block| block.as_text().is_some())
+            else {
+                return;
+            };
+            let Some(text) = result.content[at].as_text() else {
+                return;
+            };
+            let Ok(body) = serde_json::from_str::<Value>(&text.text) else {
+                return;
+            };
+            if !body.is_object() {
+                return;
+            }
+            let (finish, receipt) = self
+                .sample_held_changed(&body, caller.sid.as_str(), marks)
+                .await
+                .finish();
+            let body = crate::memory::receipt_owner::TeachingSelection::core(body)
+                .with_finish(finish)
+                .untracked();
+            receipt
+                .lock()
+                .expect("a held delivery is poisoned")
+                .take()
+                .expect("the final finish retains its delivery")
+                .acknowledge(self, caller.sid.as_str());
+            result.content[at] = ContentBlock::text(body.to_string());
+        }
+
+        /// Read versions and build the notice without acknowledging an unsent answer.
+        async fn prepare_held_changed(
+            &self,
+            body: &mut Value,
+            me: &str,
+            marks: HeldMarks,
+        ) -> HeldDelivery {
+            self.sample_held_changed(body, me, marks)
+                .await
+                .project(body)
+        }
+    }
+
+    async fn linked_project_fixture(status: &str) -> Jojobot {
+        let jojobot = handler();
+        for handle in ["work:alpha", "project:atlas", "work:phi"] {
+            ensure(&jojobot, handle).await;
+        }
+        jojobot
+            .writes
+            .add_entity(NewEntity {
+                parent: Some(EntityId("work:alpha".into())),
+                ..NewEntity::new(EntityId("list:checklist".into()), "checklist", "fixture")
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sets: Some(
+                    [
+                        ("status".into(), status.into()),
+                        ("depends_on".into(), "work:phi".into()),
+                    ]
+                    .into(),
+                ),
+                ..capture_args("project:atlas", "has a dependency")
+            },
+        )
+        .await;
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                shape: Some("about".into()),
+                object: Some("project:atlas".into()),
+                ..capture_args("list:checklist", "finish the project")
+            },
+        )
+        .await;
+        jojobot
+    }
+
+    #[tokio::test]
+    async fn one_position_linked_projects_watch_their_dependencies() {
+        use rmcp::handler::server::wrapper::Parameters;
+        let jojobot = linked_project_fixture("next").await;
+        let body = jojobot
+            .recall(Parameters(RecallArgs {
+                subject: Some("list:checklist".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::harness::json_of(&body)["objects"][0]["progress"]["of"],
+            1
+        );
+        let before = [
+            version(&jojobot, "list:checklist").await,
+            version(&jojobot, "work:alpha").await,
+        ];
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sets: Some([("status".into(), "done".into())].into()),
+                ..capture_args("work:phi", "is finished")
+            },
+        )
+        .await;
+        let after = [
+            version(&jojobot, "list:checklist").await,
+            version(&jojobot, "work:alpha").await,
+        ];
+        assert!(
+            before.iter().zip(&after).all(|(was, now)| was != now),
+            "both the list and its bundle watch the project's dependency: {before:?} -> {after:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_position_linked_projects_watch_status_word_mappings() {
+        use rmcp::handler::server::wrapper::Parameters;
+        let jojobot = linked_project_fixture("finished").await;
+        let recall = || RecallArgs {
+            subject: Some("list:checklist".into()),
+            ..Default::default()
+        };
+        let body = jojobot.recall(Parameters(recall())).await.unwrap();
+        assert_eq!(
+            crate::harness::json_of(&body)["objects"][0]["progress"]["done"],
+            0
+        );
+        let before = [
+            version(&jojobot, "list:checklist").await,
+            version(&jojobot, "work:alpha").await,
+        ];
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sets: Some([("status_word/finished".into(), "done".into())].into()),
+                ..capture_args(
+                    jojobot_domain::memory::INSTANCE_RECORD,
+                    "maps a status word",
+                )
+            },
+        )
+        .await;
+        let body = jojobot.recall(Parameters(recall())).await.unwrap();
+        assert_eq!(
+            crate::harness::json_of(&body)["objects"][0]["progress"]["done"],
+            1
+        );
+        let after = [
+            version(&jojobot, "list:checklist").await,
+            version(&jojobot, "work:alpha").await,
+        ];
+        assert!(
+            before.iter().zip(&after).all(|(was, now)| was != now),
+            "both the list and its bundle watch the instance mapping: {before:?} -> {after:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_position_a_raced_first_read_still_owes_later_news() {
+        use rmcp::handler::server::wrapper::Parameters;
+        let jojobot = handler();
+        let reader = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
+        let writer = crate::mailboxes::testing::owning(&jojobot, "delta").await;
+        for handle in ["work:alpha", "work:beta"] {
+            ensure(&jojobot, handle).await;
+        }
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(writer.clone()),
+                sets: Some([("status".into(), "next".into())].into()),
+                ..capture_args("work:alpha", "is queued")
+            },
+        )
+        .await;
+        let recall = || RecallArgs {
+            sid: Some(reader.clone()),
+            subject: Some("work:alpha".into()),
+            ..Default::default()
+        };
+        let mut first: CallToolResponse =
+            jojobot.recall(Parameters(recall())).await.unwrap().into();
+        let mut queued: CallToolResponse =
+            jojobot.recall(Parameters(recall())).await.unwrap().into();
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(writer.clone()),
+                ..capture_args("work:beta", "changes independently")
+            },
+        )
+        .await;
+        mark_call(&mut first, "recall", false);
+        jojobot.add_held_changed(&mut first, Some(&reader)).await;
+        mark_call(&mut queued, "recall", false);
+        jojobot.add_held_changed(&mut queued, Some(&reader)).await;
+        assert_eq!(
+            body_in(&queued)["objects"][0]["fields"]["status"],
+            "next",
+            "a raced version cannot collapse another queued document"
+        );
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(writer),
+                sets: Some([("status".into(), "done".into())].into()),
+                ..capture_args("work:alpha", "is finished")
+            },
+        )
+        .await;
+        let mut unrelated = answered(serde_json::json!({"status": "ok"}));
+        jojobot
+            .add_held_changed(&mut unrelated, Some(&reader))
+            .await;
+        let body = body_in(&unrelated);
+        assert!(
+            body[HELD_CHANGED].as_array().is_some_and(|notices| notices
+                .iter()
+                .any(|notice| notice["handle"] == "work:alpha")),
+            "a first-time read remains tracked across an unrelated write: {body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_position_card_miss_preserves_served_damage() {
+        use jojobot_domain::log::{Event, claims::ClaimEvent};
+        use rmcp::handler::server::wrapper::Parameters;
+        let healthy = handler();
+        for handle in ["work:alpha", "work:beta"] {
+            ensure(&healthy, handle).await;
+        }
+        let mut state = healthy.reads.at(Clone::clone).unwrap();
+        let alpha = state
+            .stored_object_named(&EntityId("work:alpha".into()))
+            .unwrap()
+            .clone();
+        let beta = state
+            .stored_object_named(&EntityId("work:beta".into()))
+            .unwrap()
+            .clone();
+        for (folded, survivor) in [(alpha.clone(), beta.clone()), (beta, alpha)] {
+            state.apply(&Event {
+                event_kind: String::new(),
+                meaning_version: 1,
+                actor: None,
+                run: None,
+                session_card: None,
+                request: None,
+                part: None,
+                occurred_at: None,
+                written_at: None,
+                imported_source_time: None,
+                payload: ClaimEvent::ObjectsMerged {
+                    folded,
+                    survivor,
+                    records: Vec::new(),
+                    writes: Vec::new(),
+                },
+            });
+        }
+        let reads = jojobot_domain::log::claims::Reads::new(
+            Arc::new(std::sync::Mutex::new(state)),
+            Arc::new(|| Ok(())),
+        );
+        let reader = healthy.with_reads(reads);
+        for parent in [false, true] {
+            let answer = reader
+                .recall(Parameters(RecallArgs {
+                    subject: (!parent).then(|| "work:q-2742".into()),
+                    parent: parent.then(|| "work:q-2742".into()),
+                    ..Default::default()
+                }))
+                .await;
+            let error = answer.expect_err("a damaged card lookup keeps its refusal");
+            let data = error.data.expect("the refusal is classified");
+            assert_eq!(data["refusal_code"], "StoredDamage", "{data}");
+            assert_eq!(data["fix_by"], "person", "{data}");
+        }
+    }
+
+    #[tokio::test]
+    async fn one_position_only_delivered_entities_sample_dependencies() {
+        use jojobot_domain::log::claims::State;
+        use rmcp::handler::server::wrapper::Parameters;
+        let jojobot = handler();
+        for (handle, status) in [("work:alpha", "next"), ("work:beta", "done")] {
+            ensure(&jojobot, handle).await;
+            capture_ok(
+                &jojobot,
+                CaptureArgs {
+                    sets: Some([("status".to_string(), status.to_string())].into()),
+                    ..capture_args(handle, "has a status")
+                },
+            )
+            .await;
+        }
+        State::reset_held_reads();
+        let anonymous = jojobot
+            .recall(Parameters(RecallArgs {
+                kind: Some("work".into()),
+                expression: Some("status = next".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        assert_eq!(
+            crate::harness::json_of(&anonymous)["objects"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            State::held_reads(),
+            0,
+            "anonymous reads do not build held dependencies"
+        );
+        let sid = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
+        State::reset_held_reads();
+        let mut result: CallToolResponse = jojobot
+            .recall(Parameters(RecallArgs {
+                sid: Some(sid.clone()),
+                kind: Some("work".into()),
+                expression: Some("status = next".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap()
+            .into();
+        assert_eq!(
+            State::held_reads(),
+            0,
+            "scanning and filtering do not build held dependencies"
+        );
+        let already_held = jojobot
+            .registry
+            .held_by(&sid)
+            .iter()
+            .filter(|(what, _)| matches!(what, Held::Entity(_)))
+            .count();
+        mark_call(&mut result, "recall", false);
+        jojobot.add_held_changed(&mut result, Some(&sid)).await;
+        assert!(
+            State::held_reads() <= already_held + 1,
+            "only the returned work and held objects: {}",
+            State::held_reads()
+        );
+        assert!(
+            State::held_reads() > 0,
+            "the returned work is sampled for the caller"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_position_named_counts_use_the_document_after_inventory_write() {
+        use rmcp::handler::server::wrapper::Parameters;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let healthy = handler();
+        ensure(&healthy, "work:alpha").await;
+        let leaf = healthy
+            .recall(Parameters(RecallArgs {
+                subject: Some("work:alpha".into()),
+                counted: Some(true),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let leaf = crate::harness::json_of(&leaf);
+        assert!(leaf["objects"][0]["children"].is_null(), "{leaf}");
+        let wrote = Arc::new(AtomicBool::new(false));
+        let observed = wrote.clone();
+        let writer = healthy.writes.clone();
+        let inventory = Arc::new(AtomicBool::new(false));
+        let which_listing = inventory.clone();
+        // Preparation lists bots first; the graph inventory asks for every kind.
+        let reads = healthy
+            .reads
+            .clone()
+            .with_subject_fault(move |read, subject| {
+                if read == "list_entities" {
+                    which_listing.store(subject.is_empty(), Ordering::SeqCst);
+                }
+                Ok(())
+            })
+            .with_after_read(move |read| {
+                let wrote = wrote.clone();
+                let writer = writer.clone();
+                let inventory = inventory.clone();
+                async move {
+                    if read == "list_entities"
+                        && inventory.load(Ordering::SeqCst)
+                        && !wrote.swap(true, Ordering::SeqCst)
+                    {
+                        writer
+                            .add_entity(NewEntity {
+                                parent: Some(EntityId("work:alpha".into())),
+                                ..NewEntity::new(EntityId("work:beta".into()), "beta", "fixture")
+                            })
+                            .await
+                            .unwrap()
+                            .written()
+                            .unwrap();
+                    }
+                }
+            });
+        let reader = healthy.with_reads(reads);
+        let read = reader
+            .recall(Parameters(RecallArgs {
+                subject: Some("work:alpha".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let body = crate::harness::json_of(&read);
+        assert!(
+            observed.load(Ordering::SeqCst),
+            "the write landed after the inventory read"
+        );
+        assert_eq!(body["objects"][0]["children"]["count"], 1, "{body}");
+    }
+
+    #[tokio::test]
+    async fn one_position_card_candidates_survive_an_older_inventory() {
+        use rmcp::handler::server::wrapper::Parameters;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let healthy = handler();
+        ensure(&healthy, "work:alpha").await;
+        let wrote = Arc::new(AtomicBool::new(false));
+        let observed = wrote.clone();
+        let inventory = Arc::new(AtomicBool::new(false));
+        let which_listing = inventory.clone();
+        let writer = healthy.clone();
+        let reads = healthy
+            .reads
+            .clone()
+            .with_subject_fault(move |read, subject| {
+                if read == "list_entities" {
+                    which_listing.store(subject.is_empty(), Ordering::SeqCst);
+                }
+                Ok(())
+            })
+            .with_after_read(move |read| {
+                let wrote = wrote.clone();
+                let inventory = inventory.clone();
+                let writer = writer.clone();
+                async move {
+                    if read == "list_entities"
+                        && inventory.load(Ordering::SeqCst)
+                        && !wrote.swap(true, Ordering::SeqCst)
+                    {
+                        ensure(&writer, "work:beta").await;
+                        capture_ok(
+                            &writer,
+                            CaptureArgs {
+                                sets: Some([("card".into(), "2742".into())].into()),
+                                ..capture_args("work:beta", "numbered card")
+                            },
+                        )
+                        .await;
+                    }
+                }
+            });
+        let reader = healthy.clone().with_reads(reads);
+        let read = reader
+            .recall(Parameters(RecallArgs {
+                subject: Some("work:q-2742".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let body = crate::harness::json_of(&read);
+        assert!(observed.load(Ordering::SeqCst));
+        let error = missing_in_domain(&healthy.reads, "work:q-2742").await;
+        let MemoryError::UnknownEntity { nearest, .. } = error else {
+            panic!("{error}")
+        };
+        assert!(
+            nearest
+                .iter()
+                .any(|candidate| candidate.handle.as_str() == "work:beta"
+                    && candidate.reason == guard::MatchReason::CardNumber),
+            "{nearest:?}"
+        );
+        assert_eq!(body["candidates"][0]["handle"], "work:beta", "{body}");
+        assert_eq!(body["candidates"][0]["reason"], "card-number", "{body}");
+    }
+
+    #[tokio::test]
+    async fn one_position_unknown_parent_offers_the_card_holder() {
+        use rmcp::handler::server::wrapper::Parameters;
+        let reader = handler();
+        ensure(&reader, "work:alpha").await;
+        capture_ok(
+            &reader,
+            CaptureArgs {
+                sets: Some([("card".into(), "2742".into())].into()),
+                ..capture_args("work:alpha", "numbered card")
+            },
+        )
+        .await;
+        let answer = reader
+            .recall(Parameters(RecallArgs {
+                parent: Some("work:q-2742".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let body = crate::harness::json_of(&answer);
+        assert_eq!(body["candidates"][0]["handle"], "work:alpha", "{body}");
+        assert_eq!(body["candidates"][0]["reason"], "card-number", "{body}");
+        let advice = body["how_to_proceed"].as_str().unwrap();
+        assert!(
+            advice.contains("work:alpha") && advice.contains("2742"),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_position_numbered_candidates_survive_an_older_inventory() {
+        use rmcp::handler::server::wrapper::Parameters;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let healthy = handler();
+        ensure(&healthy, "topic:alpha").await;
+        capture_ok(
+            &healthy,
+            CaptureArgs {
+                sets: Some([("numbers_by".into(), "number".into())].into()),
+                ..capture_args("topic:alpha", "numbered collection")
+            },
+        )
+        .await;
+        let wrote = Arc::new(AtomicBool::new(false));
+        let observed = wrote.clone();
+        let inventory = Arc::new(AtomicBool::new(false));
+        let which_listing = inventory.clone();
+        let writer = healthy.clone();
+        let reads = healthy
+            .reads
+            .clone()
+            .with_subject_fault(move |read, subject| {
+                if read == "list_entities" {
+                    which_listing.store(subject.is_empty(), Ordering::SeqCst);
+                }
+                Ok(())
+            })
+            .with_after_read(move |read| {
+                let wrote = wrote.clone();
+                let inventory = inventory.clone();
+                let writer = writer.clone();
+                async move {
+                    if read == "list_entities"
+                        && inventory.load(Ordering::SeqCst)
+                        && !wrote.swap(true, Ordering::SeqCst)
+                    {
+                        writer
+                            .writes
+                            .add_entity(NewEntity {
+                                parent: Some(EntityId("topic:alpha".into())),
+                                ..NewEntity::new(EntityId("work:beta".into()), "beta", "fixture")
+                            })
+                            .await
+                            .unwrap()
+                            .written()
+                            .unwrap();
+                        capture_ok(
+                            &writer,
+                            CaptureArgs {
+                                sets: Some([("number".into(), "1".into())].into()),
+                                ..capture_args("work:beta", "numbered member")
+                            },
+                        )
+                        .await;
+                    }
+                }
+            });
+        let reader = healthy.with_reads(reads);
+        let answer = reader
+            .recall(Parameters(RecallArgs {
+                subject: Some("topic:alpha/9".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let body = crate::harness::json_of(&answer);
+        assert!(observed.load(Ordering::SeqCst));
+        assert_eq!(body["candidates"][0]["handle"], "topic:alpha/1", "{body}");
+        assert_eq!(body["candidates"][0]["reason"], "held-number", "{body}");
+    }
+
+    #[tokio::test]
+    async fn one_position_former_collection_miss_offers_current_numbers() {
+        use rmcp::handler::server::wrapper::Parameters;
+        let reader = handler();
+        ensure(&reader, "topic:alpha").await;
+        capture_ok(
+            &reader,
+            CaptureArgs {
+                sets: Some([("numbers_by".into(), "number".into())].into()),
+                ..capture_args("topic:alpha", "numbered collection")
+            },
+        )
+        .await;
+        reader
+            .writes
+            .add_entity(NewEntity {
+                parent: Some(EntityId("topic:alpha".into())),
+                ..NewEntity::new(EntityId("work:beta".into()), "beta", "fixture")
+            })
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        capture_ok(
+            &reader,
+            CaptureArgs {
+                sets: Some([("number".into(), "1".into())].into()),
+                ..capture_args("work:beta", "numbered member")
+            },
+        )
+        .await;
+        reader
+            .writes
+            .rename_entity(
+                &EntityId("topic:alpha".into()),
+                &EntityId("topic:gamma".into()),
+                None,
+                jiff::civil::date(2026, 9, 1),
+                jojobot_domain::memory::Override::none(),
+                None,
+            )
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        let fields = reader
+            .reads
+            .fields(&EntityId("topic:gamma".into()))
+            .await
+            .unwrap();
+        assert_eq!(fields.get("numbers_by").map(String::as_str), Some("number"));
+        let answer = reader
+            .recall(Parameters(RecallArgs {
+                subject: Some("topic:alpha/9".into()),
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+        let body = crate::harness::json_of(&answer);
+        assert_eq!(body["candidates"][0]["handle"], "topic:gamma/1", "{body}");
+        assert_eq!(body["candidates"][0]["reason"], "held-number", "{body}");
+    }
+
+    #[tokio::test]
+    async fn one_position_other_reads_do_not_add_card_offers() {
+        use rmcp::handler::server::wrapper::Parameters;
+        let reader = handler();
+        ensure(&reader, "work:alpha").await;
+        capture_ok(
+            &reader,
+            CaptureArgs {
+                sets: Some([("card".into(), "2742".into())].into()),
+                ..capture_args("work:alpha", "numbered card")
+            },
+        )
+        .await;
+        let answer = reader
+            .capture(Parameters(capture_args("work:q-2742", "new claim")))
+            .await
+            .unwrap();
+        let body = crate::harness::json_of(&answer);
+        assert_eq!(body["refusal_code"], "UnknownEntity", "{body}");
+        assert!(
+            body["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|candidate| candidate["reason"] != "card-number"),
+            "{body}"
+        );
+        let error = reader
+            .reads
+            .fields(&EntityId("work:q-2742".into()))
+            .await
+            .unwrap_err();
+        let MemoryError::UnknownEntity { nearest, .. } = error else {
+            panic!("{error}")
+        };
+        assert!(
+            nearest
+                .iter()
+                .all(|candidate| candidate.reason != guard::MatchReason::CardNumber),
+            "{nearest:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_position_unknown_card_candidates_come_from_the_domain() {
+        let jojobot = handler();
+        ensure(&jojobot, "work:alpha").await;
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sets: Some([("card".into(), "2742".into())].into()),
+                ..capture_args("work:alpha", "numbered card")
+            },
+        )
+        .await;
+        let error = missing_in_domain(&jojobot.reads, "work:q-2742").await;
+        let MemoryError::UnknownEntity { nearest, .. } = error else {
+            panic!("{error}")
+        };
+        assert!(
+            nearest
+                .iter()
+                .any(|candidate| candidate.handle.as_str() == "work:alpha"
+                    && candidate.reason == guard::MatchReason::CardNumber),
+            "{nearest:?}"
+        );
+    }
+
+    /// A field rendered before another session's write cannot acknowledge the
+    /// version of that write: the next read still owes the new value.
+    #[tokio::test]
+    async fn one_position_read_does_not_hold_a_field_at_a_later_version() {
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let jojobot = handler();
+        let reader = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
+        let writer = crate::mailboxes::testing::owning(&jojobot, "delta").await;
+        ensure(&jojobot, "work:alpha").await;
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(writer.clone()),
+                sets: Some([("status".into(), "next".into())].into()),
+                ..capture_args("work:alpha", "queued")
+            },
+        )
+        .await;
+        let read = || RecallArgs {
+            sid: Some(reader.clone()),
+            subject: Some("work:alpha".into()),
+            ..Default::default()
+        };
+        let mut first: CallToolResponse = jojobot.recall(Parameters(read())).await.unwrap().into();
+        assert_eq!(body_in(&first)["objects"][0]["fields"]["status"], "next");
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(writer),
+                sets: Some([("status".into(), "done".into())].into()),
+                ..capture_args("work:alpha", "finished")
+            },
+        )
+        .await;
+        mark_call(&mut first, "recall", false);
+        jojobot.add_held_changed(&mut first, Some(&reader)).await;
+        let mut second: CallToolResponse = jojobot.recall(Parameters(read())).await.unwrap().into();
+        mark_call(&mut second, "recall", false);
+        jojobot.add_held_changed(&mut second, Some(&reader)).await;
+        assert_eq!(body_in(&second)["objects"][0]["fields"]["status"], "done");
+    }
 
     #[tokio::test]
     async fn s6_search_projection_defers_news_outside_the_selected_results() {
@@ -2208,24 +2741,12 @@ mod tests {
         assert_eq!(body_in(&second)["objects"][0]["progress"][0]["of"], 1);
     }
 
-    /// **What stands under a parent is read in one pass, not once for each thing
-    /// under it.** The default `children` lists every entity, so a walk that asks
-    /// it for each descendant reads the whole inventory that many times on every
-    /// answer. The listings a parent's version costs beyond a leaf's are the same
-    /// whatever stands under it.
+    /// Native versions use the descendant index even for deep parents. Count
+    /// State listings so a scan hidden behind the facade cannot pass.
     #[tokio::test]
-    async fn the_version_of_a_parent_reads_the_inventory_once_whatever_stands_under_it() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let listings = Arc::new(AtomicUsize::new(0));
+    async fn one_position_parent_versions_use_the_state_index_without_inventory_reads() {
+        use jojobot_domain::log::claims::State;
         let jojobot = handler();
-        let counted = listings.clone();
-        let reads = jojobot.reads.clone().with_read_fault(move |read| {
-            if read == "list_entities" {
-                counted.fetch_add(1, Ordering::SeqCst);
-            }
-            Ok(())
-        });
-        let jojobot = jojobot.with_reads(reads);
         ensure(&jojobot, "project:atlas").await;
         ensure(&jojobot, "thing:kettle").await;
         let mut parent = EntityId::person("project:atlas");
@@ -2245,40 +2766,32 @@ mod tests {
         }
         let listings_of = |handle: &'static str| {
             let jojobot = &jojobot;
-            let listings = &listings;
             async move {
-                let before = listings.load(Ordering::SeqCst);
+                let before = State::listings_examined();
                 jojobot
                     .version_of(&Held::Entity(handle.into()), &HeldMessages::default())
                     .await
                     .expect("a version");
-                listings.load(Ordering::SeqCst) - before
+                State::listings_examined() - before
             }
         };
         let leaf = listings_of("thing:kettle").await;
         let parent = listings_of("project:atlas").await;
-        assert!(
-            parent <= leaf + 1,
-            "a parent with eight levels under it cost {parent} listings, a leaf {leaf}"
-        );
+        assert_eq!((leaf, parent), (0, 0), "versions use the State index");
 
-        // Two held parents in ONE answer share the index: the second reads
-        // nothing more than a leaf does.
+        // Each parent uses the State index without a per-answer copy.
         ensure(&jojobot, "project:sigma").await;
         let carrier = HeldMessages::default();
         let mut cost = Vec::new();
         for handle in ["project:atlas", "project:sigma"] {
-            let before = listings.load(Ordering::SeqCst);
+            let before = State::listings_examined();
             jojobot
                 .version_of(&Held::Entity(handle.into()), &carrier)
                 .await
                 .expect("a version");
-            cost.push(listings.load(Ordering::SeqCst) - before);
+            cost.push(State::listings_examined() - before);
         }
-        assert!(
-            cost[1] < cost[0],
-            "the second parent of an answer built an index of its own: {cost:?}"
-        );
+        assert_eq!(cost, [0, 0], "neither parent needs an inventory");
     }
 
     /// **Two handlers over one world, the second failing the Nth read of a history**: the

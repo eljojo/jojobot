@@ -1,0 +1,17 @@
+--- a/crates/jojobot-domain/src/memory/graph/addresses.rs
++++ b/crates/jojobot-domain/src/memory/graph/addresses.rs
+@@ -32,7 +32,13 @@
+     }
+     if found.is_none() {
+         let screened = everything.as_deref().unwrap_or(entities);
+-        return Err(unknown_entity(store, sessions, select, parent, screened)?);
++        return Err({
++            assert!(
++                std::hint::black_box(false),
++                "SABOTAGE-PROBE-REACHED-PARENT-OFFERS"
++            );
++            unknown_entity(store, sessions, select, parent, screened)?
++        });
+     }
+     Ok(found)
+ }

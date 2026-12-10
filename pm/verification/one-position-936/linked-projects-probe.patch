@@ -1,0 +1,9 @@
+--- a/crates/jojobot-domain/src/log/claims/reads_handle/held.rs
++++ b/crates/jojobot-domain/src/log/claims/reads_handle/held.rs
+@@ -146,2 +146,6 @@
+             for work in &linked {
++                assert!(
++                    std::hint::black_box(false),
++                    "SABOTAGE-PROBE-REACHED-LINKED-PROJECTS"
++                );
+                 sources.insert(EntityId(memory::INSTANCE_RECORD.into()));

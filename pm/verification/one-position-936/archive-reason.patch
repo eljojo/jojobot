@@ -1,0 +1,11 @@
+--- a/crates/jojobot-domain/src/log/claims/reads_handle.rs
++++ b/crates/jojobot-domain/src/log/claims/reads_handle.rs
+@@ -550,7 +550,7 @@
+                     && let Some(archived) = &entity.archived
+                 {
+                     let known = known_among(state, &[&archived.reason])?;
+-                    mention::render_archive_reason(&known.kinds, entity, &known);
++                    let _ = known;
+                 }
+                 Ok(scan)
+             })();

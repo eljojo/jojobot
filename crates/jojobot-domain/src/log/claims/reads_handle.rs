@@ -13,7 +13,9 @@
 use std::sync::Arc;
 
 use super::{ClaimsLender, State};
+mod held;
 use crate::log::ObjectId;
+pub use held::EntityHeld;
 use std::collections::HashMap;
 
 use crate::memory::{
@@ -25,6 +27,7 @@ use crate::memory::{
 /// The graph's facts and optional scan, built from one document. The scan's
 /// facts are returned separately, so they are neither built nor rendered twice.
 pub(crate) struct GraphDocument {
+    pub revision: u64,
     pub facts: Vec<Fact>,
     pub facts_held: usize,
     pub scan: Result<Option<DocScan>, MemoryError>,
@@ -375,45 +378,6 @@ impl Reads {
         self.at(|state| numbered_scope_in(state, collection, all))?
     }
 
-    pub async fn numbers_held(
-        &self,
-        asked: &EntityId,
-    ) -> Result<Vec<memory::guard::EntityMatch>, MemoryError> {
-        self.at(|state| {
-            let Some((collection, number)) = memory::numbered::numbered_handle(asked) else {
-                return Ok(Vec::new());
-            };
-            let Some(found) = state.resolved_entity(&collection) else {
-                return Ok(Vec::new());
-            };
-            let all = state.listing();
-            let Some(scope) = numbered_scope_in(state, &found.id, &all)? else {
-                return Ok(Vec::new());
-            };
-            let mut fields = std::collections::BTreeMap::from([(
-                found.id.clone(),
-                std::collections::BTreeMap::from([(
-                    memory::numbered::NUMBERS_BY.to_string(),
-                    scope.key.clone(),
-                )]),
-            )]);
-            for member in &scope.members {
-                if let Some(value) = &member.value {
-                    fields.insert(
-                        member.handle.clone(),
-                        std::collections::BTreeMap::from([(scope.key.clone(), value.clone())]),
-                    );
-                }
-            }
-            Ok(memory::numbered::nearest_numbers(
-                &EntityId(format!("{}/{number}", found.id)),
-                &all,
-                &fields,
-            )
-            .unwrap_or_default())
-        })?
-    }
-
     pub async fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
         // Every document is read, the roles among them.
         self.reload_if_stale().await?;
@@ -582,9 +546,16 @@ impl Reads {
                     let known = known_among(state, &mention::doc_texts(doc, declared))?;
                     mention::render_scan_for_reader(&known.kinds, doc, &known, declared);
                 }
+                if let Some(entity) = scan.as_mut().and_then(|doc| doc.entity.as_mut())
+                    && let Some(archived) = &entity.archived
+                {
+                    let known = known_among(state, &[&archived.reason])?;
+                    mention::render_archive_reason(&known.kinds, entity, &known);
+                }
                 Ok(scan)
             })();
             Ok(GraphDocument {
+                revision: state.read_revision,
                 facts,
                 facts_held,
                 scan,
@@ -656,6 +627,28 @@ impl Reads {
             needing.sort();
             needing
         })
+    }
+
+    /// A changed image cannot acknowledge the document read before it.
+    pub async fn entity_held_at(
+        &self,
+        entity: &EntityId,
+        revision: u64,
+    ) -> Result<Option<EntityHeld>, MemoryError> {
+        self.leased(entity).await?;
+        self.at(|state| {
+            if state.read_revision == revision {
+                state.entity_held(entity).map(Some)
+            } else {
+                Ok(None)
+            }
+        })?
+    }
+
+    /// The complete entity version, from one State position.
+    pub async fn entity_held(&self, entity: &EntityId) -> Result<EntityHeld, MemoryError> {
+        self.leased(entity).await?;
+        self.at(|state| state.entity_held(entity))?
     }
 
     /// **When each key of a thing was last written.**
@@ -1324,7 +1317,7 @@ fn merge_damage(state: &State, object: &ObjectId) -> Option<MemoryError> {
 
 /// **Damage named by the things it was found on**, for a read that met a merge loop on things
 /// it was not asked about one by one: a key filter over a kind that holds them.
-fn damage_among(mut things: Vec<EntityId>) -> MemoryError {
+pub(super) fn damage_among(mut things: Vec<EntityId>) -> MemoryError {
     things.sort();
     things.dedup();
     let among = things

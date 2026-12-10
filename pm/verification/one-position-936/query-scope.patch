@@ -1,0 +1,11 @@
+--- a/crates/jojobot-domain/src/memory/graph.rs
++++ b/crates/jojobot-domain/src/memory/graph.rs
+@@ -3572,7 +3572,7 @@
+     entities: &[Entity],
+ ) -> Result<MemoryError, MemoryError> {
+     store.at(|state| {
+-        let error = state.recall_miss(asked);
++        let error = state.unknown_entity(asked);
+         let MemoryError::UnknownEntity { nearest, .. } = error else {
+             return MemoryError::LookupFailed(Box::new(error));
+         };

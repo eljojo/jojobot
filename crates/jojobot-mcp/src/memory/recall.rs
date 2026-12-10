@@ -2840,7 +2840,7 @@ impl Jojobot {
                     Some(answer) => json_result(
                         &super::receipt_owner::TeachingSelection::answer(answer).before_delivery(),
                     ),
-                    None => self.recall_declined(through_view(damage)).await,
+                    None => memory_declined("recall", through_view(damage)),
                 };
             }
         };
@@ -3215,11 +3215,15 @@ impl Jojobot {
             std::collections::HashMap::new();
         if wants_key(narrowing, "progress")
             && query.follow.is_none()
-            && let Some(children) = subject_children.as_ref().filter(|c| c.live > 0)
+            && let Some(children) = subject_children.as_ref()
         {
             for object in &found {
                 if object.entity.id == children.parent
                     && object.entity.id.kind() == Some(EntityKind::WORK)
+                    && object
+                        .children
+                        .as_ref()
+                        .is_some_and(|counts| counts.live > 0)
                 {
                     let rows = match self.progress_rows(&object.entity.id).await {
                         Ok(rows) => rows,
@@ -3758,13 +3762,15 @@ impl Jojobot {
                     mark_pages(&mut rendered, &pages_left_out, wire::OBJECT_PROSE_LEFT_OUT);
                     mark_pages(&mut rendered, &pages_unread, wire::OBJECT_PROSE_UNREAD);
                     // **A subject that others sit under says so.** The count is
-                    // the walk's, taken off the inventory it had already read, and
-                    // the call that lists them is named, because a caller cannot
+                    // carried with the native object, or the walk's for a projected
+                    // object. The call that lists them is named, because a caller cannot
                     // tell a leaf from a parent without it. No child contents and
                     // no deeper level. Absent when nothing sits under it.
                     if let Some(children) = subject_children
                         .as_ref()
-                        .filter(|c| c.parent == o.entity.id && c.live + c.archived > 0)
+                        .filter(|c| c.parent == o.entity.id)
+                        .and_then(|children| if o.read_revision.is_some() { o.children.as_ref() } else { Some(children) })
+                        .filter(|c| c.live + c.archived > 0)
                     {
                         rendered["children"] = serde_json::json!({
                             "count": children.live,
@@ -4328,6 +4334,19 @@ impl Jojobot {
         let setting = self.call_budget(caller.as_ref());
         let traced = args.history.as_deref().map(str::trim).map(str::to_string);
         let limit = args.limit.map_or(usize::MAX, |limit| limit as usize);
+        fn versions_of(
+            objects: &[graph::Object],
+            into: &mut std::collections::BTreeMap<String, u64>,
+        ) {
+            for object in objects {
+                if let Some(version) = &object.read_revision {
+                    into.insert(object.entity.id.to_string(), *version);
+                }
+                versions_of(&object.connected, into);
+            }
+        }
+        let mut versions = std::collections::BTreeMap::new();
+        versions_of(&found, &mut versions);
         let candidates = body.clone();
         let selection = super::receipt_owner::TeachingSelection::new(
             domains,
@@ -4448,7 +4467,7 @@ impl Jojobot {
         if !deferred && let Some(caller) = &caller {
             self.registry.note_shown(caller.sid.as_str(), &body);
         }
-        json_result(&body)
+        json_result(&body).map(|result| crate::held::mark_read_revisions(result, versions))
     }
 
     /// **The one targeted read per wanted run.** `objects` already answered

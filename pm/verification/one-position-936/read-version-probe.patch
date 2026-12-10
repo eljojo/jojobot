@@ -1,0 +1,14 @@
+--- a/crates/jojobot-domain/src/log/claims/reads_handle.rs
++++ b/crates/jojobot-domain/src/log/claims/reads_handle.rs
+@@ -637,7 +637,10 @@
+     ) -> Result<Option<EntityHeld>, MemoryError> {
+         self.leased(entity).await?;
+         self.at(|state| {
+-            if state.read_revision == revision {
++            if std::hint::black_box(false)
++                .then_some(state.read_revision == revision)
++                .expect("SABOTAGE-PROBE-REACHED-READ-VERSION")
++            {
+                 state.entity_held(entity).map(Some)
+             } else {
+                 Ok(None)

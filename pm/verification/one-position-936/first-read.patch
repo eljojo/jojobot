@@ -1,0 +1,8 @@
+--- a/crates/jojobot-mcp/src/held.rs
++++ b/crates/jojobot-mcp/src/held.rs
+@@ -688,3 +688,4 @@
+                         .ok()
+-                        .map(|version| version.map_or(Version::EntityStale, entity_version)),
++                        .map(|version| version.map_or(Version::EntityStale, entity_version))
++                        .filter(|version| !matches!(version, Version::EntityStale)),
+                     _ => self.version_of(what, &messages).await,

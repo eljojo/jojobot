@@ -1,0 +1,17 @@
+--- a/crates/jojobot-domain/src/log/claims/reads_handle.rs
++++ b/crates/jojobot-domain/src/log/claims/reads_handle.rs
+@@ -555,7 +555,13 @@
+                 Ok(scan)
+             })();
+             Ok(GraphDocument {
+-                revision: state.read_revision,
++                revision: {
++                    assert!(
++                        std::hint::black_box(false),
++                        "SABOTAGE-PROBE-REACHED-EAGER-HELD"
++                    );
++                    state.read_revision
++                },
+                 facts,
+                 facts_held,
+                 scan,

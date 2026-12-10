@@ -1,0 +1,11 @@
+--- a/crates/jojobot-domain/src/log/claims/reads/resolved.rs
++++ b/crates/jojobot-domain/src/log/claims/reads/resolved.rs
+@@ -131,7 +131,7 @@
+                         kind: entity.kind,
+                         name: entity.name,
+                         source: entity.source,
+-                        reason: guard::MatchReason::CardNumber,
++                        reason: guard::MatchReason::NearSlug,
+                         told_apart_by: None,
+                     })
+                 })

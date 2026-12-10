@@ -1,0 +1,7 @@
+--- a/crates/jojobot-domain/src/memory/graph.rs
++++ b/crates/jojobot-domain/src/memory/graph.rs
+@@ -2103,3 +2103,3 @@
+             parent: parent.clone(),
+-            live: children.len() - archived,
++            live: 0,
+             archived,

@@ -1,0 +1,13 @@
+--- a/crates/jojobot-domain/src/memory/graph.rs
++++ b/crates/jojobot-domain/src/memory/graph.rs
+@@ -3585,6 +3585,10 @@
+                 ) && state
+                     .resolved_entity(&candidate.handle)
+                     .is_some_and(|entity| {
++                        assert!(
++                            std::hint::black_box(false),
++                            "SABOTAGE-PROBE-REACHED-CARD-INVENTORY"
++                        );
+                         !readable_for_screen(std::slice::from_ref(&entity), sessions, select)
+                             .is_empty()
+                     })

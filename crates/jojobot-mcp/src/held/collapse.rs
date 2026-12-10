@@ -70,6 +70,7 @@ pub(super) fn unchanged(before: &[(Held, Version)], served: &[(Held, Version)]) 
     served
         .iter()
         .filter(|(what, _)| !matches!(what, Held::Message(_)))
+        .filter(|(_, now)| !matches!(now, Version::EntityStale))
         .filter(|(what, now)| before.iter().any(|(held, was)| held == what && was == now))
         .map(|(what, _)| what.clone())
         .collect()

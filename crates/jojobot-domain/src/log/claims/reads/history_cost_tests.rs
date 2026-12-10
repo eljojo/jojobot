@@ -230,6 +230,85 @@ fn every_claims_chains_build_one_chain_each_and_no_scan() {
     assert_eq!(histories[&label("f7")][0].content, "claim number 7");
 }
 
+#[tokio::test]
+async fn one_position_counted_rows_are_built_once() {
+    use crate::memory::{EntityId, EntityKind, graph};
+    use std::sync::{Arc, Mutex};
+    let slugs = [
+        "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
+    ];
+    let mut state = State::default();
+    let mut parent = None;
+    for slug in slugs {
+        let handle = format!("work:{slug}");
+        state.apply(&stamped(
+            None,
+            None,
+            ClaimEvent::ObjectCreated {
+                object: object(&handle),
+                body: super::super::ObjectBody {
+                    parent: parent.clone(),
+                    ..body("work", slug)
+                },
+            },
+        ));
+        state.apply(&stamped(
+            None,
+            None,
+            ClaimEvent::AddressBound {
+                object: object(&handle),
+                address: handle.clone(),
+            },
+        ));
+        parent = Some(object(&handle));
+    }
+    for event in
+        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
+    {
+        state.apply(&event);
+    }
+    let reads = crate::log::claims::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
+    let mut query = graph::GraphQuery::default();
+    query.select.kind = Some(EntityKind::WORK);
+    State::reset_folds_counted();
+    State::reset_listings_examined();
+    let plain = graph::walk(&reads, &[], &query).await.unwrap();
+    assert_eq!(plain.objects.len(), slugs.len());
+    let plain_builds = State::builds_counted();
+    let plain_listings = State::listings_examined();
+    query.include.counted = true;
+    State::reset_folds_counted();
+    State::reset_listings_examined();
+    let counted = graph::walk(&reads, &[], &query).await.unwrap();
+    let extra_builds = State::builds_counted().saturating_sub(plain_builds);
+    let extra_listings = State::listings_examined().saturating_sub(plain_listings);
+    assert!(
+        extra_builds <= slugs.len(),
+        "counting rebuilds at most one row per selected thing, not every subtree: {extra_builds}"
+    );
+    assert!(
+        extra_listings <= 1,
+        "at most one fresh count inventory: {extra_listings}"
+    );
+    assert_eq!(counted.objects.len(), slugs.len());
+    for (index, slug) in slugs.iter().enumerate() {
+        let id = EntityId(format!("work:{slug}"));
+        let object = counted
+            .objects
+            .iter()
+            .find(|object| object.entity.id == id)
+            .unwrap();
+        assert_eq!(
+            object
+                .children
+                .as_ref()
+                .map(|counts| (counts.live, counts.archived, counts.subtree)),
+            (index + 1 < slugs.len()).then_some((1, 0, slugs.len() - index - 1)),
+            "{id}"
+        );
+    }
+}
+
 /// Graph answers retain their fields and requested claims while building one document.
 #[tokio::test]
 async fn a_graph_read_builds_one_document_and_keeps_its_answer() {
@@ -275,5 +354,21 @@ async fn a_graph_read_builds_one_document_and_keeps_its_answer() {
             assert_eq!(State::facts_counted(), 0, "facts were not requested");
         }
         assert_eq!(State::scans_counted(), 1, "one document, facts={facts}");
+
+        State::reset_folds_counted();
+        reads
+            .entity_held(&EntityId("work:alpha".into()))
+            .await
+            .expect("a held version");
+        assert_eq!(
+            State::facts_counted(),
+            0,
+            "held dependencies do not project claims"
+        );
+        assert_eq!(
+            State::scans_counted(),
+            0,
+            "held dependencies do not build documents"
+        );
     }
 }

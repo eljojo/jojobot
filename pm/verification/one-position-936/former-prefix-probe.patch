@@ -1,0 +1,17 @@
+--- a/crates/jojobot-domain/src/log/claims/reads/resolved.rs
++++ b/crates/jojobot-domain/src/log/claims/reads/resolved.rs
+@@ -92,7 +92,13 @@
+                     .map(|(handle, object)| (handle, self.fields_served(object, &declared)))
+                     .collect();
+                 nearest_numbers(
+-                    &EntityId(format!("{}/{number}", self.own_handle_of(root)?)),
++                    &EntityId(format!("{}/{number}", {
++                        assert!(
++                            std::hint::black_box(false),
++                            "SABOTAGE-PROBE-REACHED-FORMER-PREFIX"
++                        );
++                        self.own_handle_of(root)?
++                    })),
+                     &entities,
+                     &fields,
+                 )

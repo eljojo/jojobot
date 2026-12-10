@@ -1,0 +1,6 @@
+--- a/crates/jojobot-mcp/src/held/collapse.rs
++++ b/crates/jojobot-mcp/src/held/collapse.rs
+@@ -72,3 +72,2 @@
+         .filter(|(what, _)| !matches!(what, Held::Message(_)))
+-        .filter(|(_, now)| !matches!(now, Version::EntityStale))
+         .filter(|(what, now)| before.iter().any(|(held, was)| held == what && was == now))

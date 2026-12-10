@@ -1,0 +1,14 @@
+--- a/crates/jojobot-domain/src/log/claims/reads_handle/held.rs
++++ b/crates/jojobot-domain/src/log/claims/reads_handle/held.rs
+@@ -129,7 +129,10 @@
+         served_object(self, object, handle)?;
+         let declared = self.declared_types_shared();
+         let kinds = self.kind_set();
+-        let below = self.members_below(object);
++        let below = {
++            let _ = self.listing();
++            self.members_below(object)
++        };
+         let direct = self.children_before_merge(object);
+         let own_sources = self.held_sources(object);
+         let mut sources = own_sources.clone();

@@ -1467,6 +1467,8 @@ pub struct Via {
 /// **One object in the answer**, and the objects it reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Object {
+    /// The State revision that produced the native document.
+    pub read_revision: Option<u64>,
     /// The entity itself.
     pub entity: Entity,
     /// How the walk got here; `None` on a root.
@@ -2030,9 +2032,8 @@ fn resolve_keys(
 
 /// **How many things sit directly under a subject.** The live ones are counted
 /// apart from the archived ones, and a thing folded into another is not a child
-/// of anything any more. Counted off the inventory a walk has already read, so
-/// asking costs no read of its own.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// of anything any more. A walk counts native and projected rows together in one pass.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChildCounts {
     /// The parent, by its current handle.
     pub parent: EntityId,
@@ -2048,7 +2049,7 @@ pub struct ChildCounts {
 
 impl ChildCounts {
     /// One parent's counts: only its own descent is walked.
-    fn of(all: &[Entity], parent: &EntityId) -> ChildCounts {
+    pub(crate) fn of(all: &[Entity], parent: &EntityId) -> ChildCounts {
         let under = Self::index(all);
         let children = under.get(parent).map_or(&[][..], Vec::as_slice);
         ChildCounts {
@@ -3020,6 +3021,7 @@ impl<'a> Ctx<'a> {
             };
         let facts_folded = kept.iter().filter(|f| folds(f, &folded)).count();
         Object {
+            read_revision: None,
             entity,
             via,
             fields: self.folded(id),
@@ -3559,6 +3561,52 @@ fn readable_for_screen(
         .collect()
 }
 
+/// Native number offers must survive an older inventory. A numbered offer wears
+/// an alias, so privacy is checked against its resolved row, not that inventory.
+fn unknown_entity(
+    store: &Reads,
+    sessions: &[DocScan],
+    select: &Selection,
+    asked: &EntityId,
+    entities: &[Entity],
+) -> Result<MemoryError, MemoryError> {
+    store.at(|state| {
+        let error = state.recall_miss(asked);
+        let MemoryError::UnknownEntity { nearest, .. } = error else {
+            return MemoryError::LookupFailed(Box::new(error));
+        };
+        let mut held: Vec<_> = nearest
+            .into_iter()
+            .filter(|candidate| {
+                matches!(
+                    candidate.reason,
+                    guard::MatchReason::CardNumber | guard::MatchReason::HeldNumber
+                ) && state
+                    .resolved_entity(&candidate.handle)
+                    .is_some_and(|entity| {
+                        !readable_for_screen(std::slice::from_ref(&entity), sessions, select)
+                            .is_empty()
+                    })
+            })
+            .collect();
+        if !held
+            .iter()
+            .any(|candidate| candidate.reason == guard::MatchReason::HeldNumber)
+        {
+            let readable = readable_for_screen(entities, sessions, select);
+            for candidate in guard::screen(asked, &[], &readable) {
+                if !held.iter().any(|offer| offer.handle == candidate.handle) {
+                    held.push(candidate);
+                }
+            }
+        }
+        MemoryError::UnknownEntity {
+            attempted: asked.to_string(),
+            nearest: held,
+        }
+    })
+}
+
 /// **The decisions a read of one decision needs, to say what replaced it**: the
 /// decision that stands and names it under `replaces`, or, when only a retired
 /// decision does, that one and then the next, up to
@@ -3670,18 +3718,7 @@ pub async fn walk_in_window(
             match super::resolve_handle(subject, &entities, &former) {
                 Some(current) => Some(current.id.clone()),
                 None => {
-                    let readable = readable_for_screen(&entities, sessions, select);
-                    // **A miss on `<collection>/<N>` offers the numbers held**,
-                    // when its collection numbers its members.
-                    let held = store.numbers_held(subject).await.unwrap_or_default();
-                    return Err(MemoryError::UnknownEntity {
-                        attempted: subject.to_string(),
-                        nearest: if held.is_empty() {
-                            guard::screen(subject, &[], &readable)
-                        } else {
-                            held
-                        },
-                    });
+                    return Err(unknown_entity(store, sessions, select, subject, &entities)?);
                 }
             }
         }
@@ -3745,6 +3782,7 @@ pub async fn walk_in_window(
     let mut pre_read: HashMap<EntityId, PreRead> = HashMap::new();
     let mut unreadable_scans = BTreeMap::new();
     let mut facts_held = BTreeMap::new();
+    let mut read_revisions = BTreeMap::new();
 
     // **A browse that asks nothing of what a thing holds is decided by the
     // entities alone**, so its objects are selected from the index and read
@@ -3787,9 +3825,15 @@ pub async fn walk_in_window(
                     .filter(|entity| chosen.contains(&entity.id))
                     .collect();
                 for entity in masked_candidates {
-                    let doc =
-                        read_doc(store, entity, query, &mut unreadable_scans, &mut facts_held)
-                            .await?;
+                    let doc = read_doc(
+                        store,
+                        entity,
+                        query,
+                        &mut unreadable_scans,
+                        &mut facts_held,
+                        &mut read_revisions,
+                    )
+                    .await?;
                     if resolve_keys(
                         kinds,
                         std::slice::from_ref(&doc),
@@ -3873,8 +3917,15 @@ pub async fn walk_in_window(
                     .filter(|entity| query.select.counts_as_left_out(entity))
                 {
                     left_out.push(
-                        read_doc(store, entity, query, &mut unreadable_scans, &mut facts_held)
-                            .await?,
+                        read_doc(
+                            store,
+                            entity,
+                            query,
+                            &mut unreadable_scans,
+                            &mut facts_held,
+                            &mut read_revisions,
+                        )
+                        .await?,
                     );
                 }
                 if !left_out.is_empty() {
@@ -3914,6 +3965,7 @@ pub async fn walk_in_window(
                     query,
                     &mut unreadable_scans,
                     &mut facts_held,
+                    &mut read_revisions,
                 )
                 .await?;
                 let Some(mut object) = resolve_keys(
@@ -3955,7 +4007,10 @@ pub async fn walk_in_window(
                     break;
                 }
             }
-            fill_children(&mut objects, &entities, query.include);
+            for object in &mut objects {
+                fill_read_revisions(object, &read_revisions);
+            }
+            fill_children(store, &mut objects, &entities, query)?;
             return Ok(Selected {
                 objects,
                 unreadable_scans,
@@ -4034,7 +4089,15 @@ pub async fn walk_in_window(
             scanned.push(match pre_read.get(&entity.id) {
                 Some(read) => read.doc.clone(),
                 None => {
-                    read_doc(store, entity, query, &mut unreadable_scans, &mut facts_held).await?
+                    read_doc(
+                        store,
+                        entity,
+                        query,
+                        &mut unreadable_scans,
+                        &mut facts_held,
+                        &mut read_revisions,
+                    )
+                    .await?
                 }
             });
         } else {
@@ -4053,6 +4116,7 @@ pub async fn walk_in_window(
     }
     let mut found = resolve_keys(kinds, &scanned, &declarations, query, keys_here, standing)?;
     for object in &mut found.objects {
+        fill_read_revisions(object, &read_revisions);
         if let Some(count) = facts_held.get(&object.entity.id) {
             object.facts_held = *count;
         }
@@ -4098,7 +4162,7 @@ pub async fn walk_in_window(
             None => fill_ages(store, object).await,
         }
     }
-    fill_children(&mut found.objects, &entities, query.include);
+    fill_children(store, &mut found.objects, &entities, query)?;
     found.unreadable_parents = parents_of(&unreadable_scans, &entities);
     found.unreadable_scans = unreadable_scans;
     found.subject_children = resolved_subject
@@ -4131,6 +4195,7 @@ async fn read_doc(
     query: &GraphQuery,
     unreadable_scans: &mut BTreeMap<EntityId, MemoryError>,
     facts_held: &mut BTreeMap<EntityId, usize>,
+    read_revisions: &mut BTreeMap<EntityId, u64>,
 ) -> Result<DocScan, MemoryError> {
     // **A thing the State cannot serve is named, and the rest of the walk is served**
     // (rule 130): its records, fields and scan are all the same refusal.
@@ -4162,11 +4227,12 @@ async fn read_doc(
             });
         }
     };
-    facts_held.insert(entity.id.clone(), document.facts_held);
+    let count = document.facts_held;
     let facts = document.facts;
     // The scan carries the folded fields, so a readable scan costs no read of its
     // own. A failed scan is the one case that asks the store for them: the answer
     // keeps its fields and names the scan as unreadable.
+    let revision = document.revision;
     let (scanned, mut fields) = match document.scan {
         Ok(scanned) => {
             let fields = scanned
@@ -4184,6 +4250,13 @@ async fn read_doc(
     // holds is decided in the order its keys were written, which the records have
     // already projected away — so a walk that folded them for itself would answer
     // with a value the store does not hold.
+    let entity = scanned
+        .as_ref()
+        .and_then(|doc| doc.entity.as_ref())
+        .unwrap_or(entity)
+        .clone();
+    facts_held.insert(entity.id.clone(), count);
+    read_revisions.insert(entity.id.clone(), revision);
     let mut field_links = scanned
         .as_ref()
         .map(|doc| doc.field_links.clone())
@@ -4228,16 +4301,41 @@ async fn read_doc(
     })
 }
 
-/// **Attach each selected object's child counts when the call asked for them.** One pass
-/// over the inventory serves every object. See [`Include::counted`].
-fn fill_children(objects: &mut [Object], entities: &[Entity], include: Include) {
-    if !include.counted {
-        return;
+fn fill_read_revisions(object: &mut Object, versions: &BTreeMap<EntityId, u64>) {
+    object.read_revision = versions.get(&object.entity.id).cloned();
+    for reached in &mut object.connected {
+        fill_read_revisions(reached, versions);
     }
-    let mut counts = ChildCounts::all(entities);
+}
+
+/// Count selected objects in one pass, with a fresh inventory for native rows.
+fn fill_children(
+    store: &Reads,
+    objects: &mut [Object],
+    entities: &[Entity],
+    query: &GraphQuery,
+) -> Result<(), MemoryError> {
+    if !query.include.counted && query.select.subject.is_none() {
+        return Ok(());
+    }
+    let mut counts = if objects.iter().any(|object| object.read_revision.is_some()) {
+        store.at(|state| {
+            let mut all = state.listing();
+            all.extend(
+                entities
+                    .iter()
+                    .filter(|entity| entity.kind.is_projected())
+                    .cloned(),
+            );
+            ChildCounts::all(&all)
+        })?
+    } else {
+        ChildCounts::all(entities)
+    };
     for object in objects {
         object.children = counts.remove(&object.entity.id);
     }
+    Ok(())
 }
 
 /// Attach, to an object and everything it reached, when the store took in what

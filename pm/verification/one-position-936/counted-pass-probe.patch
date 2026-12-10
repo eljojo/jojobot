@@ -1,0 +1,13 @@
+--- a/crates/jojobot-domain/src/memory/graph.rs
++++ b/crates/jojobot-domain/src/memory/graph.rs
+@@ -4335,3 +4335,9 @@
+     for object in objects {
+-        object.children = counts.remove(&object.entity.id);
++        object.children = {
++            assert!(
++                std::hint::black_box(false),
++                "SABOTAGE-PROBE-REACHED-COUNTED-PASS"
++            );
++            counts.remove(&object.entity.id)
++        };
+     }

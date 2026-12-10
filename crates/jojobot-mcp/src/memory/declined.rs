@@ -11,7 +11,6 @@ use super::*;
 
 mod codes;
 pub(crate) use codes::{MEMORY_REFUSAL_CODES, memory_refusal_code};
-use jojobot_domain::memory::filter;
 
 mod numbers;
 use numbers::{number_freed_advice, number_retired_advice};
@@ -95,54 +94,6 @@ impl TokenSlot {
 }
 
 impl Jojobot {
-    /// TEMPORARY(9.3.6) `q-936-answer-path`: the card-number lookup. A numbered-card guess
-    /// stays a miss; its held number supplies candidates. The answer path owns it.
-    pub(crate) async fn recall_declined(
-        &self,
-        mut error: MemoryError,
-    ) -> Result<CallToolResult, McpError> {
-        if let MemoryError::UnknownEntity { attempted, nearest } = &mut error
-            && let Some(number) = attempted.strip_prefix("work:q-").filter(|number| {
-                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-            })
-        {
-            let held = match self
-                .reads
-                .keys_holding(
-                    "card",
-                    &filter::Test::Equals(number.to_string()),
-                    Some(EntityKind::WORK),
-                )
-                .await
-            {
-                Ok(held) => held,
-                Err(error) => return memory_declined("recall", error),
-            };
-            if !held.is_empty() {
-                let known = match self.reads.list_entities(Some(EntityKind::WORK)).await {
-                    Ok(known) => known,
-                    Err(error) => return memory_declined("recall", error),
-                };
-                let mut cards: Vec<_> = known
-                    .into_iter()
-                    .filter(|entity| held.contains(&entity.id))
-                    .map(|entity| EntityMatch {
-                        handle: entity.id,
-                        kind: entity.kind,
-                        name: entity.name,
-                        source: entity.source,
-                        reason: guard::MatchReason::CardNumber,
-                        told_apart_by: None,
-                    })
-                    .collect();
-                nearest.retain(|candidate| !held.contains(&candidate.handle));
-                cards.append(nearest);
-                *nearest = cards;
-            }
-        }
-        memory_declined("recall", error)
-    }
-
     /// **Each candidate with what tells it apart from a thing that resembles it**,
     /// read from the thing's own fields. A candidate nobody said how to tell
     /// apart, or whose fields cannot be read, comes back as it was: the refusal is
@@ -445,16 +396,7 @@ fn blocked_advice(
              Display names are not unique and never have to be; the handle is what has to be.",
         ),
     };
-    // TEMPORARY(9.3.6) `q-936-answer-path`: the card-number advice, which retires with the
-    // lookup above.
-    if let Some(number) = attempted.as_str().strip_prefix("work:q-") {
-        for card in candidates
-            .iter()
-            .filter(|c| c.reason == guard::MatchReason::CardNumber)
-        {
-            how_to_proceed.push_str(&format!(" {} holds number {number}.", card.handle));
-        }
-    }
+    how_to_proceed.push_str(&guard::card_number_advice(attempted, candidates));
     (code, how_to_proceed.into())
 }
 
@@ -532,6 +474,7 @@ pub(crate) fn is_a_failed_read(e: &MemoryError) -> bool {
 /// refusal: a fold that is behind says the write LANDED.
 pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
     match e {
+        MemoryError::LookupFailed(error) => memory_fix_by(error),
         MemoryError::MailboxRead(error) => crate::mailboxes::declined::mailbox_fix_by(error),
         MemoryError::HandleDeclined { allowed, .. } if allowed.is_empty() => Some(FixBy::Person),
         MemoryError::HandleDeclined { .. }
@@ -651,6 +594,7 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolRe
     let lane_code = memory_refusal_code(&e);
     let lane_word = memory_fix_by(&e);
     match e {
+        MemoryError::LookupFailed(error) => memory_declined(verb, *error),
         MemoryError::MailboxRead(error) => Err(crate::mailboxes::mailbox_error(*error)),
         MemoryError::HandleDeclined { role, act, allowed } => {
             let way: WayForward = if allowed.is_empty() {
@@ -2276,6 +2220,7 @@ pub(crate) fn memory_error(e: MemoryError) -> McpError {
     let code = memory_refusal_code(&e);
     let word = memory_fix_by(&e);
     match e {
+        MemoryError::LookupFailed(error) => memory_error(*error),
         MemoryError::MailboxRead(error) => crate::mailboxes::mailbox_error(*error),
         MemoryError::HandleDeclined { .. }
         | MemoryError::RenameWouldUnseatTheOperator { .. }

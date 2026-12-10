@@ -1,0 +1,11 @@
+--- a/crates/jojobot-domain/src/log/claims/reads_handle.rs
++++ b/crates/jojobot-domain/src/log/claims/reads_handle.rs
+@@ -257,7 +257,7 @@
+         self.at(|state| {
+             let found = state
+                 .resolved_entity(entity)
+-                .ok_or_else(|| state.unknown_entity(entity))?;
++                .ok_or_else(|| state.recall_miss(entity))?;
+             let object = state
+                 .resolve(&found.id.0)
+                 .ok_or_else(|| contradicted(entity))?;

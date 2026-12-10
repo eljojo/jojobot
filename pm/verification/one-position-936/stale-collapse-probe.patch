@@ -1,0 +1,13 @@
+--- a/crates/jojobot-mcp/src/held/collapse.rs
++++ b/crates/jojobot-mcp/src/held/collapse.rs
+@@ -72,3 +72,9 @@
+         .filter(|(what, _)| !matches!(what, Held::Message(_)))
+-        .filter(|(_, now)| !matches!(now, Version::EntityStale))
++        .filter(|(_, now)| {
++            assert!(
++                std::hint::black_box(false),
++                "SABOTAGE-PROBE-REACHED-STALE-COLLAPSE"
++            );
++            !matches!(now, Version::EntityStale)
++        })
+         .filter(|(what, now)| before.iter().any(|(held, was)| held == what && was == now))

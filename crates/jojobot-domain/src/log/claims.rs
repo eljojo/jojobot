@@ -574,6 +574,9 @@ struct DisplacedNote {
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct State {
+    /// A document is acknowledged only while no claims event has moved its image.
+    #[serde(default)]
+    read_revision: u64,
     objects: BTreeMap<ObjectId, ObjectBody>,
     /// Kind rows and their standing declarations, maintained as object events apply.
     /// Snapshots rebuild these indexes from the object rows.
@@ -800,6 +803,7 @@ impl State {
     /// write from the envelope, and the position of every write it keeps from the
     /// event's own place in the log.
     pub fn apply_at(&mut self, event: &Event<ClaimEvent>, position: Position) -> Applied {
+        self.read_revision += 1;
         let mut applied = Applied::default();
         match &event.payload {
             // **The current state at the cut serves the object and is never a
@@ -2197,7 +2201,7 @@ mod reads_handle;
 mod writes_handle;
 mod writes_port;
 pub use after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by};
-pub use reads_handle::{LeaseGate, ReadGate, Reads};
+pub use reads_handle::{EntityHeld, LeaseGate, ReadGate, Reads};
 pub use writes_handle::{Serial, Writes};
 pub use writes_port::WritePort;
 mod rules;

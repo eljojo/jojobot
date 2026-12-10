@@ -1,0 +1,11 @@
+--- a/crates/jojobot-domain/src/log/claims/reads/resolved.rs
++++ b/crates/jojobot-domain/src/log/claims/reads/resolved.rs
+@@ -112,7 +112,7 @@
+         };
+         // A card lookup reads the work pool; damage there cannot mean no holder.
+         let damaged = self.declined_among(Some(EntityKind::WORK));
+-        if !damaged.is_empty() {
++        if false {
+             return super::super::reads_handle::damage_among(damaged);
+         }
+         let mut error = self.unknown_entity(asked);

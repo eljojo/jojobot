@@ -1,0 +1,17 @@
+--- a/crates/jojobot-domain/src/log/claims/reads_handle/held.rs
++++ b/crates/jojobot-domain/src/log/claims/reads_handle/held.rs
+@@ -131,7 +131,13 @@
+         let kinds = self.kind_set();
+         let below = self.members_below(object);
+         let direct = self.children_before_merge(object);
+-        let own_sources = self.held_sources(object);
++        let own_sources = {
++            assert!(
++                std::hint::black_box(false),
++                "SABOTAGE-PROBE-REACHED-DOCUMENT-COST"
++            );
++            self.held_sources(object)
++        };
+         let mut sources = own_sources.clone();
+         sources.extend(below.iter().filter_map(|id| self.handle_of(id)));
+         for value in fields_in(self, object, &declared)?.values() {

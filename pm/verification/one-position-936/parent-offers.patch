@@ -1,0 +1,18 @@
+--- a/crates/jojobot-domain/src/memory/graph/addresses.rs
++++ b/crates/jojobot-domain/src/memory/graph/addresses.rs
+@@ -32,7 +32,14 @@
+     }
+     if found.is_none() {
+         let screened = everything.as_deref().unwrap_or(entities);
+-        return Err(unknown_entity(store, sessions, select, parent, screened)?);
++        return Err(MemoryError::UnknownEntity {
++            attempted: parent.to_string(),
++            nearest: guard::screen(
++                parent,
++                &[],
++                &readable_for_screen(screened, sessions, select),
++            ),
++        });
+     }
+     Ok(found)
+ }

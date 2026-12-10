@@ -6,6 +6,9 @@ use super::*;
 /// these; the domain and the MCP layer speak only this vocabulary.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MemoryError {
+    /// A failed lookup cannot be rendered as a partially readable selection.
+    #[error(transparent)]
+    LookupFailed(Box<MemoryError>),
     /// A declaration changes how keys already held are folded (rule 472).
     #[error("the declaration of '{incoming_name}' changes how held keys fold", incoming_name = .incoming.name)]
     RefusalForFoldMoves {

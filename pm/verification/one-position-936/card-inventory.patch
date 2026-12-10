@@ -1,0 +1,14 @@
+--- a/crates/jojobot-domain/src/memory/graph.rs
++++ b/crates/jojobot-domain/src/memory/graph.rs
+@@ -3585,8 +3585,9 @@
+                 ) && state
+                     .resolved_entity(&candidate.handle)
+                     .is_some_and(|entity| {
+-                        !readable_for_screen(std::slice::from_ref(&entity), sessions, select)
+-                            .is_empty()
++                        entities.iter().any(|row| row.id == entity.id)
++                            && !readable_for_screen(std::slice::from_ref(&entity), sessions, select)
++                                .is_empty()
+                     })
+             })
+             .collect();

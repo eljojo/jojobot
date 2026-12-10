@@ -1,0 +1,10 @@
+--- a/crates/jojobot-domain/src/memory/graph.rs
++++ b/crates/jojobot-domain/src/memory/graph.rs
+@@ -4335,3 +4335,6 @@
+     for object in objects {
+-        object.children = counts.remove(&object.entity.id);
++        object.children = {
++            let _ = counts.remove(&object.entity.id);
++            store.at(|state| ChildCounts::all(&state.listing()).remove(&object.entity.id))?
++        };
+     }

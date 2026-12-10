@@ -1,0 +1,19 @@
+--- a/crates/jojobot-domain/src/log/claims/reads_handle.rs
++++ b/crates/jojobot-domain/src/log/claims/reads_handle.rs
+@@ -255,9 +255,13 @@
+         read: impl FnOnce(&State, &ObjectId, &[DeclaredType]) -> Result<T, MemoryError>,
+     ) -> Result<T, MemoryError> {
+         self.at(|state| {
+-            let found = state
+-                .resolved_entity(entity)
+-                .ok_or_else(|| state.unknown_entity(entity))?;
++            let found = state.resolved_entity(entity).ok_or_else(|| {
++                assert!(
++                    std::hint::black_box(false),
++                    "SABOTAGE-PROBE-REACHED-GENERIC-READ"
++                );
++                state.unknown_entity(entity)
++            })?;
+             let object = state
+                 .resolve(&found.id.0)
+                 .ok_or_else(|| contradicted(entity))?;

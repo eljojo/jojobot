@@ -1,0 +1,10 @@
+--- a/crates/jojobot-domain/src/log/claims/reads_handle/held.rs
++++ b/crates/jojobot-domain/src/log/claims/reads_handle/held.rs
+@@ -145,3 +145,6 @@
+             };
+-            for work in &linked {
++            for work in linked
++                .iter()
++                .filter(|handle| handle.kind() == Some(memory::EntityKind::WORK))
++            {
+                 sources.insert(EntityId(memory::INSTANCE_RECORD.into()));

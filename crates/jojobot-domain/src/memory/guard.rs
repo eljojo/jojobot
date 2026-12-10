@@ -77,6 +77,26 @@ pub enum MatchReason {
     SharedWord,
 }
 
+/// The number a missing card-shaped handle asks for. It remains a miss.
+pub fn card_number(attempted: &EntityId) -> Option<&str> {
+    attempted
+        .as_str()
+        .strip_prefix("work:q-")
+        .filter(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// The holders of a missing card number, from the refusal's own candidates.
+pub fn card_number_advice(attempted: &EntityId, candidates: &[EntityMatch]) -> String {
+    let Some(number) = card_number(attempted) else {
+        return String::new();
+    };
+    candidates
+        .iter()
+        .filter(|candidate| candidate.reason == MatchReason::CardNumber)
+        .map(|card| format!(" {} holds number {number}.", card.handle))
+        .collect()
+}
+
 impl MatchReason {
     /// **Whether lifting a refusal for this reason takes a reason from the
     /// caller, beside the token** (rule 498). This is the one place that says

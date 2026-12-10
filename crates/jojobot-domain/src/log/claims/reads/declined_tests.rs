@@ -105,3 +105,22 @@ fn a_role_merged_into_a_role_is_served_by_the_state() {
     );
     assert_eq!(state.declined_among(None), ids(&[]));
 }
+
+#[test]
+fn one_position_card_miss_preserves_stored_damage() {
+    let mut state = state_of(
+        &[("work", "work:alpha"), ("work", "work:beta")],
+        &[("work:alpha", "work:beta"), ("work:beta", "work:alpha")],
+    );
+    for event in
+        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
+    {
+        state.apply(&event);
+    }
+    let error = state.recall_miss(&EntityId("work:q-2742".into()));
+    assert!(
+        matches!(&error, crate::memory::MemoryError::StoredDamage { things, .. }
+        if !things.is_empty()),
+        "{error:?}"
+    );
+}

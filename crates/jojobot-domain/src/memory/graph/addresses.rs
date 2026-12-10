@@ -32,11 +32,7 @@ pub(super) async fn parent(
     }
     if found.is_none() {
         let screened = everything.as_deref().unwrap_or(entities);
-        let readable = readable_for_screen(screened, sessions, select);
-        return Err(MemoryError::UnknownEntity {
-            attempted: parent.to_string(),
-            nearest: guard::screen(parent, &[], &readable),
-        });
+        return Err(unknown_entity(store, sessions, select, parent, screened)?);
     }
     Ok(found)
 }
