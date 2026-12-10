@@ -79,10 +79,9 @@ impl Ledger {
 
     fn actor(&self, bot: &EntityId) -> Result<Option<crate::log::ObjectId>, RequestError> {
         let mut actor = None;
-        if !self
-            .port
-            .lend(&mut |state| actor = state.wearer_of(bot.as_str()).cloned())
-        {
+        if !crate::log::claims::ClaimsLender::lend(self.port.as_ref(), &mut |state| {
+            actor = state.wearer_of(bot.as_str()).cloned()
+        }) {
             return Err(RequestError::Store(
                 "the claims state is not readable, so a bot's identity cannot be served".into(),
             ));

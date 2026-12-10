@@ -50,11 +50,7 @@ impl Jojobot {
     ///
     /// A caller that names no bot drains nothing — the right answer for a pure
     /// sender, and for an anonymous `start_here`.
-    pub(crate) fn ownership_of(
-        &self,
-        boxes: &[mailbox::Mailbox],
-        named: Option<&EntityId>,
-    ) -> Ownership {
+    pub(crate) fn ownership_of(boxes: &[mailbox::Mailbox], named: Option<&EntityId>) -> Ownership {
         // **Whoever the caller says they are, and nobody by default.** There is
         // no connection to fall back to any more: a caller with no handle owns
         // nothing, which is exactly right for one that only posts.

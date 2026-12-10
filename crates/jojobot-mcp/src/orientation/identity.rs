@@ -481,8 +481,13 @@ impl Jojobot {
             Repair::Yes => self.owned_mailbox(entity).await?,
             Repair::No => self.owned_mailbox_read(entity).await?,
         };
-        let mut layers = self
-            .identity_layers(IdentityParts {
+        let review_queue = if jojobot_domain::memory::review::is_defrag(bot) {
+            self.review_queue_layers().await
+        } else {
+            Vec::new()
+        };
+        let mut layers = Self::identity_layers(
+            IdentityParts {
                 entity,
                 charter,
                 charter_elided: answering != Answering::Nothing,
@@ -490,8 +495,9 @@ impl Jojobot {
                 seat_count,
                 as_of,
                 owned_mailbox,
-            })
-            .await;
+            },
+            review_queue,
+        );
         layers.extend(reads.block_layers());
         // **The answer to the offer drops the rules the offering call shipped**,
         // the carried ones, their note and the map of those at home. They were
@@ -542,9 +548,9 @@ impl Jojobot {
     /// The boot hands in the box block it may repair; a write hands in the same
     /// block read without repairing it.
     /// One core layer for each key the identity carries.
-    pub(crate) async fn identity_layers(
-        &self,
+    pub(crate) fn identity_layers(
         parts: IdentityParts<'_>,
+        review_queue: Vec<crate::answer::compose::Layer>,
     ) -> Vec<crate::answer::compose::Layer> {
         let IdentityParts {
             entity,
@@ -643,7 +649,7 @@ impl Jojobot {
         // **Defrag's boot fronts its queue**: how many things wait for it and the
         // first of them, so its session starts on what changed since it last looked.
         if jojobot_domain::memory::review::is_defrag(bot) {
-            layers.extend(self.review_queue_layers().await);
+            layers.extend(review_queue);
         }
         layers
     }
@@ -782,9 +788,8 @@ impl Jojobot {
                         Err(err) => repair_error = Some(err),
                     }
                 }
-                let mut body = mailbox_json(&mailbox);
+                let mut body = Self::owned_box(std::slice::from_ref(&mailbox)).body;
                 if let Some(obj) = body.as_object_mut() {
-                    obj.insert("available".into(), true.into());
                     if unfinished {
                         obj.insert("healed".into(), repair_error.is_none().into());
                     }
@@ -810,13 +815,9 @@ impl Jojobot {
                         obj.insert("note".into(), note.into());
                     }
                 }
-                let read = body["counts"]["read"].as_u64().unwrap_or(0);
-                for layer in crate::mailboxes::wire::owed_read_layers(read) {
-                    body[layer.name] = layer.body;
-                }
                 Ok(box_layer(body))
             }
-            0 if repair == Repair::No => Ok(box_layer(serde_json::Value::Null)),
+            0 if repair == Repair::No => Ok(Self::owned_box(&[])),
             0 => match self.box_under_a_former_handle(entity).await? {
                 Some(found) => Ok(found),
                 // **A bot folded into another is no identity** (rule 466), so a
@@ -829,19 +830,33 @@ impl Jojobot {
                 }))),
                 None => Ok(self.heal_missing_box(bot).await),
             },
+            _ => Ok(Self::owned_box(&owned)),
+        }
+    }
+
+    pub(crate) fn owned_box(owned: &[Mailbox]) -> crate::answer::compose::Layer {
+        let mut body = match owned {
+            [] => return box_layer(serde_json::Value::Null),
+            [mailbox] => {
+                let mut body = mailbox_json(mailbox);
+                let read = body["counts"]["read"].as_u64().unwrap_or(0);
+                for layer in crate::mailboxes::wire::owed_read_layers(read) {
+                    body[layer.name] = layer.body;
+                }
+                body
+            }
             _ => {
                 let mut body = several_boxes_json(owned.iter());
-                if let Some(obj) = body.as_object_mut() {
-                    // The board answered, so this is a ruling about what is on
-                    // it rather than an outage — and `name` is null because
-                    // naming one of the boxes is the same choice as counting
-                    // it. The damage text carries all of them.
-                    obj.insert("available".into(), true.into());
-                    obj.insert("name".into(), serde_json::Value::Null);
-                }
-                Ok(box_layer(body))
+                // The board answered, so this is a ruling about what is on
+                // it rather than an outage — and `name` is null because
+                // naming one of the boxes is the same choice as counting
+                // it. The damage text carries all of them.
+                body["name"] = serde_json::Value::Null;
+                body
             }
-        }
+        };
+        body["available"] = true.into();
+        box_layer(body)
     }
 
     /// **Follow the bot's former handles before `owned_mailbox` decides its

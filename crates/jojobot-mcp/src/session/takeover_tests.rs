@@ -490,7 +490,13 @@ struct ConflictsRoleClaim {
 
 impl jojobot_domain::log::claims::ClaimsLender for ConflictsRoleClaim {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.inner.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for ConflictsRoleClaim {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
     }
 }
 
@@ -528,11 +534,14 @@ impl jojobot_domain::log::claims::WritePort for ConflictsRoleClaim {
                 && key.0 == jojobot_domain::session::ROLE_HOLDER
                 && !holder.is_empty()
             {
-                self.inner.lend(&mut |state| {
-                    retry |= state
-                        .handle(subject)
-                        .is_some_and(|handle| handle.as_str() == "role:dev-dispatch");
-                });
+                jojobot_domain::log::claims::ClaimsLender::lend(
+                    self.inner.as_ref(),
+                    &mut |state| {
+                        retry |= state
+                            .handle(subject)
+                            .is_some_and(|handle| handle.as_str() == "role:dev-dispatch");
+                    },
+                );
             }
         }
         if retry {

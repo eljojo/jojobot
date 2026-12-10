@@ -18,6 +18,12 @@ use crate::orientation::orient::{InstanceLines, elide_rule_details, entity_summa
 use jojobot_domain::memory::seats::seat_count_written;
 use jojobot_domain::memory::{FactStatus, RULE_SEATS, rule_seats_of, rules_in_force};
 
+pub(crate) struct BootMeasure<'a> {
+    pub(crate) view: jojobot_domain::log::projection::FamilyView<'a>,
+    pub(crate) clock: jojobot_domain::clock::Clock,
+    pub(crate) skills: &'static [crate::orientation::skills::Skill],
+}
+
 /// The longest purpose, in characters, that a filing may give a rule while the
 /// bot's boot is over the ceiling. A purpose names an area in a few words.
 pub(crate) const PURPOSE_FILING_MAX: usize = 80;
@@ -238,7 +244,7 @@ impl Jojobot {
     ///
     /// Not counted: the session blocks, which a write has none of. The box block
     /// is counted as the boot carries it, read without repairing the box.
-    async fn boot_floor_if(
+    fn boot_floor_at(
         &self,
         bot: &EntityId,
         in_force: &[Fact],
@@ -247,7 +253,29 @@ impl Jojobot {
         creating: Option<&Entity>,
         relabelled: Option<&Entity>,
     ) -> Option<Floor> {
-        let mut index = self.reads.list_entities(None).await;
+        self.session_log.read(|view| {
+            BootMeasure {
+                view,
+                clock: *self.clock(),
+                skills: self.skills,
+            }
+            .boot_floor_if(bot, in_force, seats, charter, creating, relabelled)
+        })?
+    }
+}
+
+impl BootMeasure<'_> {
+    fn boot_floor_if(
+        &self,
+        bot: &EntityId,
+        in_force: &[Fact],
+        seats: usize,
+        charter: Option<&str>,
+        creating: Option<&Entity>,
+        relabelled: Option<&Entity>,
+    ) -> Option<Floor> {
+        let state = self.view.claims;
+        let mut index = jojobot_domain::log::claims::Reads::list_entities_from(state, None);
         // **A bot that does not exist yet is measured as it will exist once its
         // creation commits**: it is the entity the boot would name, and it joins
         // the snapshot's counts, because the boot that follows the creation
@@ -285,22 +313,42 @@ impl Jojobot {
             // The proposed text alone is what a caller sends and not what a
             // boot serves, and counting it alone leaves a bot with a shipped
             // layer thousands of characters over a ceiling the check passed.
-            Some(proposed) => Some(self.reads.composed_prose(bot, proposed).await.ok()?),
+            Some(proposed) => Some(state.composed_prose(bot.as_str(), proposed)),
             None if creating.is_some() => None,
-            None => self.reads.scan_entity(bot).await.ok()?.map(|doc| doc.prose),
+            None => jojobot_domain::log::claims::Reads::scan_entity_from(state, bot)
+                .ok()?
+                .map(|doc| doc.prose),
         }
         .filter(|prose| !prose.trim().is_empty());
         // **A rule's staleness is read on the day the boot serves it.** The boot
         // reads it in the run's zone, else the instance's; a write guard has no
         // run to ask, so it takes the instance's, then UTC, the frame every
         // unzoned read shares.
-        let as_of = self.clock().today_in(&self.unzoned_frame().await);
+        let fields = match jojobot_domain::log::claims::Reads::fields_from(
+            state,
+            &EntityId(jojobot_domain::memory::INSTANCE_RECORD.into()),
+        ) {
+            Err(MemoryError::UnknownEntity { .. }) => Ok(Default::default()),
+            read => read,
+        };
+        let instance = crate::orientation::instance_zone::instance_zone_from(fields.clone());
+        let frame = instance
+            .name()
+            .and_then(|name| jiff::tz::TimeZone::get(name).ok())
+            .unwrap_or(jiff::tz::TimeZone::UTC);
+        let as_of = self.clock.today_in(&frame);
         // **The identity the boot carries, from the function the boot builds it
         // with** (rule 498), the box block read without repairing it. A part the
         // boot carries and a write left out is a part the write measured short.
         // **The box is read under the handle it stands under**; a rename moves it
         // with the bot, so the box the boot will carry is named for the new handle.
-        let mut owned_mailbox = self.owned_mailbox_read(&standing).await.ok()?;
+        let boxes = jojobot_domain::log::mail::list_mailboxes(self.view.mail, state);
+        let owned: Vec<_> = boxes
+            .iter()
+            .filter(|mailbox| mailbox.owner == standing.id)
+            .cloned()
+            .collect();
+        let mut owned_mailbox = vec![Jojobot::owned_box(&owned)];
         if entity.id != standing.id
             && let Some(layer) = owned_mailbox.first_mut()
             && let Some(name) = layer.body.get_mut("name")
@@ -309,16 +357,32 @@ impl Jojobot {
             *name = entity.id.slug().into();
         }
         let mut identity = serde_json::Value::Object(
-            self.identity_layers(crate::orientation::identity::IdentityParts {
-                entity: &entity,
-                charter,
-                charter_elided: false,
-                in_force,
-                seat_count: seats,
-                as_of,
-                owned_mailbox,
-            })
-            .await
+            Jojobot::identity_layers(
+                crate::orientation::identity::IdentityParts {
+                    entity: &entity,
+                    charter,
+                    charter_elided: false,
+                    in_force,
+                    seat_count: seats,
+                    as_of,
+                    owned_mailbox,
+                },
+                if jojobot_domain::memory::review::is_defrag(bot) {
+                    Jojobot::review_queue_from(Ok(state
+                        .listing()
+                        .into_iter()
+                        .map(|thing| {
+                            let ages = state
+                                .resolve(thing.id.as_str())
+                                .map(|object| state.field_ages_of(object, &state.declared_types()))
+                                .ok_or_else(|| state.unknown_entity(&thing.id));
+                            (thing, ages)
+                        })
+                        .collect()))
+                } else {
+                    Vec::new()
+                },
+            )
             .into_iter()
             .map(|layer| (layer.name.into(), layer.body))
             .collect(),
@@ -330,7 +394,13 @@ impl Jojobot {
         }
         // The stored handle finds its box and counts; the proposed floor uses
         // the handle and box name the rename leaves behind.
-        let mut snapshot = self.snapshot_block(Some(bot), roster).await;
+        let mut snapshot = Jojobot::snapshot_from(
+            Some(bot),
+            roster,
+            Ok(boxes),
+            Ok(state.declared_kinds().len()),
+            Ok(state.declared_types()),
+        );
         if entity.id != standing.id
             && let Some(bots) = snapshot["entities"]["bots"].as_array_mut()
         {
@@ -350,10 +420,9 @@ impl Jojobot {
             &identity,
             &serde_json::Value::Null,
             &serde_json::Value::Null,
-            self.stated_clock().map(|layer| layer.body),
+            Jojobot::stated_clock_from(&self.clock).map(|layer| layer.body),
             InstanceLines {
                 timezone: &{
-                    let instance = self.instance_zone().await;
                     match instance.name() {
                         Some(name) => {
                             zone_layers(Some(name), ZoneFrom::Instance, &instance)
@@ -367,14 +436,23 @@ impl Jojobot {
                         }
                     }
                 },
-                operator: &self.operator_layers().await.remove(0).body,
+                operator: &Jojobot::operator_value_from(fields.map(|fields| {
+                    fields
+                        .get(crate::orientation::instance_zone::INSTANCE_OPERATOR_KEY)
+                        .map(|raw| raw.trim())
+                        .filter(|raw| !raw.is_empty())
+                        .map(|raw| EntityId(raw.into()))
+                }))
+                .into(),
                 skills: &skills_listed,
             },
         );
         let parts = floor_parts(total, &snapshot, &identity);
         Some(Floor { total, parts })
     }
+}
 
+impl Jojobot {
     /// **The refusal for a floor of `after`**, when it is over the ceiling and
     /// larger than `before`, or `None`. A bot already over before the write
     /// must stay repairable by every write that does not grow it.
@@ -428,9 +506,8 @@ impl Jojobot {
         };
         let seats_after = seats_written.unwrap_or(seats_now);
         let in_force_after = rules_in_force(would_be);
-        let Some(after) = self
-            .boot_floor_if(bot, &in_force_after, seats_after, None, creating, None)
-            .await
+        let Some(after) =
+            self.boot_floor_at(bot, &in_force_after, seats_after, None, creating, None)
         else {
             Self::floor_unmeasured(bot, reads);
             return None;
@@ -444,9 +521,8 @@ impl Jojobot {
                 parts: Vec::new(),
             },
             None => {
-                let Some(before) = self
-                    .boot_floor_if(bot, &rules_in_force(&current), seats_now, None, None, None)
-                    .await
+                let Some(before) =
+                    self.boot_floor_at(bot, &rules_in_force(&current), seats_now, None, None, None)
                 else {
                     Self::floor_unmeasured(bot, reads);
                     return None;
@@ -469,9 +545,7 @@ impl Jojobot {
         let held = self.held_for_the_floor(bot, reads).await?;
         let seats = self.seats_read(bot, reads).await?;
         let in_force = rules_in_force(&held);
-        let Some(after) = self
-            .boot_floor_if(bot, &in_force, seats, Some(prose.trim()), None, None)
-            .await
+        let Some(after) = self.boot_floor_at(bot, &in_force, seats, Some(prose.trim()), None, None)
         else {
             Self::floor_unmeasured(bot, reads);
             return None;
@@ -479,10 +553,7 @@ impl Jojobot {
         if after.total <= jojobot_domain::text::BOOT_ANSWER.budget {
             return None;
         }
-        let Some(before) = self
-            .boot_floor_if(bot, &in_force, seats, None, None, None)
-            .await
-        else {
+        let Some(before) = self.boot_floor_at(bot, &in_force, seats, None, None, None) else {
             Self::floor_unmeasured(bot, reads);
             return None;
         };
@@ -520,9 +591,7 @@ impl Jojobot {
         let held = self.held_for_the_floor(bot, reads).await?;
         let seats = self.seats_read(bot, reads).await?;
         let in_force = rules_in_force(&held);
-        let Some(after) = self
-            .boot_floor_if(bot, &in_force, seats, None, None, Some(&relabelled))
-            .await
+        let Some(after) = self.boot_floor_at(bot, &in_force, seats, None, None, Some(&relabelled))
         else {
             Self::floor_unmeasured(bot, reads);
             return None;
@@ -530,10 +599,7 @@ impl Jojobot {
         if after.total <= jojobot_domain::text::BOOT_ANSWER.budget {
             return None;
         }
-        let Some(before) = self
-            .boot_floor_if(bot, &in_force, seats, None, None, None)
-            .await
-        else {
+        let Some(before) = self.boot_floor_at(bot, &in_force, seats, None, None, None) else {
             Self::floor_unmeasured(bot, reads);
             return None;
         };
@@ -562,10 +628,7 @@ impl Jojobot {
             let Some(seats) = self.seats_read(&bot.id, reads).await else {
                 continue;
             };
-            match self
-                .boot_floor_if(&bot.id, &rules_in_force(&held), seats, None, None, None)
-                .await
-            {
+            match self.boot_floor_at(&bot.id, &rules_in_force(&held), seats, None, None, None) {
                 Some(floor) => floors.push((bot.id.clone(), floor.total)),
                 None => Self::floor_unmeasured(&bot.id, reads),
             }
@@ -588,16 +651,12 @@ impl Jojobot {
         self.refuses_a_boot_floor_for_first_or_later(new, caller, None, reads)
             .await
     }
+}
 
-    /// **What a bot's boot weighs with a capture and without it**, for the
-    /// capture job to hand to `prepare`, which decides. Only a write that stars a
-    /// rule or names a seat count on a bot has one. A boot that cannot be read has
-    /// none, and is named on the answer through `reads`.
-    ///
-    /// Reads the box and writes nothing. TEMPORARY(9.3.6) `q-936-answer-path`: it retires when the answer
-    /// path measures the boot once, from the State at the position the decision reads, as
-    /// a pure function of it.
-    pub(crate) async fn boot_floor_measure_for_capture(
+impl BootMeasure<'_> {
+    /// The whole floor before and after the claim, from the decision's one position.
+    /// A read that fails leaves the floor unmeasured, and `reads` names it.
+    pub(crate) fn capture(
         &self,
         new: &NewFact,
         reads: &ReadsLeft,
@@ -610,8 +669,19 @@ impl Jojobot {
         if !starred && seats.is_none() {
             return None;
         }
-        let current = self.held_for_the_floor(&new.subject, reads).await?;
-        let seats_now = self.seats_read(&new.subject, reads).await?;
+        let held = jojobot_domain::log::claims::Reads::recall_from(self.view.claims, &new.subject)
+            .and_then(|current| {
+                jojobot_domain::log::claims::Reads::fields_from(self.view.claims, &new.subject)
+                    .map(|fields| (current, fields))
+            });
+        let (current, fields) = match held {
+            Ok(held) => held,
+            Err(e) => {
+                reads.left(BOOT_FLOOR, &new.subject, &e);
+                return None;
+            }
+        };
+        let seats_now = rule_seats_of(&fields);
         // A seat count that is no number is `prepare`'s refusal; here it is the
         // count the bot holds now.
         let seats_after = seat_count_written(seats.map(String::as_str))
@@ -622,34 +692,23 @@ impl Jojobot {
         would_be.push(prospective_fact(
             new,
             would_be.len() + 1,
-            Some(widest_stamp(self.clock().now())),
+            Some(widest_stamp(self.clock.now())),
         ));
-        let Some(after) = self
-            .boot_floor_if(
+        let floor_of = |claims: &[Fact], seats: usize| {
+            self.boot_floor_if(
                 &new.subject,
-                &rules_in_force(&would_be),
-                seats_after,
+                &rules_in_force(claims),
+                seats,
                 None,
                 None,
                 None,
             )
-            .await
-        else {
-            Self::floor_unmeasured(&new.subject, reads);
-            return None;
         };
-        let Some(before) = self
-            .boot_floor_if(
-                &new.subject,
-                &rules_in_force(&current),
-                seats_now,
-                None,
-                None,
-                None,
-            )
-            .await
-        else {
-            Self::floor_unmeasured(&new.subject, reads);
+        let (Some(after), Some(before)) = (
+            floor_of(&would_be, seats_after),
+            floor_of(&current, seats_now),
+        ) else {
+            Jojobot::floor_unmeasured(&new.subject, reads);
             return None;
         };
         Some(jojobot_domain::log::claims::BootFloor {
@@ -659,7 +718,9 @@ impl Jojobot {
             stamp_margin: if starred { stamp_margin() } else { 0 },
         })
     }
+}
 
+impl Jojobot {
     /// **The same check for a bot being created**, run before the creation
     /// lands, on every creation of a bot. `first` is the first claim the call
     /// writes, or a bare one when it writes none. `creating` is the bot as it will
@@ -833,8 +894,7 @@ impl Jojobot {
         let Some(seats) = self.seats_read(bot, reads).await else {
             return false;
         };
-        self.boot_floor_if(bot, &rules_in_force(held), seats, None, None, None)
-            .await
+        self.boot_floor_at(bot, &rules_in_force(held), seats, None, None, None)
             .is_some_and(|floor| floor.total > jojobot_domain::text::BOOT_ANSWER.budget)
     }
 }
@@ -845,6 +905,115 @@ mod tests {
     use crate::harness::*;
     use crate::mailboxes::testing::mailbox_handler;
     use crate::memory::testing::*;
+
+    /// The capture job weighs the same floor as the boot renderer, including
+    /// the bot's charter, rules, scoped skills and unfinished mail.
+    #[tokio::test]
+    async fn a_capture_jobs_weight_matches_the_boot_render() {
+        compare_capture_boot_weight(false).await;
+    }
+
+    /// A later charter write must not change a job measured over the earlier State.
+    #[tokio::test]
+    async fn a_capture_job_weighs_its_decision_position_not_a_later_charter() {
+        compare_capture_boot_weight(true).await;
+    }
+
+    async fn compare_capture_boot_weight(move_charter_after_position: bool) {
+        let jojobot = mailbox_handler()
+            .with_skills(crate::orientation::skills::PROBES)
+            .on_clock(jojobot_domain::clock::Clock::stating(
+                "2026-06-01".parse().expect("a day"),
+            ));
+        for slug in ["gamma", "delta"] {
+            make_bot(&jojobot, slug).await;
+        }
+        let bot = EntityId("bot:gamma".into());
+        jojobot
+            .writes
+            .set_prose(&bot, "Read the rack before moving a part.", None)
+            .await
+            .expect("the charter is stored");
+        crate::mailboxes::testing::send(&jojobot, "gamma", "delta", "Read the rack.").await;
+        jojobot
+            .read_mailbox(Parameters(crate::mailboxes::ReadMailboxArgs {
+                counts_only: None,
+                new_only: None,
+                sid: Some(as_bot(&jojobot, "gamma")),
+            }))
+            .await
+            .expect("the message is read and unfinished");
+        let now = jojobot.clock().now();
+        let mut new = NewFact::about(
+            bot.clone(),
+            "Keep the rack in order.",
+            jojobot.clock().today_in(&jiff::tz::TimeZone::UTC),
+        );
+        new.fields = [("starred".to_string(), "true".to_string())].into();
+        let current = jojobot.reads.recall(&bot).await.expect("held claims");
+        let seats = jojobot
+            .seats_read(&bot, &ReadsLeft::default())
+            .await
+            .unwrap();
+        let before = jojobot
+            .boot_floor_at(&bot, &rules_in_force(&current), seats, None, None, None)
+            .expect("the boot before the capture");
+        let mut after_claims = current.clone();
+        after_claims.push(prospective_fact(
+            &new,
+            current.len() + 1,
+            Some(widest_stamp(now)),
+        ));
+        let after = jojobot
+            .boot_floor_at(
+                &bot,
+                &rules_in_force(&after_claims),
+                seats,
+                None,
+                None,
+                None,
+            )
+            .expect("the boot after the capture");
+        let state = jojobot
+            .session_log
+            .read(|view| view.to_owned())
+            .expect("the decision's State");
+        if move_charter_after_position {
+            let later = "Read every rack before moving any part. "
+                .repeat(32)
+                .trim_end()
+                .to_string();
+            jojobot.writes.set_prose(&bot, &later, None).await.unwrap();
+            assert_eq!(
+                jojobot
+                    .reads
+                    .scan_entity(&bot)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .prose,
+                later,
+                "the live charter moved after the decision's State was taken"
+            );
+        }
+        let job = jojobot.capture_job(
+            &jojobot_domain::actor::Actor::Bot(bot),
+            Arc::new(ReadsLeft::default()),
+        );
+        let request =
+            jojobot_domain::log::claims::capture_write::request_of_fact(&state, &new, &job, now)
+                .await
+                .expect("the capture request");
+        let measured = request
+            .door
+            .measures
+            .boot_floor
+            .expect("the boot is weighed");
+        assert_eq!(measured.before, before.total);
+        assert_eq!(measured.after, after.total);
+        assert_eq!(measured.parts, after.parts);
+        assert!(measured.after > measured.before);
+    }
 
     #[tokio::test]
     async fn a_rename_at_its_measured_ceiling_keeps_the_real_boot_within_it() {
@@ -873,7 +1042,7 @@ mod tests {
                 claim.subject = to.clone();
             }
             let floor = jojobot
-                .boot_floor_if(
+                .boot_floor_at(
                     &from,
                     &rules_in_force(&rehomed),
                     seats,
@@ -881,7 +1050,6 @@ mod tests {
                     None,
                     Some(&renamed),
                 )
-                .await
                 .unwrap();
             if floor.total <= budget {
                 predicted = Some(floor.total);
@@ -1141,8 +1309,7 @@ mod tests {
                 .expect("the bot's claims");
             let rules = jojobot_domain::memory::rules_in_force(&held);
             let total = jojobot
-                .boot_floor_if(&EntityId("bot:gamma".into()), &rules, 5, None, None, None)
-                .await
+                .boot_floor_at(&EntityId("bot:gamma".into()), &rules, 5, None, None, None)
                 .expect("the floor")
                 .total;
             (total, utc, there)
@@ -1233,8 +1400,7 @@ mod tests {
             let bot = &bot;
             async move {
                 jojobot
-                    .boot_floor_if(bot, &[fact], 5, None, None, None)
-                    .await
+                    .boot_floor_at(bot, &[fact], 5, None, None, None)
                     .expect("the floor")
                     .total
             }
@@ -1399,8 +1565,7 @@ mod tests {
             let bot = &bot;
             async move {
                 jojobot
-                    .boot_floor_if(bot, &[fact], 5, None, None, None)
-                    .await
+                    .boot_floor_at(bot, &[fact], 5, None, None, None)
                     .expect("the floor")
                     .total
             }
@@ -1504,8 +1669,7 @@ mod tests {
                 let bot = &bot;
                 async move {
                     jojobot
-                        .boot_floor_if(bot, &[fact], 5, None, None, None)
-                        .await
+                        .boot_floor_at(bot, &[fact], 5, None, None, None)
                         .expect("the floor")
                         .total
                 }

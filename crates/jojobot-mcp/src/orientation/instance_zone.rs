@@ -51,7 +51,13 @@ impl InstanceZone {
 /// cannot be read answers [`InstanceZone::Unreadable`], never an instance that
 /// set no zone.
 pub(crate) async fn instance_zone_of(reads: &Reads) -> InstanceZone {
-    let fields = match instance_fields_of(reads).await {
+    instance_zone_from(instance_fields_of(reads).await)
+}
+
+pub(crate) fn instance_zone_from(
+    fields: Result<std::collections::BTreeMap<String, String>, jojobot_domain::memory::MemoryError>,
+) -> InstanceZone {
+    let fields = match fields {
         Ok(fields) => fields,
         Err(e) => {
             tracing::warn!(error = %e, "the instance's record could not be read for its zone");
@@ -197,7 +203,13 @@ impl Jojobot {
     }
 
     async fn operator_value(&self) -> String {
-        match self.instance_operator().await {
+        Self::operator_value_from(self.instance_operator().await)
+    }
+
+    pub(crate) fn operator_value_from(
+        operator: Result<Option<EntityId>, jojobot_domain::memory::MemoryError>,
+    ) -> String {
+        match operator {
             Ok(Some(held)) if held.kind() != Some(EntityKind::PERSON) => {
                 operator_is_not_a_person(&held)
             }

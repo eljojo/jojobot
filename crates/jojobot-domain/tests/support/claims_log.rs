@@ -20,6 +20,20 @@ impl ClaimsLender for Port {
     }
 }
 
+impl jojobot_domain::log::projection::FamilyLender for Port {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        let claims = self.state.lock().unwrap();
+        // This fixture appends claims alone, so its other families stay empty.
+        read(jojobot_domain::log::projection::FamilyView {
+            claims: &claims,
+            mail: &Default::default(),
+            sessions: &Default::default(),
+            position: jojobot_domain::log::Position(0),
+        });
+        true
+    }
+}
+
 #[async_trait::async_trait]
 impl WritePort for Port {
     async fn settle(&self) -> Result<(), MemoryError> {

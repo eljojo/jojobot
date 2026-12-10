@@ -3558,12 +3558,12 @@ async fn a_borrow_receipt_keeps_the_reserve_notice_when_the_runs_cannot_be_read(
         "bot:lambda",
         "bot:epsilon",
         "bot:rho",
-        "bot:chi",
-        "bot:psi",
-        "bot:phi",
-        "bot:tau",
-        "bot:mu",
-        "bot:nu",
+        "bot:nelson",
+        "bot:bart",
+        "bot:homer",
+        "bot:smithers",
+        "bot:milhouse",
+        "bot:otto",
     ];
     assert!(
         reads_of_a_borrow <= fresh_bots.len(),

@@ -60,6 +60,37 @@ pub struct FamilyView<'a> {
     pub position: super::Position,
 }
 
+/// The families retained by a batch while its earlier claims are applied.
+#[derive(Clone)]
+pub struct FamilyImage {
+    pub claims: crate::log::claims::State,
+    pub mail: crate::log::mail::State,
+    pub sessions: crate::log::sessions::State,
+    pub position: super::Position,
+}
+
+impl FamilyView<'_> {
+    pub fn to_owned(&self) -> FamilyImage {
+        FamilyImage {
+            claims: self.claims.clone(),
+            mail: self.mail.clone(),
+            sessions: self.sessions.clone(),
+            position: self.position,
+        }
+    }
+}
+
+impl FamilyImage {
+    pub fn view(&self) -> FamilyView<'_> {
+        FamilyView {
+            claims: &self.claims,
+            mail: &self.mail,
+            sessions: &self.sessions,
+            position: self.position,
+        }
+    }
+}
+
 /// The writer's projections, borrowed for one synchronous read or decision.
 pub trait FamilyLender: Send + Sync {
     fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool;

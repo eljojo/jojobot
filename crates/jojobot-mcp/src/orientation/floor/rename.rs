@@ -27,23 +27,19 @@ impl Jojobot {
             claim.subject = to.clone();
         }
         let seats = self.seats_read(from, reads).await?;
-        let Some(after) = self
-            .boot_floor_if(
-                from,
-                &rules_in_force(&rehomed),
-                seats,
-                None,
-                None,
-                Some(&renamed),
-            )
-            .await
-        else {
+        let Some(after) = self.boot_floor_at(
+            from,
+            &rules_in_force(&rehomed),
+            seats,
+            None,
+            None,
+            Some(&renamed),
+        ) else {
             Self::floor_unmeasured(from, reads);
             return None;
         };
-        let Some(before) = self
-            .boot_floor_if(from, &rules_in_force(&held), seats, None, None, None)
-            .await
+        let Some(before) =
+            self.boot_floor_at(from, &rules_in_force(&held), seats, None, None, None)
         else {
             Self::floor_unmeasured(from, reads);
             return None;

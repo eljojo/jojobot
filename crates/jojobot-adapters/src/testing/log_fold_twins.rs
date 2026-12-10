@@ -1248,7 +1248,18 @@ async fn a_merge_that_landed_answers_when_the_state_cannot_be_read_after_the_com
     }
     impl ClaimsLender for BlindAfterTheCommit {
         fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-            !self.landed.load(Ordering::SeqCst) && self.inner.lend(read)
+            !self.landed.load(Ordering::SeqCst)
+                && jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+        }
+    }
+
+    impl jojobot_domain::log::projection::FamilyLender for BlindAfterTheCommit {
+        fn lend(
+            &self,
+            read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
+        ) -> bool {
+            !self.landed.load(Ordering::SeqCst)
+                && jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
         }
     }
     #[async_trait::async_trait]

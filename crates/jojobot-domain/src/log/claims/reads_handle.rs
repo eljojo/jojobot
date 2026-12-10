@@ -254,16 +254,22 @@ impl Reads {
         entity: &EntityId,
         read: impl FnOnce(&State, &ObjectId, &[DeclaredType]) -> Result<T, MemoryError>,
     ) -> Result<T, MemoryError> {
-        self.at(|state| {
-            let found = state
-                .resolved_entity(entity)
-                .ok_or_else(|| state.unknown_entity(entity))?;
-            let object = state
-                .resolve(&found.id.0)
-                .ok_or_else(|| contradicted(entity))?;
-            served_object(state, object, entity)?;
-            read(state, object, &state.declared_types_shared())
-        })?
+        self.at(|state| Self::served_from(state, entity, read))?
+    }
+
+    fn served_from<T>(
+        state: &State,
+        entity: &EntityId,
+        read: impl FnOnce(&State, &ObjectId, &[DeclaredType]) -> Result<T, MemoryError>,
+    ) -> Result<T, MemoryError> {
+        let found = state
+            .resolved_entity(entity)
+            .ok_or_else(|| state.unknown_entity(entity))?;
+        let object = state
+            .resolve(&found.id.0)
+            .ok_or_else(|| contradicted(entity))?;
+        served_object(state, object, entity)?;
+        read(state, object, &state.declared_types_shared())
     }
 
     pub async fn merge_events(
@@ -502,15 +508,21 @@ impl Reads {
     pub async fn recall(&self, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
         self.named_of("recall", subject.as_str())?;
         self.leased(subject).await?;
-        let answered = self.served(subject, |state, object, declared| {
+        let answered = self
+            .at(|state| Self::recall_from(state, subject))
+            .and_then(std::convert::identity);
+        self.followed("recall").await;
+        answered
+    }
+
+    pub fn recall_from(state: &State, subject: &EntityId) -> Result<Vec<Fact>, MemoryError> {
+        Self::served_from(state, subject, |state, object, declared| {
             let facts = state
                 .document_scan(object, declared)
                 .ok_or_else(|| contradicted(subject))?
                 .facts;
             rendered_facts(state, facts)
-        });
-        self.followed("recall").await;
-        answered
+        })
     }
 
     /// Read the graph's records and scan from one State position. A scan failure
@@ -571,27 +583,32 @@ impl Reads {
         self.named("scan_entity")?;
         self.named_of("scan_entity", entity.as_str())?;
         self.leased(entity).await?;
-        self.at(|state| {
-            let Some(found) = state.resolved_entity(entity) else {
-                return Ok(None);
-            };
-            let object = state
-                .resolve(&found.id.0)
-                .ok_or_else(|| contradicted(entity))?;
-            served_object(state, object, entity)?;
-            let declared = state.declared_types_shared();
-            // A spelling with no document of its own has none; a thing folded away
-            // answers with its row's forwarding stub.
-            let Some(mut doc) = state.document_scan_named(entity, &declared) else {
-                return Ok(None);
-            };
-            if doc.prose.is_empty() && doc.facts.is_empty() {
-                return Ok(Some(doc));
-            }
-            let known = known_among(state, &mention::doc_texts(&doc, &declared))?;
-            mention::render_scan_for_reader(&known.kinds, &mut doc, &known, &declared);
-            Ok(Some(doc))
-        })?
+        self.at(|state| Self::scan_entity_from(state, entity))?
+    }
+
+    pub fn scan_entity_from(
+        state: &State,
+        entity: &EntityId,
+    ) -> Result<Option<DocScan>, MemoryError> {
+        let Some(found) = state.resolved_entity(entity) else {
+            return Ok(None);
+        };
+        let object = state
+            .resolve(&found.id.0)
+            .ok_or_else(|| contradicted(entity))?;
+        served_object(state, object, entity)?;
+        let declared = state.declared_types_shared();
+        // A spelling with no document of its own has none; a thing folded away
+        // answers with its row's forwarding stub.
+        let Some(mut doc) = state.document_scan_named(entity, &declared) else {
+            return Ok(None);
+        };
+        if doc.prose.is_empty() && doc.facts.is_empty() {
+            return Ok(Some(doc));
+        }
+        let known = known_among(state, &mention::doc_texts(&doc, &declared))?;
+        mention::render_scan_for_reader(&known.kinds, &mut doc, &known, &declared);
+        Ok(Some(doc))
     }
 
     /// **A thing's fields, as `fields` serves them**: an expression unbound.
@@ -602,9 +619,14 @@ impl Reads {
         self.named("fields")?;
         self.named_of("fields", entity.as_str())?;
         self.leased(entity).await?;
-        self.served(entity, |state, object, declared| {
-            fields_in(state, object, declared)
-        })
+        self.at(|state| Self::fields_from(state, entity))?
+    }
+
+    pub fn fields_from(
+        state: &State,
+        entity: &EntityId,
+    ) -> Result<std::collections::BTreeMap<String, String>, MemoryError> {
+        Self::served_from(state, entity, fields_in)
     }
 
     /// **The things that need this one**: those whose `depends_on` holds it now,
@@ -789,31 +811,36 @@ impl Reads {
         self.named("list_entities")?;
         self.named_of("list_entities", kind.map_or("", |kind| kind.as_token()))?;
         self.leased_kind(kind).await?;
-        let answered = self.at(|state| {
-            let mut listed: Vec<Entity> = state
-                .listing()
-                .into_iter()
-                .filter(|entity| kind.is_none_or(|kind| entity.kind == kind))
-                .collect();
-            let marked = |e: &Entity| {
-                e.archived
-                    .as_ref()
-                    .is_some_and(|a| a.reason.contains(mention::MARK))
-            };
-            if listed.iter().any(marked) {
-                let reasons: Vec<&str> = listed
-                    .iter()
-                    .filter_map(|e| e.archived.as_ref().map(|a| a.reason.as_str()))
-                    .collect();
-                let known = known_among(state, &reasons)?;
-                for entity in &mut listed {
-                    mention::render_archive_reason(&known.kinds, entity, &known);
-                }
-            }
-            Ok(listed)
-        })?;
+        let answered = self.at(|state| Self::list_entities_from(state, kind))?;
         self.followed("list_entities").await;
         answered
+    }
+
+    pub fn list_entities_from(
+        state: &State,
+        kind: Option<memory::EntityKind>,
+    ) -> Result<Vec<Entity>, MemoryError> {
+        let mut listed: Vec<Entity> = state
+            .listing()
+            .into_iter()
+            .filter(|entity| kind.is_none_or(|kind| entity.kind == kind))
+            .collect();
+        let marked = |e: &Entity| {
+            e.archived
+                .as_ref()
+                .is_some_and(|a| a.reason.contains(mention::MARK))
+        };
+        if listed.iter().any(marked) {
+            let reasons: Vec<&str> = listed
+                .iter()
+                .filter_map(|e| e.archived.as_ref().map(|a| a.reason.as_str()))
+                .collect();
+            let known = known_among(state, &reasons)?;
+            for entity in &mut listed {
+                mention::render_archive_reason(&known.kinds, entity, &known);
+            }
+        }
+        Ok(listed)
     }
 
     /// **The writes of one key of a thing**, each note served rendered.

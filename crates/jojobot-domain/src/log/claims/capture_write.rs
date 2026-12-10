@@ -17,9 +17,8 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use super::job::{self, CaptureJob};
-use super::{
-    CaptureRequest, ClaimEvent, ClaimsLender, Declined, Measures, Refusal, Route, State, prepare,
-};
+use super::{CaptureRequest, ClaimEvent, Declined, Measures, Refusal, Route, State, prepare};
+use crate::log::projection::{FamilyImage, FamilyLender, FamilyView};
 use crate::log::{Event, RecordId, RunId};
 use crate::memory::{MemoryError, NewFact, types::DeclaredType};
 
@@ -27,35 +26,38 @@ use crate::memory::{MemoryError, NewFact, types::DeclaredType};
 /// is decided under it, and a run that belongs to a bot then names the bot.
 pub const BOTLESS_ACTOR: &str = "jojobot";
 
-/// **Something a decision reads the claims State through.**
+/// The families at one applied position, borrowed for a decision.
 pub trait StateView {
-    /// Run `read` over the State, or say the State cannot answer.
-    fn view<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError>;
-}
+    fn families<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Result<T, MemoryError>;
 
-/// A State held by the caller: the one a group of captures decides over.
-impl StateView for State {
     fn view<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
-        Ok(read(self))
+        self.families(|view| read(view.claims))
     }
 }
 
-/// **The State a lender holds**, read in place.
-pub struct Lent<'a>(pub &'a dyn ClaimsLender);
+impl StateView for FamilyImage {
+    fn families<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Result<T, MemoryError> {
+        Ok(read(self.view()))
+    }
+}
+
+/// The writer's families, borrowed in place.
+pub struct Lent<'a>(pub &'a dyn super::WritePort);
 
 impl StateView for Lent<'_> {
-    fn view<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
+    fn families<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Result<T, MemoryError> {
         let mut read = Some(read);
         let mut out = None;
-        let answered = self.0.lend(&mut |state| {
+        let answered = FamilyLender::lend(self.0, &mut |view| {
             if let Some(read) = read.take() {
-                out = Some(read(state));
+                out = Some(read(view));
             }
         });
         match (answered, out) {
             (true, Some(out)) => Ok(out),
             _ => Err(MemoryError::Store(
-                "the claims State cannot answer: it is behind the log or not yet filled".into(),
+                "the writer's families cannot answer: they are behind the log or not yet filled"
+                    .into(),
             )),
         }
     }
@@ -68,14 +70,7 @@ pub type Build<'a> =
     Box<dyn FnOnce(&State, &[DeclaredType]) -> Result<CaptureRequest, MemoryError> + Send + 'a>;
 
 /// Renders the sizes of the request as an answer would carry them. Pure.
-pub type Measure<'a> = Box<dyn Fn(&State, &CaptureRequest) -> Measures + Send + 'a>;
-
-/// The boot render of one claim, asked with the request it belongs to.
-pub type RequestBoot = dyn Fn(
-        &CaptureRequest,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<super::BootFloor>> + Send>>
-    + Send
-    + Sync;
+pub type Measure<'a> = Box<dyn Fn(FamilyView<'_>, &CaptureRequest) -> Measures + Send + 'a>;
 
 /// What a decision admitted: the request as it was decided and the events to append.
 pub struct Admission {
@@ -91,29 +86,19 @@ pub async fn request_of(
     view: &impl StateView,
     build: Build<'_>,
     measure: Measure<'_>,
-    boot_floor: Option<Arc<RequestBoot>>,
     run_bots: Option<Arc<job::RunBotsMeasure>>,
     at: Timestamp,
 ) -> Result<CaptureRequest, MemoryError> {
-    let mut request = view.view(|state| {
+    let mut request = view.families(|view| {
+        let state = view.claims;
         let declared = state.declared_types();
         let mut request = build(state, &declared)?;
         // **The claim is prepared at this write's moment**, so the rule that
         // decides it hands the State a claim that already has one.
         request.draft.moment = Some(at);
-        request.door.measures = measure(state, &request);
+        request.door.measures = measure(view, &request);
         Ok::<_, MemoryError>(request)
     })??;
-    // **The boot is rendered only for a write that could make it heavier.** The
-    // one writer lets no write land between this render and the decision, so the
-    // render sees what the State holds. A boot that cannot be read passes.
-    // TEMPORARY(9.3.6) `q-936-answer-path`: the answer path measures the boot from the State at the position the
-    // decision reads, as a pure function of it, and this await goes.
-    if request.could_grow_the_boot_floor()
-        && let Some(boot_floor) = &boot_floor
-    {
-        request.door.measures.boot_floor = boot_floor(&request).await;
-    }
     // **Which bot each run belongs to is asked of a write that could be a thought,
     // and of a write made in a run that names no bot**, for the runs that first
     // wrote the claims on its subject and the run it is written in.
@@ -270,10 +255,6 @@ pub async fn request_of_fact(
 ) -> Result<CaptureRequest, MemoryError> {
     let record = job::fresh_record();
     let (door, measure) = (Arc::clone(&job.door), Arc::clone(&job.measure));
-    let boot_floor: Arc<RequestBoot> = {
-        let (boot, fact) = (Arc::clone(&job.boot_floor), fact.clone());
-        Arc::new(move |request| boot(&fact, request))
-    };
     let run_bots = Some(Arc::clone(&job.run_bots));
     request_of(
         view,
@@ -296,8 +277,7 @@ pub async fn request_of_fact(
             };
             Ok(CaptureRequest::of_fact(fact, record, route, door))
         }),
-        Box::new(move |state, request| measure(state, fact, request)),
-        Some(boot_floor),
+        Box::new(move |view, request| measure(view, fact, request)),
         run_bots,
         at,
     )

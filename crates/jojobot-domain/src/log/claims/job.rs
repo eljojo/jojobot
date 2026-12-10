@@ -17,9 +17,10 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use super::{BootFloor, CaptureRequest, ClaimSize, Door, Measures, State};
+use super::{CaptureRequest, ClaimSize, Door, Measures, State};
 use crate::actor::Actor;
 use crate::log::RunId;
+use crate::log::projection::FamilyView;
 use crate::memory::{Fact, MemoryError, NewFact, types::DeclaredType};
 
 /// Fills the door for `fact` from the held State and the declarations in force.
@@ -27,22 +28,7 @@ pub type FillDoor =
     dyn Fn(&State, &[DeclaredType], &NewFact) -> Result<Door, MemoryError> + Send + Sync;
 
 /// Renders the sizes of the request for `fact` as an answer would carry them.
-pub type Measure = dyn Fn(&State, &NewFact, &CaptureRequest) -> Measures + Send + Sync;
-
-/// **What a bot's boot weighs with and without the claim**, rendered by today's
-/// boot render, which reads the box through the read handle. Called only for a write that
-/// stars a rule or sets a seat count ([`CaptureRequest::could_grow_the_boot_floor`]).
-/// It reaches no write. `None` is a boot that could not be read, and passes.
-///
-/// TEMPORARY(9.3.6) `q-936-answer-path`: it retires when the answer path measures the boot once, from the
-/// State at the position the decision reads: the render is then a pure function of the
-/// State, and this closure, its future and its await go.
-pub type BootFloorMeasure = dyn Fn(
-        &NewFact,
-        &CaptureRequest,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Option<BootFloor>> + Send>>
-    + Send
-    + Sync;
+pub type Measure = dyn Fn(FamilyView<'_>, &NewFact, &CaptureRequest) -> Measures + Send + Sync;
 
 /// **Which bot each run belongs to**, from the sessions the process holds. Called
 /// with the runs that first wrote the claims on the subject and the run the
@@ -79,17 +65,6 @@ pub enum SizeOf<'a> {
     Held(&'a Fact),
 }
 
-/// **What a bot's boot weighs with a claim and without it**, or `None` for a boot
-/// that cannot be read or a write that cannot grow it. Reads the box through the
-/// read handle and writes nothing.
-///
-/// TEMPORARY(9.3.6) `q-936-answer-path`: it retires when the answer path measures the boot once, from the
-/// State at the position the decision reads: the render is then a pure function of the
-/// State, and this closure, its future and its await go.
-pub type BootRender = dyn Fn(&NewFact) -> std::pin::Pin<Box<dyn Future<Output = Option<BootFloor>> + Send>>
-    + Send
-    + Sync;
-
 /// The functions of one capture call.
 #[derive(Clone)]
 pub struct CaptureJob {
@@ -99,7 +74,6 @@ pub struct CaptureJob {
     /// The size measure the job was built with: an edit asks it directly.
     pub size: Arc<SizeMeasure>,
     pub measure: Arc<Measure>,
-    pub boot_floor: Arc<BootFloorMeasure>,
     pub run_bots: Arc<RunBotsMeasure>,
 }
 
@@ -109,14 +83,14 @@ impl CaptureJob {
     /// **The door names no owned key and no revoked owner**, because no stored row
     /// binds an object to an app yet; the build that adds the rows (9.3.3 to
     /// 9.3.5) fills both here. The ageing cutoff the caller worked out is carried
-    /// on the claim. A job with no `sessions` names no bot for any run, and one
-    /// with no `boot` weighs no boot: a write that stars a rule or sets a seat
+    /// on the claim. A job with no `sessions` names no bot for any run. The
+    /// default measure weighs no boot: a write that stars a rule or sets a seat
     /// count is the verb's, and the engine's own writes are neither.
     pub fn new(
         actor: &Actor,
         sessions: Option<crate::log::command::Log>,
         size: Arc<SizeMeasure>,
-        boot: Option<Arc<BootRender>>,
+        measure: Option<Arc<Measure>>,
     ) -> Self {
         let door_actor = actor.clone();
         Self {
@@ -133,13 +107,11 @@ impl CaptureJob {
                 })
             }),
             size: Arc::clone(&size),
-            measure: Arc::new(move |state, new, _request| Measures {
-                claim: size(state, SizeOf::New(new)),
-                boot_floor: None,
-            }),
-            boot_floor: Arc::new(move |new, _request| match &boot {
-                Some(boot) => boot(new),
-                None => Box::pin(async { None }),
+            measure: measure.unwrap_or_else(|| {
+                Arc::new(move |view, new, _request| Measures {
+                    claim: size(view.claims, SizeOf::New(new)),
+                    boot_floor: None,
+                })
             }),
             run_bots: run_bots_over(sessions),
         }
@@ -258,8 +230,22 @@ pub(crate) async fn carried<F: Future>(job: Option<CaptureJob>, work: F) -> F::O
 
 #[cfg(test)]
 mod tests {
+    use super::super::BootFloor;
     use super::*;
     use crate::request::context::Context;
+
+    fn measured(
+        job: &CaptureJob,
+        state: &State,
+        new: &NewFact,
+        request: &CaptureRequest,
+    ) -> Measures {
+        let image = crate::log::projection::State {
+            claims: state.clone(),
+            ..Default::default()
+        };
+        (job.measure)(image.family_view(crate::log::Position(0)), new, request)
+    }
 
     fn job() -> CaptureJob {
         CaptureJob {
@@ -267,7 +253,6 @@ mod tests {
             door: Arc::new(|_, _, _| Err(MemoryError::Store("no door in this case".into()))),
             size: Arc::new(|_, _| None),
             measure: Arc::new(|_, _, _| Measures::default()),
-            boot_floor: Arc::new(|_, _| Box::pin(async { None })),
             run_bots: Arc::new(|_| Box::pin(async { Ok(Default::default()) })),
         }
     }
@@ -316,9 +301,13 @@ mod tests {
             &Actor::Operator,
             None,
             Arc::new(move |_, _| Some(wanted.clone())),
-            Some(Arc::new(move |_| {
-                let weight = weight.clone();
-                Box::pin(async move { Some(weight) })
+            Some(Arc::new(move |_, _, _| Measures {
+                claim: Some(ClaimSize {
+                    size: 7,
+                    room: 9,
+                    row: None,
+                }),
+                boot_floor: Some(weight.clone()),
             })),
         );
         let door = (job.door)(&State::default(), &[], &fact()).expect("a door");
@@ -328,9 +317,9 @@ mod tests {
             super::super::Route::Verb,
             door,
         );
-        let measures = (job.measure)(&State::default(), &fact(), &request);
+        let measures = measured(&job, &State::default(), &fact(), &request);
         assert_eq!(measures.claim, Some(size));
-        assert_eq!((job.boot_floor)(&fact(), &request).await, Some(heavy));
+        assert_eq!(measures.boot_floor, Some(heavy));
         assert!(
             (job.run_bots)(vec![RunId("run-a".into())])
                 .await
@@ -339,7 +328,10 @@ mod tests {
         );
 
         let bare = CaptureJob::new(&Actor::Operator, None, Arc::new(|_, _| None), None);
-        assert_eq!((bare.boot_floor)(&fact(), &request).await, None);
+        assert_eq!(
+            measured(&bare, &State::default(), &fact(), &request).boot_floor,
+            None
+        );
     }
 
     /// **The test job says every claim fits on a thing the State holds**, and
@@ -354,7 +346,7 @@ mod tests {
             (job.door)(&State::default(), &[], &fact()).expect("a door"),
         );
         assert_eq!(
-            (job.measure)(&State::default(), &fact(), &request).claim,
+            measured(&job, &State::default(), &fact(), &request).claim,
             None,
             "a thing the State does not hold has no size"
         );
@@ -370,7 +362,7 @@ mod tests {
                 address: "person:homer".into(),
             },
         ]);
-        let claim = (job.measure)(&held, &fact(), &request)
+        let claim = measured(&job, &held, &fact(), &request)
             .claim
             .expect("a thing the State holds has a size");
         assert!(claim.size <= claim.room, "every claim fits: {claim:?}");

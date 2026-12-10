@@ -171,7 +171,13 @@ struct Beaten {
 
 impl jojobot_domain::log::claims::ClaimsLender for Beaten {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.own.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(&self.own, read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for Beaten {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(&self.own, read)
     }
 }
 

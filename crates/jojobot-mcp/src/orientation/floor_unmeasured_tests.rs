@@ -339,3 +339,58 @@ async fn creating_a_bot_names_a_bot_only_the_second_measure_could_not_read() {
     assert!(damaged.load(Ordering::SeqCst));
     assert_eq!(gamma_entries(&created), 1, "{created}");
 }
+
+/// **A capture whose floor the decision could not measure says so on the answer's collector.**
+/// The measure reads the decision's State; over a readable bot it weighs the boot and leaves no
+/// note, and over unreadable claims it weighs none and names the bot. A claim that cannot grow
+/// the floor reads nothing and names nothing.
+/// Sabotage: drop the collector the job is given.
+#[tokio::test]
+async fn a_capture_measured_over_unreadable_claims_says_the_floor_was_not_measured() {
+    use std::sync::Arc;
+
+    let (healthy, world) = handler_staged();
+    make_bot(&healthy, "gamma").await;
+    let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let now = healthy.clock().now();
+    let mut starred = jojobot_domain::memory::NewFact::about(gamma(), "Label the rack.", today);
+    starred.fields = [("starred".to_string(), "true".to_string())].into();
+    let plain = jojobot_domain::memory::NewFact::about(gamma(), "The rack is green.", today);
+    let measure = async |new: &jojobot_domain::memory::NewFact| {
+        let reads = Arc::new(crate::memory::reads_left::ReadsLeft::default());
+        let job = healthy.capture_job(
+            &jojobot_domain::actor::Actor::Bot(gamma()),
+            Arc::clone(&reads),
+        );
+        let state = healthy
+            .session_log
+            .read(|view| view.to_owned())
+            .expect("the decision's State");
+        let request =
+            jojobot_domain::log::claims::capture_write::request_of_fact(&state, new, &job, now)
+                .await
+                .expect("the capture request");
+        (request.door.measures.boot_floor.is_some(), reads)
+    };
+
+    let (weighed, reads) = measure(&starred).await;
+    assert!(weighed, "the readable bot's boot is weighed");
+    assert!(
+        reads.block_layers().is_empty(),
+        "{:?}",
+        reads.block_layers()
+    );
+
+    world.damage_the_merge_chain_of("bot:gamma");
+    let (weighed, reads) = measure(&starred).await;
+    assert!(!weighed, "unreadable claims weigh no boot");
+    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
+
+    let (weighed, reads) = measure(&plain).await;
+    assert!(!weighed);
+    assert!(
+        reads.block_layers().is_empty(),
+        "{:?}",
+        reads.block_layers()
+    );
+}

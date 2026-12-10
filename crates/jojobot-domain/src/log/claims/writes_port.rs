@@ -16,7 +16,7 @@ use crate::request::events::LedgerEvent;
 
 /// **What a write body asks of the log.**
 #[async_trait]
-pub trait WritePort: ClaimsLender {
+pub trait WritePort: ClaimsLender + crate::log::projection::FamilyLender {
     /// Lend the request ledger held beside the claims State. A claims-only
     /// fixture cannot answer a ledger read.
     fn read_ledger(&self, _read: &mut dyn FnMut(&crate::request::events::State)) -> bool {

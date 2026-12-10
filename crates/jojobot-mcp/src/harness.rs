@@ -632,7 +632,13 @@ impl YieldsAround {
 
 impl jojobot_domain::log::claims::ClaimsLender for YieldsAround {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.inner.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for YieldsAround {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
     }
 }
 
@@ -698,7 +704,13 @@ impl HoldsTheNextCommit {
 
 impl jojobot_domain::log::claims::ClaimsLender for HoldsTheNextCommit {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.inner.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for HoldsTheNextCommit {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
     }
 }
 
@@ -779,7 +791,13 @@ impl FailsFromCommit {
 
 impl jojobot_domain::log::claims::ClaimsLender for FailsFromCommit {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.inner.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for FailsFromCommit {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
     }
 }
 
@@ -895,11 +913,14 @@ impl FailsRoleRelease {
                     FieldValue::Removed => false,
                 }
             {
-                self.inner.lend(&mut |state| {
-                    if let Some(handle) = state.handle(subject) {
-                        released.push(handle.slug().to_string());
-                    }
-                });
+                jojobot_domain::log::claims::ClaimsLender::lend(
+                    self.inner.as_ref(),
+                    &mut |state| {
+                        if let Some(handle) = state.handle(subject) {
+                            released.push(handle.slug().to_string());
+                        }
+                    },
+                );
             }
         }
         released
@@ -916,7 +937,13 @@ impl FailsRoleRelease {
 
 impl jojobot_domain::log::claims::ClaimsLender for FailsRoleRelease {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.inner.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for FailsRoleRelease {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
     }
 }
 
@@ -1029,7 +1056,13 @@ impl FailsPart {
 
 impl jojobot_domain::log::claims::ClaimsLender for FailsPart {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.inner.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for FailsPart {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
     }
 }
 

@@ -24,23 +24,29 @@ use crate::dolt::Dolt;
 use crate::ledger_seam::{Seam, SeamPort};
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
-use jojobot_domain::log::claims::capture_write::{
-    self, Admission, Build, Lent, Measure, RequestBoot,
-};
+use jojobot_domain::log::claims::capture_write::{self, Admission, Build, Lent};
 use jojobot_domain::log::claims::{WritePort, job};
+
+type ClaimsMeasure<'a> =
+    Box<dyn Fn(&jojobot_domain::log::claims::State, &CaptureRequest) -> Measures + Send + 'a>;
 
 async fn admit(
     seam: &Arc<Seam>,
     build: Build<'_>,
-    measure: Measure<'_>,
-    boot_floor: Option<Arc<RequestBoot>>,
+    measure: ClaimsMeasure<'_>,
     run_bots: Option<Arc<job::RunBotsMeasure>>,
     at: Timestamp,
 ) -> Result<Result<Admission, Declined>, MemoryError> {
     let port = SeamPort(seam.clone());
     port.settle().await?;
-    let request =
-        capture_write::request_of(&Lent(&port), build, measure, boot_floor, run_bots, at).await?;
+    let request = capture_write::request_of(
+        &Lent(&port),
+        build,
+        Box::new(move |view, request| measure(view.claims, request)),
+        run_bots,
+        at,
+    )
+    .await?;
     let decided = capture_write::decide(&Lent(&port), request, at)?;
     if let Ok(admitted) = &decided {
         port.submit(None, Vec::new(), admitted.events.clone(), at)
@@ -275,7 +281,6 @@ async fn capture_once(
                         .push(state.record(&RecordId("r1".into())).is_some());
                     fits()
                 }),
-                None,
                 None,
                 at(),
             )
@@ -690,7 +695,6 @@ async fn the_request_a_measure_sees_carries_the_moment_of_the_write() {
                     fits()
                 }),
                 None,
-                None,
                 at(),
             )
             .await
@@ -727,7 +731,6 @@ fn job_as(actor: Actor) -> CaptureJob {
         }),
         size: Arc::new(|_, _| None),
         measure: Arc::new(|_, _, _| fits()),
-        boot_floor: Arc::new(|_, _| Box::pin(async { None })),
         run_bots: Arc::new(|_| Box::pin(async { Ok(BTreeMap::new()) })),
     }
 }
@@ -735,10 +738,13 @@ fn job_as(actor: Actor) -> CaptureJob {
 /// A job whose boot render answers `floor`, counting how often it is asked.
 fn job_with_boot(floor: Option<BootFloor>, asked: Arc<AtomicUsize>) -> CaptureJob {
     CaptureJob {
-        boot_floor: Arc::new(move |_, _| {
-            asked.fetch_add(1, Ordering::SeqCst);
-            let floor = floor.clone();
-            Box::pin(async move { floor })
+        measure: Arc::new(move |_, _, request| {
+            let mut measured = fits();
+            if request.could_grow_the_boot_floor() {
+                asked.fetch_add(1, Ordering::SeqCst);
+                measured.boot_floor = floor.clone();
+            }
+            measured
         }),
         ..job()
     }
@@ -1088,7 +1094,6 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
                     &seam,
                     Box::new(move |_, _| Ok(thought)),
                     Box::new(|_, _| fits()),
-                    None,
                     Some(run_bots),
                     at(),
                 )

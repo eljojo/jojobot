@@ -32,26 +32,22 @@ impl Jojobot {
             would_be.push(claim);
         }
         let seats = self.seats_read(survivor, reads).await?;
-        let Some(after) = self
-            .boot_floor_if(
-                survivor,
-                &rules_in_force(&would_be),
-                seats,
-                None,
-                None,
-                Some(&merged),
-            )
-            .await
-        else {
+        let Some(after) = self.boot_floor_at(
+            survivor,
+            &rules_in_force(&would_be),
+            seats,
+            None,
+            None,
+            Some(&merged),
+        ) else {
             Self::floor_unmeasured(survivor, reads);
             return None;
         };
         if after.total <= jojobot_domain::text::BOOT_ANSWER.budget {
             return None;
         }
-        let Some(before) = self
-            .boot_floor_if(survivor, &rules_in_force(&held), seats, None, None, None)
-            .await
+        let Some(before) =
+            self.boot_floor_at(survivor, &rules_in_force(&held), seats, None, None, None)
         else {
             Self::floor_unmeasured(survivor, reads);
             return None;

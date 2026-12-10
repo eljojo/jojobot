@@ -142,7 +142,10 @@ async fn a_write_decided_over_the_state_commits_as_one_append_and_reads_back() {
             let door = (job.door)(state, &declared, &fact).expect("a door");
             let mut request =
                 CaptureRequest::of_fact(&fact, job::fresh_record(), Route::Verb, door);
-            request.door.measures = (job.measure)(state, &fact, &request);
+            request.door.measures = jojobot_domain::log::claims::Measures {
+                claim: (job.size)(state, job::SizeOf::New(&fact)),
+                boot_floor: None,
+            };
             prepare(state, &declared, &request).map_err(|refused| format!("{refused:?}"))
         })
         .unwrap_or_else(|refused| panic!("the claim is admitted: {refused:?}"));
@@ -2010,7 +2013,10 @@ fn capturing(
         let job = job::test_job(&jojobot_domain::actor::Actor::Operator);
         let door = (job.door)(state, &declared, &fact).expect("a door");
         let mut request = CaptureRequest::of_fact(&fact, job::fresh_record(), Route::Verb, door);
-        request.door.measures = (job.measure)(state, &fact, &request);
+        request.door.measures = jojobot_domain::log::claims::Measures {
+            claim: (job.size)(state, job::SizeOf::New(&fact)),
+            boot_floor: None,
+        };
         prepare(state, &declared, &request).map_err(|refused| format!("{refused:?}"))
     })
     .unwrap_or_else(|refused| panic!("the claim is admitted: {refused:?}"))
@@ -2215,7 +2221,15 @@ struct WithholdsUntilSettled {
 
 impl jojobot_domain::log::claims::ClaimsLender for WithholdsUntilSettled {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        !self.withheld.load(std::sync::atomic::Ordering::SeqCst) && self.port.lend(read)
+        !self.withheld.load(std::sync::atomic::Ordering::SeqCst)
+            && jojobot_domain::log::claims::ClaimsLender::lend(&self.port, read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for WithholdsUntilSettled {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        !self.withheld.load(std::sync::atomic::Ordering::SeqCst)
+            && jojobot_domain::log::projection::FamilyLender::lend(&self.port, read)
     }
 }
 
@@ -3195,7 +3209,13 @@ struct GivesWay(crate::ledger_seam::SeamPort);
 
 impl jojobot_domain::log::claims::ClaimsLender for GivesWay {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.0.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(&self.0, read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for GivesWay {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(&self.0, read)
     }
 }
 
@@ -3528,7 +3548,14 @@ impl NeedsTheWriter {
 impl jojobot_domain::log::claims::ClaimsLender for NeedsTheWriter {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.inner.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(&self.inner, read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for NeedsTheWriter {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        jojobot_domain::log::projection::FamilyLender::lend(&self.inner, read)
     }
 }
 

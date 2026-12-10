@@ -28,7 +28,13 @@ impl Jojobot {
     /// day but not that the stamps moved with it would take the record's own
     /// moments as real.
     pub(crate) fn stated_clock(&self) -> Option<crate::answer::compose::Layer> {
-        let day = self.clock.stated()?;
+        Self::stated_clock_from(self.clock())
+    }
+
+    pub(crate) fn stated_clock_from(
+        clock: &jojobot_domain::clock::Clock,
+    ) -> Option<crate::answer::compose::Layer> {
+        let day = clock.stated()?;
         Some(crate::answer::compose::Layer::new(
             "clock",
             crate::answer::compose::Kind::Core,

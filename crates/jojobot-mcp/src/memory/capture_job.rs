@@ -4,15 +4,13 @@
 //! read serves it, and the weight of a bot's boot. This file shrinks to those two
 //! for the verb, the app path and the engine.
 //!
-//! The boot render reads through the read handle and writes nothing: TEMPORARY(9.3.6) `q-936-answer-path`, it
-//! retires when the answer path measures the boot once, from the State at the position the
-//! decision reads, as a pure function of it.
-
 use std::sync::Arc;
 
+use crate::orientation::floor::BootMeasure;
 use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::claims::job::{BootRender, CaptureJob, SizeMeasure};
+use jojobot_domain::log::claims::Measures;
+use jojobot_domain::log::claims::job::{CaptureJob, SizeMeasure, SizeOf};
 
 use super::reads_left::ReadsLeft;
 use super::*;
@@ -41,16 +39,24 @@ pub fn engine_capture_job(clock: &Clock) -> CaptureJob {
 impl Jojobot {
     /// The job of the captures one call makes, written by `actor`.
     pub(crate) fn capture_job(&self, actor: &Actor, reads: Arc<ReadsLeft>) -> CaptureJob {
-        let this = self.clone();
-        let boot: Arc<BootRender> = Arc::new(move |new| {
-            let (this, new, reads) = (this.clone(), new.clone(), Arc::clone(&reads));
-            Box::pin(async move { this.boot_floor_measure_for_capture(&new, &reads).await })
-        });
+        let (clock, skills) = (*self.clock(), self.skills);
         CaptureJob::new(
             actor,
             Some(self.session_log.clone()),
             size_measure(self.clock()),
-            Some(boot),
+            Some(Arc::new(move |view, new, request| Measures {
+                claim: Jojobot::measure_claim(view.claims, SizeOf::New(new), clock.now()),
+                boot_floor: if request.could_grow_the_boot_floor() {
+                    BootMeasure {
+                        view,
+                        clock,
+                        skills,
+                    }
+                    .capture(new, &reads)
+                } else {
+                    None
+                },
+            })),
         )
     }
 }

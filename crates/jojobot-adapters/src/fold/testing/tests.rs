@@ -316,7 +316,13 @@ impl HoldsFirstAppend {
 
 impl ClaimsLender for HoldsFirstAppend {
     fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-        self.inner.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for HoldsFirstAppend {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
     }
 }
 

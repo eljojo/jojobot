@@ -1001,7 +1001,16 @@ mod tests {
         struct Counts(Arc<dyn WritePort>, Arc<AtomicUsize>);
         impl ClaimsLender for Counts {
             fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-                self.0.lend(read)
+                jojobot_domain::log::claims::ClaimsLender::lend(self.0.as_ref(), read)
+            }
+        }
+
+        impl jojobot_domain::log::projection::FamilyLender for Counts {
+            fn lend(
+                &self,
+                read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
+            ) -> bool {
+                jojobot_domain::log::projection::FamilyLender::lend(self.0.as_ref(), read)
             }
         }
         #[async_trait::async_trait]
@@ -1396,7 +1405,16 @@ mod tests {
         }
         impl ClaimsLender for HoldsAfterTheCommit {
             fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-                self.inner.lend(read)
+                jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+            }
+        }
+
+        impl jojobot_domain::log::projection::FamilyLender for HoldsAfterTheCommit {
+            fn lend(
+                &self,
+                read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
+            ) -> bool {
+                jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
             }
         }
         #[async_trait::async_trait]

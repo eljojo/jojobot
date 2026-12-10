@@ -2030,7 +2030,13 @@ struct UnstampedDocumentWrites {
 
 impl jojobot_domain::log::claims::ClaimsLender for UnstampedDocumentWrites {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.inner.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for UnstampedDocumentWrites {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
     }
 }
 

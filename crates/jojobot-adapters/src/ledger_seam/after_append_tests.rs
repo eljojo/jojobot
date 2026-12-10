@@ -352,7 +352,13 @@ struct FailsToAppend(crate::ledger_seam::SeamPort);
 
 impl jojobot_domain::log::claims::ClaimsLender for FailsToAppend {
     fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.0.lend(read)
+        jojobot_domain::log::claims::ClaimsLender::lend(&self.0, read)
+    }
+}
+
+impl jojobot_domain::log::projection::FamilyLender for FailsToAppend {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        jojobot_domain::log::projection::FamilyLender::lend(&self.0, read)
     }
 }
 

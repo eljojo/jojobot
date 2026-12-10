@@ -11,6 +11,11 @@
 use super::*;
 use jojobot_domain::memory::review;
 
+type AgedThing = (
+    Entity,
+    Result<jojobot_domain::memory::FieldAges, MemoryError>,
+);
+
 impl Jojobot {
     /// **The stamp a write by `writer` carries**, or none when the writer is not
     /// defrag. The value is the moment, read from the server's clock.
@@ -73,6 +78,23 @@ impl Jojobot {
     /// so the boot and `recall` with `unreviewed` cannot disagree. A page, and the
     /// call that reads the rest, under the core key `review_queue`.
     pub(crate) async fn review_queue_layers(&self) -> Vec<crate::answer::compose::Layer> {
+        let things = match self.reads.list_entities(None).await {
+            Ok(things) => {
+                let mut read = Vec::new();
+                for thing in things.into_iter().filter(|thing| thing.browsable()) {
+                    let ages = self.reads.field_ages(&thing.id).await;
+                    read.push((thing, ages));
+                }
+                Ok(read)
+            }
+            Err(error) => Err(error),
+        };
+        Self::review_queue_from(things)
+    }
+
+    pub(crate) fn review_queue_from(
+        things: Result<Vec<AgedThing>, MemoryError>,
+    ) -> Vec<crate::answer::compose::Layer> {
         /// How many of the queue the boot names.
         const PAGE: usize = 10;
         let layers = |body| {
@@ -86,7 +108,7 @@ impl Jojobot {
         };
         // **A queue that cannot be read is said, never an absent queue**: a boot that
         // left `review_queue` off would read like a queue of nothing.
-        let things = match self.reads.list_entities(None).await {
+        let things = match things {
             Ok(things) => things,
             Err(e) => {
                 tracing::warn!(error = %e, "the review queue could not be read for defrag's boot");
@@ -100,13 +122,13 @@ impl Jojobot {
         // **Things whose age could not be read**, counted, so the queue never shrinks
         // by a thing that was left out without a word.
         let mut unread = 0usize;
-        for thing in things.iter().filter(|thing| thing.browsable()) {
-            let Ok(ages) = self.reads.field_ages(&thing.id).await else {
+        for (thing, ages) in things.iter().filter(|(thing, _)| thing.browsable()) {
+            let Ok(ages) = ages else {
                 unread += 1;
                 continue;
             };
-            if review::is_unreviewed(&ages) {
-                waiting.push((review::oldest_change_first(Some(&ages)), ages.newest, thing));
+            if review::is_unreviewed(ages) {
+                waiting.push((review::oldest_change_first(Some(ages)), ages.newest, thing));
             }
         }
         // Ties (several things with no known newest write) break by handle, as the

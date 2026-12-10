@@ -96,12 +96,12 @@ impl Mail {
     }
 
     pub async fn list_mailboxes(&self) -> Result<Vec<Mailbox>, MailboxError> {
-        self.read(|view| Ok(super::list_mailboxes(view.mail, &Names(view.claims))))
+        self.read(|view| Ok(super::list_mailboxes(view.mail, view.claims)))
     }
 
     pub async fn scan_messages(&self) -> Result<Vec<Message>, MailboxError> {
         self.read(|view| {
-            let mut messages = super::scan_messages(view.mail, &Names(view.claims));
+            let mut messages = super::scan_messages(view.mail, view.claims);
             render_messages(view.claims, messages.iter_mut());
             Ok(messages)
         })
@@ -109,7 +109,7 @@ impl Mail {
 
     pub async fn message_by_id(&self, id: &MessageId) -> Result<Option<Message>, MailboxError> {
         self.read(|view| {
-            let mut message = super::message_by_id(view.mail, &Names(view.claims), id);
+            let mut message = super::message_by_id(view.mail, view.claims, id);
             render_messages(view.claims, message.iter_mut());
             Ok(message)
         })
@@ -117,7 +117,7 @@ impl Mail {
 
     pub async fn messages_by_id(&self, ids: &[MessageId]) -> Result<Vec<Message>, MailboxError> {
         self.read(|view| {
-            let mut messages = super::messages_by_id(view.mail, &Names(view.claims), ids);
+            let mut messages = super::messages_by_id(view.mail, view.claims, ids);
             render_messages(view.claims, messages.iter_mut());
             Ok(messages)
         })
@@ -125,7 +125,7 @@ impl Mail {
 
     pub async fn sent_by(&self, senders: &[&str]) -> Result<Vec<Message>, MailboxError> {
         self.read(|view| {
-            let mut messages = super::sent_by(view.mail, &Names(view.claims), senders);
+            let mut messages = super::sent_by(view.mail, view.claims, senders);
             render_messages(view.claims, messages.iter_mut());
             Ok(messages)
         })
@@ -151,13 +151,8 @@ impl Mail {
         taker: TakenBy,
     ) -> Result<Option<Delivery>, MailboxError> {
         self.read(|view| {
-            let prepared = super::prepare_read_box(
-                view.mail,
-                &Names(view.claims),
-                name,
-                taker,
-                self.clock.now(),
-            )?;
+            let prepared =
+                super::prepare_read_box(view.mail, view.claims, name, taker, self.clock.now())?;
             if !prepared.events.is_empty() {
                 return Ok(None);
             }
@@ -233,7 +228,7 @@ impl Mail {
         self.execute(None, self.clock.now(), move |view| {
             let from = require_party(view.claims, &from)?;
             let to = require_party(view.claims, &to)?;
-            let prepared = super::prepare_repoint(view.mail, &Names(view.claims), &from, &to)?;
+            let prepared = super::prepare_repoint(view.mail, view.claims, &from, &to)?;
             Ok(with_landed(
                 prepared,
                 format!("{{\"owner\":{}}}", json_text(to.handle.as_str())),
@@ -304,7 +299,7 @@ impl Mail {
                 }
                 Sender::App(_) | Sender::Jojobot => None,
             }
-            .filter(|(id, _)| is_bot_box(view.mail, &Names(view.claims), id));
+            .filter(|(id, _)| is_bot_box(view.mail, view.claims, id));
             message.sender_mail_waiting_at_send = mine.as_ref().map(|(_, counts)| counts.new);
             let texts: Vec<_> = std::iter::once(message.body.as_str())
                 .chain(message.subject.as_deref())
@@ -324,7 +319,7 @@ impl Mail {
                     id,
                     caller_box: mine.map(|(id, _)| id),
                     sender: &sender,
-                    handles: &Names(view.claims),
+                    handles: view.claims,
                     kinds: &view.claims.kind_set(),
                     at: acting.at,
                     push_at: pushing.then(jiff::Timestamp::now),
@@ -415,10 +410,10 @@ impl Mail {
                     let mine = boxes.next().map(|(id, ..)| id);
                     if boxes.next().is_none() { mine } else { None }
                 })
-                .filter(|id| is_bot_box(view.mail, &Names(view.claims), id));
+                .filter(|id| is_bot_box(view.mail, view.claims, id));
             let mut prepared = super::prepare_finish_post(
                 view.mail,
-                &Names(view.claims),
+                view.claims,
                 &id,
                 mine,
                 already_delivered.as_deref(),
@@ -448,7 +443,7 @@ impl Mail {
                 return Ok(None);
             }
             let mut prepared =
-                super::prepare_read_box(view.mail, &Names(view.claims), name, taker, acting.at)?;
+                super::prepare_read_box(view.mail, view.claims, name, taker, acting.at)?;
             if !prepared.events.is_empty() {
                 return Ok(None);
             }
@@ -465,8 +460,7 @@ impl Mail {
         let name = name.clone();
         let at = acting.at;
         self.execute(acting.session.map(str::to_string), at, move |view| {
-            let mut prepared =
-                super::prepare_read_box(view.mail, &Names(view.claims), &name, taker, at)?;
+            let mut prepared = super::prepare_read_box(view.mail, view.claims, &name, taker, at)?;
             let landed = match &mut prepared.answer {
                 Guarded::Written(delivery) => {
                     render_messages(
@@ -499,8 +493,7 @@ impl Mail {
         let id = id.clone();
         let at = acting.at;
         self.execute(acting.session.map(str::to_string), at, move |view| {
-            let mut prepared =
-                super::prepare_read_message(view.mail, &Names(view.claims), &id, at)?;
+            let mut prepared = super::prepare_read_message(view.mail, view.claims, &id, at)?;
             render_messages(view.claims, std::iter::once(&mut prepared.answer.message));
             Ok(with_landed(
                 prepared,
@@ -534,14 +527,8 @@ impl Mail {
                     resolved(text, &write_names(view.claims, &[text]))
                 })
                 .transpose()?;
-            let mut prepared = super::prepare_process(
-                view.mail,
-                &Names(view.claims),
-                &ids,
-                &by,
-                notes.as_deref(),
-                at,
-            )?;
+            let mut prepared =
+                super::prepare_process(view.mail, view.claims, &ids, &by, notes.as_deref(), at)?;
             render_messages(view.claims, prepared.answer.iter_mut());
             let transitions = prepared
                 .events
@@ -595,7 +582,7 @@ impl Mail {
             let roster = write_names(view.claims, &[&reason]);
             let stored = resolved(&reason, &roster)?;
             let mut prepared =
-                super::prepare_quarantine(view.mail, &Names(view.claims), &id, &by, &stored, at)?;
+                super::prepare_quarantine(view.mail, view.claims, &id, &by, &stored, at)?;
             prepared.answer.reason =
                 mention::rendered(&roster.kinds, &prepared.answer.reason, &roster);
             Ok(with_landed(
@@ -635,11 +622,10 @@ impl Mail {
                     let answer = match prepared.answer {
                         super::Due::Over(end) => PushStart::Over(end),
                         super::Due::Send => {
-                            let mut message =
-                                super::message_view(view.mail, &Names(view.claims), &id)
-                                    .ok_or_else(|| MailboxError::UnknownMessage {
-                                        attempted: id.to_string(),
-                                    })?;
+                            let mut message = super::message_view(view.mail, view.claims, &id)
+                                .ok_or_else(|| MailboxError::UnknownMessage {
+                                    attempted: id.to_string(),
+                                })?;
                             render_messages(view.claims, std::iter::once(&mut message));
                             PushStart::Send(Box::new(message))
                         }
@@ -702,16 +688,15 @@ impl Mail {
     }
 }
 
-struct Names<'a>(&'a Claims);
-impl Handles for Names<'_> {
+impl Handles for Claims {
     fn handle_of(&self, id: &crate::log::ObjectId) -> Option<EntityId> {
-        self.0.handle(id)
+        self.handle(id)
     }
     fn own_handle_of(&self, id: &crate::log::ObjectId) -> Option<EntityId> {
-        self.0.own_handle(id)
+        self.own_handle(id)
     }
     fn id_of(&self, handle: &str) -> Option<crate::log::ObjectId> {
-        self.0.resolve(handle).cloned()
+        self.resolve(handle).cloned()
     }
 }
 

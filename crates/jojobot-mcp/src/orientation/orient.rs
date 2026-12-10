@@ -1034,7 +1034,25 @@ impl Jojobot {
         bot: Option<&EntityId>,
         entities: serde_json::Value,
     ) -> serde_json::Value {
-        let listed = self.mailboxes.list_mailboxes().await;
+        Self::snapshot_from(
+            bot,
+            entities,
+            self.mailboxes.list_mailboxes().await,
+            self.reads.declared_kinds().await.map(|kinds| kinds.len()),
+            self.reads.declared_types().await,
+        )
+    }
+
+    pub(crate) fn snapshot_from(
+        bot: Option<&EntityId>,
+        entities: serde_json::Value,
+        listed: Result<
+            Vec<jojobot_domain::mailbox::Mailbox>,
+            jojobot_domain::mailbox::MailboxError,
+        >,
+        kinds: Result<usize, MemoryError>,
+        types: Result<Vec<jojobot_domain::memory::types::DeclaredType>, MemoryError>,
+    ) -> serde_json::Value {
         let mail = match &listed {
             // **When there is no roster to hang mail on, mail answers for
             // itself.** The bots come from Memory, so a Memory that cannot be
@@ -1043,7 +1061,7 @@ impl Jojobot {
             // Memory's. So an unreadable entity index costs the roster and
             // nothing else.
             Ok(boxes) if entities["available"] == serde_json::Value::Bool(false) => {
-                let mine = self.ownership_of(boxes, bot);
+                let mine = Self::ownership_of(boxes, bot);
                 serde_json::json!({
                     "available": true,
                     "note": "the entity roster is unreadable, so mail is listed by owner here \
@@ -1094,7 +1112,7 @@ impl Jojobot {
             }
         }
         if let (Ok(boxes), Some(object)) = (&listed, entities.as_object_mut()) {
-            let mine = self.ownership_of(boxes, bot);
+            let mine = Self::ownership_of(boxes, bot);
             let by_owner = |handle: &str| {
                 let owned: Vec<_> = boxes
                     .iter()
@@ -1155,11 +1173,11 @@ impl Jojobot {
         let mut vocabulary = serde_json::json!({
             "kinds_listed_in": "the `kind` argument of add_entity lists the kinds you can create",
         });
-        match self.reads.declared_kinds().await {
+        match kinds {
             // An empty list is a State whose kinds were never loaded: it is not "no kinds".
-            Ok(kinds) if !kinds.is_empty() => {
+            Ok(kinds) if kinds > 0 => {
                 vocabulary["available"] = serde_json::json!(true);
-                vocabulary["kinds"] = serde_json::json!(kinds.len());
+                vocabulary["kinds"] = serde_json::json!(kinds);
             }
             // **Best-effort, like every other half of this answer.** A boot that
             // could not read the vocabulary says so rather than counting none:
@@ -1176,7 +1194,7 @@ impl Jojobot {
         // **The declared types stay named**: no verb lists them, so the boot is the
         // one place a session reads them, and a type roster outage must not read
         // as a kind vocabulary outage.
-        match self.reads.declared_types().await {
+        match types {
             Ok(types) => {
                 let mut named: Vec<serde_json::Value> = types
                     .iter()

@@ -406,7 +406,7 @@ fn handle_landed(handle: &EntityId) -> String {
 /// a copy of the State with the events decided before it applied, so it finds the thing
 /// the write made or changed; the batch commits as one append or not at all.
 struct Batch {
-    working: State,
+    working: crate::log::projection::FamilyImage,
     events: Vec<Event<ClaimEvent>>,
     at: jiff::Timestamp,
 }
@@ -422,7 +422,7 @@ impl Batch {
         match admit_fact(&self.working, claim, job, self.at).await? {
             Ok(admitted) => {
                 for event in &admitted.events {
-                    let _ = self.working.apply(event);
+                    let _ = self.working.claims.apply(event);
                 }
                 self.events.extend(admitted.events);
                 Ok(Ok(admitted.record))
@@ -434,6 +434,7 @@ impl Batch {
     /// The claim a record made, as the batch holds it.
     fn fact(&self, record: &super::RecordId) -> Result<Fact, MemoryError> {
         self.working
+            .claims
             .fact(record)
             .ok_or_else(|| MemoryError::Store("an admitted claim is not held".to_string()))
     }
@@ -448,13 +449,13 @@ impl LogPath {
         at: jiff::Timestamp,
         session: Option<&str>,
     ) -> Result<Batch, MemoryError> {
-        let mut working = self.read(Clone::clone)?;
+        let mut working = Lent(self.port.as_ref()).families(|view| view.to_owned())?;
         let events: Vec<Event<ClaimEvent>> = entity_events
             .into_iter()
             .map(|payload| live(payload, at, session.map(str::to_string)))
             .collect();
         for event in &events {
-            let _ = working.apply(event);
+            let _ = working.claims.apply(event);
         }
         Ok(Batch {
             working,
@@ -1089,10 +1090,11 @@ impl Writes {
             let object = object.ok_or_else(|| {
                 MemoryError::Store("a rename was admitted for a handle nothing holds".into())
             })?;
-            let declared = batch.working.declared_types();
-            let name = batch.working.entity(to).map(|entity| entity.name);
+            let declared = batch.working.claims.declared_types();
+            let name = batch.working.claims.entity(to).map(|entity| entity.name);
             let held = batch
                 .working
+                .claims
                 .fields_served(&object, &declared)
                 .get(memory::guard::TOLD_APART_BY)
                 .cloned();
@@ -1808,7 +1810,7 @@ impl Writes {
         let call = log.entered("capture_many").await?;
         let kinds = log.kinds()?;
         let at = log.clock().now();
-        let mut working = log.read(Clone::clone)?;
+        let mut working = Lent(log.port.as_ref()).families(|view| view.to_owned())?;
         let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
         let mut events = Vec::new();
         for (index, mut fact) in facts.into_iter().enumerate() {
@@ -1857,9 +1859,10 @@ impl Writes {
                 .await?;
             }
             for event in &admitted.events {
-                let _ = working.apply(event);
+                let _ = working.claims.apply(event);
             }
             let stored = working
+                .claims
                 .fact(&admitted.record)
                 .ok_or_else(|| MemoryError::Store("an admitted capture is not held".into()))?;
             written.push(stored);
