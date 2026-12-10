@@ -2,8 +2,9 @@
 //! serves on (rule 508). The stored row answers there, so the operator is told
 //! which of their things a later build came to share a name with.
 //!
-//! **A test binary of its own**: it reads the log of one provision, and no other
-//! case's lines may reach that log.
+//! **A test binary of its own.** `tracing` keeps one answer for the whole
+//! process on whether any subscriber reads a log line, so a case beside this one
+//! with no subscriber could settle it and lose the line this case counts.
 
 use std::sync::{Arc, Mutex};
 
@@ -73,12 +74,11 @@ async fn a_boot_names_the_stored_row_under_a_supplied_handle_and_no_other() {
     .expect("the operator's row");
 
     let kept = Kept::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(kept.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
+    let guard = tracing::subscriber::set_default(jojobot::logging::logging(
+        kept.clone(),
+        false,
+        jojobot::logging::filter_for(None),
+    ));
     jojobot::wiring::open_provisioned(
         server.pool(),
         Provisions::new(vec![
