@@ -138,7 +138,8 @@ fn left_out_marker(count: usize) -> serde_json::Value {
     })
 }
 
-/// **The characters one entry of a list takes in the answer**, its comma included.
+/// **The characters one entry takes, with a separator.** One extra character
+/// accounts for both brackets after the final separator is removed.
 fn cost_of(entry: &serde_json::Value) -> usize {
     entry.to_string().len() + 1
 }
@@ -152,7 +153,7 @@ pub fn render(rendered: &mut serde_json::Value, verdict: &Verdict) {
     if verdict.ready {
         return;
     }
-    let mut spent = 0usize;
+    let mut spent = 1usize;
     let shown: Vec<serde_json::Value> = blockers
         .iter()
         .map(blocker_json)

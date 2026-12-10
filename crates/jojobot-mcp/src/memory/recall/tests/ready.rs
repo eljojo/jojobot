@@ -334,10 +334,11 @@ async fn the_blockers_share_the_ceiling_with_the_row_they_ride_on() {
         shown_of(&roomy)
     );
     assert_eq!(shown_of(&tight) + left_of(&tight), 40, "{tight}");
+    let served = crate::answer::served_len(&tight);
     assert!(
-        tight.to_string().len() <= jojobot_domain::text::ANSWER_CEILING,
-        "the answer is {} characters",
-        tight.to_string().len()
+        served <= jojobot_domain::text::ANSWER_CEILING,
+        "the answer is {served} characters as served ({} before null stripping)",
+        tight.to_string().chars().count()
     );
 }
 

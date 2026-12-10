@@ -116,9 +116,16 @@ fn run(layers: Vec<Layer>, extra_room: usize, taught: &[&str]) -> Composed {
 /// Rule 1. Row names are the arms of `compose_within`: `core_over_budget`.
 #[test]
 fn rule_1_core_is_served_whole() {
-    // (room beyond the core, layer cost, served?)
-    for (room, cost, served) in [(0usize, 30usize, false), (29, 30, false), (30, 30, true)] {
-        let composed = run(vec![sized("a", Kind::Detail, Tier::High, cost)], room, &[]);
+    let layers = vec![sized("a", Kind::Detail, Tier::High, 30)];
+    let whole = within(
+        &Answer::new(core(), layers.clone()),
+        usize::MAX,
+        &BTreeSet::new(),
+    );
+    let cost = whole.served.to_string().chars().count() - core_len();
+    // The joined field shares its enclosing object with the core.
+    for (room, served) in [(0, false), (cost - 1, false), (cost, true)] {
+        let composed = run(layers.clone(), room, &[]);
         assert_eq!(composed.served["id"], "thing:kettle");
         assert_eq!(
             names(&composed).len() == 1,
@@ -613,7 +620,13 @@ fn a_layer_is_served_before_the_account_is_enriched() {
         ]
     };
     let omitted = [omission("left_a"), omission("left_b")];
-    let room = 60 + account_cost(Form::Full, &omitted) - 1;
+    let kept = within(
+        &Answer::new(core(), vec![layers()[0].clone()]),
+        usize::MAX,
+        &BTreeSet::new(),
+    );
+    let kept_cost = kept.served.to_string().chars().count() - core_len();
+    let room = kept_cost + account_cost(Form::Full, &omitted) - 1;
     let composed = run(layers(), room, &[]);
     assert_eq!(names(&composed), ["kept"]);
     assert_eq!(composed.form, Form::Grouped);
@@ -693,11 +706,14 @@ fn notes_sharing_a_slot_ride_one_array_in_ranked_order() {
 /// subset of what a larger one serves.
 #[test]
 fn a_smaller_limit_serves_a_subset_of_a_shared_slot() {
+    let first = "first note".repeat(30);
+    let second = "second note, a little longer".repeat(30);
+    let third = "third note".repeat(30);
     let layers = || {
         vec![
-            teaching_note("a", Tier::High, "first note"),
-            teaching_note("b", Tier::Medium, "second note, a little longer"),
-            teaching_note("c", Tier::Low, "third note"),
+            teaching_note("a", Tier::High, &first),
+            teaching_note("b", Tier::Medium, &second),
+            teaching_note("c", Tier::Low, &third),
         ]
     };
     let served_at = |room: usize| -> Vec<String> {
@@ -714,20 +730,22 @@ fn a_smaller_limit_serves_a_subset_of_a_shared_slot() {
             })
             .unwrap_or_default()
     };
-    // A room between the two ends serves some of the notes, not all, not none.
-    let mid = (0..400)
+    let whole = within(&Answer::new(core(), layers()), usize::MAX, &BTreeSet::new());
+    let room_for_all = whole.served.to_string().chars().count() - core_len();
+    // The notes are larger than the omission account, so an intermediate prefix fits.
+    let mid = (0..room_for_all)
         .map(served_at)
         .find(|notes| notes.len() == 1)
         .expect("some room serves exactly one note");
     assert_eq!(
         mid,
-        ["first note"],
+        [first.clone()],
         "the best-ranked note is the one served"
     );
     // Walking the room down from a roomy limit, what is served only shrinks.
-    let mut larger = served_at(1000);
+    let mut larger = served_at(room_for_all);
     assert_eq!(larger.len(), 3, "{larger:?}");
-    for room in (0..400).rev() {
+    for room in (0..room_for_all).rev() {
         let smaller = served_at(room);
         assert!(
             smaller.iter().all(|note| larger.contains(note)),
