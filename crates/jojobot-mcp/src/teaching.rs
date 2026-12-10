@@ -683,7 +683,7 @@ impl Jojobot {
                      person, write their handle under `waiting_on`.",
                     never.join(", ")
                 ),
-                crate::answer::compose::Tier::High,
+                crate::answer::compose::Tier::Medium,
                 "recall",
             )
         } else {

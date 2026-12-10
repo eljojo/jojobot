@@ -582,6 +582,38 @@ mod tests {
         assert!(note.contains("rhythm:call-randy"), "{note}");
     }
 
+    /// **A wrong subject outranks the hint about a dependency that can never
+    /// finish.** A receipt ships one suggestion, so a capture that earns both
+    /// serves the note and names the hint as left out.
+    #[tokio::test]
+    async fn a_wrong_subject_outranks_the_hint_about_a_dependency_that_cannot_finish() {
+        let jojobot = handler();
+        known(&jojobot).await;
+        ensure(&jojobot, "thing:beta").await;
+        make_bot(&jojobot, "gamma").await;
+        let sid = booted_taught(&jojobot, "gamma").await;
+
+        let filed = capture_on(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(sid),
+                sets: Some([("depends_on".into(), "thing:beta".into())].into()),
+                ..capture_args("org:mr-plow", WORDS)
+            },
+        )
+        .await;
+
+        assert!(
+            noted(&filed).is_some(),
+            "the wrong subject is told: {filed}"
+        );
+        assert!(filed.get("hint").is_none(), "{filed}");
+        assert!(
+            filed["left_out"].to_string().contains("\"hint\""),
+            "the hint was earned and gave way: {filed}"
+        );
+    }
+
     /// **A failed read of the listing is said on the receipt, never a receipt with
     /// no note** (rule 130). The write has landed either way; the note is advisory.
     /// Each read the call makes fails once in turn: where the note is absent, the
