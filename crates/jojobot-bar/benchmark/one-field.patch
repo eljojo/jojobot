@@ -138,17 +138,6 @@ index 1fece186b..62b887b45 100644
          .bind(fact.edge.as_ref().map(|e| e.shape.as_token()))
          .bind(fact.edge.as_ref().map(|e| e.object.as_str()))
          .bind(fact.derived_from.as_ref().map(|d| d.home.as_str()))
-@@ -1825,8 +1827,8 @@ fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
- /// The columns a fact reads back from, in one place so every read takes the
- /// same ones.
- const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing, status, \
--                            recorded_at, happened_at, happened_through, edge_shape, edge_object, \
--                            derived_from, derived_from_id, \
-+                            recorded_at, happened_at, happened_through, kiln_label, edge_shape, \
-+                            edge_object, derived_from, derived_from_id, \
-                             inserted_at, stale_after, receipt, app_stamp";
- 
- #[cfg(any(test, feature = "testing"))]
 @@ -1835,7 +1837,7 @@ const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing,
  /// second assembler would be a second place for the row shape to drift.
  const FACT_WRITE_COLUMNS: &str = "w.entity, w.fact_id AS id, w.content, w.details, w.provenance, \
