@@ -4349,7 +4349,32 @@ impl Jojobot {
             domains,
             move |untaught, layers, finish| {
                 crate::settings::CALL_BUDGET.sync_scope(setting, || {
+                    let original = &body;
                     let mut body = body.clone();
+                    // The inner prepasses keep records in Core. They must count
+                    // the actual mandatory fields that final composition adds.
+                    let mut mandatory = serde_json::json!({});
+                    crate::answer::write_legacy_layers(
+                        &mut mandatory,
+                        layers
+                            .iter()
+                            .filter(|layer| {
+                                layer.kind == crate::answer::compose::Kind::Core
+                                    && layer.items.is_none()
+                            })
+                            .cloned(),
+                    );
+                    let mandatory = mandatory.as_object().expect("mandatory fields");
+                    crate::answer::write_legacy_layers(
+                        &mut body,
+                        layers
+                            .iter()
+                            .filter(|layer| {
+                                layer.kind == crate::answer::compose::Kind::Core
+                                    && layer.items.is_none()
+                            })
+                            .cloned(),
+                    );
                     // Reserve the omission note before fitting, then count what remains.
                     wire::say_details_left_out(&mut body, wire::Marks::Keep);
                     crate::memory::ready::fit_under_ceiling(&mut body);
@@ -4366,6 +4391,16 @@ impl Jojobot {
                         },
                     );
                     wire::say_details_left_out(&mut body, wire::Marks::Take);
+                    // The final Answer still owns these layers; the prepasses
+                    // only borrowed their fields to measure the records.
+                    for key in mandatory.keys() {
+                        match original.get(key) {
+                            Some(value) => body[key] = value.clone(),
+                            None => {
+                                body.as_object_mut().expect("a recall body").remove(key);
+                            }
+                        }
+                    }
                     let note_layers: Vec<crate::answer::compose::Layer> = notes
                         .iter()
                         .filter(|layer| {

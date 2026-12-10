@@ -218,4 +218,59 @@ mod tests {
                 .unwrap_or(&serde_json::Value::Null)
         );
     }
+
+    #[tokio::test]
+    async fn s6_alias_write_exact_ceiling_counts_pending_layers_and_waiting_mail() {
+        use crate::answer::compose::Layer;
+        use crate::mailboxes::testing::{mailbox_world, owning, send};
+        use jojobot_domain::text::ANSWER_CEILING;
+        use serde_json::json;
+
+        let (handler, _) = mailbox_world();
+        let reader = owning(&handler, "otto").await;
+        owning(&handler, "gamma").await;
+        send(&handler, "otto", "gamma", "the shipment landed").await;
+        let mut layers = vec![
+            Layer::core("alpha_note", "a".into()),
+            Layer::core("beta_note", "b".into()),
+        ];
+        layers.extend(
+            handler
+                .status_bar_candidate(Some(&reader))
+                .await
+                .layers(&std::collections::BTreeSet::new()),
+        );
+        let aliases = json!(["a".repeat(200)]);
+        let folded = json!(["Beta"]);
+        let base = json!({"id": "person:alpha", "alternateName": aliases,
+                          "foldedNames": folded, "filler": ""});
+        let whole = composed_receipt(base.clone(), layers.clone());
+        assert_eq!(whole["status_bar"]["mail_waiting"], 1, "{whole}");
+        let room = ANSWER_CEILING - crate::answer::served_len(&whole);
+        for over in [0, 1] {
+            let mut body = base.clone();
+            body["filler"] = "x".repeat(room + over).into();
+            let served = composed_receipt(body, layers.clone());
+            assert_eq!(served["id"], "person:alpha", "{served}");
+            assert_eq!(served["alpha_note"], "a", "{served}");
+            assert_eq!(served["beta_note"], "b", "{served}");
+            assert_eq!(served["status_bar"]["mail_waiting"], 1, "{served}");
+            assert!(crate::answer::served_len(&served) <= ANSWER_CEILING);
+            if over == 0 {
+                assert_eq!(crate::answer::served_len(&served), ANSWER_CEILING);
+                assert_eq!(served["alternateName"], aliases);
+                assert_eq!(served["foldedNames"], folded);
+                assert!(served.get("left_out").is_none(), "{served}");
+            } else {
+                assert!(served.get("alternateName").is_none(), "{served}");
+                assert!(served.get("foldedNames").is_none(), "{served}");
+                assert_eq!(served["alternateName_count"], 1, "{served}");
+                assert_eq!(served["foldedNames_count"], 1, "{served}");
+                assert_eq!(
+                    served["left_out"],
+                    json!([{"layer": "aliases", "call": "recall"}])
+                );
+            }
+        }
+    }
 }

@@ -1180,6 +1180,101 @@ async fn a_page_of_long_pantry_notes_stays_under_the_ceiling_and_the_walk_return
     assert_eq!(walked, written, "every note that was written, and no other");
 }
 
+/// A page that fits without waiting mail must still fit when its bar is present.
+#[tokio::test]
+async fn s6_recall_cut_facts_counts_waiting_mail_inside_the_ceiling() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.call("read_mailbox", json!({})).await;
+    s.add("bot:gamma", "Gamma").await;
+    let sender = story.as_bot("bot:gamma").await;
+    s.add("thing:alpha", "Alpha").await;
+    let mut written = Vec::new();
+    for n in 0..3 {
+        written.push(
+            s.call(
+                "capture",
+                json!({"subject": "thing:alpha", "content": format!("note {n}"),
+                       "details": "k".repeat(5_000), "provenance": "testimony"}),
+            )
+            .await
+            .field("address"),
+        );
+    }
+    let args = json!({"subject": "thing:alpha", "facts": true, "details": true,
+                      "limit": 2, "reship": true});
+    s.call("recall", args.clone()).await;
+    let quiet = s.call("recall", args.clone()).await;
+    assert_eq!(
+        quiet.json()["objects"][0]["facts"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert!(quiet.json().get("status_bar").is_none(), "{}", quiet.raw());
+    let room = ANSWER_CEILING - quiet.size();
+    // Each alias has at most 200 characters. Quotes and commas cost three
+    // characters per alias, except that the last one has no comma.
+    let count = room.div_ceil(203);
+    let text = room - (3 * count - 1);
+    let aliases: Vec<String> = (0..count)
+        .map(|n| {
+            let len = text / count + usize::from(n < text % count);
+            format!("{n:04} {}", "x".repeat(len - 5))
+        })
+        .collect();
+    s.call(
+        "update_entity",
+        json!({"handle": "thing:alpha", "aliases": aliases}),
+    )
+    .await;
+    let (quiet, quiet_size) = s.answer_and_size("recall", args).await;
+    assert_eq!(
+        quiet["objects"][0]["facts"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert!(quiet.get("status_bar").is_none(), "{quiet}");
+    assert!(quiet_size <= ANSWER_CEILING, "quiet page: {quiet_size}");
+    sender
+        .call(
+            "post_message",
+            json!({"to": "otto", "body": "the shipment landed"}),
+        )
+        .await;
+
+    let (waiting, waiting_size) = s
+        .answer_and_size(
+            "recall",
+            json!({"subject": "thing:alpha", "facts": true, "details": true, "reship": true}),
+        )
+        .await;
+    assert_eq!(waiting["status_bar"]["mail_waiting"], 1, "{waiting}");
+    assert!(
+        waiting_size <= ANSWER_CEILING,
+        "a cut recall with waiting mail served {waiting_size} characters"
+    );
+    let bodies = walk(
+        &s,
+        "recall",
+        json!({"subject": "thing:alpha", "facts": true, "details": true, "reship": true}),
+        5,
+    )
+    .await;
+    let mut seen = Vec::new();
+    for body in &bodies {
+        assert_eq!(body["status_bar"]["mail_waiting"], 1, "{body}");
+        assert!(body.get("over_budget").is_none(), "{body}");
+        let facts = body["objects"][0]["facts"].as_array().expect("facts");
+        assert!(!facts.is_empty(), "a page makes progress");
+        seen.extend(
+            facts
+                .iter()
+                .map(|fact| fact["address"].as_str().unwrap().to_owned()),
+        );
+    }
+    assert!(bodies.len() > 1, "the facts were cut");
+    seen.sort();
+    written.sort();
+    assert_eq!(seen, written, "every fact is returned once");
+}
+
 /// "I wrote sixty long visit notes about the big shed. Do they all arrive?"
 ///
 /// **One subject with far more facts than fit comes back in parts that each fit
