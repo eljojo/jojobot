@@ -716,7 +716,7 @@ pub(crate) fn entity_json(entity: &Entity) -> serde_json::Value {
 ///
 /// **Eliding is never silent**: the aliases become null, a marker and their count
 /// replace them, and `how_to_read` names the read that returns them.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, add_entity/update_entity/rename_entity/archive_entity.
+// TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` off the composer, add_entity/update_entity/rename_entity/archive_entity.
 pub(crate) fn elide_aliases_past_the_ceiling(
     body: &mut serde_json::Value,
     layers: &[crate::answer::compose::Layer],

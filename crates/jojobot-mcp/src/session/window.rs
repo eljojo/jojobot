@@ -31,7 +31,6 @@ pub(crate) fn run_unreadable(card: &SessionId, why: &str) -> CallToolResult {
 /// damage in any run is a refusal for a person, naming the field and the run the
 /// list read stopped at; any other failure is the outage the door has always
 /// answered, carrying `note`. A damaged run is never a store that was not reached.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, start_here.
 pub(crate) fn board_unread(
     e: &SessionError,
     bot: &EntityId,

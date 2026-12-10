@@ -58,7 +58,7 @@ pub(crate) fn refuse<R: RefusalOutput>(
 
 /// Compose a read's answer under the ceiling less the status bar.
 ///
-/// TEMPORARY(9.3.6) `q-936-answer-path` the status bar still joins after the
+/// TEMPORARY(9.3.6) `q-936-answer-s6-post-verb-joins-as-layers` the status bar still joins after the
 /// verb returns, so a read keeps its room here; A6 makes the bar a layer and
 /// deletes this subtraction.
 pub(crate) fn compose_read(answer: &compose::Answer) -> compose::Composed {

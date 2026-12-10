@@ -1655,7 +1655,6 @@ impl Jojobot {
     /// its own under a `request_id`. A store that stops partway says which moved:
     /// the same call again plans from what is stored, or, with an id, finishes
     /// the plan the first call chose. `Err` is the answer the call ends with.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, update_fact document move.
     async fn move_the_chunks(
         &self,
         rest: &[(FactAddress, &'static str, String)],
