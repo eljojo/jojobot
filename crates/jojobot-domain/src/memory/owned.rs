@@ -356,25 +356,6 @@ pub fn overlaid(shipped: &Entity, fields: &BTreeMap<String, String>) -> Entity {
     composed
 }
 
-/// **The stored rows that sit at a handle the build supplies as a whole
-/// record.** A boot names each one and serves on: the stored row answers
-/// there, as it does in every read, and what the build ships stays under the
-/// keys the row holds. An upgrade never stops the server over one (rule 508).
-///
-/// **Read from the store's own listing**, which names a handle a stored row
-/// wears and nothing else. The caller reads the listing and hands it over.
-pub fn stored_rows_under_supplied_handles(
-    held: &[Entity],
-    provisions: &Provisions,
-) -> Vec<EntityId> {
-    provisions
-        .records()
-        .map(|(entity, _)| &entity.id)
-        .filter(|id| held.iter().any(|row| &row.id == *id))
-        .cloned()
-        .collect()
-}
-
 /// **What the build supplies, then what the operator wrote.**
 ///
 /// The build's half comes first because the second narrows the first: a reader

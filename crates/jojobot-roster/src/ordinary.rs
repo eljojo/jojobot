@@ -1000,8 +1000,6 @@ pub const ORDINARY: &[&str] = &[
     "thing:contract-retype-was",
     "thing:contract-retype-child",
     "thing:contract-rename-never-existed",
-    "thing:contract-provision-collision",
-    "thing:contract-provision-alone",
     "thing:contract-mention-cart",
     "thing:contract-mention-tractor",
     "thing:contract-mention-was",

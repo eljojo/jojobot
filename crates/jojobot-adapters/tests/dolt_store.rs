@@ -965,11 +965,6 @@ fn log_contract(
     )
 }
 
-/// A real log with its publication gate open, for a shared contract leaf.
-async fn folded_over(pool: &sqlx::MySqlPool) -> jojobot_adapters::testing::log_memory::LogMemory {
-    log_contract(&jojobot_adapters::testing::TestStore::open(pool).await)
-}
-
 /// **What a handle's row is stored under**, for a case that reads the
 /// substrate directly. `fact`/`fact_write` key on the badge now, never the
 /// handle, so a raw query against them binds this rather than the handle a
@@ -2681,25 +2676,6 @@ async fn dolt_carries_a_claim_on_a_supplied_record_into_its_one_document() {
     )]);
     let served = jojobot_adapters::testing::TestStore::knowing(&pool, supplied).await;
     memory::a_claim_on_a_supplied_record_is_in_its_one_document(&log_contract(&served)).await;
-}
-
-/// **A stored row at a handle the build supplies is named, and left alone,
-/// over the real store** — a crate-narrow suite runs only the fake, and this is
-/// the case the fake alone could not have proven wrong about the real thing.
-///
-/// On its own database: the check reads `list_entities` directly, and a row
-/// left behind by another case would be a row this case did not create the
-/// collision against.
-#[tokio::test]
-async fn dolt_names_a_stored_row_at_a_supplied_handle_and_leaves_it_alone() {
-    let pool = shared_database("provision-collision")
-        .await
-        .expect("a database of this case's own");
-    migrate::run(&pool).await.expect("the schema");
-    booted(&pool).await;
-
-    memory::a_stored_row_at_a_supplied_handle_is_named_and_left_alone(&folded_over(&pool).await)
-        .await;
 }
 
 /// The teaching contract's cases, each against a store of its own.
