@@ -627,7 +627,9 @@ impl Jojobot {
                             ),
                         )
                         .await;
-                    super::receipt::composed_receipt(serde_json::json!({}), layers)
+                    let mut said = super::receipt::composed_receipt(serde_json::json!({}), layers);
+                    reads.note(&mut said);
+                    said
                 }
             };
             notes.collect(&said);
@@ -1068,6 +1070,68 @@ mod tests {
         );
         let repeated = served(&healthy, "capture", args).await;
         assert_eq!(repeated["repeat"], true, "{repeated}");
+    }
+
+    /// **A resumed batch says which check it did not make.** Its entries were
+    /// written by the cut call, so the resume checks each for a wrong subject,
+    /// and a listing that fails is named on the receipt (rule 130). Each
+    /// listing the resume makes fails once in turn, over its own cut batch.
+    #[tokio::test]
+    async fn sealed_batch_a_resumed_group_says_a_failed_listing_on_its_receipt() {
+        let mut said = false;
+        for failing_listing in 0..12 {
+            let (healthy, world) = crate::harness::handler_staged();
+            let ledger = world.requests();
+            let healthy = healthy.with_requests(ledger.clone());
+            ensure(&healthy, "bot:otto").await;
+            ensure(&healthy, "list:alpha").await;
+            ensure(&healthy, "thing:the-furnace").await;
+            capture_ok(
+                &healthy,
+                CaptureArgs {
+                    sets: Some([("runs_out".into(), "2026-11-01".into())].into()),
+                    ..capture_args("list:alpha", "the list runs out in november")
+                },
+            )
+            .await;
+            let failing = crate::harness::handler_on(&world.over(FailsFromCommit::wrapping(2)))
+                .with_requests(ledger.clone());
+            let args = serde_json::json!({
+                "subject": "list:alpha",
+                "entries": ["The furnace's service is due in March"],
+                "sets": {"ended": "2026-10-20"}, "request_id": "listing-alpha",
+            });
+            let cut = served(&failing, "capture", args.clone()).await;
+            assert_eq!(cut["wrote"], true, "{cut}");
+
+            let listings = std::sync::atomic::AtomicUsize::new(0);
+            let blind = crate::harness::handler_on(&world)
+                .with_reads(world.reads.clone().with_read_fault(move |asked| {
+                    let fails = asked == "list_entities"
+                        && listings.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                            == failing_listing;
+                    match fails {
+                        true => Err(MemoryError::Store("a read fails".into())),
+                        false => Ok(()),
+                    }
+                }))
+                .with_requests(ledger.clone());
+            let finished = served(&blind, "capture", args).await;
+            if finished["finished_a_cut_batch"]["already_written"] != 1 {
+                continue;
+            }
+            let noted = finished.get("possible_subject_note").is_some();
+            let left = finished["reads_left"]["not_worked_out"]
+                .to_string()
+                .contains("possible_subject_note");
+            assert!(
+                noted || left,
+                "listing {failing_listing} failed and the receipt neither notes nor says it did \
+                 not check: {finished}"
+            );
+            said |= left;
+        }
+        assert!(said, "no failed listing reached the check");
     }
 
     #[tokio::test]
