@@ -12,9 +12,17 @@ use super::*;
 pub(crate) mod compose;
 #[cfg(test)]
 mod compose_tests;
+mod delivery;
+#[cfg(test)]
+mod delivery_tests;
+#[cfg(test)]
+mod receipt_selection_tests;
 #[cfg(test)]
 #[path = "answer/refusal_tests.rs"]
 mod refusal_tests;
+pub mod routes;
+#[cfg(test)]
+mod selection_tests;
 
 /// A nested refusal keeps the same body native until its parent is rendered.
 pub(crate) trait RefusalOutput {
@@ -27,9 +35,9 @@ impl RefusalOutput for serde_json::Value {
     }
 }
 
-impl RefusalOutput for CallToolResult {
+impl RefusalOutput for compose::Answer {
     fn from_refusal(body: serde_json::Value) -> Self {
-        json_result(&body).expect("a JSON refusal renders")
+        Self::new(body, Vec::new())
     }
 }
 
@@ -51,7 +59,7 @@ pub(crate) fn refuse<R: RefusalOutput>(
         fields.entry("attempted").or_insert(attempted);
     }
     way.into().write_into(&mut extra);
-    R::from_refusal(compose_core(extra))
+    R::from_refusal(extra)
 }
 
 pub(crate) use crate::settings::budget;
@@ -345,7 +353,7 @@ impl From<&str> for WayForward {
 /// is the other call to make. [`session_unbound`] is the precedent — the shape
 /// has always carried a candidate-free refusal, so this fits it rather than
 /// stretching it into something that reads like a near miss.
-pub(crate) fn misused(how_to_proceed: impl Into<WayForward>) -> CallToolResult {
+pub(crate) fn misused(how_to_proceed: impl Into<WayForward>) -> compose::Answer {
     crate::answer::refuse(
         "InvalidArguments",
         how_to_proceed,
@@ -399,21 +407,9 @@ pub(crate) fn population_line(looked_through: &str, left_out: &[String], widen: 
     format!("Looked through {looked_through}. Left out: {left_out}. To widen: {widen}")
 }
 
-/// Compose an indivisible core before transport serialization.
-pub(crate) fn compose_core(core: serde_json::Value) -> serde_json::Value {
-    compose::compose(
-        &compose::Answer::new(core, Vec::new()),
-        crate::settings::budget(),
-        &std::collections::BTreeSet::new(),
-    )
-    .served
-}
-
-/// Render a JSON body as a successful tool result.
-pub(crate) fn json_result(body: &serde_json::Value) -> Result<CallToolResult, McpError> {
-    Ok(CallToolResult::success(vec![ContentBlock::text(
-        crate::write_receipts::native_receipt(body).to_string(),
-    )]))
+/// Keep a JSON core native until the dispatcher selects the complete answer.
+pub(crate) fn json_result(body: &serde_json::Value) -> Result<compose::Answer, McpError> {
+    Ok(compose::Answer::new(body.clone(), Vec::new()))
 }
 
 /// **Move the body to where the agreed revision reads it.**
@@ -524,41 +520,8 @@ fn strip_nulls_from(answered: &mut CallToolResponse) {
 }
 
 impl Jojobot {
-    /// **The last two things that happen to every answer, in the one order
-    /// that works.** The status bar is written into the body, so it has to be
-    /// added while the body is still where the verb put it; moving the body to
-    /// `structuredContent` first would leave the bar with nothing to ride on.
-    ///
-    /// They are one call so that order is not a thing a caller can get wrong,
-    /// and so a verb added tomorrow gets both by doing nothing.
-    pub(crate) async fn finish(
-        &self,
-        answered: &mut CallToolResponse,
-        sid: Option<&str>,
-        structured: bool,
-    ) {
-        self.select_call_answer(answered, sid).await;
-        self.finish_unshaped(answered, sid).await;
-        if structured {
-            structure(answered);
-        }
-    }
-
-    /// **Everything [`Jojobot::finish`] does short of moving the body to the
-    /// transport's field.** What a spent request id stores is this text: the
-    /// answer as the caller was told it, taken before it is shaped for the wire.
+    /// Account for the delivered text and store it before transport shaping.
     pub(crate) async fn finish_unshaped(&self, answered: &mut CallToolResponse, sid: Option<&str>) {
-        #[cfg(test)]
-        if !crate::write_receipts::active() {
-            self.add_in_flight(answered, sid).await;
-            self.add_status_bar(answered, sid).await;
-        }
-        #[cfg(test)]
-        if !crate::write_receipts::active() {
-            self.add_held_changed(answered, sid).await;
-        }
-        // A refusal can leave the held pass before it takes dispatch marks off.
-        crate::held::take_call_marks(answered);
         // Before the answer is counted and before it moves: what is charged to
         // the session and what ships are the same text.
         strip_nulls_from(answered);
@@ -891,10 +854,6 @@ pub(crate) fn echoes_defaults_layers(keys: &[String]) -> Vec<compose::Layer> {
 /// displaced something says so: *"nothing was removed"* on a write that removed
 /// something is a false promise in the one place a caller has been taught to
 /// trust, which is worse than saying nothing at all.
-pub(crate) fn note_postcondition(body: &mut serde_json::Value, line: String) {
-    write_legacy_layers(body, postcondition_layers(line));
-}
-
 pub(crate) fn postcondition_layers(line: String) -> Vec<compose::Layer> {
     vec![compose::Layer::core("postcondition", line.into())]
 }
@@ -975,10 +934,6 @@ pub(crate) fn left_the_thing_layers(left: Vec<String>) -> Vec<compose::Layer> {
 
 /// **A hint, for the release in which it is useful.** One sentence on the receipt
 /// of the write that earned it, and absent from every other.
-pub(crate) fn note_hint(body: &mut serde_json::Value, hint: String) {
-    write_legacy_layers(body, hint_layers(hint, compose::Tier::Medium, "recall"));
-}
-
 pub(crate) fn hint_layers(
     hint: String,
     tier: compose::Tier,
@@ -1032,28 +987,17 @@ pub(crate) fn resumed_day_layers(started_on: Option<jiff::civil::Date>) -> Vec<c
     vec![compose::Layer::core("day_note", note.into())]
 }
 
-/// **Ride a teaching on the answer that triggered it**, rather than a
-/// separate call the caller has to know to make — see
-/// [`crate::teaching`].
-///
-/// **Appends, never overwrites.** More than one domain can reach its first
-/// contact on the same call — a session's very first `capture` can be the
-/// first time it has ever touched two domains at once — and a single key a
-/// second call could overwrite would silently drop one of them. `first_contact`
-/// has already consumed that domain's row by the time this runs, so a
-/// teaching lost here is lost for good: the ledger would truthfully report it
-/// was taught, and it never was. A list makes that collision impossible on
-/// the wire rather than something a caller has to avoid by construction.
-pub(crate) fn note_teaching(body: &mut serde_json::Value, content: &str) {
-    write_legacy_layers(
+/// A receipt explanation stays owed until it is selected for the caller.
+pub(crate) fn receipt_note(name: &'static str, body: serde_json::Value) -> compose::Layer {
+    compose::Layer::new(
+        name,
+        compose::Kind::Note,
+        compose::Tier::Medium,
+        "recall",
         body,
-        [teaching_layer(
-            "teaching",
-            compose::Tier::Medium,
-            "recall",
-            content,
-        )],
-    );
+    )
+    .taught_once(format!("receipt-note:{name}"))
+    .outside_the_budget()
 }
 
 /// Build a teaching without consuming its domain. The caller attaches the domain.
@@ -1065,18 +1009,6 @@ pub(crate) fn teaching_layer(
 ) -> compose::Layer {
     compose::Layer::new(name, compose::Kind::Note, tier, returned_by, content.into())
         .in_slot("teaching")
-}
-
-/// Preserve unmoved callers until their verb supplies its layers to the composer.
-pub(crate) fn write_legacy_layers(
-    body: &mut serde_json::Value,
-    layers: impl IntoIterator<Item = compose::Layer>,
-) {
-    if let Some(fields) = body.as_object_mut() {
-        for layer in layers {
-            layer.write_scalar_into(fields);
-        }
-    }
 }
 
 /// **Say when a type NAME this call resolved has a caller's own declaration
@@ -1094,7 +1026,7 @@ pub(crate) fn write_legacy_layers(
 ///
 /// **Silent when nothing was ever displaced under this name** — the ordinary
 /// case, and the positive this note rests on. Appends rather than overwrites,
-/// the way `note_teaching` does: `answers_type` and `fits_type` can name two
+/// when `answers_type` and `fits_type` name two
 /// different displaced types in the same call, and a single key either could
 /// overwrite would silently drop one.
 pub(crate) fn type_displaced_layers(
@@ -1257,44 +1189,43 @@ mod tests {
 
     /// **Two different names can each carry a displaced record in one
     /// answer, and neither overwrites the other** — the same
-    /// append-not-overwrite property `note_teaching` already guards,
-    /// proven here for its sibling. Mechanism level, independent of any one
+    /// append-not-overwrite property of teaching slots. Mechanism level, independent of any one
     /// verb that calls this.
     #[test]
     fn note_type_displaced_appends_rather_than_overwrites() {
         use jiff::civil::date;
         use jojobot_domain::memory::types::{Displaced, Field, ValueType};
 
-        let mut body = serde_json::json!({});
-        write_legacy_layers(
-            &mut body,
-            type_displaced_layers(
-                "type_displaced_answers",
-                "roster-a",
-                Some(&Displaced {
-                    name: "roster-a".into(),
-                    fields: vec![Field::new("shift_lead", ValueType::Reference)],
-                    replaced_on: date(2026, 4, 18),
-                }),
-                compose::Tier::Medium,
-                "recall",
-            ),
-        );
-        write_legacy_layers(
-            &mut body,
-            type_displaced_layers(
-                "type_displaced_fits",
-                "roster-b",
-                Some(&Displaced {
-                    name: "roster-b".into(),
-                    fields: vec![Field::new("cover", ValueType::Reference)],
-                    replaced_on: date(2026, 4, 18),
-                }),
-                compose::Tier::Medium,
-                "recall",
-            ),
-        );
+        let mut layers = Vec::new();
+        layers.extend(type_displaced_layers(
+            "type_displaced_answers",
+            "roster-a",
+            Some(&Displaced {
+                name: "roster-a".into(),
+                fields: vec![Field::new("shift_lead", ValueType::Reference)],
+                replaced_on: date(2026, 4, 18),
+            }),
+            compose::Tier::Medium,
+            "recall",
+        ));
+        layers.extend(type_displaced_layers(
+            "type_displaced_fits",
+            "roster-b",
+            Some(&Displaced {
+                name: "roster-b".into(),
+                fields: vec![Field::new("cover", ValueType::Reference)],
+                replaced_on: date(2026, 4, 18),
+            }),
+            compose::Tier::Medium,
+            "recall",
+        ));
 
+        let body = compose::compose(
+            &compose::Answer::new(serde_json::json!({}), layers),
+            compose::Budget::of_setting(false),
+            &Default::default(),
+        )
+        .served;
         let notes = body["type_displaced"]
             .as_array()
             .expect("both notes are recorded");
@@ -1322,18 +1253,16 @@ mod tests {
     /// and it is the ordinary case: most names were never displaced.
     #[test]
     fn note_type_displaced_is_silent_on_none() {
-        let mut body = serde_json::json!({});
-        write_legacy_layers(
-            &mut body,
+        assert!(
             type_displaced_layers(
                 "type_displaced_answers",
                 "never-displaced",
                 None,
                 compose::Tier::Medium,
                 "recall",
-            ),
+            )
+            .is_empty()
         );
-        assert!(body.get("type_displaced").is_none(), "{body}");
     }
 
     /// **`misused` is wired to the mechanism, not merely beside it.** A
@@ -1440,19 +1369,33 @@ mod tests {
         );
     }
 
-    /// 🚨 **Two teachings on one body must both survive.** A single `"teaching"`
-    /// key that a second call overwrites drops the first one silently — no
-    /// error, no signal — which is worse than never teaching it, because the
-    /// domain's ledger row is already spent by the time this runs.
+    /// Two native teaching candidates in one slot preserve both domains.
     #[test]
     fn two_teachings_on_one_body_both_survive() {
-        let mut body = serde_json::json!({});
-        note_teaching(&mut body, "first domain's content");
-        note_teaching(&mut body, "second domain's content");
+        let layers = [
+            teaching_layer(
+                "first",
+                compose::Tier::Medium,
+                "recall",
+                "first domain's content",
+            ),
+            teaching_layer(
+                "second",
+                compose::Tier::Medium,
+                "recall",
+                "second domain's content",
+            ),
+        ];
+        let body = compose::compose(
+            &compose::Answer::new(serde_json::json!({}), layers.to_vec()),
+            compose::Budget::of_setting(false),
+            &Default::default(),
+        )
+        .served;
         assert_eq!(
             body["teaching"],
             serde_json::json!(["first domain's content", "second domain's content"]),
-            "both teachings must be readable, in the order they were recorded: {body}"
+            "both teachings must be readable, in candidate order: {body}"
         );
     }
     /// **The refusals every lane shares**, built outside any error enum: a call

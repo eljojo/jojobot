@@ -8,6 +8,7 @@
 //! `status: "blocked"`.
 
 use super::*;
+use crate::answer::compose::Answer;
 
 mod codes;
 pub(crate) use codes::{MAILBOXES_REFUSAL_CODES, mailbox_refusal_code};
@@ -16,7 +17,7 @@ pub(crate) use codes::{MAILBOXES_REFUSAL_CODES, mailbox_refusal_code};
 ///
 /// Mail above or beside the caller stays unreadable, even in the archive.
 /// Posting asks its owner without reading it or taking delivery.
-pub(crate) fn not_yours(id: &MessageId, theirs: &MailboxName, above: bool) -> CallToolResult {
+pub(crate) fn not_yours(id: &MessageId, theirs: &MailboxName, above: bool) -> Answer {
     let relation = if above {
         "above you on the chart"
     } else {
@@ -55,7 +56,7 @@ pub(crate) fn mailbox_blocked(
     attempted: &MailboxName,
     candidates: &[MailboxMatch],
     gate: BlockedBox,
-) -> CallToolResult {
+) -> Answer {
     let how_to_proceed = match gate {
         BlockedBox::MustExist(verb) if candidates.is_empty() => format!(
             "Nothing was written. '{attempted}' is not a mailbox jojobot knows, and nothing \
@@ -91,7 +92,7 @@ pub(crate) fn mailbox_blocked_body(
     attempted: &str,
     candidates: Option<&[MailboxMatch]>,
     how_to_proceed: impl Into<WayForward>,
-) -> CallToolResult {
+) -> Answer {
     crate::answer::refuse(
         code,
         how_to_proceed,
@@ -118,7 +119,7 @@ pub(crate) fn mailbox_blocked_body(
 /// **The reason comes from the validator rather than from a copy of it here.**
 /// A subject can be refused for more than one fault, and a refusal that named
 /// one of them would be a catalogue that goes stale the day another is added.
-pub(crate) fn subject_declined(attempted: &str, said: &MailboxError) -> CallToolResult {
+pub(crate) fn subject_declined(attempted: &str, said: &MailboxError) -> Answer {
     mailbox_blocked_body(
         "SubjectDeclined",
         attempted,
@@ -152,7 +153,7 @@ pub(crate) fn mailbox_quarantined(
     word: Option<FixBy>,
     attempted: &str,
     reason: &str,
-) -> CallToolResult {
+) -> Answer {
     let how_to_proceed: WayForward = format!(
         "{NOTHING_RAN}, and retrying will not help — this is not a missing message. \
              jojobot can see {attempted} but cannot read it as a message, so no verb will act \
@@ -181,7 +182,7 @@ pub(crate) fn mailbox_quarantined_on_purpose(
     attempted: &str,
     by: &str,
     reason: &str,
-) -> CallToolResult {
+) -> Answer {
     let how_to_proceed: WayForward = format!(
         "{NOTHING_RAN}, and retrying will not help — this is not damage. '{by}' \
          quarantined {attempted} on purpose, saying \"{reason}\". That is a decision, not a \
@@ -211,7 +212,7 @@ pub(crate) fn mailbox_not_your_message(
     attempted: &str,
     mailbox: &str,
     by: &str,
-) -> CallToolResult {
+) -> Answer {
     let how_to_proceed: WayForward = format!(
         "Nothing was written. Message '{attempted}' is in '{mailbox}', not '{by}' — a message is \
          finished or set aside only by the owner of the box it is in. To reach that owner, post_message writes into their box \
@@ -233,7 +234,7 @@ pub(crate) fn mailbox_not_your_message(
 /// quarantined card that names something jojobot cannot read. Different answers
 /// — one is repairable by a better id, the other only by a person on the board
 /// — in one shape.
-pub(crate) fn mailbox_declined(e: MailboxError) -> Result<CallToolResult, McpError> {
+pub(crate) fn mailbox_declined(e: MailboxError) -> Result<Answer, McpError> {
     mailbox_declined_arms(e)
 }
 
@@ -265,7 +266,7 @@ pub(crate) fn mailbox_fix_by(e: &MailboxError) -> Option<FixBy> {
     }
 }
 
-fn mailbox_declined_arms(e: MailboxError) -> Result<CallToolResult, McpError> {
+fn mailbox_declined_arms(e: MailboxError) -> Result<Answer, McpError> {
     let code = mailbox_refusal_code(&e);
     let word = mailbox_fix_by(&e);
     let blocked = |attempted: &str, text: String| {
@@ -359,7 +360,7 @@ fn mailbox_malformed(
     word: Option<FixBy>,
     attempted: &str,
     said: &MailboxError,
-) -> CallToolResult {
+) -> Answer {
     mailbox_blocked_body(
         code,
         attempted,

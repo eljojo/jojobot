@@ -109,7 +109,7 @@ impl Jojobot {
         // all of it, since a section of a plan has no offset to read on from. The
         // ceiling of the whole read is fitted where the plan rides, so these
         // pages are bounded by their room alone.
-        use crate::answer::compose::{Answer, Budget, Kind, Layer, Page, PageItem, Tier};
+        use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
         let section = |name: &'static str,
                        left_out: &'static str,
                        items: Vec<serde_json::Value>| {
@@ -151,14 +151,36 @@ impl Jojobot {
         if !unreadable.is_empty() {
             core["unreadable"] = super::recall::unreadable_things_json(&unreadable);
         }
-        Ok(crate::answer::compose::compose(
-            &Answer::new(core, layers),
-            Budget {
-                layers: usize::MAX >> 8,
-                ceiling: usize::MAX >> 8,
-            },
-            &std::collections::BTreeSet::new(),
+        Ok(Answer::new(core, layers).candidates())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn s7_plan_sections_do_not_compose_an_answer() {
+        let handler = crate::harness::handler();
+        let count: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+        let setting = crate::settings::TokenSaving::with_budget(
+            crate::answer::compose::Budget::of_setting(false),
         )
-        .served)
+        .with_composition_counter(Some(count));
+        let day = Date::new(2026, 12, 10).expect("the plan day");
+        let plan = crate::settings::CALL_BUDGET
+            .scope(setting, handler.plan_of_period("2026-12-10", day, day))
+            .await
+            .expect("the plan answers");
+        assert_eq!(plan["covers"], "2026-12-10");
+        for section in ["due", "overdue", "ready"] {
+            assert!(plan[section].is_array(), "{plan}");
+        }
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            0,
+            "plan sections leave answer composition to dispatch",
+        );
     }
 }

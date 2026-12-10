@@ -35,7 +35,7 @@ mod a_write_needs_an_identity {
 
     /// What an anonymous write must come back with: a blocked answer naming the
     /// door, never a bare error and never a silent success (rule 68).
-    fn refused(result: &CallToolResult, verb: &str) {
+    fn refused(result: &crate::Answer, verb: &str) {
         let body = json_of(result);
         assert_eq!(
             body["status"], "blocked",
@@ -123,6 +123,7 @@ mod a_write_needs_an_identity {
         refused(
             &jojobot
                 .update_entity(Parameters(UpdateEntityArgs {
+                    receipt_input: None,
                     reviewed: None,
                     request_id: None,
                     handle: "place:springfield".into(),

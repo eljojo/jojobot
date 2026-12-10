@@ -40,7 +40,7 @@ async fn a_world_with_a_claim_of_the_operator(jojobot: &crate::Jojobot) -> Strin
 async fn post_citing(
     jojobot: &crate::Jojobot,
     address: &str,
-) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+) -> Result<crate::answer::compose::Answer, rmcp::ErrorData> {
     jojobot
         .post_message(Parameters(PostMessageArgs {
             request_id: None,

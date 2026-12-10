@@ -47,9 +47,9 @@ fn entity_version(version: jojobot_domain::log::claims::EntityHeld) -> Version {
 }
 
 pub(crate) fn mark_read_revisions(
-    mut result: CallToolResult,
+    mut result: Answer,
     versions: std::collections::BTreeMap<String, u64>,
-) -> CallToolResult {
+) -> Answer {
     result.meta.get_or_insert_with(Default::default).0.insert(
         ENTITY_VERSIONS.into(),
         serde_json::to_value(versions).expect("read revisions serialize"),
@@ -66,12 +66,14 @@ pub(crate) const HELD_CHANGED: &str = "held_changed";
 /// An internal mark, consumed before the answer reaches the transport.
 const SEARCH_ANSWER: &str = "jojobot/search-answer";
 /// The caller asked for what it holds served whole (`reship: true`).
+#[cfg(test)]
 const RESHIP: &str = "jojobot/reship";
 
 /// The answer is one the held pass may collapse: its verb publishes `reship`.
+#[cfg(test)]
 const COLLAPSIBLE: &str = "jojobot/collapsible";
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 const VERB: &str = "jojobot/collapse-verb";
 
 /// **The verbs whose answers may collapse**: those that publish `reship`, so a
@@ -81,6 +83,7 @@ const OFFERS_RESHIP: [&str; 3] = ["recall", "search", "list_entities"];
 /// Mark the answer of `verb` for the held pass: a verb that publishes `reship` is
 /// collapsible, and one whose caller sent `reship: true` is served whole. The
 /// dispatch reads the argument once for every verb.
+#[cfg(test)]
 pub(crate) fn mark_call(answered: &mut CallToolResponse, verb: &str, reship: bool) {
     let CallToolResponse::Complete(result) = answered else {
         return;
@@ -96,29 +99,8 @@ pub(crate) fn mark_call(answered: &mut CallToolResponse, verb: &str, reship: boo
     }
 }
 
-/// **Take the marks [`mark_call`] put on an answer off it**, for whichever way
-/// the answer leaves. The held pass takes them in the usual path, and a compacted
-/// write receipt skips that pass; this is the one place that leaves none on an
-/// answer a client reads.
-pub(crate) fn take_call_marks(answered: &mut CallToolResponse) {
-    let CallToolResponse::Complete(result) = answered else {
-        return;
-    };
-    let Some(meta) = result.meta.as_mut() else {
-        return;
-    };
-    #[cfg(any(test, feature = "testing"))]
-    meta.0.remove(VERB);
-    meta.0.remove(RESHIP);
-    meta.0.remove(COLLAPSIBLE);
-    meta.0.remove(ENTITY_VERSIONS);
-    if meta.0.is_empty() {
-        result.meta = None;
-    }
-}
-
 /// Refused searches defer unrelated news just as successful searches do.
-pub(crate) fn search_answer(mut result: CallToolResult) -> CallToolResult {
+pub(crate) fn search_answer(mut result: Answer) -> Answer {
     result
         .meta
         .get_or_insert_with(Default::default)
@@ -137,6 +119,32 @@ pub(crate) struct HeldMarks {
     verb: String,
 }
 
+pub(crate) fn native_call_marks(answer: &mut Answer, verb: &str, reship: bool) -> HeldMarks {
+    let versions = answer
+        .meta
+        .as_mut()
+        .and_then(|meta| meta.0.remove(ENTITY_VERSIONS))
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let search = answer
+        .meta
+        .as_mut()
+        .and_then(|meta| meta.0.remove(SEARCH_ANSWER))
+        .is_some();
+    if answer.meta.as_ref().is_some_and(|meta| meta.0.is_empty()) {
+        answer.meta = None;
+    }
+    HeldMarks {
+        versions,
+        search,
+        reship,
+        collapsible: OFFERS_RESHIP.contains(&verb),
+        #[cfg(any(test, feature = "testing"))]
+        verb: verb.to_string(),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn take_marks(result: &mut CallToolResult) -> HeldMarks {
     #[cfg(any(test, feature = "testing"))]
     let verb = result
@@ -1005,9 +1013,12 @@ mod tests {
                 .sample_held_changed(&body, caller.sid.as_str(), marks)
                 .await
                 .finish();
-            let body = crate::memory::receipt_owner::TeachingSelection::core(body)
-                .with_finish(finish)
-                .untracked();
+            let body = crate::answer::compose::compose(
+                &crate::Answer::new(body, Vec::new()).with_finisher(Some(&finish)),
+                crate::settings::budget(),
+                &Default::default(),
+            )
+            .served;
             receipt
                 .lock()
                 .expect("a held delivery is poisoned")
@@ -1174,10 +1185,8 @@ mod tests {
             subject: Some("work:alpha".into()),
             ..Default::default()
         };
-        let mut first: CallToolResponse =
-            jojobot.recall(Parameters(recall())).await.unwrap().into();
-        let mut queued: CallToolResponse =
-            jojobot.recall(Parameters(recall())).await.unwrap().into();
+        let first = jojobot.recall(Parameters(recall())).await.unwrap();
+        let queued = jojobot.recall(Parameters(recall())).await.unwrap();
         capture_ok(
             &jojobot,
             CaptureArgs {
@@ -1186,10 +1195,12 @@ mod tests {
             },
         )
         .await;
-        mark_call(&mut first, "recall", false);
-        jojobot.add_held_changed(&mut first, Some(&reader)).await;
-        mark_call(&mut queued, "recall", false);
-        jojobot.add_held_changed(&mut queued, Some(&reader)).await;
+        let _ = jojobot
+            .answer_call(first, Some(&reader), "recall", false)
+            .await;
+        let queued = jojobot
+            .answer_call(queued, Some(&reader), "recall", false)
+            .await;
         assert_eq!(
             body_in(&queued)["objects"][0]["fields"]["status"],
             "next",
@@ -1313,7 +1324,7 @@ mod tests {
         );
         let sid = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
         State::reset_held_reads();
-        let mut result: CallToolResponse = jojobot
+        let result = jojobot
             .recall(Parameters(RecallArgs {
                 sid: Some(sid.clone()),
                 kind: Some("work".into()),
@@ -1321,8 +1332,7 @@ mod tests {
                 ..Default::default()
             }))
             .await
-            .unwrap()
-            .into();
+            .unwrap();
         assert_eq!(
             State::held_reads(),
             0,
@@ -1334,8 +1344,9 @@ mod tests {
             .iter()
             .filter(|(what, _)| matches!(what, Held::Entity(_)))
             .count();
-        mark_call(&mut result, "recall", false);
-        jojobot.add_held_changed(&mut result, Some(&sid)).await;
+        let _ = jojobot
+            .answer_call(result, Some(&sid), "recall", false)
+            .await;
         assert!(
             State::held_reads() <= already_held + 1,
             "only the returned work and held objects: {}",
@@ -1738,8 +1749,8 @@ mod tests {
             subject: Some("work:alpha".into()),
             ..Default::default()
         };
-        let mut first: CallToolResponse = jojobot.recall(Parameters(read())).await.unwrap().into();
-        assert_eq!(body_in(&first)["objects"][0]["fields"]["status"], "next");
+        let first = jojobot.recall(Parameters(read())).await.unwrap();
+        assert_eq!(json_of(&first)["objects"][0]["fields"]["status"], "next");
         capture_ok(
             &jojobot,
             CaptureArgs {
@@ -1749,11 +1760,13 @@ mod tests {
             },
         )
         .await;
-        mark_call(&mut first, "recall", false);
-        jojobot.add_held_changed(&mut first, Some(&reader)).await;
-        let mut second: CallToolResponse = jojobot.recall(Parameters(read())).await.unwrap().into();
-        mark_call(&mut second, "recall", false);
-        jojobot.add_held_changed(&mut second, Some(&reader)).await;
+        let _ = jojobot
+            .answer_call(first, Some(&reader), "recall", false)
+            .await;
+        let second = jojobot.recall(Parameters(read())).await.unwrap();
+        let second = jojobot
+            .answer_call(second, Some(&reader), "recall", false)
+            .await;
         assert_eq!(body_in(&second)["objects"][0]["fields"]["status"], "done");
     }
 
@@ -1769,15 +1782,16 @@ mod tests {
         for home in ["person:alpha", "person:beta"] {
             let claim = capture_as(&jojobot, &writer, capture_args(home, "damper before")).await;
             addresses.push(address_of(&claim));
-            let mut read = jojobot
+            let read = jojobot
                 .recall(Parameters(crate::memory::recall::RecallArgs {
                     sid: Some(reader.clone()),
                     ..recall_args(home)
                 }))
                 .await
-                .unwrap()
-                .into();
-            jojobot.finish(&mut read, Some(&reader), false).await;
+                .unwrap();
+            let _ = jojobot
+                .answer_call(read, Some(&reader), "recall", false)
+                .await;
         }
         let before = jojobot.registry.held_by(run.as_str());
         for address in &addresses {
@@ -1806,9 +1820,9 @@ mod tests {
             }))
             .await
             .unwrap();
-        let marks = take_marks(&mut candidates);
+        let marks = native_call_marks(&mut candidates, "search", false);
         assert!(marks.search);
-        let candidates = json_of(&candidates);
+        let candidates = candidates.candidates();
         assert_eq!(candidates["results"].as_array().map(Vec::len), Some(2));
         for address in &addresses {
             assert!(served_in(&candidates["results"]).contains(&Held::Claim(address.clone())));
@@ -1860,15 +1874,16 @@ mod tests {
             version(&before, selected_address)
         );
         ensure(&jojobot, "person:delta").await;
-        let mut unrelated = jojobot
+        let unrelated = jojobot
             .recall(Parameters(crate::memory::recall::RecallArgs {
                 sid: Some(reader.clone()),
                 ..recall_args("person:delta")
             }))
             .await
-            .unwrap()
-            .into();
-        jojobot.finish(&mut unrelated, Some(&reader), false).await;
+            .unwrap();
+        let unrelated = jojobot
+            .answer_call(unrelated, Some(&reader), "recall", false)
+            .await;
         assert!(
             body_in(&unrelated)[HELD_CHANGED]
                 .to_string()
@@ -1891,7 +1906,7 @@ mod tests {
             older["id"].as_str().unwrap().to_string(),
             newer["id"].as_str().unwrap().to_string(),
         ];
-        let mut first = jojobot
+        let first = jojobot
             .list_sent(Parameters(
                 serde_json::from_value(serde_json::json!({
                     "sid": reader, "include_bodies": true,
@@ -1899,9 +1914,10 @@ mod tests {
                 .unwrap(),
             ))
             .await
-            .unwrap()
-            .into();
-        jojobot.finish(&mut first, Some(&reader), false).await;
+            .unwrap();
+        let _ = jojobot
+            .answer_call(first, Some(&reader), "list_sent", false)
+            .await;
         let before = jojobot.registry.held_by(run.as_str());
         for id in &old_ids {
             assert!(before.iter().any(|(what, version)| {
@@ -2026,15 +2042,16 @@ mod tests {
         ensure(&jojobot, "person:homer").await;
         let claim =
             address_of(&capture_ok(&jojobot, capture_args("person:homer", "likes donuts")).await);
-        let mut read = jojobot
+        let read = jojobot
             .recall(Parameters(RecallArgs {
                 sid: Some(reader.clone()),
                 ..recall_args("person:homer")
             }))
             .await
-            .unwrap()
-            .into();
-        jojobot.add_held_changed(&mut read, Some(&reader)).await;
+            .unwrap();
+        let read = jojobot
+            .answer_call(read, Some(&reader), "recall", false)
+            .await;
         jojobot
             .update_fact(Parameters(UpdateFactArgs {
                 sid: Some(writer),
@@ -2102,7 +2119,7 @@ mod tests {
     #[tokio::test]
     async fn collapse_guard_accepts_both_received_forms_of_each_graph_root() {
         async fn read(jojobot: &Jojobot, sid: &str) -> CallToolResponse {
-            jojobot
+            let native = jojobot
                 .recall(rmcp::handler::server::wrapper::Parameters(
                     serde_json::from_value(serde_json::json!({
                         "kind":"person", "facts":false, "sid":sid,
@@ -2111,8 +2128,10 @@ mod tests {
                     .expect("recall arguments"),
                 ))
                 .await
-                .expect("the graph read answers")
-                .into()
+                .expect("the graph read answers");
+            jojobot
+                .answer_call(native, Some(sid), "recall", false)
+                .await
         }
 
         let jojobot = handler();
@@ -2133,7 +2152,7 @@ mod tests {
             .await;
         }
 
-        let mut first = read(&jojobot, &sid).await;
+        let first = read(&jojobot, &sid).await;
         let CallToolResponse::Complete(result) = &first else {
             panic!("the graph read completes");
         };
@@ -2146,14 +2165,10 @@ mod tests {
             assert_ne!(root["id"], children[0]["id"]);
             assert_eq!(children[0]["connected"], serde_json::json!([]));
         }
-        mark_call(&mut first, "recall", false);
-        jojobot.add_held_changed(&mut first, Some(&sid)).await;
 
         // Each person was received both as a root with a neighbor and as a
         // depth-limited child. Repeating that read withholds no unseen form.
-        let mut again = read(&jojobot, &sid).await;
-        mark_call(&mut again, "recall", false);
-        jojobot.add_held_changed(&mut again, Some(&sid)).await;
+        let again = read(&jojobot, &sid).await;
         let CallToolResponse::Complete(result) = again else {
             panic!("the repeated graph read completes");
         };
@@ -2701,17 +2716,16 @@ mod tests {
         .await;
 
         // The router renders the read before its shared held pass runs.
-        let mut first: CallToolResponse = jojobot
+        let first = jojobot
             .recall(Parameters(RecallArgs {
                 sid: Some(reader.clone()),
                 subject: Some("work:alpha".into()),
                 ..Default::default()
             }))
             .await
-            .expect("the first recall answers")
-            .into();
-        assert_eq!(body_in(&first)["objects"][0]["progress"][0]["done"], 0);
-        assert_eq!(body_in(&first)["objects"][0]["progress"][0]["of"], 1);
+            .expect("the first recall answers");
+        assert_eq!(first.candidates()["objects"][0]["progress"][0]["done"], 0);
+        assert_eq!(first.candidates()["objects"][0]["progress"][0]["of"], 1);
 
         capture_ok(
             &jojobot,
@@ -2722,21 +2736,23 @@ mod tests {
             },
         )
         .await;
-        mark_call(&mut first, "recall", false);
-        jojobot.add_held_changed(&mut first, Some(&reader)).await;
+
+        let first = jojobot
+            .answer_call(first, Some(&reader), "recall", false)
+            .await;
         assert_eq!(body_in(&first)["objects"][0]["progress"][0]["done"], 0);
 
-        let mut second: CallToolResponse = jojobot
+        let second = jojobot
             .recall(Parameters(RecallArgs {
                 sid: Some(reader.clone()),
                 subject: Some("work:alpha".into()),
                 ..Default::default()
             }))
             .await
-            .expect("the second recall answers")
-            .into();
-        mark_call(&mut second, "recall", false);
-        jojobot.add_held_changed(&mut second, Some(&reader)).await;
+            .expect("the second recall answers");
+        let second = jojobot
+            .answer_call(second, Some(&reader), "recall", false)
+            .await;
         assert_eq!(body_in(&second)["objects"][0]["progress"][0]["done"], 1);
         assert_eq!(body_in(&second)["objects"][0]["progress"][0]["of"], 1);
     }
@@ -3019,16 +3035,15 @@ mod tests {
             ..Default::default()
         };
 
-        let mut first: CallToolResponse = jojobot
+        let first = jojobot
             .recall(Parameters(read(reader.clone())))
             .await
-            .expect("the first recall answers")
-            .into();
-        let list = |answer: &CallToolResponse| body_in(answer)["objects"][0].clone();
-        assert_eq!(list(&first)["progress"]["done"], 0);
-        assert_eq!(list(&first)["progress"]["of"], 1);
+            .expect("the first recall answers");
+        let list = |answer: &Value| answer["objects"][0].clone();
+        assert_eq!(list(&first.candidates())["progress"]["done"], 0);
+        assert_eq!(list(&first.candidates())["progress"]["of"], 1);
         assert_ne!(
-            list(&first)["entries"][0]["linked"]["status"],
+            list(&first.candidates())["entries"][0]["linked"]["status"],
             "done",
             "the linked work is open as rendered"
         );
@@ -3042,20 +3057,22 @@ mod tests {
             },
         )
         .await;
-        mark_call(&mut first, "recall", false);
-        jojobot.add_held_changed(&mut first, Some(&reader)).await;
-        assert_eq!(list(&first)["progress"]["done"], 0);
 
-        let mut second: CallToolResponse = jojobot
+        let first = jojobot
+            .answer_call(first, Some(&reader), "recall", false)
+            .await;
+        assert_eq!(list(&body_in(&first))["progress"]["done"], 0);
+
+        let second = jojobot
             .recall(Parameters(read(reader.clone())))
             .await
-            .expect("the second recall answers")
-            .into();
-        mark_call(&mut second, "recall", false);
-        jojobot.add_held_changed(&mut second, Some(&reader)).await;
-        assert_eq!(list(&second)["progress"]["done"], 1, "{second:?}");
+            .expect("the second recall answers");
+        let second = jojobot
+            .answer_call(second, Some(&reader), "recall", false)
+            .await;
+        assert_eq!(list(&body_in(&second))["progress"]["done"], 1, "{second:?}");
         assert_eq!(
-            list(&second)["entries"][0]["linked"]["status"],
+            list(&body_in(&second))["entries"][0]["linked"]["status"],
             "done",
             "the entry carries the work as it stands now"
         );
@@ -3076,21 +3093,21 @@ mod tests {
             subject: Some("list:errands".into()),
             ..Default::default()
         };
-        let mut first: CallToolResponse = jojobot
+        let first = jojobot
             .recall(Parameters(read()))
             .await
-            .expect("the first recall answers")
-            .into();
-        mark_call(&mut first, "recall", false);
-        jojobot.add_held_changed(&mut first, Some(&reader)).await;
+            .expect("the first recall answers");
+        let first = jojobot
+            .answer_call(first, Some(&reader), "recall", false)
+            .await;
         assert!(body_in(&first)["held_collapsed"].is_null(), "{first:?}");
-        let mut second: CallToolResponse = jojobot
+        let second = jojobot
             .recall(Parameters(read()))
             .await
-            .expect("the second recall answers")
-            .into();
-        mark_call(&mut second, "recall", false);
-        jojobot.add_held_changed(&mut second, Some(&reader)).await;
+            .expect("the second recall answers");
+        let second = jojobot
+            .answer_call(second, Some(&reader), "recall", false)
+            .await;
         assert_eq!(body_in(&second)["held_collapsed"]["count"], 1, "{second:?}");
     }
 
@@ -3151,22 +3168,23 @@ mod tests {
             subject: Some("list:errands".into()),
             ..Default::default()
         };
-        let mut first: CallToolResponse = jojobot
+        let first = jojobot
             .recall(Parameters(read()))
             .await
-            .expect("the first recall answers")
-            .into();
-        let rendered = body_in(&first)["objects"][0].clone();
+            .expect("the first recall answers");
+        let rendered = first.candidates()["objects"][0].clone();
         write.await;
-        mark_call(&mut first, "recall", false);
-        jojobot.add_held_changed(&mut first, Some(reader)).await;
-        let mut second: CallToolResponse = jojobot
+
+        let _ = jojobot
+            .answer_call(first, Some(reader), "recall", false)
+            .await;
+        let second = jojobot
             .recall(Parameters(read()))
             .await
-            .expect("the second recall answers")
-            .into();
-        mark_call(&mut second, "recall", false);
-        jojobot.add_held_changed(&mut second, Some(reader)).await;
+            .expect("the second recall answers");
+        let second = jojobot
+            .answer_call(second, Some(reader), "recall", false)
+            .await;
         (rendered, body_in(&second)["objects"][0].clone())
     }
 
@@ -3245,16 +3263,25 @@ mod tests {
         assert_eq!(after["progress"]["done"], 1, "{after}");
     }
 
-    /// Dispatch marks do not reach a client under either layer budget.
+    /// Dispatch marks do not reach a strict write receipt.
     #[tokio::test]
     async fn a_strict_write_receipt_carries_no_collapse_mark() {
         let jojobot = handler();
-        let mut receipt = answered(serde_json::json!({"id": "person:homer", "status": "ok"}));
-        mark_call(&mut receipt, "capture", false);
-        crate::settings::CALL_BUDGET
+        let answer = Answer::new(
+            serde_json::json!({"id": "person:homer", "status": "ok"}),
+            Vec::new(),
+        );
+        let answer = search_answer(mark_read_revisions(
+            answer,
+            [("person:homer".to_string(), 7)].into(),
+        ));
+        let marks = &answer.meta.as_ref().expect("the seeded marks").0;
+        assert_eq!(marks.len(), 2);
+        assert!(marks.keys().all(|key| key.starts_with("jojobot/")));
+        let receipt = crate::settings::CALL_BUDGET
             .scope(
                 crate::settings::TokenSaving::on(),
-                jojobot.finish_unshaped(&mut receipt, None),
+                jojobot.finish_answer(answer, None, "capture", false, false),
             )
             .await;
         let CallToolResponse::Complete(result) = &receipt else {

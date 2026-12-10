@@ -196,14 +196,17 @@ pub struct OrientArgs {
 ///
 /// The prose below is ENGINE material: it explains the method, names only
 /// roles ("the operator"), and every example identity is fictional.
-#[tool_router(router = start_here_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn start_here_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::start_here_tool_attr(), Self::start_here))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn start_here(
         &self,
         Parameters(args): Parameters<OrientArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let bot = named_bot(args.bot.as_deref())?;
         // Finished hosts are refused before any boot path can repair, sweep,
         // claim or close an expired wrap window.
@@ -275,14 +278,14 @@ impl Jojobot {
                         reader.as_ref(),
                     )
                     .await;
-                    json_result(&crate::answer::compose_core(serde_json::json!({
+                    json_result(&serde_json::json!({
                     "skill": {
                         "name": skill.name,
                         "when_to_use": skill.when_to_use,
                         "body": skill.body,
                     },
                     "carried_session": carried,
-                    })))
+                    }))
                 }
                 None => Ok(handle_declined(
                     wanted,
@@ -332,13 +335,13 @@ impl Jojobot {
                     .map(|s| s.body)
             };
             return match body {
-                Some(body) => json_result(&crate::answer::compose_core(serde_json::json!({
+                Some(body) => json_result(&serde_json::json!({
                     "section": {
                         "name": wanted,
                         "body": body,
                     },
                     "carried_session": carried,
-                }))),
+                })),
                 None => Ok(handle_declined(
                     wanted,
                     format!(
@@ -725,6 +728,7 @@ mod tests {
         let jojobot = handler();
         jojobot
             .add_entity(Parameters(AddEntityArgs {
+                receipt_input: None,
                 request_id: None,
                 kind: "person".into(),
                 handle: "milhouse".into(),

@@ -5,10 +5,9 @@
 //! through — resolving the caller, materializing the card under the gate — is
 //! not here: it belongs to whoever is calling, and lives in `caller`.
 
-use rmcp::{
-    ErrorData as McpError, handler::server::router::tool::ToolRouter,
-    handler::server::wrapper::Parameters, model::*, schemars, tool, tool_router,
-};
+use crate::answer::routes::Router as ToolRouter;
+
+use rmcp::{ErrorData as McpError, handler::server::wrapper::Parameters, schemars, tool};
 
 use crate::*;
 

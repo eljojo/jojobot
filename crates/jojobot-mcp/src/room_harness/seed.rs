@@ -227,7 +227,7 @@ fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn accepted<T>(outcome: Result<T, rmcp::model::CallToolResult>) -> Result<T, String> {
+fn accepted<T>(outcome: Result<T, crate::Answer>) -> Result<T, String> {
     match outcome {
         Ok(written) => Ok(written),
         Err(refused) => Err(body(refused)?.to_string()),

@@ -12,7 +12,7 @@ use jojobot_domain::attention;
 use jojobot_domain::memory::graph;
 
 use super::clauses::{happened_at_clause, stale_after_clause};
-use super::receipt_owner::TeachingNote;
+use crate::answer::compose::TeachingNote;
 mod descriptions;
 
 #[cfg(test)]
@@ -23,13 +23,6 @@ pub(crate) use descriptions::OTHER_BOT_THOUGHT;
 
 use super::*;
 use crate::answer::compose::Tier;
-
-fn json_result(body: &serde_json::Value) -> Result<CallToolResult, McpError> {
-    if crate::write_receipts::single_write() {
-        return crate::answer::json_result(body);
-    }
-    crate::answer::json_result(&super::receipt_owner::finish_native(body.clone()))
-}
 
 use crate::session::session_declined;
 use crate::teaching::{
@@ -89,6 +82,10 @@ pub(crate) const BATCH_CAP: usize = 50;
 /// Arguments to `capture`.
 #[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
 pub struct CaptureArgs {
+    // The accepted input preserves omitted keys and explicit nulls for core construction.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) receipt_input: Option<serde_json::Map<String, serde_json::Value>>,
     /// The entity the claim is on — any `kind:slug` id (a bare handle is read
     /// as a person), or `<collection>/<N>` for the member of a numbered
     /// collection holding the number N. **It must already exist**: a subject jojobot doesn't know
@@ -556,7 +553,7 @@ impl Jojobot {
         outcome: &str,
         on: jiff::civil::Date,
         sent: &BTreeMap<String, String>,
-    ) -> Result<Result<(BTreeMap<String, String>, bool), CallToolResult>, McpError> {
+    ) -> Result<Result<(BTreeMap<String, String>, bool), Answer>, McpError> {
         // An unparseable token is an error rather than a refusal, exactly as an
         // unknown provenance or edge shape is: nothing about the store is
         // wrong, and the vocabulary is closed.
@@ -711,21 +708,34 @@ impl Jojobot {
 
 /// Remember a fact about an entity. Returns the stored fact including the
 /// address a later `update_fact` can edit it through.
-#[tool_router(router = capture_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn capture_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_input_route((Self::capture_tool_attr(), Self::capture_with_input))
+    }
+
+    fn capture_with_input(
+        &self,
+        mut args: Parameters<CaptureArgs>,
+        input: serde_json::Map<String, serde_json::Value>,
+    ) -> crate::answer::routes::Answered<'_> {
+        args.0.receipt_input = Some(input);
+        self.capture(args)
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn capture(
         &self,
         Parameters(args): Parameters<CaptureArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         Box::pin(self.capture_answered(args)).await
     }
 
     /// Every answer of a capture, which `capture` sends out through the receipt
     /// owner's one exit.
-    async fn capture_answered(&self, args: CaptureArgs) -> Result<CallToolResult, McpError> {
+    async fn capture_answered(&self, mut args: CaptureArgs) -> Result<Answer, McpError> {
         if args.entries.is_some() || args.ticks.is_some() {
+            args.receipt_input = None;
             return Box::pin(self.capture_batch(args)).await;
         }
         self.capture_one(args, Mode::default(), None).await
@@ -740,7 +750,7 @@ impl Jojobot {
         args: CaptureArgs,
         mode: Mode,
         resolved: Option<crate::caller::Caller>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
         let caller = match resolved {
@@ -784,7 +794,7 @@ impl Jojobot {
         placing_held: bool,
         caller: crate::caller::Caller,
         written: Captured,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let declared = Declared::of(&args);
         let Captured {
             captured,
@@ -822,13 +832,24 @@ impl Jojobot {
             &reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
+            !placing_held,
+            &mut layers,
         );
-        layers.extend(dropped_keys.layers());
+        dropped_keys.write_into(&mut body);
         let changed = match fold_behind {
             Some(_) => crate::changed::Changed::not_read(),
             None => self.changed_on(&before, &fact.subject).await,
         };
-        layers.extend(changed.layers());
+        if placing_held {
+            layers.extend(changed.layers());
+        } else {
+            super::receipt_core::changes(
+                &mut body,
+                &mut layers,
+                changed,
+                args.receipt_input.as_ref(),
+            );
+        }
         if let Some((entry, act, link)) = &ticked {
             // **A tick says the list item is done, never that the work is.**
             // The receipt names whether the work it points at is still open.
@@ -875,15 +896,21 @@ impl Jojobot {
             ));
         }
         let why_demoted = (due_on_set && !checked_in).then_some(WHY_A_MOVED_DUE_MOMENT_DERIVES);
-        layers.extend(crate::answer::delta_layers(
+        super::receipt_core::differences(
+            &mut body,
+            &mut layers,
+            args.receipt_input.as_ref(),
             declared.not_stored(&fact, why_demoted),
-        ));
+        );
         let mut line = self
             .what_a_capture_left_standing(
                 &fact,
-                &caller.bot,
-                checked_in,
-                opened_basis.as_deref(),
+                super::capture_standing::StandingContext {
+                    writer: &caller.bot,
+                    checked_in,
+                    placing_held,
+                    opened_basis: opened_basis.as_deref(),
+                },
                 &reads,
                 &mut body,
             )
@@ -892,7 +919,9 @@ impl Jojobot {
             line.push(' ');
             line.push_str(&due);
         }
-        crate::answer::note_postcondition(&mut body, line);
+        if !super::receipt_core::single(args.receipt_input.as_ref()) {
+            layers.extend(crate::answer::postcondition_layers(line));
+        }
         layers.extend(
             self.reach_and_hint_layers(&fact, &own_sent, &sets_named, &reads)
                 .await,
@@ -908,13 +937,21 @@ impl Jojobot {
                 .pending_carry_teaching_after_ticks(&address.home, &caller)
                 .await
         {
-            crate::answer::note_hint(&mut body, carry.to_string());
+            layers.extend(crate::answer::hint_layers(
+                carry.to_string(),
+                crate::answer::compose::Tier::Medium,
+                "recall",
+            ));
             carry_hint = true;
         }
         if !super::receipt::holds_a_hint(&body, &layers)
             && let Some(rotation) = self.rotation_line(&fact).await
         {
-            crate::answer::note_hint(&mut body, rotation.to_string());
+            layers.extend(crate::answer::hint_layers(
+                rotation.to_string(),
+                crate::answer::compose::Tier::Medium,
+                "recall",
+            ));
         }
         if fact.edge.is_none()
             && !super::receipt::holds_a_hint(&body, &layers)
@@ -926,8 +963,7 @@ impl Jojobot {
                     &fact.subject,
                 )
         {
-            crate::answer::note_hint(
-                &mut body,
+            layers.extend(crate::answer::hint_layers(
                 format!(
                     "This entry names {} things, so it links none of them. Send `object` with \
                      the one it is about ({}) and the list shows its state.",
@@ -938,19 +974,22 @@ impl Jojobot {
                         .collect::<Vec<_>>()
                         .join(", ")
                 ),
-            );
+                crate::answer::compose::Tier::Medium,
+                "recall",
+            ));
         }
         if fact.subject.as_str().starts_with("document:")
             && fact.content.trim_start().starts_with('#')
             && !super::receipt::holds_a_hint(&body, &layers)
         {
-            crate::answer::note_hint(
-                &mut body,
+            layers.extend(crate::answer::hint_layers(
                 "This is a claim about the document, not a section, so read_document \
                  does not show it. put_document with `after` the last section adds \
                  a section."
                     .into(),
-            );
+                crate::answer::compose::Tier::Medium,
+                "recall",
+            ));
         }
         layers.extend(self.view_narrows_nothing_layers(&fact.subject).await);
         layers.extend(self.status_word_layers(&fact, &reads).await);
@@ -971,12 +1010,6 @@ impl Jojobot {
                 None
             }
         };
-        if let Some(possible) = &possible
-            && let Some(object) = body.as_object_mut()
-        {
-            object.insert("possible_subject_note".into(), possible.note().into());
-        }
-        let owed_unlocks = Vec::new();
         layers.extend(self.unstars_without_a_summary_layers(&fact, false, caller.sid.as_str()));
         // **Every teaching note is a candidate and none is spent here**: its
         // gate is checked and its domain is only peeked at. The owner serves
@@ -1076,18 +1109,20 @@ impl Jojobot {
                 Tier::High,
             ));
         }
-        json_result(
-            &self
-                .own_capture_receipt(
-                    super::receipt_owner::LayeredBody(body, layers),
-                    &caller,
-                    carry_hint,
-                    &owed_unlocks,
-                    possible,
-                    notes,
-                )
-                .await,
-        )
+        for layer in &mut layers {
+            if carry_hint && layer.name == "hint" {
+                *layer = layer
+                    .clone()
+                    .taught_once(super::list_carry::PLAN_CARRY_DOMAIN);
+            }
+        }
+        layers.extend(notes.into_iter().map(TeachingNote::into_layer));
+        let answer =
+            super::receipt_core::answer("capture", args.receipt_input.as_ref(), body, layers);
+        Ok(match possible {
+            Some(possible) => possible.on_answer(answer),
+            None => answer,
+        })
     }
 }
 
@@ -1105,7 +1140,7 @@ impl Jojobot {
         by_session: Option<&str>,
         mode: &Mode,
         working_on: Option<&crate::caller::Caller>,
-    ) -> Result<Result<Captured, CallToolResult>, McpError> {
+    ) -> Result<Result<Captured, Answer>, McpError> {
         Box::pin(self.capture_write_inline(by, args, day, by_session, mode, working_on)).await
     }
 
@@ -1117,7 +1152,7 @@ impl Jojobot {
         by_session: Option<&str>,
         mode: &Mode,
         working_on: Option<&crate::caller::Caller>,
-    ) -> Result<Result<Captured, CallToolResult>, McpError> {
+    ) -> Result<Result<Captured, Answer>, McpError> {
         let actor = by.actor;
         // **The operator and the system write nothing here yet**, so the write
         // fails closed rather than file a claim under no actor.
@@ -1764,7 +1799,12 @@ impl Jojobot {
                 Ok(behind) => behind,
                 Err(error) => {
                     return self
-                        .check_in_schedule_not_written(&captured, day, error)
+                        .check_in_schedule_not_written(
+                            &captured,
+                            day,
+                            error,
+                            args.receipt_input.as_ref(),
+                        )
                         .await
                         .map(Err);
                 }
@@ -1805,7 +1845,7 @@ impl Jojobot {
         args: &CaptureArgs,
         caller: &crate::caller::Caller,
         recorded: jojobot_domain::request::Recorded,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let gone = |what: &str| {
             Ok(crate::caller::handle_declined(
                 "capture",
@@ -1842,6 +1882,7 @@ impl Jojobot {
                                 things: Vec::new(),
                                 what: "the saved check-in schedule plan cannot be read".to_string(),
                             },
+                            args.receipt_input.as_ref(),
                         )
                         .await;
                 };
@@ -1867,6 +1908,7 @@ impl Jojobot {
                             &fact,
                             self.dated(None, args.sid.as_deref()).await?,
                             error,
+                            args.receipt_input.as_ref(),
                         )
                         .await;
                 }
@@ -1896,6 +1938,8 @@ impl Jojobot {
             &reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
+            true,
+            &mut layers,
         );
         reads.note(&mut body);
         layers.extend(
@@ -1904,8 +1948,18 @@ impl Jojobot {
                 .flat_map(crate::answer::fold_behind_layers),
         );
         layers.extend(crate::request::resumed_layers());
-        layers.extend(crate::changed::Changed::not_read().layers());
-        json_result(&super::receipt::composed_receipt(body, layers))
+        super::receipt_core::changes(
+            &mut body,
+            &mut layers,
+            crate::changed::Changed::not_read(),
+            args.receipt_input.as_ref(),
+        );
+        Ok(super::receipt_core::answer(
+            "capture",
+            args.receipt_input.as_ref(),
+            body,
+            layers,
+        ))
     }
 
     /// **The licence check every write that sets fields makes, in one place.**
@@ -1938,7 +1992,7 @@ impl Jojobot {
         exists: bool,
         caller: &EntityId,
         fields: &std::collections::BTreeMap<String, String>,
-    ) -> Result<Option<CallToolResult>, McpError> {
+    ) -> Result<Option<Answer>, McpError> {
         // **A thing being created is judged as given.** It has no former handle,
         // and resolving its handle would find the thing that used to wear the
         // name, whose rename freed it for this new one.

@@ -7,7 +7,9 @@ const SPAN_WORDS: &str = "Started the course: six Tuesday evenings, 6 October to
 
 async fn capture_on_project(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
     ensure(jojobot, "project:backyard-shed").await;
-    let receipt = json_of(&jojobot.capture(Parameters(args)).await.expect("capture ok"));
+    let sid = args.sid.clone();
+    let answer = jojobot.capture(Parameters(args)).await.expect("capture ok");
+    let receipt = delivered(jojobot, answer, sid.as_deref(), "capture").await;
     assert!(
         receipt["address"].is_string(),
         "the capture must land: {receipt}"

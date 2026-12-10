@@ -24,8 +24,11 @@ pub struct AmendJournalArgs {
 }
 
 /// Rewrite the newest entry in place.
-#[tool_router(router = amend_journal_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn amend_journal_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::amend_journal_tool_attr(), Self::amend_journal))
+    }
+
     #[tool(
         description = "Rewrite your session's MOST RECENT entry that you wrote yourself, in place \
                        — for a beat you got wrong or want to finish saying. Never a line jojobot \
@@ -46,7 +49,7 @@ impl Jojobot {
     pub(crate) async fn amend_journal(
         &self,
         Parameters(args): Parameters<AmendJournalArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let gate = self.registry.gate(&self.gate_key(Some(&args.sid)));
         let _serialized = gate.lock().await;
         let caller = match self.identified(Some(&args.sid)) {
@@ -119,7 +122,7 @@ impl Jojobot {
                 };
                 let mut layers = changed.layers();
                 if self
-                    .first_contact(crate::teaching::SESSION_ID_DOMAIN, Some(&caller))
+                    .untaught(crate::teaching::SESSION_ID_DOMAIN, &caller)
                     .await
                 {
                     layers.push(crate::teaching::session_id_layer(
@@ -127,7 +130,7 @@ impl Jojobot {
                         session.as_str(),
                     ));
                 }
-                json_result(&crate::memory::receipt::composed_receipt(body, layers))
+                Ok(crate::memory::receipt::composed_receipt(body, layers))
             }
             Err(e) => session_declined(e, caller.sid.as_str()),
         }

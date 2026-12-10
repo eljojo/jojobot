@@ -25,7 +25,7 @@ impl Jojobot {
     /// refused, because a guess at whose it is would make another run forget.
     /// A run that wrapped holds no key and is not live; a card that is not
     /// `active` is not live either.
-    pub(super) async fn sole_live_run(&self, bot: &EntityId) -> Result<Caller, CallToolResult> {
+    pub(super) async fn sole_live_run(&self, bot: &EntityId) -> Result<Caller, Answer> {
         let mut live = Vec::new();
         for held in self.registry.held_runs_of(bot) {
             let active = match &held.card {
@@ -90,7 +90,7 @@ impl Jojobot {
         &self,
         sid: Option<&str>,
         named: Option<&EntityId>,
-    ) -> Result<Caller, CallToolResult> {
+    ) -> Result<Caller, Answer> {
         let by_name = match (sid.map(str::trim).filter(|s| !s.is_empty()), named) {
             (None, Some(bot)) => Some(bot),
             _ => None,

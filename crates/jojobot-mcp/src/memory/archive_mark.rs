@@ -63,6 +63,7 @@ impl Jojobot {
         sid: Option<String>,
     ) -> Marked {
         let mark = UpdateEntityArgs {
+            receipt_input: None,
             handle: subject.as_str().to_string(),
             reviewed: Some(true),
             sid,
@@ -76,19 +77,14 @@ impl Jojobot {
             override_reason: None,
         };
         let write = Box::pin(self.update_entity(Parameters(mark)));
-        match crate::write_receipts::unserved(request::part(MARK_PART, None, write)).await {
+        match request::part(MARK_PART, None, write).await {
             Part::Recorded(_) => Marked::Made,
             Part::Ran(Err(error)) => {
                 Marked::NotMade(error.message.to_string(), Stopped::of_error(&error))
             }
             Part::Ran(Ok(answered)) => {
-                let body: serde_json::Value = answered
-                    .content
-                    .first()
-                    .and_then(|block| block.as_text())
-                    .and_then(|text| serde_json::from_str(&text.text).ok())
-                    .unwrap_or_default();
-                if answered.is_error == Some(true) || body["status"] == "blocked" {
+                let body = answered.core();
+                if body["status"] == "blocked" {
                     Marked::NotMade(
                         body["how_to_proceed"]
                             .as_str()
@@ -106,7 +102,7 @@ impl Jojobot {
     /// **The answer for a call under a `request_id` whose archive landed and whose
     /// mark did not**: the call is not finished, and the same call sent again
     /// makes the mark once.
-    pub(crate) fn mark_still_owed(&self, why: &str, cause: &Stopped) -> CallToolResult {
+    pub(crate) fn mark_still_owed(&self, why: &str, cause: &Stopped) -> Answer {
         crate::caller::handle_declined(
             "update_fact",
             cause.unfinished(

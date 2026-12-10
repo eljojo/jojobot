@@ -26,9 +26,14 @@ async fn capture_under_id(jojobot: &Jojobot, mut args: CaptureArgs) -> serde_jso
     let answer = jojobot_domain::request::within(scope.clone(), jojobot.capture(Parameters(args)))
         .await
         .expect("capture answers");
-    let complete = rmcp::model::CallToolResponse::Complete(answer.clone());
+    let complete = jojobot
+        .answer_call(answer, Some(&sid), "capture", false)
+        .await;
     let _ = jojobot.end_request(&scope, &complete).await;
-    json_of(&answer)
+    let rmcp::model::CallToolResponse::Complete(result) = complete else {
+        panic!("the call completes");
+    };
+    json_of(&result)
 }
 
 #[tokio::test]

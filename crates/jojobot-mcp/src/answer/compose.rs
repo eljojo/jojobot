@@ -61,6 +61,16 @@ impl Finish {
     ) -> Self {
         Self(std::sync::Arc::new(finish))
     }
+
+    pub(crate) fn then(
+        self,
+        finish: impl Fn(&mut Map<String, Value>) + Send + Sync + std::panic::RefUnwindSafe + 'static,
+    ) -> Self {
+        Self::new(move |root| {
+            (self.0)(root);
+            finish(root);
+        })
+    }
 }
 
 impl std::fmt::Debug for Finish {
@@ -82,6 +92,7 @@ pub(crate) struct Layer {
     /// A once-per-session layer names its teaching domain; a session already
     /// taught that domain does not see the layer, nor an omission for it.
     pub(crate) domain: Option<std::borrow::Cow<'static, str>>,
+    domains: Vec<String>,
     /// The call that returns the layer when it is left out.
     pub(crate) returned_by: &'static str,
     pub(crate) body: Value,
@@ -119,6 +130,7 @@ impl Layer {
             tier,
             cost,
             domain: None,
+            domains: Vec::new(),
             returned_by,
             body,
             slot: None,
@@ -281,6 +293,32 @@ impl Layer {
         self.domain = Some(domain.into());
         self
     }
+
+    /// One surviving candidate can teach several independently gated domains.
+    pub(crate) fn with_domains(mut self, domains: Vec<String>) -> Self {
+        self.domains = domains;
+        self
+    }
+
+    pub(crate) fn teaching_domains(&self) -> impl Iterator<Item = &str> {
+        self.domain
+            .as_deref()
+            .into_iter()
+            .chain(self.domains.iter().map(String::as_str))
+    }
+
+    pub(crate) fn with_body(mut self, body: Value) -> Self {
+        assert!(self.items.is_none(), "a scalar merge cannot replace a page");
+        self.body = body;
+        self.cost = super::served_len(&json!({self.name: self.body}));
+        if self.root_fields {
+            self.cost = super::served_len(&self.body);
+        }
+        if let Some(slot) = self.slot {
+            self = self.in_slot(slot);
+        }
+        self
+    }
 }
 
 /// A teaching offered only when its trigger holds over the kept page prefix.
@@ -307,17 +345,197 @@ fn trial_len(
     answer.measured_len(&trial)
 }
 
+/// **A teaching note a capture would add, not yet spent.** Its gate has held;
+/// whether it ships is the composer's choice, and its domain is spent only if
+/// it does.
+#[derive(Clone)]
+pub(crate) struct TeachingNote {
+    /// The name an omission gives it.
+    pub(crate) name: &'static str,
+    /// The ledger domain spent when the note is served.
+    pub(crate) domain: std::borrow::Cow<'static, str>,
+    pub(crate) text: String,
+    pub(crate) tier: Tier,
+}
+
+impl TeachingNote {
+    pub(crate) fn into_layer(self) -> Layer {
+        super::teaching_layer(self.name, self.tier, "recall", &self.text)
+            .taught_once(self.domain)
+            .outside_the_budget()
+    }
+
+    pub(crate) fn new(
+        name: &'static str,
+        domain: impl Into<std::borrow::Cow<'static, str>>,
+        text: impl Into<String>,
+        tier: Tier,
+    ) -> Self {
+        TeachingNote {
+            name,
+            domain: domain.into(),
+            text: text.into(),
+            tier,
+        }
+    }
+}
+
+type GatedLayersFn =
+    dyn Fn(&BTreeSet<&str>) -> Vec<Layer> + Send + Sync + std::panic::RefUnwindSafe;
+type FitFn =
+    dyn Fn(&Answer, Budget, &BTreeSet<&str>) -> Answer + Send + Sync + std::panic::RefUnwindSafe;
+
+#[derive(Clone)]
+struct GatedLayers {
+    domains: Vec<String>,
+    build: std::sync::Arc<GatedLayersFn>,
+}
+
+impl std::fmt::Debug for GatedLayers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("GatedLayers").field(&self.domains).finish()
+    }
+}
+
+#[derive(Clone)]
+struct Fit(std::sync::Arc<FitFn>);
+
+impl std::fmt::Debug for Fit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Fit(..)")
+    }
+}
+
 /// A verb's whole answer before the budget decides what ships.
 #[derive(Clone, Debug)]
-pub(crate) struct Answer {
+pub(crate) struct Answer(Box<AnswerParts>);
+
+#[derive(Clone, Debug)]
+pub(crate) struct AnswerParts {
     core: Map<String, Value>,
     layers: Vec<Layer>,
     excluded: Option<Value>,
     finish: Option<Finish>,
     notes: Vec<ConditionalNote>,
+    gated: Vec<GatedLayers>,
+    fit: Option<Fit>,
+    pub(crate) meta: Option<rmcp::model::MetaObject>,
+    /// The charter candidate's read time; only a delivered charter ends its notice.
+    pub(crate) charter_read_at: Option<jiff::Timestamp>,
+}
+
+impl std::ops::Deref for Answer {
+    type Target = AnswerParts;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Answer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl Answer {
+    /// A handler's core before the call adds its layers and selects an answer.
+    pub(crate) fn core(&self) -> Value {
+        let mut core = self.core.clone();
+        if let Some(excluded) = &self.excluded {
+            core.insert(LEFT_OUT_KEY.into(), excluded.clone());
+        }
+        Value::Object(core)
+    }
+
+    /// Fitting runs after the call's layers and the writer's teaching gates join.
+    pub(crate) fn with_fit(
+        mut self,
+        fit: impl Fn(&Answer, Budget, &BTreeSet<&str>) -> Answer
+        + Send
+        + Sync
+        + std::panic::RefUnwindSafe
+        + 'static,
+    ) -> Self {
+        self.fit = Some(Fit(std::sync::Arc::new(fit)));
+        self
+    }
+
+    /// Partial candidates keep only the rows the writer has not taught yet.
+    pub(crate) fn with_gated_layers(
+        mut self,
+        domains: Vec<String>,
+        build: impl Fn(&BTreeSet<&str>) -> Vec<Layer>
+        + Send
+        + Sync
+        + std::panic::RefUnwindSafe
+        + 'static,
+    ) -> Self {
+        self.gated.push(GatedLayers {
+            domains,
+            build: std::sync::Arc::new(build),
+        });
+        self
+    }
+
+    pub(crate) fn domains(&self) -> Vec<String> {
+        self.layers
+            .iter()
+            .chain(self.conditional_layers())
+            .flat_map(|layer| {
+                layer
+                    .domain
+                    .iter()
+                    .map(ToString::to_string)
+                    .chain(layer.domains.iter().cloned())
+            })
+            .chain(self.gated.iter().flat_map(|group| group.domains.clone()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// Change fitted data without losing call-end layers or the held finisher.
+    pub(crate) fn with_core(&self, core: Value) -> Self {
+        let mut answer = Self::new(core, self.layers.clone()).with_notes(self.notes.clone());
+        if answer.excluded.is_none() {
+            answer.excluded = self.excluded.clone();
+        }
+        answer.finish = self.finish.clone();
+        answer.gated = self.gated.clone();
+        answer.meta = self.meta.clone();
+        answer.charter_read_at = self.charter_read_at;
+        answer
+    }
+
+    pub(crate) fn eligible(&self, taught: &BTreeSet<&str>) -> Self {
+        let mut answer = self.clone();
+        let layers: Vec<_> = std::mem::take(&mut answer.gated)
+            .into_iter()
+            .flat_map(|group| (group.build)(taught))
+            .collect();
+        answer.with_layers(&layers)
+    }
+
+    fn prepared(&self, budget: Budget, taught: &BTreeSet<&str>) -> Self {
+        let mut answer = self.eligible(taught);
+        let mut seen: BTreeSet<String> = answer
+            .conditional_layers()
+            .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
+            .collect();
+        answer.layers.retain(|layer| {
+            layer
+                .domain
+                .as_deref()
+                .is_none_or(|domain| seen.insert(domain.to_string()))
+        });
+        if let Some(fit) = answer.fit.take() {
+            answer = (fit.0)(&answer, budget, taught);
+            assert!(answer.fit.is_none(), "a fit returns native parts");
+        }
+        answer
+    }
+
     pub(crate) fn with_notes(mut self, notes: Vec<ConditionalNote>) -> Self {
         if notes.is_empty() {
             self.notes = notes;
@@ -398,7 +616,10 @@ impl Answer {
 
     /// All requested native forms, before any budget removes or degrades them.
     pub(crate) fn candidates(&self) -> Value {
-        let mut served = self.core.clone();
+        if !self.gated.is_empty() {
+            return self.eligible(&BTreeSet::new()).candidates();
+        }
+        let mut served = self.core().as_object().expect("an answer core").clone();
         for layer in &self.layers {
             if let Some(page) = &layer.items {
                 let selected: Vec<_> = page
@@ -457,12 +678,23 @@ impl Answer {
         }
         let mut answer = Self::new(Value::Object(core), joined).with_notes(self.notes.clone());
         answer.finish = self.finish.clone();
+        answer.gated = self.gated.clone();
+        answer.fit = self.fit.clone();
+        answer.meta = self.meta.clone();
+        answer.charter_read_at = self.charter_read_at;
         answer
     }
     /// # Panics
     /// On a defect of the verb, never of a caller: a core that is not an
     /// object, repeated layer names, or competing keys in the rendered object.
-    pub(crate) fn new(core: Value, layers: Vec<Layer>) -> Self {
+    pub(crate) fn new(core: Value, mut layers: Vec<Layer>) -> Self {
+        let mut domains = BTreeSet::new();
+        layers.retain(|layer| {
+            layer
+                .domain
+                .as_deref()
+                .is_none_or(|domain| domains.insert(domain.to_string()))
+        });
         let Value::Object(mut core) = core else {
             panic!("an answer's core is an object");
         };
@@ -526,13 +758,17 @@ impl Answer {
                 .all(|key| !names.contains(key) && !core.contains_key(*key)),
             "{LEFT_OUT_KEY} and {OVER_BUDGET_KEY} are the composer's keys"
         );
-        Answer {
+        Answer(Box::new(AnswerParts {
             core,
             layers,
             excluded,
             finish: None,
             notes: Vec::new(),
-        }
+            gated: Vec::new(),
+            fit: None,
+            meta: None,
+            charter_read_at: None,
+        }))
     }
 }
 
@@ -921,6 +1157,14 @@ pub(crate) fn beside_saved(mut saved: Value, layers: Vec<Layer>) -> Value {
 }
 
 pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Composed {
+    #[cfg(test)]
+    let _ = crate::settings::CALL_BUDGET.try_with(|setting| {
+        if let Some(count) = setting.compositions {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    let prepared = answer.prepared(budget, taught);
+    let answer = &prepared;
     // A taught once-per-session layer is dropped: no layer, no omission
     // (table: taught_domain).
     let mut ranked: Vec<&Layer> = answer
@@ -1084,7 +1328,13 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         let mut kept_domains: BTreeSet<String> = ranked
             .iter()
             .filter(|layer| !left_out.iter().any(|omitted| omitted.layer == layer.name))
-            .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
+            .flat_map(|layer| {
+                layer
+                    .domain
+                    .iter()
+                    .map(ToString::to_string)
+                    .chain(layer.domains.iter().cloned())
+            })
             .collect();
         let mut seen = kept_domains.clone();
         let selected = answer

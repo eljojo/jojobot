@@ -19,7 +19,7 @@ impl Jojobot {
         kind: Option<EntityKind>,
         adding: usize,
         borrow: bool,
-    ) -> Option<Result<CallToolResult, McpError>> {
+    ) -> Option<Result<Answer, McpError>> {
         if adding == 0 {
             return None;
         }

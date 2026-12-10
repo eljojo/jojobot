@@ -28,6 +28,10 @@ pub(super) struct RewriteGuard {
 /// Arguments to `update_fact`.
 #[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
 pub struct UpdateFactArgs {
+    // The accepted input preserves omitted keys and explicit nulls for core construction.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) receipt_input: Option<serde_json::Map<String, serde_json::Value>>,
     /// The claim's global address, `kind:slug#local-id` — as `recall`
     /// returned it. **A claim cannot change subject:** to move one filed on the
     /// wrong thing, capture it on the right one, re-sending its dates, `fields`, `sets` and
@@ -387,14 +391,27 @@ impl super::declined::AcceptsOverride for UpdateFactArgs {
 }
 
 /// Edit one addressed fact in place — fix the source, never an addendum.
-#[tool_router(router = update_fact_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn update_fact_router() -> ToolRouter<Self> {
+        ToolRouter::new()
+            .with_input_route((Self::update_fact_tool_attr(), Self::update_fact_with_input))
+    }
+
+    fn update_fact_with_input(
+        &self,
+        mut args: Parameters<UpdateFactArgs>,
+        input: serde_json::Map<String, serde_json::Value>,
+    ) -> crate::answer::routes::Answered<'_> {
+        args.0.receipt_input = Some(input);
+        self.update_fact(args)
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn update_fact(
         &self,
         Parameters(args): Parameters<UpdateFactArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         Box::pin(self.update_fact_checking_revision(args, None)).await
     }
 
@@ -408,7 +425,7 @@ impl Jojobot {
         &self,
         args: UpdateFactArgs,
         rewrite: Option<&mut RewriteGuard>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
         let caller = match self.identified_for_write(args.sid.as_deref()).await {
@@ -1085,14 +1102,21 @@ impl Jojobot {
                     &reads.kinds(&self.reads).await,
                     &fact,
                     self.dated(None, args.sid.as_deref()).await?,
+                    true,
+                    &mut layers,
                 );
-                layers.extend(dropped_keys.layers());
+                dropped_keys.write_into(&mut body);
                 layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
                 let changed = match fold_behind {
                     Some(_) => crate::changed::Changed::not_read(),
                     None => self.changed_on(&before, &fact.subject).await,
                 };
-                layers.extend(changed.layers());
+                super::receipt_core::changes(
+                    &mut body,
+                    &mut layers,
+                    changed,
+                    args.receipt_input.as_ref(),
+                );
                 layers.extend(
                     fold_behind
                         .into_iter()
@@ -1121,7 +1145,12 @@ impl Jojobot {
                 {
                     layers.extend(crate::answer::recorded_at_mismatch_layers(stated, explicit));
                 }
-                layers.extend(crate::answer::delta_layers(declared.not_stored(&fact)));
+                super::receipt_core::differences(
+                    &mut body,
+                    &mut layers,
+                    args.receipt_input.as_ref(),
+                    declared.not_stored(&fact),
+                );
                 layers.extend(
                     edited_words
                         .iter()
@@ -1132,10 +1161,10 @@ impl Jojobot {
                 // without a read in between. Left out when the store cannot say.
                 if let Ok(chain) = self.reads.claim_history(&fact.address()).await {
                     body["revision"] = serde_json::json!(chain.len());
-                    body["revision_note"] = serde_json::json!(
+                    layers.push(crate::answer::receipt_note("revision_note", serde_json::json!(
                         "send revision as expected_revision on the next edit of this claim, and \
                          that edit is refused if the claim has been written since"
-                    );
+                    )));
                 }
                 // **A key cleared and set again in this call is replaced, not
                 // taken off**, so the receipt of what a clear took off leaves it out.
@@ -1172,7 +1201,9 @@ impl Jojobot {
                         },
                     ));
                 }
-                crate::answer::note_postcondition(&mut body, line);
+                if !super::receipt_core::single(args.receipt_input.as_ref()) {
+                    layers.extend(crate::answer::postcondition_layers(line));
+                }
                 if !moved_to_sets.is_empty() {
                     body["moved_to_sets"] = serde_json::json!(moved_to_sets);
                 }
@@ -1188,9 +1219,21 @@ impl Jojobot {
                 layers.extend(self.status_word_layers(&fact, &reads).await);
                 self.add_depends_on_read(&fact, &caller, &mut body, &mut layers)
                     .await;
-                if content_sent {
-                    layers.extend(self.possible_subject_layers(&fact, &caller, &reads).await);
-                }
+                let possible = if content_sent {
+                    match self.possible_subject_candidate(&fact, &caller).await {
+                        Ok(possible) => possible,
+                        Err(error) => {
+                            reads.left(
+                                super::reads_left::POSSIBLE_SUBJECT_NOTE,
+                                "list_entities",
+                                &error,
+                            );
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
                 reads.note(&mut body);
                 let unstarred_this_write =
                     was_starred && fact.fields.get("starred").is_none_or(|v| v != "true");
@@ -1200,28 +1243,41 @@ impl Jojobot {
                     unstarred_this_write,
                     caller.sid.as_str(),
                 ));
-                if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
-                    crate::write_receipts::teaching(&mut body, CLAIMS_DOMAIN, CLAIMS_TEACHING);
-                }
-                if self
-                    .first_contact(CLAIM_SUBJECT_DOMAIN, Some(&caller))
-                    .await
-                {
-                    crate::write_receipts::teaching(
-                        &mut body,
-                        CLAIM_SUBJECT_DOMAIN,
-                        CLAIM_SUBJECT_TEACHING,
+                if self.untaught(CLAIMS_DOMAIN, &caller).await {
+                    layers.push(
+                        crate::answer::teaching_layer(
+                            CLAIMS_DOMAIN,
+                            crate::answer::compose::Tier::Medium,
+                            "recall",
+                            CLAIMS_TEACHING,
+                        )
+                        .taught_once(CLAIMS_DOMAIN)
+                        .outside_the_budget(),
                     );
                 }
-                if drew_or_replaced_an_edge
-                    && self
-                        .first_contact(CLAIM_DIRECTION_DOMAIN, Some(&caller))
-                        .await
+                if self.untaught(CLAIM_SUBJECT_DOMAIN, &caller).await {
+                    layers.push(
+                        crate::answer::teaching_layer(
+                            CLAIM_SUBJECT_DOMAIN,
+                            crate::answer::compose::Tier::Medium,
+                            "recall",
+                            CLAIM_SUBJECT_TEACHING,
+                        )
+                        .taught_once(CLAIM_SUBJECT_DOMAIN)
+                        .outside_the_budget(),
+                    );
+                }
+                if drew_or_replaced_an_edge && self.untaught(CLAIM_DIRECTION_DOMAIN, &caller).await
                 {
-                    crate::write_receipts::teaching(
-                        &mut body,
-                        CLAIM_DIRECTION_DOMAIN,
-                        CLAIM_DIRECTION_TEACHING,
+                    layers.push(
+                        crate::answer::teaching_layer(
+                            CLAIM_DIRECTION_DOMAIN,
+                            crate::answer::compose::Tier::Medium,
+                            "recall",
+                            CLAIM_DIRECTION_TEACHING,
+                        )
+                        .taught_once(CLAIM_DIRECTION_DOMAIN)
+                        .outside_the_budget(),
                     );
                 }
                 // **The gate is the aftermath, not the act.** Archiving most
@@ -1232,14 +1288,17 @@ impl Jojobot {
                 if archives_this_write
                     && fact.subject.kind() == Some(EntityKind::RHYTHM)
                     && self.still_has_a_due_moment(&fact.subject).await
-                    && self
-                        .first_contact(RHYTHM_ARCHIVE_DOMAIN, Some(&caller))
-                        .await
+                    && self.untaught(RHYTHM_ARCHIVE_DOMAIN, &caller).await
                 {
-                    crate::write_receipts::teaching(
-                        &mut body,
-                        RHYTHM_ARCHIVE_DOMAIN,
-                        RHYTHM_ARCHIVE_TEACHING,
+                    layers.push(
+                        crate::answer::teaching_layer(
+                            RHYTHM_ARCHIVE_DOMAIN,
+                            crate::answer::compose::Tier::Medium,
+                            "recall",
+                            RHYTHM_ARCHIVE_TEACHING,
+                        )
+                        .taught_once(RHYTHM_ARCHIVE_DOMAIN)
+                        .outside_the_budget(),
                     );
                 }
                 // **Checked before the gate, never after** — see `capture`'s
@@ -1268,17 +1327,32 @@ impl Jojobot {
                         "capture",
                         &capture_properties,
                     )
-                    && self
-                        .first_contact(FIELD_SHADOWS_ARGUMENT_DOMAIN, Some(&caller))
-                        .await
+                    && self.untaught(FIELD_SHADOWS_ARGUMENT_DOMAIN, &caller).await
                 {
-                    crate::write_receipts::teaching(
-                        &mut body,
-                        FIELD_SHADOWS_ARGUMENT_DOMAIN,
-                        &crate::teaching::field_shadows_argument_teaching(shadowed, &owning_verb),
+                    layers.push(
+                        crate::answer::teaching_layer(
+                            FIELD_SHADOWS_ARGUMENT_DOMAIN,
+                            crate::answer::compose::Tier::Medium,
+                            "recall",
+                            &crate::teaching::field_shadows_argument_teaching(
+                                shadowed,
+                                &owning_verb,
+                            ),
+                        )
+                        .taught_once(FIELD_SHADOWS_ARGUMENT_DOMAIN)
+                        .outside_the_budget(),
                     );
                 }
-                json_result(&super::receipt::composed_receipt(body, layers))
+                let answer = super::receipt_core::answer(
+                    "update_fact",
+                    args.receipt_input.as_ref(),
+                    body,
+                    layers,
+                );
+                Ok(match possible {
+                    Some(possible) => possible.on_answer(answer),
+                    None => answer,
+                })
             }
             Guarded::Blocked {
                 attempted,
@@ -1508,7 +1582,7 @@ impl Jojobot {
             }
         };
         if !half_cleared.is_empty() {
-            crate::write_receipts::warnings(body, [half_cleared.trim().into()]);
+            super::receipt_core::warnings(body, [half_cleared.trim().into()]);
         }
         // **What this write did NOT destroy.** A session that met a
         // conflicting claim, would not overwrite it on a guess, and wrote
@@ -1548,8 +1622,8 @@ impl Jojobot {
                 .unwrap_or_default(),
             None => String::new(),
         };
-        if crate::write_receipts::single_write() && !source_note.is_empty() {
-            crate::write_receipts::warnings(body, [source_note.trim().into()]);
+        if !source_note.is_empty() {
+            super::receipt_core::warnings(body, [source_note.trim().into()]);
         }
         format!(
             "{address} now states what this call sent, in place of what it said before.{kept}\
@@ -1663,7 +1737,7 @@ impl Jojobot {
         rest: &[(FactAddress, &'static str, String)],
         caller: &crate::caller::Caller,
         moved: &mut Vec<String>,
-    ) -> Result<(), Result<CallToolResult, McpError>> {
+    ) -> Result<(), Result<Answer, McpError>> {
         use jojobot_domain::request::{Part, part};
         for (at, (chunk, key, value)) in rest.iter().enumerate() {
             let patch = FactPatch {
@@ -1727,7 +1801,7 @@ impl Jojobot {
         args: &UpdateFactArgs,
         caller: &crate::caller::Caller,
         recorded: jojobot_domain::request::Recorded,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let gone = |what: &str| {
             Ok(crate::caller::handle_declined(
                 "update_fact",
@@ -1788,12 +1862,24 @@ impl Jojobot {
             &receipt_reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
+            true,
+            &mut layers,
         );
         layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
         receipt_reads.note(&mut body);
         layers.extend(crate::request::resumed_layers());
-        layers.extend(crate::changed::Changed::not_read().layers());
-        json_result(&super::receipt::composed_receipt(body, layers))
+        super::receipt_core::changes(
+            &mut body,
+            &mut layers,
+            crate::changed::Changed::not_read(),
+            args.receipt_input.as_ref(),
+        );
+        Ok(super::receipt_core::answer(
+            "update_fact",
+            args.receipt_input.as_ref(),
+            body,
+            layers,
+        ))
     }
 
     /// **The end of a move whose section an earlier call wrote**: the chunks that
@@ -1803,7 +1889,7 @@ impl Jojobot {
         args: &UpdateFactArgs,
         caller: &crate::caller::Caller,
         recorded: jojobot_domain::request::Recorded,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let gone = |what: &str| {
             Ok(crate::caller::handle_declined(
                 "update_fact",
@@ -1877,13 +1963,25 @@ impl Jojobot {
             &receipt_reads.kinds(&self.reads).await,
             &fact,
             self.dated(None, args.sid.as_deref()).await?,
+            true,
+            &mut layers,
         );
         body["moved"] = moved.into();
         layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
         receipt_reads.note(&mut body);
         layers.extend(crate::request::resumed_layers());
-        layers.extend(crate::changed::Changed::not_read().layers());
-        json_result(&super::receipt::composed_receipt(body, layers))
+        super::receipt_core::changes(
+            &mut body,
+            &mut layers,
+            crate::changed::Changed::not_read(),
+            args.receipt_input.as_ref(),
+        );
+        Ok(super::receipt_core::answer(
+            "update_fact",
+            args.receipt_input.as_ref(),
+            body,
+            layers,
+        ))
     }
 }
 

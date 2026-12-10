@@ -16,6 +16,7 @@
 //! that surfaced a fact did.
 
 use super::*;
+use crate::answer::compose::{TeachingNote, Tier};
 
 mod session_id;
 pub(crate) use session_id::session_id_layer;
@@ -297,22 +298,7 @@ tokio::task_local! {
     /// returns before loading it; a boot loads it when it first has a caller.
     pub(crate) static CALL_TAUGHT: std::sync::Arc<CallTaught>;
 
-    /// **The domains a bulk capture has found untaught and not yet spent.** Every item
-    /// of a batch is its own capture, and a capture spends a once-per-session domain
-    /// when it tells a note. Inside a batch the spend is held back: a domain not in
-    /// the ledger is told the first time an item reaches it and the batch remembers
-    /// it, and the batch writes the rows only when it delivers its receipt. A batch
-    /// that stops partway writes none, so it spends nothing it did not deliver.
-    /// A ranked carry hint uses the same scope while it is only a candidate;
-    /// its receipt owner spends the domain after selection if the hint survived.
-    pub(crate) static BATCH_SPENDS: std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
-    /// **What the items of a bulk capture served, by the ledger key each spent.**
-    /// The batch merges its items' notes into one receipt and spends their keys
-    /// when it delivers; a key another call spent first takes out of the receipt
-    /// the part it bought, and only that part, which the merged text cannot say.
-    /// See [`BATCH_SPENDS`].
-    pub(crate) static BATCH_SERVED: std::sync::Arc<std::sync::Mutex<crate::memory::receipt_owner::ServedParts>>;
 }
 
 type TaughtRows = std::collections::BTreeSet<(jojobot_domain::session::Sid, String)>;
@@ -583,6 +569,19 @@ pub(crate) fn empty_answers_type_layers(
 }
 
 impl Jojobot {
+    /// **The skill offers an act makes, as teaching notes**: one per skill, the
+    /// least urgent kind, each spent under its own domain only if served.
+    pub(crate) async fn skill_offer_notes(
+        &self,
+        act: crate::orientation::skills::Act,
+        caller: &Caller,
+        notes: &mut Vec<TeachingNote>,
+    ) {
+        for (skill, domain, line) in self.skill_offers_for(act, caller).await {
+            notes.push(TeachingNote::new(skill, domain, line, Tier::Low));
+        }
+    }
+
     /// **Name the reads a dependency makes useful, on the first write in a
     /// session that sets `depends_on`**, beside the hint about a dependency
     /// that can never finish. Gated on the write setting the key on a
@@ -596,7 +595,7 @@ impl Jojobot {
         layers: &mut Vec<crate::answer::compose::Layer>,
     ) {
         let more = self.depends_on_read_layers(fact).await;
-        let more = self.spend_teachings(Some(caller), more).await;
+        let more = self.teaching_candidates(Some(caller), more).await;
         crate::memory::receipt::take_over_hint(body, layers, more);
     }
 
@@ -718,15 +717,14 @@ impl Jojobot {
                 .taught_once(offered)
             })
             .collect();
-        self.spend_teachings(Some(caller), layers).await
+        self.teaching_candidates(Some(caller), layers).await
     }
 
     /// **The skill offers this act would make, none of them spent**: for each
     /// skill that covers the act, its name, the ledger domain its offer is
     /// spent under, and its line. A skill the session has read, or whose offer
     /// it already holds, is not here. A caller that serves an offer only if a
-    /// later choice keeps it spends the domain with [`Self::first_contact`]
-    /// afterwards.
+    /// later choice keeps it gives the domain to the final answer writer.
     pub(crate) async fn skill_offers_for(
         &self,
         act: crate::orientation::skills::Act,
@@ -777,42 +775,24 @@ impl Jojobot {
         offers
     }
 
-    /// **The layers a receipt carries, their once-a-session domains spent.** A
-    /// teaching ships whatever the layer limit says. Inside a call the writer
-    /// spends the domain when it serves the layer, so the layer is handed to it
-    /// and is not returned. Outside a call the domain is spent here, a layer
-    /// already taught is left out, and the layer returned names no domain.
-    pub(crate) async fn spend_teachings(
+    /// Candidate layers retain their domains until the call's final selection.
+    pub(crate) async fn teaching_candidates(
         &self,
         caller: Option<&Caller>,
         layers: Vec<crate::answer::compose::Layer>,
     ) -> Vec<crate::answer::compose::Layer> {
-        let mut kept = Vec::new();
+        let mut candidates = Vec::new();
         for mut layer in layers {
-            let Some(domain) = layer.domain.clone() else {
-                kept.push(layer);
-                continue;
-            };
-            layer.outside_budget = true;
-            if crate::write_receipts::defer_layer(&layer, caller)
-                || !self.first_contact(&domain, caller).await
-            {
-                continue;
+            if let Some(domain) = layer.domain.as_deref() {
+                let Some(caller) = caller else { continue };
+                if !self.untaught(domain, caller).await {
+                    continue;
+                }
+                layer.outside_budget = true;
             }
-            if layer.slot == Some("teaching")
-                && let Some(text) = layer.body.as_str()
-            {
-                let _ = BATCH_SERVED.try_with(|sink| {
-                    sink.lock()
-                        .expect("a batch's served parts are poisoned")
-                        .teaching
-                        .push((domain.to_string(), text.to_string()));
-                });
-            }
-            layer.domain = None;
-            kept.push(layer);
+            candidates.push(layer);
         }
-        kept
+        candidates
     }
 
     pub(crate) async fn read_teaching_snapshot(&self) {
@@ -872,20 +852,6 @@ impl Jojobot {
         let Some(caller) = caller else {
             return false;
         };
-        // **A batch holds its spends back until it delivers**: the ledger row is
-        // not written here, and a domain the batch already found untaught is told
-        // once. See [`BATCH_SPENDS`].
-        if let Ok(held) = BATCH_SPENDS.try_with(std::sync::Arc::clone) {
-            if !matches!(self.has_teaching(&caller.sid, domain).await, Ok(false)) {
-                return false;
-            }
-            let mut found = held.lock().expect("a batch's spends are poisoned");
-            if found.iter().any(|spent| spent == domain) {
-                return false;
-            }
-            found.push(domain.to_string());
-            return true;
-        }
         if CALL_TAUGHT.try_with(|_| ()).is_ok()
             && !matches!(self.has_teaching(&caller.sid, domain).await, Ok(false))
         {
@@ -923,24 +889,14 @@ impl Jojobot {
         });
     }
 
-    /// **Whether [`Self::first_contact`] would answer `true` for this pair**,
-    /// without writing it: the ledger holds no row for the pair, and a batch
-    /// has not already found it. A caller that serves
-    /// the teaching only if a later choice keeps it asks here, then spends with
-    /// `first_contact` once the choice is made.
+    /// Whether the ledger still owes this teaching, without spending it.
+    /// Candidates carry their domains to the final answer writer, which spends
+    /// only the domains of the selected layers.
     pub(crate) async fn untaught(&self, domain: &str, caller: &Caller) -> bool {
         if !matches!(self.has_teaching(&caller.sid, domain).await, Ok(false)) {
             return false;
         }
-        BATCH_SPENDS
-            .try_with(|held| {
-                !held
-                    .lock()
-                    .expect("a batch's spends are poisoned")
-                    .iter()
-                    .any(|spent| spent == domain)
-            })
-            .unwrap_or(true)
+        true
     }
 }
 
@@ -953,6 +909,89 @@ mod tests {
 
     use jojobot_domain::teaching::testing::InMemoryTeachings;
     use rmcp::handler::server::wrapper::Parameters;
+
+    async fn capture_ok(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
+        ensure(jojobot, &args.subject).await;
+        if let Some(object) = args.object.as_deref() {
+            ensure(jojobot, object).await;
+        }
+        let sid = args.sid.clone();
+        let answer = jojobot.capture(Parameters(args)).await.expect("capture ok");
+        let body = delivered(jojobot, answer, sid.as_deref(), "capture").await;
+        assert_ne!(body["status"], "blocked", "the guard blocked: {body}");
+        body
+    }
+
+    async fn capture_as(jojobot: &Jojobot, sid: &str, mut args: CaptureArgs) -> serde_json::Value {
+        args.sid = Some(sid.to_string());
+        capture_ok(jojobot, args).await
+    }
+
+    async fn updated(jojobot: &Jojobot, args: UpdateFactArgs) -> serde_json::Value {
+        let sid = args.sid.clone();
+        let answer = jojobot
+            .update_fact(Parameters(args))
+            .await
+            .expect("update ok");
+        delivered(jojobot, answer, sid.as_deref(), "update_fact").await
+    }
+
+    async fn added(jojobot: &Jojobot, mut args: AddEntityArgs) -> serde_json::Value {
+        let sid = args.sid.clone();
+        let mut input = serde_json::json!({
+            "kind": args.kind,
+            "handle": args.handle,
+            "name": args.name,
+            "source": args.source,
+            "aliases": args.aliases,
+            "crm": args.crm,
+            "boot": args.boot,
+            "parent": args.parent,
+            "root": args.root,
+            "sets": args.sets,
+            "override_token": args.override_token,
+            "override_reason": args.override_reason,
+            "request_id": args.request_id,
+            "sid": args.sid,
+        });
+        let input = input.as_object_mut().expect("creation arguments");
+        input.retain(|_, value| !value.is_null());
+        args.receipt_input = Some(input.clone());
+        let answer = jojobot.add_entity(Parameters(args)).await.expect("add ok");
+        delivered(jojobot, answer, sid.as_deref(), "add_entity").await
+    }
+
+    async fn recalled(jojobot: &Jojobot, args: RecallArgs) -> serde_json::Value {
+        let sid = args.sid.clone();
+        let answer = jojobot.recall(Parameters(args)).await.expect("recall ok");
+        delivered(jojobot, answer, sid.as_deref(), "recall").await
+    }
+
+    async fn searched(jojobot: &Jojobot, args: SearchArgs) -> serde_json::Value {
+        let sid = args.sid.clone();
+        let answer = jojobot.search(Parameters(args)).await.expect("search ok");
+        delivered(jojobot, answer, sid.as_deref(), "search").await
+    }
+
+    async fn retracted(jojobot: &Jojobot, args: RetractArgs) -> serde_json::Value {
+        let sid = args.sid.clone();
+        let answer = jojobot.retract(Parameters(args)).await.expect("retract ok");
+        delivered(jojobot, answer, sid.as_deref(), "retract").await
+    }
+
+    async fn journaled(jojobot: &Jojobot, sid: &str, entry: &str) -> serde_json::Value {
+        let answer = jojobot
+            .journal(Parameters(crate::session::JournalArgs {
+                request_id: None,
+                working_on: None,
+                entry: entry.into(),
+                focus: None,
+                sid: sid.into(),
+            }))
+            .await
+            .expect("journal ok");
+        delivered(jojobot, answer, Some(sid), "journal").await
+    }
 
     /// **The retired answer-today teaching, kept for the cases alone.** No read
     /// serves it: it asked a bot to write again what an earlier record already said.
@@ -1006,17 +1045,31 @@ mod tests {
                 .await
                 .unwrap()
         );
-        // Outside a call the domain is spent where the layer is built.
+        // Building a candidate leaves its domain for final delivery to spend.
         let spent = jojobot
-            .spend_teachings(
+            .teaching_candidates(
                 Some(&caller),
                 jojobot.needs_join_layers(&entity, false).await,
             )
             .await;
         assert_eq!(spent.len(), 1);
-        assert_eq!(spent[0].domain, None);
+        assert_eq!(spent[0].domain.as_deref(), Some("needs-join"));
+        assert!(
+            !jojobot
+                .teachings
+                .has_contact(&caller.sid, "needs-join")
+                .await
+                .unwrap()
+        );
+        let selected = jojobot
+            .select_native_answer(
+                Answer::new(serde_json::json!({"id":"work:sigma"}), spent),
+                &caller,
+            )
+            .await;
+        assert_eq!(selected["teaching"].as_array().map(Vec::len), Some(1));
         let again = jojobot
-            .spend_teachings(
+            .teaching_candidates(
                 Some(&caller),
                 jojobot.needs_join_layers(&entity, false).await,
             )
@@ -1065,6 +1118,10 @@ mod tests {
             .await;
         assert_eq!(layers.len(), 1);
         assert_eq!(layers[0].name, "probe-for-gamma");
+        let selected = jojobot
+            .select_native_answer(crate::Answer::new(serde_json::json!({}), layers), &caller)
+            .await;
+        assert_eq!(selected["teaching"].as_array().map(Vec::len), Some(1));
         let again = jojobot
             .offered_skill_layers(Act::ProjectWrite, &caller)
             .await;
@@ -1211,16 +1268,15 @@ mod tests {
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect();
             async move {
-                json_of(
-                    &jojobot
-                        .add_entity(Parameters(AddEntityArgs {
-                            sid: Some(sid),
-                            sets: (!sets.is_empty()).then_some(sets),
-                            ..add_args(kind, slug, slug)
-                        }))
-                        .await
-                        .expect("add ok"),
+                added(
+                    &jojobot,
+                    AddEntityArgs {
+                        sid: Some(sid),
+                        sets: (!sets.is_empty()).then_some(sets),
+                        ..add_args(kind, slug, slug)
+                    },
                 )
+                .await
             }
         };
 
@@ -1314,17 +1370,16 @@ mod tests {
         let first = capture_as(&jojobot, &sid, capture_args("alpha", "plays go")).await;
         let address = address_of(&first);
 
-        let drawn = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: Some(sid.clone()),
-                    shape: Some("membership".into()),
-                    object: Some("org:globex".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let drawn = updated(
+            &jojobot,
+            UpdateFactArgs {
+                sid: Some(sid.clone()),
+                shape: Some("membership".into()),
+                object: Some("org:globex".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert!(
             drawn["teaching"]
                 .as_array()
@@ -1334,17 +1389,16 @@ mod tests {
              teaching: {drawn}"
         );
 
-        let redrawn = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: Some(sid.clone()),
-                    shape: Some("membership".into()),
-                    object: Some("org:mr-plow".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let redrawn = updated(
+            &jojobot,
+            UpdateFactArgs {
+                sid: Some(sid.clone()),
+                shape: Some("membership".into()),
+                object: Some("org:mr-plow".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert!(
             !redrawn
                 .get("teaching")
@@ -1381,17 +1435,16 @@ mod tests {
         .await;
         let address = address_of(&edged);
 
-        let content_only = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    provenance: Some("inference".to_string()),
-                    sid: Some(sid.clone()),
-                    content: Some("rides with the club every week".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let content_only = updated(
+            &jojobot,
+            UpdateFactArgs {
+                provenance: Some("inference".to_string()),
+                sid: Some(sid.clone()),
+                content: Some("rides with the club every week".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert!(
             !content_only
                 .get("teaching")
@@ -1403,17 +1456,16 @@ mod tests {
 
         // The domain is still unspent for this session: a genuine
         // edge-drawing write still teaches.
-        let drawn = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: Some(sid.clone()),
-                    shape: Some("membership".into()),
-                    object: Some("org:mr-plow".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let drawn = updated(
+            &jojobot,
+            UpdateFactArgs {
+                sid: Some(sid.clone()),
+                shape: Some("membership".into()),
+                object: Some("org:mr-plow".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert!(
             drawn["teaching"]
                 .as_array()
@@ -1437,17 +1489,16 @@ mod tests {
         let first = capture_as(&jojobot, &sid, capture_args("alpha", "plays go")).await;
         let address = address_of(&first);
 
-        let drawn_by_update = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: Some(sid.clone()),
-                    shape: Some("membership".into()),
-                    object: Some("org:globex".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let drawn_by_update = updated(
+            &jojobot,
+            UpdateFactArgs {
+                sid: Some(sid.clone()),
+                shape: Some("membership".into()),
+                object: Some("org:globex".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert!(
             drawn_by_update["teaching"]
                 .as_array()
@@ -1525,17 +1576,16 @@ mod tests {
         .await;
         let address = address_of(&aside);
 
-        let archived = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: Some(sid.clone()),
-                    status: Some("archived".into()),
-                    details: Some("no longer relevant".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let archived = updated(
+            &jojobot,
+            UpdateFactArgs {
+                sid: Some(sid.clone()),
+                status: Some("archived".into()),
+                details: Some("no longer relevant".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert!(
             archived["teaching"]
                 .as_array()
@@ -1552,16 +1602,15 @@ mod tests {
         )
         .await;
         let address_two = address_of(&aside_two);
-        let archived_again = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: Some(sid.clone()),
-                    status: Some("archived".into()),
-                    ..update_args(&address_two)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let archived_again = updated(
+            &jojobot,
+            UpdateFactArgs {
+                sid: Some(sid.clone()),
+                status: Some("archived".into()),
+                ..update_args(&address_two)
+            },
+        )
+        .await;
         assert!(
             !archived_again
                 .get("teaching")
@@ -1596,16 +1645,15 @@ mod tests {
         .await;
         let address = address_of(&plain);
 
-        let archived = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: Some(sid.clone()),
-                    status: Some("archived".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let archived = updated(
+            &jojobot,
+            UpdateFactArgs {
+                sid: Some(sid.clone()),
+                status: Some("archived".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert!(
             !archived
                 .get("teaching")
@@ -1627,16 +1675,15 @@ mod tests {
         let plain = capture_as(&jojobot, &sid, capture_args("alpha", "plays go")).await;
         let address = address_of(&plain);
 
-        let archived = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: Some(sid.clone()),
-                    status: Some("archived".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let archived = updated(
+            &jojobot,
+            UpdateFactArgs {
+                sid: Some(sid.clone()),
+                status: Some("archived".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert!(
             !archived
                 .get("teaching")
@@ -1681,12 +1728,7 @@ mod tests {
 
         // The premise the rest of the case depends on: the due moment is
         // actually there before anything gets archived.
-        let opened = json_of(
-            &jojobot
-                .recall(Parameters(recall_args("thing:kettle")))
-                .await
-                .expect("recall ok"),
-        );
+        let opened = recalled(&jojobot, recall_args("thing:kettle")).await;
         assert_eq!(
             opened["objects"][0]["fields"]["due_on"], "2026-08-08",
             "the fixture has to actually carry an open schedule before archiving proves \
@@ -1701,16 +1743,15 @@ mod tests {
         .await;
         let address = address_of(&aside);
 
-        let archived = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    sid: Some(sid.clone()),
-                    status: Some("archived".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let archived = updated(
+            &jojobot,
+            UpdateFactArgs {
+                sid: Some(sid.clone()),
+                status: Some("archived".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert!(
             !archived
                 .get("teaching")
@@ -1886,16 +1927,15 @@ mod tests {
         let sid = booted(&jojobot, "gamma").await;
         ensure(&jojobot, "thing:kettle").await;
 
-        let created = json_of(
-            &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: Some(sid.clone()),
-                    parent: Some("thing:kettle".into()),
-                    ..add_args("rhythm", "descale", "descale")
-                }))
-                .await
-                .expect("add ok"),
-        );
+        let created = added(
+            &jojobot,
+            AddEntityArgs {
+                sid: Some(sid.clone()),
+                parent: Some("thing:kettle".into()),
+                ..add_args("rhythm", "descale", "descale")
+            },
+        )
+        .await;
         assert!(
             created["teaching"]
                 .as_array()
@@ -1958,7 +1998,7 @@ mod tests {
             }))
             .await
             .expect("search ok");
-        let empty = json_of(&empty);
+        let empty = delivered(&jojobot, empty, Some(&sid), "search").await;
         assert_eq!(empty["count"], 0, "nothing matched: {empty}");
         assert!(
             empty.get("teaching").is_none(),
@@ -2018,16 +2058,15 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
-        let first = json_of(
-            &jojobot
-                .search(rmcp::handler::server::wrapper::Parameters(SearchArgs {
-                    query: Some("plays go".into()),
-                    sid: Some(sid.clone()),
-                    ..search_args()
-                }))
-                .await
-                .expect("search ok"),
-        );
+        let first = searched(
+            &jojobot,
+            SearchArgs {
+                query: Some("plays go".into()),
+                sid: Some(sid.clone()),
+                ..search_args()
+            },
+        )
+        .await;
         let taught_first = first["teaching"]
             .as_array()
             .is_some_and(|lines| lines.contains(&serde_json::json!(CLAIMS_TEACHING)));
@@ -2050,16 +2089,15 @@ mod tests {
             );
         }
 
-        let second = json_of(
-            &jojobot
-                .search(rmcp::handler::server::wrapper::Parameters(SearchArgs {
-                    query: Some("plays go".into()),
-                    sid: Some(sid.clone()),
-                    ..search_args()
-                }))
-                .await
-                .expect("search ok"),
-        );
+        let second = searched(
+            &jojobot,
+            SearchArgs {
+                query: Some("plays go".into()),
+                sid: Some(sid.clone()),
+                ..search_args()
+            },
+        )
+        .await;
         if taught_first {
             assert!(second.get("teaching").is_none(), "{second}");
         } else {
@@ -2123,7 +2161,7 @@ mod tests {
             }))
             .await
             .expect("recall ok");
-        let without_facts = json_of(&without_facts);
+        let without_facts = delivered(&jojobot, without_facts, Some(&sid), "recall").await;
         assert!(
             without_facts.get("teaching").is_none(),
             "a recall that did not ask for facts never touched claims: {without_facts}"
@@ -2136,7 +2174,7 @@ mod tests {
             }))
             .await
             .expect("recall ok");
-        let with_facts = json_of(&with_facts);
+        let with_facts = delivered(&jojobot, with_facts, Some(&sid), "recall").await;
         assert!(
             with_facts["teaching"]
                 .as_array()
@@ -2151,7 +2189,7 @@ mod tests {
             }))
             .await
             .expect("recall ok");
-        let again = json_of(&again);
+        let again = delivered(&jojobot, again, Some(&sid), "recall").await;
         assert!(
             again.get("teaching").is_none(),
             "nor does the second recall: {again}"
@@ -2213,15 +2251,14 @@ mod tests {
             let jojobot = &jojobot;
             let sid = sid.clone();
             async move {
-                json_of(
-                    &jojobot
-                        .recall(rmcp::handler::server::wrapper::Parameters(RecallArgs {
-                            sid: Some(sid),
-                            ..recall_args(handle)
-                        }))
-                        .await
-                        .expect("recall ok"),
+                recalled(
+                    jojobot,
+                    RecallArgs {
+                        sid: Some(sid),
+                        ..recall_args(handle)
+                    },
                 )
+                .await
             }
         };
         let today_only = read("person:beta").await;
@@ -2306,17 +2343,16 @@ mod tests {
             let jojobot = &jojobot;
             let sid = sid.clone();
             async move {
-                json_of(
-                    &jojobot
-                        .recall(rmcp::handler::server::wrapper::Parameters(RecallArgs {
-                            sid: Some(sid),
-                            limit: Some(1),
-                            offset: Some(offset),
-                            ..recall_args("person:alpha")
-                        }))
-                        .await
-                        .expect("recall ok"),
+                recalled(
+                    jojobot,
+                    RecallArgs {
+                        sid: Some(sid),
+                        limit: Some(1),
+                        offset: Some(offset),
+                        ..recall_args("person:alpha")
+                    },
                 )
+                .await
             }
         };
         let taught = |answer: &serde_json::Value| {
@@ -2391,16 +2427,15 @@ mod tests {
             let jojobot = &jojobot;
             let sid = sid.to_string();
             async move {
-                json_of(
-                    &jojobot
-                        .recall(rmcp::handler::server::wrapper::Parameters(RecallArgs {
-                            sid: Some(sid),
-                            subject: Some("person:alpha".into()),
-                            ..Default::default()
-                        }))
-                        .await
-                        .expect("recall ok"),
+                recalled(
+                    jojobot,
+                    RecallArgs {
+                        sid: Some(sid),
+                        subject: Some("person:alpha".into()),
+                        ..Default::default()
+                    },
                 )
+                .await
             }
         };
         let taught = |answer: &serde_json::Value| {
@@ -2636,20 +2671,17 @@ mod tests {
         // `retract` touches only the claims domain — it never mentions a
         // subject field — so this session is now taught claims and nothing
         // else.
-        let retracted = json_of(
-            &jojobot
-                .retract(rmcp::handler::server::wrapper::Parameters(
-                    crate::memory::RetractArgs {
-                        request_id: None,
-                        address: "person:alpha#f1".into(),
-                        reason: Some("never happened".into()),
-                        recorded_at: None,
-                        sid: Some(sid.clone()),
-                    },
-                ))
-                .await
-                .expect("retract ok"),
-        );
+        let retracted = retracted(
+            &jojobot,
+            crate::memory::RetractArgs {
+                request_id: None,
+                address: "person:alpha#f1".into(),
+                reason: Some("never happened".into()),
+                recorded_at: None,
+                sid: Some(sid.clone()),
+            },
+        )
+        .await;
         assert_eq!(
             retracted["teaching"],
             serde_json::json!([CLAIMS_TEACHING]),
@@ -2735,16 +2767,16 @@ mod tests {
                 crate::memory::UpdateFactArgs {
                     provenance: Some("inference".to_string()),
                     content: Some("plays go on weekends".into()),
-                    sid: Some(sid),
+                    sid: Some(sid.clone()),
                     ..update_args("person:alpha#f1")
                 },
             ))
             .await
             .expect("update ok");
-        let edited = json_of(&edited);
+        let edited = delivered(&jojobot, edited, Some(&sid), "update_fact").await;
         assert_eq!(
             edited["teaching"],
-            serde_json::json!([CLAIMS_TEACHING, CLAIM_SUBJECT_TEACHING]),
+            serde_json::json!([CLAIM_SUBJECT_TEACHING, CLAIMS_TEACHING]),
             "the first edit this session made touches both domains at once, \
              the same as a first capture does: {edited}"
         );
@@ -2762,12 +2794,12 @@ mod tests {
                     address: "person:alpha#f1".into(),
                     reason: Some("never happened".into()),
                     recorded_at: None,
-                    sid: Some(sid),
+                    sid: Some(sid.clone()),
                 },
             ))
             .await
             .expect("retract ok");
-        let retracted = json_of(&retracted);
+        let retracted = delivered(&jojobot, retracted, Some(&sid), "retract").await;
         assert_eq!(
             retracted["teaching"],
             serde_json::json!([CLAIMS_TEACHING]),
@@ -2792,12 +2824,12 @@ mod tests {
                     survivor: "person:alpha".into(),
                     reason: Some("same person".into()),
                     recorded_at: None,
-                    sid: Some(sid),
+                    sid: Some(sid.clone()),
                 },
             ))
             .await
             .expect("merge ok");
-        let merged = json_of(&merged);
+        let merged = delivered(&jojobot, merged, Some(&sid), "merge_entities").await;
         assert_eq!(
             merged["teaching"],
             serde_json::json!([CLAIMS_TEACHING]),
@@ -2817,41 +2849,38 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
-        let person = json_of(
-            &jojobot
-                .add_entity(rmcp::handler::server::wrapper::Parameters(AddEntityArgs {
-                    sid: Some(sid.clone()),
-                    ..add_args("person", "alpha", "Alpha")
-                }))
-                .await
-                .expect("add ok"),
-        );
+        let person = added(
+            &jojobot,
+            AddEntityArgs {
+                sid: Some(sid.clone()),
+                ..add_args("person", "alpha", "Alpha")
+            },
+        )
+        .await;
         assert!(
             person.get("teaching").is_none(),
             "an ordinary entity never touches the rhythm-history domain: {person}"
         );
 
-        let parent = json_of(
-            &jojobot
-                .add_entity(rmcp::handler::server::wrapper::Parameters(AddEntityArgs {
-                    sid: Some(sid.clone()),
-                    ..add_args("thing", "kettle", "Kettle")
-                }))
-                .await
-                .expect("add ok"),
-        );
+        let parent = added(
+            &jojobot,
+            AddEntityArgs {
+                sid: Some(sid.clone()),
+                ..add_args("thing", "kettle", "Kettle")
+            },
+        )
+        .await;
         assert_ne!(parent["status"], "blocked", "{parent}");
 
-        let first = json_of(
-            &jojobot
-                .add_entity(rmcp::handler::server::wrapper::Parameters(AddEntityArgs {
-                    parent: Some("thing:kettle".into()),
-                    sid: Some(sid.clone()),
-                    ..add_args("rhythm", "descale", "Descale")
-                }))
-                .await
-                .expect("add ok"),
-        );
+        let first = added(
+            &jojobot,
+            AddEntityArgs {
+                parent: Some("thing:kettle".into()),
+                sid: Some(sid.clone()),
+                ..add_args("rhythm", "descale", "Descale")
+            },
+        )
+        .await;
         assert!(
             first["teaching"]
                 .as_array()
@@ -2860,16 +2889,15 @@ mod tests {
             "the first rhythm this session creates carries the teaching: {first}"
         );
 
-        let second = json_of(
-            &jojobot
-                .add_entity(rmcp::handler::server::wrapper::Parameters(AddEntityArgs {
-                    parent: Some("thing:kettle".into()),
-                    sid: Some(sid),
-                    ..add_args("rhythm", "water-the-fern", "Water The Fern")
-                }))
-                .await
-                .expect("add ok"),
-        );
+        let second = added(
+            &jojobot,
+            AddEntityArgs {
+                parent: Some("thing:kettle".into()),
+                sid: Some(sid),
+                ..add_args("rhythm", "water-the-fern", "Water The Fern")
+            },
+        )
+        .await;
         assert!(
             second.get("teaching").is_none(),
             "the same session creating a second rhythm is not taught again: {second}"
@@ -3005,8 +3033,7 @@ mod tests {
         make_bot(&jojobot, "gamma").await;
         let sid = booted(&jojobot, "gamma").await;
 
-        let first =
-            crate::session::testing::journal_entry(&jojobot, &sid, "set out to build").await;
+        let first = journaled(&jojobot, &sid, "set out to build").await;
         let session = first["session"]
             .as_str()
             .unwrap_or_else(|| panic!("a receipt naming its session: {first}"))
@@ -3040,7 +3067,7 @@ mod tests {
             );
         }
 
-        let second = crate::session::testing::journal_entry(&jojobot, &sid, "found a thing").await;
+        let second = journaled(&jojobot, &sid, "found a thing").await;
         assert_eq!(
             second["session"], first["session"],
             "the second beat lands in the same run, so the silence below is not a different run"
@@ -3050,15 +3077,14 @@ mod tests {
             "the same session is not told twice: {second}"
         );
 
-        let amended = json_of(
-            &jojobot
-                .amend_journal(Parameters(crate::session::AmendJournalArgs {
-                    entry: "found two things".into(),
-                    sid: sid.clone(),
-                }))
-                .await
-                .expect("amend ok"),
-        );
+        let amended = jojobot
+            .amend_journal(Parameters(crate::session::AmendJournalArgs {
+                entry: "found two things".into(),
+                sid: sid.clone(),
+            }))
+            .await
+            .expect("amend ok");
+        let amended = delivered(&jojobot, amended, Some(&sid), "amend_journal").await;
         assert!(
             !told(&amended),
             "an amendment after the first beat is not told it either: {amended}"
@@ -3066,8 +3092,7 @@ mod tests {
 
         make_bot(&jojobot, "delta").await;
         let other_sid = booted(&jojobot, "delta").await;
-        let other =
-            crate::session::testing::journal_entry(&jojobot, &other_sid, "set out to test").await;
+        let other = journaled(&jojobot, &other_sid, "set out to test").await;
         assert!(
             other["teaching"]
                 .as_array()

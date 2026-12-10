@@ -19,6 +19,8 @@ pub(crate) fn budget() -> crate::answer::compose::Budget {
 pub(crate) struct TokenSaving {
     pub(crate) budget: crate::answer::compose::Budget,
     readable: bool,
+    #[cfg(test)]
+    pub(crate) compositions: Option<&'static std::sync::atomic::AtomicUsize>,
 }
 
 impl Jojobot {
@@ -33,22 +35,37 @@ impl Jojobot {
             return TokenSaving {
                 budget: crate::answer::compose::Budget::of_setting(false),
                 readable: true,
+                #[cfg(test)]
+                compositions: None,
             };
         };
         match self.reads.image_field(&caller.bot, "setting_token_saving") {
             Some(value) => TokenSaving {
                 budget: crate::answer::compose::Budget::of_setting(value.as_deref() == Some("on")),
                 readable: true,
+                #[cfg(test)]
+                compositions: None,
             },
             None => TokenSaving {
                 budget: crate::answer::compose::Budget::of_setting(false),
                 readable: false,
+                #[cfg(test)]
+                compositions: None,
             },
         }
     }
 }
 
 impl TokenSaving {
+    #[cfg(test)]
+    pub(crate) fn with_composition_counter(
+        mut self,
+        counter: Option<&'static std::sync::atomic::AtomicUsize>,
+    ) -> Self {
+        self.compositions = counter;
+        self
+    }
+
     /// The setting a caller who turned token saving on is served under.
     #[cfg(test)]
     pub(crate) fn on() -> Self {
@@ -60,6 +77,7 @@ impl TokenSaving {
         Self {
             budget,
             readable: true,
+            compositions: None,
         }
     }
 

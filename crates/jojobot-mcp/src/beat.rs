@@ -543,6 +543,7 @@ mod tests {
         capture_ok(&jojobot, capture_args("alpha", "plays go on tuesdays")).await;
         jojobot
             .update_entity(Parameters(UpdateEntityArgs {
+                receipt_input: None,
                 reviewed: None,
                 request_id: None,
                 handle: "person:alpha".into(),

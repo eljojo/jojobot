@@ -63,7 +63,7 @@ impl Jojobot {
         // **The moment an offer made by this call is cut off at**, taken by the
         // door before the rules were read.
         offered_at: jiff::Timestamp,
-    ) -> Result<Vec<crate::answer::compose::Layer>, CallToolResult> {
+    ) -> Result<Vec<crate::answer::compose::Layer>, Answer> {
         // **A wrap code is its own route and runs BEFORE the sweep.** It
         // reopens one wrapped run for one last change, so it abandons no other
         // run of the bot and mints no handle: the sweep is for a boot that
@@ -475,7 +475,7 @@ impl Jojobot {
         &self,
         bot: &EntityId,
         code: &str,
-    ) -> Result<Vec<crate::answer::compose::Layer>, CallToolResult> {
+    ) -> Result<Vec<crate::answer::compose::Layer>, Answer> {
         use jojobot_domain::log::sessions::{Verifier, Window};
         let now = self.clock().now();
         let looked = self.session_log.read(|view| {
@@ -664,7 +664,7 @@ impl Jojobot {
         answer: &str,
         live: &[Run],
         _offerable: Option<&Run>,
-    ) -> Result<(sid::Sid, Option<Run>, bool), CallToolResult> {
+    ) -> Result<(sid::Sid, Option<Run>, bool), Answer> {
         if !sid::is_readable(answer) {
             return Err(boot_block::invalid_run_name());
         }
@@ -743,11 +743,7 @@ impl Jojobot {
     /// the resume. By now the run's vouchers are void and its key is new, so a
     /// refusal here says what landed: the run is still stopped, and the same
     /// resume goes through once the store answers.
-    async fn reopen_for_resume(
-        &self,
-        name: &sid::Sid,
-        stopped: &Run,
-    ) -> Result<Run, CallToolResult> {
+    async fn reopen_for_resume(&self, name: &sid::Sid, stopped: &Run) -> Result<Run, Answer> {
         let reopened = self
             .write_to_run(&stopped.run, |view, run, at| {
                 let decided =
@@ -790,7 +786,7 @@ impl Jojobot {
         &self,
         name: &sid::Sid,
         by: sid::RetiredBy,
-    ) -> Result<String, CallToolResult> {
+    ) -> Result<String, Answer> {
         // **Only a run the registry holds is given a key.** The registry is
         // where a key is looked up, so a key for a name it does not hold would
         // open nothing, and the caller would carry it as if it did.

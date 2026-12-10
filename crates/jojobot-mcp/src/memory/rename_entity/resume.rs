@@ -3,7 +3,7 @@ use jojobot_domain::request::Recorded;
 
 /// A number can name the new handle after the rename commits. The mailbox
 /// still belongs to the source the committing call recorded.
-pub(super) fn source(handle: &str, recorded: &Recorded) -> Result<EntityId, CallToolResult> {
+pub(super) fn source(handle: &str, recorded: &Recorded) -> Result<EntityId, Answer> {
     let from = EntityId::person(handle);
     match &recorded.note {
         Some(source) => Ok(EntityId(source.clone())),

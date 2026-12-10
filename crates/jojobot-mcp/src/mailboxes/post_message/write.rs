@@ -1,6 +1,7 @@
 //! Message decisions shared by the MCP handler and account-free room furniture.
 
 use super::*;
+use crate::answer::compose::Answer;
 use jojobot_domain::actor::Actor;
 
 #[derive(serde::Deserialize)]
@@ -29,7 +30,7 @@ impl Jojobot {
     pub(crate) async fn message_recipient(
         &self,
         args: &MessageWrite,
-    ) -> Result<Result<Recipient, CallToolResult>, McpError> {
+    ) -> Result<Result<Recipient, Answer>, McpError> {
         // **Screened here so the refusal is an ANSWER.** A subject the record
         // cannot carry is a caller mistake, and every other caller mistake on
         // this surface comes back blocked with a way forward — this one reached
@@ -85,7 +86,7 @@ impl Jojobot {
         &self,
         actor: &Actor,
         recipient: &Recipient,
-    ) -> Result<Result<MailboxName, CallToolResult>, McpError> {
+    ) -> Result<Result<MailboxName, Answer>, McpError> {
         if let Some(refused) = self.operator_post_refusal(actor, recipient).await? {
             return Ok(Err(refused));
         }
@@ -110,7 +111,7 @@ impl Jojobot {
         recipient: &Recipient,
         destination: MailboxName,
         audit: MessageAudit,
-    ) -> Result<Result<jojobot_domain::log::mail::Posting, CallToolResult>, McpError> {
+    ) -> Result<Result<jojobot_domain::log::mail::Posting, Answer>, McpError> {
         // **Only a bot and an app send mail yet.** The operator and the system
         // have no spelling to send under, so the write fails closed.
         let Some(sender) = actor.sender() else {

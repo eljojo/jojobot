@@ -1,50 +1,44 @@
-use super::*;
 use crate::harness::TEST_SID;
 use rmcp::handler::server::wrapper::Parameters;
+use serde_json::{Value, json};
 
 /// **The body a single write hands over, and the answer composed from it.**
-async fn single_write(handler: &crate::Jojobot, verb: &str, mut args: Value) -> (Value, Value) {
+async fn write_parts(handler: &crate::Jojobot, verb: &str, mut args: Value) -> (Value, Value) {
     args["sid"] = TEST_SID.into();
-    let request = serde_json::from_value(json!({"name": verb, "arguments": args.clone()}))
-        .expect("a tool request");
-    let call = Call::from_request(&request).expect("a call");
-    SINGLE_WRITE
-        .scope(Some(call.clone()), async {
-            match verb {
-                "add_entity" => {
-                    handler
-                        .add_entity(Parameters(serde_json::from_value(args).expect("arguments")))
-                        .await
-                }
-                "capture" => {
-                    handler
-                        .capture(Parameters(serde_json::from_value(args).expect("arguments")))
-                        .await
-                }
-                "update_fact" => {
-                    handler
-                        .update_fact(Parameters(serde_json::from_value(args).expect("arguments")))
-                        .await
-                }
-                _ => {
-                    handler
-                        .update_entity(Parameters(serde_json::from_value(args).expect("arguments")))
-                        .await
-                }
-            }
-        })
-        .await
-        .expect("the write answers");
-    let handed = call
-        .pending
-        .lock()
-        .expect("a write receipt is poisoned")
-        .body
-        .clone()
-        .expect("the verb handed a body over");
+    let input = args.as_object().unwrap().clone();
+    let answer = match verb {
+        "add_entity" => {
+            let mut parsed: crate::memory::add_entity::AddEntityArgs =
+                serde_json::from_value(args.clone()).expect("arguments");
+            parsed.receipt_input = Some(input);
+            handler.add_entity(Parameters(parsed)).await
+        }
+        "capture" => {
+            let mut parsed: crate::memory::capture::CaptureArgs =
+                serde_json::from_value(args.clone()).expect("arguments");
+            parsed.receipt_input = Some(input);
+            handler.capture(Parameters(parsed)).await
+        }
+        "update_fact" => {
+            let mut parsed: crate::memory::update_fact::UpdateFactArgs =
+                serde_json::from_value(args.clone()).expect("arguments");
+            parsed.receipt_input = Some(input);
+            handler.update_fact(Parameters(parsed)).await
+        }
+        "update_entity" => {
+            let mut parsed: crate::memory::update_entity::UpdateEntityArgs =
+                serde_json::from_value(args.clone()).expect("arguments");
+            parsed.receipt_input = Some(input);
+            handler.update_entity(Parameters(parsed)).await
+        }
+        _ => panic!("the case names a write"),
+    }
+    .expect("the write answers");
+    let handed = answer.core();
     assert_eq!(handed["success"], true, "{handed}");
-    let (selection, _) = call.take_selection(None).expect("a composition");
-    let served = selection.untracked();
+    let served =
+        crate::answer::compose::compose(&answer, crate::settings::budget(), &Default::default())
+            .served;
     (handed, served)
 }
 
@@ -80,10 +74,10 @@ async fn the_notes_of_a_single_write_are_layers_and_not_body() {
         if let Some(parent) = parent {
             args["parent"] = parent.into();
         }
-        single_write(&handler, "add_entity", args).await;
+        write_parts(&handler, "add_entity", args).await;
     }
 
-    let (handed, served) = single_write(
+    let (handed, served) = write_parts(
         &handler,
         "add_entity",
         json!({"kind": "work", "handle": "delta", "name": "delta", "source": "t",
@@ -93,7 +87,7 @@ async fn the_notes_of_a_single_write_are_layers_and_not_body() {
     .await;
     is_a_layer(&handed, &served, &["status_word_note"]);
 
-    let (handed, served) = single_write(
+    let (handed, served) = write_parts(
         &handler,
         "capture",
         json!({"subject": "work:gamma", "content": "waits on the gadget",
@@ -113,7 +107,7 @@ async fn the_notes_of_a_single_write_are_layers_and_not_body() {
     // The teaching lines are layers too, the dependency read's among them.
     is_a_layer(&handed, &served, &["teaching"]);
 
-    let (handed, served) = single_write(
+    let (handed, served) = write_parts(
         &handler,
         "update_fact",
         json!({"address": handed_address(&handed), "refs": ["thing:beta"],
@@ -123,7 +117,7 @@ async fn the_notes_of_a_single_write_are_layers_and_not_body() {
     .await;
     is_a_layer(&handed, &served, &notes);
 
-    let (handed, served) = single_write(
+    let (handed, served) = write_parts(
         &handler,
         "update_entity",
         json!({"handle": "work:gamma",

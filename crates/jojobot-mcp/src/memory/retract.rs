@@ -55,7 +55,7 @@ impl Jojobot {
     /// A message is not a record at an address, so `retract` cannot take it
     /// back. The refusal names `post_message` with `supersedes`, the one way to
     /// replace or withdraw a message that was sent.
-    async fn refuses_a_message_id(&self, given: &str) -> Option<CallToolResult> {
+    async fn refuses_a_message_id(&self, given: &str) -> Option<Answer> {
         let id = jojobot_domain::mailbox::MessageId(given.trim().to_string());
         jojobot_domain::mailbox::validate_message_id(&id).ok()?;
         let held = self.mailboxes.message_by_id(&id).await.ok().flatten()?;
@@ -76,14 +76,17 @@ impl Jojobot {
 }
 
 /// Take back one addressed record, and record why.
-#[tool_router(router = retract_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn retract_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::retract_tool_attr(), Self::retract))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn retract(
         &self,
         Parameters(args): Parameters<RetractArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
         let caller = match self.identified_for_write(args.sid.as_deref()).await {
@@ -211,14 +214,17 @@ impl Jojobot {
             layers.extend(left);
         }
         reads.note(&mut body);
-        crate::answer::note_postcondition(
-            &mut body,
+        layers.extend(crate::answer::postcondition_layers(
             what_a_retraction_left_standing(&address, &standing_on),
-        );
-        if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
-            crate::answer::note_teaching(&mut body, CLAIMS_TEACHING);
+        ));
+        if self.untaught(CLAIMS_DOMAIN, &caller).await {
+            layers.push(
+                crate::answer::compose::Layer::core(CLAIMS_DOMAIN, CLAIMS_TEACHING.into())
+                    .in_slot("teaching")
+                    .taught_once(CLAIMS_DOMAIN),
+            );
         }
-        json_result(&super::receipt::composed_receipt(body, layers))
+        Ok(super::receipt::composed_receipt(body, layers))
     }
 }
 

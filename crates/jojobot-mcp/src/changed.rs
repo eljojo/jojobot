@@ -519,58 +519,62 @@ fn claim_changes(before: &Fact, after: &Fact, changes: &mut Vec<Change>) {
     }
 }
 
+pub(crate) struct ReceiptChanges {
+    pub(crate) changed: serde_json::Value,
+    pub(crate) values: Vec<(String, serde_json::Value)>,
+    pub(crate) left_out: usize,
+    pub(crate) unread: bool,
+}
+
 impl Changed {
+    pub(crate) fn receipt(self) -> ReceiptChanges {
+        if self.unread {
+            return ReceiptChanges {
+                changed: NOT_READ.into(),
+                values: Vec::new(),
+                left_out: 0,
+                unread: true,
+            };
+        }
+        let values = self
+            .changes
+            .iter()
+            .filter_map(|change| Some((change.key.clone()?, change.value_after.clone()?)))
+            .collect();
+        let left_out = self.changes.len().saturating_sub(CHANGES_SHOWN);
+        let changed = if self.changes.is_empty() {
+            NOTHING.into()
+        } else {
+            self.changes
+                .into_iter()
+                .take(CHANGES_SHOWN)
+                .map(|change| serde_json::to_value(change).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .into()
+        };
+        ReceiptChanges {
+            changed,
+            values,
+            left_out,
+            unread: false,
+        }
+    }
+
     /// **The block a receipt carries**, whole under any budget. The list, or
     /// `nothing`, or `not_read` with a line saying why; a list past
     /// [`CHANGES_SHOWN`] is cut and says how many it left out.
     pub(crate) fn layers(self) -> Vec<crate::answer::compose::Layer> {
         use crate::answer::compose::Layer;
-        if self.unread {
-            return vec![
-                Layer::core("changed", NOT_READ.into()),
-                Layer::core(
-                    "changed_note",
-                    "the write landed, and what it changed could not be read back; recall what \
-                     it names to see where it stands"
-                        .into(),
-                ),
-            ];
+        let parts = self.receipt();
+        let mut layers = vec![Layer::core("changed", parts.changed)];
+        if parts.unread {
+            layers.push(Layer::core("changed_note", CHANGE_NOT_READ.into()));
         }
-        if self.changes.is_empty() {
-            return vec![Layer::core("changed", NOTHING.into())];
-        }
-        let mut layers = Vec::new();
-        if crate::write_receipts::single_write() {
-            // A claim's echo must not overwrite its thing's computed value when
-            // both changes name the same key.
-            let values: serde_json::Map<String, serde_json::Value> = self
-                .changes
-                .iter()
-                .filter_map(|change| {
-                    let (key, value) = (change.key.as_ref()?, change.value_after.as_ref()?);
-                    crate::write_receipts::derived_value(key, value)
-                        .then(|| (key.clone(), value.clone()))
-                })
-                .collect();
-            if !values.is_empty() {
-                layers.push(Layer::core("derived", values.into()).merged());
-            }
-        }
-        let total = self.changes.len();
-        let shown: Vec<serde_json::Value> = self
-            .changes
-            .into_iter()
-            .take(CHANGES_SHOWN)
-            .map(|change| serde_json::to_value(change).unwrap_or_default())
-            .collect();
-        layers.push(Layer::core("changed", shown.into()));
-        if total > CHANGES_SHOWN {
+        if parts.left_out > 0 {
             layers.push(Layer::core(
                 "changed_left_out",
                 serde_json::json!({
-                    "count": total - CHANGES_SHOWN,
-                    "how_to_read": "recall each thing this call wrote on, with facts: true, to \
-                                    read where the rest stand",
+                    "count": parts.left_out, "how_to_read": CHANGES_HOW_TO_READ,
                 }),
             ));
         }
@@ -578,11 +582,10 @@ impl Changed {
     }
 }
 
-/// **Put the block on a receipt that does not compose its layers yet.**
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail and batch receipts.
-pub(crate) fn note_changed(body: &mut serde_json::Value, changed: Changed) {
-    crate::answer::write_legacy_layers(body, changed.layers());
-}
+pub(crate) const CHANGE_NOT_READ: &str = "the write landed, and what it changed could not be read back; recall what \
+    it names to see where it stands";
+pub(crate) const CHANGES_HOW_TO_READ: &str = "recall each thing this call wrote on, with facts: true, to \
+    read where the rest stand";
 
 impl crate::Jojobot {
     /// **A thing as it stands, for one side of a `changed` block.** `Ok(None)`
@@ -665,7 +668,7 @@ mod tests {
 
         let sid = writing_as(jojobot);
         let mut answers = std::collections::BTreeMap::new();
-        let mut keep = |verb: &str, result: rmcp::model::CallToolResult| {
+        let mut keep = |verb: &str, result: crate::Answer| {
             let body = json_of(&result);
             assert_ne!(body["status"], "blocked", "{verb} was refused: {body}");
             answers.insert(verb.to_string(), body);
@@ -979,6 +982,7 @@ mod tests {
 
     fn renaming(handle: &str, name: &str) -> UpdateEntityArgs {
         UpdateEntityArgs {
+            receipt_input: None,
             reviewed: None,
             request_id: None,
             handle: handle.into(),
@@ -1033,9 +1037,12 @@ mod tests {
 
     /// **A receipt carries the block the way a verb puts it there.**
     fn receipt(changed: crate::changed::Changed) -> serde_json::Value {
-        let mut body = serde_json::json!({});
-        crate::changed::note_changed(&mut body, changed);
-        body
+        crate::answer::compose::compose(
+            &crate::Answer::new(serde_json::json!({}), changed.layers()),
+            crate::answer::compose::Budget::of_setting(false),
+            &Default::default(),
+        )
+        .served
     }
 
     /// 🚨 **A write that landed and whose thing cannot be found afterwards is

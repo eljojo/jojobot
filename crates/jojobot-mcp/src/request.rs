@@ -32,7 +32,7 @@ pub(crate) enum Begun {
     /// The call carries no id, and runs as it always did.
     Absent,
     /// The call is refused before it runs, and the answer says why.
-    Refused(CallToolResult),
+    Refused(crate::Answer),
     /// The id is spent: this is the stored receipt, marked as a repeat.
     Repeat(CallToolResult),
     /// The id is new: the verb runs inside this scope. **The flight is held
@@ -616,7 +616,7 @@ mod tests {
                 assert_eq!(selected["teaching"], serde_json::json!(["alpha"]));
                 assert!(selected.get("left_out").is_some());
             }
-            let first = crate::answer::json_result(&selected).unwrap();
+            let first = CallToolResult::success(vec![ContentBlock::text(selected.to_string())]);
             let kept = serde_json::to_string(&first).unwrap();
             let mut replayed = body(&replay(&stored(Some(&kept)), "capture", &digest_of("{}")));
             assert_eq!(replayed["repeat"], true);

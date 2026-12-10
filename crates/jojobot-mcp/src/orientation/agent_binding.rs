@@ -6,7 +6,7 @@ impl Jojobot {
     pub(crate) async fn finished_boot_refusal(
         &self,
         args: &OrientArgs,
-    ) -> Result<Option<CallToolResult>, McpError> {
+    ) -> Result<Option<Answer>, McpError> {
         // A wrap code is the existing correction route, not another boot.
         if args
             .resume
@@ -98,7 +98,7 @@ impl Jojobot {
         &self,
         session: &mut serde_json::Value,
         agent: Option<&str>,
-    ) -> Result<Option<CallToolResult>, McpError> {
+    ) -> Result<Option<Answer>, McpError> {
         let Some(agent) = agent else {
             return Ok(None);
         };

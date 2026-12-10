@@ -224,7 +224,7 @@ pub(crate) fn blocked_result(
     attempted: &EntityId,
     candidates: &[EntityMatch],
     gate: Blocked,
-) -> CallToolResult {
+) -> Answer {
     let (code, how_to_proceed) = blocked_advice(attempted, candidates, gate);
     blocked_body(code, attempted, candidates, how_to_proceed)
 }
@@ -407,7 +407,7 @@ pub(crate) fn blocked_body(
     attempted: &EntityId,
     candidates: &[EntityMatch],
     how_to_proceed: impl Into<WayForward>,
-) -> CallToolResult {
+) -> Answer {
     crate::answer::refuse(
         code,
         how_to_proceed,
@@ -423,7 +423,7 @@ fn blocked_arm(
     word: Option<FixBy>,
     attempted: &EntityId,
     text: impl Into<WayForward>,
-) -> CallToolResult {
+) -> Answer {
     blocked_body(code, attempted, &[], text.into().classified(word))
 }
 
@@ -439,7 +439,7 @@ fn too_big_to_read(
     size: usize,
     room: usize,
     how_to_proceed: impl Into<WayForward>,
-) -> CallToolResult {
+) -> Answer {
     crate::answer::refuse(
         code,
         how_to_proceed.into().classified(word),
@@ -566,10 +566,7 @@ pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
 
 /// The answer for a refusal: the arms below build the body and the word comes
 /// from [`memory_fix_by`], applied before each body is serialized.
-pub(crate) fn memory_declined(
-    verb: &'static str,
-    e: MemoryError,
-) -> Result<CallToolResult, McpError> {
+pub(crate) fn memory_declined(verb: &'static str, e: MemoryError) -> Result<Answer, McpError> {
     if let MemoryError::MailboxRead(error) = e {
         return Err(crate::mailboxes::mailbox_error(*error));
     }
@@ -590,7 +587,7 @@ pub(crate) fn memory_declined(
 /// Everything that is genuinely a caller mistake (a malformed address, an
 /// unknown kind token) or genuinely a failure (the store is down) stays an
 /// error. `Ok` here is the refusal; `Err` is still an error.
-fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<CallToolResult, McpError> {
+fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, McpError> {
     let lane_code = memory_refusal_code(&e);
     let lane_word = memory_fix_by(&e);
     match e {
@@ -4028,7 +4025,7 @@ pub(crate) mod tests {
                 told_apart_by: None,
             }]
         };
-        let rows: Vec<(&str, CallToolResult)> = vec![
+        let rows: Vec<(&str, Answer)> = vec![
             (
                 "creating a near miss",
                 blocked_result(

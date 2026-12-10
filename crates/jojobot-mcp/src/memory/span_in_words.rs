@@ -8,8 +8,8 @@
 //! the two keys, once a session. **Nothing is inferred and nothing is written:**
 //! the words are only read to decide whether to say it.
 
-use super::receipt_owner::TeachingNote;
 use super::*;
+use crate::answer::compose::TeachingNote;
 use crate::answer::compose::Tier;
 use crate::teaching::{SPAN_IN_WORDS_DOMAIN, SPAN_IN_WORDS_TEACHING};
 

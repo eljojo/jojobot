@@ -6,6 +6,13 @@ use jojobot_domain::attention;
 use super::capture::{WHY_THIS_BASIS_IS_HAND_TYPED, WHY_THIS_BASIS_WAS_DERIVED};
 use super::*;
 
+pub(super) struct StandingContext<'a> {
+    pub(super) writer: &'a EntityId,
+    pub(super) checked_in: bool,
+    pub(super) placing_held: bool,
+    pub(super) opened_basis: Option<&'a str>,
+}
+
 impl Jojobot {
     /// **The keys a check-in on a rhythm writes**, or the refusal that says why
     /// it cannot.
@@ -37,12 +44,16 @@ impl Jojobot {
     pub(super) async fn what_a_capture_left_standing(
         &self,
         fact: &Fact,
-        writer: &EntityId,
-        checked_in: bool,
-        opened_basis: Option<&str>,
+        context: StandingContext<'_>,
         reads: &super::reads_left::ReadsLeft,
         body: &mut serde_json::Value,
     ) -> String {
+        let StandingContext {
+            writer,
+            checked_in,
+            placing_held,
+            opened_basis,
+        } = context;
         // **A claim list that cannot be read is named, never counted as none**: the
         // count of accounts, and the reserve notes below, need it.
         let after = match self.reads.recall(&fact.subject).await {
@@ -99,10 +110,7 @@ impl Jojobot {
                 _ => None,
             };
             match counted {
-                Some(view)
-                    if crate::write_receipts::single_write()
-                        && view.count.live.len() == view.count.capacity =>
-                {
+                Some(view) if !placing_held && view.count.live.len() == view.count.capacity => {
                     format!(
                         " {}'s thought room is at its ceiling: {} of {} live thoughts.",
                         fact.subject,
@@ -154,9 +162,7 @@ impl Jojobot {
                     jojobot_domain::memory::capacity::ceiling_of(fact.subject.kind(), &fields);
                 let live = jojobot_domain::memory::capacity::live_records(facts).len();
                 match ceiling {
-                    Some(ceiling)
-                        if crate::write_receipts::single_write() && live == ceiling.limit =>
-                    {
+                    Some(ceiling) if !placing_held && live == ceiling.limit => {
                         format!(
                             " {} is at its record ceiling: {} of {} live records.",
                             fact.subject, live, ceiling.limit,
@@ -177,8 +183,8 @@ impl Jojobot {
             _ => String::new(),
         };
         let debt = format!("{debt}{record_debt}");
-        if crate::write_receipts::single_write() && !debt.is_empty() {
-            crate::write_receipts::warnings(body, [serde_json::json!(debt.trim())]);
+        if !placing_held && !debt.is_empty() {
+            super::receipt_core::warnings(body, [serde_json::json!(debt.trim())]);
         }
         // **Keys that reached the subject, told apart from keys that stayed.**
         // The six that describe their own claim never fold onto the thing, so a
@@ -287,8 +293,8 @@ impl Jojobot {
             },
             None => String::new(),
         };
-        if crate::write_receipts::single_write() && !source_note.is_empty() {
-            crate::write_receipts::warnings(body, [source_note.trim().into()]);
+        if !placing_held && !source_note.is_empty() {
+            super::receipt_core::warnings(body, [source_note.trim().into()]);
         }
         format!(
             "Recorded as an additional claim.{standing} No record was edited and none was \

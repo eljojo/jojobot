@@ -29,7 +29,7 @@ async fn put_args(document: &str, markdown: &str) -> PutDocumentArgs {
     }
 }
 
-async fn put(jojobot: &Jojobot, args: PutDocumentArgs) -> CallToolResult {
+async fn put(jojobot: &Jojobot, args: PutDocumentArgs) -> Answer {
     jojobot
         .put_document(Parameters(args))
         .await
@@ -740,7 +740,7 @@ async fn address_of(jojobot: &Jojobot, document: &str, first_line: &str) -> Stri
         .to_string()
 }
 
-async fn move_section(jojobot: &Jojobot, address: &str, after: &str) -> CallToolResult {
+async fn move_section(jojobot: &Jojobot, address: &str, after: &str) -> Answer {
     jojobot
         .update_fact(Parameters(UpdateFactArgs {
             after: Some(after.into()),

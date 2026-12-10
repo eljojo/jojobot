@@ -259,7 +259,7 @@ async fn stalled_then_resent(
 async fn sent_under_an_id(
     jojobot: &Jojobot,
     args: UpdateFactArgs,
-) -> Result<CallToolResult, McpError> {
+) -> Result<rmcp::model::CallToolResult, McpError> {
     let id = args.request_id.clone().expect("the call carries an id");
     let params = rmcp::model::CallToolRequestParams::new("update_fact").with_arguments(
         serde_json::json!({ "request_id": id })
@@ -272,13 +272,17 @@ async fn sent_under_an_id(
         crate::request::Begun::Repeat(receipt) => return Ok(receipt),
         _ => panic!("the id is new, only partly written, or spent"),
     };
-    let ran =
-        jojobot_domain::request::within(scope.clone(), jojobot.update_fact(Parameters(args))).await;
-    if let Ok(answered) = &ran {
-        let complete = rmcp::model::CallToolResponse::Complete(answered.clone());
-        let _ = jojobot.end_request(&scope, &complete).await;
-    }
-    ran
+    let answer =
+        jojobot_domain::request::within(scope.clone(), jojobot.update_fact(Parameters(args)))
+            .await?;
+    let complete = jojobot
+        .answer_call(answer, Some(TEST_SID), "update_fact", false)
+        .await;
+    let _ = jojobot.end_request(&scope, &complete).await;
+    let rmcp::model::CallToolResponse::Complete(result) = complete else {
+        panic!("the call completes");
+    };
+    Ok(result)
 }
 
 /// **A move that also ended what the document owed takes the stored due moment

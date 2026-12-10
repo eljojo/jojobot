@@ -79,14 +79,17 @@ impl Jojobot {
     }
 }
 
-#[tool_router(router = rename_entity_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn rename_entity_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::rename_entity_tool_attr(), Self::rename_entity))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn rename_entity(
         &self,
         Parameters(args): Parameters<RenameEntityArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
         let caller = match self.identified_for_write(args.sid.as_deref()).await {
@@ -265,7 +268,7 @@ impl Jojobot {
         entity: Entity,
         before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
         floor_reads: &super::reads_left::ReadsLeft,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         self.beat("rename_entity", entity.id.as_str(), args.sid.as_deref())
             .await;
         // **The other half of a rename**, beside the mailbox: every
@@ -317,7 +320,7 @@ impl Jojobot {
         layers.extend(crate::request::resumed_layers());
         floor_reads.note(&mut body);
         layers.extend(self.changed_on(&before, &entity.id).await.layers());
-        json_result(&super::receipt::composed_receipt(body, layers))
+        Ok(super::receipt::composed_receipt(body, layers))
     }
 }
 

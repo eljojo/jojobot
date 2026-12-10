@@ -80,13 +80,13 @@ pub(crate) fn pickup_of(
 }
 
 /// How a dead-key refusal says its key ended. Carried in the refusal's metadata as
-/// [`ENDED_KEY`] until `finish` reads it, and never shipped.
+/// [`ENDED_KEY`] until the call owner reads it, and never shipped.
 pub(crate) const ENDED_KEY: &str = "ended_key";
 
 /// Mark a refusal as the answer to a key that stopped opening its run: `kind` is
 /// `retired` for a key a resume, a wrap or an exchange replaced, or the state a
 /// closed run reached.
-pub(crate) fn mark_ended_key(mut result: CallToolResult, kind: &str) -> CallToolResult {
+pub(crate) fn mark_ended_key(mut result: Answer, kind: &str) -> Answer {
     result
         .meta
         .get_or_insert_with(Default::default)
@@ -95,7 +95,7 @@ pub(crate) fn mark_ended_key(mut result: CallToolResult, kind: &str) -> CallTool
     result
 }
 
-fn take_ended_key(result: &mut CallToolResult) -> Option<String> {
+fn take_ended_key(result: &mut Answer) -> Option<String> {
     let ended = result.meta.as_mut()?.0.remove(ENDED_KEY);
     if result.meta.as_ref().is_some_and(|meta| meta.0.is_empty()) {
         result.meta = None;
@@ -103,27 +103,16 @@ fn take_ended_key(result: &mut CallToolResult) -> Option<String> {
     ended.and_then(|value| value.as_str().map(str::to_string))
 }
 
-/// **The refusal as `finish` leaves it when it has nothing to add**: the mark
+/// **The refusal as the call owner leaves it when it has nothing to add**: the mark
 /// removed. The snapshot of every refusal shows this, because the mark is never
 /// shipped.
 #[cfg(test)]
-pub(crate) fn unmarked(mut result: CallToolResult) -> CallToolResult {
+pub(crate) fn unmarked(mut result: Answer) -> Answer {
     take_ended_key(&mut result);
     result
 }
 
 impl Jojobot {
-    pub(crate) async fn in_flight_candidate(
-        &self,
-        result: &mut CallToolResult,
-        sid: Option<&str>,
-    ) -> Option<InFlight> {
-        let ended = take_ended_key(result)?;
-        let (bot, wrapped) = self.bot_of_ended_key(sid?.trim(), &ended)?;
-        let listed = self.in_flight_of(&bot, wrapped).await?;
-        Some(InFlight { bot, listed })
-    }
-
     /// **Say what is in flight on a refusal for a key that stopped opening its
     /// run**, and remove the mark that asked for it.
     ///
@@ -131,32 +120,15 @@ impl Jojobot {
     /// registry remembers the bot) and a live key whose run closed. A key
     /// jojobot never held names no bot, so it carries no mark and is left
     /// exactly as the verb wrote it.
-    #[cfg(test)]
-    pub(crate) async fn add_in_flight(&self, answered: &mut CallToolResponse, sid: Option<&str>) {
-        let CallToolResponse::Complete(result) = answered else {
-            return;
-        };
-        let Some(candidate) = self.in_flight_candidate(result, sid).await else {
-            return;
-        };
-        for block in &mut result.content {
-            let Some(text) = block.as_text() else {
-                continue;
-            };
-            let Ok(body @ serde_json::Value::Object(_)) =
-                serde_json::from_str::<serde_json::Value>(&text.text)
-            else {
-                continue;
-            };
-            let body = crate::answer::compose::compose(
-                &candidate.answer(body),
-                crate::settings::budget(),
-                &Default::default(),
-            )
-            .served;
-            *block = ContentBlock::text(body.to_string());
-            return;
-        }
+    pub(crate) async fn in_flight_candidate(
+        &self,
+        result: &mut Answer,
+        sid: Option<&str>,
+    ) -> Option<InFlight> {
+        let ended = take_ended_key(result)?;
+        let (bot, wrapped) = self.bot_of_ended_key(sid?.trim(), &ended)?;
+        let listed = self.in_flight_of(&bot, wrapped).await?;
+        Some(InFlight { bot, listed })
     }
 
     /// The bot a dead key belonged to, and whether its run was wrapped.

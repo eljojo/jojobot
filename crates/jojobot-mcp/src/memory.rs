@@ -6,10 +6,9 @@
 //! those bodies call is next door — [`parse`] the input grammar, [`wire`] the
 //! response vocabulary, [`declined`] the refusals.
 
-use rmcp::{
-    ErrorData as McpError, handler::server::router::tool::ToolRouter,
-    handler::server::wrapper::Parameters, model::*, schemars, tool, tool_router,
-};
+use crate::answer::routes::Router as ToolRouter;
+
+use rmcp::{ErrorData as McpError, handler::server::wrapper::Parameters, schemars, tool};
 
 use crate::*;
 
@@ -72,7 +71,9 @@ mod recall_members;
 #[cfg(test)]
 mod recall_stored_types;
 pub mod receipt;
-pub(crate) mod receipt_owner;
+mod receipt_core;
+#[cfg(test)]
+mod receipt_core_tests;
 pub mod rename_entity;
 #[cfg(test)]
 mod resend_effects_tests;
@@ -299,7 +300,7 @@ impl Jojobot {
         &self,
         wanted: &str,
         did: &'static str,
-    ) -> Result<Result<(DeclaredType, Option<Displaced>), CallToolResult>, McpError> {
+    ) -> Result<Result<(DeclaredType, Option<Displaced>), Answer>, McpError> {
         let known = match self.reads.declared_types().await {
             Ok(known) => known,
             // **Not a name mistake — the store is down.** `declared_types` has

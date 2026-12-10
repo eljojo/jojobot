@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
-use crate::memory::receipt_owner::TeachingSelection;
 
 /// How many runs come back when the caller does not say — the same twenty
 /// `search` and `list_sent` answer with, and for the same reason: an answer
@@ -36,8 +35,12 @@ pub struct ListRunsArgs {
 
 /// See your own bot's past runs, in every state — a read that begins,
 /// closes and sweeps none of them.
-#[tool_router(router = list_runs_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn list_runs_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new()
+            .with_route((Self::list_runs_tool_attr(), Self::list_runs))
+    }
+
     #[tool(
         description = "See YOUR OWN bot's past runs — every one this identity has had, in \
                        whatever state it reached, what each was working on, and when. \
@@ -70,7 +73,7 @@ impl Jojobot {
     pub(crate) async fn list_runs(
         &self,
         Parameters(args): Parameters<ListRunsArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let caller = match self.identified(args.sid.as_deref()) {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
@@ -203,8 +206,7 @@ impl Jojobot {
         };
         let runs =
             Layer::items("runs", Kind::Core, Tier::High, "list_runs", page).with_count("count");
-        let selection = TeachingSelection::answer(Answer::new(core, vec![runs]));
-        json_result(&selection.before_delivery())
+        Ok(Answer::new(core, vec![runs]))
     }
 }
 

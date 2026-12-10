@@ -64,6 +64,30 @@ pub(crate) struct PossibleSubject {
 }
 
 impl PossibleSubject {
+    pub(crate) fn on_answer(self, answer: crate::Answer) -> crate::Answer {
+        use crate::answer::compose::{Kind, Layer, Tier};
+
+        let domains = self.keys().map(str::to_string).collect();
+        answer.with_gated_layers(domains, move |taught| {
+            let lost = taught.iter().map(|key| key.to_string()).collect();
+            self.clone()
+                .without(&lost)
+                .into_iter()
+                .map(|possible| {
+                    let domains = possible.keys().map(str::to_string).collect();
+                    Layer::new(
+                        "possible_subject_note",
+                        Kind::Suggestion,
+                        Tier::High,
+                        "recall",
+                        possible.note().into(),
+                    )
+                    .with_domains(domains)
+                })
+                .collect()
+        })
+    }
+
     /// The words of the note, naming each thing and the route that moves a claim.
     pub(crate) fn note(&self) -> String {
         let first = &self.things[0].handle;
@@ -132,57 +156,6 @@ impl Jojobot {
     /// enough: a claim with details holds hundreds of words, and nearly every
     /// one is rare in some kind of a small store. The write has landed either
     /// way, and a read that fails adds nothing.
-    pub(crate) async fn possible_subject_layers(
-        &self,
-        fact: &Fact,
-        caller: &Caller,
-        reads_left: &super::reads_left::ReadsLeft,
-    ) -> Vec<crate::answer::compose::Layer> {
-        use crate::answer::compose::Layer;
-        let layer = |note: String| Layer::core("possible_subject_note", note.into());
-        let possible = match self.possible_subject_candidate(fact, caller).await {
-            Ok(Some(possible)) => possible,
-            Ok(None) => return Vec::new(),
-            Err(e) => {
-                reads_left.left(
-                    super::reads_left::POSSIBLE_SUBJECT_NOTE,
-                    "list_entities",
-                    &e,
-                );
-                return Vec::new();
-            }
-        };
-        // The write that decides the note is the write that tells it, so the rows
-        // are spent here, and a row another receipt spent first takes its thing
-        // out of the note.
-        if crate::write_receipts::single_write() {
-            let note = layer(possible.note());
-            crate::write_receipts::defer_possible(possible);
-            return vec![note];
-        }
-        let mut lost = std::collections::BTreeSet::new();
-        for key in possible.keys() {
-            if !self.first_contact(key, Some(caller)).await {
-                lost.insert(key.to_string());
-            }
-        }
-        let Some(possible) = possible.without(&lost) else {
-            return Vec::new();
-        };
-        // A bulk capture's resumed item hands up the note it served, by its
-        // rows, so a row another call spent first takes out only its thing.
-        let _ = crate::teaching::BATCH_SERVED.try_with(|sink| {
-            sink.lock()
-                .expect("a batch's served parts are poisoned")
-                .possible
-                .push(possible.clone());
-        });
-        vec![layer(possible.note())]
-    }
-
-    /// **The note this claim earns, decided and not spent.** The rows of the
-    /// things it names are only peeked at, so a caller that serves the note
-    /// only if a later choice keeps it spends them once that choice is made.
     pub(crate) async fn possible_subject_candidate(
         &self,
         fact: &Fact,
@@ -261,7 +234,27 @@ mod tests {
     }
 
     async fn capture_on(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
-        json_of(&jojobot.capture(Parameters(args)).await.expect("capture ok"))
+        let sid = args.sid.clone();
+        let answer = jojobot.capture(Parameters(args)).await.expect("capture ok");
+        delivered(jojobot, answer, sid.as_deref(), "capture").await
+    }
+
+    async fn capture_as(jojobot: &Jojobot, sid: &str, mut args: CaptureArgs) -> serde_json::Value {
+        ensure(jojobot, &args.subject).await;
+        if let Some(object) = args.object.as_deref() {
+            ensure(jojobot, object).await;
+        }
+        args.sid = Some(sid.to_string());
+        capture_on(jojobot, args).await
+    }
+
+    async fn edited(jojobot: &Jojobot, args: UpdateFactArgs) -> serde_json::Value {
+        let sid = args.sid.clone();
+        let answer = jojobot
+            .update_fact(Parameters(args))
+            .await
+            .expect("update ok");
+        delivered(jojobot, answer, sid.as_deref(), "update_fact").await
     }
 
     fn noted(receipt: &serde_json::Value) -> Option<&str> {
@@ -472,28 +465,26 @@ mod tests {
         let filed = capture_as(&jojobot, &filing, capture_args("org:mr-plow", WORDS)).await;
         let address = filed["address"].as_str().expect("an address").to_string();
 
-        let untouched = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    details: Some("A note about the invoices".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let untouched = edited(
+            &jojobot,
+            UpdateFactArgs {
+                details: Some("A note about the invoices".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         assert_ne!(untouched["status"], "blocked", "{untouched}");
         assert!(noted(&untouched).is_none(), "no new content: {untouched}");
 
-        let edited = json_of(
-            &jojobot
-                .update_fact(Parameters(UpdateFactArgs {
-                    content: Some("The furnace's service moved to April".into()),
-                    provenance: Some("inference".into()),
-                    ..update_args(&address)
-                }))
-                .await
-                .expect("update ok"),
-        );
+        let edited = edited(
+            &jojobot,
+            UpdateFactArgs {
+                content: Some("The furnace's service moved to April".into()),
+                provenance: Some("inference".into()),
+                ..update_args(&address)
+            },
+        )
+        .await;
         let note = noted(&edited).unwrap_or_else(|| panic!("the edit is noted: {edited}"));
         assert!(note.contains("thing:the-furnace"), "{note}");
         assert!(note.contains(&address), "{note}");
@@ -629,14 +620,14 @@ mod tests {
             let sid = booted_taught(&healthy, "gamma").await;
             let Ok(answered) = blind
                 .capture(Parameters(CaptureArgs {
-                    sid: Some(sid),
+                    sid: Some(sid.clone()),
                     ..capture_args("org:mr-plow", WORDS)
                 }))
                 .await
             else {
                 continue;
             };
-            let filed = json_of(&answered);
+            let filed = delivered(&blind, answered, Some(&sid), "capture").await;
             if filed["status"] == "blocked" {
                 continue;
             }
@@ -673,14 +664,14 @@ mod tests {
             let Ok(answered) = blind
                 .update_fact(Parameters(super::super::update_fact::UpdateFactArgs {
                     content: Some(WORDS.into()),
-                    sid: Some(sid),
+                    sid: Some(sid.clone()),
                     ..crate::memory::testing::update_args(&address)
                 }))
                 .await
             else {
                 continue;
             };
-            let edited = json_of(&answered);
+            let edited = delivered(&blind, answered, Some(&sid), "update_fact").await;
             if edited["status"] == "blocked" {
                 continue;
             }

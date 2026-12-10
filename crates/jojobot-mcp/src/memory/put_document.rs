@@ -95,8 +95,11 @@ pub struct PutDocumentArgs {
 }
 
 /// Write a markdown file onto a document, one record per section.
-#[tool_router(router = put_document_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn put_document_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::put_document_tool_attr(), Self::put_document))
+    }
+
     #[tool(
         description = "Write a whole markdown file onto a document: it is split at its \
                        headings and every heading with what sits under it is stored as one \
@@ -124,7 +127,7 @@ impl Jojobot {
     pub(crate) async fn put_document(
         &self,
         Parameters(args): Parameters<PutDocumentArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let caller = match self.identified_for_write(args.sid.as_deref()).await {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
@@ -471,17 +474,14 @@ impl Jojobot {
                 .into_iter()
                 .flat_map(crate::answer::fold_behind_layers),
         );
-        crate::answer::note_postcondition(
-            &mut body,
-            format!(
-                "{} written on {}, in order, at the `addresses` listed. read_document returns the \
+        layers.extend(crate::answer::postcondition_layers(format!(
+            "{} written on {}, in order, at the `addresses` listed. read_document returns the \
                  file; update_fact on a section's address edits that section alone, and with \
                  `after` moves it.",
-                crate::answer::counted(landed.len(), "section", "sections"),
-                subject
-            ),
-        );
-        json_result(&super::receipt::composed_receipt(body, layers))
+            crate::answer::counted(landed.len(), "section", "sections"),
+            subject
+        )));
+        Ok(super::receipt::composed_receipt(body, layers))
     }
 }
 

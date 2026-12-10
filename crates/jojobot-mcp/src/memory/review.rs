@@ -39,7 +39,7 @@ impl Jojobot {
         subject: &EntityId,
         sent: &std::collections::BTreeMap<String, String>,
         cleared: &[String],
-    ) -> Option<CallToolResult> {
+    ) -> Option<Answer> {
         let keys = review::SERVER_WRITTEN_KEYS;
         let (key, writes) = keys.iter().find_map(|key| {
             let writes = sent.keys().any(|sent| sent.trim() == *key);

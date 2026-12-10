@@ -220,7 +220,7 @@ impl Jojobot {
         by: &EntityId,
         handle: &EntityId,
         act: &str,
-    ) -> Option<rmcp::model::CallToolResult> {
+    ) -> Option<crate::Answer> {
         if handle.kind() != Some(EntityKind::ROLE) {
             return None;
         }

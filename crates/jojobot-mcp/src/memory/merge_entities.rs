@@ -61,14 +61,17 @@ pub struct MergeArgs {
 }
 
 /// Merge one thing into another, and record that it happened.
-#[tool_router(router = merge_entities_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn merge_entities_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::merge_entities_tool_attr(), Self::merge_entities))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn merge_entities(
         &self,
         Parameters(args): Parameters<MergeArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let caller = match self.identified_for_write(args.sid.as_deref()).await {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
@@ -226,10 +229,14 @@ impl Jojobot {
                 .into_iter()
                 .flat_map(crate::answer::fold_behind_layers),
         );
-        if self.first_contact(CLAIMS_DOMAIN, Some(&caller)).await {
-            crate::answer::note_teaching(&mut body, CLAIMS_TEACHING);
+        if self.untaught(CLAIMS_DOMAIN, &caller).await {
+            layers.push(
+                crate::answer::compose::Layer::core(CLAIMS_DOMAIN, CLAIMS_TEACHING.into())
+                    .in_slot("teaching")
+                    .taught_once(CLAIMS_DOMAIN),
+            );
         }
-        json_result(&super::receipt::composed_receipt(body, layers))
+        Ok(super::receipt::composed_receipt(body, layers))
     }
 }
 
@@ -302,10 +309,7 @@ mod tests {
                 sid: Some(sid.clone()),
             }))
             .await
-            .expect("the first fold lands")
-            .content
-            .first()
-            .expect("a body came back");
+            .expect("the first fold lands");
 
         // The forwarding handle named again, as the duplicate.
         let result = jojobot
@@ -850,11 +854,7 @@ mod tests {
         for handle in ["bot:otto", "bot:milhouse"] {
             ensure(&jojobot, handle).await;
         }
-        async fn merge(
-            jojobot: &Jojobot,
-            sid: &str,
-            duplicate: &str,
-        ) -> Result<CallToolResult, McpError> {
+        async fn merge(jojobot: &Jojobot, sid: &str, duplicate: &str) -> Result<Answer, McpError> {
             jojobot
                 .merge_entities(Parameters(MergeArgs {
                     request_id: None,

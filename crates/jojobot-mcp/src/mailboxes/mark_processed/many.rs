@@ -3,6 +3,7 @@
 //! A refusal or failed commit leaves every message as it was.
 
 use super::*;
+use crate::answer::compose::Answer;
 
 /// The most messages one call closes.
 const MOST_IDS: usize = 200;
@@ -18,7 +19,7 @@ impl Jojobot {
         args: &MarkProcessedArgs,
         ids: &[String],
         acting: mailbox::Acting<'_>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         if args.quarantine.is_some() {
             return Ok(misused(
                 "Nothing was written: `message_ids` closes messages, and a quarantine is a \
@@ -139,16 +140,13 @@ impl Jojobot {
                 crate::answer::Difference::between("notes", asked, stored),
             ));
         }
-        crate::answer::note_postcondition(
-            &mut body,
-            format!(
-                "{} messages are processed, which is the last state on this rail. Each is \
-                 archived and not deleted: it stays readable, and a read of it moves nothing. \
-                 The same call sent again closes none twice.",
-                closed.len()
-            ),
-        );
-        crate::changed::note_changed(&mut body, changed);
-        receipt_answer(body, layers)
+        layers.extend(crate::answer::postcondition_layers(format!(
+            "{} messages are processed, which is the last state on this rail. Each is \
+             archived and not deleted: it stays readable, and a read of it moves nothing. \
+             The same call sent again closes none twice.",
+            closed.len()
+        )));
+        layers.extend(changed.layers());
+        Ok(Answer::new(body, layers))
     }
 }

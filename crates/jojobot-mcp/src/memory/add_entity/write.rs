@@ -40,7 +40,7 @@ impl Jojobot {
         day: jiff::civil::Date,
         by_session: Option<&str>,
         declared_near: Option<&str>,
-    ) -> Result<Result<Added, CallToolResult>, McpError> {
+    ) -> Result<Result<Added, Answer>, McpError> {
         let actor = by.actor;
         // **The operator and the system create nothing here yet**, so the write
         // fails closed rather than file a thing under no actor.

@@ -13,10 +13,10 @@ pub(super) struct SearchPage {
 
 pub(super) fn selection(
     body: serde_json::Value,
-    notes: Vec<crate::memory::receipt_owner::TeachingNote>,
+    notes: Vec<crate::answer::compose::TeachingNote>,
     displaced: Vec<crate::answer::compose::Layer>,
     source: SearchPage,
-) -> crate::memory::receipt_owner::TeachingSelection {
+) -> crate::answer::compose::Answer {
     use crate::answer::compose::{Answer, Kind, Layer, Tier};
     let serde_json::Value::Object(mut core) = body else {
         unreachable!()
@@ -136,16 +136,15 @@ pub(super) fn selection(
         .taught_once(domain)
         .when_page(|items| items.iter().any(|hit| hit.get("document").is_some())),
     );
-    layers.extend(displaced.into_iter().map(|layer| layer.when_page(|_| true)));
     layers.extend(notes.into_iter().map(|note| {
         Layer::new(note.name, Kind::Note, note.tier, "search", note.text.into())
             .taught_once(note.domain)
             .in_slot("teaching")
             .when_page(|_| true)
     }));
-    crate::memory::receipt_owner::TeachingSelection::answer(
-        Answer::new(core.into(), vec![page]).with_notes(layers),
-    )
+    Answer::new(core.into(), vec![page])
+        .with_notes(layers)
+        .with_layers(&displaced)
 }
 
 /// **Every note these two functions can put in an answer**, each labelled with

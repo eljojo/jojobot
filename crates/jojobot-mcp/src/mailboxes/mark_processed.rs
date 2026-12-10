@@ -6,6 +6,7 @@
 mod descriptions;
 
 use super::*;
+use crate::answer::compose::Answer;
 
 mod many;
 
@@ -74,14 +75,18 @@ pub struct MarkProcessedArgs {
 }
 
 /// Retire a message once it has actually been acted on.
-#[tool_router(router = mark_processed_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn mark_processed_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new()
+            .with_route((Self::mark_processed_tool_attr(), Self::mark_processed))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn mark_processed(
         &self,
         Parameters(args): Parameters<MarkProcessedArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
         if let Err(refused) = self.attributable_for_write(args.sid.as_deref()).await {
@@ -170,20 +175,19 @@ impl Jojobot {
                 Ok(quarantined) => {
                     self.beat("quarantine", quarantined.id.as_str(), args.sid.as_deref())
                         .await;
-                    let mut body = quarantine_receipt_json(&quarantined);
-                    crate::changed::note_changed(
-                        &mut body,
-                        match &located {
-                            Some(before) => crate::changed::Changed::value(
-                                quarantined.id.as_str(),
-                                crate::changed::STATE,
-                                Some(before.state.as_token()),
-                                Some(mailbox::QUARANTINE_STATE_TOKEN),
-                            ),
-                            None => crate::changed::Changed::not_read(),
-                        },
-                    );
-                    receipt_answer(body, Vec::new())
+                    let changed = match &located {
+                        Some(before) => crate::changed::Changed::value(
+                            quarantined.id.as_str(),
+                            crate::changed::STATE,
+                            Some(before.state.as_token()),
+                            Some(mailbox::QUARANTINE_STATE_TOKEN),
+                        ),
+                        None => crate::changed::Changed::not_read(),
+                    };
+                    Ok(Answer::new(
+                        quarantine_receipt_json(&quarantined),
+                        changed.layers(),
+                    ))
                 }
                 Err(e) => mailbox_declined(e),
             };
@@ -236,35 +240,32 @@ impl Jojobot {
                 // caller supplies none, and nothing gates re-processing, so
                 // comparing unconditionally made a second call report a cut
                 // of a record it never sent.
-                let layers = crate::answer::delta_layers(crate::answer::Difference::between(
+                let mut layers = crate::answer::delta_layers(crate::answer::Difference::between(
                     "notes",
                     asked,
                     processed.notes.as_deref().unwrap_or(""),
                 ));
-                crate::answer::note_postcondition(
-                    &mut body,
+                layers.extend(crate::answer::postcondition_layers(
                     what_a_retirement_left_standing(&processed),
-                );
-                crate::changed::note_changed(
-                    &mut body,
-                    match &located {
-                        Some(before) => crate::changed::Changed::value(
-                            processed.id.as_str(),
-                            crate::changed::STATE,
-                            Some(before.state.as_token()),
-                            Some(processed.state.as_token()),
-                        )
-                        .and(crate::changed::Changed::text(
-                            processed.id.as_str(),
-                            crate::changed::NOTES,
-                            None,
-                            before.notes.as_deref(),
-                            processed.notes.as_deref(),
-                        )),
-                        None => crate::changed::Changed::not_read(),
-                    },
-                );
-                receipt_answer(body, layers)
+                ));
+                let changed = match &located {
+                    Some(before) => crate::changed::Changed::value(
+                        processed.id.as_str(),
+                        crate::changed::STATE,
+                        Some(before.state.as_token()),
+                        Some(processed.state.as_token()),
+                    )
+                    .and(crate::changed::Changed::text(
+                        processed.id.as_str(),
+                        crate::changed::NOTES,
+                        None,
+                        before.notes.as_deref(),
+                        processed.notes.as_deref(),
+                    )),
+                    None => crate::changed::Changed::not_read(),
+                };
+                layers.extend(changed.layers());
+                Ok(Answer::new(body, layers))
             }
             // Both misses here are answers, not failures: an id that names
             // nothing, and an id naming a card jojobot cannot read. They stay

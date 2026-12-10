@@ -139,7 +139,7 @@ fn continues_none(new: &NewFact) -> bool {
 fn landed_fact(
     outcome: Result<Guarded<Fact>, MemoryError>,
     fold_behind: &mut Option<jojobot_domain::memory::search::Behind>,
-) -> Result<Fact, Result<CallToolResult, McpError>> {
+) -> Result<Fact, Result<Answer, McpError>> {
     match outcome {
         Ok(Guarded::Written(fact)) => Ok(fact),
         Err(MemoryError::FoldBehind {
@@ -459,7 +459,7 @@ impl Jojobot {
         confirmed: bool,
         day: Date,
         caller: &crate::caller::Caller,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // **The document is read and written under the handle it wears now**, so a
         // caller holding a name it wore once restores the same records.
         let subject = &match self.current_handle(subject).await {
@@ -672,7 +672,7 @@ impl Jojobot {
              and the history of every section still holds every version.",
             crate::answer::counted(changed_count, "write", "writes")
         )));
-        json_result(&super::receipt::composed_receipt(body, layers))
+        Ok(super::receipt::composed_receipt(body, layers))
     }
 
     /// **Rebuild a document's records as they stood at `moment`.** Each record
@@ -945,22 +945,17 @@ fn seams_after_a_move(
 /// in its data, and its stock words, which say nothing was written, are replaced
 /// by `words` because here they would be false.
 pub(crate) fn stopped_with(
-    refused: Result<CallToolResult, McpError>,
+    refused: Result<Answer, McpError>,
     carried: serde_json::Value,
     words: String,
-) -> Result<CallToolResult, McpError> {
+) -> Result<Answer, McpError> {
     match refused {
         Ok(refused) => {
-            let mut body = refused
-                .content
-                .first()
-                .and_then(|block| block.as_text())
-                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text.text).ok())
-                .unwrap_or_else(|| serde_json::json!({}));
+            let mut body = refused.core();
             body.as_object_mut()
                 .expect("a refusal body is an object")
                 .extend(carried.as_object().cloned().unwrap_or_default());
-            crate::answer::json_result(&crate::answer::compose_core(body))
+            Ok(refused.with_core(body))
         }
         Err(error) => {
             let mut data = error.data.unwrap_or_else(|| serde_json::json!({}));

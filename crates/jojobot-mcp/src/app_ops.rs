@@ -20,7 +20,6 @@ use jojobot_domain::actor::{Actor, Attribution};
 use jojobot_domain::app::operations::{Operation, permit};
 use jojobot_domain::app::{AppError, AppPrincipal, AppStamp};
 use jojobot_domain::memory::EntityId;
-use rmcp::model::CallToolResult;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -96,16 +95,9 @@ impl From<AppError> for Answer {
     }
 }
 
-/// **A verb's refusal, as data**: the body its text carries, as JSON when it is
-/// JSON and as a string when it is not.
-fn refusal(result: &CallToolResult) -> Answer {
-    let text = serde_json::to_value(result)
-        .ok()
-        .and_then(|v| v["content"][0]["text"].as_str().map(str::to_string))
-        .unwrap_or_default();
-    Answer::Refused(for_an_app(
-        serde_json::from_str(&text).unwrap_or(Value::String(text)),
-    ))
+/// The verb's native refusal, restricted to the app's grant.
+fn refusal(result: &crate::Answer) -> Answer {
+    Answer::Refused(for_an_app(result.core()))
 }
 
 /// **A refusal that names other things is rewritten for an app.** A near-name, a

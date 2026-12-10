@@ -9,12 +9,12 @@
 //! call again", tells a caller to resend into a refusal for ever (rules 130, 466,
 //! 498, 598). Every verb keeps the error and asks [`Stopped`].
 
+use crate::Answer;
 use crate::answer::{FixBy, WayForward};
 use jojobot_domain::mailbox::MailboxError;
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::session::SessionError;
 use rmcp::ErrorData as McpError;
-use rmcp::model::CallToolResult;
 
 /// **Why a step stopped**, which decides who fixes it.
 #[derive(Clone, Debug)]
@@ -73,13 +73,8 @@ impl Stopped {
     /// **The cause of a refusal that came back as an answer**, from the word and
     /// the way forward its body carries. An answer that is no refusal has no
     /// cause; the caller asks only of an answer that stopped its step.
-    pub(crate) fn of_answer(answer: &CallToolResult) -> Stopped {
-        let body: serde_json::Value = answer
-            .content
-            .first()
-            .and_then(|block| block.as_text())
-            .and_then(|text| serde_json::from_str(&text.text).ok())
-            .unwrap_or_default();
+    pub(crate) fn of_answer(answer: &Answer) -> Stopped {
+        let body = answer.core();
         let word = body[FixBy::KEY].as_str().and_then(FixBy::of_token);
         let words = body["how_to_proceed"]
             .as_str()

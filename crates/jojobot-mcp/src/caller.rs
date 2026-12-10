@@ -63,7 +63,7 @@ impl Caller {
 
 /// A session verb reached on a connection that never booted. Not an error: the
 /// caller did nothing malformed, they just have no identity yet.
-pub(crate) fn session_unbound() -> CallToolResult {
+pub(crate) fn session_unbound() -> Answer {
     let how_to_proceed: WayForward = format!(
         "{NOTHING_RAN}. This call carried no `sid`, and jojobot will not guess which session is \
          asking. {ROUTE_TO_A_SID} Then pass the handle on every call — reads included. It is \
@@ -87,10 +87,7 @@ pub(crate) fn session_unbound() -> CallToolResult {
 /// caller branches on `status` here exactly as everywhere else — and `wrote:
 /// false` says the thing that matters most: a boot jojobot refused started no
 /// session, so nothing on the board moved.
-pub(crate) fn handle_declined(
-    attempted: &str,
-    how_to_proceed: impl Into<WayForward>,
-) -> CallToolResult {
+pub(crate) fn handle_declined(attempted: &str, how_to_proceed: impl Into<WayForward>) -> Answer {
     crate::answer::refuse(
         "HandleDeclined",
         how_to_proceed,
@@ -140,7 +137,7 @@ fn collect_secret_tokens_in(value: &serde_json::Value, found: &mut Vec<String>) 
 }
 
 /// The same finished-session instruction for a wrapped key or runtime agent.
-pub(crate) fn finished_session_declined(run: &str, at: jiff::Timestamp) -> CallToolResult {
+pub(crate) fn finished_session_declined(run: &str, at: jiff::Timestamp) -> Answer {
     handle_declined(
         "",
         format!(
@@ -154,7 +151,7 @@ pub(crate) fn finished_session_declined(run: &str, at: jiff::Timestamp) -> CallT
 /// **The refusal for a key that stopped opening its run**, in the words of what
 /// ended it. It names the run by its public name and says when, and never
 /// repeats the key.
-pub(crate) fn retired_key_declined(retired: &sid::Retired) -> CallToolResult {
+pub(crate) fn retired_key_declined(retired: &sid::Retired) -> Answer {
     let run = retired.name.as_str();
     let at = retired.at;
     let refusal = match retired.by {
@@ -188,7 +185,7 @@ impl Jojobot {
     pub(crate) async fn refuse_a_live_secret(
         &self,
         arguments: Option<&serde_json::Map<String, serde_json::Value>>,
-    ) -> Option<CallToolResult> {
+    ) -> Option<Answer> {
         let arguments = arguments?;
         let mut tokens = Vec::new();
         for (key, value) in arguments {
@@ -286,7 +283,7 @@ impl Jojobot {
     /// **The run to record a change under**, by its public name, or `None` for a
     /// caller with no run yet. A read is attributed too, so a run that has only
     /// read is named here as long as the handle opens a session.
-    pub(crate) fn acting_run(&self, sid: Option<&str>) -> Result<Option<String>, CallToolResult> {
+    pub(crate) fn acting_run(&self, sid: Option<&str>) -> Result<Option<String>, Answer> {
         Ok(self
             .caller(sid)?
             .map(|caller| caller.sid.as_str().to_string()))
@@ -294,7 +291,7 @@ impl Jojobot {
 
     /// **Who is calling.** `None` is an anonymous caller, which is a legitimate
     /// thing to be: a reader, or a poster who has not booted.
-    pub(crate) fn caller(&self, sid: Option<&str>) -> Result<Option<Caller>, CallToolResult> {
+    pub(crate) fn caller(&self, sid: Option<&str>) -> Result<Option<Caller>, Answer> {
         let Some(raw) = sid.map(str::trim).filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
@@ -434,7 +431,7 @@ impl Jojobot {
     /// `request_id` that stopped after its first** ([`crate::stopped::Stopped::unfinished`]): its
     /// `wrote: false` is the step that was refused, and its way forward names the
     /// parts that landed.
-    pub(crate) fn attributable(&self, sid: Option<&str>) -> Result<(), CallToolResult> {
+    pub(crate) fn attributable(&self, sid: Option<&str>) -> Result<(), Answer> {
         self.caller(sid).map(|_| ())
     }
 
@@ -449,7 +446,7 @@ impl Jojobot {
     /// has nothing to check — and a store read that fails refuses the write
     /// with `retry`, because a wrapped run whose window the clock ended would
     /// otherwise take it.
-    async fn write_refused_if_wrapped(&self, caller: &Caller) -> Option<CallToolResult> {
+    async fn write_refused_if_wrapped(&self, caller: &Caller) -> Option<Answer> {
         let card = caller.card.as_ref()?;
         // **A wrapped run whose wrap window is open takes writes**, exactly as
         // the session store's own check says, until the clock ends the window:
@@ -484,10 +481,7 @@ impl Jojobot {
     /// a wrapped sid on their own, through the store's own close/append
     /// check, but nothing stopped a memory write or a mailbox post from
     /// landing on a session whose story was already told.
-    pub(crate) async fn identified_for_write(
-        &self,
-        sid: Option<&str>,
-    ) -> Result<Caller, CallToolResult> {
+    pub(crate) async fn identified_for_write(&self, sid: Option<&str>) -> Result<Caller, Answer> {
         let caller = self.identified(sid)?;
         match self.write_refused_if_wrapped(&caller).await {
             Some(refused) => Err(refused),
@@ -499,10 +493,7 @@ impl Jojobot {
     /// verbs that take an optional `sid` and write anyway: a carried handle
     /// must still be good, and a carried WRAPPED handle is no better than a
     /// dead one for a write, even though carrying none at all remains fine.
-    pub(crate) async fn attributable_for_write(
-        &self,
-        sid: Option<&str>,
-    ) -> Result<(), CallToolResult> {
+    pub(crate) async fn attributable_for_write(&self, sid: Option<&str>) -> Result<(), Answer> {
         let Some(caller) = self.caller(sid)? else {
             return Ok(());
         };
@@ -582,7 +573,7 @@ impl Jojobot {
     }
 
     /// The caller, required — for the verbs that write to a session.
-    pub(crate) fn identified(&self, sid: Option<&str>) -> Result<Caller, CallToolResult> {
+    pub(crate) fn identified(&self, sid: Option<&str>) -> Result<Caller, Answer> {
         match self.caller(sid)? {
             Some(caller) => Ok(caller),
             None => Err(session_unbound()),
@@ -601,7 +592,7 @@ impl Jojobot {
         &self,
         bot: &EntityId,
         charter_told: Option<jiff::Timestamp>,
-    ) -> Result<sid::Minted, CallToolResult> {
+    ) -> Result<sid::Minted, Answer> {
         let minted = self.registry.mint(bot).inspect(|run| {
             let now = self.clock().now();
             if let Some(told) = charter_told {
@@ -1267,6 +1258,7 @@ mod tests {
                         // that opens boxes now, and a person would leave the
                         // mail world untouched however broken the refusal was.
                         .add_entity(Parameters(AddEntityArgs {
+                            receipt_input: None,
                             request_id: None,
                             kind: "bot".into(),
                             handle: "delta".into(),
@@ -1291,6 +1283,7 @@ mod tests {
                 blocked(
                     &jojobot
                         .update_entity(Parameters(UpdateEntityArgs {
+                            receipt_input: None,
                             reviewed: None,
                             request_id: None,
                             handle: "person:alpha".into(),

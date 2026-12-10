@@ -17,7 +17,7 @@ use crate::memory::testing::*;
 use crate::*;
 use rmcp::handler::server::wrapper::Parameters;
 
-fn advice(result: &rmcp::model::CallToolResult) -> String {
+fn advice(result: &crate::Answer) -> String {
     blocked(result)["how_to_proceed"]
         .as_str()
         .expect("a refusal says what to do")

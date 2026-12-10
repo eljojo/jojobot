@@ -3938,6 +3938,14 @@ async fn a_failed_read_of_the_defaults_is_said_where_the_echo_would_have_been() 
             ));
         writing_as(&healthy);
         ensure(&healthy, "person:milhouse").await;
+        let warm = healthy
+            .capture(Parameters(capture_args(
+                "person:milhouse",
+                "the one-liner has an owner",
+            )))
+            .await
+            .expect("the first-contact capture answers");
+        delivered(&healthy, warm, Some(TEST_SID), "capture").await;
         let Ok(answered) = blind
             .capture(Parameters(CaptureArgs {
                 sets: Some(
@@ -3954,7 +3962,7 @@ async fn a_failed_read_of_the_defaults_is_said_where_the_echo_would_have_been() 
         else {
             continue;
         };
-        let receipt = json_of(&answered);
+        let receipt = delivered(&blind, answered, Some(TEST_SID), "capture").await;
         if receipt["status"] == "blocked" {
             continue;
         }

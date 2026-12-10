@@ -15,6 +15,10 @@ use crate::teaching::{
 /// Arguments to `add_entity`.
 #[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
 pub struct AddEntityArgs {
+    // The accepted input preserves omitted keys and explicit nulls for core construction.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) receipt_input: Option<serde_json::Map<String, serde_json::Value>>,
     #[doc = descriptions::kind!()]
     pub(crate) kind: String,
     /// The slug half of the handle (`[a-z0-9-]+`), or a full `kind:slug` id
@@ -326,8 +330,21 @@ fn parent_defaulted_json(entity: &Entity) -> serde_json::Value {
 /// Create an entity of any kind. Screened by the write guard, so a handle
 /// or name that looks like one jojobot already knows comes back as
 /// candidates instead of a second record.
-#[tool_router(router = add_entity_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn add_entity_router() -> ToolRouter<Self> {
+        ToolRouter::new()
+            .with_input_route((Self::add_entity_tool_attr(), Self::add_entity_with_input))
+    }
+
+    fn add_entity_with_input(
+        &self,
+        mut args: Parameters<AddEntityArgs>,
+        input: serde_json::Map<String, serde_json::Value>,
+    ) -> crate::answer::routes::Answered<'_> {
+        args.0.receipt_input = Some(input);
+        self.add_entity(args)
+    }
+
     #[tool(
         description = "Bring a new entity into existence — the required first step before any \
                        other write may name it. The kinds are the `kind` argument's, which is \
@@ -358,7 +375,7 @@ impl Jojobot {
     pub(crate) async fn add_entity(
         &self,
         Parameters(args): Parameters<AddEntityArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
         let caller = match self.identified_for_write(args.sid.as_deref()).await {
@@ -427,7 +444,7 @@ impl Jojobot {
             .await;
         let mut layers = Vec::new();
         let mut body = entity_json(&entity);
-        layers.extend(dropped_keys.layers());
+        dropped_keys.write_into(&mut body);
         fill_reads.note(&mut body);
         if placed.defaulted
             && let Some(obj) = body.as_object_mut()
@@ -443,6 +460,8 @@ impl Jojobot {
                     &fill_reads.kinds(&self.reads).await,
                     fact,
                     self.dated(None, args.sid.as_deref()).await?,
+                    true,
+                    &mut layers,
                 ),
             );
         }
@@ -450,8 +469,10 @@ impl Jojobot {
         // **The line a write ends with, when it gave the thing a day to
         // fall due on.** A creation holds nothing before it, so no stored
         // day is ever taken off here.
-        if let Some(due) = crate::answer::falls_due_sentence(&entity.id, due_moved) {
-            crate::answer::note_postcondition(&mut body, due);
+        if !super::receipt_core::single(args.receipt_input.as_ref())
+            && let Some(due) = crate::answer::falls_due_sentence(&entity.id, due_moved)
+        {
+            layers.extend(crate::answer::postcondition_layers(due));
         }
         if let Some(fact) = &first_claim {
             layers.extend(self.status_word_layers(fact, &floor_reads).await);
@@ -467,7 +488,7 @@ impl Jojobot {
                     .is_some_and(|held| !held.trim().is_empty())
         });
         let needs_join = self.needs_join_layers(&entity.id, names_a_need).await;
-        layers.extend(self.spend_teachings(Some(&caller), needs_join).await);
+        layers.extend(self.teaching_candidates(Some(&caller), needs_join).await);
         let changed = match fold_behind {
             Some(_) => crate::changed::Changed::not_read(),
             None => self.changed_on(&before, &entity.id).await,
@@ -513,7 +534,7 @@ impl Jojobot {
             false => crate::changed::Changed::not_read(),
         };
         layers.extend(resumed);
-        layers.extend(changed.layers());
+        super::receipt_core::changes(&mut body, &mut layers, changed, args.receipt_input.as_ref());
         layers.extend(self.view_narrows_nothing_layers(&entity.id).await);
         layers.extend(
             fold_behind
@@ -565,13 +586,16 @@ impl Jojobot {
         // those arguments say they are. The parent is read as a
         // person when it names no kind, exactly as a capture's
         // subject is, and that is the substitution worth naming.
-        layers.extend(crate::answer::delta_layers(
+        super::receipt_core::differences(
+            &mut body,
+            &mut layers,
+            args.receipt_input.as_ref(),
             crate::answer::Difference::between(
                 "parent",
                 args.parent.as_deref(),
                 entity.parent.as_ref().map(EntityId::as_str).unwrap_or(""),
             ),
-        ));
+        );
         // **The teaching that lands before the mistake, not after
         // it.** `capture` cannot be the one to teach this — a rhythm
         // must exist before anything can be captured on it, and the
@@ -579,14 +603,17 @@ impl Jojobot {
         // the very first capture that follows. This is that
         // capture's only chance to have already been told.
         if entity.id.kind() == Some(EntityKind::RHYTHM)
-            && self
-                .first_contact(RHYTHM_HISTORY_DOMAIN, Some(&caller))
-                .await
+            && self.untaught(RHYTHM_HISTORY_DOMAIN, &caller).await
         {
-            crate::write_receipts::teaching(
-                &mut body,
-                RHYTHM_HISTORY_DOMAIN,
-                RHYTHM_HISTORY_TEACHING,
+            layers.push(
+                crate::answer::teaching_layer(
+                    RHYTHM_HISTORY_DOMAIN,
+                    crate::answer::compose::Tier::Medium,
+                    "recall",
+                    RHYTHM_HISTORY_TEACHING,
+                )
+                .taught_once(RHYTHM_HISTORY_DOMAIN)
+                .outside_the_budget(),
             );
         }
         // **Shares its domain with `capture`'s line about a project**,
@@ -598,18 +625,17 @@ impl Jojobot {
                     .await,
             );
         }
-        // **Checked before the gate, never after** — `first_contact`
-        // has a side effect, and an ordinary creation must not spend
-        // the one teaching a forced one is owed.
-        if args.override_token.is_some()
-            && self
-                .first_contact(DUPLICATE_REPAIR_DOMAIN, Some(&caller))
-                .await
-        {
-            crate::write_receipts::teaching(
-                &mut body,
-                DUPLICATE_REPAIR_DOMAIN,
-                DUPLICATE_REPAIR_TEACHING,
+        // An ordinary creation must not offer the teaching a forced one is owed.
+        if args.override_token.is_some() && self.untaught(DUPLICATE_REPAIR_DOMAIN, &caller).await {
+            layers.push(
+                crate::answer::teaching_layer(
+                    DUPLICATE_REPAIR_DOMAIN,
+                    crate::answer::compose::Tier::Medium,
+                    "recall",
+                    DUPLICATE_REPAIR_TEACHING,
+                )
+                .taught_once(DUPLICATE_REPAIR_DOMAIN)
+                .outside_the_budget(),
             );
         }
         // **A creation that sits beside a thing this session was shown
@@ -661,10 +687,21 @@ impl Jojobot {
                         rarity.is_rare(kind, word)
                     })
             {
-                crate::answer::note_teaching(&mut body, &noticed.question(entity.id.as_str()));
+                layers.push(
+                    crate::answer::compose::Layer::core(
+                        "creation_note",
+                        noticed.question(entity.id.as_str()).into(),
+                    )
+                    .in_slot("teaching"),
+                );
             }
         }
-        json_result(&super::receipt::composed_receipt(body, layers))
+        Ok(super::receipt_core::answer(
+            "add_entity",
+            args.receipt_input.as_ref(),
+            body,
+            layers,
+        ))
     }
 }
 
@@ -1219,6 +1256,33 @@ mod tests {
             .unwrap_or_else(|| panic!("the refusal must carry the token it minted: {advice}"))
     }
 
+    async fn added(jojobot: &Jojobot, args: AddEntityArgs) -> serde_json::Value {
+        let sid = args.sid.clone();
+        let mut input = serde_json::json!({
+            "kind": args.kind,
+            "handle": args.handle,
+            "name": args.name,
+            "source": args.source,
+            "aliases": args.aliases,
+            "crm": args.crm,
+            "boot": args.boot,
+            "parent": args.parent,
+            "root": args.root,
+            "sets": args.sets,
+            "override_token": args.override_token,
+            "override_reason": args.override_reason,
+            "request_id": args.request_id,
+            "sid": args.sid,
+        });
+        let input = input.as_object_mut().expect("creation arguments");
+        input.retain(|_, value| !value.is_null());
+        let answer = jojobot
+            .add_entity_with_input(Parameters(args), input.clone())
+            .await
+            .expect("add_entity ok");
+        delivered(jojobot, answer, sid.as_deref(), "add_entity").await
+    }
+
     /// Create `handle` named `name` past the near-miss refusal, the way a
     /// caller does: refused first, then the same call with the token it was
     /// handed. Returns the receipt of the creation that landed.
@@ -1239,16 +1303,15 @@ mod tests {
         );
         assert_eq!(refused["status"], "blocked", "{refused}");
         let token = token_in(refused["how_to_proceed"].as_str().expect("advice"));
-        json_of(
-            &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    override_token: Some(token),
-                    sid: Some(sid.into()),
-                    ..add_args("place", handle, name)
-                }))
-                .await
-                .expect("add_entity ok"),
+        added(
+            jojobot,
+            AddEntityArgs {
+                override_token: Some(token),
+                sid: Some(sid.into()),
+                ..add_args("place", handle, name)
+            },
         )
+        .await
     }
 
     /// Whether a receipt carries a teaching that names `needle`.
@@ -1328,7 +1391,7 @@ mod tests {
     /// Read a kind's things through the verb a caller uses, which is what shows
     /// them to the session.
     async fn browsed(jojobot: &Jojobot, sid: &str, kind: &str) {
-        jojobot
+        let answer = jojobot
             .list_entities(Parameters(crate::memory::list_entities::ListEntitiesArgs {
                 kind: Some(kind.into()),
                 parent: None,
@@ -1338,6 +1401,11 @@ mod tests {
             }))
             .await
             .expect("list_entities ok");
+        let shown = delivered(jojobot, answer, Some(sid), "list_entities").await;
+        assert!(
+            !crate::seen::entities_in(&shown).is_empty(),
+            "the fixture must show an entity with its name: {shown}"
+        );
     }
 
     /// Create a place named `name` under `handle`, as the session `sid`.
@@ -1348,15 +1416,14 @@ mod tests {
         handle: &str,
         name: &str,
     ) -> serde_json::Value {
-        json_of(
-            &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: Some(sid.into()),
-                    ..add_args(kind, handle, name)
-                }))
-                .await
-                .expect("add_entity ok"),
+        added(
+            jojobot,
+            AddEntityArgs {
+                sid: Some(sid.into()),
+                ..add_args(kind, handle, name)
+            },
         )
+        .await
     }
 
     /// **A creation beside a thing this session was just shown is asked about
@@ -1442,7 +1509,7 @@ mod tests {
             else {
                 continue;
             };
-            let asked = json_of(&answered);
+            let asked = delivered(&blind, answered, Some(&sid), "add_entity").await;
             if asked["status"] == "blocked" {
                 continue;
             }
@@ -1529,16 +1596,15 @@ mod tests {
         (kind, handle, name): (&str, &str, &str),
         parent: Option<&str>,
     ) -> serde_json::Value {
-        json_of(
-            &jojobot
-                .add_entity(Parameters(AddEntityArgs {
-                    sid: Some(sid.into()),
-                    parent: parent.map(str::to_string),
-                    ..add_args(kind, handle, name)
-                }))
-                .await
-                .expect("add_entity ok"),
+        added(
+            jojobot,
+            AddEntityArgs {
+                sid: Some(sid.into()),
+                parent: parent.map(str::to_string),
+                ..add_args(kind, handle, name)
+            },
         )
+        .await
     }
 
     /// A session that created a project and one thing under it, then read the

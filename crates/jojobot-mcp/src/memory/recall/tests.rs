@@ -2701,7 +2701,7 @@ async fn a_thing_a_recall_returned_is_a_thing_a_later_creation_is_asked_about() 
         }))
         .await
         .expect("add ok");
-    jojobot
+    let read = jojobot
         .recall(Parameters(RecallArgs {
             kind: Some("place".into()),
             sid: Some(sid.clone()),
@@ -2709,15 +2709,15 @@ async fn a_thing_a_recall_returned_is_a_thing_a_later_creation_is_asked_about() 
         }))
         .await
         .expect("recall ok");
-    let asked = json_of(
-        &jojobot
-            .add_entity(Parameters(AddEntityArgs {
-                sid: Some(sid),
-                ..add_args("place", "contract-wonder-road", "Wharf Road")
-            }))
-            .await
-            .expect("add ok"),
-    );
+    delivered(&jojobot, read, Some(&sid), "recall").await;
+    let asked = jojobot
+        .add_entity(Parameters(AddEntityArgs {
+            sid: Some(sid.clone()),
+            ..add_args("place", "contract-wonder-road", "Wharf Road")
+        }))
+        .await
+        .expect("add ok");
+    let asked = delivered(&jojobot, asked, Some(&sid), "add_entity").await;
     assert!(
         asked.to_string().contains("place:wonder-wharf"),
         "a thing the recall returned was not asked about: {asked}",
@@ -3531,10 +3531,7 @@ async fn a_declared_view_answers_its_selection() {
     declared_view(&healthy, "my-red-things", &[("selects", "work")]).await;
     let acting = run_on(&healthy, "2026-03-15").await;
 
-    async fn ask(
-        jojobot: &Jojobot,
-        acting: &str,
-    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+    async fn ask(jojobot: &Jojobot, acting: &str) -> Result<crate::Answer, rmcp::ErrorData> {
         jojobot
             .recall(Parameters(RecallArgs {
                 view: Some("my-red-things".into()),

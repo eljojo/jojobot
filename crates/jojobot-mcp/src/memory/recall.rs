@@ -15,6 +15,7 @@ pub(crate) use descriptions::{CLOSING_FOCUS, VIEW_NARROWING};
 use jojobot_domain::attention;
 
 use super::*;
+use crate::answer::compose::Answer;
 use crate::memory::{left_out, view_run};
 use crate::session::{session_declined, session_declined_for};
 use jojobot_domain::memory::search::{Coverage, HeldField};
@@ -939,13 +940,13 @@ fn view_handle(named: &str) -> EntityId {
 /// something that was fine (rule 130).
 enum ViewStop {
     /// The refusal to hand back as the answer.
-    Said(Box<CallToolResult>),
+    Said(Box<Answer>),
     /// A read the store could not serve.
     Outage(MemoryError),
 }
 
 impl ViewStop {
-    fn said(answer: CallToolResult) -> Self {
+    fn said(answer: Answer) -> Self {
         Self::Said(Box::new(answer))
     }
 }
@@ -2203,18 +2204,21 @@ fn object_json(
 /// The future [`Jojobot::fill_session_prose`] returns — named rather than
 /// spelled out inline, per `clippy::type_complexity` on this shape.
 type FillSessionProseFuture<'a> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Option<Result<CallToolResult, McpError>>> + Send + 'a>,
+    Box<dyn std::future::Future<Output = Option<Result<Answer, McpError>>> + Send + 'a>,
 >;
 
 /// The graph query — objects, what is on them, and what they reach.
-#[tool_router(router = recall_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn recall_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new().with_route((Self::recall_tool_attr(), Self::recall))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn recall(
         &self,
         Parameters(args): Parameters<RecallArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Resolved before the read runs — see [`Jojobot::attributable`]. This
         // verb publishes a `sid` and says it is what tells jojobot who is
         // asking, so a handle that addresses nothing is refused rather than
@@ -2837,9 +2841,7 @@ impl Jojobot {
             // thing gets when the call selected others beside it (rule 130).
             Err(damage) => {
                 return match damaged_things_unreadable(&damage) {
-                    Some(answer) => json_result(
-                        &super::receipt_owner::TeachingSelection::answer(answer).before_delivery(),
-                    ),
+                    Some(answer) => Ok(answer),
                     None => memory_declined("recall", through_view(damage)),
                 };
             }
@@ -3103,10 +3105,7 @@ impl Jojobot {
                     }
                     Err(e) => match damaged_things_unreadable(&e) {
                         Some(answer) => {
-                            return json_result(
-                                &super::receipt_owner::TeachingSelection::answer(answer)
-                                    .before_delivery(),
-                            );
+                            return Ok(answer);
                         }
                         None => return memory_declined("recall", e),
                     },
@@ -3511,7 +3510,7 @@ impl Jojobot {
                 .cloned()
                 .collect()
         };
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "count": found.len(),
             "built_on": standing_on,
             "record_history_unreached": unreached,
@@ -4250,37 +4249,17 @@ impl Jojobot {
         // session of the bot that was handed the charter in this answer has it,
         // whether it asked for `charter` or for the page, which carries the same
         // text.
-        if let Some(asking) = &caller
+        let charter_read_at = if let Some(asking) = &caller
             && body["objects"].as_array().is_some_and(|objects| {
                 objects.iter().any(|object| {
                     object["id"] == asking.bot.as_str()
                         && (object["charter_elided"] == false || object["prose"].is_string())
                 })
-            })
-        {
-            let now = self.clock().now();
-            self.registry.note_charter_told(asking.sid.as_str(), now);
-            // Kept on the card too, so the notice stays ended across a restart.
-            // A run with no card yet has it set when its card is made.
-            if let Some(card) = &asking.card
-                && let Some(run) = self.run_id_of_card(card)
-                && let Err(e) = self
-                    .write_to_run(&run, move |view, held, _at| {
-                        let decided = jojobot_domain::log::sessions::prepare_charter_told(
-                            view.sessions,
-                            held,
-                            now,
-                        )?;
-                        Ok(jojobot_domain::log::command::Prepared {
-                            events: decided.events,
-                            answer: (),
-                        })
-                    })
-                    .await
-            {
-                tracing::warn!(error = %e, "the moment a charter was read could not be kept");
-            }
-        }
+            }) {
+            Some(self.clock().now())
+        } else {
+            None
+        };
         // Primary teachings count against the read ceiling, so the writer
         // filters their domains before fitting the native answer.
         let mut primary = Vec::<crate::answer::compose::Layer>::new();
@@ -4327,9 +4306,12 @@ impl Jojobot {
             .chain(primary)
             .chain(displaced_layers)
             .collect();
-        let domains = notes
-            .iter()
-            .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
+        if let Some(picture) = notes.iter().find(|layer| layer.name == "dependencies") {
+            body["dependencies"] = picture.body.clone();
+        }
+        let notes = notes
+            .into_iter()
+            .filter(|layer| layer.name != "dependencies")
             .collect();
         let setting = self.call_budget(caller.as_ref());
         let traced = args.history.as_deref().map(str::trim).map(str::to_string);
@@ -4347,24 +4329,12 @@ impl Jojobot {
         }
         let mut versions = std::collections::BTreeMap::new();
         versions_of(&found, &mut versions);
-        let candidates = body.clone();
-        let selection = super::receipt_owner::TeachingSelection::new(
-            domains,
-            move |untaught, layers, finish| {
-                crate::settings::CALL_BUDGET.sync_scope(setting, || {
-                    let note_layers: Vec<_> = notes
-                        .iter()
-                        .filter(|layer| {
-                            layer
-                                .domain
-                                .as_deref()
-                                .is_none_or(|domain| untaught.contains(domain))
-                        })
-                        .cloned()
-                        .collect();
-                    let native = |mut body: serde_json::Value,
-                                  page: Option<Layer>,
-                                  reserve_read_notes: bool| {
+        let mut answer = Answer::new(body, notes).with_fit(move |answer, budget, taught| {
+            let mut setting = setting;
+            setting.budget = budget;
+            crate::settings::CALL_BUDGET.sync_scope(setting, || {
+                let native =
+                    |mut body: serde_json::Value, page: Option<Layer>, reserve_read_notes: bool| {
                         let picture = body
                             .as_object_mut()
                             .expect("recall candidates")
@@ -4374,100 +4344,49 @@ impl Jojobot {
                         body.as_object_mut()
                             .expect("recall candidates")
                             .remove(crate::answer::compose::OVER_BUDGET_KEY);
-                        let parts = details
-                            .into_iter()
-                            .chain(page)
-                            .chain(picture)
-                            .chain(
-                                note_layers
-                                    .iter()
-                                    .filter(|layer| layer.name != "dependencies")
-                                    .cloned()
-                                    .map(|mut layer| {
-                                        layer.outside_budget |=
-                                            reserve_read_notes && read_names.contains(layer.name);
-                                        layer
-                                    }),
-                            )
-                            .collect();
-                        crate::answer::compose::Answer::new(body, parts)
-                            .with_layers(layers)
-                            .with_finisher(finish)
+                        let mut native = answer.with_core(body);
+                        let mut parts = native.take_layers();
+                        for layer in &mut parts {
+                            layer.outside_budget |=
+                                reserve_read_notes && read_names.contains(layer.name);
+                        }
+                        parts.extend(details.into_iter().chain(page).chain(picture));
+                        native.with_layers(&parts)
                     };
-                    // A fit cannot spend a read disclosure's room on more facts.
-                    // The reservation still pays its layer cost; delivery uses the requested allowance.
-                    let measure = |trial: &serde_json::Value| {
-                        let composed = crate::answer::compose::compose(
-                            &native(trial.clone(), None, true),
-                            crate::settings::budget(),
-                            &std::collections::BTreeSet::new(),
-                        );
-                        composed
-                            .over_budget
-                            .unwrap_or_else(|| crate::answer::served_len(&composed.served))
-                    };
-                    let mut body = body.clone();
-                    // The dependency fitter takes candidate data; native consumes
-                    // its result back into a layer before any composition.
-                    if let Some(picture) = note_layers
-                        .iter()
-                        .find(|layer| layer.name == "dependencies")
-                    {
-                        body["dependencies"] = picture.body.clone();
-                    }
-                    crate::memory::ready::fit_under_ceiling(&mut body, &measure);
-                    if let Some(traced) = traced.as_deref() {
-                        fit_run_histories(
-                            &mut body,
-                            traced,
-                            pages_history.then_some(offset),
-                            &measure,
-                        );
-                    }
-                    let page = fit_recall(
-                        &mut body,
-                        if pages_history { 0 } else { offset - skipped },
-                        limit,
-                        Outside {
-                            before: skipped,
-                            after: left_over,
-                        },
-                        &measure,
-                    );
+                // A fit cannot spend a read disclosure's room on more facts.
+                // The reservation still pays its layer cost; delivery uses the requested allowance.
+                let measure = |trial: &serde_json::Value| {
                     let composed = crate::answer::compose::compose(
-                        &native(body, page, false),
-                        crate::settings::budget(),
-                        &std::collections::BTreeSet::new(),
+                        &native(trial.clone(), None, true),
+                        budget,
+                        taught,
                     );
-                    let kept = note_layers
-                        .iter()
-                        .filter(|layer| {
-                            !composed
-                                .left_out
-                                .iter()
-                                .any(|omitted| omitted.layer == layer.name)
-                        })
-                        .filter_map(|layer| layer.domain.as_ref().map(ToString::to_string))
-                        .collect();
-                    (composed.served, kept)
-                })
-            },
-        );
-        let selection = selection.with_candidates(candidates);
-        let deferred = crate::write_receipts::defer_selection(selection.clone());
-        let body = if deferred {
-            selection
-                .candidates()
-                .expect("a recall answer is an object")
-        } else if let Some(caller) = &caller {
-            self.deliver_teaching_selection(selection, caller).await
-        } else {
-            selection.untracked()
-        };
-        if !deferred && let Some(caller) = &caller {
-            self.registry.note_shown(caller.sid.as_str(), &body);
-        }
-        json_result(&body).map(|result| crate::held::mark_read_revisions(result, versions))
+                    composed
+                        .over_budget
+                        .unwrap_or_else(|| crate::answer::served_len(&composed.served))
+                };
+                // The dependency fitter takes candidate data; native consumes
+                // its result back into a layer before any composition.
+                let mut body = answer.core();
+                crate::memory::ready::fit_under_ceiling(&mut body, &measure);
+                if let Some(traced) = traced.as_deref() {
+                    fit_run_histories(&mut body, traced, pages_history.then_some(offset), &measure);
+                }
+                let page = fit_recall(
+                    &mut body,
+                    if pages_history { 0 } else { offset - skipped },
+                    limit,
+                    Outside {
+                        before: skipped,
+                        after: left_over,
+                    },
+                    &measure,
+                );
+                native(body, page, false)
+            })
+        });
+        answer.charter_read_at = charter_read_at;
+        Ok(crate::held::mark_read_revisions(answer, versions))
     }
 
     /// **The one targeted read per wanted run.** `objects` already answered
@@ -4638,7 +4557,7 @@ impl Jojobot {
         &self,
         args: &RecallArgs,
         addresses: &[String],
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let details_asked = args.details.unwrap_or(false) || args.record_keys.is_some();
         if let Some(refusal) = selection_beside_records(args, addresses) {
             return memory_declined("recall", MemoryError::InvalidQuery(refusal));
@@ -4695,11 +4614,10 @@ impl Jojobot {
                 record[wire::OBJECT_RECORD_KEYS_LEFT_OUT] = serde_json::json!(left_out);
             }
         }
-        let selection = super::receipt_owner::TeachingSelection::answer(records_answer(
+        Ok(records_answer(
             answered,
             args.offset.map_or(0, |offset| offset as usize),
-        ));
-        json_result(&selection.before_delivery())
+        ))
     }
 }
 

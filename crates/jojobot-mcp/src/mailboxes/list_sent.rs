@@ -5,7 +5,6 @@
 
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
-use crate::memory::receipt_owner::TeachingSelection;
 use jojobot_domain::mailbox::visibility::MessageVisibility;
 
 /// How many messages come back when the caller does not say — the same twenty
@@ -59,8 +58,12 @@ pub struct ListSentArgs {
 }
 
 /// What a sender has sent, and where it got to — without touching any of it.
-#[tool_router(router = list_sent_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn list_sent_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new()
+            .with_route((Self::list_sent_tool_attr(), Self::list_sent))
+    }
+
     #[tool(
         description = "See the mail YOU have sent and where it got to — read-only, and it \
                        moves NOTHING: no state changes, nobody's delivery is taken, and the \
@@ -94,7 +97,7 @@ impl Jojobot {
     pub(crate) async fn list_sent(
         &self,
         Parameters(args): Parameters<ListSentArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // **Your own mail by default.** The sender is derived from the handle
         // now, so the caller does not have to remember what they called
         // themselves. Another sender's mail is scoped by the same per-message
@@ -345,8 +348,7 @@ impl Jojobot {
                     .then(|| how_to_read_bodies(selected));
                 frame.insert("how_to_read".into(), pointer.into());
             });
-        let selection = TeachingSelection::answer(Answer::new(core, vec![messages]));
-        json_result(&selection.before_delivery())
+        Ok(Answer::new(core, vec![messages]))
     }
 }
 
@@ -1629,7 +1631,7 @@ mod tests {
         sid: &str,
         limit: Option<u32>,
         offset: Option<u32>,
-    ) -> rmcp::model::CallToolResult {
+    ) -> Answer {
         jojobot
             .list_sent(Parameters(ListSentArgs {
                 limit,

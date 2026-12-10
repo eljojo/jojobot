@@ -49,14 +49,17 @@ pub struct ArchiveEntityArgs {
 }
 
 /// Archive an entity: out of every default read, reachable by handle.
-#[tool_router(router = archive_entity_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn archive_entity_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::archive_entity_tool_attr(), Self::archive_entity))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn archive_entity(
         &self,
         Parameters(args): Parameters<ArchiveEntityArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
         let caller = match self.identified_for_write(args.sid.as_deref()).await {
@@ -112,7 +115,7 @@ impl Jojobot {
             crate::answer::Difference::between("handle", Some(&args.handle), entity.id.as_str()),
         ));
         layers.extend(self.changed_on(&before, &entity.id).await.layers());
-        json_result(&super::receipt::composed_receipt(body, layers))
+        Ok(super::receipt::composed_receipt(body, layers))
     }
 }
 
@@ -129,7 +132,7 @@ impl Jojobot {
         handle: &EntityId,
         args: &ArchiveEntityArgs,
         session: &str,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // **The thing as it stands before the write**, for the receipt's account
         // of what the write changed.
         let before = self.as_it_stands(handle).await;
@@ -207,7 +210,7 @@ impl Jojobot {
         };
         layers.extend(resumed);
         layers.extend(changed.layers());
-        json_result(&super::receipt::composed_receipt(body, layers))
+        Ok(super::receipt::composed_receipt(body, layers))
     }
 }
 

@@ -44,7 +44,7 @@ pub(crate) fn dropped_by_a_fetch(args: &OrientArgs, what: &str) -> Vec<&'static 
 /// **The refusal for a fetch that carries boot arguments**, naming each one.
 /// The whole call is refused, because serving the body would leave the caller
 /// believing the rest had happened.
-pub(crate) fn dropped_by_a_fetch_refusal(args: &OrientArgs, what: &str) -> Option<CallToolResult> {
+pub(crate) fn dropped_by_a_fetch_refusal(args: &OrientArgs, what: &str) -> Option<Answer> {
     let dropped = dropped_by_a_fetch(args, what);
     if dropped.is_empty() {
         return None;
@@ -75,7 +75,7 @@ pub(crate) fn compaction_beside_a_fetch(what: &str) -> String {
 }
 
 /// **The refusal for a section asked for beside a bot**, live run or not.
-pub(crate) fn section_beside_bot_refusal() -> CallToolResult {
+pub(crate) fn section_beside_bot_refusal() -> Answer {
     misused(
         "reading a section and booting an identity are two calls: a fetch starts no \
                      session, so honouring `bot` here would hand you a body and no handle. \
@@ -99,7 +99,7 @@ impl Jojobot {
         bot: &EntityId,
         sid: Option<&str>,
         carried: &serde_json::Value,
-    ) -> Option<CallToolResult> {
+    ) -> Option<Answer> {
         match self.caller(sid) {
             Err(refusal) => return Some(refusal),
             Ok(Some(caller)) if caller.bot == *bot => {

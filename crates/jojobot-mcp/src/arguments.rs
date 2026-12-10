@@ -359,7 +359,7 @@ impl Jojobot {
     pub(crate) fn unimplemented_arguments(
         &self,
         request: &CallToolRequestParams,
-    ) -> Option<CallToolResult> {
+    ) -> Option<Answer> {
         let arguments = request.arguments.as_ref()?;
         // **A type's rule is not offered in this release** (rules 634 and 636). The
         // argument is no longer published, so the general refusal below would
@@ -441,10 +441,7 @@ impl Jojobot {
     /// gate above does: blocked, nothing written, what is missing and what the
     /// verb takes. It runs after that gate, so an argument the verb does not
     /// have is named first.
-    pub(crate) fn missing_arguments(
-        &self,
-        request: &CallToolRequestParams,
-    ) -> Option<CallToolResult> {
+    pub(crate) fn missing_arguments(&self, request: &CallToolRequestParams) -> Option<Answer> {
         let tool = self.tool_router.get(&request.name)?;
         let root = &tool.input_schema;
         let empty = serde_json::Map::new();
@@ -527,7 +524,7 @@ mod tests {
     }
 
     /// The advice a refusal carries, or a panic naming what came back instead.
-    fn advice(refusal: Option<CallToolResult>) -> String {
+    fn advice(refusal: Option<Answer>) -> String {
         let body = json_of(&refusal.expect("this call names an argument the verb does not have"));
         assert_eq!(body["status"], "blocked", "{body}");
         assert_eq!(body["wrote"], false, "{body}");

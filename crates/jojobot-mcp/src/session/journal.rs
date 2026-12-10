@@ -72,14 +72,17 @@ pub struct JournalArgs {
 
 /// Record one beat in this session's chronology, and optionally move what
 /// it says it is working on.
-#[tool_router(router = journal_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn journal_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::journal_tool_attr(), Self::journal))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn journal(
         &self,
         Parameters(args): Parameters<JournalArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let focus = args.focus.as_deref();
         let gate = self.registry.gate(&self.gate_key(Some(&args.sid)));
         let _serialized = gate.lock().await;
@@ -260,7 +263,7 @@ impl Jojobot {
                         ),
                     ));
                 }
-                return json_result(&composed_receipt(
+                return Ok(composed_receipt(
                     serde_json::json!({
                         "status": "uncertain",
                         "wrote": "unknown",
@@ -353,7 +356,7 @@ impl Jojobot {
                                 ),
                             ));
                         }
-                        return json_result(&composed_receipt(
+                        return Ok(composed_receipt(
                             serde_json::json!({
                                 "status": "partial",
                                 "wrote": true,
@@ -398,7 +401,7 @@ impl Jojobot {
                         ),
                     ));
                 }
-                return json_result(&composed_receipt(
+                return Ok(composed_receipt(
                     serde_json::json!({
                         "status": "partial",
                         "wrote": true,
@@ -473,7 +476,7 @@ impl Jojobot {
             self.what_a_beat_left_standing(&session).await,
         ));
         if self
-            .first_contact(crate::teaching::SESSION_ID_DOMAIN, Some(&caller))
+            .untaught(crate::teaching::SESSION_ID_DOMAIN, &caller)
             .await
         {
             layers.push(crate::teaching::session_id_layer(
@@ -481,7 +484,7 @@ impl Jojobot {
                 session.as_str(),
             ));
         }
-        json_result(&composed_receipt(body, layers))
+        Ok(composed_receipt(body, layers))
     }
 }
 

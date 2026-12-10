@@ -6,6 +6,7 @@
 mod descriptions;
 
 use super::*;
+use crate::answer::compose::Answer;
 
 /// Arguments to `read_mailbox`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -77,7 +78,7 @@ enum NoBox {
 }
 
 /// The refusal a read gets when there is no box behind its handle.
-fn no_box_for(attempted: &str, why: NoBox) -> CallToolResult {
+fn no_box_for(attempted: &str, why: NoBox) -> Answer {
     // **Which word the refusal wears is decided by why there is no box.**
     // Damage is a person's. A world that cannot be reached has no word yet: it
     // reads like a transient failure and may be damage, and which it is has
@@ -181,7 +182,7 @@ impl Jojobot {
     /// the listing this read walks — fetching the name here and the counts
     /// again a moment later would be two reads of one world that can
     /// disagree with each other.
-    pub(crate) async fn my_box(&self, sid: Option<&str>) -> Result<Mailbox, CallToolResult> {
+    pub(crate) async fn my_box(&self, sid: Option<&str>) -> Result<Mailbox, Answer> {
         let caller = match self.caller(sid) {
             Ok(Some(caller)) => caller,
             Ok(None) => return Err(no_box_for("", NoBox::Anonymous)),
@@ -221,14 +222,18 @@ impl Jojobot {
 
 /// Take delivery of everything unprocessed in the caller's own box.
 /// Take delivery of everything unprocessed in a box.
-#[tool_router(router = read_mailbox_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn read_mailbox_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new()
+            .with_route((Self::read_mailbox_tool_attr(), Self::read_mailbox))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn read_mailbox(
         &self,
         Parameters(args): Parameters<ReadMailboxArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let mine = match self.my_box(args.sid.as_deref()).await {
             Ok(mine) => mine,
             Err(refused) => return Ok(refused),
@@ -249,7 +254,7 @@ impl Jojobot {
         // worse than having no way to poll at all. The counts are read off the
         // listing `my_box` already walked; nothing else is called.
         if args.counts_only.unwrap_or(false) {
-            return read_answer(counted_json(&mine));
+            return Ok(Answer::new(counted_json(&mine), Vec::new()));
         }
         let name = mine.name;
         let archived = mine.counts.processed;
@@ -280,7 +285,6 @@ impl Jojobot {
             mailbox::Guarded::Written(delivery) => {
                 let (delivery, leftovers) = split_leftovers(delivery, new_only);
                 let mut rendered = delivery_json(&delivery, new_only);
-                rendered = with_layers(rendered, leftovers_layers(&leftovers));
                 // **An empty delivery names what it looked through.** Nothing
                 // waiting and nothing there are the same empty list without it.
                 // Added only to a delivery that came back empty.
@@ -308,8 +312,10 @@ impl Jojobot {
                 self.mark_other_runs(&mut rendered, &delivery, viewer.as_ref())
                     .await;
                 self.mark_replaces_seen(&mut rendered, &delivery).await;
-                let selection = delivery_selection(rendered, &delivery);
-                json_result(&selection.before_delivery())
+                let page = delivery_layer(&mut rendered, &delivery);
+                let mut layers = leftovers_layers(&leftovers);
+                layers.push(page);
+                Ok(Answer::new(rendered, layers))
             }
             mailbox::Guarded::Blocked {
                 attempted,
@@ -575,12 +581,13 @@ mod tests {
             .await
             .expect("charter ok");
 
-        let mut answered: rmcp::model::CallToolResponse = jojobot
+        let native = jojobot
             .read_mailbox(Parameters(read()))
             .await
-            .expect("read ok")
-            .into();
-        jojobot.add_status_bar(&mut answered, Some(&reader)).await;
+            .expect("read ok");
+        let answered = jojobot
+            .answer_call(native, Some(&reader), "read_mailbox", false)
+            .await;
         let rmcp::model::CallToolResponse::Complete(result) = answered else {
             panic!("a completed call");
         };
@@ -1726,7 +1733,7 @@ mod tests {
             );
         }
     }
-    async fn ask_box(jojobot: &Jojobot, sid: Option<String>) -> Result<CallToolResult, McpError> {
+    async fn ask_box(jojobot: &Jojobot, sid: Option<String>) -> Result<Answer, McpError> {
         jojobot
             .read_mailbox(Parameters(ReadMailboxArgs {
                 counts_only: None,

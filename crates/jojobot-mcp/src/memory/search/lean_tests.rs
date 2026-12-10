@@ -2,6 +2,7 @@ use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
 use jojobot_domain::memory::FactId;
+use serde_json::json;
 
 #[path = "setting_tests.rs"]
 mod setting_tests;
@@ -172,25 +173,67 @@ async fn answer(jojobot: &Jojobot, query: &str, sid: Option<String>) -> serde_js
 }
 
 async fn answer_args(jojobot: &Jojobot, args: SearchArgs) -> serde_json::Value {
-    let sid = args.sid.clone();
-    let result = jojobot
-        .search(Parameters(args))
-        .await
-        .expect("served search");
-    finished(jojobot, result, sid.as_deref()).await
+    let mut input = json!({
+        "query": args.query,
+        "kind": args.kind,
+        "status": args.status,
+        "provenance": args.provenance,
+        "standing": args.standing,
+        "subject": args.subject,
+        "edge": args.edge.map(|edge| json!({"shape": edge.shape, "object": edge.object})),
+        "answers_type": args.answers_type,
+        "fits_type": args.fits_type,
+        "include_mail": args.include_mail,
+        "include_links": args.include_links,
+        "include_history": args.include_history,
+        "limit": args.limit,
+        "offset": args.offset,
+        "details": args.details,
+        "review_marks": args.review_marks,
+        "clock": args.clock,
+        "reship": args.reship,
+        "sid": args.sid,
+    });
+    for key in ["answers_type", "fits_type"] {
+        if input[key].is_null() {
+            input.as_object_mut().unwrap().remove(key);
+        }
+    }
+    served_answer(jojobot, "search", input).await
 }
 
-async fn finished(
+async fn served_answer(
     jojobot: &Jojobot,
-    result: CallToolResult,
-    sid: Option<&str>,
+    verb: &str,
+    args: serde_json::Value,
 ) -> serde_json::Value {
-    let mut served: CallToolResponse = result.into();
-    jojobot.finish_unshaped(&mut served, sid).await;
-    let CallToolResponse::Complete(result) = served else {
-        panic!("complete answer")
-    };
-    json_of(&result)
+    use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
+
+    let request = serde_json::from_value(json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": verb, "arguments": args},
+    }))
+    .expect("a tool request");
+    let (transport, mut replies) =
+        rmcp::transport::OneshotTransport::<rmcp::RoleServer>::new(request);
+    let mut info = ClientInfo::new(
+        ClientCapabilities::default(),
+        Implementation::new("read-case", "0.0.1"),
+    );
+    info.protocol_version = ProtocolVersion::V_2024_11_05;
+    let server = rmcp::service::serve_directly(jojobot.clone(), transport, Some(info));
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(5), replies.recv())
+        .await
+        .expect("the tool response wait is bounded")
+        .expect("a tool response");
+    server.waiting().await.expect("the request ends");
+    let reply = serde_json::to_value(reply).expect("a JSON response");
+    serde_json::from_str(
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("an answer: {reply}")),
+    )
+    .expect("an answer body")
 }
 
 fn indexed(hits: Vec<Hit>) -> Jojobot {
@@ -557,22 +600,14 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
 
 #[tokio::test]
 async fn search_lean_part4_leaves_unrelated_held_news_for_the_next_answer() {
+    use crate::mailboxes::MarkProcessedArgs;
     use crate::mailboxes::testing::{counting_handler, owning, send};
-    use crate::mailboxes::{MarkProcessedArgs, ReadMailboxArgs};
     let (jojobot, _) = counting_handler();
     let sid = owning(&jojobot, "otto").await;
     owning(&jojobot, "gamma").await;
     let sent = send(&jojobot, "otto", "gamma", "the errand is ready").await;
     let id = sent["id"].as_str().unwrap().to_string();
-    let read = jojobot
-        .read_mailbox(Parameters(ReadMailboxArgs {
-            counts_only: None,
-            new_only: None,
-            sid: Some(sid.clone()),
-        }))
-        .await
-        .unwrap();
-    let read = finished(&jojobot, read, Some(&sid)).await;
+    let read = served_answer(&jojobot, "read_mailbox", json!({"sid": sid})).await;
     assert!(
         read["messages"]
             .as_array()
@@ -608,14 +643,12 @@ async fn search_lean_part4_leaves_unrelated_held_news_for_the_next_answer() {
     let searched = answer(&jojobot, "damper", Some(sid.clone())).await;
     assert!(searched.get("held_changed").is_none(), "{searched}");
     ensure(&jojobot, "person:alpha").await;
-    let read = jojobot
-        .recall(Parameters(crate::memory::recall::RecallArgs {
-            sid: Some(sid.clone()),
-            ..recall_args("person:alpha")
-        }))
-        .await
-        .unwrap();
-    let read = finished(&jojobot, read, Some(&sid)).await;
+    let read = served_answer(
+        &jojobot,
+        "recall",
+        json!({"sid": sid, "subject": "person:alpha", "facts": true}),
+    )
+    .await;
     assert!(
         read["held_changed"]
             .as_array()
@@ -636,14 +669,12 @@ async fn search_lean_part4_keeps_news_about_a_hits_parent_and_subject() {
     for home in ["person:alpha", "person:beta"] {
         let claim = capture_as(&jojobot, &other, capture_args(home, "damper before")).await;
         addresses.push(address_of(&claim));
-        let read = jojobot
-            .recall(Parameters(crate::memory::recall::RecallArgs {
-                sid: Some(sid.clone()),
-                ..recall_args(home)
-            }))
-            .await
-            .unwrap();
-        finished(&jojobot, read, Some(&sid)).await;
+        served_answer(
+            &jojobot,
+            "recall",
+            json!({"sid": sid, "subject": home, "facts": true}),
+        )
+        .await;
     }
     let shown = capture_as(
         &jojobot,
@@ -719,14 +750,12 @@ async fn search_lean_part4_keeps_news_about_an_entity_hits_parent() {
     )
     .await;
     let address = address_of(&claim);
-    let read = jojobot
-        .recall(Parameters(crate::memory::recall::RecallArgs {
-            sid: Some(sid.clone()),
-            ..recall_args("person:beta")
-        }))
-        .await
-        .unwrap();
-    finished(&jojobot, read, Some(&sid)).await;
+    served_answer(
+        &jojobot,
+        "recall",
+        json!({"sid": sid, "subject": "person:beta", "facts": true}),
+    )
+    .await;
     ensure(&jojobot, "person:alpha").await;
     let mut entity = jojobot
         .reads
@@ -925,6 +954,16 @@ async fn search_lean_part5_waiting_mail_is_independent_of_the_layer_budget() {
 
 #[tokio::test]
 async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
+    // A spawned transport does not inherit this component case's task-local budget.
+    async fn native_answer_args(jojobot: &Jojobot, args: SearchArgs) -> serde_json::Value {
+        let sid = args.sid.clone();
+        let answer = jojobot
+            .search(Parameters(args))
+            .await
+            .expect("search answers");
+        crate::harness::delivered(jojobot, answer, sid.as_deref(), "search").await
+    }
+
     let jojobot = handler_with(Arc::new(SpySearch::answering(vec![
         Hit::Prose {
             doc_id: "doc-alpha".into(),
@@ -943,7 +982,7 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
                 layers: usize::MAX,
                 ceiling: 1,
             }),
-            answer_args(
+            native_answer_args(
                 &jojobot,
                 SearchArgs {
                     query: Some("damper".into()),
@@ -971,7 +1010,7 @@ async fn search_lean_part5_keeps_a_cut_claims_teaching_unspent() {
                 layers: usize::MAX,
                 ..crate::answer::compose::Budget::of_setting(false)
             }),
-            answer_args(
+            native_answer_args(
                 &jojobot,
                 SearchArgs {
                     query: Some("damper".into()),

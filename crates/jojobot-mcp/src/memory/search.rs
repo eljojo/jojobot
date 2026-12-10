@@ -4,6 +4,7 @@
 //! the query and renders one ranked answer.
 
 use super::*;
+use crate::answer::compose::Answer;
 
 mod notes;
 pub use notes::not_listed_note;
@@ -324,20 +325,23 @@ fn next_coverage(coverage: Coverage) -> Option<Coverage> {
 pub(crate) use notes::coverage_notes;
 
 /// The front door: one ranked list over entities, facts and prose.
-#[tool_router(router = search_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn search_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new().with_route((Self::search_tool_attr(), Self::search))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn search(
         &self,
         Parameters(args): Parameters<SearchArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         self.search_inner(args)
             .await
             .map(crate::held::search_answer)
     }
 
-    async fn search_inner(&self, args: SearchArgs) -> Result<CallToolResult, McpError> {
+    async fn search_inner(&self, args: SearchArgs) -> Result<Answer, McpError> {
         // Resolved before the query is built — see [`Jojobot::attributable`].
         // This verb publishes a `sid` and says it is what tells jojobot who is
         // asking, so a handle that addresses nothing is refused rather than
@@ -612,7 +616,7 @@ impl Jojobot {
                 && query.edge.is_none()
                 && query.fits_type.is_none();
             if only_narrowing && declared.origin == jojobot_domain::memory::types::Origin::Shipped {
-                teaching_notes.push(crate::memory::receipt_owner::TeachingNote::new(
+                teaching_notes.push(crate::answer::compose::TeachingNote::new(
                     "empty_type_note",
                     crate::teaching::EMPTY_SHIPPED_TYPE_DOMAIN,
                     crate::teaching::empty_shipped_type_teaching(&declared.name),
@@ -621,7 +625,7 @@ impl Jojobot {
             }
         }
         // Said as notes of the composed answer, so the budget ranks them.
-        let displaced_notes: Vec<crate::answer::compose::Layer> = type_displaced
+        let mut displaced_notes: Vec<crate::answer::compose::Layer> = type_displaced
             .iter()
             .enumerate()
             .flat_map(|(at, (wanted, displaced))| {
@@ -637,7 +641,7 @@ impl Jojobot {
             .collect();
         // **Whether the claims this answer renders carry their details**: only
         // when the call asked.
-        crate::answer::write_legacy_layers(&mut body, saving.explain_layers());
+        displaced_notes.extend(saving.explain_layers());
         let details_asked = args.details.unwrap_or(false);
         let rendered: Vec<serde_json::Value> = hits
             .iter()
@@ -694,7 +698,7 @@ impl Jojobot {
             .iter()
             .map(|hit| matches!(hit, Hit::Fact { fact, .. } if fact.happened_at.is_none()))
             .collect();
-        let selection = notes::selection(
+        Ok(notes::selection(
             body,
             teaching_notes,
             displaced_notes,
@@ -704,22 +708,7 @@ impl Jojobot {
                 fallbacks,
                 hits,
             },
-        );
-        let deferred = crate::write_receipts::defer_selection(selection.clone());
-        let body = if deferred {
-            selection
-                .candidates()
-                .expect("a search answer is an object")
-        } else if let Some(caller) = &asking {
-            self.deliver_teaching_selection(selection, caller).await
-        } else {
-            selection.untracked()
-        };
-        // Only the selected answer enters the caller's shown ledger.
-        if !deferred && let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
-            self.registry.note_shown(caller.sid.as_str(), &body);
-        }
-        json_result(&body)
+        ))
     }
 }
 
@@ -1231,16 +1220,15 @@ mod tests {
 
     /// An answer of exactly `n` hits, from a session that is `sid`.
     async fn searched_with(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
-        json_of(
-            &jojobot
-                .search(Parameters(SearchArgs {
-                    query: Some("committee meets".into()),
-                    sid: Some(sid.into()),
-                    ..search_args()
-                }))
-                .await
-                .expect("search ok"),
-        )
+        let answer = jojobot
+            .search(Parameters(SearchArgs {
+                query: Some("committee meets".into()),
+                sid: Some(sid.into()),
+                ..search_args()
+            }))
+            .await
+            .expect("search ok");
+        delivered(jojobot, answer, Some(sid), "search").await
     }
 
     fn carries_the_notes(body: &serde_json::Value) -> bool {
@@ -2532,11 +2520,15 @@ mod tests {
             (
                 "the note on a write receipt whose fold is behind",
                 {
-                    let mut receipt = serde_json::json!({});
-                    crate::answer::write_legacy_layers(
-                        &mut receipt,
-                        crate::answer::fold_behind_layers(Behind::Stale),
-                    );
+                    let receipt = crate::answer::compose::compose(
+                        &crate::Answer::new(
+                            serde_json::json!({}),
+                            crate::answer::fold_behind_layers(Behind::Stale),
+                        ),
+                        crate::settings::budget(),
+                        &Default::default(),
+                    )
+                    .served;
                     receipt["fold"]["note"].as_str().map(str::to_string)
                 },
                 "recall",
@@ -3253,7 +3245,7 @@ mod tests {
                 )
             }
         };
-        jojobot
+        let answer = jojobot
             .search(Parameters(SearchArgs {
                 query: Some("wharf".into()),
                 sid: Some(sid.clone()),
@@ -3261,6 +3253,7 @@ mod tests {
             }))
             .await
             .expect("search ok");
+        delivered(&jojobot, answer, Some(&sid), "search").await;
 
         let unasked = create(quiet).await;
         assert!(
@@ -3376,7 +3369,7 @@ mod tests {
     /// One call of `search` over scripted hits, read as the body it served.
     async fn searched_over(hits: Vec<Hit>, limit: u32, offset: u32) -> serde_json::Value {
         let handler = handler_with(Arc::new(SpySearch::answering(hits)));
-        let mut answer = handler
+        let answer = handler
             .search(Parameters(SearchArgs {
                 query: Some("kiln".into()),
                 limit: Some(limit),
@@ -3384,9 +3377,10 @@ mod tests {
                 ..search_args()
             }))
             .await
-            .expect("search ok")
-            .into();
-        handler.finish(&mut answer, None, false).await;
+            .expect("search ok");
+        let answer = handler
+            .finish_answer(answer, None, "search", false, false)
+            .await;
         let crate::CallToolResponse::Complete(answer) = answer else {
             panic!("a complete search answer")
         };

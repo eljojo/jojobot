@@ -13,7 +13,7 @@ use crate::*;
 /// **The refusal of a write over a run the store cannot read**: `person`. The
 /// store answered and what it holds does not parse, so the same call meets the
 /// same damage. The field is named; the damaged cell is not.
-pub(crate) fn run_unreadable(card: &SessionId, why: &str) -> CallToolResult {
+pub(crate) fn run_unreadable(card: &SessionId, why: &str) -> Answer {
     tracing::warn!(run = %card, why, "a run could not be read to judge a write");
 
     crate::answer::refuse(
@@ -35,7 +35,7 @@ pub(crate) fn board_unread(
     e: &SessionError,
     bot: &EntityId,
     note: &str,
-) -> Result<serde_json::Value, CallToolResult> {
+) -> Result<serde_json::Value, Answer> {
     if let SessionError::Unreadable { what } = e {
         tracing::warn!(%bot, what, "a run of the bot could not be read to list its runs");
 
@@ -54,7 +54,7 @@ pub(crate) fn board_unread(
 }
 
 /// The refusal of a write whose run's window could not be judged: `retry`.
-pub(crate) fn window_unjudged(card: &SessionId, what: &str) -> CallToolResult {
+pub(crate) fn window_unjudged(card: &SessionId, what: &str) -> Answer {
     crate::answer::refuse(
         "WindowUnjudged",
         crate::answer::WayForward::retry(format!(
@@ -131,10 +131,7 @@ impl Jojobot {
     /// will not end, refuses the write that asked, because a write let through
     /// either way lands after the window closed. Stored damage needs a person;
     /// a read or clear that fails can be retried.
-    pub(crate) async fn end_a_lapsed_window(
-        &self,
-        card: &SessionId,
-    ) -> Result<bool, CallToolResult> {
+    pub(crate) async fn end_a_lapsed_window(&self, card: &SessionId) -> Result<bool, Answer> {
         // A run the store holds no record of has no window to judge.
         Ok(self
             .wrapped_run_for_write(card)
@@ -153,7 +150,7 @@ impl Jojobot {
     pub(crate) async fn wrapped_run_for_write(
         &self,
         card: &SessionId,
-    ) -> Result<Option<(Run, bool)>, CallToolResult> {
+    ) -> Result<Option<(Run, bool)>, Answer> {
         let named = jojobot_domain::log::SessionCardId(card.as_str().to_string());
         let read = self.session_log.read(|view| {
             // A run that is not wrapped is judged by its state alone, so a write on a live run
@@ -192,7 +189,7 @@ impl Jojobot {
         &self,
         card: &SessionId,
         session: &Run,
-    ) -> Result<bool, CallToolResult> {
+    ) -> Result<bool, Answer> {
         if !session.window_lapsed_at(self.clock().now()) {
             return Ok(false);
         }

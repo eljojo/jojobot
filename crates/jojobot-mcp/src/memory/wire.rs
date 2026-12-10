@@ -460,6 +460,8 @@ pub(crate) fn fact_receipt_json(
     kinds: &jojobot_domain::memory::kinds::KindSet,
     fact: &Fact,
     as_of: jiff::civil::Date,
+    single_receipt: bool,
+    layers: &mut Vec<crate::answer::compose::Layer>,
 ) -> serde_json::Value {
     const HOW: &str = "you wrote this claim. recall the subject to read it back, with its \
                        records and their addresses.";
@@ -468,7 +470,7 @@ pub(crate) fn fact_receipt_json(
     // already knows whether it was a correction, and recall is where the
     // signal lives.
     let mut body = fact_json(fact, as_of, None);
-    if crate::write_receipts::single_write() {
+    if single_receipt {
         let mentions = jojobot_domain::memory::mention::served_names(
             kinds,
             &fact.content,
@@ -509,6 +511,13 @@ pub(crate) fn fact_receipt_json(
             fields.insert("sets".into(), serde_json::Value::Null);
             fields.insert("sets_elided".into(), true.into());
             fields.insert("sets_count".into(), set_count.into());
+        }
+    }
+    if single_receipt {
+        for name in ["how_to_read", "stale_note"] {
+            if let Some(note) = body.as_object_mut().expect("a claim receipt").remove(name) {
+                layers.push(crate::answer::receipt_note(name, note));
+            }
         }
     }
     body
@@ -841,12 +850,12 @@ mod tests {
         fact.sets.insert("ghost".to_string());
         let day = jiff::civil::date(2026, 10, 11);
         let kinds = jojobot_domain::memory::kinds::KindSet::shipped();
-        let receipt = fact_receipt_json(&kinds, &fact, day);
+        let receipt = fact_receipt_json(&kinds, &fact, day, false, &mut Vec::new());
         assert_eq!(receipt["fields_count"], 1, "{receipt}");
         assert!(receipt.get("sets_count").is_none(), "{receipt}");
         // …and one that does hold a setting counts it.
         fact.fields.insert("hat".to_string(), "red".to_string());
-        let held = fact_receipt_json(&kinds, &fact, day);
+        let held = fact_receipt_json(&kinds, &fact, day, false, &mut Vec::new());
         assert_eq!(held["fields_count"], 1, "{held}");
         assert_eq!(held["sets_count"], 1, "{held}");
     }

@@ -102,11 +102,13 @@ impl Jojobot {
         source: &Fact,
         day: Date,
         error: MemoryError,
-    ) -> Result<CallToolResult, McpError> {
+        input: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Result<Answer, McpError> {
         let word = super::declined::memory_fix_by(&error);
         let reads = super::reads_left::ReadsLeft::default();
         let kinds = reads.kinds(&self.reads).await;
-        let mut body = fact_receipt_json(&kinds, source, day);
+        let mut layers = Vec::new();
+        let mut body = fact_receipt_json(&kinds, source, day, true, &mut layers);
         reads.note(&mut body);
         body["schedule_not_written"] = format!(
             "Your claim landed at {}, but the computed schedule was not written: {error}",
@@ -130,7 +132,7 @@ impl Jojobot {
             None => crate::answer::WayForward::memory_store_failure(how),
         };
         way.write_into(&mut body);
-        json_result(&body)
+        Ok(super::receipt_core::answer("capture", input, body, layers))
     }
 }
 
@@ -147,7 +149,7 @@ mod unread_kinds_schedule {
         let error = || MemoryError::Store("the schedule write failed".into());
         let well = json_of(
             &healthy
-                .check_in_schedule_not_written(&fact, fact.recorded_at, error())
+                .check_in_schedule_not_written(&fact, fact.recorded_at, error(), None)
                 .await
                 .unwrap(),
         );
@@ -158,7 +160,7 @@ mod unread_kinds_schedule {
         );
         let told = json_of(
             &blind
-                .check_in_schedule_not_written(&fact, fact.recorded_at, error())
+                .check_in_schedule_not_written(&fact, fact.recorded_at, error(), None)
                 .await
                 .unwrap(),
         );

@@ -4,7 +4,6 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::documents::{live_sections, section_text};
-use super::receipt_owner::TeachingSelection;
 use super::*;
 use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier};
 use jojobot_domain::memory::document;
@@ -35,8 +34,12 @@ pub struct ReadDocumentArgs {
 }
 
 /// Read a document as one markdown page, or as many parts as it takes.
-#[tool_router(router = read_document_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn read_document_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new()
+            .with_route((Self::read_document_tool_attr(), Self::read_document))
+    }
+
     #[tool(
         description = "Read a document as markdown: its live sections joined in order, byte \
                        for byte as they were put, as one markdown string, with the `addresses` \
@@ -56,7 +59,7 @@ impl Jojobot {
     pub(crate) async fn read_document(
         &self,
         Parameters(args): Parameters<ReadDocumentArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let caller = match self.caller(args.sid.as_deref()) {
             Ok(caller) => caller,
             Err(refused) => return Ok(refused),
@@ -192,7 +195,6 @@ impl Jojobot {
                 fields.remove("next_offset");
             }
         });
-        let body = TeachingSelection::answer(Answer::new(body, vec![page])).before_delivery();
-        json_result(&body)
+        Ok(Answer::new(body, vec![page]))
     }
 }

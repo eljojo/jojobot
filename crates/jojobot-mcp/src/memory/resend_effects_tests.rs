@@ -28,7 +28,7 @@ async fn sent_under_an_id<F, Fut>(
 ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData>
 where
     F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<rmcp::model::CallToolResult, rmcp::ErrorData>>,
+    Fut: std::future::Future<Output = Result<crate::Answer, rmcp::ErrorData>>,
 {
     let params = rmcp::model::CallToolRequestParams::new(verb).with_arguments(
         serde_json::json!({ "request_id": id })
@@ -41,12 +41,15 @@ where
         crate::request::Begun::Repeat(receipt) => return Ok(receipt),
         _ => panic!("the id is new, only partly written, or spent"),
     };
-    let ran = jojobot_domain::request::within(scope.clone(), call()).await;
-    if let Ok(answered) = &ran {
-        let complete = rmcp::model::CallToolResponse::Complete(answered.clone());
-        let _ = jojobot.end_request(&scope, &complete).await;
-    }
-    ran
+    let answer = jojobot_domain::request::within(scope.clone(), call()).await?;
+    let complete = jojobot
+        .answer_call(answer, Some(TEST_SID), verb, false)
+        .await;
+    let _ = jojobot.end_request(&scope, &complete).await;
+    let rmcp::model::CallToolResponse::Complete(result) = complete else {
+        panic!("the call completes");
+    };
+    Ok(result)
 }
 
 /// What the bot holds under `working_on`, or none.

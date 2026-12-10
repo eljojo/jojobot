@@ -33,14 +33,17 @@ pub struct WrapSessionArgs {
 }
 
 /// End the session, telling its story into its own chronology.
-#[tool_router(router = wrap_session_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn wrap_session_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::wrap_session_tool_attr(), Self::wrap_session))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn wrap_session(
         &self,
         Parameters(args): Parameters<WrapSessionArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let gate = self.registry.gate(&self.gate_key(Some(&args.sid)));
         let _serialized = gate.lock().await;
         let caller = match self.identified(Some(&args.sid)) {
@@ -348,7 +351,7 @@ impl Jojobot {
                 ),
             }
         }
-        json_result(&crate::memory::receipt::composed_receipt(receipt, layers))
+        Ok(crate::memory::receipt::composed_receipt(receipt, layers))
     }
 }
 
@@ -1958,6 +1961,7 @@ mod tests {
             json_of(
                 &jojobot
                     .update_entity(Parameters(UpdateEntityArgs {
+                        receipt_input: None,
                         reviewed: None,
                         request_id: None,
                         handle: "bot:gamma".into(),

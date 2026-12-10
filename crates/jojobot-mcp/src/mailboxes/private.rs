@@ -16,11 +16,12 @@
 //! the text it exists to keep.
 
 use super::*;
+use crate::answer::compose::Answer;
 use crate::orientation::instance_zone::OperatorIs;
 
 use jojobot_domain::memory::OPERATOR_POSTERS;
 
-fn operator_record_unreadable(addressee: &EntityId) -> CallToolResult {
+fn operator_record_unreadable(addressee: &EntityId) -> Answer {
     blocked_body(
         "OperatorsBox",
         addressee,
@@ -38,7 +39,7 @@ impl Jojobot {
         &self,
         actor: &jojobot_domain::actor::Actor,
         recipient: &post_message::write::Recipient,
-    ) -> Result<Option<CallToolResult>, McpError> {
+    ) -> Result<Option<Answer>, McpError> {
         let Some(bot) = actor.bot().filter(|_| recipient.to_the_operator) else {
             return Ok(None);
         };
@@ -160,7 +161,7 @@ impl Jojobot {
         &self,
         id: &MessageId,
         located: Option<&Message>,
-    ) -> Result<Option<CallToolResult>, mailbox::MailboxError> {
+    ) -> Result<Option<Answer>, mailbox::MailboxError> {
         Ok(match located {
             Some(message) => match self.box_standing(&message.mailbox).await? {
                 BoxStanding::Bot => None,
@@ -178,7 +179,7 @@ impl Jojobot {
 /// **The refusal for a message in a person's box.** It names the message the
 /// caller gave and nothing about it: not the box, not the sender, not the
 /// subject, not whether it exists as mail.
-pub(crate) fn private_box(id: &MessageId) -> CallToolResult {
+pub(crate) fn private_box(id: &MessageId) -> Answer {
     let how_to_proceed: WayForward = format!(
         "Nothing was delivered and nothing moved. Message '{id}' is not one any bot reads. \
          Mail written to a person is read by that person alone, on a surface that is not this \
@@ -198,7 +199,7 @@ pub(crate) fn private_box(id: &MessageId) -> CallToolResult {
 /// **The refusal for a message whose box the board did not list.** The box was
 /// renamed while the call ran, so nothing could say whether a person owns it.
 /// It names the message the caller gave and nothing about it.
-pub(crate) fn box_moved(id: &MessageId) -> CallToolResult {
+pub(crate) fn box_moved(id: &MessageId) -> Answer {
     let how_to_proceed = WayForward::retry(format!(
         "Nothing was delivered and nothing moved. The box that message '{id}' sits in changed \
          its name while this call ran, so it could not be judged. Send the same call again."
@@ -222,7 +223,7 @@ impl Jojobot {
     pub(crate) async fn refuses_a_non_person_operator(
         &self,
         addressee: &EntityId,
-    ) -> Option<CallToolResult> {
+    ) -> Option<Answer> {
         if addressee.kind() == Some(EntityKind::PERSON) {
             return None;
         }
@@ -251,7 +252,7 @@ impl Jojobot {
     pub(crate) async fn operator_box_destination(
         &self,
         addressee: &EntityId,
-    ) -> Result<(mailbox::MailboxName, bool), CallToolResult> {
+    ) -> Result<(mailbox::MailboxName, bool), Answer> {
         let operator = match crate::orientation::instance_zone::operator_of(&self.reads).await {
             Ok(operator) => operator,
             Err(e) => {
@@ -337,7 +338,7 @@ impl Jojobot {
     pub(crate) async fn operators_box(
         &self,
         addressee: &EntityId,
-    ) -> Result<mailbox::MailboxName, CallToolResult> {
+    ) -> Result<mailbox::MailboxName, Answer> {
         let (name, missing) = self.operator_box_destination(addressee).await?;
         if !missing {
             return Ok(name);

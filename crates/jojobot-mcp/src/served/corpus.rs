@@ -482,7 +482,7 @@ fn teachings(doc: &mut Doc) {
 
 /// **A refusal as the caller is answered**: the body of a blocked answer, or
 /// the message and data of a protocol error.
-fn answered(result: Result<rmcp::model::CallToolResult, rmcp::ErrorData>) -> String {
+fn answered(result: Result<crate::Answer, rmcp::ErrorData>) -> String {
     match result {
         Ok(result) => pretty(&json_of(&result)),
         Err(error) => format!(

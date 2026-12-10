@@ -39,7 +39,7 @@ async fn two_accounts_of_one_evening_and_the_receipt_that_says_both_stand() {
         )
         .await;
     assert_eq!(first.json()["success"], true);
-    // The write receipt trims `postcondition` (write_receipts trim_record), so
+    // The write receipt trims `postcondition` (receipt_core::trim_record), so
     // this absence goes red if the trim is dropped.
     assert!(
         first.json().get("postcondition").is_none(),

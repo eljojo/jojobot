@@ -48,14 +48,17 @@ pub struct SetCharterArgs {
 }
 
 /// Write a bot's charter — the prose layer of its own page.
-#[tool_router(router = set_charter_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn set_charter_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::set_charter_tool_attr(), Self::set_charter))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn set_charter(
         &self,
         Parameters(args): Parameters<SetCharterArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
         let caller = match self.identified_for_write(args.sid.as_deref()).await {
@@ -115,7 +118,7 @@ impl Jojobot {
         layers.extend(resumed);
         layers.extend(changed.layers());
         reads.note(&mut body);
-        json_result(&super::receipt::composed_receipt(body, layers))
+        Ok(super::receipt::composed_receipt(body, layers))
     }
 }
 
@@ -173,7 +176,7 @@ impl Jojobot {
         bot: &EntityId,
         prose: &str,
         by_session: Option<&str>,
-    ) -> Result<Result<WrittenCharter, CallToolResult>, McpError> {
+    ) -> Result<Result<WrittenCharter, Answer>, McpError> {
         // **A charter is a bot's to rewrite and the operator's.** An app is
         // granted none, and the operator and the system write none here yet.
         let Actor::Bot(author) = actor else {

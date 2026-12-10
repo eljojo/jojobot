@@ -124,13 +124,13 @@ fn decode<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T, String>
     serde_json::from_value(arguments).map_err(|error| error.to_string())
 }
 
-fn body(result: rmcp::model::CallToolResult) -> Result<Value, String> {
-    if let Some(value) = result.structured_content {
-        return Ok(value);
-    }
-    let text = result.content.iter().find_map(|block| block.as_text());
-    serde_json::from_str(&text.ok_or("the query returned no JSON")?.text)
-        .map_err(|error| error.to_string())
+fn body(result: crate::Answer) -> Result<Value, String> {
+    Ok(crate::answer::compose::compose(
+        &result,
+        crate::settings::budget(),
+        &std::collections::BTreeSet::new(),
+    )
+    .served)
 }
 
 #[cfg(test)]

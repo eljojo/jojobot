@@ -40,8 +40,12 @@ pub struct ListEntitiesArgs {
 }
 
 /// Every entity jojobot knows, optionally narrowed to one kind.
-#[tool_router(router = list_entities_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn list_entities_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new()
+            .with_route((Self::list_entities_tool_attr(), Self::list_entities))
+    }
+
     #[tool(
         description = "List the entities jojobot knows, optionally narrowed to one kind and/or \
                        to one entity's DIRECT children (`parent`) — the inventory. Use it to \
@@ -64,7 +68,7 @@ impl Jojobot {
     pub(crate) async fn list_entities(
         &self,
         Parameters(args): Parameters<ListEntitiesArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Resolved before the read runs — see [`Jojobot::attributable`]. This
         // verb publishes a `sid` and says it is what tells jojobot who is
         // asking, so a handle that addresses nothing is refused rather than
@@ -171,20 +175,7 @@ impl Jojobot {
             },
         )
         .with_count("count");
-        let selection =
-            super::receipt_owner::TeachingSelection::answer(Answer::new(core, vec![page]));
-        let deferred = crate::write_receipts::defer_selection(selection.clone());
-        let body = if deferred {
-            selection
-                .candidates()
-                .expect("an inventory answer is an object")
-        } else {
-            selection.untracked()
-        };
-        if !deferred && let Ok(Some(caller)) = self.caller(args.sid.as_deref()) {
-            self.registry.note_shown(caller.sid.as_str(), &body);
-        }
-        json_result(&body)
+        Ok(Answer::new(core, vec![page]))
     }
 }
 
@@ -193,6 +184,28 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
+
+    #[tokio::test]
+    async fn s7_inventory_handler_defers_composition() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let handler = handler();
+        let count: &'static AtomicUsize = Box::leak(Box::new(AtomicUsize::new(0)));
+        let setting = crate::settings::TokenSaving::with_budget(
+            crate::answer::compose::Budget::of_setting(false),
+        )
+        .with_composition_counter(Some(count));
+        let args = serde_json::from_value(serde_json::json!({})).expect("inventory arguments");
+        let _answer = crate::settings::CALL_BUDGET
+            .scope(setting, handler.list_entities(Parameters(args)))
+            .await
+            .expect("the inventory read answers");
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            0,
+            "the handler leaves composition to dispatch",
+        );
+    }
 
     /// A `recall` call naming nothing but a subject — the direct door.
     fn of_subject(subject: &str) -> RecallArgs {
@@ -297,17 +310,21 @@ mod tests {
                     layers: 2400,
                     ceiling: 20,
                 }),
-                jojobot.list_entities(Parameters(ListEntitiesArgs {
-                    kind: None,
-                    parent: None,
-                    offset: None,
-                    sid: None,
-                    reship: None,
-                })),
+                async {
+                    let answer = jojobot
+                        .list_entities(Parameters(ListEntitiesArgs {
+                            kind: None,
+                            parent: None,
+                            offset: None,
+                            sid: None,
+                            reship: None,
+                        }))
+                        .await
+                        .expect("list_entities ok");
+                    delivered(&jojobot, answer, None, "list_entities").await
+                },
             )
-            .await
-            .expect("list_entities ok");
-        let body = json_of(&body);
+            .await;
         assert_eq!(body["entities"].as_array().map(Vec::len), Some(1), "{body}");
         assert!(body[OVER_BUDGET_KEY].is_u64(), "{body}");
         assert!(body["not_shown"].is_object(), "{body}");

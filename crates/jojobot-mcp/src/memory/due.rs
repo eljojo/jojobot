@@ -348,7 +348,7 @@ impl Jojobot {
         verb: &str,
         subject: &EntityId,
         caller: &crate::caller::Caller,
-    ) -> Option<CallToolResult> {
+    ) -> Option<Answer> {
         self.end_what_is_owed_by(verb, subject, &caller.bot, Some(caller.sid.as_str()))
             .await
     }
@@ -359,7 +359,7 @@ impl Jojobot {
         subject: &EntityId,
         author: &EntityId,
         by_session: Option<&str>,
-    ) -> Option<CallToolResult> {
+    ) -> Option<Answer> {
         let cleared = self
             .clear_stored_due_moment(subject, author, by_session)
             .await;
@@ -390,7 +390,7 @@ impl Jojobot {
         subject: &EntityId,
         author: &EntityId,
         by_session: Option<&str>,
-    ) -> Option<CallToolResult> {
+    ) -> Option<Answer> {
         match &mode.ends_later {
             Some(later) => {
                 later.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -718,7 +718,7 @@ impl Jojobot {
         subject: &EntityId,
         sent: &std::collections::BTreeMap<String, String>,
         cleared: &[String],
-    ) -> Option<CallToolResult> {
+    ) -> Option<Answer> {
         // **The keys as the store keeps them**: it trims a key on write, so a
         // padded spelling is the same key here.
         let sent: std::collections::BTreeMap<String, String> = sent

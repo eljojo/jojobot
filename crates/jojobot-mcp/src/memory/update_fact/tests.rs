@@ -4,6 +4,27 @@ use crate::memory::recall::FollowArgs;
 use crate::memory::testing::*;
 use crate::session::testing::journal_entry;
 
+async fn captured_and_delivered(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::Value {
+    ensure(jojobot, &args.subject).await;
+    if let Some(object) = args.object.as_deref() {
+        ensure(jojobot, object).await;
+    }
+    let sid = args.sid.clone();
+    let answer = jojobot.capture(Parameters(args)).await.expect("capture ok");
+    let body = delivered(jojobot, answer, sid.as_deref(), "capture").await;
+    assert_ne!(body["status"], "blocked", "the guard blocked: {body}");
+    body
+}
+
+async fn updated_and_delivered(jojobot: &Jojobot, args: UpdateFactArgs) -> serde_json::Value {
+    let sid = args.sid.clone();
+    let answer = jojobot
+        .update_fact(Parameters(args))
+        .await
+        .expect("update ok");
+    delivered(jojobot, answer, sid.as_deref(), "update_fact").await
+}
+
 /// 🚨 **A rewrite says what it did NOT destroy**, because a caller that
 /// does not know keeps its hands off.
 ///
@@ -1883,7 +1904,7 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
     );
     let acting = sid_of(&booted).expect("a handle");
 
-    let captured = capture_ok(
+    let captured = captured_and_delivered(
         &jojobot,
         CaptureArgs {
             sid: Some(acting.clone()),
@@ -1894,18 +1915,17 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
     let address = address_of(&captured);
 
     // A different day: the sentence names both.
-    let differing = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("the club meets on Wednesdays".into()),
-                recorded_at: Some("2026-03-01".into()),
-                sid: Some(acting.clone()),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
+    let differing = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            provenance: Some("inference".to_string()),
+            content: Some("the club meets on Wednesdays".into()),
+            recorded_at: Some("2026-03-01".into()),
+            sid: Some(acting.clone()),
+            ..update_args(&address)
+        },
+    )
+    .await;
     let note = differing["recorded_at_note"]
         .as_str()
         .unwrap_or_else(|| panic!("a sentence naming both days: {differing}"));
@@ -1915,48 +1935,45 @@ async fn the_update_receipt_names_a_recorded_at_that_differs_from_the_runs_day()
     );
 
     // The same day as the run: silent.
-    let same = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("the club meets on Thursdays".into()),
-                recorded_at: Some("2026-03-15".into()),
-                sid: Some(acting.clone()),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
+    let same = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            provenance: Some("inference".to_string()),
+            content: Some("the club meets on Thursdays".into()),
+            recorded_at: Some("2026-03-15".into()),
+            sid: Some(acting.clone()),
+            ..update_args(&address)
+        },
+    )
+    .await;
     assert!(same["recorded_at_note"].is_null(), "{same}");
 
     // No explicit day at all: silent.
-    let omitted = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("the club meets on Fridays".into()),
-                sid: Some(acting.clone()),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
+    let omitted = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            provenance: Some("inference".to_string()),
+            content: Some("the club meets on Fridays".into()),
+            sid: Some(acting.clone()),
+            ..update_args(&address)
+        },
+    )
+    .await;
     assert!(omitted["recorded_at_note"].is_null(), "{omitted}");
 
     // A run with no stated day — `update_args`'s own default sid, bound
     // to no day by `writing_as` — is silent even naming a day that would
     // otherwise disagree.
-    let no_stated_day = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                provenance: Some("inference".to_string()),
-                content: Some("the club meets on Saturdays".into()),
-                recorded_at: Some("2026-01-01".into()),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
+    let no_stated_day = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            provenance: Some("inference".to_string()),
+            content: Some("the club meets on Saturdays".into()),
+            recorded_at: Some("2026-01-01".into()),
+            ..update_args(&address)
+        },
+    )
+    .await;
     assert!(
         no_stated_day["recorded_at_note"].is_null(),
         "{no_stated_day}"
@@ -3106,22 +3123,22 @@ async fn an_edit_starring_a_rule_into_full_seats_is_refused_naming_the_seated() 
 #[tokio::test]
 async fn a_field_that_shadows_update_facts_own_argument_is_taught_once() {
     let jojobot = handler();
-    let captured = capture_ok(&jojobot, capture_args("alpha", "the club meets Tuesdays")).await;
+    let captured =
+        captured_and_delivered(&jojobot, capture_args("alpha", "the club meets Tuesdays")).await;
     let address = address_of(&captured);
 
-    let shadowing = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: Some(
-                    [("status".to_string(), "retired".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
+    let shadowing = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            sets: Some(
+                [("status".to_string(), "retired".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..update_args(&address)
+        },
+    )
+    .await;
     assert!(
         shadowing["teaching"]
             .as_array()
@@ -3133,22 +3150,21 @@ async fn a_field_that_shadows_update_facts_own_argument_is_taught_once() {
         "a field shadowing update_fact's own status argument is taught: {shadowing}"
     );
 
-    let second = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: Some(
-                    [("status".to_string(), "retired".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                keep: None,
-                content: Some("the club meets Wednesdays".into()),
-                provenance: Some("inference".to_string()),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
+    let second = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            sets: Some(
+                [("status".to_string(), "retired".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            keep: None,
+            content: Some("the club meets Wednesdays".into()),
+            provenance: Some("inference".to_string()),
+            ..update_args(&address)
+        },
+    )
+    .await;
     assert!(
         !second["teaching"]
             .as_array()
@@ -3234,7 +3250,7 @@ async fn an_edited_field_equal_to_todays_default_is_named_in_the_receipt() {
     let subject = EntityId::person("person:milhouse");
     let jojobot = handler_field_provisioned(subject, "one_liner", "The disposable implementer.");
     ensure(&jojobot, "person:milhouse").await;
-    let posted = capture_ok(
+    let posted = captured_and_delivered(
         &jojobot,
         capture_args("person:milhouse", "milhouse's own record"),
     )
@@ -3244,22 +3260,21 @@ async fn an_edited_field_equal_to_todays_default_is_named_in_the_receipt() {
         .expect("a capture receipt carries its own address")
         .to_string();
 
-    let echoing = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: Some(
-                    [(
-                        "one_liner".to_string(),
-                        "The disposable implementer.".to_string(),
-                    )]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
+    let echoing = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            sets: Some(
+                [(
+                    "one_liner".to_string(),
+                    "The disposable implementer.".to_string(),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+            ..update_args(&address)
+        },
+    )
+    .await;
     let notes = echoing["echoes_defaults"]
         .as_array()
         .expect("an array of notes");
@@ -3272,19 +3287,18 @@ async fn an_edited_field_equal_to_todays_default_is_named_in_the_receipt() {
         "the note names the echoing key: {echoing}"
     );
 
-    let ordinary = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: Some(
-                    [("greeting".to_string(), "Hey, it's Milhouse.".to_string())]
-                        .into_iter()
-                        .collect(),
-                ),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
+    let ordinary = updated_and_delivered(
+        &jojobot,
+        UpdateFactArgs {
+            sets: Some(
+                [("greeting".to_string(), "Hey, it's Milhouse.".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..update_args(&address)
+        },
+    )
+    .await;
     assert!(
         ordinary.get("echoes_defaults").is_none(),
         "a field with no shipped default must carry no note: {ordinary}"

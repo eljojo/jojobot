@@ -583,7 +583,8 @@ async fn a_caller_with_no_identity_is_told_how_many_runs_exist_and_nothing_else(
         .to_string();
     let everything = own + identified["withheld"].as_u64().expect("a count");
 
-    let text_of_answer = |answered: Result<CallToolResult, McpError>| match answered {
+    let text_of_answer = |answered: Result<crate::answer::compose::Answer, McpError>| match answered
+    {
         Ok(result) => text_of(&result),
         Err(error) => error.message.to_string(),
     };

@@ -39,7 +39,7 @@ impl Jojobot {
         caller: &EntityId,
         sent: &BTreeMap<String, String>,
         cleared: &[String],
-    ) -> Result<Option<CallToolResult>, McpError> {
+    ) -> Result<Option<Answer>, McpError> {
         let key = capacity::RECORD_CAPACITY;
         let written: BTreeMap<String, String> = sent
             .iter()

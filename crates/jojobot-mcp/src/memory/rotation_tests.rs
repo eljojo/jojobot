@@ -11,21 +11,20 @@ use crate::harness::*;
 /// Write `key` on `thing:kettle` once per value, in order, and return each receipt.
 async fn written_in_turn(key: &str, values: &[&str]) -> Vec<serde_json::Value> {
     let jojobot = handler();
+    ensure(&jojobot, "thing:kettle").await;
     let mut receipts = Vec::new();
     for value in values {
         if value.starts_with("person:") {
             ensure(&jojobot, value).await;
         }
-        receipts.push(
-            capture_ok(
-                &jojobot,
-                CaptureArgs {
-                    sets: Some([(key.to_string(), value.to_string())].into()),
-                    ..capture_args("thing:kettle", "whose go it was")
-                },
-            )
-            .await,
-        );
+        let answer = jojobot
+            .capture(Parameters(CaptureArgs {
+                sets: Some([(key.to_string(), value.to_string())].into()),
+                ..capture_args("thing:kettle", "whose go it was")
+            }))
+            .await
+            .expect("capture ok");
+        receipts.push(delivered(&jojobot, answer, Some(TEST_SID), "capture").await);
     }
     receipts
 }

@@ -55,7 +55,6 @@ mod stopped;
 #[cfg(test)]
 mod stopped_tests;
 pub mod views;
-mod write_receipts;
 
 /// **Everything this build supplies, in one place.**
 ///
@@ -92,6 +91,7 @@ pub use teaching::CLAIM_DIRECTION_TEACHING;
 mod windows;
 pub use status_bar::OwnBox;
 
+pub(crate) use answer::compose::Answer;
 pub(crate) use answer::*;
 pub(crate) use caller::*;
 
@@ -149,16 +149,17 @@ pub use memory::{
 pub use orientation::OrientArgs;
 pub use session::{AmendJournalArgs, JournalArgs, ListRunsArgs, WrapSessionArgs};
 
+use crate::answer::routes::Router as ToolRouter;
 use mailboxes::wire::*;
 use memory::declined::*;
 use memory::parse::*;
 use memory::wire::*;
+
 use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler,
-    handler::server::router::tool::ToolRouter,
     model::*,
     service::{NotificationContext, RequestContext, SubscriptionContext},
-    tool_handler, tool_router,
+    tool_handler,
 };
 use session::declined::*;
 use session::wire::*;
@@ -169,6 +170,8 @@ use session::wire::*;
 
 #[derive(Clone)]
 pub struct Jojobot {
+    #[cfg(test)]
+    compositions: Option<&'static std::sync::atomic::AtomicUsize>,
     #[cfg(feature = "room-harness")]
     grading: bool,
     /// The verb table this handler dispatches through, and the source the
@@ -285,8 +288,11 @@ fn jittered(budget: std::time::Duration, unit: f64) -> std::time::Duration {
 /// **The verbs still living in this file.** Every context that has moved out
 /// carries its own router; this one shrinks as they go, and the sum below is
 /// what a client actually sees.
-#[tool_router(router = core_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn core_router() -> ToolRouter<Self> {
+        ToolRouter::new()
+    }
+
     /// **The newest protocol revision jojobot serves in full**, and the cap on
     /// what a handshake will agree to. It is the newest revision the SDK can
     /// name, because the SDK now emits the fields `2026-07-28` requires on a
@@ -412,6 +418,8 @@ impl Jojobot {
         carriers: Vec<Box<dyn jojobot_domain::attention::Carrier>>,
     ) -> Self {
         Self {
+            #[cfg(test)]
+            compositions: None,
             #[cfg(feature = "room-harness")]
             grading: false,
             tool_router: Self::tool_router(),
@@ -663,6 +671,8 @@ impl ServerHandler for Jojobot {
             .and_then(|bot| crate::memory::parse::named_bot(Some(bot)).ok().flatten());
         let started = std::time::Instant::now();
         let setting = self.token_saving(caller.as_ref());
+        #[cfg(test)]
+        let setting = setting.with_composition_counter(self.compositions);
         let (result, counted) = settings::CALL_BUDGET
             .scope(
                 setting,
@@ -819,7 +829,7 @@ impl Jojobot {
     async fn call_route(
         &self,
         call: rmcp::handler::server::tool::ToolCallContext<'_, Self>,
-    ) -> Result<CallToolResponse, McpError> {
+    ) -> Result<Answer, McpError> {
         let name = call.name();
         let route = self
             .tool_router
@@ -835,18 +845,7 @@ impl Jojobot {
                     None,
                 )
             })?;
-        match (route.call)(call).await {
-            Ok(answer) => Ok(answer),
-            Err(error)
-                if error.code == ErrorCode::INVALID_PARAMS
-                    && error
-                        .message
-                        .starts_with("failed to deserialize parameters:") =>
-            {
-                Ok(crate::answer::parameter_error(error.message))
-            }
-            Err(error) => Err(error),
-        }
+        (route.call)(call).await
     }
 
     /// **Everything a call does between its arrival and its answer**, and
@@ -854,19 +853,6 @@ impl Jojobot {
     /// ledger.
     /// See [`ServerHandler::call_tool`], which counts what this says to.
     async fn serve_call(
-        &self,
-        request: CallToolRequestParams,
-        context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> (Result<CallToolResponse, McpError>, bool) {
-        let mut canonical = request.clone();
-        arguments::aliases::accept_names(&mut canonical);
-        let call = write_receipts::Call::from_request(&canonical);
-        write_receipts::SINGLE_WRITE
-            .scope(call, self.serve_call_owned(request, context))
-            .await
-    }
-
-    async fn serve_call_owned(
         &self,
         mut request: CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
@@ -903,8 +889,9 @@ impl Jojobot {
         // it**, so no verb has to remember to, including the next one somebody
         // writes. The arguments are read once, here.
         if let Some(refused) = self.refuse_a_live_secret(request.arguments.as_ref()).await {
-            let mut answered: CallToolResponse = refused.into();
-            self.finish(&mut answered, sid.as_deref(), structured).await;
+            let answered = self
+                .finish_answer(refused, sid.as_deref(), &verb, reship, structured)
+                .await;
             return (Ok(answered), true);
         }
         let aliases = arguments::aliases::accept_names(&mut request);
@@ -912,8 +899,9 @@ impl Jojobot {
             .unimplemented_arguments(&request)
             .or_else(|| self.missing_arguments(&request))
         {
-            let mut answered: CallToolResponse = refused.into();
-            self.finish(&mut answered, sid.as_deref(), structured).await;
+            let answered = self
+                .finish_answer(refused, sid.as_deref(), &verb, reship, structured)
+                .await;
             return (Ok(answered), true);
         }
         // **A call that carries a `request_id` is looked up before the verb runs**,
@@ -922,8 +910,9 @@ impl Jojobot {
         let scope = match self.begin_request(&request, sid.as_deref()).await {
             request::Begun::Absent => None,
             request::Begun::Refused(refused) => {
-                let mut answered: CallToolResponse = refused.into();
-                self.finish(&mut answered, sid.as_deref(), structured).await;
+                let answered = self
+                    .finish_answer(refused, sid.as_deref(), &verb, reship, structured)
+                    .await;
                 return (Ok(answered), true);
             }
             request::Begun::Repeat(receipt) => {
@@ -937,7 +926,6 @@ impl Jojobot {
         if self.caller(sid.as_deref()).ok().flatten().is_some() {
             self.read_teaching_snapshot().await;
         }
-        let receipt_call = write_receipts::SINGLE_WRITE.with(Clone::clone);
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         // A protocol error from the verb leaves through the `?` below and never
         // reaches `end_request`; see its note for why that is accepted.
@@ -949,25 +937,22 @@ impl Jojobot {
                 None => self.call_route(call).await,
             }
         };
-        let ran = if write_receipts::single_write() {
-            teaching::BATCH_SPENDS
-                .scope(
-                    receipt_call.as_ref().expect("a call owner").spends(),
-                    dispatch,
-                )
-                .await
-        } else {
-            dispatch.await
-        };
-        let mut answered = match ran {
-            Ok(answered) => answered,
+        let mut answered = match dispatch.await {
+            Ok(answer) => {
+                let answer = answer.with_layers(&arguments::aliases::teaching_layers(&aliases));
+                self.answer_call(answer, sid.as_deref(), &verb, reship)
+                    .await
+            }
+            Err(error)
+                if error.code == ErrorCode::INVALID_PARAMS
+                    && error
+                        .message
+                        .starts_with("failed to deserialize parameters:") =>
+            {
+                crate::answer::parameter_error(error.message)
+            }
             Err(error) => return (Err(error), true),
         };
-        if let Some(call) = &receipt_call {
-            call.add_layers(arguments::aliases::teaching_layers(&aliases));
-        }
-        held::mark_call(&mut answered, &verb, reship);
-        self.select_call_answer(&mut answered, sid.as_deref()).await;
         self.finish_unshaped(&mut answered, sid.as_deref()).await;
         // **What a spent id stores is the answer as the caller was told it**, so a
         // repeat gives back the same words. Taken before the answer is shaped for

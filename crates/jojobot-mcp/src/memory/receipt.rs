@@ -67,36 +67,6 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
     }
 }
 
-/// The teaching that stays ahead of the ranked notes, so it is rendered at once.
-const AHEAD_OF_THE_NOTES: &str = "unstars_without_a_summary";
-
-/// The parts the finisher of a single write reads or trims in the body.
-const FINISHED_IN_THE_BODY: [&str; 9] = [
-    "changed",
-    "changed_left_out",
-    "changed_note",
-    "delta",
-    "delta_note",
-    "derived",
-    "dropped_keys",
-    "dropped_keys_note",
-    "possible_subject_note",
-];
-
-/// **The body a later composition starts from, and the layers it still takes.**
-/// A single write renders what its finisher reads or trims.
-pub(crate) fn split(
-    mut body: serde_json::Value,
-    layers: Vec<crate::answer::compose::Layer>,
-) -> (serde_json::Value, Vec<crate::answer::compose::Layer>) {
-    let single = crate::write_receipts::single_write();
-    let (now, later): (Vec<_>, Vec<_>) = layers.into_iter().partition(|layer| {
-        layer.name == AHEAD_OF_THE_NOTES || single && FINISHED_IN_THE_BODY.contains(&layer.name)
-    });
-    crate::answer::write_legacy_layers(&mut body, now);
-    (body, later)
-}
-
 /// Names share one optional layer; the ordinary omission account names its read.
 pub(crate) fn alias_layer(body: &mut serde_json::Value) -> Option<crate::answer::compose::Layer> {
     use crate::answer::compose::{Kind, Layer, Tier};
@@ -140,19 +110,9 @@ pub(crate) fn take_over_hint(
 pub(crate) fn composed_receipt(
     mut body: serde_json::Value,
     mut layers: Vec<crate::answer::compose::Layer>,
-) -> serde_json::Value {
-    use crate::answer::compose::Answer;
-    if crate::write_receipts::single_write() {
-        let (body, later) = split(body, layers);
-        crate::write_receipts::defer_layers(later);
-        return body;
-    }
+) -> crate::Answer {
     layers.extend(alias_layer(&mut body));
-    // A teaching the body already holds stays ahead of the layers' teachings.
-    super::receipt_owner::TeachingSelection::answer(
-        Answer::new(body, Vec::new()).with_layers(&layers),
-    )
-    .before_delivery()
+    crate::Answer::new(body, Vec::new()).with_layers(&layers)
 }
 
 #[cfg(test)]
@@ -220,11 +180,19 @@ mod tests {
     fn a_receipt_core_above_the_ceiling_is_served_whole_and_says_so() {
         use crate::answer::compose::OVER_BUDGET_KEY;
         let small = serde_json::json!({"id": "thing:kettle", "success": true});
-        assert_eq!(composed_receipt(small.clone(), Vec::new()), small);
+        let render = |body| {
+            crate::answer::compose::compose(
+                &composed_receipt(body, Vec::new()),
+                crate::settings::budget(),
+                &Default::default(),
+            )
+            .served
+        };
+        assert_eq!(render(small.clone()), small);
 
         let words = "k".repeat(jojobot_domain::text::ANSWER_CEILING + 100);
         let large = serde_json::json!({"id": "thing:kettle", "note": words});
-        let served = composed_receipt(large.clone(), Vec::new());
+        let served = render(large.clone());
         assert_eq!(served["note"], large["note"], "the core is not cut");
         assert!(
             served[OVER_BUDGET_KEY]
@@ -241,7 +209,6 @@ mod tests {
     async fn s6_alias_write_exact_ceiling_counts_pending_layers_and_waiting_mail() {
         use crate::answer::compose::{Answer, Layer};
         use crate::mailboxes::testing::{mailbox_world, owning, send};
-        use crate::memory::receipt_owner::TeachingSelection;
         use jojobot_domain::text::ANSWER_CEILING;
         use serde_json::json;
 
@@ -257,9 +224,13 @@ mod tests {
         let render = |mut body| {
             let mut parts = layers.clone();
             parts.extend(alias_layer(&mut body));
-            TeachingSelection::answer(Answer::new(body, parts))
-                .with_status(bar.clone())
-                .untracked()
+            parts.extend(bar.layers(&Default::default()));
+            crate::answer::compose::compose(
+                &Answer::new(body, parts),
+                crate::settings::budget(),
+                &Default::default(),
+            )
+            .served
         };
         let aliases = json!(["a".repeat(200)]);
         let folded = json!(["Beta"]);
@@ -301,7 +272,7 @@ mod tests {
             let body = serde_json::json!({"id": "person:alpha", "alternateName": names,
                                           "foldedNames": ["Gamma"]});
             let before = body.to_string();
-            let served = composed_receipt(body, Vec::new());
+            let served = crate::harness::json_of(&composed_receipt(body, Vec::new()));
             assert_eq!(served.to_string(), before);
             assert!(served.get("alternateName_count").is_none(), "{served}");
             assert!(served.get("foldedNames_count").is_none(), "{served}");

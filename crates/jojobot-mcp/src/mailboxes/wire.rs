@@ -11,6 +11,7 @@
 //! renders.
 
 use super::*;
+use crate::answer::compose::Answer;
 
 /// Which boxes a caller drains, and **whether jojobot could tell**.
 ///
@@ -73,7 +74,7 @@ impl Jojobot {
 
 /// **The owner named does not exist.** Reported with what Memory's own screen
 /// found, so a typo comes back with the handle it probably meant.
-pub(crate) fn unknown_owner(attempted: &EntityId, candidates: &[EntityMatch]) -> CallToolResult {
+pub(crate) fn unknown_owner(attempted: &EntityId, candidates: &[EntityMatch]) -> Answer {
     let nearest: Vec<&str> = candidates.iter().map(|c| c.handle.as_str()).collect();
     let how = if nearest.is_empty() {
         format!(
@@ -114,22 +115,6 @@ pub(crate) fn mailbox_json(mailbox: &Mailbox) -> serde_json::Value {
         counts.insert("superseded".into(), mailbox.counts.superseded.into());
     }
     body
-}
-
-/// The call owner fits this core with its final status and held notices.
-pub(crate) fn read_answer(body: serde_json::Value) -> Result<CallToolResult, McpError> {
-    receipt_answer(body, Vec::new())
-}
-
-/// The call owner fits this receipt with its final status and held notices.
-pub(crate) fn receipt_answer(
-    body: serde_json::Value,
-    layers: Vec<crate::answer::compose::Layer>,
-) -> Result<CallToolResult, McpError> {
-    use crate::answer::compose::Answer;
-    use crate::memory::receipt_owner::TeachingSelection;
-
-    json_result(&TeachingSelection::answer(Answer::new(body, layers)).before_delivery())
 }
 
 /// **A bot holding more than one box, where a box would otherwise go.** One
@@ -623,29 +608,6 @@ pub(crate) fn owed_read_layers(owed: u64) -> Vec<crate::answer::compose::Layer> 
         )
         .into(),
     )]
-}
-
-/// **A body with its layers composed onto it**, before a later step fits it.
-/// Core layers always ship, and this step sets no ceiling of its own.
-pub(crate) fn with_layers(
-    core: serde_json::Value,
-    layers: Vec<crate::answer::compose::Layer>,
-) -> serde_json::Value {
-    use crate::answer::compose::{Answer, Budget, compose};
-    let budget = Budget {
-        layers: usize::MAX,
-        ceiling: usize::MAX,
-    };
-    compose(&Answer::new(core, layers), budget, &Default::default()).served
-}
-
-pub(crate) fn delivery_selection(
-    mut core: serde_json::Value,
-    delivery: &Delivery,
-) -> crate::memory::receipt_owner::TeachingSelection {
-    use crate::answer::compose::Answer;
-    let page = delivery_layer(&mut core, delivery);
-    crate::memory::receipt_owner::TeachingSelection::answer(Answer::new(core, vec![page]))
 }
 
 pub(crate) fn delivery_layer(

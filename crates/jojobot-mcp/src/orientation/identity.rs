@@ -28,7 +28,7 @@ pub(crate) fn booting_unknown(
     candidates: &[EntityMatch],
     index: &[Entity],
     reads: &crate::memory::reads_left::ReadsLeft,
-) -> CallToolResult {
+) -> Answer {
     // **By the `kind` column, not the handle's prefix.** They agree today only
     // because a handle's kind is parsed off its own prefix — the coincidence a
     // rename breaks, since a retype changes the column and a rename can change

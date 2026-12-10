@@ -219,9 +219,14 @@ async fn a_batch_sent_again_under_its_request_id_is_answered_with_its_first_rece
         )
         .await
         .expect("mark_processed ok");
-        let complete = rmcp::model::CallToolResponse::Complete(ran.clone());
+        let complete = jojobot
+            .answer_call(ran, Some(&sid), "mark_processed", false)
+            .await;
         let _ = jojobot.end_request(&scope, &complete).await;
-        json_of(&ran)
+        let rmcp::model::CallToolResponse::Complete(result) = complete else {
+            panic!("the call completes");
+        };
+        json_of(&result)
     };
     let once = send().await;
     assert_eq!(once["processed"], 2, "{once}");
@@ -380,22 +385,13 @@ async fn the_leftovers_are_a_count_and_the_oldest_five_ids() {
 // ── (5) a pile of read mail is told once per session ────────────────────────
 
 async fn status_bar_of(jojobot: &Jojobot, sid: &str) -> serde_json::Value {
-    let mut answered: CallToolResponse = CallToolResult::success(vec![ContentBlock::text(
-        serde_json::json!({ "status": "ok" }).to_string(),
-    )])
-    .into();
-    jojobot.add_status_bar(&mut answered, Some(sid)).await;
-    let CallToolResponse::Complete(result) = &answered else {
-        panic!("a completed call is what the block attaches to");
+    let native = crate::Answer::new(serde_json::json!({"status":"ok"}), Vec::new());
+    let CallToolResponse::Complete(result) =
+        jojobot.answer_call(native, Some(sid), "ping", false).await
+    else {
+        panic!("the call completes");
     };
-    let text = result
-        .content
-        .first()
-        .and_then(|block| block.as_text())
-        .expect("one text block")
-        .text
-        .clone();
-    serde_json::from_str::<serde_json::Value>(&text).expect("JSON")["status_bar"].clone()
+    json_of(&result)["status_bar"].clone()
 }
 
 /// **At twenty messages read and not closed the status bar says so, once.**

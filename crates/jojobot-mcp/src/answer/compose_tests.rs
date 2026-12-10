@@ -1832,8 +1832,7 @@ fn a7c_refusal_core_uses_the_composer_floor() {
     for size in [16, ceiling + 1] {
         let way = "x".repeat(size);
         let result = crate::answer::misused(way.clone());
-        let text = &result.content[0].as_text().expect("a text answer").text;
-        let body: Value = serde_json::from_str(text).expect("a refusal body");
+        let body = compose(&result, Budget::of_setting(false), &BTreeSet::new()).served;
         assert_eq!(body["status"], "blocked");
         assert_eq!(body["wrote"], false);
         assert_eq!(body["how_to_proceed"], way);

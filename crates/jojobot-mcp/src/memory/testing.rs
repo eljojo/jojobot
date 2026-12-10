@@ -133,6 +133,7 @@ pub(crate) struct SpySearch {
 
 pub(crate) fn capture_args(subject: &str, content: &str) -> CaptureArgs {
     CaptureArgs {
+        receipt_input: None,
         override_token: None,
         override_reason: None,
         tick: None,
@@ -181,6 +182,7 @@ pub(crate) fn recall_args(subject: &str) -> RecallArgs {
 
 pub(crate) fn update_args(address: &str) -> UpdateFactArgs {
     UpdateFactArgs {
+        receipt_input: None,
         override_token: None,
         override_reason: None,
         request_id: None,
@@ -230,6 +232,7 @@ pub(crate) async fn ensure(jojobot: &Jojobot, handle: &str) {
     add_fixture(
         jojobot,
         AddEntityArgs {
+            receipt_input: None,
             request_id: None,
             kind: kind.as_token().into(),
             handle: id.slug().into(),
@@ -276,6 +279,7 @@ pub(crate) async fn ensure_as(jojobot: &Jojobot, sid: &str, handle: &str) {
 async fn add_fixture(jojobot: &Jojobot, args: AddEntityArgs) {
     let result = jojobot
         .add_entity(Parameters(AddEntityArgs {
+            receipt_input: None,
             override_token: args.override_token.clone(),
             override_reason: args.override_reason.clone(),
             request_id: args.request_id.clone(),
@@ -366,6 +370,7 @@ pub(crate) fn address_of(fact: &serde_json::Value) -> String {
 
 pub(crate) fn add_args(kind: &str, handle: &str, name: &str) -> AddEntityArgs {
     AddEntityArgs {
+        receipt_input: None,
         request_id: None,
         kind: kind.into(),
         handle: handle.into(),

@@ -9,6 +9,7 @@ mod descriptions;
 pub(crate) use descriptions::OPERATOR_ADDRESS;
 
 use super::*;
+use crate::answer::compose::Answer;
 
 mod closing;
 pub(crate) mod write;
@@ -148,11 +149,7 @@ impl Jojobot {
     /// handle is an address. A name nobody answers to is no bot, and booting it
     /// opens nothing, so it is told the roster, the add_entity that makes a bot
     /// with its box, and the operator.
-    pub(crate) async fn no_such_addressee(
-        &self,
-        addressee: &EntityId,
-        found: OwnBox,
-    ) -> CallToolResult {
+    pub(crate) async fn no_such_addressee(&self, addressee: &EntityId, found: OwnBox) -> Answer {
         let roster = self.bot_roster().await;
         // **The near-miss screen, over the bot directory.** A typo must not
         // send a report somewhere nobody reads, and the candidates are names
@@ -264,14 +261,18 @@ impl Jojobot {
     }
 }
 
-#[tool_router(router = post_message_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn post_message_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new()
+            .with_route((Self::post_message_tool_attr(), Self::post_message))
+    }
+
     #[tool]
     #[doc = descriptions::description!()]
     pub(crate) async fn post_message(
         &self,
         Parameters(args): Parameters<PostMessageArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // **The sender is derived, never declared.** A free-text field recorded
         // exactly as claimed makes every "who left this?" answer only as good
         // as the caller's honesty and their memory of what they called
@@ -428,7 +429,7 @@ impl Jojobot {
         to_the_operator: bool,
         fold: Option<&folded::Fold>,
         posting: jojobot_domain::log::mail::Posting,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let closed = closing::Closed::of(&posting);
         let message = posting.posted;
         self.beat("post_message", message.mailbox.as_str(), Some(sid))
@@ -480,11 +481,10 @@ impl Jojobot {
                 self.mark_other_runs(&mut rendered, &delivery, caller.card.as_ref())
                     .await;
                 self.mark_replaces_seen(&mut rendered, &delivery).await;
-                rendered = with_layers(rendered, leftovers_as_counts_layers(leftovers.len()));
                 if delivery.messages.is_empty() {
                     drop_the_envelope_of_an_empty_delivery(&mut rendered);
                 }
-                Some((rendered, delivery))
+                Some((rendered, delivery, leftovers.len()))
             }
         } else {
             None
@@ -495,33 +495,45 @@ impl Jojobot {
             true => changed,
             false => changed.and(crate::changed::Changed::not_read()),
         };
-        crate::answer::write_legacy_layers(&mut body, resumed);
-        crate::changed::note_changed(&mut body, changed);
         // **The count of messages TAKEN, read before the delivery is
         // fitted**: fitting changes how many are shown, and the line
         // says how many became the caller's to finish.
-        let collected = delivered.as_ref().map_or(0, |(rendered, _)| {
+        let collected = delivered.as_ref().map_or(0, |(rendered, ..)| {
             rendered["count"].as_u64().unwrap_or_default()
         });
-        crate::answer::note_postcondition(&mut body, left_standing(collected));
+        let mut layers = resumed;
+        layers.extend(changed.layers());
+        layers.extend(crate::answer::postcondition_layers(left_standing(
+            collected,
+        )));
+        // **Held in the core's teaching slot, and spent by the final writer**:
+        // a core layer ships whole, ahead of the ordinary note layers.
         if to_the_operator
             && self
-                .first_contact(crate::teaching::OPERATOR_QUOTE_DOMAIN, Some(caller))
+                .untaught(crate::teaching::OPERATOR_QUOTE_DOMAIN, caller)
                 .await
         {
-            crate::answer::note_teaching(&mut body, crate::teaching::OPERATOR_QUOTE_TEACHING);
+            layers.push(
+                crate::answer::compose::Layer::core(
+                    "operator_quote",
+                    crate::teaching::OPERATOR_QUOTE_TEACHING.into(),
+                )
+                .in_slot("teaching")
+                .taught_once(crate::teaching::OPERATOR_QUOTE_DOMAIN),
+            );
         }
-        let mut layers = Vec::new();
-        if let Some((mut delivered, delivery)) = delivered {
+        if let Some((mut delivered, delivery, leftover_count)) = delivered {
             if delivered.get("messages").is_some() {
                 layers.push(delivery_layer(&mut delivered, &delivery).under_object("your_mail"));
             }
             body["your_mail"] = delivered;
+            layers.extend(
+                leftovers_as_counts_layers(leftover_count)
+                    .into_iter()
+                    .map(|layer| layer.under_object("your_mail")),
+            );
         }
-        let selection = crate::memory::receipt_owner::TeachingSelection::answer(
-            crate::answer::compose::Answer::new(body, layers),
-        );
-        json_result(&selection.before_delivery())
+        Ok(Answer::new(body, layers))
     }
 }
 
@@ -613,7 +625,10 @@ pub(crate) fn body_room_beyond(new: &NewMessage) -> Option<usize> {
         if let Some(run) = new.posted_by_session.as_deref() {
             note_written_by_other_run(&mut rendered["messages"][0], run, Some(false));
         }
-        rendered = with_layers(rendered, leftovers_layers(&leftovers));
+        let fields = rendered.as_object_mut().expect("the probe's delivery");
+        for layer in leftovers_layers(&leftovers) {
+            layer.write_scalar_into(fields);
+        }
         let messages = rendered["messages"]
             .as_array()
             .expect("the probe's messages");
@@ -2062,7 +2077,7 @@ mod tests {
             "only the first post landed"
         );
     }
-    async fn post_to(jojobot: &Jojobot, to: &str, sid: &str) -> Result<CallToolResult, McpError> {
+    async fn post_to(jojobot: &Jojobot, to: &str, sid: &str) -> Result<Answer, McpError> {
         jojobot
             .post_message(Parameters(PostMessageArgs {
                 request_id: None,

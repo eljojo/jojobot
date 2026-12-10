@@ -446,6 +446,7 @@ async fn recall_answers_with_the_writes_behind_a_thing_when_its_handle_is_the_hi
         .expect("add ok");
     jojobot
         .update_entity(Parameters(UpdateEntityArgs {
+            receipt_input: None,
             reviewed: None,
             request_id: None,
             handle: "person:teddy".into(),

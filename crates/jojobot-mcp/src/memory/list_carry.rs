@@ -20,25 +20,16 @@ const CARRY_LINE: &str = "To carry an open entry to the next plan, capture it th
     derived_from set to the old entry's address.";
 
 impl Jojobot {
-    /// Prepare the ordinary receipt's hint without spending it. The existing
-    /// deferred-spend scope checks the same ledger and small-receipt gates as a
-    /// batch; the receipt owner commits only the hint its composer actually kept.
+    /// Prepare the hint without spending it; final selection records its domain.
     pub(crate) async fn pending_carry_teaching_after_ticks(
         &self,
         list: &EntityId,
         caller: &Caller,
     ) -> Option<&'static str> {
-        crate::teaching::BATCH_SPENDS
-            .scope(
-                std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-                async {
-                    let carry = self.carry_line_after_ticks(list).await?;
-                    self.first_contact(PLAN_CARRY_DOMAIN, Some(caller))
-                        .await
-                        .then_some(carry)
-                },
-            )
+        let carry = self.carry_line_after_ticks(list).await?;
+        self.untaught(PLAN_CARRY_DOMAIN, caller)
             .await
+            .then_some(carry)
     }
 
     /// **The carry sentence for a list just ticked, or none.** None when the list

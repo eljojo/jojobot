@@ -84,7 +84,7 @@ async fn a_view_binds_a_named_project_handle() {
     async fn ask(
         jojobot: &Jojobot,
         acting: &str,
-    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+    ) -> Result<crate::answer::compose::Answer, rmcp::ErrorData> {
         jojobot
             .recall(Parameters(RecallArgs {
                 view: Some("my-board".into()),

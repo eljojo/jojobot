@@ -8,6 +8,10 @@ use super::*;
 /// Arguments to `update_entity`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct UpdateEntityArgs {
+    // The accepted input preserves omitted keys and explicit nulls for core construction.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) receipt_input: Option<serde_json::Map<String, serde_json::Value>>,
     /// The entity's handle. It says which entity to edit; this verb does not
     /// edit it. **With `reviewed`, several handles joined by commas** mark each
     /// thing reviewed in one call (at most 50), and take nothing else.
@@ -111,8 +115,23 @@ impl AcceptsOverride for UpdateEntityArgs {
 /// Edit an entity's metadata in place. The handle itself never changes, and
 /// any change to what it is CALLED — name or aliases — is screened by the
 /// write guard just as a creation is.
-#[tool_router(router = update_entity_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn update_entity_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_input_route((
+            Self::update_entity_tool_attr(),
+            Self::update_entity_with_input,
+        ))
+    }
+
+    fn update_entity_with_input(
+        &self,
+        mut args: Parameters<UpdateEntityArgs>,
+        input: serde_json::Map<String, serde_json::Value>,
+    ) -> crate::answer::routes::Answered<'_> {
+        args.0.receipt_input = Some(input);
+        self.update_entity(args)
+    }
+
     #[tool(
         description = "Edit what an entity is called and where it came from (name/aliases/source/\
                        crm), in place. This verb does not edit the handle — its slug, kind or \
@@ -143,7 +162,7 @@ impl Jojobot {
     pub(crate) async fn update_entity(
         &self,
         Parameters(mut args): Parameters<UpdateEntityArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
         let caller = match self.identified_for_write(args.sid.as_deref()).await {
@@ -268,6 +287,7 @@ impl Jojobot {
         if let Some(standing) = standing {
             return self
                 .update_fact(Parameters(super::update_fact::UpdateFactArgs {
+                    receipt_input: args.receipt_input.clone(),
                     address: standing.address().to_string(),
                     sets: sent_sets.clone(),
                     sid: args.sid.clone(),
@@ -290,6 +310,7 @@ impl Jojobot {
             };
             let answered = Box::pin(self.update_fact_checking_revision(
                 super::update_fact::UpdateFactArgs {
+                    receipt_input: args.receipt_input.clone(),
                     address: own.to_string(),
                     sets: sent_sets.clone(),
                     expected_revision: Some(revision),
@@ -519,7 +540,7 @@ impl Jojobot {
                     .await;
                 let mut layers = Vec::new();
                 let mut body = entity_json(&entity);
-                layers.extend(dropped_keys.layers());
+                dropped_keys.write_into(&mut body);
                 // **The claim's receipt**, so the claim has an address a later edit
                 // goes through, and the answer says the claim exists.
                 if let (Some(fact), Some(obj)) = (&claim, body.as_object_mut()) {
@@ -529,6 +550,8 @@ impl Jojobot {
                             &floor_reads.kinds(&self.reads).await,
                             fact,
                             self.dated(None, args.sid.as_deref()).await?,
+                            true,
+                            &mut layers,
                         ),
                     );
                 }
@@ -541,7 +564,12 @@ impl Jojobot {
                     Some(_) => crate::changed::Changed::not_read(),
                     None => self.changed_on(&before, &entity.id).await,
                 };
-                layers.extend(changed.layers());
+                super::receipt_core::changes(
+                    &mut body,
+                    &mut layers,
+                    changed,
+                    args.receipt_input.as_ref(),
+                );
                 floor_reads.note(&mut body);
                 layers.extend(self.view_narrows_nothing_layers(&entity.id).await);
                 layers.extend(
@@ -552,21 +580,31 @@ impl Jojobot {
                 // **The line a write ends with, when it gave the thing a day to
                 // fall due on.** Absent otherwise: a quiet answer says only what
                 // changed.
-                if let Some(due) = crate::answer::falls_due_sentence(&entity.id, due_moved) {
-                    crate::answer::note_postcondition(&mut body, due);
+                if !super::receipt_core::single(args.receipt_input.as_ref())
+                    && let Some(due) = crate::answer::falls_due_sentence(&entity.id, due_moved)
+                {
+                    layers.extend(crate::answer::postcondition_layers(due));
                 }
                 // **No reason given, and that is the honest answer.**
                 // Reading a bare handle as a person is what the argument
                 // means; a sentence restating the comparison would be a
                 // manufactured justification.
-                layers.extend(crate::answer::delta_layers(
+                super::receipt_core::differences(
+                    &mut body,
+                    &mut layers,
+                    args.receipt_input.as_ref(),
                     crate::answer::Difference::between(
                         "handle",
                         Some(&args.handle),
                         entity.id.as_str(),
                     ),
-                ));
-                json_result(&super::receipt::composed_receipt(body, layers))
+                );
+                Ok(super::receipt_core::answer(
+                    "update_entity",
+                    args.receipt_input.as_ref(),
+                    body,
+                    layers,
+                ))
             }
             Guarded::Blocked {
                 attempted,
@@ -591,7 +629,7 @@ impl Jojobot {
         args: &UpdateEntityArgs,
         caller: &crate::caller::Caller,
         recorded: jojobot_domain::request::Recorded,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let gone = |what: &str| {
             Ok(crate::caller::handle_declined(
                 "update_entity",
@@ -636,13 +674,25 @@ impl Jojobot {
                     &receipt_reads.kinds(&self.reads).await,
                     &claim,
                     self.dated(None, args.sid.as_deref()).await?,
+                    true,
+                    &mut layers,
                 ),
             );
         }
         receipt_reads.note(&mut body);
         layers.extend(crate::request::resumed_layers());
-        layers.extend(crate::changed::Changed::not_read().layers());
-        json_result(&super::receipt::composed_receipt(body, layers))
+        super::receipt_core::changes(
+            &mut body,
+            &mut layers,
+            crate::changed::Changed::not_read(),
+            args.receipt_input.as_ref(),
+        );
+        Ok(super::receipt_core::answer(
+            "update_entity",
+            args.receipt_input.as_ref(),
+            body,
+            layers,
+        ))
     }
 }
 
@@ -663,10 +713,7 @@ impl Jojobot {
     /// `request_id` each mark is one
     /// part of the write: a call cut partway is finished by the same call again,
     /// and no thing is marked twice under that id.
-    async fn mark_reviewed_in_bulk(
-        &self,
-        args: UpdateEntityArgs,
-    ) -> Result<CallToolResult, McpError> {
+    async fn mark_reviewed_in_bulk(&self, args: UpdateEntityArgs) -> Result<Answer, McpError> {
         use jojobot_domain::request;
         let listed = EntityId(args.handle.clone());
         // **Who may mark is the single mark's question**: another bot's first mark
@@ -738,13 +785,14 @@ impl Jojobot {
             }
         }
         let mut changed = crate::changed::Changed::default();
+        let mut notes = super::capture_batch::Notes::default();
         // **A teaching is recorded when the one answer serves it**, so no mark
         // records one on its way.
-        let spends: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
         for (at, handle) in handles.iter().enumerate() {
             let id = EntityId::person(handle);
             let before = self.as_it_stands(&id).await;
             let single = UpdateEntityArgs {
+                receipt_input: None,
                 handle: handle.clone(),
                 name: None,
                 aliases: None,
@@ -760,23 +808,16 @@ impl Jojobot {
             let part = format!("mark-{at}");
             let write = Box::pin(self.update_entity(Parameters(single)));
             let marked = request::part(&part, None, write);
-            match crate::teaching::BATCH_SPENDS
-                .scope(spends.clone(), marked)
-                .await
-            {
+            match marked.await {
                 request::Part::Ran(answered) => {
                     let answered = answered?;
-                    let body = answered
-                        .content
-                        .first()
-                        .and_then(|block| block.as_text())
-                        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text.text).ok())
-                        .unwrap_or_default();
+                    let body = answered.core();
                     // **A mark that did not land stops the list there.** Under an
                     // id the call is not finished, and the same call marks the rest.
-                    if answered.is_error == Some(true) || body["status"] == "blocked" {
+                    if body["status"] == "blocked" {
                         return Ok(answered);
                     }
+                    notes.collect(answered);
                     changed = changed.and(self.changed_on(&before, &id).await);
                 }
                 request::Part::Recorded(_) => {}
@@ -796,14 +837,11 @@ impl Jojobot {
             });
         }
         layers.extend(changed.layers());
-        crate::answer::note_postcondition(
-            &mut body,
-            format!(
-                "{} things are marked reviewed, each with its own review mark.",
-                handles.len()
-            ),
-        );
-        json_result(&super::receipt::composed_receipt(body, layers))
+        layers.extend(crate::answer::postcondition_layers(format!(
+            "{} things are marked reviewed, each with its own review mark.",
+            handles.len()
+        )));
+        Ok(notes.deliver("update_entity", args.receipt_input.as_ref(), body, layers))
     }
 }
 
@@ -1013,6 +1051,7 @@ mod tests {
         let sid = writing_as(&jojobot);
         ensure(&jojobot, "person:alpha").await;
         let rename = |handle: &str, name: &str| UpdateEntityArgs {
+            receipt_input: None,
             reviewed: None,
             request_id: None,
             handle: handle.into(),
@@ -1065,6 +1104,7 @@ mod tests {
             .expect("add ok");
         let updated = jojobot
             .update_entity(Parameters(UpdateEntityArgs {
+                receipt_input: None,
                 reviewed: None,
                 request_id: None,
                 handle: "thing:red-bike".into(),
@@ -1104,6 +1144,7 @@ mod tests {
             .expect("add ok");
 
         let rename = |override_token: Option<String>| UpdateEntityArgs {
+            receipt_input: None,
             reviewed: None,
             override_reason: None,
             request_id: None,
@@ -1201,6 +1242,7 @@ mod tests {
 
         let result = jojobot
             .update_entity(Parameters(UpdateEntityArgs {
+                receipt_input: None,
                 reviewed: None,
                 request_id: None,
                 handle: "person:zenith".into(),
@@ -1273,6 +1315,7 @@ mod tests {
         assert_eq!(added["alternateName"][1], "H.");
 
         let patch = |aliases: Vec<String>| UpdateEntityArgs {
+            receipt_input: None,
             reviewed: None,
             request_id: None,
             handle: "person:homer-simpson".into(),
@@ -1337,6 +1380,7 @@ mod tests {
             .expect("add ok");
         let err = jojobot
             .update_entity(Parameters(UpdateEntityArgs {
+                receipt_input: None,
                 reviewed: None,
                 request_id: None,
                 handle: "thing:red-bikee".into(),
@@ -1361,6 +1405,7 @@ mod tests {
     /// The call a caller sends to edit a record: only the pieces it names.
     fn edit(handle: &str) -> UpdateEntityArgs {
         UpdateEntityArgs {
+            receipt_input: None,
             reviewed: None,
             request_id: None,
             handle: handle.into(),
@@ -1776,6 +1821,7 @@ mod tests {
             let gamma = booted(&jojobot, "gamma").await;
             let marge = booted(&jojobot, "marge").await;
             let set_mood = |sid: &str, mood: &str| UpdateEntityArgs {
+                receipt_input: None,
                 reviewed: None,
                 request_id: None,
                 handle: "person:alpha".into(),
@@ -1951,6 +1997,7 @@ mod tests {
             ensure(&healthy, "thread:alpha").await;
             let sid = writing_as_bot(&healthy, "bot:defrag");
             let mark = || UpdateEntityArgs {
+                receipt_input: None,
                 handle: "thread:alpha".into(),
                 reviewed: Some(true),
                 sid: Some(sid.clone()),
@@ -1982,8 +2029,10 @@ mod tests {
             };
             assert_eq!(marks().await, 1, "the thing holds a standing mark");
             let answered = blind.update_entity(Parameters(mark())).await;
-            refused_somewhere |=
-                answered.is_err() || answered.as_ref().is_ok_and(|ok| ok.is_error == Some(true));
+            refused_somewhere |= answered.is_err()
+                || answered
+                    .as_ref()
+                    .is_ok_and(|ok| ok.core()["status"] == "blocked");
             assert_eq!(
                 marks().await,
                 1,

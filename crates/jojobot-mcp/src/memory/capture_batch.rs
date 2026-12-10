@@ -11,18 +11,11 @@ use jojobot_domain::memory::entries;
 
 /// **Every note the items of a batch earned**, gathered into one block for the
 /// receipt (rule 498: one place builds a receipt's notes). A teaching line is kept
-/// once, the possible-subject notes of the items are kept apart, and the unlocks
-/// steps are merged by what they ask for, with the newest count of what the thing
-/// holds. Every other key of an item's answer that is not the item's own
+/// once, and each possible-subject candidate keeps its own teaching domains.
+/// Every other key of an item's answer that is not the item's own
 /// ([`ITEM_OWN`]) is kept too, by one rule.
 #[derive(Default)]
-struct Notes {
-    teaching: Vec<String>,
-    possible_subject: Vec<String>,
-    unlocks: Option<serde_json::Value>,
-    /// Every other note an item's answer carried, merged by key.
-    others: serde_json::Map<String, serde_json::Value>,
-}
+pub(super) struct Notes(Vec<Answer>);
 
 /// **What an item's answer holds that is the item's own and not a note**: the
 /// record it wrote, which a batch lists by address, the parts of a receipt
@@ -72,6 +65,25 @@ const ITEM_OWN: &[&str] = &[
     "ticked",
 ];
 
+/// A review list owns no single entity's identity or claim revision. Operational
+/// notes and the teaching of an edit still belong to the whole call.
+const REVIEW_MARK_OWN: &[&str] = &[
+    "success",
+    "id",
+    "type",
+    "name",
+    "alternateName",
+    "aliases",
+    "source",
+    "crm",
+    "boot",
+    "parent",
+    "claim",
+    "derived",
+    "revision",
+    "revision_note",
+];
+
 /// **Fold one note into the one the batch holds under its key.** Arrays keep
 /// each item once, objects fold key by key, and two different texts are kept
 /// apart; anything else keeps the first.
@@ -103,74 +115,145 @@ fn fold_note(held: &mut serde_json::Value, found: &serde_json::Value) {
 }
 
 impl Notes {
-    /// Take the notes one item's answer carried.
-    fn collect(&mut self, answer: &serde_json::Value) {
-        for line in answer["teaching"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|line| line.as_str())
-        {
-            if !self.teaching.iter().any(|kept| kept == line) {
-                self.teaching.push(line.to_string());
-            }
-        }
-        if let Some(note) = answer["possible_subject_note"].as_str()
-            && !self.possible_subject.iter().any(|kept| kept == note)
-        {
-            self.possible_subject.push(note.to_string());
-        }
-        if let Some(found) = answer.get("unlocks") {
-            match &mut self.unlocks {
-                None => self.unlocks = Some(found.clone()),
-                Some(held) => {
-                    if let Some(steps) = found["steps"].as_array() {
-                        let kept = held["steps"].as_array_mut();
-                        if let Some(kept) = kept {
-                            for step in steps {
-                                if !kept.contains(step) {
-                                    kept.push(step.clone());
-                                }
-                            }
-                        }
-                    }
-                    if let Some(holds) = found.get("holds") {
-                        held["holds"] = holds.clone();
-                    }
-                }
-            }
-        }
-        for (key, found) in answer.as_object().into_iter().flatten() {
-            if ITEM_OWN.contains(&key.as_str())
-                || ["teaching", "possible_subject_note", "unlocks"].contains(&key.as_str())
-            {
-                continue;
-            }
-            match self.others.get_mut(key) {
-                Some(held) => fold_note(held, found),
-                None => {
-                    self.others.insert(key.clone(), found.clone());
-                }
-            }
-        }
+    pub(super) fn collect(&mut self, answer: Answer) {
+        self.0.push(answer);
     }
 
-    /// Put the gathered notes on the batch's receipt.
-    fn deliver(self, body: &mut serde_json::Value) {
-        if !self.teaching.is_empty() {
-            body["teaching"] = self.teaching.into();
-        }
-        if !self.possible_subject.is_empty() {
-            body["possible_subject_note"] = self.possible_subject.join("\n\n").into();
-        }
-        if let Some(unlocks) = self.unlocks {
-            body["unlocks"] = unlocks;
-        }
-        for (key, note) in self.others {
-            if body.get(&key).is_none() {
-                body[key] = note;
+    pub(super) fn deliver(
+        self,
+        verb: &str,
+        input: Option<&serde_json::Map<String, serde_json::Value>>,
+        mut body: serde_json::Value,
+        layers: Vec<crate::answer::compose::Layer>,
+    ) -> Answer {
+        use crate::answer::compose::Layer;
+        let reviewing = verb == "update_entity";
+        let item_own = move |key: &str| {
+            ITEM_OWN.contains(&key) || (reviewing && REVIEW_MARK_OWN.contains(&key))
+        };
+        let domains = self.0.iter().flat_map(Answer::domains).collect();
+        let own: std::collections::BTreeSet<_> = layers.iter().map(|layer| layer.name).collect();
+        let mut others = serde_json::Map::new();
+        let mut exclusions = body
+            .as_object_mut()
+            .expect("a batch core")
+            .remove("left_out");
+        for answer in &self.0 {
+            let core = answer.core();
+            if let Some(account) = core.get("left_out") {
+                exclusions = Some(match exclusions {
+                    None => account.clone(),
+                    Some(held) => {
+                        let mut entries = match held {
+                            serde_json::Value::Array(entries) => entries,
+                            entry => vec![entry],
+                        };
+                        let more = match account {
+                            serde_json::Value::Array(entries) => entries.clone(),
+                            entry => vec![entry.clone()],
+                        };
+                        for entry in more {
+                            if !entries.contains(&entry) {
+                                entries.push(entry);
+                            }
+                        }
+                        entries.into()
+                    }
+                });
+            }
+            for (key, value) in core.as_object().expect("an item's core") {
+                if key == "left_out"
+                    || item_own(key)
+                    || body.get(key).is_some()
+                    || own.contains(key.as_str())
+                {
+                    continue;
+                }
+                match others.get_mut(key) {
+                    Some(held) => fold_note(held, value),
+                    None => {
+                        others.insert(key.clone(), value.clone());
+                    }
+                }
             }
         }
+        if let Some(exclusions) = exclusions {
+            body["left_out"] = exclusions;
+        }
+        let answer = super::receipt_core::answer(verb, input, body, layers);
+        answer.with_gated_layers(domains, move |taught| {
+            let mut layers: Vec<(Layer, Vec<serde_json::Value>)> = Vec::new();
+            let mut teachings = Vec::new();
+            let mut teaching_domains = std::collections::BTreeSet::new();
+            let mut seen = std::collections::BTreeSet::new();
+            for answer in &self.0 {
+                let unavailable = taught
+                    .iter()
+                    .copied()
+                    .chain(seen.iter().map(String::as_str))
+                    .collect();
+                let mut native = answer.eligible(&unavailable);
+                let mut notes = native.take_layers();
+                notes.sort_by_key(|layer| {
+                    (
+                        layer.kind != crate::answer::compose::Kind::Core,
+                        layer.tier,
+                        layer.cost,
+                    )
+                });
+                for mut layer in notes {
+                    if item_own(layer.name)
+                        || own.contains(layer.name)
+                        || layer.domain.as_deref().is_some_and(|domain| {
+                            taught.contains(domain) || !seen.insert(domain.to_string())
+                        })
+                    {
+                        continue;
+                    }
+                    seen.extend(layer.teaching_domains().map(str::to_string));
+                    if layer.slot == Some("teaching") {
+                        if !teachings.contains(&layer.body) {
+                            teachings.push(layer.body.clone());
+                        }
+                        teaching_domains.extend(layer.teaching_domains().map(str::to_string));
+                        continue;
+                    }
+                    if let Some((held, values)) =
+                        layers.iter_mut().find(|(held, _)| held.name == layer.name)
+                    {
+                        let domains = held
+                            .teaching_domains()
+                            .chain(layer.teaching_domains())
+                            .map(str::to_string)
+                            .collect();
+                        let mut body = held.body.clone();
+                        if !values.contains(&layer.body) {
+                            fold_note(&mut body, &layer.body);
+                            values.push(layer.body.clone());
+                        }
+                        *held = held.clone().with_body(body).with_domains(domains);
+                        held.domain = None;
+                    } else {
+                        let domains = layer.teaching_domains().map(str::to_string).collect();
+                        layer.domain = None;
+                        let body = layer.body.clone();
+                        layers.push((layer.with_domains(domains), vec![body]));
+                    }
+                }
+            }
+            let mut layers: Vec<_> = layers.into_iter().map(|(layer, _)| layer).collect();
+            if !teachings.is_empty() {
+                layers.push(
+                    Layer::core("batch_teaching", teachings.into())
+                        .in_slot("teaching")
+                        .with_domains(teaching_domains.into_iter().collect()),
+                );
+            }
+            if !others.is_empty() {
+                layers.push(Layer::core("item_notes", others.clone().into()).at_root());
+            }
+            layers
+        })
     }
 }
 
@@ -184,23 +267,20 @@ fn entry_of(list: &EntityId, tick: &TickArg) -> Option<String> {
 
 /// **An answer that says the items in it landed**: `wrote` true and each item with
 /// its words and address.
-fn marked_landed(mut answered: CallToolResult, landed: Vec<serde_json::Value>) -> CallToolResult {
-    let mut body = read_body(&answered);
+fn marked_landed(answered: Answer, landed: Vec<serde_json::Value>) -> Answer {
+    let mut body = answered.core();
     body["wrote"] = true.into();
     body["landed"] = landed.into();
-    answered.content = vec![ContentBlock::text(
-        crate::write_receipts::native_receipt(&body).to_string(),
-    )];
-    answered
+    answered.with_core(body)
 }
 
 /// **The answer for a batch whose items all landed and whose last step did not**:
 /// the step's own answer, with the items that landed named.
 fn landed_and_unfinished(
-    unfinished: CallToolResult,
+    unfinished: Answer,
     written: &[(usize, String)],
     labels: &[String],
-) -> CallToolResult {
+) -> Answer {
     let landed = written
         .iter()
         .map(|(at, address)| {
@@ -211,13 +291,8 @@ fn landed_and_unfinished(
 }
 
 /// The JSON body of an answer.
-fn read_body(answered: &CallToolResult) -> serde_json::Value {
-    answered
-        .content
-        .first()
-        .and_then(|block| block.as_text())
-        .and_then(|text| serde_json::from_str(&text.text).ok())
-        .unwrap_or_default()
+fn read_body(answered: &Answer) -> serde_json::Value {
+    answered.core()
 }
 
 /// **The sentence every refusal ends with**, which the batch says once for the
@@ -225,7 +300,7 @@ fn read_body(answered: &CallToolResult) -> serde_json::Value {
 const NOTHING_MISSING: &str = " Nothing is missing from the store";
 
 /// Read one pass's answer as a body, and tell a refusal from a success.
-fn read_item(answered: &CallToolResult) -> Option<String> {
+fn read_item(answered: &Answer) -> Option<String> {
     let body = read_body(answered);
     if body["status"] == "blocked" {
         let said = body["how_to_proceed"]
@@ -269,10 +344,7 @@ impl Jojobot {
     }
 
     /// **Add many entries to a list, or tick many, in one call.**
-    pub(super) async fn capture_batch(
-        &self,
-        args: CaptureArgs,
-    ) -> Result<CallToolResult, McpError> {
+    pub(super) async fn capture_batch(&self, args: CaptureArgs) -> Result<Answer, McpError> {
         let refuse = |why: String| memory_declined("capture", MemoryError::InvalidFact(why));
         let subject = match self.row_handle(&EntityId::person(&args.subject)).await {
             Ok(subject) => subject,
@@ -586,53 +658,44 @@ impl Jojobot {
                 }
             }
         };
-        // **The notes the items earn are held back and delivered together**: each
-        // item's ledger spends wait in `spends`, and the receipt carries the notes.
-        let spends = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        // **What the items served, by key**, so a key another call spends first
-        // takes out only the part it bought.
-        let served = std::sync::Arc::new(std::sync::Mutex::new(
-            super::receipt_owner::ServedParts::default(),
-        ));
+        // Items keep native candidates; the final answer owns their teaching rows.
         let mut notes = Notes::default();
         let mut plans = plans.into_iter();
         for (at, (fact, (one, _))) in facts.into_iter().zip(items).enumerate() {
             written.push((at, fact.address().to_string()));
-            let said = match plans.next() {
+            let answer = match plans.next() {
                 Some(plan) => {
-                    let answered = crate::teaching::BATCH_SERVED
-                        .scope(
-                            served.clone(),
-                            crate::teaching::BATCH_SPENDS.scope(
-                                spends.clone(),
-                                self.capture_receipt(
-                                    one,
-                                    true,
-                                    caller.clone(),
-                                    plan.with_record(fact, fold_behind),
-                                ),
-                            ),
-                        )
-                        .await?;
-                    read_body(&answered)
+                    self.capture_receipt(
+                        one,
+                        true,
+                        caller.clone(),
+                        plan.with_record(fact, fold_behind),
+                    )
+                    .await?
                 }
                 None => {
                     let reads = super::reads_left::ReadsLeft::default();
-                    let layers = crate::teaching::BATCH_SERVED
-                        .scope(
-                            served.clone(),
-                            crate::teaching::BATCH_SPENDS.scope(
-                                spends.clone(),
-                                self.possible_subject_layers(&fact, &caller, &reads),
-                            ),
-                        )
-                        .await;
-                    let mut said = super::receipt::composed_receipt(serde_json::json!({}), layers);
-                    reads.note(&mut said);
-                    said
+                    let possible = match self.possible_subject_candidate(&fact, &caller).await {
+                        Ok(possible) => possible,
+                        Err(error) => {
+                            reads.left(
+                                super::reads_left::POSSIBLE_SUBJECT_NOTE,
+                                "list_entities",
+                                &error,
+                            );
+                            None
+                        }
+                    };
+                    let mut core = serde_json::json!({});
+                    reads.note(&mut core);
+                    let answer = Answer::new(core, Vec::new());
+                    match possible {
+                        Some(possible) => possible.on_answer(answer),
+                        None => answer,
+                    }
                 }
             };
-            notes.collect(&said);
+            notes.collect(answer);
         }
         // **Every item has landed. What they ended is taken off once.** A failure
         // here leaves all of them written and the same call to finish it.
@@ -663,40 +726,31 @@ impl Jojobot {
                 "written_now": count - already_written,
             });
         }
-        notes.deliver(&mut body);
-        let mut held_back: Vec<String> =
-            std::mem::take(&mut *spends.lock().expect("a batch's spends are poisoned"));
-        // **The carry hint is peeked here and its row is written with the others**,
-        // so a hint the owner drops stays owed.
+        let mut layers = Vec::new();
+        // A carry hint spends its row only when the final selection keeps it.
         if args.ticks.is_some()
             && let Some(carry) = self
                 .pending_carry_teaching_after_ticks(&subject, &caller)
                 .await
         {
-            crate::answer::note_hint(&mut body, carry.to_string());
-            held_back.push(super::list_carry::PLAN_CARRY_DOMAIN.to_string());
+            layers.extend(
+                crate::answer::hint_layers(
+                    carry.to_string(),
+                    crate::answer::compose::Tier::Medium,
+                    "recall",
+                )
+                .into_iter()
+                .map(|layer| layer.taught_once(super::list_carry::PLAN_CARRY_DOMAIN)),
+            );
         }
-        // **The merged receipt goes through the owner once**, since each item was
-        // composed alone and the merge can hold more than one suggestion. A
-        // suggestion it drops spends nothing.
-        // **The notes are delivered, so their ledger rows are written now**, and
-        // never before: a batch cut partway never reaches this line. A row another
-        // call spent first takes out the part it bought, and only that part.
-        let parts = served
-            .lock()
-            .expect("a batch's served parts are poisoned")
-            .clone();
         let changed = self.changed_on(&before, &subject).await;
-        crate::changed::note_changed(&mut body, changed);
-        crate::answer::note_postcondition(
-            &mut body,
-            format!("{count} {form} landed on {subject}, each its own record, in the order sent."),
-        );
-        body = self
-            .deliver_batch_receipt(body, held_back, &parts, &caller)
-            .await;
+        layers.extend(changed.layers());
+        layers.extend(crate::answer::postcondition_layers(format!(
+            "{count} {form} landed on {subject}, each its own record, in the order sent."
+        )));
+        let answer = notes.deliver("capture", None, body, layers);
         jojobot_domain::request::finished();
-        json_result(&body)
+        Ok(answer)
     }
 }
 
@@ -1360,17 +1414,17 @@ mod tests {
         // The session's first-contact teaching is outside the budget and crowds
         // a suggestion out of a receipt; an earlier capture says it, so the batch
         // under test carries the note and nothing else.
-        jojobot
+        let first_contact = jojobot
             .capture(Parameters(capture_args("person:marge", "plays go")))
             .await
             .expect("the first capture answers");
+        delivered(&jojobot, first_contact, Some(TEST_SID), "capture").await;
 
-        let first = json_of(
-            &jojobot
-                .capture(Parameters(entries_of(&["call marge", "email marge"], None)))
-                .await
-                .expect("the batch answers"),
-        );
+        let first = jojobot
+            .capture(Parameters(entries_of(&["call marge", "email marge"], None)))
+            .await
+            .expect("the batch answers");
+        let first = delivered(&jojobot, first, Some(TEST_SID), "capture").await;
         assert!(
             first["possible_subject_note"]
                 .as_str()
@@ -1379,12 +1433,11 @@ mod tests {
         );
         assert_eq!(note_paragraphs(&first), 1, "once, not once for each item");
 
-        let repeat = json_of(
-            &jojobot
-                .capture(Parameters(entries_of(&["phone marge", "text marge"], None)))
-                .await
-                .expect("the batch answers"),
-        );
+        let repeat = jojobot
+            .capture(Parameters(entries_of(&["phone marge", "text marge"], None)))
+            .await
+            .expect("the batch answers");
+        let repeat = delivered(&jojobot, repeat, Some(TEST_SID), "capture").await;
         assert_eq!(
             note_paragraphs(&repeat),
             0,

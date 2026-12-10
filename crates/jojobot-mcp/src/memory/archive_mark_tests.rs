@@ -90,7 +90,14 @@ async fn defrag_archives_after(
         ..update_args(address)
     };
     let Some(id) = request_id else {
-        return jojobot.update_fact(Parameters(args)).await;
+        let answer = jojobot.update_fact(Parameters(args)).await?;
+        let rmcp::model::CallToolResponse::Complete(result) = jojobot
+            .answer_call(answer, Some(&sid), "update_fact", false)
+            .await
+        else {
+            panic!("the call completes");
+        };
+        return Ok(result);
     };
     let params = rmcp::model::CallToolRequestParams::new("update_fact").with_arguments(
         serde_json::json!({ "request_id": id })
@@ -104,13 +111,17 @@ async fn defrag_archives_after(
         crate::request::Begun::Repeat(receipt) => return Ok(receipt),
         _ => panic!("the id is new, only partly written, or spent"),
     };
-    let ran =
-        jojobot_domain::request::within(scope.clone(), jojobot.update_fact(Parameters(args))).await;
-    if let Ok(answered) = &ran {
-        let complete = rmcp::model::CallToolResponse::Complete(answered.clone());
-        let _ = jojobot.end_request(&scope, &complete).await;
-    }
-    ran
+    let answer =
+        jojobot_domain::request::within(scope.clone(), jojobot.update_fact(Parameters(args)))
+            .await?;
+    let complete = jojobot
+        .answer_call(answer, Some(&sid), "update_fact", false)
+        .await;
+    let _ = jojobot.end_request(&scope, &complete).await;
+    let rmcp::model::CallToolResponse::Complete(result) = complete else {
+        panic!("the call completes");
+    };
+    Ok(result)
 }
 
 /// The things defrag has not reviewed, by handle.
@@ -272,6 +283,7 @@ async fn an_archive_under_an_id_on_a_thing_already_marked_answers_and_marks_once
     let marked = json_of(
         &jojobot
             .update_entity(Parameters(super::update_entity::UpdateEntityArgs {
+                receipt_input: None,
                 handle: "thread:alpha".into(),
                 reviewed: Some(true),
                 sid: Some(as_bot(&jojobot, "defrag")),

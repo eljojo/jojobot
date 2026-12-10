@@ -6,10 +6,9 @@
 //! the snapshot, [`identity`] the charter, rules and owned box, [`attach`] the
 //! session. [`essay`] is the prose itself.
 
-use rmcp::{
-    ErrorData as McpError, handler::server::router::tool::ToolRouter,
-    handler::server::wrapper::Parameters, model::*, schemars, tool, tool_router,
-};
+use crate::answer::routes::Router as ToolRouter;
+
+use rmcp::{ErrorData as McpError, handler::server::wrapper::Parameters, schemars, tool};
 
 use crate::*;
 

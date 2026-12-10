@@ -4,6 +4,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use super::*;
+use crate::answer::compose::Answer;
 
 /// Arguments to `read_message`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -29,8 +30,12 @@ pub struct ReadMessageArgs {
 }
 
 /// Take delivery of one message by id, leaving the rest of its box alone.
-#[tool_router(router = read_message_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn read_message_router() -> crate::answer::routes::Router<Self> {
+        crate::answer::routes::Router::new()
+            .with_route((Self::read_message_tool_attr(), Self::read_message))
+    }
+
     #[tool(
         description = "Take delivery of ONE message by id — the selective half of \
                        read_mailbox, for when you want a single message (the one a search hit \
@@ -64,7 +69,7 @@ impl Jojobot {
     pub(crate) async fn read_message(
         &self,
         Parameters(args): Parameters<ReadMessageArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let id = MessageId(args.message_id.trim().to_string());
         // **Whose message this is has to be settled BEFORE the delivery**, not
         // after, because the delivery is the thing being guarded: `read_message`
@@ -143,7 +148,10 @@ impl Jojobot {
             && let Some(message) = &readable
         {
             return match self.mailboxes.message_history(&id).await {
-                Ok(events) => read_message_answer(history_json(message, &events, upward)),
+                Ok(events) => Ok(Answer::new(
+                    history_json(message, &events, upward),
+                    Vec::new(),
+                )),
                 Err(e) => mailbox_declined(e),
             };
         }
@@ -163,7 +171,7 @@ impl Jojobot {
                 .and_then(|caller| caller.card);
             self.mark_other_run(&mut rendered, message, viewer.as_ref())
                 .await;
-            return read_message_answer(rendered);
+            return Ok(Answer::new(rendered, Vec::new()));
         }
         let acting = jojobot_domain::mailbox::Acting {
             session: run.as_deref(),
@@ -184,19 +192,11 @@ impl Jojobot {
                     .and_then(|caller| caller.card);
                 self.mark_other_run(&mut rendered, &delivered.message, viewer.as_ref())
                     .await;
-                read_message_answer(rendered)
+                Ok(Answer::new(rendered, Vec::new()))
             }
             Err(e) => mailbox_declined(e),
         }
     }
-}
-
-/// The call owner fits this core with its final status and held notices.
-fn read_message_answer(body: serde_json::Value) -> Result<CallToolResult, McpError> {
-    use crate::answer::compose::Answer;
-    use crate::memory::receipt_owner::TeachingSelection;
-
-    json_result(&TeachingSelection::answer(Answer::new(body, Vec::new())).before_delivery())
 }
 
 /// **A message's changes of state on the wire**, oldest first.

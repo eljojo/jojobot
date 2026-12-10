@@ -211,7 +211,7 @@ pub(super) fn reopened_layer(
     )
 }
 
-fn wrap_code_refused(bot: &EntityId, code: &str, why: &str) -> CallToolResult {
+fn wrap_code_refused(bot: &EntityId, code: &str, why: &str) -> Answer {
     handle_declined(
         code,
         format!(
@@ -222,7 +222,7 @@ fn wrap_code_refused(bot: &EntityId, code: &str, why: &str) -> CallToolResult {
     )
 }
 
-pub(super) fn unknown_wrap_code(bot: &EntityId, code: &str) -> CallToolResult {
+pub(super) fn unknown_wrap_code(bot: &EntityId, code: &str) -> Answer {
     wrap_code_refused(
         bot,
         code,
@@ -231,7 +231,7 @@ pub(super) fn unknown_wrap_code(bot: &EntityId, code: &str) -> CallToolResult {
     )
 }
 
-pub(super) fn newer_run(bot: &EntityId, code: &str) -> CallToolResult {
+pub(super) fn newer_run(bot: &EntityId, code: &str) -> Answer {
     wrap_code_refused(
         bot,
         code,
@@ -240,7 +240,7 @@ pub(super) fn newer_run(bot: &EntityId, code: &str) -> CallToolResult {
     )
 }
 
-pub(super) fn expired_wrap_code(bot: &EntityId, code: &str, closed: &str) -> CallToolResult {
+pub(super) fn expired_wrap_code(bot: &EntityId, code: &str, closed: &str) -> Answer {
     wrap_code_refused(
         bot,
         code,
@@ -252,11 +252,11 @@ pub(super) fn expired_wrap_code(bot: &EntityId, code: &str, closed: &str) -> Cal
     )
 }
 
-pub(super) fn window_not_opened(bot: &EntityId, code: &str) -> CallToolResult {
+pub(super) fn window_not_opened(bot: &EntityId, code: &str) -> Answer {
     wrap_code_refused(bot, code, "The window could not be opened just now.")
 }
 
-pub(super) fn vouchers_not_voided(handle: &sid::Sid) -> CallToolResult {
+pub(super) fn vouchers_not_voided(handle: &sid::Sid) -> Answer {
     handle_declined(
         "",
         format!(
@@ -268,7 +268,7 @@ pub(super) fn vouchers_not_voided(handle: &sid::Sid) -> CallToolResult {
     )
 }
 
-pub(super) fn teachings_not_forgotten(handle: &sid::Sid) -> CallToolResult {
+pub(super) fn teachings_not_forgotten(handle: &sid::Sid) -> Answer {
     handle_declined(
         "",
         format!(
@@ -279,7 +279,7 @@ pub(super) fn teachings_not_forgotten(handle: &sid::Sid) -> CallToolResult {
     )
 }
 
-pub(super) fn invalid_run_name() -> CallToolResult {
+pub(super) fn invalid_run_name() -> Answer {
     let again = AGAIN;
     handle_declined(
         "",
@@ -291,7 +291,7 @@ pub(super) fn invalid_run_name() -> CallToolResult {
     )
 }
 
-pub(super) fn unknown_run() -> CallToolResult {
+pub(super) fn unknown_run() -> Answer {
     let again = AGAIN;
     handle_declined(
         "",
@@ -303,7 +303,7 @@ pub(super) fn unknown_run() -> CallToolResult {
     )
 }
 
-pub(super) fn foreign_run(bot: &EntityId) -> CallToolResult {
+pub(super) fn foreign_run(bot: &EntityId) -> Answer {
     handle_declined(
         "",
         format!(
@@ -314,7 +314,7 @@ pub(super) fn foreign_run(bot: &EntityId) -> CallToolResult {
     )
 }
 
-pub(super) fn unwritten_run(name: &sid::Sid) -> CallToolResult {
+pub(super) fn unwritten_run(name: &sid::Sid) -> Answer {
     let again = AGAIN;
     handle_declined(
         "",
@@ -326,7 +326,7 @@ pub(super) fn unwritten_run(name: &sid::Sid) -> CallToolResult {
     )
 }
 
-pub(super) fn missing_run(name: &sid::Sid) -> CallToolResult {
+pub(super) fn missing_run(name: &sid::Sid) -> Answer {
     let again = AGAIN;
     handle_declined(
         "",
@@ -338,7 +338,7 @@ pub(super) fn missing_run(name: &sid::Sid) -> CallToolResult {
     )
 }
 
-pub(super) fn store_refused() -> CallToolResult {
+pub(super) fn store_refused() -> Answer {
     handle_declined(
         "",
         "No session was started, and nothing was changed: the session store \
@@ -353,7 +353,7 @@ pub(super) fn recent_run(
     wrote: jiff::Timestamp,
     free_at: jiff::Timestamp,
     quiet_after: jiff::SignedDuration,
-) -> CallToolResult {
+) -> Answer {
     let way = "only its key continues it";
     handle_declined(
         "",
@@ -366,7 +366,7 @@ pub(super) fn recent_run(
     )
 }
 
-pub(super) fn wrapped_run(name: &sid::Sid) -> CallToolResult {
+pub(super) fn wrapped_run(name: &sid::Sid) -> Answer {
     let again = AGAIN;
     handle_declined(
         "",
@@ -380,7 +380,7 @@ pub(super) fn wrapped_run(name: &sid::Sid) -> CallToolResult {
     )
 }
 
-pub(super) fn closed_run(name: &sid::Sid, state: SessionState) -> CallToolResult {
+pub(super) fn closed_run(name: &sid::Sid, state: SessionState) -> Answer {
     let again = AGAIN;
     handle_declined(
         "",
@@ -393,7 +393,7 @@ pub(super) fn closed_run(name: &sid::Sid, state: SessionState) -> CallToolResult
     )
 }
 
-pub(super) fn missing_rekeyed_run(name: &sid::Sid) -> CallToolResult {
+pub(super) fn missing_rekeyed_run(name: &sid::Sid) -> Answer {
     let again = AGAIN;
     handle_declined(
         "",
@@ -405,7 +405,7 @@ pub(super) fn missing_rekeyed_run(name: &sid::Sid) -> CallToolResult {
     )
 }
 
-pub(super) fn reopen_refused(name: &sid::Sid) -> CallToolResult {
+pub(super) fn reopen_refused(name: &sid::Sid) -> Answer {
     handle_declined(
         "",
         format!(
@@ -417,7 +417,7 @@ pub(super) fn reopen_refused(name: &sid::Sid) -> CallToolResult {
     )
 }
 
-pub(super) fn unknown_key_run() -> CallToolResult {
+pub(super) fn unknown_key_run() -> Answer {
     handle_declined(
         "",
         "No key was handed out: no run goes by that name in this jojobot, so a key for \
@@ -427,7 +427,7 @@ pub(super) fn unknown_key_run() -> CallToolResult {
     )
 }
 
-pub(super) fn key_write_refused() -> CallToolResult {
+pub(super) fn key_write_refused() -> Answer {
     handle_declined(
         "",
         "No session was started, and no key was handed out: the session store \

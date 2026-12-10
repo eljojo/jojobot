@@ -16,18 +16,12 @@ use jojobot_domain::memory::{FactAddress, FactId, document, entries};
 pub(super) struct DroppedKeys(std::collections::BTreeSet<String>);
 
 impl DroppedKeys {
-    pub(super) fn layers(&self) -> Vec<crate::answer::compose::Layer> {
-        use crate::answer::compose::Layer;
-        if self.0.is_empty() {
-            return Vec::new();
+    pub(super) fn write_into(&self, body: &mut serde_json::Value) {
+        if !self.0.is_empty() {
+            body["dropped_keys"] = serde_json::json!(self.0);
+            body["dropped_keys_note"] =
+                "These keys are written by the server; their copied values were dropped.".into();
         }
-        vec![
-            Layer::core("dropped_keys", serde_json::json!(self.0)),
-            Layer::core(
-                "dropped_keys_note",
-                "These keys are written by the server; their copied values were dropped.".into(),
-            ),
-        ]
     }
 }
 

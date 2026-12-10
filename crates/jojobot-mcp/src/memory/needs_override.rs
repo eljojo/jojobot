@@ -11,13 +11,13 @@
 //! asks the store again with the written reason, so a call that carries no override
 //! is one store call as before.
 
+use crate::Answer;
 use jojobot_domain::log::claims::Writes;
 use jojobot_domain::memory::done_gate::{Override, unmet_needs_token};
 use jojobot_domain::memory::{
     EntityId, Fact, FactAddress, FactPatch, Guarded, MemoryError, NewFact,
 };
 use rmcp::ErrorData as McpError;
-use rmcp::model::CallToolResult;
 
 use super::declined::{TokenSlot, blocked_body, memory_declined};
 
@@ -156,7 +156,7 @@ pub(crate) fn declined_or_lifted(
     verb: &'static str,
     refused: MemoryError,
     slot: &TokenSlot,
-) -> Result<CallToolResult, McpError> {
+) -> Result<Answer, McpError> {
     let MemoryError::UnmetNeeds {
         ref subject,
         ref needs,

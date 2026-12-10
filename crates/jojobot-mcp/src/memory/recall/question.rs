@@ -34,7 +34,7 @@ impl Jojobot {
     pub(crate) async fn app_recall_question(
         &self,
         args: RecallArgs,
-    ) -> Result<Result<(view_run::Question, Option<Vec<String>>), CallToolResult>, McpError> {
+    ) -> Result<Result<(view_run::Question, Option<Vec<String>>), Answer>, McpError> {
         Ok(self
             .prepare_recall_question(args, None)
             .await?
@@ -45,7 +45,7 @@ impl Jojobot {
         &self,
         args: RecallArgs,
         asked_by: Option<EntityId>,
-    ) -> Result<Result<Prepared, CallToolResult>, McpError> {
+    ) -> Result<Result<Prepared, Answer>, McpError> {
         // **Whether this read takes a whole kind**, judged on the call as it was sent,
         // before a view fills anything in.
         let a_whole_read = crate::teaching::is_a_whole_read(&args);

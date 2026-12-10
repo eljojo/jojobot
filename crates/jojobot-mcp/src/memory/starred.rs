@@ -47,13 +47,11 @@ impl Jojobot {
             return Vec::new();
         }
         vec![
-            crate::answer::teaching_layer(
+            crate::answer::compose::Layer::core(
                 "unstars_without_a_summary",
-                crate::answer::compose::Tier::Medium,
-                "recall",
-                UNSTARS_WITHOUT_A_SUMMARY,
+                UNSTARS_WITHOUT_A_SUMMARY.into(),
             )
-            .outside_the_budget(),
+            .in_slot("teaching"),
         ]
     }
 }

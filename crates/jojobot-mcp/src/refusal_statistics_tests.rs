@@ -150,10 +150,10 @@ async fn refusal_statistics_near_name_is_served_and_counted() {
 #[tokio::test]
 async fn refusal_statistics_unlisted_code_never_becomes_a_count_key() {
     let server = served_by_otto().await;
-    let result = Ok(crate::answer::json_result(
-        &json!({"status":"blocked","fix_by":"change","refusal_code":"caller-chose-this"}),
-    )
-    .unwrap()
+    let result = Ok(CallToolResult::success(vec![ContentBlock::text(
+        json!({"status":"blocked","fix_by":"change","refusal_code":"caller-chose-this"})
+            .to_string(),
+    )])
     .into());
     server
         .count_call(

@@ -426,7 +426,7 @@ impl Jojobot {
     /// the point.** Naming a bot adds the identity half to an answer that is
     /// otherwise the same text and the same snapshot; it does not open a second
     /// way in.
-    pub(crate) async fn orient(&self, req: OrientRequest<'_>) -> Result<CallToolResult, McpError> {
+    pub(crate) async fn orient(&self, req: OrientRequest<'_>) -> Result<Answer, McpError> {
         let OrientRequest {
             bot,
             agent,
@@ -539,13 +539,11 @@ impl Jojobot {
                 Err(jojobot_domain::memory::MemoryError::UnknownEntity { .. }) => None,
                 Err(error) => {
                     tracing::warn!(%error, %bot, "required-agent admission could not read the bot's fields");
-                    return json_result(&crate::answer::compose_core(
-                        serde_json::json!({"session": {
-                            "available": false,
-                            "claim": unavailable_claim(role,
-                                "The bot's required-agent setting could not be read. Nothing is held.").body,
-                        }}),
-                    ));
+                    return json_result(&serde_json::json!({"session": {
+                        "available": false,
+                        "claim": unavailable_claim(role,
+                            "The bot's required-agent setting could not be read. Nothing is held.").body,
+                    }}));
                 }
             };
             // The same agent rule gates plain boots and role claims before either starts a run.
@@ -561,11 +559,9 @@ impl Jojobot {
                     None,
                     serde_json::json!({"role": role, "status": "refused"}),
                 );
-                return json_result(&crate::answer::compose_core(
-                    serde_json::json!({"session": {
-                        "available": false, "claim": claim,
-                    }}),
-                ));
+                return json_result(&serde_json::json!({"session": {
+                    "available": false, "claim": claim,
+                }}));
             }
         }
         // The entity index is read ONCE for the whole answer. Three parts of
@@ -1011,13 +1007,7 @@ impl Jojobot {
         }
         layers.extend(reads.block_layers());
         let answer = Answer::new(core, layers);
-        let body = crate::answer::compose::compose(
-            &answer,
-            crate::answer::budget(),
-            &std::collections::BTreeSet::new(),
-        )
-        .served;
-        json_result(&body)
+        Ok(answer)
     }
 }
 

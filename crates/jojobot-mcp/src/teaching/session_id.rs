@@ -13,10 +13,11 @@ pub(crate) fn session_id_teaching(name: &str, session: &str) -> String {
     )
 }
 
-/// The sentence as a receipt layer. The session ledger already spent it when
-/// the layer is built, so the layer budget never drops it.
+/// The final selection spends the domain; the layer budget never drops it.
 pub(crate) fn session_id_layer(name: &str, session: &str) -> crate::answer::compose::Layer {
     use crate::answer::compose::Tier;
     let said = session_id_teaching(name, session);
-    crate::answer::teaching_layer("session_id", Tier::Medium, "recall", &said).outside_the_budget()
+    crate::answer::teaching_layer("session_id", Tier::Medium, "recall", &said)
+        .taught_once(super::SESSION_ID_DOMAIN)
+        .outside_the_budget()
 }

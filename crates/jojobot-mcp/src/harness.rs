@@ -1546,27 +1546,70 @@ pub(crate) fn handler_with(spy: Arc<SpySearch>) -> Jojobot {
     )
 }
 
-/// Pull the single text block out of a tool result.
-pub(crate) fn text_of(result: &CallToolResult) -> String {
-    result
-        .content
-        .first()
-        .and_then(|b| b.as_text())
-        .map(|t| t.text.clone())
-        .expect("tool result should carry a text block")
+/// Unit assertions render native parts; served-call cases use the MCP transport.
+pub(crate) trait TestReply {
+    fn text(&self) -> String;
+    fn is_error(&self) -> bool;
+}
+
+impl TestReply for CallToolResult {
+    fn text(&self) -> String {
+        self.content
+            .first()
+            .and_then(|block| block.as_text())
+            .map(|text| text.text.clone())
+            .expect("a tool text block")
+    }
+
+    fn is_error(&self) -> bool {
+        self.is_error == Some(true)
+    }
+}
+
+impl TestReply for Answer {
+    fn text(&self) -> String {
+        crate::answer::compose::compose(
+            self,
+            crate::settings::budget(),
+            &std::collections::BTreeSet::new(),
+        )
+        .served
+        .to_string()
+    }
+
+    fn is_error(&self) -> bool {
+        false
+    }
+}
+
+pub(crate) fn text_of(result: &impl TestReply) -> String {
+    result.text()
 }
 
 /// The JSON body of a tool result.
-pub(crate) fn json_of(result: &CallToolResult) -> serde_json::Value {
+pub(crate) fn json_of(result: &impl TestReply) -> serde_json::Value {
     serde_json::from_str(&text_of(result)).expect("tool results carry a JSON body")
+}
+
+/// Deliver native test candidates through the call's teaching and held owner.
+pub(crate) async fn delivered(
+    jojobot: &Jojobot,
+    answer: Answer,
+    sid: Option<&str>,
+    verb: &str,
+) -> serde_json::Value {
+    let CallToolResponse::Complete(result) = jojobot.answer_call(answer, sid, verb, false).await
+    else {
+        panic!("the native answer completes");
+    };
+    json_of(&result)
 }
 
 /// A tool result the guard blocked: a **successful** call whose body says
 /// nothing was written. Returns the body.
-pub(crate) fn blocked(result: &CallToolResult) -> serde_json::Value {
-    assert_ne!(
-        result.is_error,
-        Some(true),
+pub(crate) fn blocked(result: &impl TestReply) -> serde_json::Value {
+    assert!(
+        !result.is_error(),
         "'needs confirmation' is an answer, not a protocol failure: {}",
         text_of(result)
     );
@@ -1583,7 +1626,7 @@ pub(crate) fn blocked(result: &CallToolResult) -> serde_json::Value {
 /// `fix_by` is `word`, and the word sits ahead of the prose in the text a
 /// caller reads, so it is read before `how_to_proceed`. `label` names the
 /// refusal kind the row stands for.
-pub(crate) fn assert_fix_by(label: &str, result: &CallToolResult, word: &str) {
+pub(crate) fn assert_fix_by(label: &str, result: &impl TestReply, word: &str) {
     let body = blocked(result);
     assert_eq!(body["fix_by"], word, "{label}: {body}");
     let text = text_of(result);
@@ -1597,7 +1640,7 @@ pub(crate) fn assert_fix_by(label: &str, result: &CallToolResult, word: &str) {
 /// [`assert_fix_by`]; with `None` the answer is blocked and carries no
 /// `fix_by` at all. A storage failure's word is `None` while the store-failure
 /// switch is off, and its rows expect whatever the switch says.
-pub(crate) fn assert_word(label: &str, result: &CallToolResult, word: Option<&str>) {
+pub(crate) fn assert_word(label: &str, result: &impl TestReply, word: Option<&str>) {
     match word {
         Some(word) => assert_fix_by(label, result, word),
         None => {

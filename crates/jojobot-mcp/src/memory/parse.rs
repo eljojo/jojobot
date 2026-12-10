@@ -23,7 +23,7 @@ use jojobot_domain::memory::kinds;
 /// the orientation essay draws. The inner `Err` is a MISUSE: both arguments
 /// would have parsed, the mistake is that only one arrived, and the fix is the
 /// other one. That is a blocked answer, the same as every other misuse here.
-pub(crate) type ParsedEdge = Result<Result<Option<Edge>, CallToolResult>, McpError>;
+pub(crate) type ParsedEdge = Result<Result<Option<Edge>, Answer>, McpError>;
 
 /// Parse a kind token. **The refusal carries the store's own answer**, so a
 /// caller can fix the call without guessing — and so the two ways a token can

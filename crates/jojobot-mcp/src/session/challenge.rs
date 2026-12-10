@@ -17,6 +17,7 @@
 //! Nothing here refuses an act for want of a voucher. The gate word the boot
 //! answers is read from the vouchers that exist; a later release enforces it.
 
+use crate::Answer;
 use hmac::{Hmac, Mac};
 use jiff::civil::Date;
 use jojobot_domain::challenge::{
@@ -27,11 +28,11 @@ use jojobot_domain::mailbox::NewMessage;
 use jojobot_domain::memory::NewFact;
 use jojobot_domain::memory::{EntityId, EntityKind, FactAddress, FactPatch, MemoryError};
 use jojobot_domain::voucher::{self, Voucher, VoucherState};
-use rmcp::{ErrorData as McpError, model::CallToolResult};
+use rmcp::ErrorData as McpError;
 use sha2::Sha256;
 
 use crate::Jojobot;
-use crate::answer::{WayForward, json_result};
+use crate::answer::WayForward;
 use crate::caller::handle_declined;
 
 /// The bot a boot is given the root for.
@@ -159,7 +160,7 @@ impl Jojobot {
         &self,
         bot: &EntityId,
         today: Date,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         let declined = |text: String| Ok(handle_declined(bot.as_str(), text));
         let operator = match self.instance_operator().await {
             Ok(operator) => operator,
@@ -329,14 +330,7 @@ impl Jojobot {
             serde_json::json!({}),
             Self::challenge_layers(&handle, bot, minutes),
         );
-        json_result(
-            &crate::answer::compose::compose(
-                &answer,
-                crate::answer::budget(),
-                &std::collections::BTreeSet::new(),
-            )
-            .served,
-        )
+        Ok(answer)
     }
 
     /// The answer to a code asked for: one core layer under `challenge`.
@@ -365,7 +359,7 @@ impl Jojobot {
     }
 
     /// The refusal for a store that could not be read while a code was asked for.
-    fn ask_failed(&self, bot: &EntityId, e: &MemoryError) -> CallToolResult {
+    fn ask_failed(&self, bot: &EntityId, e: &MemoryError) -> Answer {
         tracing::warn!(error = %loggable(e), %bot, "a code could not be asked for");
         handle_declined(
             bot.as_str(),
@@ -387,7 +381,7 @@ impl Jojobot {
         bot: &EntityId,
         reference: &str,
         code: &str,
-    ) -> Result<Verified, CallToolResult> {
+    ) -> Result<Verified, Answer> {
         let handle = EntityId(reference.trim().to_string());
         let anew = "To go on, ask for a new code with start_here and ask_for_code.";
         let read = match self.read_challenge(&handle).await {

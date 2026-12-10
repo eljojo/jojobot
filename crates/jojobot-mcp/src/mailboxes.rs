@@ -7,10 +7,9 @@
 //! `my_box` in [`read_mailbox`]. `Ownership` is the exception and lives in
 //! [`wire`] instead; see its doc comment for why.
 
-use rmcp::{
-    ErrorData as McpError, handler::server::router::tool::ToolRouter,
-    handler::server::wrapper::Parameters, model::*, schemars, tool, tool_router,
-};
+use crate::answer::routes::Router as ToolRouter;
+
+use rmcp::{ErrorData as McpError, handler::server::wrapper::Parameters, schemars, tool};
 
 use crate::*;
 

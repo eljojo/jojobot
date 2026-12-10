@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn refusal_scaffold_keeps_the_lane_fields_and_way_forward_metadata() {
-    let body = crate::harness::json_of(&refuse(
+    let body = crate::harness::json_of(&refuse::<crate::Answer>(
         "MemoryRefusal",
         WayForward::retry("alpha").coded("UnknownEntity"),
         Some(serde_json::json!("bot:alpha")),
@@ -20,7 +20,7 @@ fn refusal_scaffold_keeps_the_lane_fields_and_way_forward_metadata() {
 
 #[test]
 fn refusal_scaffold_preserves_an_absent_attempted_field() {
-    let body = crate::harness::json_of(&refuse(
+    let body = crate::harness::json_of(&refuse::<crate::Answer>(
         "InvalidArguments",
         "alpha",
         None,
@@ -35,7 +35,7 @@ fn refusal_scaffold_preserves_an_absent_attempted_field() {
 
 #[test]
 fn refusal_scaffold_preserves_an_explicit_null_attempted_field() {
-    let body = crate::harness::json_of(&refuse(
+    let body = crate::harness::json_of(&refuse::<crate::Answer>(
         "SessionRefusal",
         WayForward::person("alpha"),
         Some(serde_json::Value::Null),
@@ -51,7 +51,7 @@ fn refusal_scaffold_preserves_an_explicit_null_attempted_field() {
 
 #[test]
 fn refusal_scaffold_keeps_the_account_of_a_write_that_partly_landed() {
-    let body = crate::harness::json_of(&refuse(
+    let body = crate::harness::json_of(&refuse::<crate::Answer>(
         "VerifyCode",
         WayForward::retry("alpha"),
         Some(serde_json::json!("bot:alpha")),
@@ -65,7 +65,7 @@ fn refusal_scaffold_keeps_the_account_of_a_write_that_partly_landed() {
 #[test]
 fn refusal_scaffold_uses_the_error_table_word_before_serializing() {
     let way = WayForward::retry("alpha").coded("UnknownEntity");
-    let body = crate::harness::json_of(&refuse(
+    let body = crate::harness::json_of(&refuse::<crate::Answer>(
         "InvalidArguments",
         way.classified(Some(FixBy::Person)),
         None,
@@ -77,7 +77,7 @@ fn refusal_scaffold_uses_the_error_table_word_before_serializing() {
 
 #[test]
 fn refusal_scaffold_keeps_an_error_table_without_a_word() {
-    let body = crate::harness::json_of(&refuse(
+    let body = crate::harness::json_of(&refuse::<crate::Answer>(
         "InvalidArguments",
         WayForward::retry("alpha").classified(None),
         None,

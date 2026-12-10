@@ -209,8 +209,11 @@ impl AcceptsOverride for DeclareTypeArgs {
 }
 
 /// Declare a type: a name and the keys a thing of it carries.
-#[tool_router(router = declare_type_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn declare_type_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::declare_type_tool_attr(), Self::declare_type))
+    }
+
     #[tool(
         description = "Declare a type: a name, and the keys a THING of it carries. Its \
                        `fields` are KEY DEFINITIONS — each a key with optional `holds`, \
@@ -245,7 +248,7 @@ impl Jojobot {
     pub(crate) async fn declare_type(
         &self,
         Parameters(mut args): Parameters<DeclareTypeArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // **A declaration always has a run behind it**, the rule every other
         // memory write keeps: a call with no `sid`, a handle that addresses
         // nothing and a wrapped run are all refused before anything is written.
@@ -262,7 +265,7 @@ impl Jojobot {
                 // **A declaration is a write, and a write renews the caller's claim.**
                 // It has no beat of its own to do it.
                 self.renew_role_claims_of(sid.as_deref()).await;
-                json_result(&body)
+                Ok(body)
             }
             Err(refused) => Ok(refused),
         }
@@ -276,7 +279,7 @@ impl Jojobot {
         _author: Option<&EntityId>,
         args: DeclareTypeArgs,
         by_session: Option<&str>,
-    ) -> Result<Result<serde_json::Value, CallToolResult>, McpError> {
+    ) -> Result<Result<Answer, Answer>, McpError> {
         let kinds = self.reads.kind_set().await.map_err(memory_error)?;
         let mut fields = Vec::with_capacity(args.fields.len());
         // **What each closed set was sent as**, taken before the values are
@@ -466,7 +469,7 @@ pub(super) fn refusal_for_fold_moves(
     moved: &[(FoldMove, usize)],
     token: &str,
     reason_owed: bool,
-) -> CallToolResult {
+) -> Answer {
     let words = |fold: Fold| match fold {
         Fold::Sum => "a total of its writes",
         _ => "its newest write",
@@ -720,7 +723,7 @@ mod tests {
         after.split('"').next().expect("a token").to_string()
     }
 
-    async fn declared(jojobot: &Jojobot, args: DeclareTypeArgs) -> CallToolResult {
+    async fn declared(jojobot: &Jojobot, args: DeclareTypeArgs) -> Answer {
         jojobot
             .declare_type(Parameters(args))
             .await

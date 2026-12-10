@@ -21,8 +21,11 @@ pub struct PingArgs {
 
 /// Liveness probe: returns jojobot's identity and its current wall-clock
 /// time. Proves an MCP client can reach the server and get a real response.
-#[tool_router(router = ping_router, vis = "pub(crate)")]
 impl Jojobot {
+    pub(crate) fn ping_router() -> ToolRouter<Self> {
+        ToolRouter::new().with_route((Self::ping_tool_attr(), Self::ping))
+    }
+
     #[tool(
         description = "Check that jojobot is reachable: returns its identity, the BUILD that \
                        is running, and the current time. Use `build` to tell one deployment \
@@ -36,7 +39,7 @@ impl Jojobot {
     pub(crate) async fn ping(
         &self,
         Parameters(args): Parameters<PingArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    ) -> Result<Answer, McpError> {
         // **The server's own clock, which is not always the real one.** A
         // probe that answered the wall clock here while every record this
         // server stamps landed on a stated day would be the one door that says
@@ -83,13 +86,7 @@ impl Jojobot {
                 self.standing(args.sid.as_deref()).await,
             ],
         );
-        let body = crate::answer::compose::compose(
-            &answer,
-            crate::answer::budget(),
-            &std::collections::BTreeSet::new(),
-        )
-        .served;
-        json_result(&body)
+        Ok(answer)
     }
 }
 
