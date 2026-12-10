@@ -1419,35 +1419,22 @@ fn fit_facts_of_one(
     mut object: serde_json::Value,
     offset: usize,
     limit: usize,
-    ahead: usize,
+    ahead: &[serde_json::Value],
     keys: &[&'static str],
+    measure: &dyn Fn(&serde_json::Value) -> usize,
 ) {
-    use crate::answer::compose::{Answer, Kind, Layer, Page, PageItem, Tier, compose};
+    use crate::answer::compose::{Page, PageItem};
     let what = keys.join(" and ");
-    let mut sequence: Vec<(usize, serde_json::Value)> = Vec::new();
+    let mut sequence = Vec::new();
     for (at, key) in keys.iter().enumerate() {
-        let records: Vec<serde_json::Value> = object[*key]
+        let records = object[*key]
             .as_array_mut()
             .map(std::mem::take)
             .unwrap_or_default();
         sequence.extend(records.into_iter().map(|record| (at, record)));
-        // The first array rides the page under its own key, so the object keeps
-        // the empty form of the others and is charged for them.
-        if at == 0 {
-            object.as_object_mut().expect("an object").remove(*key);
-        } else {
-            object[*key] = serde_json::json!([]);
-        }
     }
     let held = sequence.len();
-    let window: Vec<(usize, serde_json::Value)> = sequence.into_iter().skip(offset).collect();
-    let mut core = body.clone();
-    core["objects"] = serde_json::json!([object]);
-    let budget = crate::answer::budget();
-    let budget = crate::answer::compose::Budget {
-        ceiling: budget.ceiling.saturating_sub(ahead),
-        ..budget
-    };
+    let window: Vec<_> = sequence.into_iter().skip(offset).collect();
     let page = Page {
         items: window
             .iter()
@@ -1464,45 +1451,32 @@ fn fit_facts_of_one(
         not_shown: "not_shown",
         by_id: None,
     };
-    let mut served = compose(
-        &Answer::from_selected(core).with_layers(&[Layer::items(
-            keys[0],
-            Kind::Core,
-            Tier::High,
-            "recall",
-            page,
-        )]),
-        budget,
-        &std::collections::BTreeSet::new(),
-    )
-    .served;
-    // The records the page kept go back inside the object, each under its own key.
-    let kept = served
-        .as_object_mut()
-        .and_then(|served| served.remove(keys[0]))
-        .and_then(|kept| match kept {
-            serde_json::Value::Array(kept) => Some(kept),
-            _ => None,
-        })
-        .unwrap_or_default();
-    let object = &mut served["objects"][0];
-    object[keys[0]] = serde_json::json!([]);
-    for (record, (at, _)) in kept.into_iter().zip(&window) {
-        if let Some(array) = object[keys[*at]].as_array_mut() {
-            array.push(record);
-        }
-    }
-    if offset > 0 && held == 0 {
-        served["past_the_end"] = serde_json::json!("");
-    }
-    if served.get("past_the_end").is_some() {
-        served["past_the_end"] = format!(
-            "offset {offset} is past the last of this object's {held} {what}, so nothing is \
-             left to read"
-        )
-        .into();
-    }
-    *body = served;
+    let mut served = body.as_object().expect("a recall body").clone();
+    page.fit_measured(
+        keys[0],
+        &mut served,
+        crate::answer::budget().ceiling,
+        &|frame, selected| {
+            // The pager's temporary array becomes the real nested arrays before
+            // the complete answer and its finish are measured.
+            frame.remove(keys[0]);
+            let mut object = object.clone();
+            for (record, (at, _)) in selected.iter().zip(&window) {
+                object[keys[*at]].as_array_mut().expect("a record array").push((*record).clone());
+            }
+            let mut objects = ahead.to_vec();
+            objects.push(object);
+            frame.insert("count".into(), objects.len().into());
+            frame.insert("objects".into(), objects.into());
+            if frame.contains_key("past_the_end") || offset > 0 && held == 0 {
+                frame.insert("past_the_end".into(), format!(
+                    "offset {offset} is past the last of this object's {held} {what}, so nothing is left to read"
+                ).into());
+            }
+        },
+        &|frame| measure(&serde_json::Value::Object(frame.clone())),
+    );
+    *body = served.into();
 }
 
 /// **What the first object of a browse part says of the records it was cut
@@ -1552,6 +1526,7 @@ fn fit_recall(
     offset: usize,
     limit: usize,
     outside: Outside,
+    measure: &dyn Fn(&serde_json::Value) -> usize,
 ) -> Option<crate::answer::compose::Layer> {
     let objects = body
         .get_mut("objects")
@@ -1573,7 +1548,7 @@ fn fit_recall(
         .collect();
     if total == 1 && !windowed && !arrays.is_empty() {
         let object = objects.into_iter().next().expect("one object");
-        fit_facts_of_one(body, object, offset, limit, 0, &arrays);
+        fit_facts_of_one(body, object, offset, limit, &[], &arrays, measure);
         return None;
     }
 
@@ -1591,36 +1566,24 @@ fn fit_recall(
         let thread = objects.pop().expect("the thread follows its decisions");
         if offset > 0 {
             body["count"] = 1.into();
-            fit_facts_of_one(body, thread, offset, limit, 0, &["facts"]);
+            fit_facts_of_one(body, thread, offset, limit, &[], &["facts"], measure);
             return None;
         }
-        // The decisions that fit while the thread keeps room for itself.
+        // Each page must advance. Decisions leave room for the thread's first
+        // record and its real continuation, not an empty record placeholder.
         let mut skeleton = thread.clone();
+        let facts = thread["facts"].as_array().cloned().unwrap_or_default();
         if thread_has_records {
-            skeleton["facts"] = serde_json::json!([]);
+            skeleton["facts"] = facts.iter().take(1).cloned().collect::<Vec<_>>().into();
         }
-        skeleton["facts_not_shown"] = serde_json::json!({"count": 0, "how_to_proceed": ""});
         let of = objects[0][STANDING_DECISION_OF]
             .as_str()
             .unwrap_or_default()
             .to_string();
-        let decisions = objects;
-        let held = decisions.len();
-        let mut core = body.clone();
-        core["objects"] = serde_json::json!([skeleton]);
-        let budget = crate::answer::budget();
-        // The decisions ride a page of their own and join the thread's array
-        // after it, so the page's key and brackets are not part of the answer.
-        let page_key = crate::answer::served_len(&serde_json::json!({"decisions": []}))
-            - crate::answer::served_len(&serde_json::json!({}));
-        let budget = crate::answer::compose::Budget {
-            ceiling: budget.ceiling + page_key,
-            ..budget
-        };
+        let held = objects.len();
         let page = crate::answer::compose::Page {
-            items: decisions
-                .iter()
-                .cloned()
+            items: objects
+                .into_iter()
                 .map(crate::answer::compose::PageItem::new)
                 .collect(),
             what: "decisions",
@@ -1630,60 +1593,42 @@ fn fit_recall(
             not_shown: "decisions_not_shown",
             by_id: None,
         };
-        let layer = crate::answer::compose::Layer::items(
+        let mut frame = body.as_object().expect("a recall body").clone();
+        page.fit_measured(
             "decisions",
-            crate::answer::compose::Kind::Core,
-            crate::answer::compose::Tier::High,
-            "recall",
-            page,
-        )
-        .with_frame(move |frame, selected| {
-            let count = selected.len();
-            // The pointer is a browse, not an offset.
-            if held > count {
-                frame.insert(
-                    "decisions_not_shown".into(),
-                    decisions_not_shown(held - count, &of),
-                );
-            } else {
-                frame.remove("decisions_not_shown");
-            }
-        });
-        let mut served = crate::answer::compose::compose(
-            &crate::answer::compose::Answer::from_selected(core).with_layers(&[layer]),
-            budget,
-            &std::collections::BTreeSet::new(),
-        )
-        .served;
-        let kept: Vec<serde_json::Value> = served
-            .as_object_mut()
-            .and_then(|served| served.remove("decisions"))
-            .and_then(|kept| match kept {
-                serde_json::Value::Array(kept) => Some(kept),
-                _ => None,
-            })
-            .unwrap_or_default();
-        let used: usize = kept
-            .iter()
-            .map(|decision| crate::answer::served_len(decision) + 1)
-            .sum();
-        // The block that names the decisions left out rides in the body, so only
-        // the decisions themselves are ahead of the thread's records.
-        *body = served;
-        if thread_has_records {
-            fit_facts_of_one(body, thread, 0, limit, used, &["facts"]);
-        } else {
-            body["objects"] = serde_json::json!([thread]);
-        }
-        let mut served = kept;
-        served.extend(
-            body["objects"]
-                .as_array_mut()
-                .map(std::mem::take)
-                .unwrap_or_default(),
+            &mut frame,
+            crate::answer::budget().ceiling,
+            &|frame, selected| {
+                frame.remove("decisions");
+                let mut objects: Vec<_> = selected.iter().map(|object| (*object).clone()).collect();
+                objects.push(skeleton.clone());
+                frame.insert("count".into(), objects.len().into());
+                frame.insert("objects".into(), objects.into());
+                if held > selected.len() {
+                    frame.insert(
+                        "decisions_not_shown".into(),
+                        decisions_not_shown(held - selected.len(), &of),
+                    );
+                } else {
+                    frame.remove("decisions_not_shown");
+                }
+                if facts.len() > 1 {
+                    frame.insert(
+                        "not_shown".into(),
+                        crate::answer::not_shown(facts.len() - 1, 1, "facts"),
+                    );
+                } else {
+                    frame.remove("not_shown");
+                }
+            },
+            &|frame| measure(&serde_json::Value::Object(frame.clone())),
         );
-        body["count"] = served.len().into();
-        body["objects"] = served.into();
+        *body = frame.into();
+        if thread_has_records {
+            let kept = body["objects"].as_array().expect("decisions and thread");
+            let kept = kept[..kept.len() - 1].to_vec();
+            fit_facts_of_one(body, thread, 0, limit, &kept, &["facts"], measure);
+        }
         return None;
     }
 
@@ -4350,58 +4295,7 @@ impl Jojobot {
             move |untaught, layers, finish| {
                 crate::settings::CALL_BUDGET.sync_scope(setting, || {
                     let original = &body;
-                    let mut body = body.clone();
-                    // The inner prepasses keep records in Core. They must count
-                    // the actual mandatory fields that final composition adds.
-                    let mut mandatory = serde_json::json!({});
-                    crate::answer::write_legacy_layers(
-                        &mut mandatory,
-                        layers
-                            .iter()
-                            .filter(|layer| {
-                                layer.kind == crate::answer::compose::Kind::Core
-                                    && layer.items.is_none()
-                            })
-                            .cloned(),
-                    );
-                    let mandatory = mandatory.as_object().expect("mandatory fields");
-                    crate::answer::write_legacy_layers(
-                        &mut body,
-                        layers
-                            .iter()
-                            .filter(|layer| {
-                                layer.kind == crate::answer::compose::Kind::Core
-                                    && layer.items.is_none()
-                            })
-                            .cloned(),
-                    );
-                    // Reserve the omission note before fitting, then count what remains.
-                    wire::say_details_left_out(&mut body, wire::Marks::Keep);
-                    crate::memory::ready::fit_under_ceiling(&mut body);
-                    if let Some(traced) = traced.as_deref() {
-                        fit_run_histories(&mut body, traced, pages_history.then_some(offset));
-                    }
-                    let page = fit_recall(
-                        &mut body,
-                        if pages_history { 0 } else { offset - skipped },
-                        limit,
-                        Outside {
-                            before: skipped,
-                            after: left_over,
-                        },
-                    );
-                    wire::say_details_left_out(&mut body, wire::Marks::Take);
-                    // The final Answer still owns these layers; the prepasses
-                    // only borrowed their fields to measure the records.
-                    for key in mandatory.keys() {
-                        match original.get(key) {
-                            Some(value) => body[key] = value.clone(),
-                            None => {
-                                body.as_object_mut().expect("a recall body").remove(key);
-                            }
-                        }
-                    }
-                    let note_layers: Vec<crate::answer::compose::Layer> = notes
+                    let note_layers: Vec<_> = notes
                         .iter()
                         .filter(|layer| {
                             layer
@@ -4411,27 +4305,89 @@ impl Jojobot {
                         })
                         .cloned()
                         .collect();
-                    // A pager that served an item over the ceiling already said so; the
-                    // composer says it again for what it composes.
-                    let over = body
-                        .as_object_mut()
-                        .and_then(|served| served.remove(crate::answer::compose::OVER_BUDGET_KEY));
+                    let mandatory_layers: Vec<_> = layers
+                        .iter()
+                        .filter(|layer| {
+                            (layer.kind == crate::answer::compose::Kind::Core
+                                || layer.outside_budget)
+                                && layer.items.is_none()
+                        })
+                        .cloned()
+                        .collect();
+                    let mut mandatory = serde_json::json!({});
+                    crate::answer::write_legacy_layers(&mut mandatory, mandatory_layers.clone());
+                    let mandatory = mandatory.as_object().expect("mandatory fields");
+                    let restore_layers = |body: &mut serde_json::Value| {
+                        for key in mandatory.keys() {
+                            match original.get(key) {
+                                Some(value) => body[key] = value.clone(),
+                                None => {
+                                    body.as_object_mut().expect("a recall body").remove(key);
+                                }
+                            }
+                        }
+                    };
+                    // Inner pages retain raw records. Each trial is measured as
+                    // the same complete, finished answer the caller receives.
+                    let measure = |trial: &serde_json::Value| {
+                        let mut trial = trial.clone();
+                        restore_layers(&mut trial);
+                        wire::say_details_left_out(&mut trial, wire::Marks::Take);
+                        trial
+                            .as_object_mut()
+                            .expect("a recall trial")
+                            .remove(crate::answer::compose::OVER_BUDGET_KEY);
+                        let composed = crate::answer::compose::compose(
+                            &crate::answer::compose::Answer::new(trial, note_layers.clone())
+                                .with_layers(layers)
+                                .with_finisher(finish),
+                            crate::settings::budget(),
+                            &std::collections::BTreeSet::new(),
+                        );
+                        composed
+                            .over_budget
+                            .unwrap_or_else(|| crate::answer::served_len(&composed.served))
+                    };
+                    let mut body = body.clone();
+                    crate::answer::write_legacy_layers(&mut body, mandatory_layers);
+                    // Reserve the omission note before fitting, then count what remains.
+                    wire::say_details_left_out(&mut body, wire::Marks::Keep);
+                    crate::memory::ready::fit_under_ceiling(&mut body, &measure);
+                    if let Some(traced) = traced.as_deref() {
+                        fit_run_histories(
+                            &mut body,
+                            traced,
+                            pages_history.then_some(offset),
+                            &measure,
+                        );
+                    }
+                    let page = fit_recall(
+                        &mut body,
+                        if pages_history { 0 } else { offset - skipped },
+                        limit,
+                        Outside {
+                            before: skipped,
+                            after: left_over,
+                        },
+                        &measure,
+                    );
+                    wire::say_details_left_out(&mut body, wire::Marks::Take);
+                    restore_layers(&mut body);
+                    // Only the complete finished answer owns its floor mark.
+                    body.as_object_mut()
+                        .expect("a recall body")
+                        .remove(crate::answer::compose::OVER_BUDGET_KEY);
                     let parts = page
                         .into_iter()
                         .chain(note_layers.iter().cloned())
                         .collect();
-                    let mut composed = crate::answer::compose::compose(
+                    let composed = crate::answer::compose::compose(
                         &crate::answer::compose::Answer::new(body, parts)
                             .with_layers(layers)
                             .with_finisher(finish),
                         crate::settings::budget(),
                         &std::collections::BTreeSet::new(),
                     );
-                    if let (Some(over), Some(served)) = (over, composed.served.as_object_mut()) {
-                        served
-                            .entry(crate::answer::compose::OVER_BUDGET_KEY)
-                            .or_insert(over);
-                    }
                     let kept = note_layers
                         .iter()
                         .filter(|layer| {

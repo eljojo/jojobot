@@ -12,13 +12,21 @@ use super::graph;
 /// block that names what was left out then says to repeat the call with the
 /// next offset. In a call that selected several objects `offset` counts objects,
 /// so the block names the call that reads the run alone.
-pub(super) fn fit_run_histories(body: &mut serde_json::Value, traced: &str, paged: Option<usize>) {
+pub(super) fn fit_run_histories(
+    body: &mut serde_json::Value,
+    traced: &str,
+    paged: Option<usize>,
+    measure: &dyn Fn(&serde_json::Value) -> usize,
+) {
     use jojobot_domain::text::ANSWER_CEILING;
-    let Some(objects) = body.get_mut("objects").and_then(|o| o.as_array_mut()) else {
+    let Some(objects) = body
+        .get_mut("objects")
+        .and_then(|objects| objects.as_array_mut())
+    else {
         return;
     };
     let mut objects = std::mem::take(objects);
-    let rest = crate::answer::served_len(body) + crate::answer::widest_not_shown("objects");
+    let reserve = crate::answer::widest_not_shown("objects");
     let skip = paged.unwrap_or(0);
     let what = if traced == jojobot_domain::session::history::JOURNAL {
         "wordings"
@@ -31,44 +39,44 @@ pub(super) fn fit_run_histories(body: &mut serde_json::Value, traced: &str, page
         };
         let id = object["id"].as_str().unwrap_or_default().to_string();
         let count = history["count"].as_u64().unwrap_or(0) as usize;
-        // Every record of the part, in the order it is served, with the entry it
-        // belongs to for the journal.
         let mut records: Vec<(Option<usize>, serde_json::Value)> = Vec::new();
-        let mut skeleton = history.clone();
-        if let Some(entries) = skeleton.get_mut("entries").and_then(|e| e.as_array_mut()) {
+        let mut skeleton = history;
+        if let Some(entries) = skeleton
+            .get_mut("entries")
+            .and_then(|entries| entries.as_array_mut())
+        {
             for (at, entry) in entries.iter_mut().enumerate() {
-                let wordings = entry["wordings"].as_array_mut().map(std::mem::take);
-                for wording in wordings.unwrap_or_default() {
+                for wording in entry
+                    .get_mut("wordings")
+                    .and_then(|wordings| wordings.as_array_mut())
+                    .map(std::mem::take)
+                    .unwrap_or_default()
+                {
                     records.push((Some(at), wording));
                 }
             }
-        } else if let Some(writes) = skeleton.get_mut("writes").and_then(|w| w.as_array_mut()) {
-            for write in std::mem::take(writes) {
-                records.push((None, write));
-            }
+        } else if let Some(writes) = skeleton
+            .get_mut("writes")
+            .and_then(|writes| writes.as_array_mut())
+        {
+            records.extend(
+                std::mem::take(writes)
+                    .into_iter()
+                    .map(|write| (None, write)),
+            );
         }
         let pointer = |left: usize, next: usize| match paged {
             Some(_) => crate::answer::not_shown(left, next, what),
             None => serde_json::json!({
-                "count": left,
-                "offset": next,
+                "count": left, "offset": next,
                 "how_to_proceed": format!(
-                    "these {what} are older than the ones above: recall subject: {id} with \
-                     history: {traced} and offset: {next} reads them"
+                    "these {what} are older than the ones above: recall subject: {id} with history: {traced} and offset: {next} reads them"
                 ),
             }),
         };
-        object["history"] = skeleton.clone();
-        let reserve = crate::answer::under_key("not_shown", &pointer(usize::MAX, usize::MAX));
-        let mut room =
-            ANSWER_CEILING.saturating_sub(rest + crate::answer::served_len(object) + 1 + reserve);
-        // Newest first: the newest write is the one written last, so fill in that
-        // order and drop the oldest writes when the room runs out. The part is
-        // served in the run's order, so the order of writing is read off each
-        // record, with the run's order breaking a tie. **The moment is read as an
-        // instant**: a moment prints its fraction only when it is not zero, so
-        // as text `…:04Z` sorts after `…:04.5Z`.
-        let mut newest_first: Vec<usize> = (0..records.len()).collect();
+        // Newest first, by instant: a zero fraction sorts after a nonzero one
+        // as text, but is the earlier of the two. Run order breaks only a tie.
+        let mut newest_first: Vec<_> = (0..records.len()).collect();
         newest_first.sort_by(|a, b| {
             let written = |at: &usize| {
                 records[*at].1["written_at"]
@@ -77,43 +85,70 @@ pub(super) fn fit_run_histories(body: &mut serde_json::Value, traced: &str, page
             };
             written(b).cmp(&written(a)).then(b.cmp(a))
         });
-        let mut kept_at = std::collections::BTreeSet::new();
-        for at in newest_first {
-            let cost = crate::answer::served_len(&records[at].1) + 1;
-            if !kept_at.is_empty() && cost > room {
-                break;
-            }
-            room = room.saturating_sub(cost);
-            kept_at.insert(at);
-        }
-        let kept = kept_at.len();
-        let mut history = skeleton;
-        for (at, (entry, record)) in records.into_iter().enumerate() {
-            if !kept_at.contains(&at) {
-                continue;
-            }
-            match entry {
-                Some(at) => {
-                    if let Some(wordings) = history["entries"][at]["wordings"].as_array_mut() {
-                        wordings.push(record);
-                    }
+        let render = |kept_at: &std::collections::BTreeSet<usize>| {
+            let mut history = skeleton.clone();
+            for (at, (entry, record)) in records.iter().enumerate() {
+                if !kept_at.contains(&at) {
+                    continue;
                 }
-                None => {
-                    if let Some(writes) = history["writes"].as_array_mut() {
-                        writes.push(record);
-                    }
+                match entry {
+                    Some(at) => history["entries"][*at]["wordings"]
+                        .as_array_mut()
+                        .expect("wordings")
+                        .push(record.clone()),
+                    None => history["writes"]
+                        .as_array_mut()
+                        .expect("writes")
+                        .push(record.clone()),
                 }
             }
-        }
-        if let Some(entries) = history.get_mut("entries").and_then(|e| e.as_array_mut()) {
-            entries.retain(|entry| entry["wordings"].as_array().is_some_and(|w| !w.is_empty()));
-        }
-        history["shown"] = kept.into();
-        let left = count.saturating_sub(skip + kept);
-        if left > 0 {
-            history["not_shown"] = pointer(left, skip + kept);
-        }
-        object["history"] = history;
+            if let Some(entries) = history
+                .get_mut("entries")
+                .and_then(|entries| entries.as_array_mut())
+            {
+                entries.retain(|entry| {
+                    entry["wordings"]
+                        .as_array()
+                        .is_some_and(|wordings| !wordings.is_empty())
+                });
+            }
+            let kept = kept_at.len();
+            history["shown"] = kept.into();
+            let left = count.saturating_sub(skip + kept);
+            if left > 0 {
+                history["not_shown"] = pointer(left, skip + kept);
+            } else {
+                history
+                    .as_object_mut()
+                    .expect("a history")
+                    .remove("not_shown");
+            }
+            let mut object = object.clone();
+            object["history"] = history;
+            object
+        };
+        let fits = |kept: &std::collections::BTreeSet<usize>| {
+            let mut trial = body.clone();
+            trial["objects"] = serde_json::json!([render(kept)]);
+            measure(&trial) + reserve <= ANSWER_CEILING
+        };
+        let whole = (0..records.len()).collect();
+        let kept = if fits(&whole) {
+            whole
+        } else {
+            let mut kept = std::collections::BTreeSet::new();
+            for at in newest_first {
+                let mut trial = kept.clone();
+                trial.insert(at);
+                if kept.is_empty() || fits(&trial) {
+                    kept = trial;
+                } else {
+                    break;
+                }
+            }
+            kept
+        };
+        *object = render(&kept);
     }
     body["objects"] = objects.into();
 }

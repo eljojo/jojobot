@@ -176,30 +176,31 @@ pub fn render(rendered: &mut serde_json::Value, verdict: &Verdict) {
 /// rest of the answer and the object's own row, with room kept for the marker
 /// that counts what was cut. The first blocker is always kept. What this cuts
 /// is added to what [`render`] already left out.
-pub fn fit_under_ceiling(body: &mut serde_json::Value) {
+pub fn fit_under_ceiling(
+    body: &mut serde_json::Value,
+    measure: &dyn Fn(&serde_json::Value) -> usize,
+) {
     use jojobot_domain::text::ANSWER_CEILING;
-    // **The dependency picture takes what the row and its blockers leave.** It is taken
-    // out while they are fitted, so they keep the room they had before a picture rode on
-    // the answer, and it is cut into the rest and counts what it left out.
+    // The dependency picture takes what the row and its blockers leave.
     let picture = body
         .as_object_mut()
         .and_then(|fields| fields.remove("dependencies"));
-    fit_objects(body);
+    fit_objects(body, measure);
     if let Some(mut picture) = picture {
-        // The block is measured under its key, so the room is what the rest of the answer
-        // leaves, and a block that does not fit is not served.
-        let room = ANSWER_CEILING.saturating_sub(
-            crate::answer::served_len(body) + crate::answer::widest_not_shown("objects"),
-        );
+        let reserve = crate::answer::widest_not_shown("objects");
+        let room = ANSWER_CEILING.saturating_sub(measure(body) + reserve);
         if crate::memory::needs::fit_into_room(&mut picture, room) {
-            body["dependencies"] = picture;
+            let mut trial = body.clone();
+            trial["dependencies"] = picture;
+            if measure(&trial) + reserve <= ANSWER_CEILING {
+                *body = trial;
+            }
         }
     }
 }
 
-/// [`fit_under_ceiling`] for the objects: each one's blockers into what the rest of the
-/// answer and the object's own row leave.
-fn fit_objects(body: &mut serde_json::Value) {
+/// Each object's blockers share its complete finished envelope.
+fn fit_objects(body: &mut serde_json::Value, measure: &dyn Fn(&serde_json::Value) -> usize) {
     use jojobot_domain::text::ANSWER_CEILING;
     let Some(mut objects) = body
         .get_mut("objects")
@@ -208,9 +209,9 @@ fn fit_objects(body: &mut serde_json::Value) {
     else {
         return;
     };
-    let rest = crate::answer::served_len(body) + crate::answer::widest_not_shown("objects");
-    for object in objects.iter_mut() {
-        let Some(mut blockers) = object
+    let reserve = crate::answer::widest_not_shown("objects");
+    for object in &mut objects {
+        let Some(blockers) = object
             .get_mut("blocked_by")
             .and_then(|blockers| blockers.as_array_mut())
             .map(std::mem::take)
@@ -219,30 +220,41 @@ fn fit_objects(body: &mut serde_json::Value) {
         };
         let already_left_out =
             object["blocked_by_left_out"]["count"].as_u64().unwrap_or(0) as usize;
-        if let Some(fields) = object.as_object_mut() {
-            fields.remove("blocked_by_left_out");
-        }
-        // The row without its blockers, and the marker at its widest.
-        object["blocked_by"] = serde_json::json!([]);
-        let own = crate::answer::served_len(object) + 1;
-        let marker =
-            crate::answer::under_key("blocked_by_left_out", &left_out_marker(usize::MAX)) + 1;
-        let room = BLOCKED_BY_ROOM.min(ANSWER_CEILING.saturating_sub(rest + own + marker));
-        let mut spent = 0usize;
-        let kept = blockers
-            .iter()
-            .take_while(|entry| {
-                let first = spent == 0;
-                spent += cost_of(entry);
-                first || spent <= room
-            })
-            .count();
-        let left_out = already_left_out + blockers.len() - kept;
-        blockers.truncate(kept);
-        object["blocked_by"] = blockers.into();
-        if left_out > 0 {
-            object["blocked_by_left_out"] = left_out_marker(left_out);
-        }
+        object
+            .as_object_mut()
+            .expect("a ready object")
+            .remove("blocked_by_left_out");
+        let render = |kept: usize| {
+            let mut object = object.clone();
+            object["blocked_by"] = blockers[..kept].to_vec().into();
+            let left = already_left_out + blockers.len() - kept;
+            if left > 0 {
+                object["blocked_by_left_out"] = left_out_marker(left);
+            }
+            object
+        };
+        let fits = |kept: usize| {
+            let object = render(kept);
+            let within_own_room =
+                kept == 1 || crate::answer::served_len(&object["blocked_by"]) <= BLOCKED_BY_ROOM;
+            let mut trial = body.clone();
+            trial["objects"] = serde_json::json!([object]);
+            within_own_room && measure(&trial) + reserve <= ANSWER_CEILING
+        };
+        let kept = if fits(blockers.len()) {
+            blockers.len()
+        } else {
+            let mut kept = 0;
+            for count in 1..=blockers.len() {
+                if count == 1 || fits(count) {
+                    kept = count;
+                } else {
+                    break;
+                }
+            }
+            kept
+        };
+        *object = render(kept);
     }
     body["objects"] = objects.into();
 }
@@ -352,7 +364,7 @@ mod tests {
                 "objects": [object.clone()],
                 "other": "x".repeat(other),
             });
-            fit_under_ceiling(&mut body);
+            fit_under_ceiling(&mut body, &crate::answer::served_len);
             let served = crate::answer::served_len(&body) + reserved;
             assert!(
                 served <= jojobot_domain::text::ANSWER_CEILING,

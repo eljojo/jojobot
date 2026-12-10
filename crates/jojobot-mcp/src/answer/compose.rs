@@ -715,7 +715,7 @@ impl Page {
         measure(served)
     }
 
-    fn fit_measured(
+    pub(crate) fn fit_measured(
         &self,
         name: &str,
         served: &mut Map<String, Value>,

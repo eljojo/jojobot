@@ -978,6 +978,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn s6_native_candidates_keep_one_layer_per_domain_before_construction() {
+        use super::TeachingSelection;
+        use crate::answer::compose::{Answer, Kind, Layer};
+
+        let first = Layer::new(
+            "how_to_read",
+            Kind::Note,
+            Tier::Medium,
+            "recall",
+            json!("recall thing:alpha"),
+        )
+        .taught_once("receipt-note:how_to_read");
+        let repeated = Layer::new(
+            "how_to_read",
+            Kind::Note,
+            Tier::Medium,
+            "recall",
+            json!("recall thing:beta"),
+        )
+        .taught_once("receipt-note:how_to_read");
+        let independent = Layer::new(
+            "revision_note",
+            Kind::Note,
+            Tier::Medium,
+            "recall",
+            json!("recall thing:gamma"),
+        )
+        .taught_once("receipt-note:revision_note");
+        let selection = TeachingSelection::answer(Answer::new(
+            json!({"id": "thing:alpha"}),
+            vec![first.clone()],
+        ))
+        .with_layers(vec![repeated, independent.clone()]);
+        let candidates = selection.candidates().expect("native candidates");
+        assert_eq!(candidates["how_to_read"], first.body);
+        assert_eq!(candidates["revision_note"], independent.body);
+        let delivered = selection.untracked();
+        assert_eq!(delivered["how_to_read"], candidates["how_to_read"]);
+        assert_eq!(delivered["revision_note"], candidates["revision_note"]);
+        assert!(delivered.get("left_out").is_none(), "{delivered}");
+    }
+
     /// A receipt that carries an `unlocks` block of the steps given, by sentence.
     fn a_receipt_with_steps(sentences: &[&str]) -> Value {
         let steps: Vec<Value> = sentences

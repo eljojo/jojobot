@@ -1058,7 +1058,7 @@ fn a_part_the_ceiling_cuts_keeps_the_wording_written_last() {
             },
         }]
     });
-    fit_run_histories(&mut body, "journal", Some(0));
+    fit_run_histories(&mut body, "journal", Some(0), &crate::answer::served_len);
     let history = &body["objects"][0]["history"];
     let kept: Vec<&str> = history["entries"]
         .as_array()
@@ -1112,7 +1112,7 @@ fn a_part_the_ceiling_cuts_orders_two_wordings_in_one_second_by_the_instant() {
             },
         }]
     });
-    fit_run_histories(&mut body, "journal", Some(0));
+    fit_run_histories(&mut body, "journal", Some(0), &crate::answer::served_len);
     let history = &body["objects"][0]["history"];
     let kept: Vec<&str> = history["entries"]
         .as_array()

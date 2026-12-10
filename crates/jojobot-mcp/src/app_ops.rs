@@ -392,7 +392,7 @@ fn served_with_verdicts(view: &jojobot_query_api::RecalledView) -> serde_json::V
     if !view.unreadable.is_empty() {
         body["unreadable"] = crate::memory::recall::unreadable_things_json(&view.unreadable);
     }
-    crate::memory::ready::fit_under_ceiling(&mut body);
+    crate::memory::ready::fit_under_ceiling(&mut body, &crate::answer::served_len);
     body
 }
 

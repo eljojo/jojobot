@@ -1180,9 +1180,8 @@ async fn a_page_of_long_pantry_notes_stays_under_the_ceiling_and_the_walk_return
     assert_eq!(walked, written, "every note that was written, and no other");
 }
 
-/// A page that fits without waiting mail must still fit when its bar is present.
-#[tokio::test]
-async fn s6_recall_cut_facts_counts_waiting_mail_inside_the_ceiling() {
+/// A real row whose two-fact page reaches the ceiling without an extra frame.
+async fn two_facts_at_the_ceiling() -> (Story, Session, Session, Vec<String>) {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.call("read_mailbox", json!({})).await;
     s.add("bot:gamma", "Gamma").await;
@@ -1232,6 +1231,17 @@ async fn s6_recall_cut_facts_counts_waiting_mail_inside_the_ceiling() {
     );
     assert!(quiet.get("status_bar").is_none(), "{quiet}");
     assert!(quiet_size <= ANSWER_CEILING, "quiet page: {quiet_size}");
+    assert!(
+        quiet_size >= ANSWER_CEILING - 1,
+        "quiet page is not at the boundary: {quiet_size}"
+    );
+    (story, s, sender, written)
+}
+
+/// A page that fits without waiting mail must still fit when its bar is present.
+#[tokio::test]
+async fn s6_recall_cut_facts_counts_waiting_mail_inside_the_ceiling() {
+    let (_story, s, sender, mut written) = two_facts_at_the_ceiling().await;
     sender
         .call(
             "post_message",
@@ -1273,6 +1283,88 @@ async fn s6_recall_cut_facts_counts_waiting_mail_inside_the_ceiling() {
     seen.sort();
     written.sort();
     assert_eq!(seen, written, "every fact is returned once");
+}
+
+#[tokio::test]
+async fn s6_recall_cut_facts_counts_held_changed_inside_the_ceiling() {
+    let (_story, s, other, _) = two_facts_at_the_ceiling().await;
+    s.add("thing:beta", "Beta").await;
+    s.call("recall", json!({"subject": "thing:beta", "facts": true}))
+        .await;
+    let added = other.call("capture", json!({
+        "subject": "thing:beta", "content": "the shipment landed", "provenance": "testimony",
+    })).await.field("address");
+    let (body, size) = s
+        .answer_and_size(
+            "recall",
+            json!({
+                "subject": "thing:alpha", "facts": true, "details": true, "reship": true,
+            }),
+        )
+        .await;
+    assert!(
+        body["held_changed"]
+            .as_array()
+            .is_some_and(|notices| notices.iter().any(|notice| {
+                notice["handle"] == "thing:beta" && notice["claims_new"] == json!([added])
+            })),
+        "{body}"
+    );
+    assert!(
+        size <= ANSWER_CEILING,
+        "a cut recall with held news served {size} characters"
+    );
+    assert!(body.get("over_budget").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn s6_recall_cut_facts_counts_argument_name_teaching_inside_the_ceiling() {
+    let (_story, s, _, _) = two_facts_at_the_ceiling().await;
+    let args = json!({"handle": "thing:alpha", "facts": true, "details": true, "reship": true});
+    let (body, size) = s.answer_and_size("recall", args.clone()).await;
+    assert!(
+        body["teaching"].as_array().is_some_and(|notes| notes
+            .iter()
+            .any(|note| { note.as_str().is_some_and(|line| line.contains("subject")) })),
+        "{body}"
+    );
+    assert!(
+        size <= ANSWER_CEILING,
+        "a cut recall with argument teaching served {size} characters"
+    );
+    let (again, size) = s.answer_and_size("recall", args).await;
+    assert!(size <= ANSWER_CEILING, "the repeat served {size}");
+    assert!(again.get("teaching").is_none(), "{again}");
+}
+
+#[tokio::test]
+async fn s6_recall_cut_facts_counts_a_dropped_claims_note_inside_the_ceiling() {
+    let (_story, s, _, _) = two_facts_at_the_ceiling().await;
+    s.call(
+        "capture",
+        json!({"subject": "bot:otto", "content": "Use the small note budget",
+        "sets": {"setting_token_saving": "on"}, "provenance": "testimony"}),
+    )
+    .await;
+    s.call("start_here", json!({"compacted": true, "brief": true}))
+        .await;
+    let (body, size) = s
+        .answer_and_size(
+            "recall",
+            json!({
+                "subject": "thing:alpha", "facts": true, "details": true, "reship": true,
+            }),
+        )
+        .await;
+    assert!(
+        body["left_out"].to_string().contains("claims_note"),
+        "{body}"
+    );
+    assert!(body.get("teaching").is_none(), "{body}");
+    assert!(
+        size <= ANSWER_CEILING,
+        "a cut recall with an omitted claim note served {size} characters"
+    );
 }
 
 /// "I wrote sixty long visit notes about the big shed. Do they all arrive?"
