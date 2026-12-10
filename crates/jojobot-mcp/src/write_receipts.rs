@@ -17,6 +17,14 @@ pub(crate) fn single_write() -> bool {
         .unwrap_or(false)
 }
 
+/// Run a write that the call in flight reads for its status only, such as the
+/// mark an archive makes. Nobody is served its answer, so it hands the call no
+/// layers and records no teaching.
+pub(crate) async fn unserved<F: std::future::Future>(write: F) -> F::Output {
+    let held = crate::teaching::BATCH_SPENDS.scope(Arc::default(), write);
+    SINGLE_WRITE.scope(None, held).await
+}
+
 #[cfg(test)]
 pub(crate) fn active() -> bool {
     SINGLE_WRITE.try_with(Option::is_some).unwrap_or(false)

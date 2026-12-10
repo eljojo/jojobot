@@ -738,6 +738,9 @@ impl Jojobot {
             }
         }
         let mut changed = crate::changed::Changed::default();
+        // **A teaching is recorded when the one answer serves it**, so no mark
+        // records one on its way.
+        let spends: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
         for (at, handle) in handles.iter().enumerate() {
             let id = EntityId::person(handle);
             let before = self.as_it_stands(&id).await;
@@ -755,12 +758,11 @@ impl Jojobot {
                 request_id: None,
             };
             let part = format!("mark-{at}");
-            match request::part(
-                &part,
-                None,
-                Box::pin(self.update_entity(Parameters(single))),
-            )
-            .await
+            let write = Box::pin(self.update_entity(Parameters(single)));
+            let marked = request::part(&part, None, write);
+            match crate::teaching::BATCH_SPENDS
+                .scope(spends.clone(), marked)
+                .await
             {
                 request::Part::Ran(answered) => {
                     let answered = answered?;

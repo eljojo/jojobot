@@ -75,13 +75,8 @@ impl Jojobot {
             override_token: None,
             override_reason: None,
         };
-        match request::part(
-            MARK_PART,
-            None,
-            Box::pin(self.update_entity(Parameters(mark))),
-        )
-        .await
-        {
+        let write = Box::pin(self.update_entity(Parameters(mark)));
+        match crate::write_receipts::unserved(request::part(MARK_PART, None, write)).await {
             Part::Recorded(_) => Marked::Made,
             Part::Ran(Err(error)) => {
                 Marked::NotMade(error.message.to_string(), Stopped::of_error(&error))

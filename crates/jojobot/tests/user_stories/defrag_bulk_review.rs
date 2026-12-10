@@ -85,12 +85,15 @@ async fn defrag_marks_several_things_reviewed_in_one_call() {
     assert!(!back.contains(&"person:homer".to_string()), "{back:?}");
     assert!(!back.contains(&"person:lisa".to_string()), "{back:?}");
 
-    defrag
+    // The second mark is defrag's first edit of a claim, so its one answer
+    // teaches what a claim edit teaches.
+    let again = defrag
         .call(
             "update_entity",
             json!({"handle": people.join(","), "reviewed": true}),
         )
         .await;
+    assert!(!again.teachings().is_empty(), "{}", again.raw());
     for handle in people {
         assert_eq!(
             marks_of(&defrag, handle).await,
@@ -99,6 +102,36 @@ async fn defrag_marks_several_things_reviewed_in_one_call() {
         );
     }
     assert!(!queue(&defrag).await.contains(&"person:bart".to_string()));
+}
+
+/// **Defrag archives a claim on a thing it has already marked.** The archive
+/// marks the thing again, by a rewrite of its one mark, and the answer is the
+/// archive's own.
+#[tokio::test]
+async fn defrag_archives_a_claim_on_a_thing_it_already_marked() {
+    let (story, dev) = Story::begin_with_session("bot:otto").await;
+    dev.add("person:homer", "Homer").await;
+    let claim = dev.fact("person:homer", "likes donuts").await;
+    let defrag = story.as_bot("bot:defrag").await;
+    defrag
+        .call(
+            "update_entity",
+            json!({"handle": "person:homer", "reviewed": true}),
+        )
+        .await;
+
+    let archived = defrag
+        .call(
+            "update_fact",
+            json!({"address": claim, "status": "archived"}),
+        )
+        .await
+        .json();
+
+    assert_eq!(archived["success"], true, "{archived}");
+    assert_eq!(archived["address"], json!(claim), "{archived}");
+    assert_eq!(marks_of(&defrag, "person:homer").await, 1);
+    assert!(!queue(&defrag).await.contains(&"person:homer".to_string()));
 }
 
 /// **Another bot's bulk mark is refused and marks nothing**, as a single mark
