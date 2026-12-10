@@ -2,7 +2,7 @@
 //! kind, reads the thing and parses its handle.** The process parses a handle
 //! against its kind set, and the build's list names only the shipped kinds. The
 //! preceding release placed caller kinds in the log. The boot loads them before
-//! its first read of a stored row, then serves them from the claims State.
+//! its first read of a thing from the log, then serves them from the claims State.
 //!
 //! **A test binary of its own.** `boot_store` loads the process-wide kind set,
 //! and a case running beside this one would see it already loaded.
@@ -37,7 +37,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Kept {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_it() {
+async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_thing_of_it() {
     let path = jojobot_adapters::testing::scratch_path("jojobot-boot-caller-kind");
     std::fs::create_dir_all(&path).expect("a scratch directory");
     let scratch = Scratch(path.clone());
@@ -58,12 +58,12 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
     )
     .await
     .expect("the preceding declaration keys land");
-    // The seeder parses the handle it writes, so this process has to have seen the kind
+    // The write below parses its handle, so this process has to have seen the kind
     // declared. The interner only grows, so this case cannot show the boot interning it:
-    // it shows the boot declares the caller's kind in the State and reads the row.
+    // it shows the boot declares the caller's kind in the State and reads the thing.
     kinds::intern_declared(["walrus"]);
-    // **A thing of the caller's kind, stored before this process started.** The check
-    // that opens the boot reads every stored row, and reading one parses its handle.
+    // **A thing of the caller's kind, written to the log before this process
+    // started.** The boot reads it from the log, and reading it parses its handle.
     jojobot_adapters::testing::legacy::seed_kind_in_log(seeding.pool(), "walrus", Origin::Declared)
         .await
         .expect("the preceding release kind event");

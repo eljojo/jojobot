@@ -159,8 +159,8 @@ pub async fn memory_rows_held(pool: &MySqlPool) -> Result<bool, ClaimsImportErro
 }
 
 /// **The seam stages the import**, under the id it reads as a completed import:
-/// until the log holds one, the seam refuses every other claims event. The one
-/// stage and commit that the import of rows and the beginning of a fresh log share.
+/// until the log holds one, the seam refuses every other claims event. The stage
+/// and commit that begin a fresh log.
 async fn stage_the_import(
     writer: &Writer,
     pool: &sql::Pool,
@@ -196,9 +196,8 @@ async fn stage_the_import(
 }
 
 /// **Begin a fresh log** for a store that holds no rows to import: the log holds
-/// what the import of an empty database holds, the supply identity of each record
-/// the build supplies and the event that says the import ran to its end, so the
-/// claims State answers from the first read. Appends nothing when the log already
+/// the supply identity of each record the build supplies and the event that says
+/// the import ran to its end, so the claims State answers from the first read. Appends nothing when the log already
 /// holds a claims event. It reads no table and imports nothing.
 pub async fn begin_a_fresh_log(
     writer: &Writer,

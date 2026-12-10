@@ -55,7 +55,7 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
 
     // **Seed the store as an EARLIER process would have**, then take that
     // process's own server down again. What the binary under test opens is a
-    // store carrying a real row, written by a boot it was no part of — the
+    // store carrying a real thing, written by a process it was no part of — the
     // shape a restart is actually in, and the one the outage happened in.
     let mut seeding_server = Dolt::start(&db_dir, store_port)
         .await

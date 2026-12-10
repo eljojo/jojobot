@@ -9,7 +9,7 @@
 //! The first writer here is the one the claims import used and a test kept alive.
 
 use jiff::Timestamp;
-use jojobot_adapters::claims_import::begin_a_fresh_log;
+use jojobot_adapters::claims_import::{ClaimsImportError, begin_a_fresh_log};
 use jojobot_adapters::dolt::{Dolt, migrate};
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_adapters::writer::Writer;
@@ -119,6 +119,34 @@ async fn a_journaled_write_beside_a_held_log_says_another_writer_holds_it() {
         .await
         .expect("the write lands once no other writer holds the log");
 
+    server.stop().await;
+}
+
+/// **The beginning of a log a second server starts with says the same.** It opens
+/// its first transaction inside the writer's job, where the error is the pool's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_claims_import_beside_a_held_log_says_another_writer_holds_it() {
+    let (_scratch, mut server, pool, first) = a_held_log("lock-wait-names-the-import").await;
+
+    let second = Writer::default();
+    let refused = begin_a_fresh_log(
+        &second,
+        &pool,
+        &Provisions::default(),
+        Timestamp::from_second(1_800_000_001).expect("a moment"),
+    )
+    .await;
+    match &refused {
+        Err(ClaimsImportError::Store(said)) => {
+            assert!(
+                said.contains("another writer holds the log"),
+                "the sentence names the other writer: {said}"
+            );
+        }
+        other => panic!("an import beside a held log is refused as a store error: {other:?}"),
+    }
+
+    drop(first);
     server.stop().await;
 }
 
