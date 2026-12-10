@@ -969,7 +969,6 @@ pub const ORDINARY: &[&str] = &[
     "role:groceries",
     "role:laundry",
     "role:upgrade-fixture-holder",
-    "thing:contract-edit-lands-stored",
     "thing:contract-retract-lands-stored",
     "thing:contract-folded-thing",
     "thing:contract-kettle",
