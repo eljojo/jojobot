@@ -153,7 +153,6 @@ pub async fn a_shipped_write_displacing_a_callers_type_is_remembered(store: &Log
     );
 }
 
-/// Run the whole contract against one store.
 /// **A kind selects its objects, and each one's page comes back whole.**
 ///
 /// The journey rather than the function: the prose goes into the store,
