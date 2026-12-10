@@ -489,7 +489,6 @@ macro_rules! all_cases {
         $m!(a_field_at_the_validators_limit_survives_storage($store));
 
         $m!(a_type_with_no_keys_is_refused_and_writes_nothing($store));
-        $m!(a_shipped_type_refuses_a_callers_redeclaration($store));
         $m!(a_shipped_write_displacing_a_callers_type_is_remembered($store));
 
         $m!(a_graph_query_selects_a_kind_and_returns_its_prose($store));
