@@ -1,12 +1,8 @@
-//! **One witness for each route that writes the spec of a bot request**, each
-//! reddened by removing that route's lock and by nothing else.
-//!
-//! A route reads the highest generation ever written, adds one and stores it, so
-//! two writes of one request's spec that read at the same moment name two specs
-//! with one number. The lock is what stops that. A witness holds the request's
-//! lock from outside, starts the route and sees it wait; when the lock is let go
-//! the route lands and the generation is the one past the highest. A route whose
-//! acquisition is removed runs while the lock is held, and its witness fails.
+//! **The generation of a bot request is numbered by the one writer**, inside its
+//! queue, so no route needs a lock of its own to write a request's spec. A case
+//! queues a spec write ahead of the route's work and holds the request's
+//! placement lock from outside: the route lands without waiting, and its number
+//! is one past the number the queued write took.
 
 use super::*;
 use crate::harness::*;
@@ -62,43 +58,43 @@ async fn generation_of(jojobot: &Jojobot, request: &str) -> String {
         .unwrap_or_default()
 }
 
-/// **Start a route while the request's lock is held from outside, see it wait,
-/// let the lock go and see it land.** The generation is the same while it waits
-/// and one past the highest after.
-async fn waits_for_the_requests_lock<F>(jojobot: &Jojobot, request: &str, route: F)
+async fn history_of(jojobot: &Jojobot, request: &str) -> Vec<String> {
+    jojobot
+        .reads
+        .history(&EntityId::person(request), "generation")
+        .await
+        .expect("the history reads")
+        .into_iter()
+        .filter_map(|write| write.value)
+        .collect()
+}
+
+/// A world that holds [`a_request_otto_manages`], and a second handler over it
+/// whose first write finds `desired = paused` queued ahead of it.
+async fn a_request_with_a_spec_queued_ahead() -> Jojobot {
+    let world = Served::plain();
+    let setting_up = handler_on(&world);
+    writing_as(&setting_up);
+    a_request_otto_manages(&setting_up).await;
+    let racing = world.racing_a_write_ahead_in_the_queue(REQUEST, &[("desired", "paused")]);
+    let raced = handler_on(&racing);
+    writing_as(&raced);
+    raced
+}
+
+/// **Run a route while the request's placement lock is held from outside** and
+/// require it to land: the number is the writer's, so the route takes no lock.
+async fn lands_while_the_lock_is_held<F>(jojobot: &Jojobot, request: &str, route: F)
 where
     F: std::future::Future,
 {
-    let before: u64 = generation_of(jojobot, request).await.parse().unwrap_or(0);
-    let held = jojobot
+    let _held = jojobot
         .hold_placing(&EntityId::person(request))
         .await
         .expect("the lock is free");
-    tokio::pin!(route);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(300), &mut route)
-            .await
-            .is_err(),
-        "the route ran while the request's lock was held"
-    );
-    assert_eq!(
-        generation_of(jojobot, request).await,
-        if before == 0 {
-            String::new()
-        } else {
-            before.to_string()
-        },
-        "nothing was written while the lock was held"
-    );
-    drop(held);
     tokio::time::timeout(Duration::from_secs(5), route)
         .await
-        .expect("the route lands once the lock is let go");
-    assert_eq!(
-        generation_of(jojobot, request).await,
-        (before + 1).to_string(),
-        "the write named the next generation"
-    );
+        .expect("the route lands without the request's lock");
 }
 
 fn args<T: serde::de::DeserializeOwned>(body: serde_json::Value) -> T {
@@ -106,11 +102,9 @@ fn args<T: serde::de::DeserializeOwned>(body: serde_json::Value) -> T {
 }
 
 #[tokio::test]
-async fn a_capture_of_a_spec_waits_for_the_requests_lock() {
-    let jojobot = handler();
-    writing_as(&jojobot);
-    a_request_otto_manages(&jojobot).await;
-    waits_for_the_requests_lock(
+async fn a_capture_of_a_spec_is_numbered_after_a_write_queued_ahead() {
+    let jojobot = a_request_with_a_spec_queued_ahead().await;
+    lands_while_the_lock_is_held(
         &jojobot,
         REQUEST,
         jojobot.capture(Parameters(CaptureArgs {
@@ -123,6 +117,7 @@ async fn a_capture_of_a_spec_waits_for_the_requests_lock() {
         })),
     )
     .await;
+    assert_eq!(history_of(&jojobot, REQUEST).await, ["1", "2", "3"]);
 }
 
 /// **A served capture of a bot request's spec is numbered once, by the seam.** The verb
@@ -173,11 +168,11 @@ async fn a_served_capture_of_a_requests_spec_is_numbered_once_by_the_seam() {
 }
 
 #[tokio::test]
-async fn the_creation_of_a_request_waits_for_the_requests_lock() {
+async fn the_creation_of_a_request_is_numbered_by_the_writer() {
     let jojobot = handler();
     writing_as(&jojobot);
     a_request_otto_manages(&jojobot).await;
-    waits_for_the_requests_lock(
+    lands_while_the_lock_is_held(
         &jojobot,
         "bot-request:alpha",
         jojobot.add_entity(Parameters(args(serde_json::json!({
@@ -187,14 +182,13 @@ async fn the_creation_of_a_request_waits_for_the_requests_lock() {
         })))),
     )
     .await;
+    assert_eq!(history_of(&jojobot, "bot-request:alpha").await, ["1"]);
 }
 
 #[tokio::test]
-async fn an_update_of_a_requests_spec_waits_for_the_requests_lock() {
-    let jojobot = handler();
-    writing_as(&jojobot);
-    a_request_otto_manages(&jojobot).await;
-    waits_for_the_requests_lock(
+async fn an_update_of_a_requests_spec_is_numbered_after_a_write_queued_ahead() {
+    let jojobot = a_request_with_a_spec_queued_ahead().await;
+    lands_while_the_lock_is_held(
         &jojobot,
         REQUEST,
         jojobot.update_entity(Parameters(args(serde_json::json!({
@@ -203,12 +197,13 @@ async fn an_update_of_a_requests_spec_waits_for_the_requests_lock() {
         })))),
     )
     .await;
+    assert_eq!(history_of(&jojobot, REQUEST).await, ["1", "2", "3"]);
 }
 
 /// **A claim merged into a request is still reached by the address it had.** The
 /// note's own address names the claim after the merge, and the store files it
-/// under the request. A route that tests the address as typed finds a note, not a
-/// request, and writes the spec with no number and no lock.
+/// under the request. A spec written through that address takes the next number,
+/// as one written through the request's own address does.
 async fn a_request_with_a_merged_note(jojobot: &Jojobot, sid: &str) -> String {
     a_request_otto_manages(jojobot).await;
     ensure(jojobot, "topic:tarps").await;

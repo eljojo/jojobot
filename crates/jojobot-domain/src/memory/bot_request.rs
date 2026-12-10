@@ -183,6 +183,7 @@ pub fn spec_of(
 /// **The spec a write leaves**: the spec `held` carries, with the spec keys the
 /// write sets put in and the spec keys it clears taken out. A key set to a blank
 /// value is a key taken off.
+#[cfg(any(test, feature = "testing"))]
 pub fn spec_after(
     held: &std::collections::BTreeMap<String, String>,
     written: &std::collections::BTreeMap<String, String>,
@@ -215,8 +216,8 @@ pub fn spec_after(
 /// **The number is one past `highest_ever`, the highest ever written on the
 /// request, and never one past the folded value.** A retract takes the newest
 /// claim out of the fold, and a number read from the fold would then name a second
-/// spec. The caller reads `highest_ever` ([`highest_number`]) and writes
-/// under the request's lock, so two writes do not read the same number.
+/// spec. The one writer reads `highest_ever` ([`highest_number`]) inside its
+/// queue, so two writes do not read the same number.
 pub fn next_generation(
     subject: &super::EntityId,
     before: &std::collections::BTreeMap<String, String>,

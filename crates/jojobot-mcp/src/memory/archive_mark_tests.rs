@@ -433,11 +433,10 @@ async fn a_mark_refused_by_a_rule_is_told_to_change_and_the_resend_meets_it_agai
 }
 
 /// **An archive by defrag of a note on a bot request finishes and marks the
-/// request.** An edit of a request holds the request's lock while it reads the
-/// highest generation and writes. The mark that follows the archive edits the
-/// same request, so a lock kept past the store edit makes the mark wait for the
-/// edit that is waiting for it. The answer comes inside the bound, and the
-/// request leaves the queue.
+/// request.** The mark that follows the archive edits the same request, so a
+/// lock kept past the store edit would make the mark wait for the edit that is
+/// waiting for it. The answer comes inside the bound, and the request leaves the
+/// queue.
 #[tokio::test]
 async fn an_archive_by_defrag_of_a_note_on_a_request_finishes_and_marks_it() {
     let memory = Served::plain();
@@ -472,9 +471,8 @@ async fn an_archive_by_defrag_of_a_note_on_a_request_finishes_and_marks_it() {
 
 /// **The same archive that also changes a list by item finishes and marks the
 /// request.** An edit that changes a list holds the thing's placement lock from
-/// the read of the list to the write, and the edit of a request then takes no lock
-/// of its own for the generation. The review mark that follows edits the request
-/// again, so any lock kept past the store edit makes the mark wait for the edit
+/// the read of the list to the write. The review mark that follows edits the
+/// request again, so any lock kept past the store edit makes the mark wait for the edit
 /// that is waiting for it. The list item is added, the answer comes inside the
 /// bound, and the request leaves the queue.
 #[tokio::test]

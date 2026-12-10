@@ -247,9 +247,9 @@ impl Jojobot {
     /// **The address a write of one claim is judged under**: where a merge moved
     /// the claim, with its home under the handle its thing wears now. An address
     /// that no merge moved is kept as sent, so a write that costs one targeted
-    /// read still costs one. The request tests, the request lock and the
-    /// generation a withdrawal makes all read the home of this address, so a claim
-    /// merged into a request is judged as the request's own however it is named.
+    /// read still costs one. The request tests and the generation a withdrawal makes
+    /// read the home of this address, so a claim merged into a request is judged
+    /// as the request's own however it is named.
     pub(crate) async fn address_a_write_is_judged_under(
         &self,
         address: jojobot_domain::memory::FactAddress,
@@ -260,25 +260,6 @@ impl Jojobot {
                 moved.local,
             )),
             None => Ok(address),
-        }
-    }
-
-    /// **The lock a write of a bot request's spec is made under**, held from the
-    /// read of the highest generation to the write that stores the number. It is
-    /// the placement lock a list's writes already take, scoped to a request, so
-    /// two writes of one request's spec do not read one number. `None` for a
-    /// subject that is no request. The caller must not hold the placement lock of
-    /// the same subject already: it is not re-entrant.
-    // TEMPORARY(9.3.6) `q-935-guards-read-outside-the-queue`: the lock goes when the spec write is decided inside the writer's queue.
-    // the spec write is decided in the one writer, which is serialized; this lock goes
-    // with the last verb that takes it.
-    pub(crate) async fn hold_for_a_request_spec(
-        &self,
-        subject: &EntityId,
-    ) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>, MemoryError> {
-        match jojobot_domain::memory::bot_request::is_request(subject) {
-            true => self.hold_placing(subject).await.map(Some),
-            false => Ok(None),
         }
     }
 

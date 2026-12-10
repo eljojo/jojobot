@@ -1223,16 +1223,9 @@ impl Jojobot {
         // document's sections and a list's entries are placed under, so two callers
         // changing one list read one after the other. A list takes it for its
         // entries whether or not a delta is sent, and it is taken once.
-        //
-        // **A bot request's spec is written under it too**, so the highest generation
-        // read below is still the highest when the claim carrying the next one lands.
-        // TEMPORARY(9.3.6) `q-935-guards-read-outside-the-queue`: the lock goes when the spec write is decided inside the writer's queue.
-        // prepare in the one writer replaces only this request-spec clause (see
-        // `hold_for_a_request_spec`); the list placement lock stays.
         let _placing = if !mode.placing_held
             && (subject_kind == Some(EntityKind::LIST)
-                || Self::changes_a_list_by_item(&args.sets_add, &args.sets_remove)
-                || jojobot_domain::memory::bot_request::is_request(&subject))
+                || Self::changes_a_list_by_item(&args.sets_add, &args.sets_remove))
         {
             match self.hold_placing(&subject).await {
                 Ok(guard) => Some(guard),

@@ -321,33 +321,6 @@ impl Jojobot {
                     fields.insert(key.clone(), moment);
                     derived.insert(key);
                 }
-                // **A bot request is born at generation 1** once it sets any of its
-                // spec; the key is jojobot's, and the licence check above refused
-                // a caller's own copy.
-                // **Held to the end of the creation**, as every write of a request's
-                // spec is. TEMPORARY(9.3.6) `q-935-guards-read-outside-the-queue`: the lock goes when the spec write is decided inside the writer's queue.
-                // prepare in the one writer replaces it.
-                let _spec_lock = match self.hold_for_a_request_spec(&creating).await {
-                    Ok(guard) => guard,
-                    Err(e) => return memory_declined("add_entity", e).map(Err),
-                };
-                // A thing being created has written no generation before.
-                if let Some(next) = jojobot_domain::memory::bot_request::next_generation(
-                    &creating,
-                    &Default::default(),
-                    &jojobot_domain::memory::bot_request::spec_after(
-                        &Default::default(),
-                        &fields,
-                        &[],
-                    ),
-                    0,
-                ) {
-                    fields.insert(
-                        jojobot_domain::memory::bot_request::GENERATION.to_string(),
-                        next,
-                    );
-                    derived.insert(jojobot_domain::memory::bot_request::GENERATION.to_string());
-                }
                 // **Work created at `now` by the bot that owns it points the bot at
                 // it**, as a capture or an edit of work does.
                 moves_to_now = self.moves_to_now(&fields, &set_keys).await;

@@ -1122,10 +1122,9 @@ mod tests {
         }
     }
 
-    /// **A list merged into a bot request holds the request's lock once.** The
-    /// merge of a list takes the placement locks of both sides, and the generation
-    /// is read under the request's lock, which is one of them and is not
-    /// re-entrant: a merge that took it a second time waited on itself forever.
+    /// **A list merged into a bot request takes each placement lock once.** The
+    /// merge of a list takes the placement locks of both sides, which are not
+    /// re-entrant: a merge that took one a second time waited on itself forever.
     #[tokio::test]
     async fn merging_a_list_into_a_request_answers_and_does_not_wait_on_its_own_lock() {
         let jojobot = handler();
