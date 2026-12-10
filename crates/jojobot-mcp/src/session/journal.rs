@@ -12,6 +12,7 @@ pub(crate) use descriptions::RESUME_NOTE;
 pub(crate) use descriptions::JOURNAL_TONE;
 
 use super::*;
+use crate::memory::receipt::composed_receipt;
 
 /// **What a takeover found and did to the run holding the role.**
 pub(crate) struct HolderTakenOver {
@@ -75,7 +76,6 @@ pub struct JournalArgs {
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, journal.
     pub(crate) async fn journal(
         &self,
         Parameters(args): Parameters<JournalArgs>,
@@ -260,16 +260,19 @@ impl Jojobot {
                         ),
                     ));
                 }
-                return json_result(&serde_json::json!({
-                    "status": "uncertain",
-                    "wrote": "unknown",
-                    "session": session.as_str(),
-                    "why": "jojobot's own storage failed",
-                    "how_to_proceed": "The entry may or may not have been recorded — this \
-                                       failure cannot tell you which. Do NOT send it again \
-                                       blind: read the session back first, and re-send only if \
-                                       your entry is not the newest one in its chronology.",
-                }));
+                return json_result(&composed_receipt(
+                    serde_json::json!({
+                        "status": "uncertain",
+                        "wrote": "unknown",
+                        "session": session.as_str(),
+                        "why": "jojobot's own storage failed",
+                        "how_to_proceed": "The entry may or may not have been recorded — this \
+                                           failure cannot tell you which. Do NOT send it again \
+                                           blind: read the session back first, and re-send only if \
+                                           your entry is not the newest one in its chronology.",
+                    }),
+                    Vec::new(),
+                ));
             }
         };
         // **The claim renews on the beat that was just written — no second
@@ -350,21 +353,24 @@ impl Jojobot {
                                 ),
                             ));
                         }
-                        return json_result(&serde_json::json!({
-                            "status": "partial",
-                            "wrote": true,
-                            "recorded": "entry",
-                            "not_recorded": "focus",
-                            "session": session.as_str(),
-                            "entry": entry_receipt_json(&entry),
-                            "why": "jojobot's own storage failed",
-                            "how_to_proceed": "The entry IS recorded — do not send this call again, \
-                                               or the entry lands twice. Only the focus did not move. \
-                                               Set it with the `focus` of your next journal beat, or \
-                                               leave it: the chronology is what outlives the \
-                                               session, and the focus is overwritten by the next \
-                                               beat anyway.",
-                        }));
+                        return json_result(&composed_receipt(
+                            serde_json::json!({
+                                "status": "partial",
+                                "wrote": true,
+                                "recorded": "entry",
+                                "not_recorded": "focus",
+                                "session": session.as_str(),
+                                "entry": entry_receipt_json(&entry),
+                                "why": "jojobot's own storage failed",
+                                "how_to_proceed": "The entry IS recorded — do not send this call again, \
+                                                   or the entry lands twice. Only the focus did not move. \
+                                                   Set it with the `focus` of your next journal beat, or \
+                                                   leave it: the chronology is what outlives the \
+                                                   session, and the focus is overwritten by the next \
+                                                   beat anyway.",
+                            }),
+                            Vec::new(),
+                        ));
                     }
                 }
             }
@@ -392,23 +398,26 @@ impl Jojobot {
                         ),
                     ));
                 }
-                return json_result(&serde_json::json!({
-                    "status": "partial",
-                    "wrote": true,
-                    "recorded": "entry",
-                    "not_recorded": "working_on",
-                    "session": session.as_str(),
-                    "entry": entry_receipt_json(&entry),
-                    "why": e.to_string(),
-                    "how_to_proceed": "The entry IS recorded — do not send this call again, or \
-                                       the entry lands twice. Send working_on again on your next \
-                                       journal beat.",
-                }));
+                return json_result(&composed_receipt(
+                    serde_json::json!({
+                        "status": "partial",
+                        "wrote": true,
+                        "recorded": "entry",
+                        "not_recorded": "working_on",
+                        "session": session.as_str(),
+                        "entry": entry_receipt_json(&entry),
+                        "why": e.to_string(),
+                        "how_to_proceed": "The entry IS recorded — do not send this call again, or \
+                                           the entry lands twice. Send working_on again on your next \
+                                           journal beat.",
+                    }),
+                    Vec::new(),
+                ));
             }
         }
         jojobot_domain::request::finished();
         let focus_now = moved.map(|s| s.focus);
-        let mut body = serde_json::json!({
+        let body = serde_json::json!({
             "session": session.as_str(),
             "entry": entry_receipt_json(&entry),
             "focus": focus_now,
@@ -454,27 +463,25 @@ impl Jojobot {
         }
         // **A beat finished by a resend cannot say what it changed**: it did not
         // read the record before the parts an earlier call wrote.
-        let resumed = crate::request::resumed_layers();
-        let changed = match resumed.is_empty() {
+        let mut layers = crate::request::resumed_layers();
+        let changed = match layers.is_empty() {
             true => changed,
             false => crate::changed::Changed::not_read(),
         };
-        crate::answer::write_legacy_layers(&mut body, resumed);
-        crate::changed::note_changed(&mut body, changed);
-        crate::answer::note_postcondition(
-            &mut body,
+        layers.extend(changed.layers());
+        layers.extend(crate::answer::postcondition_layers(
             self.what_a_beat_left_standing(&session).await,
-        );
+        ));
         if self
             .first_contact(crate::teaching::SESSION_ID_DOMAIN, Some(&caller))
             .await
         {
-            crate::answer::note_teaching(
-                &mut body,
-                &crate::teaching::session_id_teaching(caller.sid.as_str(), session.as_str()),
-            );
+            layers.push(crate::teaching::session_id_layer(
+                caller.sid.as_str(),
+                session.as_str(),
+            ));
         }
-        json_result(&body)
+        json_result(&composed_receipt(body, layers))
     }
 }
 
@@ -993,6 +1000,23 @@ mod tests {
                 .all(|c| c["what"] != "focus"),
             "a later beat with no focus moves none: {second}"
         );
+    }
+
+    /// **A caller who saves tokens is still told what its session id is.** The
+    /// ledger spends the teaching when the answer is built, so a layer the
+    /// budget dropped would be lost for good.
+    #[tokio::test]
+    async fn a_first_beat_under_token_saving_still_teaches_the_session_id() {
+        let jojobot = handler();
+        let sid = writing_as(&jojobot);
+
+        let first = crate::settings::CALL_BUDGET
+            .scope(
+                crate::settings::TokenSaving::on(),
+                journal_entry(&jojobot, &sid, "set out to read the plan"),
+            )
+            .await;
+        assert!(first["teaching"].is_array(), "{first}");
     }
 
     /// **A beat says what now stands and what it left alone.**

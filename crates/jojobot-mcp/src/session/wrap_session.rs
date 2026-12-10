@@ -12,6 +12,7 @@ pub(crate) use descriptions::ROTATE_ANCHOR;
 pub(crate) use descriptions::RESUME_NOTE;
 
 use super::*;
+use crate::answer::compose::Layer;
 
 /// Arguments to `wrap_session`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -36,7 +37,6 @@ pub struct WrapSessionArgs {
 impl Jojobot {
     #[tool]
     #[doc = descriptions::description!()]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, wrap_session.
     pub(crate) async fn wrap_session(
         &self,
         Parameters(args): Parameters<WrapSessionArgs>,
@@ -262,7 +262,7 @@ impl Jojobot {
         //
         // A bot continues after a wrap through a new runtime agent, which boots
         // fresh and reads the story. The wrapped agent cannot boot again.
-        let mut receipt = serde_json::json!({
+        let receipt = serde_json::json!({
             "session": session_json(&wrapped, &caller.bot),
             "entry": entry_receipt_json(&entry),
         });
@@ -291,18 +291,13 @@ impl Jojobot {
             ),
             None => crate::changed::Changed::not_read(),
         });
-        crate::changed::note_changed(&mut receipt, changed);
-        crate::answer::write_legacy_layers(
-            &mut receipt,
-            crate::session::journal::roles_layers(&released),
-        );
-        if vouchers_voided > 0
-            && let Some(obj) = receipt.as_object_mut()
-        {
-            obj.insert(
-                "trust".into(),
+        let mut layers = changed.layers();
+        layers.extend(crate::session::journal::roles_layers(&released));
+        if vouchers_voided > 0 {
+            layers.push(Layer::core(
+                "trust",
                 serde_json::json!({ "vouchers_voided": vouchers_voided }),
-            );
+            ));
         }
         // **The first wrap hands back the code that reopens this run for one
         // last change.** Best-effort: the wrap has landed, and a store that
@@ -336,17 +331,15 @@ impl Jojobot {
                         },
                         Err(_) => String::new(),
                     };
-                    if let Some(obj) = receipt.as_object_mut() {
-                        obj.insert("wrap_code".into(), code.into());
-                        obj.insert(
-                            "reopen".into(),
-                            format!(
-                                "To reopen this run, call start_here with bot set to this bot \
-                                 and resume set to the wrap_code. {window}"
-                            )
-                            .into(),
-                        );
-                    }
+                    layers.push(Layer::core("wrap_code", code.into()));
+                    layers.push(Layer::core(
+                        "reopen",
+                        format!(
+                            "To reopen this run, call start_here with bot set to this bot \
+                             and resume set to the wrap_code. {window}"
+                        )
+                        .into(),
+                    ));
                 }
                 Err(e) => tracing::warn!(
                     error = %e, %session,
@@ -355,7 +348,7 @@ impl Jojobot {
                 ),
             }
         }
-        json_result(&receipt)
+        json_result(&crate::memory::receipt::composed_receipt(receipt, layers))
     }
 }
 

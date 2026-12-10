@@ -43,7 +43,6 @@ impl Jojobot {
                        wrote the text; a resume through start_here returns the newest entries. The \
                        receipt's `changed` lists changes, or is `nothing` or `not_read`."
     )]
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, amend_journal.
     pub(crate) async fn amend_journal(
         &self,
         Parameters(args): Parameters<AmendJournalArgs>,
@@ -104,36 +103,31 @@ impl Jojobot {
                 // as the beat it corrects does.
                 self.renew_role_claims(&caller.bot, caller.sid.as_str(), self.clock().now())
                     .await;
-                let mut body = serde_json::json!({
+                let body = serde_json::json!({
                     "session": session.as_str(),
                     "entry": entry_receipt_json(&entry),
                 });
-                crate::changed::note_changed(
-                    &mut body,
-                    match before {
-                        Some(before) => crate::changed::Changed::text(
-                            session.as_str(),
-                            crate::changed::WORDS,
-                            Some(entry.id.as_str()),
-                            Some(before.as_str()),
-                            Some(entry.text.as_str()),
-                        ),
-                        None => crate::changed::Changed::not_read(),
-                    },
-                );
+                let changed = match before {
+                    Some(before) => crate::changed::Changed::text(
+                        session.as_str(),
+                        crate::changed::WORDS,
+                        Some(entry.id.as_str()),
+                        Some(before.as_str()),
+                        Some(entry.text.as_str()),
+                    ),
+                    None => crate::changed::Changed::not_read(),
+                };
+                let mut layers = changed.layers();
                 if self
                     .first_contact(crate::teaching::SESSION_ID_DOMAIN, Some(&caller))
                     .await
                 {
-                    crate::answer::note_teaching(
-                        &mut body,
-                        &crate::teaching::session_id_teaching(
-                            caller.sid.as_str(),
-                            session.as_str(),
-                        ),
-                    );
+                    layers.push(crate::teaching::session_id_layer(
+                        caller.sid.as_str(),
+                        session.as_str(),
+                    ));
                 }
-                json_result(&body)
+                json_result(&crate::memory::receipt::composed_receipt(body, layers))
             }
             Err(e) => session_declined(e, caller.sid.as_str()),
         }

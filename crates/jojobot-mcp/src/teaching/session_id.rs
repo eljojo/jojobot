@@ -12,3 +12,11 @@ pub(crate) fn session_id_teaching(name: &str, session: &str) -> String {
          alone, and nothing you write should hold it."
     )
 }
+
+/// The sentence as a receipt layer. The session ledger already spent it when
+/// the layer is built, so the layer budget never drops it.
+pub(crate) fn session_id_layer(name: &str, session: &str) -> crate::answer::compose::Layer {
+    use crate::answer::compose::Tier;
+    let said = session_id_teaching(name, session);
+    crate::answer::teaching_layer("session_id", Tier::Medium, "recall", &said).outside_the_budget()
+}

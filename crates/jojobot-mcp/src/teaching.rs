@@ -18,6 +18,8 @@
 use super::*;
 
 mod session_id;
+pub(crate) use session_id::session_id_layer;
+#[cfg(test)]
 pub(crate) use session_id::session_id_teaching;
 
 /// The first domain this slice teaches. A caller-declared string, not a

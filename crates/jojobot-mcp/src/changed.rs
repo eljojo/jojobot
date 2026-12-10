@@ -579,7 +579,7 @@ impl Changed {
 }
 
 /// **Put the block on a receipt that does not compose its layers yet.**
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail and session receipts.
+// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, mail and batch receipts.
 pub(crate) fn note_changed(body: &mut serde_json::Value, changed: Changed) {
     crate::answer::write_legacy_layers(body, changed.layers());
 }
