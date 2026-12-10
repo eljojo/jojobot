@@ -739,7 +739,7 @@ fn a_smaller_limit_serves_a_subset_of_a_shared_slot() {
         .expect("some room serves exactly one note");
     assert_eq!(
         mid,
-        [first.clone()],
+        std::slice::from_ref(&first),
         "the best-ranked note is the one served"
     );
     // Walking the room down from a roomy limit, what is served only shrinks.
