@@ -459,7 +459,6 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-graph-status",
     "person:contract-no-facts-no-counts",
     "person:contract-orient",
-    "person:contract-revision-count",
     "person:contract-stands-for-basic",
     "person:contract-stands-for-clear",
     "person:contract-stands-for-decoy",

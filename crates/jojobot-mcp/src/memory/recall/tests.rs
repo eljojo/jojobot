@@ -1832,7 +1832,7 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-fields",
         "contract-graph-fold",
         "contract-orient",
-        "contract-revision-count",
+        "contract-nested-writer",
         "contract-stands-for-basic",
         "contract-stands-for-decoy",
         "contract-mention-numberer",
