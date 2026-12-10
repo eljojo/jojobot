@@ -4,8 +4,6 @@
 //! log at every start. Each runs as a job of the writer, so the log head is the
 //! one every family shares. A refusal appends nothing: a crash loop is the cost
 //! of silent damage in the log.
-//!
-//! The importer of stored rows lives in the gated [`importer`] module.
 
 use jiff::Timestamp;
 use jojobot_domain::log::Position;
@@ -22,12 +20,7 @@ use crate::writer::{Writer, sql};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Imported {
     /// The log held no claims event, and now holds this many.
-    Done {
-        events: usize,
-        /// What the import of stored rows could not place. Only that import fills it.
-        #[cfg(any(test, feature = "testing"))]
-        diagnostics: Diagnostics,
-    },
+    Done { events: usize },
     /// The log already held a claims event. Nothing was read or written.
     AlreadyDone,
 }
@@ -43,10 +36,6 @@ pub enum ClaimsImportError {
     /// stage is [`Self::Refused`], and a failure to reach the log is [`Self::Store`].
     #[error("the log holds a claims event the import cannot read: {0}")]
     Log(String),
-    /// The reader found rows it would not place. Each is `table row: what`.
-    #[cfg(any(test, feature = "testing"))]
-    #[error("the claims import found {count} stored rows it will not guess at: {rows}")]
-    Findings { count: usize, rows: String },
     /// The rows do not map to events.
     #[error("the stored rows do not map to claims events: {0}")]
     Unmappable(String),
@@ -235,20 +224,15 @@ pub async fn begin_a_fresh_log(
             let mapped = events.len();
             events.push(import_completed(mapped));
             stage_the_import(&owner, &pool, events, at).await?;
-            Ok(Imported::Done {
-                events: mapped,
-                #[cfg(any(test, feature = "testing"))]
-                diagnostics: Diagnostics::default(),
-            })
+            Ok(Imported::Done { events: mapped })
         })
         .await
 }
 
 /// **[`begin_a_fresh_log`] that refuses a store holding a row to import**
 /// ([`ClaimsImportError::Unmappable`]): a log begun over such a row would omit it
-/// without a word. Legacy shapes use the importer's row reader. A baseline store
-/// has no session table for that reader's origin lookup, so its guard asks the
-/// retained memory tables whether they hold rows without decoding those rows.
+/// without a word. Its guard asks the retained memory tables whether they hold
+/// rows without decoding those rows.
 /// Every test store begins its log through this; the serving boot does not.
 #[cfg(any(test, feature = "testing"))]
 pub async fn begin_a_fresh_log_of_an_empty_store(
@@ -257,16 +241,8 @@ pub async fn begin_a_fresh_log_of_an_empty_store(
     supplied: &Provisions,
     at: Timestamp,
 ) -> Result<Imported, ClaimsImportError> {
-    let session_held: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM information_schema.tables
-         WHERE table_schema = DATABASE() AND table_name = 'session'",
-    )
-    .fetch_one(pool)
-    .await
-    .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
-    let populated = if session_held == 0 {
-        let held: i64 = sqlx::query_scalar(
-            "SELECT (EXISTS(SELECT 1 FROM entity)
+    let held: i64 = sqlx::query_scalar(
+        "SELECT (EXISTS(SELECT 1 FROM entity)
               OR EXISTS(SELECT 1 FROM entity_alias)
               OR EXISTS(SELECT 1 FROM entity_former_handle)
               OR EXISTS(SELECT 1 FROM entity_write)
@@ -280,25 +256,11 @@ pub async fn begin_a_fresh_log_of_an_empty_store(
               OR EXISTS(SELECT 1 FROM merge_event)
               OR EXISTS(SELECT 1 FROM type_field)
               OR EXISTS(SELECT 1 FROM type_write)) + 0",
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
-        held != 0
-    } else {
-        let read = crate::dolt::memory::DoltMemory::open(pool.clone())
-            .knowing(supplied.clone())
-            .import_rows()
-            .await
-            .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
-        // The supplied records are rows the reader always finds; nothing else may be there.
-        let nothing = jojobot_domain::log::claims::import::Rows {
-            supplied: read.rows.supplied.clone(),
-            ..Default::default()
-        };
-        !read.findings.is_empty() || read.rows != nothing
-    };
-    if populated {
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(|e| ClaimsImportError::Store(e.to_string()))?;
+    if held != 0 {
         return Err(ClaimsImportError::Unmappable(
             "the database holds rows to import, and a fresh log would omit them".into(),
         ));
@@ -437,12 +399,6 @@ fn refuse_two_records_with_one_first_handle(
         None => Ok(()),
     }
 }
-
-/// The one-time import of stored rows. Only a test or the `testing` feature builds it.
-#[cfg(any(test, feature = "testing"))]
-mod importer;
-#[cfg(any(test, feature = "testing"))]
-pub use importer::{DanglingPointer, Diagnostics, import_claims_once};
 
 #[cfg(test)]
 mod tests {

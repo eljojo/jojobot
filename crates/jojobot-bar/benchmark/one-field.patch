@@ -168,18 +168,6 @@ index 1fece186b..62b887b45 100644
          edge,
          fields,
          refs,
-diff --git a/crates/jojobot-adapters/src/dolt/testing_memory/import_rows.rs b/crates/jojobot-adapters/src/dolt/testing_memory/import_rows.rs
-index ee4d336ac..14fdbf3db 100644
---- a/crates/jojobot-adapters/src/dolt/testing_memory/import_rows.rs
-+++ b/crates/jojobot-adapters/src/dolt/testing_memory/import_rows.rs
-@@ -788,6 +788,7 @@ impl DoltMemory {
-             recorded_at: fact.recorded_at,
-             happened_at: fact.happened_at,
-             happened_through: fact.happened_through,
-+            kiln_label: fact.kiln_label.clone(),
-             stale_after: fact.stale_after,
-             edge,
-             derived_from,
 diff --git a/crates/jojobot-adapters/src/dolt/migrate/lints.rs b/crates/jojobot-adapters/src/dolt/migrate/lints.rs
 --- a/crates/jojobot-adapters/src/dolt/migrate/lints.rs
 +++ b/crates/jojobot-adapters/src/dolt/migrate/lints.rs

@@ -454,19 +454,6 @@ mod stamps {
     }
 }
 
-/// The claims import on a pool, on a writer of its own that is drained before it
-/// returns.
-async fn try_import_claims(
-    pool: &sqlx::MySqlPool,
-    supplied: &jojobot_domain::memory::owned::Provisions,
-) -> Result<(), crate::claims_import::ClaimsImportError> {
-    let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
-    let writer = crate::writer::Writer::default();
-    crate::claims_import::import_claims_once(&writer, pool, supplied, at).await?;
-    writer.drain().await;
-    Ok(())
-}
-
 /// **Begin a fresh log on a database that holds no rows**, as a boot does over an
 /// empty store, and nothing more: no fold, no shipped declarations. A case that counts
 /// the events of the log, or runs its own writer over it, starts here.
@@ -667,16 +654,6 @@ impl std::ops::Deref for TestStore {
     fn deref(&self) -> &crate::fold::Folded {
         &self.folded
     }
-}
-
-async fn import_claims(
-    pool: &sqlx::MySqlPool,
-    supplied: &jojobot_domain::memory::owned::Provisions,
-) {
-    try_import_claims(pool, supplied)
-        .await
-        .expect("the claims import runs");
-    let _ = settle_supply(pool, supplied).await;
 }
 
 /// **What the boot does after the import**: the State holds the declarations of the
@@ -1222,9 +1199,9 @@ pub fn split_sql_statements(dump: &str) -> Vec<String> {
 }
 
 /// **The helpers of a case whose subject is the rows themselves**: it plants the
-/// shapes a store from an earlier build holds, and the claims import reads them.
+/// shapes a store from an earlier build holds, for refusal and family-import cases.
 /// A case that is not about the rows opens a [`TestStore`], which begins a fresh log.
-/// These go with the importer.
+/// Mail and session import cases still read these rows.
 pub mod legacy {
     /// The declaration keys an older release left in `type_field`, before import.
     /// Kind objects are seeded separately in the log after that import.
@@ -1351,89 +1328,6 @@ pub mod legacy {
         .bind(&badge).bind(new.session).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(entity)
-    }
-
-    /// The claims import for a database that holds rows: the importer runs.
-    pub async fn import_claims_now(pool: &sqlx::MySqlPool) {
-        import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
-    }
-
-    /// The claims import with the build's supplied records, as the boot runs it, for a
-    /// database that holds rows.
-    pub async fn import_claims_supplying(
-        pool: &sqlx::MySqlPool,
-        supplied: &jojobot_domain::memory::owned::Provisions,
-    ) {
-        super::legacy_import_tables(pool)
-            .await
-            .expect("the recorded legacy tables");
-        super::import_claims(pool, supplied).await;
-        // The boot then declares the shipped kinds in the State, so a handle is
-        // judged against the kinds the State holds.
-        super::settle_supply(pool, supplied).await;
-    }
-
-    /// A writer over a database that holds rows: the claims are imported now, and the
-    /// fold answers a write through the writer that holds them.
-    pub async fn writer_over(pool: &sqlx::MySqlPool) -> crate::fold::Folded {
-        writer_over_store(
-            pool,
-            std::sync::Arc::new(crate::dolt::memory::DoltMemory::open(pool.clone()).journaled()),
-        )
-        .await
-    }
-
-    /// The same writer, over a journaled store the case holds too.
-    pub async fn writer_over_store(
-        pool: &sqlx::MySqlPool,
-        store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
-    ) -> crate::fold::Folded {
-        import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
-        let folded = crate::fold::Folded::new(store);
-        // The boot opens the ledgers before it fills the fold, so the verbs of `Writes`
-        // commit through this writer and the reads answer from the State it holds.
-        super::open_seam(&folded.writer(), pool).await;
-        folded.rebuild().await.expect("the image fills");
-        folded
-    }
-
-    /// A writer over a store that knows the supplied records, for a database that holds rows.
-    pub async fn writer_over_knowing(
-        pool: &sqlx::MySqlPool,
-        supplied: jojobot_domain::memory::owned::Provisions,
-    ) -> (
-        crate::fold::Folded,
-        std::sync::Arc<crate::dolt::memory::DoltMemory>,
-    ) {
-        import_claims_supplying(pool, &supplied).await;
-        let store = std::sync::Arc::new(
-            crate::dolt::memory::DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(supplied),
-        );
-        let folded = crate::fold::Folded::new(store.clone());
-        // The boot opens the ledgers before it fills the fold; the State answers from
-        // them, and the supplied records are in it.
-        folded
-            .writer()
-            .open_ledgers(pool)
-            .await
-            .expect("the ledgers open");
-        folded.rebuild().await.expect("the image fills");
-        (folded, store)
-    }
-
-    /// A store a case writes through, over a database that holds rows: the kinds are
-    /// seeded and the claims import runs first. Answers the fold and the store under it.
-    pub async fn through_a_writer(
-        pool: &sqlx::MySqlPool,
-    ) -> (crate::fold::Folded, crate::dolt::memory::DoltMemory) {
-        import_claims_supplying(pool, &jojobot_domain::memory::owned::Provisions::default()).await;
-        let store = crate::dolt::memory::DoltMemory::open(pool.clone()).journaled();
-        let folded = crate::fold::Folded::new(std::sync::Arc::new(store.clone()));
-        super::open_seam(&folded.writer(), pool).await;
-        folded.rebuild().await.expect("the image fills");
-        (folded, store)
     }
 }
 

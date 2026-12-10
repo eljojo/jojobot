@@ -48,6 +48,8 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
     jojobot_adapters::testing::legacy_import_tables(seeding.pool())
         .await
         .expect("the recorded legacy tables");
+    // The log is begun before the rows land: a fresh log refuses a store that holds rows.
+    jojobot_adapters::testing::begin_fresh_log(seeding.pool()).await;
     jojobot_adapters::testing::legacy::seed_declaration_rows(
         seeding.pool(),
         "walrus",
@@ -62,25 +64,31 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_stored_row_of_i
     kinds::intern_declared(["walrus"]);
     // **A thing of the caller's kind, stored before this process started.** The check
     // that opens the boot reads every stored row, and reading one parses its handle.
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        seeding.pool(),
-        NewEntity::new(EntityId("walrus:morsel".into()), "Morsel", "test"),
-    )
-    .await
-    .expect("the stored row is seeded");
-    // The boot refuses a store with memory rows and no claims import, so the store is
-    // one a build that imports has served: the import has run, the rows stay.
-    jojobot_adapters::claims_import::import_claims_once(
-        &jojobot_adapters::writer::Writer::default(),
-        seeding.pool(),
-        &jojobot_mcp::provisions(),
-        jiff::Timestamp::now(),
-    )
-    .await
-    .expect("the rows are imported");
     jojobot_adapters::testing::legacy::seed_kind_in_log(seeding.pool(), "walrus", Origin::Declared)
         .await
         .expect("the preceding release kind event");
+    {
+        let world = jojobot_adapters::testing::TestStore::over_begun_log(
+            seeding.pool(),
+            Arc::new(
+                jojobot_adapters::dolt::memory::DoltMemory::open(seeding.pool().clone())
+                    .journaled(),
+            ),
+        )
+        .await;
+        world
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId("walrus:morsel".into()),
+                "Morsel",
+                "test",
+            ))
+            .await
+            .expect("the preceding process writes")
+            .written()
+            .expect("admitted");
+        world.writer().drain().await;
+    }
     seeding.stop().await;
     // A new process starts with no kinds loaded.
 

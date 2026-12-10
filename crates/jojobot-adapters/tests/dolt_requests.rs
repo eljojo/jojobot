@@ -22,16 +22,16 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let milhouse = EntityId("person:milhouse".into());
+    let seeding = jojobot_adapters::testing::TestStore::open(&pool).await;
     for (id, name) in [
         (&milhouse, "Milhouse"),
         (&EntityId("bot:sigma".into()), "Sigma"),
     ] {
-        jojobot_adapters::testing::legacy::seed_entity_rows(
-            &pool,
-            NewEntity::new(id.clone(), name, "fixture"),
-        )
-        .await
-        .expect("the historical entity row");
+        seeding
+            .writes
+            .add_entity(NewEntity::new(id.clone(), name, "fixture"))
+            .await
+            .expect("the historical entity row");
     }
     // **The migrated schema holds no `app_write` table**: the build that imported the old
     // rows has run, so a store holds the imported row as the event it became.
@@ -51,7 +51,8 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
     )
     .await;
     {
-        jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+        seeding.writer().drain().await;
+        drop(seeding);
         let memory = Store::of(
             jojobot_adapters::testing::TestStore::over_begun_log(
                 &pool,
@@ -1769,15 +1770,16 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     let milhouse = EntityId("person:milhouse".into());
+    let seeding = jojobot_adapters::testing::TestStore::open(&pool).await;
     for (handle, name) in [("person:milhouse", "Milhouse"), ("bot:sigma", "Sigma")] {
-        jojobot_adapters::testing::legacy::seed_entity_rows(
-            &pool,
-            NewEntity::new(EntityId(handle.into()), name, "fixture"),
-        )
-        .await
-        .expect("legacy entity rows");
+        seeding
+            .writes
+            .add_entity(NewEntity::new(EntityId(handle.into()), name, "fixture"))
+            .await
+            .expect("legacy entity rows");
     }
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    seeding.writer().drain().await;
+    drop(seeding);
     let memory = Store::of(
         jojobot_adapters::testing::TestStore::over_begun_log(
             &pool,

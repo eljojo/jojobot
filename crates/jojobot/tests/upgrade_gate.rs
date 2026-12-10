@@ -1203,11 +1203,6 @@ async fn wait_for_the_store_lock_to_release(dir: &std::path::Path) {
 /// boot's own account of itself: it reaches its serving line, and it says no
 /// part of its own boot failed.
 async fn boot_current(state_dir: &std::path::Path, store_port: u16, git_ref: &str) -> Booted {
-    // Rows a case planted below the surface are imported before the boot, which refuses a
-    // store that holds rows and no import. A store whose log holds the import is left alone.
-    let mut preparing = open_the_store(state_dir, store_port).await;
-    import_what_is_owed(preparing.pool()).await;
-    preparing.stop().await;
     let binary = jojobot_exercise::room::server_binary().expect("a jojobot binary to run");
     let mut child = tokio::process::Command::new(&binary)
         .env("STATE_DIRECTORY", state_dir)
@@ -3221,36 +3216,6 @@ async fn a_boot_over_a_run_with_a_long_history_reaches_its_serving_line() {
     let booted = boot_current(&state_dir, store_port, &git_ref).await;
     booted.stop().await;
     drop(scratch);
-}
-
-/// **Import the store's rows when its log holds no import, and do nothing when it does.**
-/// The head boot refuses a store that holds rows and no import, so a case that planted
-/// rows after the restore has them imported here, just before the boot.
-async fn import_what_is_owed(pool: &sqlx::MySqlPool) {
-    // A log that holds the import is left exactly as it is, schema included: the boot over
-    // it is the upgrade the case measures.
-    if jojobot_adapters::claims_import::claims_import_done(
-        &jojobot_adapters::writer::Writer::default(),
-        pool,
-    )
-    .await
-    .expect("the log is read")
-    {
-        return;
-    }
-    // The head's schema first, as the boot applies it before it reads a row.
-    jojobot_adapters::dolt::migrate::run(pool)
-        .await
-        .expect("the head schema applies");
-    // The boot loads the kind set before it reads a row; so does the import here.
-    jojobot_adapters::claims_import::import_claims_once(
-        &jojobot_adapters::writer::Writer::default(),
-        pool,
-        &jojobot_mcp::provisions(),
-        jiff::Timestamp::now(),
-    )
-    .await
-    .expect("the planted rows are imported");
 }
 
 /// **Remove the rows of the snapshot table.** A store a build with the snapshot table has

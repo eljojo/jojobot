@@ -1,11 +1,11 @@
 //! **A kind declaration in the State keeps every key the stored rows keep**, through
-//! the boot's import and its startup reconcile, over a real store.
+//! the boot's startup reconcile, over a real store.
 
 use jiff::{Timestamp, civil::date};
-use jojobot_adapters::claims_import::import_claims_once;
+use jojobot_adapters::claims_import::begin_a_fresh_log;
 use jojobot_adapters::claims_log::codec;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::testing::{legacy_import_database, open_seam};
+use jojobot_adapters::testing::{open_seam, shared_database};
 use jojobot_adapters::writer::Writer;
 use jojobot_domain::log::Event;
 use jojobot_domain::log::claims::{ClaimEvent, State};
@@ -18,9 +18,7 @@ async fn seamed(pool: &sqlx::MySqlPool) -> Writer {
 }
 
 async fn store(label: &str) -> sqlx::MySqlPool {
-    let pool = legacy_import_database(label)
-        .await
-        .expect("a database of its own");
+    let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     pool
 }
@@ -104,7 +102,7 @@ async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
     )
     .await
     .expect("the retained shipped declaration");
-    import_claims_once(&Writer::default(), &pool, &Provisions::default(), at())
+    begin_a_fresh_log(&Writer::default(), &pool, &Provisions::default(), at())
         .await
         .expect("the original shipped declaration imports");
     let (first, rows) = refresh(&pool).await;

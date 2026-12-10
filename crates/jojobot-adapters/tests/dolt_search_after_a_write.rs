@@ -243,7 +243,8 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
     let pool = migrated_database(&store, "uncertainsearch")
         .await
         .expect("a database of its own");
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
+    jojobot_adapters::testing::begin_fresh_log(&pool).await;
+    jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
     let world = jojobot_adapters::testing::TestStore::over_begun_log(
         &pool,
         Arc::new(DoltMemory::open(pool.clone()).journaled()),

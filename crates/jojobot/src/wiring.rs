@@ -1370,10 +1370,6 @@ mod tests {
             Why::Unmappable(
                 "merge numbers must run 1, 2, 3 without a gap: expected 3, found 5".into(),
             ),
-            Why::Findings {
-                count: 1,
-                rows: "fact person:homer/f2: a derived_from nobody holds".into(),
-            },
             Why::Log("an event this build cannot read".into()),
             Why::Refused("the ledger refused the batch: a handle nothing binds".into()),
         ];
@@ -1628,7 +1624,7 @@ mod tests {
     /// zone whose day is not UTC's now.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn the_reconcile_retires_a_renamed_address_on_the_instances_day() {
-        use jojobot_adapters::claims_import::import_claims_once;
+        use jojobot_adapters::claims_import::begin_a_fresh_log;
         use jojobot_adapters::claims_log::codec;
         use jojobot_adapters::testing::{Scratch, free_port};
         use jojobot_adapters::writer::Writer;
@@ -1692,7 +1688,7 @@ mod tests {
         jojobot_adapters::testing::legacy_import_tables(store.pool())
             .await
             .expect("the recorded legacy tables");
-        import_claims_once(
+        begin_a_fresh_log(
             &Writer::default(),
             store.pool(),
             &view("view:loops", None),
@@ -1742,7 +1738,7 @@ mod tests {
     /// they are events, and the reconcile reads its type table over the pool.
     #[tokio::test]
     async fn the_reconcile_carries_a_callers_key_on_a_shipped_name_into_the_state() {
-        use jojobot_adapters::claims_import::import_claims_once;
+        use jojobot_adapters::claims_import::begin_a_fresh_log;
         use jojobot_adapters::testing::{Scratch, free_port};
         use jojobot_adapters::writer::Writer;
         use jojobot_domain::memory::owned::Provisions;
@@ -1764,7 +1760,7 @@ mod tests {
         jojobot_adapters::testing::legacy_import_tables(store.pool())
             .await
             .expect("the recorded legacy tables");
-        import_claims_once(
+        begin_a_fresh_log(
             &Writer::default(),
             store.pool(),
             &Provisions::new(vec![]),

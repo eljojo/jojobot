@@ -1,9 +1,4 @@
-//! **After an entity writer commits, the claims State answers what the store
-//! answers for the touched thing.** The oracle is the claims import: it reads the
-//! store's rows and says what object each row is, by a path of its own (the full
-//! reader, not the single-row read a writer emits from). Each case runs the writer
-//! inside a writer job, so its events join the transaction's one batch, and then
-//! compares the State the seam holds with the import's reading of the store.
+//! Entity writes append events in the writer's transaction and the claims State reads them.
 
 use jiff::civil::date;
 use jojobot_domain::log::ObjectId;
@@ -611,112 +606,23 @@ async fn a_type_declaration_emits_only_when_it_differs_from_the_state() {
     world.server.stop().await;
 }
 
-/// **A type the import already holds is declared again with no event.** The seam is
-/// open before the import runs, as the startup passes leave it, so the State only
-/// knows the import's type when the import has told the seam to read its batch.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_type_the_import_holds_is_declared_again_with_no_event() {
-    use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-
-    let mut world = world_over("entity-events-declare-imported", false).await;
-    crate::testing::legacy_import_tables(&world.store)
-        .await
-        .expect("the recorded legacy tables");
-    let declaration = DeclaredType::new("pledge", vec![Field::new("witness", ValueType::Text)]);
-    let pool = crate::writer::sql::Pool::from(world.store.clone());
-    {
-        let (opener, pool) = (world.writer.clone(), pool.clone());
-        world
-            .writer
-            .run(async move { opener.ensure_seam(&pool).await })
-            .await
-            .expect("the seam opens");
-    }
-    // The historical declaration predates the log and emits no event.
-    sqlx::query(
-        "INSERT INTO type_field (type_name, key_name, ordinal, holds, folds, origin, owner, required, one_of, must)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-        .bind(&declaration.name)
-        .bind(&declaration.fields[0].key)
-        .bind(1_i64)
-        .bind(declaration.fields[0].holds_token())
-        .bind(declaration.fields[0].folds.as_token())
-        .bind(declaration.origin.as_token())
-        .bind("type")
-        .bind(declaration.fields[0].required)
-        .bind(declaration.fields[0].one_of_cell())
-        .bind(declaration.must.as_deref())
-        .execute(&world.store)
-        .await
-        .expect("the historical declaration row is stored");
-    let imported = crate::claims_import::import_claims_once(
-        &world.writer,
-        &world.store,
-        &jojobot_domain::memory::owned::Provisions::default(),
-        jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
-    )
-    .await
-    .expect("the import runs");
-    assert!(
-        matches!(imported, crate::claims_import::Imported::Done { .. }),
-        "the import ran and did not find an earlier one: {imported:?}"
-    );
-    let seam = world.writer.seam().expect("the seam is open");
-    assert!(
-        seam.read_claims(|state| state
-            .declared_types()
-            .iter()
-            .any(|held| held.name == "pledge")),
-        "the State holds the imported declaration before the repeat"
-    );
-    let (memory, again) = (world.writes().await, declaration.clone());
-    world
-        .job(async move { memory.declare_type(again, None).await })
-        .await
-        .expect("declared again through the served store");
-
-    // Counted in the log itself: the State folds a repeated declaration into one.
-    let declared: usize = world
-        .writer
-        .shared_log(&world.store)
-        .read_from(jojobot_domain::log::Position(0), 100)
-        .await
-        .expect("the log reads")
-        .iter()
-        .flat_map(|batch| batch.members().to_vec())
-        .filter_map(|member| crate::claims_log::codec::decode_own(&member).ok().flatten())
-        .filter(|event| {
-            matches!(
-                &event.payload,
-                jojobot_domain::log::claims::ClaimEvent::TypeDeclared { kind, .. }
-                    if kind == &ObjectId("pledge".into())
-            )
-        })
-        .count();
-    assert_eq!(
-        declared, 1,
-        "the import's declaration stands alone: the repeat emitted nothing"
-    );
-    world.writer.drain().await;
-    world.server.stop().await;
-}
-
 /// **A stored row reads against the kinds the State of the job holds.** Inside a
 /// writer job the State answers and the row reads; outside one the kinds this
 /// process has seen declared answer, and a shipped kind is always among them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stored_row_is_read_against_the_kinds_of_its_own_store() {
-    let mut world = world_over("entity-events-row-kinds", false).await;
-    crate::testing::legacy::seed_entity_rows(
-        &world.store,
-        NewEntity::new(id("thing:alpha"), "Alpha", "fixture"),
-    )
-    .await
-    .expect("legacy entity rows");
-
-    crate::testing::legacy::import_claims_now(&world.store).await;
-    crate::testing::open_seam(&world.writer, &world.store).await;
+    let mut world = world_over("entity-events-row-kinds", true).await;
+    let writes = world.writes().await;
+    world
+        .job(async move {
+            writes
+                .add_entity(NewEntity::new(id("thing:alpha"), "Alpha", "fixture"))
+                .await
+        })
+        .await
+        .expect("the entity is written")
+        .written()
+        .expect("admitted");
     let reads = the_fold_over(&world).await.reads();
     let memory = reads.clone();
     let inside = world
@@ -757,13 +663,7 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
     let world = world_over(name, false).await;
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
     kinds::intern_declared([ARCHIVED_KIND]);
-    crate::testing::legacy::seed_entity_rows(
-        &world.store,
-        NewEntity::new(id(ARCHIVED_THING), "Alpha", "fixture"),
-    )
-    .await
-    .expect("legacy entity rows");
-    crate::testing::legacy::import_claims_now(&world.store).await;
+    crate::testing::begin_fresh_log(&world.store).await;
     crate::testing::legacy::seed_kind_in_log(
         &world.store,
         ARCHIVED_KIND,
@@ -771,7 +671,17 @@ async fn a_world_with_an_archived_kind(name: &str) -> World {
     )
     .await
     .expect("the earlier kind object");
-    crate::testing::open_seam(&world.writer, &world.store).await;
+    let writes = world.writes().await;
+    world
+        .job(async move {
+            writes
+                .add_entity(NewEntity::new(id(ARCHIVED_THING), "Alpha", "fixture"))
+                .await
+        })
+        .await
+        .expect("the entity is written")
+        .written()
+        .expect("admitted");
     let seam = world.writer.seam().expect("the imported seam");
     // The build stops shipping it: the kind step archives the object.
     crate::claims_import::declare_the_kinds_once(&world.writer, &world.store, at)

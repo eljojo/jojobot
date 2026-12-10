@@ -54,10 +54,7 @@ async fn log_handles(
     jojobot_domain::log::claims::Writes,
     jojobot_domain::log::claims::Reads,
 ) {
-    let folded =
-        jojobot_adapters::testing::legacy::writer_over_store(pool, std::sync::Arc::new(store))
-            .await;
-    jojobot_adapters::testing::open_seam(&folded.writer(), pool).await;
+    let folded = jojobot_adapters::testing::TestStore::over(pool, std::sync::Arc::new(store)).await;
     let writes = jojobot_domain::log::claims::Writes::over_log(
         folded.writer().write_port(),
         jojobot_domain::clock::Clock::Real,
@@ -196,12 +193,9 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
     assert!(current.archived.is_none());
 }
 
-/// **The history read, against the real store**: the shared case every store
-/// answers, then the real store's own shape. A rename moves the handle, and a
-/// history asked by either the old or the new handle holds every version; a row
-/// an older build appended reads as a version with no values.
+/// Entity history keeps each earlier value in order, with the session that wrote it.
 #[tokio::test]
-async fn the_history_of_an_entity_follows_its_handle_and_marks_what_an_older_build_did_not_keep() {
+async fn the_history_of_an_entity_returns_each_earlier_value_in_order() {
     use jojobot_domain::memory::testing::contract;
 
     let scratch = Scratch(jojobot_adapters::testing::scratch_path(
@@ -221,65 +215,7 @@ async fn the_history_of_an_entity_follows_its_handle_and_marks_what_an_older_bui
         .port();
     contract::an_entity_history_returns_each_earlier_value_in_order_naming_its_session(&writer)
         .await;
-
-    let lisa = EntityId("person:lisa".into());
-    let legacy_pool = shared_database("entity_history_legacy")
-        .await
-        .expect("a legacy database");
-    migrate::run(&legacy_pool).await.expect("the schema");
-    let pool = legacy_pool;
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        &pool,
-        NewEntity::new(lisa.clone(), "Lisa", "test"),
-    )
-    .await
-    .expect("the legacy entity");
-    // The version an older build would have left first: a write and a moment,
-    // and none of the values.
-    sqlx::query("UPDATE entity_write SET name = NULL, kind = NULL, source = NULL, boot = NULL, aliases = NULL, prose = NULL, badge = NULL, session = NULL WHERE entity = 'person:lisa'")
-        .execute(&pool)
-        .await
-        .expect("the version is stripped to the old shape");
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let (writer, memory) = log_handles(&pool, DoltMemory::open(pool.clone())).await;
-    let renamed = EntityId("person:homer".into());
-    writer
-        .rename_entity(
-            &lisa,
-            &renamed,
-            None,
-            jiff::civil::date(2026, 6, 1),
-            jojobot_domain::memory::Override::none(),
-            Some("rn01"),
-        )
-        .await
-        .expect("a rename of the handle")
-        .written()
-        .expect("nothing collides");
-
-    let by_new = memory.entity_history(&renamed).await.expect("history");
-    let by_old = memory
-        .entity_history(&lisa)
-        .await
-        .expect("history by the former handle");
     store.stop().await;
-
-    assert_eq!(by_new.len(), 2, "both handles' versions: {by_new:?}");
-    assert_eq!(by_old, by_new, "the former handle asks the same thing");
-    assert_eq!(
-        by_new.iter().map(|v| v.ordinal).collect::<Vec<_>>(),
-        vec![1, 2]
-    );
-    assert!(
-        by_new[0].snapshot.is_none() && by_new[0].written_at.is_some(),
-        "the old version says that a write happened and when, and nothing else"
-    );
-    assert_eq!(by_new[1].session.as_deref(), Some("rn01"));
-    assert_eq!(
-        by_new[1].snapshot.as_ref().map(|held| held.name.as_str()),
-        Some("Lisa"),
-        "the version after the rename holds the row"
-    );
 }
 
 /// **A store with the pre-snapshot shape, a handle freed by a rename and taken by
@@ -310,66 +246,6 @@ async fn on_log(memory: &jojobot_domain::log::claims::Writes, handle: &str, name
     assert!(
         made.clone().written().is_some(),
         "{handle} was blocked: {made:?}"
-    );
-}
-
-/// **A version an older build filed under a handle that has since been freed and
-/// taken by a new thing belongs to the thing that wore the handle then.** The
-/// first krusty is written, stripped to the shape an older build left (a write
-/// and a moment, no values and no badge), renamed, and a second krusty is made
-/// under the freed handle. The renamed thing's history holds the old version; the
-/// new thing's holds none of the old writes.
-#[tokio::test]
-async fn an_old_version_filed_under_a_reused_handle_belongs_to_the_thing_that_wore_it_then() {
-    let (_scratch, mut store, pool, _memory) = store_with_old_rows("reused").await;
-    let krusty = EntityId("person:krusty".into());
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        &pool,
-        NewEntity::new(krusty.clone(), "Clown", "test"),
-    )
-    .await
-    .expect("the legacy entity");
-    sqlx::query("UPDATE entity_write SET name = NULL, kind = NULL, source = NULL, boot = NULL, aliases = NULL, prose = NULL, badge = NULL, session = NULL WHERE entity = 'person:krusty'")
-        .execute(&pool)
-        .await
-        .expect("the version is stripped to the old shape");
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let (writer, memory) = log_handles(&pool, DoltMemory::open(pool.clone())).await;
-    let renamed = EntityId("person:barney-gumble".into());
-    writer
-        .rename_entity(
-            &krusty,
-            &renamed,
-            None,
-            jiff::civil::date(2026, 6, 1),
-            jojobot_domain::memory::Override::none(),
-            Some("rn01"),
-        )
-        .await
-        .expect("a rename of the handle")
-        .written()
-        .expect("nothing collides");
-    on_log(&writer, "person:krusty", "Showman").await;
-
-    let of_renamed = memory.entity_history(&renamed).await.expect("history");
-    let of_new = memory.entity_history(&krusty).await.expect("history");
-    store.stop().await;
-
-    assert!(
-        of_renamed.iter().any(|v| v.snapshot.is_none()),
-        "the renamed thing keeps the version an older build filed under its old handle: {of_renamed:?}"
-    );
-    assert_eq!(
-        of_new.iter().filter(|v| v.snapshot.is_none()).count(),
-        0,
-        "the new thing wears the handle and owns none of the old writes: {of_new:?}"
-    );
-    assert!(
-        of_new.iter().all(|v| v
-            .snapshot
-            .as_ref()
-            .is_some_and(|held| held.name == "Showman")),
-        "and every version it does hold is its own: {of_new:?}"
     );
 }
 

@@ -63,15 +63,21 @@ async fn the_real_server_binary_serves_a_store_a_previous_process_already_wrote_
     migrate::run(seeding_server.pool())
         .await
         .expect("the schema applies");
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        seeding_server.pool(),
-        NewEntity::new(EntityId("bot:milhouse".into()), "Milhouse", "test"),
-    )
-    .await
-    .expect("the legacy entity row is seeded");
-    // The binary refuses a store that holds rows and no claims import, so the earlier build's
-    // import is done here, as that build did on its first boot.
-    jojobot_adapters::testing::legacy::import_claims_now(seeding_server.pool()).await;
+    {
+        let world = jojobot_adapters::testing::TestStore::open(seeding_server.pool()).await;
+        world
+            .writes
+            .add_entity(NewEntity::new(
+                EntityId("bot:milhouse".into()),
+                "Milhouse",
+                "test",
+            ))
+            .await
+            .expect("the preceding process writes")
+            .written()
+            .expect("admitted");
+        world.writer().drain().await;
+    }
     seeding_server.stop().await;
     // This process's own copy of the kind set must not leak past the seeding
     // above: the binary under test loads its own, in its own process, and a

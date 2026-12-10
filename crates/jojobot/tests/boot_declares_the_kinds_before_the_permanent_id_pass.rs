@@ -31,7 +31,6 @@ async fn a_boot_declares_the_kinds_before_the_permanent_id_pass_reads_them() {
     )
     .await
     .expect("the preceding declaration keys land");
-    jojobot_adapters::testing::legacy::import_claims_now(seeding.pool()).await;
     jojobot_adapters::testing::legacy::seed_kind_in_log(seeding.pool(), "walrus", Origin::Declared)
         .await
         .expect("the preceding release kind event");

@@ -520,53 +520,6 @@ async fn a_durable_duplicate_handle_replays_safely_as_a_former_handle_and_warns_
     server.stop().await;
 }
 
-/// **A seam opened before the import knows what the import appended.** The mail
-/// rail opens the seam in the startup passes, and the claims import runs after them.
-/// The import stages its batches through the seam and tells it they committed, so the
-/// seam holds what the import wrote.
-#[tokio::test]
-async fn a_seam_opened_before_the_import_knows_the_things_the_import_appended() {
-    use jojobot_domain::memory::{EntityId, NewEntity};
-    let scratch = Scratch::new("seam-follows-import");
-    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
-    let store = crate::testing::migrated_database(&server, "alpha")
-        .await
-        .unwrap();
-    crate::testing::legacy_import_tables(&store)
-        .await
-        .expect("the recorded legacy tables");
-    let pool = crate::writer::sql::Pool::from(store.clone());
-    let writer = Writer::default();
-    let seam = {
-        let (opener, pool) = (writer.clone(), pool.clone());
-        writer
-            .run(async move { opener.ensure_seam(&pool).await })
-            .await
-            .expect("the seam opens")
-    };
-    // A row of the old tables, written by a bare store: it emits no event.
-    crate::testing::legacy::seed_entity_rows(
-        &store,
-        NewEntity::new(EntityId("person:homer".into()), "Homer", "fixture"),
-    )
-    .await
-    .expect("legacy entity rows");
-    crate::claims_import::import_claims_once(
-        &writer,
-        &store,
-        &jojobot_domain::memory::owned::Provisions::default(),
-        jiff::Timestamp::from_second(1_700_000_000).expect("a moment"),
-    )
-    .await
-    .expect("the import runs");
-    assert!(
-        seam.read_claims(|state| state.resolve("person:homer").is_some()),
-        "the seam reads the thing the import appended"
-    );
-    writer.drain().await;
-    server.stop().await;
-}
-
 /// **A seam opened before the supply reconcile knows what the reconcile appended.**
 /// The reconcile appends through the shared log and not through the seam, so the seam
 /// has to be told to read its batch (`catch_up`). The build ships
@@ -593,7 +546,7 @@ async fn a_seam_opened_before_the_reconcile_knows_the_declaration_it_appended() 
     };
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
     let provisions = jojobot_domain::memory::owned::Provisions::default();
-    crate::claims_import::import_claims_once(&writer, &store, &provisions, at)
+    crate::claims_import::begin_a_fresh_log(&writer, &store, &provisions, at)
         .await
         .expect("the import runs");
     let shipped = [DeclaredType::new(
@@ -645,7 +598,7 @@ async fn the_kind_step_archives_a_shipped_kind_the_build_no_longer_ships() {
             .expect("the seam opens")
     };
     let at = jiff::Timestamp::from_second(1_700_000_000).expect("a moment");
-    crate::claims_import::import_claims_once(
+    crate::claims_import::begin_a_fresh_log(
         &writer,
         &store,
         &jojobot_domain::memory::owned::Provisions::default(),

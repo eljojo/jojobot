@@ -78,8 +78,6 @@ test-dolt_displaced_backing
 test-dolt_due_pass_instance
 test-dolt_fresh_log
 test-dolt_id_case
-test-dolt_import_production_shapes
-test-dolt_import_rows
 test-dolt_key_history
 test-dolt_kinds_per_store
 test-dolt_lease_freshness

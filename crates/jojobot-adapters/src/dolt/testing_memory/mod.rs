@@ -30,8 +30,6 @@
 #[cfg(any(test, feature = "testing"))]
 use jiff::civil::Date;
 use jojobot_domain::clock::Clock;
-#[cfg(test)]
-use jojobot_domain::memory::ClaimWrite;
 #[cfg(any(test, feature = "testing"))]
 use jojobot_domain::memory::claim_walk::FoldedInto;
 #[cfg(any(test, feature = "testing"))]
@@ -55,8 +53,8 @@ use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
 
 use super::ids::{self, Draw};
 pub use super::lease_note;
+use super::memory_boot::gather_types;
 pub use super::memory_boot::type_field_rows_by_key;
-use super::memory_boot::{field_of_cells, gather_types};
 #[cfg(any(test, feature = "testing"))]
 use super::ordinal;
 use crate::writer::requests::commit_native;
@@ -1064,14 +1062,6 @@ fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
 }
 
 #[cfg(any(test, feature = "testing"))]
-/// The columns a fact reads back from, in one place so every read takes the
-/// same ones.
-const FACT_COLUMNS: &str = "entity, id, content, details, provenance, standing, status, \
-                            recorded_at, happened_at, happened_through, edge_shape, edge_object, \
-                            derived_from, derived_from_id, \
-                            inserted_at, stale_after, receipt, app_stamp";
-
-#[cfg(any(test, feature = "testing"))]
 /// The same columns off the write table, with its key aliased to what
 /// [`DoltMemory::assemble`] reads. **The alias is the whole difference**: a
 /// second assembler would be a second place for the row shape to drift.
@@ -1460,7 +1450,7 @@ async fn append_merge_event(
     Ok(())
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 mod adopt;
 mod ages;
 mod assembly;
@@ -1469,8 +1459,6 @@ mod entity_admit;
 #[cfg(test)]
 mod entity_events_tests;
 mod fold_reads;
-#[cfg(any(test, feature = "testing"))]
-pub mod import_rows;
 mod key_trails;
 mod link_rule;
 #[cfg(any(test, feature = "testing"))]
@@ -1495,7 +1483,6 @@ pub(super) use walks::Moment;
 
 #[cfg(any(test, feature = "testing"))]
 mod seed_write_origin;
-#[cfg(test)]
 #[cfg(test)]
 mod tests;
 #[cfg(any(test, feature = "testing"))]

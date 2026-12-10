@@ -25,8 +25,8 @@ async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
     let second_pool = migrated_database(&server, "kindssecond")
         .await
         .expect("a second database of its own");
-    legacy::import_claims_now(&first_pool).await;
-    legacy::import_claims_now(&second_pool).await;
+    jojobot_adapters::testing::begin_fresh_log(&first_pool).await;
+    jojobot_adapters::testing::begin_fresh_log(&second_pool).await;
     legacy::seed_kind_in_log(&first_pool, "sloth", Origin::Declared)
         .await
         .expect("the first kind event");

@@ -1,25 +1,16 @@
-//! **A fresh log is what the import of an empty database leaves, and a store opened
-//! over it answers from the claims State.**
-//!
-//! The boot imports the rows of a store before it serves. A store that holds no row
-//! has nothing to import, and the log it begins with is the one the import of an
-//! empty database writes. These cases hold the two to the same events, hold the
-//! second call to nothing, and serve a write made through the store.
+//! A fresh store begins its claims log before serving writes from the State.
 
 use jojobot_adapters::fold::Folded;
 use std::sync::Arc;
 
-use std::collections::BTreeMap;
-
 use jojobot_adapters::claims_import::{
     ClaimsImportError, Imported, begin_a_fresh_log, begin_a_fresh_log_of_an_empty_store,
-    import_claims_once,
 };
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{TestStore, claims_events, shared_database};
 use jojobot_adapters::writer::Writer;
-use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::{Entity, EntityId, EntityKind, NewEntity};
+use jojobot_domain::memory::owned::Provisions;
+use jojobot_domain::memory::{EntityId, NewEntity};
 
 #[derive(Clone)]
 struct Store {
@@ -43,26 +34,6 @@ impl Store {
     }
 }
 
-fn the_build_supplies_a_view() -> Provisions {
-    Provisions::new(vec![Provision::record(
-        Entity {
-            folded_names: Vec::new(),
-            id: EntityId("view:loops".to_string()),
-            kind: EntityKind::VIEW,
-            name: "The loops view".into(),
-            aliases: Vec::new(),
-            source: "jojobot".into(),
-            crm: None,
-            parent: None,
-            boot: Default::default(),
-            merged_into: None,
-            badge: None,
-            archived: None,
-        },
-        BTreeMap::new(),
-    )])
-}
-
 fn at() -> jiff::Timestamp {
     jiff::Timestamp::from_second(1_700_000_000).expect("a moment")
 }
@@ -71,46 +42,6 @@ async fn empty_database(label: &str) -> sqlx::MySqlPool {
     let pool = shared_database(label).await.expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
     pool
-}
-
-/// **The same events, for a build that supplies nothing and for one that supplies a
-/// record.** The import reads every table and finds none of its rows; the fresh log
-/// reads no table. Both end in the event that says the import ran to its end.
-#[tokio::test]
-async fn a_fresh_log_holds_the_events_the_import_of_an_empty_database_holds() {
-    for (label, supplied) in [
-        ("fresh_log_none", Provisions::default()),
-        ("fresh_log_view", the_build_supplies_a_view()),
-    ] {
-        let imported =
-            jojobot_adapters::testing::legacy_import_database(&format!("{label}_imported"))
-                .await
-                .expect("a recorded legacy database");
-        let fresh = empty_database(&format!("{label}_fresh")).await;
-        {
-            let writer = Writer::default();
-            let done = import_claims_once(&writer, &imported, &supplied, at())
-                .await
-                .expect("the import runs");
-            assert!(matches!(done, Imported::Done { .. }), "{done:?}");
-            writer.drain().await;
-        }
-        {
-            let writer = Writer::default();
-            let done = begin_a_fresh_log(&writer, &fresh, &supplied, at())
-                .await
-                .expect("the log begins");
-            assert!(matches!(done, Imported::Done { .. }), "{done:?}");
-            writer.drain().await;
-        }
-        let (from_the_import, from_the_fresh_log) =
-            (claims_events(&imported).await, claims_events(&fresh).await);
-        assert!(
-            !from_the_fresh_log.is_empty(),
-            "{label}: a fresh log holds the event that ends an import"
-        );
-        assert_eq!(from_the_fresh_log, from_the_import, "{label}");
-    }
 }
 
 /// **A log that already holds a claims event is left as it is.** Beginning it a
@@ -164,14 +95,9 @@ async fn a_store_over_a_fresh_log_serves_what_is_written_through_it() {
     );
 }
 
-/// **The helper that imports before a case opens a writer begins a fresh log when
-/// the database holds no row, and refuses a database that holds one; the legacy
-/// helper imports the rows.** The first leaves the events a fresh log holds, and
-/// the legacy helper leaves a baseline of the row the case seeded.
+/// The test store begins an empty database with the fresh log's events.
 #[tokio::test]
 async fn the_import_helper_begins_a_fresh_log_only_where_there_is_nothing_to_import() {
-    use jojobot_domain::log::claims::ClaimEvent;
-
     let empty = empty_database("fresh_log_helper_empty").await;
     jojobot_adapters::testing::TestStore::open(&empty).await;
     let begun = empty_database("fresh_log_helper_begun").await;
@@ -189,23 +115,6 @@ async fn the_import_helper_begins_a_fresh_log_only_where_there_is_nothing_to_imp
         &helped[..fresh.len()],
         &fresh[..],
         "an empty database begins with a fresh log"
-    );
-
-    let seeded = empty_database("fresh_log_helper_rows").await;
-    jojobot_adapters::testing::booted(&seeded).await;
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        &seeded,
-        NewEntity::new(EntityId("person:homer".into()), "Homer", "user-named"),
-    )
-    .await
-    .expect("the row is seeded");
-    jojobot_adapters::testing::legacy::import_claims_now(&seeded).await;
-    assert!(
-        claims_events(&seeded).await.iter().any(|event| matches!(
-            &event.payload,
-            ClaimEvent::ObjectBaselined { body, .. } if body.name == "Homer"
-        )),
-        "a database that holds a row is imported"
     );
 }
 

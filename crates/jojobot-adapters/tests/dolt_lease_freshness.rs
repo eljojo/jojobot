@@ -201,7 +201,6 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
     drop(before_writes);
     drop(before);
     drop(before_writer);
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let after = jojobot_adapters::testing::TestStore::over_begun_log(
         &pool,
         Arc::new(DoltMemory::open(pool.clone()).journaled()),
@@ -301,7 +300,6 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
     drop(before_writes);
     drop(before);
     drop(before_writer);
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
     let after = jojobot_adapters::testing::TestStore::over_begun_log(
         &pool,
         Arc::new(DoltMemory::open(pool.clone()).journaled()),

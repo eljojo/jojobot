@@ -15,8 +15,8 @@ use crate::writer::requests;
 use crate::writer::{Writer, sql};
 
 /// The batches a store holds before a case writes: the import, the kinds the boot
-/// declares, and the supply reconcile that follows them.
-const OPENED: usize = 3;
+/// declares, the supply reconcile, and the caller seeded through the write port.
+const OPENED: usize = 4;
 
 /// The thing a transaction creates beside its commit. The caller of the request, homer,
 /// is held by the claims State before any of it, as a bot of a booted store is.
@@ -66,16 +66,26 @@ async fn store_with_homer(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, sql::P
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
-    sqlx::query(
-        "INSERT INTO entity (id, kind, name, source, boot, prose) \
-         VALUES ('person:homer', 'person', 'Homer', 'fixture', 'on-demand', '')",
-    )
-    .execute(&store)
-    .await
-    .expect("the caller's entity");
-    // The import is the batch the database is opened with, and it puts the caller in the
-    // claims State, which resolves the identity a request is spent under.
-    crate::testing::legacy::import_claims_now(&store).await;
+    crate::testing::begin_fresh_log(&store).await;
+    crate::testing::declare_shipped_kinds_in_the_log(&store).await;
+    {
+        let writer = Writer::default();
+        crate::testing::open_seam(&writer, &store).await;
+        let writes =
+            jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
+                .serialised_by(writer.serial());
+        writes
+            .add_entity(jojobot_domain::memory::NewEntity::new(
+                EntityId("person:homer".into()),
+                "Homer",
+                "fixture",
+            ))
+            .await
+            .unwrap()
+            .written()
+            .unwrap();
+        writer.drain().await;
+    }
     let pool = sql::Pool::from(store.clone());
     (scratch, server, store, pool, Writer::default())
 }

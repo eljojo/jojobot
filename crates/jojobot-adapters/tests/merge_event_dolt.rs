@@ -1,9 +1,4 @@
-//! **A merge made before events were kept reads as it always did** (card 2248).
-//!
-//! The event table is new. A store that holds merges made by the code before it
-//! has no row for them, and an address into such a merge gets the answer it got
-//! then: the thing it names was merged away. Paired with the merge made now,
-//! whose address resolves, in the same store.
+//! A claim whose merge recorded no mapping is served from its retained log history.
 
 use std::sync::Arc;
 
@@ -12,7 +7,7 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, FactAddress, MemoryError, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, FactAddress, NewEntity, NewFact, Provenance};
 
 use jojobot_adapters::testing::Scratch;
 
@@ -22,146 +17,6 @@ async fn answered(pool: &sqlx::MySqlPool) -> i64 {
         .await
         .expect("the server counts its statements");
     count.parse().expect("a count")
-}
-
-async fn thing(pool: &sqlx::MySqlPool, handle: &str, name: &str) -> EntityId {
-    let id = EntityId(handle.to_string());
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        pool,
-        NewEntity::new(id.clone(), name, "fixture"),
-    )
-    .await
-    .expect("legacy entity rows");
-    id
-}
-
-async fn say(memory: &DoltMemory, about: &EntityId, what: &str) -> FactAddress {
-    let mut fact = NewFact::about(about.clone(), what, date(2026, 9, 1));
-    fact.provenance = Provenance::Testimony;
-    memory
-        .seed_capture(fact)
-        .await
-        .expect("capture")
-        .written()
-        .expect("not blocked")
-        .address()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_merge_made_before_events_were_kept_reads_as_it_always_did() {
-    let dir = jojobot_adapters::testing::scratch_path("jojobot-merge-event");
-    std::fs::create_dir_all(&dir).expect("a scratch directory");
-    let _scratch = Scratch(dir.clone());
-    let mut server = Dolt::start(&dir, free_port())
-        .await
-        .expect("the store comes up");
-    let pool = migrated_database(&server, "merge_event")
-        .await
-        .expect("a database of its own");
-    migrate::run(&pool).await.expect("the schema");
-    // **The rows are written before the claims import**, as a store from before the
-    // merge event was kept holds them, and the import is what puts them in the log.
-    let rows = DoltMemory::open(pool.clone());
-
-    // Two merges: one made now, one made "before events were kept" — its event
-    // rows are taken out after the fact, the shape a store from the older code
-    // is in.
-    let old_survivor = thing(&pool, "person:krusty", "Krusty").await;
-    let old_folded = thing(&pool, "person:skinner", "Skinner").await;
-    let new_survivor = thing(&pool, "person:homer", "Homer").await;
-    let new_folded = thing(&pool, "person:apu", "Apu").await;
-    let old_claim = say(&rows, &old_folded, "plays the saxophone").await;
-    let new_claim = say(&rows, &new_folded, "sucks a pacifier").await;
-    for (gone, kept) in [(&old_folded, &old_survivor), (&new_folded, &new_survivor)] {
-        rows.seed_merge(
-            gone,
-            kept,
-            Some("filed twice"),
-            date(2026, 9, 2),
-            &EntityId("bot:sigma".into()),
-            Some("run-a"),
-        )
-        .await
-        .expect("the fold lands");
-    }
-    // The older code moved the folded thing's claim rows onto the survivor as it
-    // merged, so the rows move before the event is taken out.
-    for table_and_id in [("fact", "id"), ("fact_write", "fact_id")] {
-        let (table, id) = table_and_id;
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "UPDATE {table} t JOIN merge_event m
-               ON m.folded = t.entity AND m.folded_id = t.{id} AND m.ordinal > 0
-             SET t.entity = m.survivor, t.{id} = m.survivor_id
-             WHERE m.folded = (SELECT badge FROM entity WHERE id = 'person:skinner')"
-        )))
-        .execute(&pool)
-        .await
-        .expect("the older merge's rows are moved");
-    }
-    sqlx::query("DELETE FROM merge_event WHERE folded = (SELECT badge FROM entity WHERE id = 'person:skinner')")
-        .execute(&pool)
-        .await
-        .expect("the old merge's event is taken out");
-
-    // The start imports the rows and fills the fold, as a boot does.
-    jojobot_adapters::testing::legacy::import_claims_now(&pool).await;
-    let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let folded = jojobot_adapters::testing::TestStore::over_begun_log(&pool, store.clone())
-        .await
-        .into_folded();
-    folded.rebuild().await.expect("the fold loads");
-
-    // **The import writes an event for each merge**, so the merge made before events
-    // were kept has one too, with no moment and no claims to place; the merge made
-    // now holds the claim it moved.
-    let events = folded
-        .reads()
-        .merge_events(None)
-        .await
-        .expect("events read");
-    assert_eq!(events.len(), 2, "{events:?}");
-    assert!(
-        events
-            .iter()
-            .any(|event| event.folded == old_folded && event.claims.is_empty()),
-        "the older merge's event places no claim: {events:?}"
-    );
-    assert!(
-        events
-            .iter()
-            .any(|event| event.folded == new_folded && event.claims.len() == 1),
-        "the merge made now holds its claim: {events:?}"
-    );
-    // The merge made now: an address that resolves.
-    assert!(
-        folded
-            .reads()
-            .moved_address(&new_claim)
-            .await
-            .expect("reads")
-            .is_some(),
-        "the address from before the merge resolves"
-    );
-    assert!(
-        folded.reads().claim_history(&new_claim).await.is_ok(),
-        "and reads its claim's history through the fold"
-    );
-
-    // The merge made before: no claim placed, and the old answer.
-    assert_eq!(
-        folded
-            .reads()
-            .moved_address(&old_claim)
-            .await
-            .expect("reads"),
-        None
-    );
-    let history = folded.reads().claim_history(&old_claim).await;
-    assert!(
-        matches!(history, Err(MemoryError::AlreadyMerged { .. })),
-        "an address into a merge with no event says the thing was merged away: {history:?}"
-    );
-    server.stop().await;
 }
 
 /// **The writes of a claim a survivor cannot serve are read from the image over
