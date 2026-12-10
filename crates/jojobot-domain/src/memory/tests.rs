@@ -2765,3 +2765,114 @@ async fn a_listing_by_kind_holds_a_pet_apart_from_a_thing() {
         "a pet is not a thing"
     );
 }
+
+/// **A field value naming nobody is blocked and lands nothing**, on a capture and
+/// on an edit.
+#[tokio::test]
+async fn a_field_value_naming_nobody_is_blocked_by_both_writes_and_lands_nothing() {
+    let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
+    let thing = EntityId("thing:alpha".into());
+    writes
+        .add_entity(NewEntity::new(thing.clone(), "Alpha", "fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let naming = || [("loaned_to".to_string(), "person:moe".to_string())].into();
+    let day = jiff::civil::date(2026, 5, 1);
+
+    let missing = writes
+        .capture(NewFact {
+            fields: naming(),
+            ..NewFact::about(thing.clone(), "lent it to somebody", day)
+        })
+        .await
+        .expect("a miss is an answer, not a failure");
+    assert!(
+        matches!(&missing, Guarded::Blocked { attempted, .. } if attempted.as_str() == "person:moe"),
+        "{missing:?}"
+    );
+    assert!(reads.recall(&thing).await.unwrap().is_empty());
+
+    let lent = writes
+        .capture(NewFact::about(thing.clone(), "out on loan", day))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let edited = writes
+        .update_fact(
+            &lent.address(),
+            FactPatch {
+                fields: naming(),
+                ..FactPatch::default()
+            },
+            &EntityId("bot:sigma".into()),
+        )
+        .await
+        .expect("a miss is an answer, not a failure");
+    assert!(
+        matches!(&edited, Guarded::Blocked { attempted, .. } if attempted.as_str() == "person:moe"),
+        "{edited:?}"
+    );
+    let held = reads.recall(&thing).await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert!(held[0].fields.is_empty(), "{held:?}");
+}
+
+/// **The histories of a thing hold every write of each of its claims, oldest
+/// first**, and a thing nobody created is a miss rather than an empty history.
+#[tokio::test]
+async fn the_histories_of_a_thing_hold_each_claims_writes_and_a_ghost_is_a_miss() {
+    let (writes, reads, _log) = crate::memory::testing::state_log::state_log();
+    let thing = EntityId("thing:alpha".into());
+    writes
+        .add_entity(NewEntity::new(thing.clone(), "Alpha", "fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let day = jiff::civil::date(2026, 4, 18);
+    let mut claims = Vec::new();
+    for words in ["said once", "lent to Ralph"] {
+        claims.push(
+            writes
+                .capture(NewFact::about(thing.clone(), words, day))
+                .await
+                .unwrap()
+                .written()
+                .unwrap(),
+        );
+    }
+    writes
+        .update_fact(
+            &claims[1].address(),
+            FactPatch {
+                content: Some("Ralph gave it back".into()),
+                provenance: Some(Provenance::Inference),
+                ..FactPatch::default()
+            },
+            &EntityId("bot:sigma".into()),
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+
+    let batched = reads.claim_histories(&thing).await.unwrap();
+    assert_eq!(batched.len(), 2);
+    let words = |at: usize| {
+        batched[&claims[at].id]
+            .iter()
+            .map(|write| write.content.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(words(0), ["said once"]);
+    assert_eq!(words(1), ["lent to Ralph", "Ralph gave it back"]);
+
+    let ghost = reads.claim_histories(&EntityId("thing:omega".into())).await;
+    assert!(
+        matches!(ghost, Err(MemoryError::UnknownEntity { .. })),
+        "{ghost:?}"
+    );
+}
