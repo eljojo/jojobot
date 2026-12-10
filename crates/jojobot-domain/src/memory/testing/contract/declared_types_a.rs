@@ -1,5 +1,5 @@
 use super::base::read_back;
-use super::support::{add, capture, edit, ensure, other_caller, state};
+use super::support::{add, capture, edit, ensure, state};
 use super::*;
 
 // --- declared types ------------------------------------------------------
