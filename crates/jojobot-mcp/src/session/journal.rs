@@ -454,10 +454,12 @@ impl Jojobot {
         }
         // **A beat finished by a resend cannot say what it changed**: it did not
         // read the record before the parts an earlier call wrote.
-        let changed = match crate::request::note_resumed(&mut body) {
-            true => crate::changed::Changed::not_read(),
-            false => changed,
+        let resumed = crate::request::resumed_layers();
+        let changed = match resumed.is_empty() {
+            true => changed,
+            false => crate::changed::Changed::not_read(),
         };
+        crate::answer::write_legacy_layers(&mut body, resumed);
         crate::changed::note_changed(&mut body, changed);
         crate::answer::note_postcondition(
             &mut body,

@@ -533,8 +533,9 @@ impl Jojobot {
                     );
                 }
                 if let Some(fact) = &claim {
-                    self.note_status_word(fact, &mut body).await;
-                    self.note_depends_on_read(fact, &caller, &mut body).await;
+                    layers.extend(self.status_word_layers(fact, &floor_reads).await);
+                    self.add_depends_on_read(fact, &caller, &mut body, &mut layers)
+                        .await;
                 }
                 let changed = match fold_behind {
                     Some(_) => crate::changed::Changed::not_read(),
@@ -639,7 +640,7 @@ impl Jojobot {
             );
         }
         receipt_reads.note(&mut body);
-        crate::request::note_resumed(&mut body);
+        layers.extend(crate::request::resumed_layers());
         layers.extend(crate::changed::Changed::not_read().layers());
         json_result(&super::receipt::composed_receipt(body, layers))
     }

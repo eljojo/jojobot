@@ -454,8 +454,9 @@ impl Jojobot {
             crate::answer::note_postcondition(&mut body, due);
         }
         if let Some(fact) = &first_claim {
-            self.note_status_word(fact, &mut body).await;
-            self.note_depends_on_read(fact, &caller, &mut body).await;
+            layers.extend(self.status_word_layers(fact, &floor_reads).await);
+            self.add_depends_on_read(fact, &caller, &mut body, &mut layers)
+                .await;
         }
         let names_a_need = first_claim.as_ref().is_some_and(|fact| {
             let key = jojobot_domain::memory::readiness::DEPENDS_ON;
@@ -465,8 +466,8 @@ impl Jojobot {
                     .get(key)
                     .is_some_and(|held| !held.trim().is_empty())
         });
-        self.note_needs_join(&entity.id, names_a_need, &caller, &mut body)
-            .await;
+        let needs_join = self.needs_join_layers(&entity.id, names_a_need).await;
+        layers.extend(self.spend_teachings(Some(&caller), needs_join).await);
         let changed = match fold_behind {
             Some(_) => crate::changed::Changed::not_read(),
             None => self.changed_on(&before, &entity.id).await,
@@ -506,10 +507,12 @@ impl Jojobot {
             ),
             _ => changed,
         };
-        let changed = match crate::request::note_resumed(&mut body) {
-            true => crate::changed::Changed::not_read(),
-            false => changed,
+        let resumed = crate::request::resumed_layers();
+        let changed = match resumed.is_empty() {
+            true => changed,
+            false => crate::changed::Changed::not_read(),
         };
+        layers.extend(resumed);
         layers.extend(changed.layers());
         layers.extend(self.view_narrows_nothing_layers(&entity.id).await);
         layers.extend(
@@ -590,12 +593,10 @@ impl Jojobot {
         // so whichever write about a project comes first is the one
         // that names the skill, and never both.
         if crate::teaching::is_project_work(entity.id.kind()) {
-            self.offer_skills_for(
-                crate::orientation::skills::Act::ProjectWrite,
-                Some(&caller),
-                &mut body,
-            )
-            .await;
+            layers.extend(
+                self.offered_skill_layers(crate::orientation::skills::Act::ProjectWrite, &caller)
+                    .await,
+            );
         }
         // **Checked before the gate, never after** — `first_contact`
         // has a side effect, and an ordinary creation must not spend

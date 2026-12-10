@@ -20,33 +20,26 @@ impl Jojobot {
     /// so a key jojobot computed (a check-in's outcome and dates, the review
     /// stamp, a due moment) is never reported as a landing. A read that fails adds
     /// nothing: the write has landed either way.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact.
-    pub(crate) async fn note_keys_missed_a_named_thing(
+    pub(crate) async fn keys_missed_layers(
         &self,
-        body: &mut serde_json::Value,
         fact: &Fact,
         sent: &[String],
         reached: &[String],
-    ) {
+        unread: &super::reads_left::ReadsLeft,
+    ) -> Vec<crate::answer::compose::Layer> {
         let landed: Vec<&String> = sent.iter().filter(|key| reached.contains(*key)).collect();
         if landed.is_empty() {
-            return;
+            return Vec::new();
         }
         // **A read that fails says the check was not made** (rule 130), so a receipt
         // with no note is never one whose check found nothing.
         let known = match self.reads.list_entities(None).await {
             Ok(known) => known,
             Err(e) => {
-                super::reads_left::unchecked(
-                    body,
-                    super::reads_left::KEYS_MISSED_NOTE,
-                    "list_entities",
-                    &e,
-                );
-                return;
+                unread.left(super::reads_left::KEYS_MISSED_NOTE, "list_entities", &e);
+                return Vec::new();
             }
         };
-        let unread = super::reads_left::ReadsLeft::default();
         let parent = known
             .iter()
             .find(|entity| entity.id == fact.subject)
@@ -80,9 +73,8 @@ impl Jojobot {
                 break;
             }
         }
-        unread.note(body);
         if missed.is_empty() {
-            return;
+            return Vec::new();
         }
         let keys = landed
             .iter()
@@ -95,12 +87,9 @@ impl Jojobot {
             .collect::<Vec<_>>()
             .join(" and ");
         let it = if landed.len() == 1 { "it" } else { "them" };
-        crate::answer::note_keys_missed_a_named_thing(
-            body,
-            format!(
-                "{keys} landed on {}; {things} did not receive {it}",
-                fact.subject
-            ),
-        );
+        crate::answer::keys_missed_a_named_thing_layers(format!(
+            "{keys} landed on {}; {things} did not receive {it}",
+            fact.subject
+        ))
     }
 }

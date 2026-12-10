@@ -1176,19 +1176,22 @@ impl Jojobot {
                 if !moved_to_sets.is_empty() {
                     body["moved_to_sets"] = serde_json::json!(moved_to_sets);
                 }
-                self.note_reach_and_hint(&mut body, &fact, &own_sent, &sets_named)
-                    .await;
+                layers.extend(
+                    self.reach_and_hint_layers(&fact, &own_sent, &sets_named, &reads)
+                        .await,
+                );
                 layers.extend(self.view_narrows_nothing_layers(&fact.subject).await);
                 if let Some((subject, before)) = held_before_archive {
                     let left = self.what_left_layers(&subject, before, &reads).await;
                     layers.extend(left);
                 }
-                reads.note(&mut body);
-                self.note_status_word(&fact, &mut body).await;
-                self.note_depends_on_read(&fact, &caller, &mut body).await;
+                layers.extend(self.status_word_layers(&fact, &reads).await);
+                self.add_depends_on_read(&fact, &caller, &mut body, &mut layers)
+                    .await;
                 if content_sent {
-                    self.note_possible_subject(&fact, &caller, &mut body).await;
+                    layers.extend(self.possible_subject_layers(&fact, &caller, &reads).await);
                 }
+                reads.note(&mut body);
                 let unstarred_this_write =
                     was_starred && fact.fields.get("starred").is_none_or(|v| v != "true");
                 self.note_unstarred(&fact, was_starred, caller.sid.as_str());
@@ -1788,7 +1791,7 @@ impl Jojobot {
         );
         layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
         receipt_reads.note(&mut body);
-        crate::request::note_resumed(&mut body);
+        layers.extend(crate::request::resumed_layers());
         layers.extend(crate::changed::Changed::not_read().layers());
         json_result(&super::receipt::composed_receipt(body, layers))
     }
@@ -1878,7 +1881,7 @@ impl Jojobot {
         body["moved"] = moved.into();
         layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
         receipt_reads.note(&mut body);
-        crate::request::note_resumed(&mut body);
+        layers.extend(crate::request::resumed_layers());
         layers.extend(crate::changed::Changed::not_read().layers());
         json_result(&super::receipt::composed_receipt(body, layers))
     }

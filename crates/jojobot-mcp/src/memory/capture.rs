@@ -893,14 +893,16 @@ impl Jojobot {
             line.push_str(&due);
         }
         crate::answer::note_postcondition(&mut body, line);
-        self.note_reach_and_hint(&mut body, &fact, &own_sent, &sets_named)
-            .await;
+        layers.extend(
+            self.reach_and_hint_layers(&fact, &own_sent, &sets_named, &reads)
+                .await,
+        );
         // **A batch decides this once, for its final receipt**, so an item of one
         // never leaves the sentence behind.
         let mut carry_hint = false;
         if !placing_held
             && let Some((entry, ..)) = &ticked
-            && body.get("hint").is_none()
+            && !super::receipt::holds_a_hint(&body, &layers)
             && let Ok(address) = FactAddress::parse(entry)
             && let Some(carry) = self
                 .pending_carry_teaching_after_ticks(&address.home, &caller)
@@ -909,13 +911,13 @@ impl Jojobot {
             crate::answer::note_hint(&mut body, carry.to_string());
             carry_hint = true;
         }
-        if body.get("hint").is_none()
+        if !super::receipt::holds_a_hint(&body, &layers)
             && let Some(rotation) = self.rotation_line(&fact).await
         {
             crate::answer::note_hint(&mut body, rotation.to_string());
         }
         if fact.edge.is_none()
-            && body.get("hint").is_none()
+            && !super::receipt::holds_a_hint(&body, &layers)
             && jojobot_domain::memory::entries::is_entry(&fact)
             && let jojobot_domain::memory::entries::Named::Several(things) =
                 jojobot_domain::memory::entries::named_in(
@@ -940,7 +942,7 @@ impl Jojobot {
         }
         if fact.subject.as_str().starts_with("document:")
             && fact.content.trim_start().starts_with('#')
-            && body.get("hint").is_none()
+            && !super::receipt::holds_a_hint(&body, &layers)
         {
             crate::answer::note_hint(
                 &mut body,
@@ -951,9 +953,10 @@ impl Jojobot {
             );
         }
         layers.extend(self.view_narrows_nothing_layers(&fact.subject).await);
-        self.note_status_word(&fact, &mut body).await;
+        layers.extend(self.status_word_layers(&fact, &reads).await);
         reads.note(&mut body);
-        self.note_depends_on_read(&fact, &caller, &mut body).await;
+        self.add_depends_on_read(&fact, &caller, &mut body, &mut layers)
+            .await;
         // **Decided here, spent by the owner**: the note is on the receipt, and the
         // ledger rows it would spend are spent only if it ships.
         let possible = match self.possible_subject_candidate(&fact, &caller).await {
@@ -1900,7 +1903,7 @@ impl Jojobot {
                 .into_iter()
                 .flat_map(crate::answer::fold_behind_layers),
         );
-        crate::request::note_resumed(&mut body);
+        layers.extend(crate::request::resumed_layers());
         layers.extend(crate::changed::Changed::not_read().layers());
         json_result(&super::receipt::composed_receipt(body, layers))
     }

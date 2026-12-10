@@ -376,7 +376,7 @@ impl Jojobot {
 }
 
 /// **The receipt of a finished write reads as the write, not as the call that
-/// finished it**: the marks [`note_resumed`] added are taken off before it is
+/// finished it**: the marks of [`resumed_layers`] are taken off before it is
 /// stored, and a repeat adds its own.
 fn without_resume_marks(result: &mut CallToolResult) {
     let Some(block) = result.content.first_mut() else {
@@ -397,22 +397,13 @@ fn without_resume_marks(result: &mut CallToolResult) {
     *block = ContentBlock::text(body.to_string());
 }
 
-/// **Mark an answer built by a call that skipped parts an earlier call wrote.**
-/// The answer is marked as a repeat and names the parts that were already
-/// written, so a caller reads that this call finished the write rather than
-/// made it. Returns whether any part was skipped.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, partially committed writes.
-pub(crate) fn note_resumed(body: &mut Value) -> bool {
-    let layers = resumed_layers(jojobot_domain::request::skipped());
-    let resumed = !layers.is_empty();
-    for layer in layers {
-        body[layer.name] = layer.body;
-    }
-    resumed
-}
-
-pub(crate) fn resumed_layers(skipped: Vec<String>) -> Vec<crate::answer::compose::Layer> {
+/// **The marks of an answer built by a call that skipped parts an earlier call
+/// wrote.** The answer is marked as a repeat and names the parts that were
+/// already written, so a caller reads that this call finished the write rather
+/// than made it. No layer when no part was skipped.
+pub(crate) fn resumed_layers() -> Vec<crate::answer::compose::Layer> {
     use crate::answer::compose::{Kind, Layer, Tier};
+    let skipped = jojobot_domain::request::skipped();
     if skipped.is_empty() {
         return Vec::new();
     }
@@ -488,7 +479,6 @@ fn write_canonical(value: &Value, out: &mut String) {
 /// When the receipt was not kept (the process stopped between the commit and the
 /// store of the receipt), the answer says that the write landed and gives what
 /// the write returned.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, A6 cached response owner; never recompose the saved receipt.
 fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
     let kept = stored
         .receipt
@@ -502,7 +492,7 @@ fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
                 .and_then(|text| serde_json::from_str::<Value>(&text.text).ok())?;
             body.is_object().then_some((result, body))
         });
-    let (mut result, mut body) = match kept {
+    let (mut result, body) = match kept {
         Some(kept) => kept,
         None => {
             let landed = serde_json::from_str::<Value>(&stored.landed)
@@ -515,7 +505,9 @@ fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
             (CallToolResult::success(Vec::new()), body)
         }
     };
-    crate::answer::write_legacy_layers(&mut body, replay_marker_layers(stored, verb, digest));
+    // The saved receipt is the core, and the marks are layers beside it.
+    let body =
+        crate::answer::compose::beside_saved(body, replay_marker_layers(stored, verb, digest));
     result.content = vec![ContentBlock::text(body.to_string())];
     result
 }
@@ -664,7 +656,7 @@ mod tests {
             ledger::part("two", None, async {}).await;
             ledger::part("three", None, async {}).await;
             ledger::part("one", None, async {}).await;
-            let layers = resumed_layers(ledger::skipped());
+            let layers = resumed_layers();
             let selected = compose(
                 &Answer::new(serde_json::json!({}), layers),
                 Budget {
@@ -680,15 +672,9 @@ mod tests {
                 serde_json::json!(["two", "one"])
             );
             assert!(selected["repeat_note"].is_string());
-            let mut legacy = serde_json::json!({});
-            assert!(note_resumed(&mut legacy));
-            assert_eq!(legacy, selected);
         })
         .await;
-        assert!(resumed_layers(ledger::skipped()).is_empty());
-        let mut untouched = serde_json::json!({"id":"alpha"});
-        assert!(!note_resumed(&mut untouched));
-        assert_eq!(untouched, serde_json::json!({"id":"alpha"}));
+        assert!(resumed_layers().is_empty());
     }
 
     fn stored(receipt: Option<&str>) -> Stored {

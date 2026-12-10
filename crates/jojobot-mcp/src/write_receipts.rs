@@ -541,6 +541,8 @@ pub(crate) fn warnings(body: &mut Value, lines: impl IntoIterator<Item = Value>)
 }
 
 #[cfg(test)]
+mod note_layer_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::harness::TEST_SID;

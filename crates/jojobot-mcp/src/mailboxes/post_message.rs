@@ -490,10 +490,12 @@ impl Jojobot {
             None
         };
         jojobot_domain::request::finished();
-        let changed = match crate::request::note_resumed(&mut body) {
-            true => changed.and(crate::changed::Changed::not_read()),
-            false => changed,
+        let resumed = crate::request::resumed_layers();
+        let changed = match resumed.is_empty() {
+            true => changed,
+            false => changed.and(crate::changed::Changed::not_read()),
         };
+        crate::answer::write_legacy_layers(&mut body, resumed);
         crate::changed::note_changed(&mut body, changed);
         // **The count of messages TAKEN, read before the delivery is
         // fitted**: fitting changes how many are shown, and the line

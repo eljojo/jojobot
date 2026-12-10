@@ -107,11 +107,12 @@ impl Jojobot {
             "you wrote this charter. recall this bot with prose: true returns what you wrote \
              here, in full.",
         );
-        let resumed = crate::request::note_resumed(&mut body);
-        let changed = match resumed {
-            true => crate::changed::Changed::not_read(),
-            false => self.changed_on(&before, &bot).await,
+        let resumed = crate::request::resumed_layers();
+        let changed = match resumed.is_empty() {
+            true => self.changed_on(&before, &bot).await,
+            false => crate::changed::Changed::not_read(),
         };
+        layers.extend(resumed);
         layers.extend(changed.layers());
         reads.note(&mut body);
         json_result(&super::receipt::composed_receipt(body, layers))

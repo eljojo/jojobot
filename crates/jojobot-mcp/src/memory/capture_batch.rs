@@ -617,17 +617,17 @@ impl Jojobot {
                     read_body(&answered)
                 }
                 None => {
-                    let mut said = serde_json::json!({});
-                    crate::teaching::BATCH_SERVED
+                    let reads = super::reads_left::ReadsLeft::default();
+                    let layers = crate::teaching::BATCH_SERVED
                         .scope(
                             served.clone(),
                             crate::teaching::BATCH_SPENDS.scope(
                                 spends.clone(),
-                                self.note_possible_subject(&fact, &caller, &mut said),
+                                self.possible_subject_layers(&fact, &caller, &reads),
                             ),
                         )
                         .await;
-                    said
+                    super::receipt::composed_receipt(serde_json::json!({}), layers)
                 }
             };
             notes.collect(&said);

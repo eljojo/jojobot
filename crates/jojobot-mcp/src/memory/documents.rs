@@ -452,7 +452,6 @@ impl Jojobot {
     /// that rests on a write with no moment is refused naming it. A store that
     /// stops partway leaves what landed, and a second call finishes: it works out
     /// what is left from what is stored.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, put_document restore_to.
     pub(crate) async fn restore_document(
         &self,
         subject: &EntityId,
@@ -647,7 +646,7 @@ impl Jojobot {
             .await;
         let changed_count = rewritten.len() + recreated.len() + archived.len();
         let mut layers = Vec::new();
-        let mut body = serde_json::json!({
+        let body = serde_json::json!({
             "document": subject.as_str(),
             "restored": {
                 "asked": asked,
@@ -668,14 +667,11 @@ impl Jojobot {
                 .into_iter()
                 .flat_map(crate::answer::fold_behind_layers),
         );
-        crate::answer::note_postcondition(
-            &mut body,
-            format!(
-                "{subject} was put back as it stood at {moment}: {}. read_document returns it, \
-                 and the history of every section still holds every version.",
-                crate::answer::counted(changed_count, "write", "writes")
-            ),
-        );
+        layers.extend(crate::answer::postcondition_layers(format!(
+            "{subject} was put back as it stood at {moment}: {}. read_document returns it, \
+             and the history of every section still holds every version.",
+            crate::answer::counted(changed_count, "write", "writes")
+        )));
         json_result(&super::receipt::composed_receipt(body, layers))
     }
 
@@ -948,7 +944,6 @@ fn seams_after_a_move(
 /// A refusal that is an answer gains the keys; one that is an error gains them
 /// in its data, and its stock words, which say nothing was written, are replaced
 /// by `words` because here they would be false.
-// TEMPORARY(9.3.6) `q-936-answer-path` off the composer, put_document/update_fact.
 pub(crate) fn stopped_with(
     refused: Result<CallToolResult, McpError>,
     carried: serde_json::Value,
@@ -965,7 +960,7 @@ pub(crate) fn stopped_with(
             body.as_object_mut()
                 .expect("a refusal body is an object")
                 .extend(carried.as_object().cloned().unwrap_or_default());
-            crate::answer::json_result(&body)
+            crate::answer::json_result(&crate::answer::compose_core(body))
         }
         Err(error) => {
             let mut data = error.data.unwrap_or_else(|| serde_json::json!({}));

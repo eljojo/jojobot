@@ -71,7 +71,7 @@ pub(crate) fn parse_receipt(arg: &ReceiptArg) -> Result<Receipt, McpError> {
 const AHEAD_OF_THE_NOTES: &str = "unstars_without_a_summary";
 
 /// The parts the finisher of a single write reads or trims in the body.
-const FINISHED_IN_THE_BODY: [&str; 8] = [
+const FINISHED_IN_THE_BODY: [&str; 9] = [
     "changed",
     "changed_left_out",
     "changed_note",
@@ -80,6 +80,7 @@ const FINISHED_IN_THE_BODY: [&str; 8] = [
     "derived",
     "dropped_keys",
     "dropped_keys_note",
+    "possible_subject_note",
 ];
 
 /// **The body a later composition starts from, and the layers it still takes.**
@@ -110,6 +111,30 @@ pub(crate) fn alias_layer(body: &mut serde_json::Value) -> Option<crate::answer:
         .then(|| Layer::new("aliases", Kind::Detail, Tier::High, "recall", names.into()).at_root())
 }
 
+/// **Whether the receipt holds a hint**, in its body or its layers.
+pub(crate) fn holds_a_hint(
+    body: &serde_json::Value,
+    layers: &[crate::answer::compose::Layer],
+) -> bool {
+    body.get("hint").is_some() || layers.iter().any(|layer| layer.name == "hint")
+}
+
+/// **Add `more` to a receipt's layers. A receipt holds one hint**, so a hint in
+/// `more` takes the place of the one the receipt already holds.
+pub(crate) fn take_over_hint(
+    body: &mut serde_json::Value,
+    layers: &mut Vec<crate::answer::compose::Layer>,
+    more: Vec<crate::answer::compose::Layer>,
+) {
+    if more.iter().any(|layer| layer.name == "hint") {
+        layers.retain(|layer| layer.name != "hint");
+        if let Some(object) = body.as_object_mut() {
+            object.remove("hint");
+        }
+    }
+    layers.extend(more);
+}
+
 /// **A write's core always ships.** Its aliases and advisory parts share the
 /// final answer's ceiling; an oversized core is served whole and says so.
 pub(crate) fn composed_receipt(
@@ -123,7 +148,11 @@ pub(crate) fn composed_receipt(
         return body;
     }
     layers.extend(alias_layer(&mut body));
-    super::receipt_owner::TeachingSelection::answer(Answer::new(body, layers)).before_delivery()
+    // A teaching the body already holds stays ahead of the layers' teachings.
+    super::receipt_owner::TeachingSelection::answer(
+        Answer::new(body, Vec::new()).with_layers(&layers),
+    )
+    .before_delivery()
 }
 
 #[cfg(test)]

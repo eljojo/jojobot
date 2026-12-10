@@ -314,7 +314,7 @@ impl Jojobot {
                 );
             }
         }
-        crate::request::note_resumed(&mut body);
+        layers.extend(crate::request::resumed_layers());
         floor_reads.note(&mut body);
         layers.extend(self.changed_on(&before, &entity.id).await.layers());
         json_result(&super::receipt::composed_receipt(body, layers))

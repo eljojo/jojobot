@@ -482,21 +482,18 @@ impl Jojobot {
     /// already in the setting bag, or one a call did not send, is never hinted. A
     /// key the store let reach (a record from before own fields stayed) is not
     /// hinted either: it reached.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact.
-    pub(crate) async fn note_reach_and_hint(
+    pub(crate) async fn reach_and_hint_layers(
         &self,
-        body: &mut serde_json::Value,
         fact: &Fact,
         own_sent: &[String],
         sets_sent: &[String],
-    ) {
+        reads_left: &super::reads_left::ReadsLeft,
+    ) -> Vec<crate::answer::compose::Layer> {
         let reach = self.reach_of(fact).await;
         // **Keys the store could not place are said so, not claimed as moved**: the
         // receipt names the account it could not make.
         if reach.unread {
-            let reads = super::reads_left::ReadsLeft::default();
-            reads.left_for(super::reads_left::REACH_NOTE, &fact.subject);
-            reads.note(body);
+            reads_left.left_for(super::reads_left::REACH_NOTE, &fact.subject);
         }
         let stayed: Vec<String> = reach
             .describing
@@ -520,23 +517,21 @@ impl Jojobot {
             .iter()
             .filter(|key| active && reach.kept.contains(*key))
             .collect();
-        crate::answer::write_legacy_layers(
-            body,
-            crate::answer::keys_stayed_off_the_thing_layers(&fact.subject, &told),
+        let mut layers = crate::answer::keys_stayed_off_the_thing_layers(&fact.subject, &told);
+        layers.extend(
+            self.keys_missed_layers(fact, sets_sent, &reach.reached, reads_left)
+                .await,
         );
-        self.note_keys_missed_a_named_thing(body, fact, sets_sent, &reach.reached)
-            .await;
-        crate::answer::note_reach(body, reach.reached, stayed);
+        layers.extend(crate::answer::reach_layers(reach.reached, stayed));
         if to_move.is_empty() {
-            return;
+            return layers;
         }
         let named = to_move
             .iter()
             .map(|key| key.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        crate::answer::note_hint(
-            body,
+        layers.extend(crate::answer::hint_layers(
             format!(
                 "{named} sent as the claim's own fields, and the thing's kind or a carrier reads \
                  {} off the thing. A claim's own fields stay on the claim, so {} did not reach \
@@ -545,7 +540,10 @@ impl Jojobot {
                 if to_move.len() == 1 { "it" } else { "they" },
                 if to_move.len() == 1 { "it" } else { "them" },
             ),
-        );
+            crate::answer::compose::Tier::Medium,
+            "recall",
+        ));
+        layers
     }
 
     /// **Says on the receipt that a view narrows nothing on its own.** A write

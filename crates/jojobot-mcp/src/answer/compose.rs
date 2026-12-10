@@ -900,6 +900,26 @@ impl Composed {
     }
 }
 
+/// **Core layers beside an answer that was composed earlier and saved.** The
+/// saved answer is the core and is not composed again, so its omissions and its
+/// over-budget mark stay as they were sent.
+///
+/// # Panics
+/// On a defect of the caller: a saved answer that is not an object, or a layer
+/// that the budget could drop.
+pub(crate) fn beside_saved(mut saved: Value, layers: Vec<Layer>) -> Value {
+    let fields = saved.as_object_mut().expect("a saved answer is an object");
+    for layer in layers {
+        assert_eq!(
+            layer.kind,
+            Kind::Core,
+            "only a core layer joins a saved answer"
+        );
+        layer.write_scalar_into(fields);
+    }
+    saved
+}
+
 pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Composed {
     // A taught once-per-session layer is dropped: no layer, no omission
     // (table: taught_domain).

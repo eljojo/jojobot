@@ -200,11 +200,12 @@ impl Jojobot {
             object.insert("restored".into(), true.into());
             object.insert("recorded_as".into(), recorded_as.into());
         }
-        let resumed = crate::request::note_resumed(&mut body);
-        let changed = match resumed {
-            true => crate::changed::Changed::not_read(),
-            false => self.changed_on(&before, &entity.id).await,
+        let resumed = crate::request::resumed_layers();
+        let changed = match resumed.is_empty() {
+            true => self.changed_on(&before, &entity.id).await,
+            false => crate::changed::Changed::not_read(),
         };
+        layers.extend(resumed);
         layers.extend(changed.layers());
         json_result(&super::receipt::composed_receipt(body, layers))
     }

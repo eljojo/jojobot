@@ -132,33 +132,33 @@ impl Jojobot {
     /// enough: a claim with details holds hundreds of words, and nearly every
     /// one is rare in some kind of a small store. The write has landed either
     /// way, and a read that fails adds nothing.
-    // TEMPORARY(9.3.6) `q-936-answer-path` off the composer, capture/update_fact.
-    pub(crate) async fn note_possible_subject(
+    pub(crate) async fn possible_subject_layers(
         &self,
         fact: &Fact,
         caller: &Caller,
-        body: &mut serde_json::Value,
-    ) {
+        reads_left: &super::reads_left::ReadsLeft,
+    ) -> Vec<crate::answer::compose::Layer> {
+        use crate::answer::compose::Layer;
+        let layer = |note: String| Layer::core("possible_subject_note", note.into());
         let possible = match self.possible_subject_candidate(fact, caller).await {
             Ok(Some(possible)) => possible,
-            Ok(None) => return,
+            Ok(None) => return Vec::new(),
             Err(e) => {
-                super::reads_left::unchecked(
-                    body,
+                reads_left.left(
                     super::reads_left::POSSIBLE_SUBJECT_NOTE,
                     "list_entities",
                     &e,
                 );
-                return;
+                return Vec::new();
             }
         };
         // The write that decides the note is the write that tells it, so the rows
         // are spent here, and a row another receipt spent first takes its thing
         // out of the note.
         if crate::write_receipts::single_write() {
-            body["possible_subject_note"] = possible.note().into();
+            let note = layer(possible.note());
             crate::write_receipts::defer_possible(possible);
-            return;
+            return vec![note];
         }
         let mut lost = std::collections::BTreeSet::new();
         for key in possible.keys() {
@@ -166,19 +166,18 @@ impl Jojobot {
                 lost.insert(key.to_string());
             }
         }
-        if let Some(possible) = possible.without(&lost)
-            && let Some(object) = body.as_object_mut()
-        {
-            object.insert("possible_subject_note".into(), possible.note().into());
-            // A bulk capture's resumed item hands up the note it served, by its
-            // rows, so a row another call spent first takes out only its thing.
-            let _ = crate::teaching::BATCH_SERVED.try_with(|sink| {
-                sink.lock()
-                    .expect("a batch's served parts are poisoned")
-                    .possible
-                    .push(possible.clone());
-            });
-        }
+        let Some(possible) = possible.without(&lost) else {
+            return Vec::new();
+        };
+        // A bulk capture's resumed item hands up the note it served, by its
+        // rows, so a row another call spent first takes out only its thing.
+        let _ = crate::teaching::BATCH_SERVED.try_with(|sink| {
+            sink.lock()
+                .expect("a batch's served parts are poisoned")
+                .possible
+                .push(possible.clone());
+        });
+        vec![layer(possible.note())]
     }
 
     /// **The note this claim earns, decided and not spent.** The rows of the
