@@ -613,3 +613,21 @@ pub async fn a_thing_reads_back_as_its_fields_folded(store: &LogMemory) {
         whole[0].facts
     );
 }
+
+/// **A refused declaration declares nothing.** A type with no keys is refused,
+/// and the list of declared types reads as it did.
+/// Sabotage: let a declaration with no keys pass the shape check.
+pub async fn a_refused_declaration_declares_nothing(store: &LogMemory) {
+    let before = store.declared_types().await.expect("the roster reads");
+    let refused = store
+        .declare_type(DeclaredType::new("contract-keyless", Vec::new()), None)
+        .await;
+    assert!(
+        matches!(refused, Err(MemoryError::InvalidType(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        store.declared_types().await.expect("the roster reads"),
+        before
+    );
+}

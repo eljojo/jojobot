@@ -484,11 +484,11 @@ macro_rules! all_cases {
         $m!(capture_requires_an_existing_edge_object($store));
         $m!(a_field_at_the_validators_limit_survives_storage($store));
 
-
         $m!(a_graph_query_selects_a_kind_and_returns_its_prose($store));
         $m!(a_graph_query_filters_on_a_stored_value_and_walks_an_edge($store));
         $m!(a_documents_id_is_not_the_handle_and_survives_a_rewrite($store));
         $m!(a_relation_walk_reads_what_a_thing_holds_now($store));
+        $m!(a_refused_declaration_declares_nothing($store));
         $m!(a_rhythm_is_refused_without_a_parent($store));
         $m!(a_rule_no_day_satisfies_is_refused_with_a_day_only_when_the_loop_has_one($store));
         $m!(a_bots_own_boot_seats_are_not_its_own_to_set($store));

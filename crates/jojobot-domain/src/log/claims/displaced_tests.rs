@@ -295,4 +295,10 @@ async fn a_later_shipped_declaration_leaves_the_record_the_first_one_kept() {
             "{refused:?}"
         );
     }
+    let served = reads.declared_types().await.unwrap();
+    assert_eq!(
+        served.iter().find(|held| held.name == "sloth"),
+        Some(&keys("sloth", Origin::Shipped, &["tail"])),
+        "a refusal that carries the displaced record leaves the served type"
+    );
 }

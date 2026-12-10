@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::tests::{archived, body, claim, created, object, replay, write};
-use super::super::{ClaimBody, ClaimEvent, FieldValue, ObjectBody, State};
+use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
 use super::{Door, PatchRequest, Refusal, prepare_patch};
 use crate::actor::Actor;
 use crate::memory::types::{DeclaredType, Field, ValueType};
@@ -321,15 +321,17 @@ fn an_edit_may_clear_a_key_that_a_declared_type_names() {
         clear_fields: vec!["cost".to_string()],
         ..Default::default()
     };
-    let events = prepare_patch(&state, &[vocabulary], &request("thing:alpha#f1", cleared))
+    let declared = [vocabulary];
+    let held = state.fields(&object("thing:alpha"), &declared);
+    assert_eq!(held.get("cost").map(String::as_str), Some("40"));
+    let events = prepare_patch(&state, &declared, &request("thing:alpha#f1", cleared))
         .expect("a declared type is a vocabulary to ask with, so the key goes");
-    assert!(
-        events.iter().any(|event| matches!(
-            event,
-            ClaimEvent::FieldWritten { key, write: FieldValue::Clear, .. } if key.0 == "cost"
-        )),
-        "{events:?}"
-    );
+    for event in &events {
+        apply(&mut state, event);
+    }
+    let held = state.fields(&object("thing:alpha"), &declared);
+    assert_eq!(held.get("cost"), None, "{held:?}");
+    assert_eq!(held.get("done_on").map(String::as_str), Some("2026-04-18"));
 }
 
 /// **An edit of words appends one revision and no write of a key**, and an edit of a
