@@ -1866,7 +1866,7 @@ async fn a_wide_inbound_fan_in_is_capped_and_names_what_it_left_out() {
         "contract-graph-coming",
         "contract-hedged-word",
         "contract-inked",
-        "contract-hijack-subject",
+        "contract-typed-renamed-again",
         "contract-injector",
         "contract-release-homer",
         "contract-listed-pointer-alpha",

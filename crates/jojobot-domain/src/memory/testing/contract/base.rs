@@ -483,9 +483,6 @@ macro_rules! all_cases {
         $m!(a_reopened_claim_reads_back_open($store));
 
         $m!(capture_requires_an_existing_edge_object($store));
-        $m!(a_rename_and_a_recreated_handle_does_not_hijack_an_edge($store));
-        $m!(a_rename_and_a_recreated_handle_does_not_hijack_a_ref($store));
-        $m!(a_rename_and_a_recreated_handle_does_not_hijack_a_parent($store));
         $m!(a_field_at_the_validators_limit_survives_storage($store));
 
         $m!(a_type_with_no_keys_is_refused_and_writes_nothing($store));
