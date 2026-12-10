@@ -514,7 +514,8 @@ pub async fn a_claim_on_a_supplied_record_is_in_its_one_document(served: &LogMem
 ///
 /// `retract` addresses by `FactAddress` and resolves `address.home` through
 /// the same rows-plus-supplied set every other gated read asks (rule 234),
-/// the way `a_claim_on_a_supplied_or_stored_record_takes_new_words` pins for `update_fact`. If
+/// the way `a_claim_on_a_supplied_or_stored_record_takes_new_words`, in
+/// jojobot-adapters testing/supplied_ports.rs, pins for `update_fact`. If
 /// a store's resolution disagrees between the two verbs, this is where that
 /// shows.
 ///
