@@ -1367,6 +1367,185 @@ async fn s6_recall_cut_facts_counts_a_dropped_claims_note_inside_the_ceiling() {
     );
 }
 
+async fn hold_five_subjects(s: &Session) -> [&'static str; 5] {
+    let people = [
+        ("person:homer", "Homer"),
+        ("person:marge", "Marge"),
+        ("person:bart", "Bart"),
+        ("person:lisa", "Lisa"),
+        ("person:maggie", "Maggie"),
+    ];
+    for (handle, name) in people {
+        if handle == "person:maggie" {
+            s.add_over_the_screen(handle, name).await;
+        } else {
+            s.add(handle, name).await;
+        }
+        s.call("recall", json!({"subject": handle, "facts": true}))
+            .await;
+    }
+    people.map(|(handle, _)| handle)
+}
+
+async fn change_the_held_subjects(sender: &Session, people: &[&str]) {
+    for handle in people {
+        for n in 0..12 {
+            sender
+                .call(
+                    "capture",
+                    json!({"subject": handle,
+                "content": format!("shipment note {n}"), "provenance": "testimony"}),
+                )
+                .await;
+        }
+    }
+}
+
+fn assert_five_changed_subjects(body: &Value, people: &[&str]) {
+    let changed = body["held_changed"].as_array().expect("held news");
+    assert_eq!(changed.len(), people.len(), "{body}");
+    for handle in people {
+        assert!(
+            changed.iter().any(|notice| notice["handle"] == *handle
+                && notice["claims_new"].as_array().map(Vec::len) == Some(12)),
+            "{body}"
+        );
+    }
+}
+
+/// An oversize first object is cut against the same finish as the browse page.
+#[tokio::test]
+async fn s6_recall_finished_browse_cuts_the_first_object_with_held_news() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let sender = story.as_bot("bot:gamma").await;
+    s.add("thing:alpha", "Alpha").await;
+    s.add("thing:omega", "Omega").await;
+    for n in 0..80 {
+        s.call(
+            "capture",
+            json!({"subject": "thing:alpha", "content": format!("note {n}"),
+            "details": "k".repeat(500), "provenance": "testimony"}),
+        )
+        .await;
+    }
+    let people = hold_five_subjects(&s).await;
+    let args = json!({"kind": "thing", "facts": true, "details": true, "reship": true});
+    s.call("recall", args.clone()).await;
+    let quiet = s.call("recall", args.clone()).await;
+    assert_eq!(
+        quiet.json()["objects"][0]["id"],
+        "thing:alpha",
+        "{}",
+        quiet.raw()
+    );
+    assert!(
+        quiet.json()["objects"][0]["facts_not_shown"]["count"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
+    assert!(
+        quiet.size() >= ANSWER_CEILING - 1_000,
+        "quiet browse: {}",
+        quiet.size()
+    );
+    assert!(
+        quiet.size() <= ANSWER_CEILING,
+        "quiet browse: {}",
+        quiet.size()
+    );
+    change_the_held_subjects(&sender, &people).await;
+    let (body, size) = s.answer_and_size("recall", args).await;
+    assert_five_changed_subjects(&body, &people);
+    assert_eq!(body["objects"][0]["id"], "thing:alpha", "{body}");
+    assert!(
+        body["objects"][0]["facts_not_shown"]["count"]
+            .as_u64()
+            .unwrap_or(0)
+            > 0
+    );
+    assert!(
+        body["not_shown"]["count"].as_u64().unwrap_or(0) > 0,
+        "{body}"
+    );
+    assert!(
+        size <= ANSWER_CEILING,
+        "a cut browse with held news served {size} characters"
+    );
+    assert!(body.get("over_budget").is_none(), "{body}");
+}
+
+/// Run history has its own inner cut, before the final object page is selected.
+#[tokio::test]
+async fn s6_recall_finished_history_cuts_wordings_with_held_news() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:gamma", "Gamma").await;
+    let sender = story.as_bot("bot:gamma").await;
+    s.call(
+        "journal",
+        json!({"entry": "k".repeat(1_000), "focus": "reading the shipment"}),
+    )
+    .await;
+    for n in 1..40 {
+        s.call(
+            "amend_journal",
+            json!({"entry": format!("{n:02} {}", "k".repeat(1_000))}),
+        )
+        .await;
+    }
+    let people = hold_five_subjects(&s).await;
+    let args = json!({"subject": format!("session:{}", s.run()),
+        "history": "journal", "history_most": 100, "reship": true});
+    s.call("recall", args.clone()).await;
+    let quiet = s.call("recall", args.clone()).await;
+    assert!(
+        quiet.size() >= ANSWER_CEILING - 1_500,
+        "quiet history: {}",
+        quiet.size()
+    );
+    assert!(
+        quiet.size() <= ANSWER_CEILING,
+        "quiet history: {}",
+        quiet.size()
+    );
+    let quiet_history = quiet.json()["objects"][0]["history"].clone();
+    let quiet_shown = quiet_history["shown"].as_u64().expect("shown");
+    let total = quiet_history["count"]
+        .as_u64()
+        .expect("the full history count");
+    // Repeated writes also amend automatic beats; the manual entry has 40 wordings.
+    assert!(
+        quiet_history["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["count"] == 40
+                    && entry["wordings"].as_array().unwrap().iter().any(|wording| {
+                        wording["text"]
+                            .as_str()
+                            .is_some_and(|text| text.starts_with("39 "))
+                    })
+            }),
+        "{quiet_history}"
+    );
+    assert!(quiet_shown > 0 && quiet_shown < total);
+    change_the_held_subjects(&sender, &people).await;
+    let (body, size) = s.answer_and_size("recall", args).await;
+    assert_five_changed_subjects(&body, &people);
+    assert!(
+        size <= ANSWER_CEILING,
+        "a run history with held news served {size} characters"
+    );
+    let history = &body["objects"][0]["history"];
+    let shown = history["shown"].as_u64().expect("shown");
+    assert!(shown > 0 && shown < quiet_shown, "{history}");
+    assert_eq!(history["count"].as_u64(), Some(total));
+    assert_eq!(history["not_shown"]["count"].as_u64(), Some(total - shown));
+    assert!(body.get("over_budget").is_none(), "{body}");
+}
+
 /// "I wrote sixty long visit notes about the big shed. Do they all arrive?"
 ///
 /// **One subject with far more facts than fit comes back in parts that each fit

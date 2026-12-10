@@ -1532,7 +1532,6 @@ fn fit_recall(
         .get_mut("objects")
         .and_then(|o| o.as_array_mut())
         .map(std::mem::take)?;
-    let widest = crate::answer::widest_not_shown("objects");
     let total = objects.len();
     let windowed = outside.before + outside.after > 0;
 
@@ -1638,12 +1637,6 @@ fn fit_recall(
     let total = outside.before + total + outside.after;
     let window: Vec<serde_json::Value> =
         objects.into_iter().skip(offset - outside.before).collect();
-    // The first object that cannot be served whole is served with its entries
-    // and facts cut where the room ends, as the first of a part always is.
-    let room = crate::answer::budget()
-        .ceiling
-        .saturating_sub(crate::answer::served_len(body))
-        .saturating_sub(widest);
     body.as_object_mut()?.remove("objects");
     // **The page goes to the call's one compose**, so what joins the answer
     // after this is chosen against every candidate. The marks stay on a copy,
@@ -1655,16 +1648,9 @@ fn fit_recall(
         .as_array()
         .expect("the objects of the window")
         .iter()
-        .enumerate()
-        .map(|(at, object)| {
-            let item = crate::answer::compose::PageItem::new(object.clone());
-            match at {
-                0 => item.degrade(cut_to_room(object.clone(), room)),
-                _ => item,
-            }
-        })
+        .map(|object| crate::answer::compose::PageItem::new(object.clone()))
         .collect();
-    let page = crate::answer::compose::Page {
+    let mut page = crate::answer::compose::Page {
         items,
         what: "objects",
         offset,
@@ -1673,15 +1659,8 @@ fn fit_recall(
         not_shown: "not_shown",
         by_id: None,
     };
-    let layer = crate::answer::compose::Layer::items(
-        "objects",
-        crate::answer::compose::Kind::Core,
-        crate::answer::compose::Tier::High,
-        "recall",
-        page,
-    )
-    .with_count("count")
-    .with_frame(move |frame, selected| {
+    let frame = move |frame: &mut serde_json::Map<String, serde_json::Value>,
+                      selected: &[&serde_json::Value]| {
         let mut kept = serde_json::json!({ "objects": window[..selected.len()].to_vec() });
         if let Some(built_on) = &built_on {
             kept["built_on"] = built_on.clone();
@@ -1700,7 +1679,31 @@ fn fit_recall(
             );
             frame.insert("past_the_end".into(), words.into());
         }
-    });
+    };
+    if let Some(first) = clean["objects"]
+        .as_array()
+        .and_then(|objects| objects.first())
+    {
+        // The nested cut borrows the real outer page and its continuation.
+        // Its complete answer includes the same notes and Finish as delivery.
+        let smaller = cut_to_fit(first.clone(), &|object| {
+            let mut trial = body.as_object().expect("a recall body").clone();
+            trial.insert("count".into(), 1.into());
+            page.trial("objects", &mut trial, &[object], true, &frame, &|fields| {
+                measure(&serde_json::Value::Object(fields.clone()))
+            }) <= crate::answer::budget().ceiling
+        });
+        page.items[0] = crate::answer::compose::PageItem::new(first.clone()).degrade(smaller);
+    }
+    let layer = crate::answer::compose::Layer::items(
+        "objects",
+        crate::answer::compose::Kind::Core,
+        crate::answer::compose::Tier::High,
+        "recall",
+        page,
+    )
+    .with_count("count")
+    .with_frame(frame);
     Some(layer)
 }
 
@@ -1709,55 +1712,41 @@ fn fit_recall(
 /// whole. The facts of a list are filled only when every entry was kept, so the
 /// part reads in the order a list read alone does. An object with nothing to cut
 /// comes back as it is.
-fn cut_to_room(mut object: serde_json::Value, room: usize) -> serde_json::Value {
-    use jojobot_domain::text::Capped;
-    let size = |json: &serde_json::Value| crate::answer::served_len(json) + 1;
+fn cut_to_fit(
+    mut object: serde_json::Value,
+    fits: &dyn Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    if fits(&object) {
+        return object;
+    }
     let cuttable: Vec<&str> = ["entries", "facts"]
         .into_iter()
         .filter(|key| object[*key].is_array())
         .collect();
-    if cuttable.is_empty() {
-        return object;
-    }
     let id = object["id"].as_str().unwrap_or_default().to_string();
-    let mut held: Vec<(&str, Vec<serde_json::Value>)> = Vec::new();
-    for key in &cuttable {
-        let records: Vec<serde_json::Value> = object[*key]
+    let mut held = Vec::new();
+    for key in cuttable {
+        let records = object[key]
             .as_array_mut()
             .map(std::mem::take)
             .unwrap_or_default();
-        object[*key] = serde_json::json!([]);
-        held.push((*key, records));
+        object[format!("{key}_not_shown")] = records_not_shown(&id, key, records.len(), 0);
+        held.push((key, records));
     }
-    // The pointers ride in the object, so their room is counted before
-    // anything is kept; each is measured at its widest.
-    for (key, _) in &held {
-        object[format!("{key}_not_shown")] = records_not_shown(&id, key, usize::MAX, usize::MAX);
-    }
-    let mut left = room.saturating_sub(size(&object));
-    let mut cut = false;
     for (key, records) in held {
         let total = records.len();
-        let costs: Vec<(serde_json::Value, usize)> = if cut {
-            Vec::new()
-        } else {
-            records
-                .iter()
-                .map(|record| (record.clone(), size(record)))
-                .collect()
-        };
-        let kept = Capped { budget: left }.head_or_none(&costs, |(_, cost)| *cost);
-        left = left.saturating_sub(kept.kept().iter().map(|(_, cost)| *cost).sum::<usize>());
-        let kept_count = kept.kept().len();
-        cut |= kept_count < total;
-        object[key] = kept
-            .kept()
-            .iter()
-            .map(|(record, _)| record.clone())
-            .collect::<Vec<_>>()
-            .into();
-        object[format!("{key}_not_shown")] =
-            records_not_shown(&id, key, total - kept_count, kept_count);
+        for (at, record) in records.into_iter().enumerate() {
+            let mut trial = object.clone();
+            trial[key]
+                .as_array_mut()
+                .expect("a record array")
+                .push(record);
+            trial[format!("{key}_not_shown")] = records_not_shown(&id, key, total - at - 1, at + 1);
+            if !fits(&trial) {
+                return object;
+            }
+            object = trial;
+        }
     }
     object
 }

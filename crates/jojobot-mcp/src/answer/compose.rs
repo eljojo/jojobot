@@ -660,7 +660,7 @@ impl Page {
             .sum()
     }
 
-    fn trial(
+    pub(crate) fn trial(
         &self,
         name: &str,
         served: &mut Map<String, Value>,
