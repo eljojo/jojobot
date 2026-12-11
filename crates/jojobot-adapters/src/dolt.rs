@@ -18,8 +18,6 @@ use std::time::Duration;
 use sqlx::AssertSqlSafe;
 use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
 
-#[cfg(any(test, feature = "testing"))]
-mod ids;
 pub mod lease_note;
 mod lifetime;
 #[cfg(any(test, feature = "testing"))]

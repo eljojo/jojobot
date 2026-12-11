@@ -27,22 +27,4 @@ impl DoltMemory {
         let key = self.resolve(tx, bot).await?.map(|(key, _)| key);
         Ok(authorship::stored_writer(bot, |_| key))
     }
-
-    #[cfg(any(test, feature = "testing"))]
-    /// **Whether a recorded writer is the thing filed under `against`.** The id it
-    /// is, or a handle the thing wore or wears.
-    pub(super) async fn writer_names(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        writer: &EntityId,
-        against: &EntityId,
-    ) -> Result<bool, MemoryError> {
-        if writer == against {
-            return Ok(true);
-        }
-        Ok(self
-            .resolve(tx, writer)
-            .await?
-            .is_some_and(|(key, _)| key == *against))
-    }
 }

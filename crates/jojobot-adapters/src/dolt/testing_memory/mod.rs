@@ -33,16 +33,11 @@ use jojobot_domain::clock::Clock;
 #[cfg(any(test, feature = "testing"))]
 use jojobot_domain::memory::claim_walk::FoldedInto;
 #[cfg(any(test, feature = "testing"))]
-use jojobot_domain::memory::claim_walk::{ClaimMove, MergeLoop, follow_claim, follow_thing};
-#[cfg(any(test, feature = "testing"))]
 use jojobot_domain::memory::merge::{MergeStep, apply_merges};
 use jojobot_domain::memory::owned::Provisions;
 #[cfg(any(test, feature = "testing"))]
 use jojobot_domain::memory::{
-    Archived, Edge, EdgeShape, Entity, EntityKind, Fact, FactAddress, Guarded, Merge, NewFact,
-    Receipt,
-    kinds::{self, KindSet, NotAKind},
-    merge_account, standing_of,
+    Edge, Fact, FactAddress, Guarded, NewFact, Receipt, kinds::KindSet, standing_of,
 };
 use jojobot_domain::memory::{EntityId, MemoryError, types::DeclaredType};
 #[cfg(any(test, feature = "testing"))]
@@ -51,7 +46,6 @@ use jojobot_domain::memory::{
 };
 use sqlx::{AssertSqlSafe, MySql, MySqlPool, Row, Transaction};
 
-use super::ids::{self, Draw};
 pub use super::lease_note;
 use super::memory_boot::gather_types;
 pub use super::memory_boot::type_field_rows_by_key;
@@ -82,35 +76,6 @@ pub(super) enum Wearer {
 #[derive(Clone)]
 pub struct DoltMemory {
     pool: crate::writer::sql::Pool,
-    /// **How many times [`index`](Self::index) has built the full listing** —
-    /// the one raw query every path to it, [`known`](Self::known) included,
-    /// runs through. Test-only instrumentation for the one property nothing
-    /// else here can observe: whether a read paid for every entity in the
-    /// store or only the one (or few) it actually needed. Shared across a
-    /// clone, exactly as the pool it counts calls against is.
-    #[cfg_attr(not(test), allow(dead_code))]
-    index_listings: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    /// **How many times one of this store's own overrides of a defaulted
-    /// read has run** — `backing`, `built_on`, `referring_to` and
-    /// `claim_histories`. Test-only instrumentation for the one property a
-    /// decorator stack hides: whether a call that entered at the top reached
-    /// the store's targeted query or was answered, slowly, by the port's
-    /// default body in a layer above it. Shared across a clone, like the
-    /// listing count.
-    #[cfg_attr(not(test), allow(dead_code))]
-    targeted_reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    /// **How many times the claims of one thing have been read and projected**
-    /// (`facts_projected`, which `facts_of` and every claim read of a thing run
-    /// through). Test-only instrumentation for the cost of a write: whether it
-    /// reads every claim of its home only when a check on them applies. Shared
-    /// across a clone, like the listing count.
-    #[cfg_attr(not(test), allow(dead_code))]
-    claim_projections: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    /// Where a badge comes from. **A value rather than a call**, so the
-    /// collision path can be watched through the verb that mints: entropy will
-    /// not produce a collision on demand.
-    #[cfg_attr(not(test), allow(dead_code))]
-    draw: Draw,
     /// **What the build supplies over this store**, for the one question the
     /// existence guard asks: does this handle name something that exists?
     ///
@@ -118,10 +83,10 @@ pub struct DoltMemory {
     /// where a guard would otherwise see only the stored rows and refuse a
     /// claim pointing at a record every read answers for.
     supplied: Provisions,
-    /// **The clock the store stamps with.** A value rather than a call, for the
-    /// same reason the draw is one: an instance acting out a day has to stamp
-    /// *when jojobot took this in* with that day, and a store reaching for the
-    /// wall clock could never be told about it.
+    /// **The clock the store stamps with.** A value rather than a call: an
+    /// instance acting out a day has to stamp *when jojobot took this in* with
+    /// that day, and a store reaching for the wall clock could never be told
+    /// about it.
     clock: Clock,
     /// **The rows this process has already warned about, with how many times
     /// each was met after that.** A row the store cannot place is met on every
@@ -145,10 +110,6 @@ impl DoltMemory {
     pub fn open(pool: MySqlPool) -> Self {
         DoltMemory {
             pool: pool.into(),
-            index_listings: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            targeted_reads: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            claim_projections: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            draw: ids::drawing(),
             supplied: Provisions::default(),
             clock: Clock::default(),
             #[cfg(any(test, feature = "testing"))]
@@ -182,33 +143,6 @@ impl DoltMemory {
         self.own_kinds().await
     }
 
-    /// **How many times the full listing has been built, this instance's
-    /// whole life.** Test-only: a caller measures a delta across the
-    /// operation it is checking, since a store already used for setup has
-    /// paid for listings this count includes.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn index_listings(&self) -> usize {
-        self.index_listings
-            .load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// **How many times this store's own `backing`, `built_on`,
-    /// `referring_to` or `claim_histories` has run.** Test-only: a caller
-    /// measures a delta across one call made through the layers above.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn targeted_reads(&self) -> usize {
-        self.targeted_reads
-            .load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// **How many times the claims of one thing have been read and projected.**
-    /// Test-only: a caller measures a delta across one write.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn claim_projections(&self) -> usize {
-        self.claim_projections
-            .load(std::sync::atomic::Ordering::SeqCst)
-    }
-
     /// Retained fixture builder; writes already use the test log.
     #[must_use]
     pub fn journaled(self) -> Self {
@@ -234,110 +168,6 @@ impl DoltMemory {
     pub fn on_clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
         self
-    }
-
-    /// The same store over a supplied draw, **so the collision path can be
-    /// watched through the verb that mints**.
-    pub fn open_drawing(pool: MySqlPool, draw: Draw) -> Self {
-        DoltMemory {
-            pool: pool.into(),
-            index_listings: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            targeted_reads: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            claim_projections: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            draw,
-            supplied: Provisions::default(),
-            clock: Clock::default(),
-            #[cfg(any(test, feature = "testing"))]
-            warned: Default::default(),
-        }
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    /// **The stored address a pointer to a claim is served as**: the claim
-    /// itself, or where the merge events say it went, through a survivor that
-    /// was merged later.
-    async fn forward_address(
-        tx: &mut Transaction<'_, MySql>,
-        address: &FactAddress,
-    ) -> Result<FactAddress, MemoryError> {
-        Ok(Self::walk_claim(tx, address)
-            .await?
-            .unwrap_or_else(|| address.clone()))
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    /// **The keys folded into a survivor, and the id each of their stored claims
-    /// is served under on it.** A claim a merge moved is stored under the
-    /// survivor already and is in no list here; one it left under the folded key
-    /// is in `served`.
-    async fn keys_folded_into(
-        tx: &mut Transaction<'_, MySql>,
-        survivor: &EntityId,
-    ) -> Result<Vec<FoldedKey>, MemoryError> {
-        let steps = Self::merges_into(tx, survivor).await?;
-        // **Every event that gave a folded key's claim an address**, which the
-        // claim-address walk chooses among: the newest counts, and a claim whose
-        // walk does not end at the survivor is not served on it.
-        let mut given: Vec<(i64, EntityId, FactId, EntityId, FactId)> = Vec::new();
-        for step in &steps {
-            let rows = sqlx::query(
-                "SELECT merge_no, survivor, folded_id, survivor_id FROM merge_event
-                 WHERE folded = ? AND ordinal > 0",
-            )
-            .bind(&step.folded)
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(store)?;
-            for row in &rows {
-                given.push((
-                    row.try_get("merge_no").map_err(store)?,
-                    EntityId(step.folded.clone()),
-                    FactId(row.try_get("folded_id").map_err(store)?),
-                    EntityId(row.try_get("survivor").map_err(store)?),
-                    FactId(row.try_get("survivor_id").map_err(store)?),
-                ));
-            }
-        }
-        let mut out: Vec<FoldedKey> = Vec::with_capacity(steps.len());
-        for step in &steps {
-            let mut served = std::collections::HashMap::new();
-            let ids: std::collections::BTreeSet<&FactId> = given
-                .iter()
-                .filter(|(_, folded, ..)| folded.as_str() == step.folded)
-                .map(|(_, _, id, ..)| id)
-                .collect();
-            for id in ids {
-                let end = follow_claim::<_, MergeLoop>(
-                    EntityId(step.folded.clone()),
-                    id.clone(),
-                    |home, local| {
-                        Ok(given
-                            .iter()
-                            .filter(|(_, folded, was, ..)| folded == home && was == local)
-                            .map(|(order, _, _, to, now)| ClaimMove {
-                                order: *order as u64,
-                                survivor: to.clone(),
-                                survivor_id: now.clone(),
-                            })
-                            .collect())
-                    },
-                );
-                let end = match end {
-                    Ok(end) => end,
-                    Err(looped) => return Err(Self::damage_of(tx, looped).await),
-                };
-                if let Some((home, now)) = end
-                    && home == *survivor
-                {
-                    served.insert(id.as_str().to_string(), now.as_str().to_string());
-                }
-            }
-            out.push(FoldedKey {
-                key: EntityId(step.folded.clone()),
-                served,
-            });
-        }
-        Ok(out)
     }
 
     /// **Every reference-typed field value, lowered from whatever handle a
@@ -378,267 +208,6 @@ impl DoltMemory {
             }
         }
         Ok(out)
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    /// **The same claims, projected from the substrate rather than read off
-    /// the row** — the newest write of each claim on this thing.
-    ///
-    /// ⭐ **This is what a claim read answers from.** The claim's own row is
-    /// still written and still current, but nothing reads it: what a caller
-    /// gets is the newest write, which is the same value by construction and
-    /// is the one the rulings say a fact IS.
-    ///
-    /// **The newest write IS the claim.** There is no fold to do beyond that: a
-    /// key's writes are combined because a thing is described a piece at a
-    /// time, and a claim is not — each write says the whole of what the claim
-    /// is, so the last one said is what it says.
-    ///
-    /// The write table names its key `fact_id`, so it is aliased to what
-    /// [`Self::assemble`] reads. **One row shape, one assembler**, rather than
-    /// a second one that could drift from it.
-    /// **`entity` must already be a storage key** — a badge, or an unrenamed
-    /// handle stored as itself — never a raw handle a caller sent. A caller
-    /// resolves it once, at the top of its own write or read, exactly as
-    /// every other lookup here does.
-    ///
-    /// **A thing's claims include the ones merged into it that still sit under
-    /// the key they were made under**, served under the survivor's handle and the
-    /// id the merge event gave them, so a merge that left its rows in place
-    /// reads like one that moved them. **A key that was merged away holds
-    /// nothing of its own**: what it still stores is the survivor's now.
-    async fn facts_projected(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        entity: &EntityId,
-    ) -> Result<Vec<Fact>, MemoryError> {
-        self.claim_projections
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if self.is_folded_key(tx, entity).await? {
-            return Ok(Vec::new());
-        }
-        let mut facts = self.claims_stored_at(tx, entity).await?;
-        let folded = Self::keys_folded_into(tx, entity).await?;
-        if folded.is_empty() {
-            jojobot_domain::memory::claims_in_label_order(&mut facts);
-            return Ok(facts);
-        }
-        let handle = self.current_handle(tx, entity).await?;
-        for folded in &folded {
-            for mut fact in self.claims_stored_at(tx, &folded.key).await? {
-                let Some(served) = folded.served.get(fact.id.as_str()) else {
-                    continue;
-                };
-                // **Read against the survivor**: the folded thing's claims are
-                // thoughts of the survivor's only if the survivor's bot wrote them.
-                if jojobot_domain::memory::authorship::is_connection(fact.edge.as_ref()) {
-                    fact.written_by_another = self
-                        .another_bots_claim(tx, &folded.key, &fact.id, entity)
-                        .await?;
-                }
-                fact.id = FactId(served.clone());
-                fact.home = handle.clone();
-                fact.subject = handle.clone();
-                facts.push(fact);
-            }
-        }
-        jojobot_domain::memory::claims_in_label_order(&mut facts);
-        Ok(facts)
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    /// The claims stored under one key, as they are stored: the newest write of
-    /// each. [`Self::facts_projected`] is the read that answers for a thing.
-    async fn claims_stored_at(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        entity: &EntityId,
-    ) -> Result<Vec<Fact>, MemoryError> {
-        let rows = sqlx::query(AssertSqlSafe(format!(
-            "SELECT {FACT_WRITE_COLUMNS} FROM fact_write w
-             JOIN (SELECT entity, fact_id, MAX(ordinal) AS newest FROM fact_write
-                   WHERE entity = ? GROUP BY entity, fact_id) n
-               ON n.entity = w.entity AND n.fact_id = w.fact_id AND n.newest = w.ordinal
-             ORDER BY w.fact_id"
-        )))
-        .bind(entity.as_str())
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(store)?;
-        self.assemble(tx, &rows).await
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    /// **Whether the run that first wrote a claim belongs to a bot other than
-    /// `against`.** The claim is addressed by the key it is stored under; `against`
-    /// is the key of the thing the read serves it on, which is the same key except
-    /// for a claim a merge brought in. The first write's session is the run's public
-    /// name, and the session table says which bot that run is of. **A claim with no
-    /// recorded session, and a session no row answers to, read `false`** and count
-    /// as the bot's own ([`Fact::written_by_another`]). The bot is compared as the
-    /// key the session stores and as the handle that key answers to, so a row that
-    /// still holds a handle from before the keys moved does not read as another bot.
-    async fn another_bots_claim(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        stored_home: &EntityId,
-        id: &FactId,
-        against: &EntityId,
-    ) -> Result<bool, MemoryError> {
-        // **The bot the first write recorded, else the bot behind its run** (the
-        // domain's one rule, [`first_writer`]): a run that has written nothing is
-        // behind no session row, so the write keeps the bot itself.
-        let first: Option<(Option<String>, Option<String>)> =
-            sqlx::query_as(AssertSqlSafe(format!(
-                "SELECT w.bot, s.bot FROM fact_write w LEFT JOIN ({}) s ON s.sid = w.session
-             WHERE w.entity = ? AND w.fact_id = ?
-             ORDER BY w.ordinal ASC LIMIT 1",
-                write_origin::RUN_BOTS
-            )))
-            .bind(stored_home.as_str())
-            .bind(id.as_str())
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(store)?;
-        let Some((recorded, of_the_run)) = first else {
-            return Ok(false);
-        };
-        let Some(bot) =
-            jojobot_domain::memory::authorship::first_writer(recorded.map(EntityId), || {
-                of_the_run.map(EntityId)
-            })
-        else {
-            return Ok(false);
-        };
-        let bot = bot.as_str().to_string();
-        self.bot_is_another(tx, &bot, against).await
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    /// Whether a bot, as a session row stores it, is another bot's than the
-    /// thing `against`. **The rule is the domain's** ([`another_bots_claim`]):
-    /// this keeps only the key-or-handle comparison the session table needs.
-    async fn bot_is_another(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        bot: &str,
-        against: &EntityId,
-    ) -> Result<bool, MemoryError> {
-        let handle = self.current_handle(tx, against).await?;
-        let bot = EntityId(bot.to_string());
-        let names_home = self.writer_names(tx, &bot, against).await?;
-        Ok(jojobot_domain::memory::authorship::another_bots_claim(
-            &handle,
-            Some(&bot),
-            |_| names_home,
-        ))
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    /// Rows into facts, each with its fields and references read back beside
-    /// it.
-    ///
-    /// **They are read per list rather than joined**, because a fact carrying no
-    /// field must come back with an empty bag rather than with a row of NULLs a
-    /// join invents for it. The rows beside the claims are read once for the whole
-    /// list, and a pointer is resolved once however many claims hold it
-    /// ([`assembly`]).
-    async fn assemble(
-        &self,
-        tx: &mut Transaction<'_, MySql>,
-        rows: &[sqlx::mysql::MySqlRow],
-    ) -> Result<Vec<Fact>, MemoryError> {
-        let mut beside = Self::read_beside(tx, rows).await?;
-        let mut asked = assembly::Asked::default();
-        let mut facts = Vec::with_capacity(rows.len());
-        for row in rows {
-            let entity = EntityId(row.try_get::<String, _>("entity").map_err(store)?);
-            let id = FactId(row.try_get::<String, _>("id").map_err(store)?);
-            let key = (entity.clone(), id.clone());
-            let (fields, sets, reaching) = beside.fields(&key);
-            let refs = beside.refs(&key);
-            let stands_for = beside.stands_for(&key);
-            // **Served under the handle this storage key answers to today**
-            // — `entity` here is the badge (or an unrenamed handle stored as
-            // itself), never what a reader is shown.
-            let handle = self.current_handle_asked(tx, &mut asked, &entity).await?;
-            let stored_key = entity.clone();
-            let raw = fact_from(row, entity, id, fields, refs, stands_for)?;
-            let mut served = raw;
-            // **Whether another bot wrote this claim, looked up only for a claim
-            // that could be a thought**: a claim drawing a `connection` edge. Every
-            // other read costs nothing here.
-            if jojobot_domain::memory::authorship::is_connection(served.edge.as_ref()) {
-                served.written_by_another = self
-                    .another_bots_claim_asked(
-                        tx,
-                        &mut asked,
-                        beside.first_writer(&key),
-                        &stored_key,
-                    )
-                    .await?;
-            }
-            served.sets = sets;
-            served.reaching = reaching;
-            served.home = handle.clone();
-            served.subject = handle;
-            if let Some(source) = &served.derived_from {
-                served.derived_from =
-                    Some(self.pointer_address_asked(tx, &mut asked, source).await?);
-            }
-            // **An edge and a ref are badge-keyed exactly as `home` is**
-            // (rule 268), resolved here the same way, once, rather than a
-            // reader chasing a handle's rename history on every use.
-            if let Some(edge) = &served.edge {
-                let resolved = self
-                    .pointer_handle_asked(tx, &mut asked, &edge.object)
-                    .await?;
-                served.edge = Some(Edge {
-                    shape: edge.shape,
-                    object: resolved,
-                });
-            }
-            let mut resolved_refs = Vec::with_capacity(served.refs.len());
-            for object in &served.refs {
-                resolved_refs.push(self.pointer_handle_asked(tx, &mut asked, object).await?);
-            }
-            served.refs = resolved_refs;
-            // **A mark's addresses are badge-keyed exactly as `derived_from`
-            // is**, resolved here the same way.
-            let mut resolved_stands_for = Vec::with_capacity(served.stands_for.len());
-            for named in &served.stands_for {
-                resolved_stands_for.push(self.pointer_address_asked(tx, &mut asked, named).await?);
-            }
-            served.stands_for = resolved_stands_for;
-            // **A reference-typed field value is a pointer like any
-            // other** (rule 268), composed here too, the same way.
-            served.field_links = self
-                .marked_links_asked(tx, &mut asked, &served.fields)
-                .await?;
-            self.compose_reference_fields_asked(tx, &mut asked, &mut served.fields)
-                .await?;
-            facts.push(served);
-        }
-        Ok(facts)
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    /// TEMPORARY(9.3.6) q-936-seed-merge-callers-over-the-log
-    /// The retained merge fixtures must clear a folded role's old heartbeat.
-    /// **Drop a folded thing's renewal.** A merge keeps the survivor's own renewal and
-    /// nothing is compared between the two: the heartbeat home is keyed by the thing a
-    /// lease belongs to, and a row left under the folded key would be read back at the
-    /// next fill as the survivor's.
-    async fn drop_the_renewal(
-        tx: &mut Transaction<'_, MySql>,
-        folded: &EntityId,
-    ) -> Result<(), MemoryError> {
-        sqlx::query("DELETE FROM role_lease_heartbeat WHERE role = ?")
-            .bind(folded.as_str())
-            .execute(&mut **tx)
-            .await
-            .map_err(store)?;
-        Ok(())
     }
 
     /// **The heartbeat home as the write bodies ask of it** (rule 743): the same rows
@@ -1061,26 +630,6 @@ fn written_keys(fact: &Fact) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-#[cfg(any(test, feature = "testing"))]
-/// The same columns off the write table, with its key aliased to what
-/// [`DoltMemory::assemble`] reads. **The alias is the whole difference**: a
-/// second assembler would be a second place for the row shape to drift.
-const FACT_WRITE_COLUMNS: &str = "w.entity, w.fact_id AS id, w.content, w.details, w.provenance, \
-                                  w.standing, w.status, w.recorded_at, w.happened_at, \
-                                  w.happened_through, \
-                                  w.edge_shape, \
-                                  w.edge_object, w.derived_from, w.derived_from_id, \
-                                  w.inserted_at, w.stale_after, w.receipt, w.app_stamp";
-
-#[cfg(any(test, feature = "testing"))]
-/// **A key a merge folded into a survivor**, and the id each of its stored
-/// claims is served under on the survivor.
-struct FoldedKey {
-    key: EntityId,
-    /// The id a claim is stored under here, to the id the survivor serves it as.
-    served: std::collections::HashMap<String, String>,
-}
-
 /// A store failure, in the domain's own words. **The server's account never
 /// crosses** — no SQL, no table names, no product (rule 53); it goes to the log
 /// where an operator debugging a real failure wants it.
@@ -1109,82 +658,6 @@ fn store(e: sqlx::Error) -> MemoryError {
     }
     tracing::error!(error = %e, "the memory store failed");
     crate::writer::sql::store_error(e)
-}
-
-#[cfg(any(test, feature = "testing"))]
-/// The kind a stored handle names, read off the handle itself.
-///
-/// **The two ways a stored handle fails to name a kind are not one failure**
-/// (rule 68). A process that loaded no set cannot read the most ordinary
-/// handle in the store, and reporting that as a damaged record sends a
-/// reader after damage that is not there — and names a repair only a person
-/// can perform, while the repair is a boot. So the never-loaded answer is
-/// the same refusal the write half of this rail gives, in the same words.
-fn kind_of_handle(kinds: &KindSet, id: &EntityId) -> Result<EntityKind, MemoryError> {
-    // **A stored row decodes**: a kind the store no longer declares still reads
-    // (rule 677). Only a store that holds no kind at all refuses, as unseeded.
-    let decoded = if kinds.declared().is_empty() {
-        kinds.resolve(id.kind_token())
-    } else {
-        kinds::parse(id.kind_token())
-    };
-    decoded.map_err(|why| match why {
-        NotAKind::SetNeverLoaded => MemoryError::KindsNeverLoaded {
-            attempted: Some(id.to_string()),
-        },
-        // A row whose kind nobody declares really is a record this process
-        // cannot read, and it stays that. The sentence names no kinds: the set
-        // is data (rule 213).
-        NotAKind::NotDeclared { .. } => unreadable("its handle names no kind"),
-    })
-}
-
-#[cfg(any(test, feature = "testing"))]
-fn entity_from(
-    kinds: &KindSet,
-    row: &sqlx::mysql::MySqlRow,
-    aliases: Vec<String>,
-) -> Result<Entity, MemoryError> {
-    let id = EntityId(row.try_get::<String, _>("id").map_err(store)?);
-    let kind = kind_of_handle(kinds, &id)?;
-    Ok(Entity {
-        folded_names: Vec::new(),
-        kind,
-        id,
-        name: row.try_get::<String, _>("name").map_err(store)?,
-        aliases,
-        source: row.try_get::<String, _>("source").map_err(store)?,
-        crm: row.try_get::<Option<String>, _>("crm").map_err(store)?,
-        parent: row
-            .try_get::<Option<String>, _>("parent")
-            .map_err(store)?
-            .map(EntityId),
-        boot: jojobot_domain::memory::Boot::from_token(
-            &row.try_get::<String, _>("boot").map_err(store)?,
-        ),
-        merged_into: row
-            .try_get::<Option<String>, _>("merged_into")
-            .map_err(store)?
-            .map(EntityId),
-        // **Read, never written from here.** A badge is minted by
-        // `project_entity_row` and carried across every rewrite; this is the read
-        // that lets the layer above resolve a mention both ways.
-        badge: row.try_get::<Option<String>, _>("badge").map_err(store)?,
-        archived: {
-            let reason = row
-                .try_get::<Option<String>, _>("archived_reason")
-                .map_err(store)?;
-            let at = row
-                .try_get::<Option<String>, _>("archived_at")
-                .map_err(store)?
-                .and_then(|stamp| stamp.parse().ok());
-            // **Both halves or neither.** A row carrying one without the
-            // other is damage no caller's write can produce — `project_entity_row`
-            // always sets them together — so it reads as not archived rather
-            // than inventing the missing half.
-            reason.zip(at).map(|(reason, at)| Archived { reason, at })
-        },
-    })
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -1222,130 +695,6 @@ fn kept_app_stamp(stamp: &jojobot_domain::app::AppStamp) -> String {
     serde_json::to_string(stamp).expect("an app mark is strings")
 }
 
-#[cfg(any(test, feature = "testing"))]
-fn fact_from(
-    row: &sqlx::mysql::MySqlRow,
-    entity: EntityId,
-    id: FactId,
-    fields: std::collections::BTreeMap<String, String>,
-    refs: Vec<EntityId>,
-    stands_for: Vec<FactAddress>,
-) -> Result<Fact, MemoryError> {
-    let provenance =
-        Provenance::from_token(&row.try_get::<String, _>("provenance").map_err(store)?);
-    // **A NULL cell is derived from the provenance on the way out.** A capture
-    // that declares no standing stores the one its provenance implies, so a NULL
-    // is a row that was written without one.
-    let standing = match row
-        .try_get::<Option<String>, _>("standing")
-        .map_err(store)?
-    {
-        Some(token) => Standing::parse(&token, provenance),
-        None => Standing::parse("", provenance),
-    };
-    // **Read as tolerantly as the domain reads it**, retired spellings and all:
-    // the status is a token, `from_token` is total, and a store that refused a
-    // token this build does not know would refuse a row somebody wrote.
-    let status = FactStatus::from_token(&row.try_get::<String, _>("status").map_err(store)?);
-    let recorded_at: Date = row
-        .try_get::<String, _>("recorded_at")
-        .map_err(store)?
-        .parse()
-        .map_err(|_| unreadable("its recorded-on day cannot be read as a date"))?;
-    let edge = match (
-        row.try_get::<Option<String>, _>("edge_shape")
-            .map_err(store)?,
-        row.try_get::<Option<String>, _>("edge_object")
-            .map_err(store)?,
-    ) {
-        (Some(shape), Some(object)) => EdgeShape::from_token(&shape).map(|shape| Edge {
-            shape,
-            object: EntityId(object),
-        }),
-        _ => None,
-    };
-    let derived_from = match (
-        row.try_get::<Option<String>, _>("derived_from")
-            .map_err(store)?,
-        row.try_get::<Option<String>, _>("derived_from_id")
-            .map_err(store)?,
-    ) {
-        (Some(home), Some(local)) => Some(FactAddress {
-            home: EntityId(home),
-            local: FactId(local),
-        }),
-        _ => None,
-    };
-    Ok(Fact {
-        app_stamp: match row
-            .try_get::<Option<String>, _>("app_stamp")
-            .map_err(store)?
-        {
-            None => None,
-            Some(cell) => Some(
-                serde_json::from_str(&cell)
-                    .map_err(|_| unreadable("its app mark cannot be read"))?,
-            ),
-        },
-        written_by_another: false,
-        sets: Default::default(),
-        reaching: Default::default(),
-        field_links: Default::default(),
-        id,
-        // **One column, read into both fields.** The record above this adapter
-        // still has a home and a subject; here they are the same value, so
-        // nothing that reads a `Fact` has to know the difference has gone.
-        home: entity.clone(),
-        subject: entity,
-        content: row.try_get::<String, _>("content").map_err(store)?,
-        details: row.try_get::<Option<String>, _>("details").map_err(store)?,
-        provenance,
-        standing,
-        status,
-        recorded_at,
-        // **A day nothing can read is a day nobody set.** The claim then says
-        // nothing about when the thing happened, which is the honest reading
-        // and the one this column exists to make possible.
-        happened_at: row
-            .try_get::<Option<String>, _>("happened_at")
-            .map_err(store)?
-            .and_then(|day| day.parse().ok()),
-        happened_through: row
-            .try_get::<Option<String>, _>("happened_through")
-            .map_err(store)?
-            .and_then(|day| day.parse().ok()),
-        edge,
-        fields,
-        refs,
-        derived_from,
-        stands_for,
-        // **NULL is a row written before the store recorded this**, and it
-        // reads back as nothing rather than as a guess.
-        inserted_at: row
-            .try_get::<Option<String>, _>("inserted_at")
-            .map_err(store)?
-            .and_then(|stamp| stamp.parse().ok()),
-        // A day nothing can read is a day nobody set: the claim is ordinary
-        // rather than stale, which is the safe branch for a value that only
-        // ever makes a reader distrust something.
-        stale_after: row
-            .try_get::<Option<String>, _>("stale_after")
-            .map_err(store)?
-            .and_then(|day| day.parse().ok()),
-        // **NULL is a claim nobody settled with a receipt**, and a cell that is
-        // not what `kept_receipt` wrote is damage, named rather than read as
-        // none: a settled claim whose receipt vanished would read as one
-        // settled on nothing.
-        receipt: match row.try_get::<Option<String>, _>("receipt").map_err(store)? {
-            None => None,
-            Some(cell) => Some(
-                serde_json::from_str(&cell)
-                    .map_err(|_| unreadable("its receipt cannot be read"))?,
-            ),
-        },
-    })
-}
-
 /// **The type table, read and gathered back into the types it holds.** The boot's reconcile
 /// reads it over the pool, as the store is the authority of the declarations until they are
 /// events.
@@ -1374,86 +723,7 @@ fn parse_stamp(stamp: Option<String>, entity: &str) -> Option<jiff::Timestamp> {
     }
 }
 
-/// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; owned by q-936-mail-as-events and q-936-sessions-as-events.
-#[cfg(test)]
-async fn append_entity_write(
-    tx: &mut Transaction<'_, MySql>,
-    entity: &EntityId,
-    clock: &Clock,
-    session: Option<&str>,
-) -> Result<(), MemoryError> {
-    append_entity_version(tx, entity, None, clock.now(), session).await
-}
-
-#[cfg(test)]
-/// **The same version, naming `parent` when the row still holds the key of a
-/// thing a merge folded.** A merge moves no row, so the row of a child keeps the
-/// folded parent's key and the survivor is served in its place. The version a
-/// merge appends for that child names the survivor, which is what a read of the
-/// child says from then on.
-///
-/// TEMPORARY(9.3.6): the mail and session migration cases still seed rows; owned by q-936-mail-as-events and q-936-sessions-as-events.
-async fn append_entity_version(
-    tx: &mut Transaction<'_, MySql>,
-    entity: &EntityId,
-    parent_served: Option<&EntityId>,
-    at: jiff::Timestamp,
-    session: Option<&str>,
-) -> Result<(), MemoryError> {
-    append_entity_version_at(tx, entity, parent_served, at.to_string(), session).await
-}
-
-#[cfg(any(test, feature = "testing"))]
-/// TEMPORARY(9.3.6) q-936-seed-merge-callers-over-the-log
-/// The retained merge fixtures must keep the claim map their live-rule cases read.
-/// **Append one merge event and the map of the claims it moved** (card 2248).
-/// The event is row zero and each claim follows from one, so a merge of an empty
-/// duplicate is still an event.
-async fn append_merge_event(
-    tx: &mut Transaction<'_, MySql>,
-    folded: &EntityId,
-    survivor: &EntityId,
-    at: String,
-    session: Option<&str>,
-    claims: &[(String, String)],
-) -> Result<(), MemoryError> {
-    // **Asked for optionally, and counted from zero.** This store answers an
-    // aggregate over a table with no row in it with no row at all, so the first
-    // merge ever made finds nothing to read a number from.
-    let highest: Option<Option<i64>> = sqlx::query_scalar("SELECT MAX(merge_no) FROM merge_event")
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(store)?;
-    let event: i64 = highest.flatten().unwrap_or(0) + 1;
-    let header = std::iter::once((None, None));
-    let rows = claims
-        .iter()
-        .map(|(was, now)| (Some(was.as_str()), Some(now.as_str())));
-    for (ordinal, (was, now)) in header.chain(rows).enumerate() {
-        sqlx::query(
-            "INSERT INTO merge_event
-               (merge_no, ordinal, folded, survivor, merged_at, session, folded_id, survivor_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(event)
-        .bind(ordinal as i64)
-        .bind(folded.as_str())
-        .bind(survivor.as_str())
-        .bind(&at)
-        .bind(session)
-        .bind(was)
-        .bind(now)
-        .execute(&mut **tx)
-        .await
-        .map_err(store)?;
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod adopt;
 mod ages;
-mod assembly;
 mod claim_events;
 mod entity_admit;
 #[cfg(test)]
@@ -1470,8 +740,6 @@ mod rename_rows_tests;
 #[cfg(test)]
 mod row_writer_tests;
 mod scans;
-#[cfg(any(test, feature = "testing"))]
-mod seed_merge;
 #[cfg(any(test, feature = "testing"))]
 mod seed_rows;
 #[cfg(test)]

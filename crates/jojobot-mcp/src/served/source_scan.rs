@@ -661,8 +661,7 @@ pub struct Folded {
     wanted: Arc<AtomicBool>,
     /// **Set while the boot's repair passes write, before the claims import.** The
     /// log holds no State then, so a refresh after such a write reads the store, as
-    /// every refresh did. TEMPORARY(9.3.6) `q-936-tail-baseline-schema`, architect #f9 item 3, rule 682: the
-    /// import's own boot keeps the flag, and both modes go with `DoltMemory`.
+    /// every refresh did.
     before_the_import: Arc<AtomicBool>,
     /// **How many times the image has changed**, bumped under the same lock
     /// that installs the change, so a reader that sees a number sees at least the

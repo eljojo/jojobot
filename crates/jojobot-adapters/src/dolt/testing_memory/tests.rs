@@ -2,6 +2,7 @@ use super::*;
 use crate::dolt::migrate;
 use crate::testing::shared_database;
 use jiff::civil::date;
+use jojobot_domain::memory::EdgeShape;
 use jojobot_domain::memory::{FactPatch, NewEntity, NewFact};
 
 mod bare_merge;
@@ -341,10 +342,12 @@ async fn two_events_for_one_claim_serve_it_where_the_walk_says_it_went() {
     );
 }
 
-/// **The collision path, actually watched.** `Draw` and `open_drawing`
-/// exist, by their own doc comments, so a test can supply a draw that
-/// collides on demand — entropy will not produce a collision on its own.
-/// Nothing had ever called either: this is that test.
+/// Where a candidate badge comes from, as the writer takes it.
+type Draw = std::sync::Arc<dyn Fn() -> String + Send + Sync>;
+
+/// **The collision path, actually watched.** The writer takes a draw, so a
+/// test can supply one that collides on demand — entropy will not produce a
+/// collision on its own.
 ///
 /// A rigged draw hands back an already-taken badge for its first two
 /// calls, then a fresh one. The second entity must still land, must wear
@@ -383,7 +386,7 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
             if n < 2 {
                 taken.clone()
             } else {
-                ids::drawing()()
+                jojobot_domain::handle::draw(6)
             }
         })
     };
@@ -420,8 +423,7 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
 
 /// **The other half of the same path: giving up.** A draw that always
 /// collides must not hang and must not silently mint a duplicate — it
-/// exhausts `ATTEMPTS` and the write comes back an error, the same as
-/// `draw_free`'s own doc says `Ok(None)` means.
+/// spends every attempt and the write comes back an error.
 #[tokio::test]
 async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
     let pool = shared_database("badgecollisiongiveup")

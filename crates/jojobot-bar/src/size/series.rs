@@ -936,7 +936,6 @@ mod real;
             ("dolt/memory_boot.rs", None),
             ("fold/uncertain.rs", None),
             ("observe.rs", None),
-            ("dolt/ids.rs", None),
         ]
         .iter()
         .map(|(path, entry)| (format!("{a}/{path}"), *entry))

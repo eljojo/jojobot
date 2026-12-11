@@ -674,7 +674,9 @@ impl Refresh for IndexedRuns {
     }
 }
 
-/// TEMPORARY(9.3.6) the mail refresh. A read-path catch-up, not a write reaction: search as a subscriber and a query replaces it in 9.3.8.
+/// TEMPORARY(9.4) `q-94-search-mail-refresh-like-memory` the mail refresh. A read-path catch-up, not
+/// a write reaction: it reads the whole board before every search, until the mail half fills only when
+/// it is not loaded or a fill is owed, as the memory half does.
 #[async_trait]
 impl Refresh for IndexedMailboxes {
     /// **`scan_messages`, never a delivering read.** Reading IS delivery on the

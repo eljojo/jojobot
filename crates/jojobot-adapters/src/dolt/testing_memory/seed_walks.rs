@@ -4,14 +4,8 @@
 //! from the `merge_event` table and nothing that decides where a walk goes or
 //! when it ends.
 
-#[cfg(any(test, feature = "testing"))]
-use jojobot_domain::memory::claim_walk::{ClaimMove, ClaimWalk};
 use jojobot_domain::memory::claim_walk::{FoldedInto, MergeLoop, ThingWalk};
 use jojobot_domain::memory::{EntityId, MemoryError};
-#[cfg(any(test, feature = "testing"))]
-use jojobot_domain::memory::{FactAddress, FactId};
-#[cfg(any(test, feature = "testing"))]
-use sqlx::Row;
 use sqlx::{MySql, Transaction};
 
 use super::{DoltMemory, Wearer, store};
@@ -23,43 +17,6 @@ pub(in crate::dolt) enum Moment<'a> {
 }
 
 impl DoltMemory {
-    #[cfg(any(test, feature = "testing"))]
-    /// **Where the merge events say a claim went**, by the walk the domain owns:
-    /// this supplies the events that moved the address the walk stands at.
-    /// `None` when no event moved it. `address.home` must be a storage key.
-    pub(super) async fn walk_claim(
-        tx: &mut Transaction<'_, MySql>,
-        address: &FactAddress,
-    ) -> Result<Option<FactAddress>, MemoryError> {
-        let mut walk = ClaimWalk::new(address.home.clone(), address.local.clone());
-        loop {
-            let (home, local) = walk.at();
-            let rows = sqlx::query(
-                "SELECT merge_no, survivor, survivor_id FROM merge_event
-                 WHERE folded = ? AND folded_id = ? AND ordinal > 0",
-            )
-            .bind(home.as_str())
-            .bind(local.as_str())
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(store)?;
-            let mut moves = Vec::with_capacity(rows.len());
-            for row in &rows {
-                moves.push(ClaimMove {
-                    order: row.try_get::<i64, _>("merge_no").map_err(store)? as u64,
-                    survivor: EntityId(row.try_get::<String, _>("survivor").map_err(store)?),
-                    survivor_id: FactId(row.try_get::<String, _>("survivor_id").map_err(store)?),
-                });
-            }
-            if !walk.step(moves) {
-                return match walk.finish() {
-                    Ok(end) => Ok(end.map(|(home, local)| FactAddress::new(home, local))),
-                    Err(looped) => Err(Self::damage_of(tx, looped).await),
-                };
-            }
-        }
-    }
-
     /// **The key a pointer to a thing is served as**: the thing itself, or the
     /// thing it was merged into when the merge events say so, through a survivor
     /// that was merged later. A pointer a merge rewrote already names the

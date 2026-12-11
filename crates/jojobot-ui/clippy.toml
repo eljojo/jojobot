@@ -2,9 +2,9 @@
 # does not add to it.
 future-size-threshold = 16384
 
-# TEMPORARY(9.3.6): a page reads through the query handle and names no store
-# port. The store-trait ban goes with the last store port, owned by
-# `q-936-mail-as-events` and `q-936-sessions-as-events` (rule 682).
+# A page reads through the query handle and names no store port. The ban is
+# permanent: the log keeps its append and read ports for good (rule 816). An
+# entry leaves the list when its trait dies.
 # The manifest test in lib.rs holds the list
 # to every public trait the domain exports, so a new port fails until it is
 # listed here or named there as no store.
