@@ -66,12 +66,24 @@ async fn a_boot_names_the_stored_row_under_a_supplied_handle_and_no_other() {
         .await
         .expect("the store comes up");
     migrate::run(server.pool()).await.expect("the schema");
-    jojobot_adapters::testing::legacy::seed_entity_rows(
-        server.pool(),
-        NewEntity::new(EntityId("view:loops".into()), "Stored Loops", "user-named"),
-    )
-    .await
-    .expect("the operator's row");
+    let world = jojobot_adapters::testing::TestStore::open(server.pool()).await;
+    world
+        .writes
+        .add_entity(NewEntity::new(
+            EntityId("view:loops".into()),
+            "Stored Loops",
+            "user-named",
+        ))
+        .await
+        .expect("the operator's view is written through the log")
+        .written()
+        .expect("nothing supplies the handle yet");
+    world.writer().drain().await;
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM entity")
+        .fetch_one(server.pool())
+        .await
+        .expect("the old entity table answers");
+    assert_eq!(rows, 0, "the view exists only in the log");
 
     let kept = Kept::default();
     let guard = tracing::subscriber::set_default(jojobot::logging::logging(
@@ -80,13 +92,12 @@ async fn a_boot_names_the_stored_row_under_a_supplied_handle_and_no_other() {
         jojobot::logging::filter_for(None),
     ));
     jojobot::wiring::open_provisioned(
-        server.pool(),
+        &world.reads,
         Provisions::new(vec![
             supplied_view("view:loops"),
             supplied_view("view:colleagues"),
         ]),
     )
-    .await
     .expect("a stored row at a supplied handle does not stop the boot");
     drop(guard);
 

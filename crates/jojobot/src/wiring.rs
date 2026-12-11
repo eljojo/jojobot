@@ -26,6 +26,7 @@ use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::search::{IndexedMailboxes, IndexedMemory, IndexedRuns, Retrieval};
 use jojobot_adapters::served_state::ServedState;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::search::Search;
 use jojobot_domain::teaching::Teachings;
@@ -46,10 +47,8 @@ async fn timed<T>(step: &'static str, work: impl std::future::Future<Output = T>
     out
 }
 
-/// Name stored rows under supplied handles before supplied identities enter the State.
-/// This query reads raw handle strings, so it needs no separate kind catalog.
-/// Caller kinds are interned from the normal snapshot-and-tail State at reconcile.
-pub async fn open_provisioned(pool: &sqlx::MySqlPool, supplied: Provisions) -> anyhow::Result<()> {
+/// Name stored rows under supplied handles at one boot State position.
+pub fn open_provisioned(reads: &Reads, supplied: Provisions) -> anyhow::Result<()> {
     // **The kinds this build ships are the kinds the process knows**, from the build's
     // own list: no store is asked, so a store that cannot be reached cannot leave the
     // process with no kinds. The claims State holds a kind object for each, made by the
@@ -59,37 +58,31 @@ pub async fn open_provisioned(pool: &sqlx::MySqlPool, supplied: Provisions) -> a
         "loaded the kinds this build ships"
     );
     // **A stored row at a handle the build now supplies does not stop the boot**
-    // (rule 508). The stored row answers there, as `Provisioned` already
-    // answers it in every read, and what the build ships stays under the keys
-    // the row holds. Each such handle is named once, so the operator can see
-    // which of their things a later build has come to share a name with.
+    // (rule 508). The State answers the stored row in every read. Each such
+    // handle is named once, so the operator can see which of their things a
+    // later build has come to share a name with.
     //
-    // **Read against the bare store, before `Provisioned` is laid over it**:
-    // the wrapped store would resolve the handle to the supplied record and
-    // report nothing.
-    match sqlx::query_scalar::<_, String>("SELECT id FROM entity")
-        .fetch_all(pool)
-        .await
-    {
-        Ok(held) => {
-            for (entity, _) in supplied
-                .records()
-                .filter(|(entity, _)| held.contains(&entity.id.0))
-            {
-                let handle = &entity.id;
-                tracing::info!(
-                    %handle,
-                    "store: a stored row is already at a handle this build supplies; the stored \
-                     row answers there"
-                );
-            }
+    // Only current stored addresses count; supply identities and former handles do not.
+    if let Err(e) = reads.at(|state| {
+        for (entity, _) in supplied.records().filter(|(entity, _)| {
+            state
+                .address_object(&entity.id.0)
+                .is_some_and(|object| !state.is_supplied(object))
+        }) {
+            let handle = &entity.id;
+            tracing::info!(
+                %handle,
+                "store: a stored row is already at a handle this build supplies; the stored \
+                 row answers there"
+            );
         }
-        Err(e) => tracing::warn!(
+    }) {
+        tracing::warn!(
             error = %e,
             "STORED ROWS UNDER SUPPLIED HANDLES NOT CHECKED — the store could not be read. Every \
              read still answers a stored row before a supplied record, so nothing is served \
              wrongly; a restart once the store is reachable names them."
-        ),
+        );
     }
     Ok(())
 }
@@ -483,7 +476,6 @@ pub async fn boot_store_observed(
     // when its guard decides whether a handle names anything, or a claim
     // pointing at a supplied record is refused as naming nothing.
     let supplied = jojobot_mcp::provisions();
-    open_provisioned(store.pool(), supplied.clone()).await?;
     let writer = jojobot_adapters::writer::Writer::default();
     // **A fresh store's claims log begins here**, before the ledgers open and before the
     // entity-creating startup passes: it holds the supply identity of each supplied record
@@ -575,6 +567,7 @@ pub async fn boot_store_observed(
     // a log written before the State held kind objects holds none until this runs.
     declare_the_kinds(&served, &store, &clock).await?;
     fill_served(&served).await;
+    open_provisioned(&served.reads(), supplied.clone())?;
     // Activate mail and sessions before serving their shared State. The SQL-backed sessions
     // port still answers callers until each moves onto the log.
     let known = served.reads().list_entities(None).await?;
