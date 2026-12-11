@@ -738,7 +738,12 @@ impl Writes {
             let at = log.clock().now();
             let mut batch = log.begin(events, at, new.session.as_deref())?;
             let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&first)));
-            let engine = jobless_job(&crate::actor::Actor::System("first_claim".into()));
+            // **No run is read for a companion**, so its `door.runs` is empty and
+            // the thought and room judgments (`written_by_another`, `is_a_thought`)
+            // see no other bot. The one production companion draws no edge, so
+            // none of them reads it today.
+            let engine = jobless_job(&crate::actor::Actor::System("first_claim".into()))
+                .reading_no_run_bot();
             let mut landed = None;
             for (position, record) in std::iter::once(&first).chain(&also).enumerate() {
                 let under = if position == 0 { &job } else { &engine };
