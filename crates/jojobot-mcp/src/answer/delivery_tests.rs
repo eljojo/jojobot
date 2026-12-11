@@ -5,6 +5,7 @@ use crate::memory::testing::{capture_args, capture_ok, ensure};
 use rmcp::model::CallToolRequestParams;
 use rmcp::model::{ClientCapabilities, ClientInfo, Implementation, ProtocolVersion};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 pub(super) async fn finished(
@@ -1789,21 +1790,38 @@ async fn s7_a_dropped_charter_does_not_end_its_notice() {
     charter_selection(false).await;
 }
 
+fn assert_receipt_keys(body: &Value, expected: &[&str]) {
+    assert_eq!(
+        body.as_object()
+            .expect("a receipt object")
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
+        expected.iter().copied().collect::<BTreeSet<_>>(),
+        "{body}"
+    );
+}
+
 fn entity_edit_receipt(body: &Value, id: &str, address: &Value) {
+    assert_receipt_keys(
+        body,
+        &[
+            "address",
+            "changed",
+            "derived",
+            "id",
+            "reached_the_thing",
+            "revision",
+            "revision_note",
+            "stayed_on_the_record",
+            "success",
+            "teaching",
+        ],
+    );
     assert_eq!(body["success"], true, "{body}");
     assert_eq!(body["id"], id, "{body}");
     assert_eq!(&body["address"], address, "{body}");
     assert_eq!(body["derived"]["revision"], 2, "{body}");
-    for key in [
-        "subject",
-        "content",
-        "fields",
-        "sets",
-        "postcondition",
-        "delta",
-    ] {
-        assert!(body.get(key).is_none(), "{key} is a claim echo: {body}");
-    }
 }
 
 /// Reusing a setting record keeps the entity verb's receipt contract.
@@ -1897,36 +1915,14 @@ async fn s7_entity_receipt_repeated_review_keeps_the_entity_core() {
     entity_edit_receipt(&second, "person:homer", &first["address"]);
 }
 
-fn bulk_review_receipt(body: &Value) {
+fn bulk_review_receipt(body: &Value, keys: &[&str]) {
+    assert_receipt_keys(body, keys);
     assert_eq!(body["reviewed"]["count"], 2, "{body}");
     assert_eq!(
         body["reviewed"]["handles"],
         json!(["person:homer", "person:bart"]),
         "{body}"
     );
-    for key in [
-        "success",
-        "id",
-        "type",
-        "name",
-        "alternateName",
-        "source",
-        "crm",
-        "boot",
-        "parent",
-        "archived",
-        "address",
-        "claim",
-        "subject",
-        "content",
-        "fields",
-        "sets",
-        "derived",
-        "revision",
-        "revision_note",
-    ] {
-        assert!(body.get(key).is_none(), "{key} belongs to one mark: {body}");
-    }
 }
 
 /// A bulk mark names its subjects in its list, never as one joined identity.
@@ -1944,7 +1940,7 @@ async fn s7_entity_receipt_first_bulk_review_keeps_only_the_bulk_core() {
         json!({"handle":"person:homer,person:bart", "reviewed":true, "sid":sid}),
     )
     .await;
-    bulk_review_receipt(&body);
+    bulk_review_receipt(&body, &["changed", "postcondition", "reviewed"]);
 }
 
 /// **A bulk mark over an archived entity serves the list and no entity's own
@@ -1998,7 +1994,7 @@ async fn s7_entity_receipt_repeated_bulk_review_keeps_only_the_bulk_core() {
         json!({"handle":"person:homer,person:bart", "reviewed":true, "sid":sid}),
     )
     .await;
-    bulk_review_receipt(&body);
+    bulk_review_receipt(&body, &["changed", "postcondition", "reviewed", "teaching"]);
     assert!(
         body["teaching"]
             .as_array()
