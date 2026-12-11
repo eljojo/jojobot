@@ -1946,6 +1946,35 @@ async fn s7_entity_receipt_first_bulk_review_keeps_only_the_bulk_core() {
     bulk_review_receipt(&body);
 }
 
+/// **A bulk mark over an archived entity serves the list and no entity's own
+/// account**: the archive reason and moment belong to one entity, so they are not a
+/// note of the whole call. The archived entity is first in the list, because a note
+/// folds into the first value a key held and an active entity's `archived` is null.
+#[tokio::test]
+async fn s7_entity_receipt_bulk_review_over_an_archived_entity_serves_no_archive_account() {
+    let handler = crate::harness::handler();
+    crate::harness::make_bot(&handler, "defrag").await;
+    for handle in ["person:bart", "person:homer"] {
+        ensure(&handler, handle).await;
+    }
+    let sid = crate::harness::writing_as_bot(&handler, "bot:defrag");
+    let archived = served(
+        &handler,
+        "archive_entity",
+        json!({"sid": sid, "handle": "person:bart", "reason": "finished"}),
+    )
+    .await;
+    assert_ne!(archived["status"], "blocked", "{archived}");
+    let body = served(
+        &handler,
+        "update_entity",
+        json!({"handle":"person:bart,person:homer", "reviewed":true, "sid":sid}),
+    )
+    .await;
+    assert_eq!(body["reviewed"]["count"], 2, "{body}");
+    assert!(body.get("archived").is_none(), "{body}");
+}
+
 /// Repeated bulk marks expose no single claim's revision or read route.
 #[tokio::test]
 async fn s7_entity_receipt_repeated_bulk_review_keeps_only_the_bulk_core() {

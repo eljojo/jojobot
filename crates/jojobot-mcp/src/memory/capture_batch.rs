@@ -78,6 +78,7 @@ const REVIEW_MARK_OWN: &[&str] = &[
     "crm",
     "boot",
     "parent",
+    "archived",
     "claim",
     "derived",
     "revision",
