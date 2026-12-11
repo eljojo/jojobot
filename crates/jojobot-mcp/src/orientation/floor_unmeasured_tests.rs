@@ -462,3 +462,44 @@ async fn a_capture_through_a_former_handle_says_the_floor_was_not_measured() {
     assert!(!weighed, "a handle the roster does not list weighs no boot");
     assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
 }
+
+/// **A starred capture through the former handle of a renamed bot lands and its receipt names the
+/// bot whose floor was not measured.** The case travels the served `capture` verb: the job the
+/// verb builds, not a job built by the case, meets the handle the roster does not list and fills
+/// the collector the receipt reads. The same capture through the current handle names nothing.
+/// Sabotage: drop the note the absent floor leaves on the collector.
+#[tokio::test]
+async fn a_served_capture_through_a_former_handle_names_the_unmeasured_floor_on_its_receipt() {
+    use rmcp::handler::server::wrapper::Parameters;
+
+    let (healthy, _) = handler_staged();
+    make_bot(&healthy, "gamma").await;
+    let renamed = json_of(
+        &healthy
+            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
+                request_id: None,
+                handle: "bot:gamma".into(),
+                to: "bot:epsilon".into(),
+                parent: None,
+                recorded_at: None,
+                override_token: None,
+                override_reason: None,
+                sid: Some(writing_as(&healthy)),
+            }))
+            .await
+            .expect("rename answers"),
+    );
+    assert_ne!(renamed["status"], "blocked", "{renamed}");
+
+    let starred = |handle: &str, content: &str| crate::memory::CaptureArgs {
+        fields: Some([("starred".to_string(), "true".to_string())].into()),
+        ..capture_args(handle, content)
+    };
+    let current = capture_ok(&healthy, starred("bot:epsilon", "Label the rack.")).await;
+    assert_ne!(current["status"], "blocked", "{current}");
+    assert!(left_unworked(&current).is_empty(), "{current}");
+
+    let former = capture_ok(&healthy, starred("bot:gamma", "Label the shelf.")).await;
+    assert_ne!(former["status"], "blocked", "{former}");
+    assert_eq!(gamma_entries(&former), 1, "{former}");
+}
