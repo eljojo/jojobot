@@ -1836,6 +1836,46 @@ async fn s7_entity_receipt_repeated_sets_keep_the_entity_core() {
     entity_edit_receipt(&second, "work:alpha", &first["address"]);
 }
 
+/// **A repeated entity edit is a claim edit, so its revision advice names the claim
+/// tool and the claim's address**, and the guarded edit the advice describes reaches
+/// that tool: `update_entity` has no `expected_revision` of its own.
+#[tokio::test]
+async fn a_delegated_entity_edit_names_the_claim_tool() {
+    let handler = crate::harness::handler();
+    crate::harness::make_bot(&handler, "gamma").await;
+    ensure(&handler, "work:alpha").await;
+    let sid = crate::harness::writing_as_bot(&handler, "bot:gamma");
+    for colour in ["red", "blue"] {
+        let edited = served(
+            &handler,
+            "update_entity",
+            json!({"handle":"work:alpha", "sets":{"colour":colour}, "sid":sid}),
+        )
+        .await;
+        assert_eq!(edited["success"], true, "{edited}");
+        if colour == "red" {
+            continue;
+        }
+        let advice = edited["revision_note"]
+            .as_str()
+            .expect("the advice is served");
+        let address = edited["address"].as_str().expect("the claim address");
+        for named in ["update_fact", "expected_revision", address] {
+            assert!(advice.contains(named), "{named} missing: {edited}");
+        }
+        let guarded = served(
+            &handler,
+            "update_fact",
+            json!({
+                "address": address, "sets": {"colour": "green"}, "sid": sid,
+                "expected_revision": edited["revision"],
+            }),
+        )
+        .await;
+        assert_eq!(guarded["success"], true, "{guarded}");
+    }
+}
+
 /// Re-marking rewrites one standing claim but serves an entity receipt.
 #[tokio::test]
 async fn s7_entity_receipt_repeated_review_keeps_the_entity_core() {

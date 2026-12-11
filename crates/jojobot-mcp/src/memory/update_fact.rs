@@ -1161,10 +1161,15 @@ impl Jojobot {
                 // without a read in between. Left out when the store cannot say.
                 if let Ok(chain) = self.reads.claim_history(&fact.address()).await {
                     body["revision"] = serde_json::json!(chain.len());
-                    layers.push(crate::answer::receipt_note("revision_note", serde_json::json!(
-                        "send revision as expected_revision on the next edit of this claim, and \
-                         that edit is refused if the claim has been written since"
-                    )));
+                    layers.push(crate::answer::receipt_note(
+                        "revision_note",
+                        serde_json::json!(format!(
+                            "send revision as expected_revision to update_fact on {} to edit \
+                             this claim again, and that edit is refused if the claim has been \
+                             written since",
+                            fact.address()
+                        )),
+                    ));
                 }
                 // **A key cleared and set again in this call is replaced, not
                 // taken off**, so the receipt of what a clear took off leaves it out.
