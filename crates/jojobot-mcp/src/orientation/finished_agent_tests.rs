@@ -513,6 +513,51 @@ async fn p1_wrap_clears_a_separate_legacy_agent_fact() {
     );
 }
 
+/// **A role's first claim is jojobot's own record**, though it is written inside the
+/// claimant's run: filing it under the claiming bot would make that bot its first
+/// writer for good. The run has written before it claims, so the sessions State
+/// names its bot.
+#[tokio::test]
+async fn p1_the_first_claim_of_a_role_is_not_filed_under_the_claimant() {
+    let jojobot = handler();
+    make_bot(&jojobot, "gamma").await;
+    let booted = boot_args(&jojobot, serde_json::json!({"bot":"gamma", "resume":"new"})).await;
+    let sid = sid_of(&booted).expect("key");
+    let noted = json_of(
+        &jojobot
+            .capture(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "subject": "bot:gamma", "content": "a note", "sid": sid
+                }))
+                .expect("capture args"),
+            ))
+            .await
+            .expect("capture answered"),
+    );
+    assert_eq!(noted["address"], "bot:gamma#f2", "{noted}");
+    let claimed = boot_args(
+        &jojobot,
+        serde_json::json!({"bot":"gamma", "sid":sid, "claim":"dev-dispatch"}),
+    )
+    .await;
+    assert_eq!(claimed["session"]["claim"]["status"], "taken", "{claimed}");
+
+    let asked = json_of(
+        &jojobot
+            .recall(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "subject": "role:dev-dispatch", "history": "holder"
+                }))
+                .expect("recall args"),
+            ))
+            .await
+            .expect("recall answered"),
+    );
+    let first = &asked["objects"][0]["history"]["writes"][0];
+    assert!(first["run"].is_string(), "written inside the run: {asked}");
+    assert_ne!(first["writer"], "bot:gamma", "{asked}");
+}
+
 #[test]
 fn p1_domain_role_pointer_value_table() {
     jojobot_domain::session::role_write::testing::p1_role_pointer_value_table();

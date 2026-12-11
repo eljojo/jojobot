@@ -26,9 +26,11 @@ fn size_measure(clock: &Clock) -> Arc<SizeMeasure> {
 /// a bot, and any other record the engine writes for itself. Built once where the
 /// stack is assembled and scoped around the engine's writes. The actor is jojobot
 /// itself (rule 731); the engine stars no rule and sets no seat count, so it
-/// weighs no boot.
+/// weighs no boot. It reads no run's bot, so a record written inside a bot's run
+/// stays jojobot's own.
 pub fn engine_capture_job(clock: &Clock) -> CaptureJob {
     CaptureJob::new(&Actor::System("jojobot".into()), size_measure(clock), None)
+        .reading_no_run_bot()
 }
 
 impl Jojobot {

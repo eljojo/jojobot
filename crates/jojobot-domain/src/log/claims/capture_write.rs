@@ -247,8 +247,9 @@ pub async fn request_of_fact(
     at: Timestamp,
 ) -> Result<CaptureRequest, MemoryError> {
     let record = job::fresh_record();
+    let reads_run_bots = job.reads_run_bots;
     let (door, measure) = (Arc::clone(&job.door), Arc::clone(&job.measure));
-    request_of(
+    let mut request = request_of(
         view,
         Box::new(move |state, declared| {
             // **The request is about the thing under the handle it wears now**, so
@@ -272,7 +273,13 @@ pub async fn request_of_fact(
         Box::new(move |view, request| measure(view, fact, request)),
         at,
     )
-    .await
+    .await?;
+    // The runs of the subject are read for every caller that reads bots, so an engine
+    // job drops them here and no run's bot judges or files its record.
+    if !reads_run_bots {
+        request.door.runs.clear();
+    }
+    Ok(request)
 }
 
 /// **Decide the capture of `fact` with the job its call carries.**
@@ -286,9 +293,8 @@ pub async fn admit_fact(
     decide(view, request, at)
 }
 
-/// **The job a call that carries none is decided under**: the actor named, no bot
-/// read for a run, no claim weighed and no boot measured, as the store's writes
-/// without a job always were.
+/// **The job a call that carries none is decided under**: the actor named, no claim
+/// weighed and no boot measured, as the store's writes without a job always were.
 pub fn jobless_job(actor: &crate::actor::Actor) -> CaptureJob {
     CaptureJob::new(
         actor,

@@ -634,6 +634,7 @@ fn job() -> CaptureJob {
 
 fn job_as(actor: Actor) -> CaptureJob {
     CaptureJob {
+        reads_run_bots: true,
         actor: actor.clone(),
         door: Arc::new(move |_, _, _| {
             Ok(Door {

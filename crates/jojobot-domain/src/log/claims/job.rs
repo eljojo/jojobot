@@ -54,9 +54,21 @@ pub struct CaptureJob {
     /// The size measure the job was built with: an edit asks it directly.
     pub size: Arc<SizeMeasure>,
     pub measure: Arc<Measure>,
+    /// **Whether the bot of each run is read for the write.** An engine job reads
+    /// none: a record jojobot writes inside a bot's run stays jojobot's own.
+    pub reads_run_bots: bool,
 }
 
 impl CaptureJob {
+    /// **This job as jojobot's own**: no run's bot is read, so the actor named here
+    /// stays the writer.
+    pub fn reading_no_run_bot(self) -> Self {
+        Self {
+            reads_run_bots: false,
+            ..self
+        }
+    }
+
     /// **The job of the captures one call makes**, written by `actor`.
     ///
     /// **The door names no owned key and no revoked owner**, because no stored row
@@ -80,6 +92,7 @@ impl CaptureJob {
                     aged_before: fact.aged_before,
                 })
             }),
+            reads_run_bots: true,
             size: Arc::clone(&size),
             measure: measure.unwrap_or_else(|| {
                 Arc::new(move |view, new, _request| Measures {
@@ -200,6 +213,7 @@ mod tests {
 
     fn job() -> CaptureJob {
         CaptureJob {
+            reads_run_bots: true,
             actor: Actor::System("a case".into()),
             door: Arc::new(|_, _, _| Err(MemoryError::Store("no door in this case".into()))),
             size: Arc::new(|_, _| None),
