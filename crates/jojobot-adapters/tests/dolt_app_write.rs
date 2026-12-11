@@ -285,7 +285,6 @@ mod capture_done_gate {
                 }),
                 ..Measures::default()
             }),
-            run_bots: Arc::new(|_| Box::pin(async { Ok(Default::default()) })),
         }
     }
 

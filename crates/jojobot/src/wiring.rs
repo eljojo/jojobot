@@ -640,9 +640,9 @@ pub async fn boot_store_observed(
 
     // **The one handle the process writes memory through**: the verbs that have moved
     // decide over the claims State and commit through the writer's own ledgers, in the
-    // writer's queue, and the handle holds no memory port. The run lookup, the report of
-    // the rules' findings and the heartbeat home are the store's, given to the handle
-    // because the domain reaches no store.
+    // writer's queue, and the handle holds no memory port. The report of the rules'
+    // findings and the heartbeat home are the store's, given to the handle because the
+    // domain reaches no store.
     //
     // **The layer that follows a write follows it here**: the follower publishes what
     // changed, so the search index reads it again. The verbs of the log path are timed by

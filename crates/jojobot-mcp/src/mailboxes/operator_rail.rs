@@ -145,7 +145,6 @@ impl Commands {
 fn operator_job() -> jojobot_domain::log::claims::job::CaptureJob {
     jojobot_domain::log::claims::job::CaptureJob::new(
         &jojobot_domain::actor::Actor::Operator,
-        None,
         Arc::new(|_, _| None),
         None,
     )

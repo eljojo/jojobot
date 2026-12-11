@@ -53,9 +53,6 @@ struct LogPath {
     /// **A clock a case moves between two writes.** When it is held, the log path reads the
     /// clock from it at each write, and the fixed `clock` is the one it was made with.
     hand: Option<Arc<std::sync::Mutex<Clock>>>,
-    /// Which bot each run belongs to, for a capture that carries no job.
-    // TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the door reads the State.
-    run_bots: Option<Arc<job::RunBotsMeasure>>,
     /// HEARTBEAT (rule 743): where a role's renewals are kept, which a write that
     /// moves a lease tells after its batch has landed.
     lease_home: Option<Arc<dyn LeaseHome>>,
@@ -123,7 +120,6 @@ impl LogPath {
             port,
             clock,
             hand: None,
-            run_bots: None,
             lease_home: None,
             draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
             serial: None,
@@ -134,6 +130,20 @@ impl LogPath {
     /// Run `read` over the State the log holds, or say the State cannot answer.
     fn read<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, MemoryError> {
         Lent(self.port.as_ref()).view(read)
+    }
+
+    /// **Which bot each run behind a write on `home` belongs to**: the runs that
+    /// first wrote its claims and the run the write is made in, read at one position.
+    fn run_bots(
+        &self,
+        home: &str,
+        session: Option<&str>,
+    ) -> Result<std::collections::BTreeMap<crate::log::RunId, EntityId>, MemoryError> {
+        Lent(self.port.as_ref()).families(|view| {
+            let mut runs = view.claims.first_runs_on(home);
+            runs.extend(session.map(|run| crate::log::RunId(run.into())));
+            job::run_bots(&view, runs)
+        })?
     }
 
     /// **The kinds the State holds**, and no others. A State no reconcile has filled with
@@ -243,19 +253,9 @@ impl LogPath {
             }
             // A call that carries no job names no writer for the companion claim,
             // measures no claim and weighs no boot, as the writes without a job always did.
-            let job = job::current().unwrap_or_else(|| {
-                let mut jobless = jobless_job(&crate::actor::Actor::System("retract".into()));
-                if let Some(run_bots) = &self.run_bots {
-                    jobless.run_bots = Arc::clone(run_bots);
-                }
-                jobless
-            });
-            let mut asked = self.read(|state| state.first_runs_on(address.home.as_str()))?;
-            asked.extend(archive.session.clone().map(crate::log::RunId));
-            let runs = match (&self.run_bots, asked.is_empty()) {
-                (Some(run_bots), false) => run_bots(asked.into_iter().collect()).await?,
-                _ => Default::default(),
-            };
+            let job = job::current()
+                .unwrap_or_else(|| jobless_job(&crate::actor::Actor::System("retract".into())));
+            let runs = self.run_bots(address.home.as_str(), archive.session.as_deref())?;
             let (reason, _) = mention::prepared_reason(self, reason, true).await?;
             let at = self.clock().now();
             let request = patch_write::request_of(address, archive, caller, runs);
@@ -321,15 +321,6 @@ impl LogPath {
             )))
         })
         .await
-    }
-
-    /// **The job a capture that carries none is decided under.**
-    fn jobless_for(&self, fact: &NewFact) -> job::CaptureJob {
-        let mut job = jobless_job(&jobless_actor(fact));
-        if let Some(run_bots) = &self.run_bots {
-            job.run_bots = Arc::clone(run_bots);
-        }
-        job
     }
 }
 
@@ -498,16 +489,6 @@ impl Writes {
     pub fn on_a_clock_that_moves(mut self, hand: Arc<std::sync::Mutex<Clock>>) -> Writes {
         if let Some(log) = &mut self.log {
             log.hand = Some(hand);
-        }
-        self
-    }
-
-    /// **Tell the log path which bot each run belongs to**, for a capture that
-    /// carries no job: a lookup that fails refuses the write (rule 130).
-    // TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the door reads the State.
-    pub fn with_run_bots(mut self, run_bots: Arc<job::RunBotsMeasure>) -> Writes {
-        if let Some(log) = &mut self.log {
-            log.run_bots = Some(run_bots);
         }
         self
     }
@@ -756,7 +737,7 @@ impl Writes {
             };
             let at = log.clock().now();
             let mut batch = log.begin(events, at, new.session.as_deref())?;
-            let job = job::current().unwrap_or_else(|| log.jobless_for(&first));
+            let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&first)));
             let engine = jobless_job(&crate::actor::Actor::System("first_claim".into()));
             let mut landed = None;
             for (position, record) in std::iter::once(&first).chain(&also).enumerate() {
@@ -971,7 +952,7 @@ impl Writes {
             };
             let at = log.clock().now();
             let mut batch = log.begin(events, at, session.as_deref())?;
-            let job = job::current().unwrap_or_else(|| log.jobless_for(&claim));
+            let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&claim)));
             let record = match Box::pin(batch.admit(&claim, &job)).await? {
                 Ok(record) => record,
                 Err(Declined::Blocked {
@@ -1103,7 +1084,7 @@ impl Writes {
             })?;
             let claim =
                 memory::rename_reason::claim(to, &name, held.as_deref(), reason, date, session);
-            let job = log.jobless_for(&claim);
+            let job = jobless_job(&jobless_actor(&claim));
             match Box::pin(batch.admit(&claim, &job)).await? {
                 Ok(_) => {}
                 Err(Declined::Blocked { .. }) => {
@@ -1239,7 +1220,7 @@ impl Writes {
         let made = match &claim {
             None => None,
             Some(claim) => {
-                let job = log.jobless_for(claim);
+                let job = jobless_job(&jobless_actor(claim));
                 match Box::pin(batch.admit(claim, &job)).await? {
                     Ok(record) => Some(record),
                     Err(Declined::Blocked { attempted, .. }) => {
@@ -1345,11 +1326,7 @@ impl Writes {
         let (reason, _) = Box::pin(mention::prepared_reason(log, reason, true)).await?;
         // The runs behind the duplicate's claims, so a thought another bot's run wrote
         // takes no seat in the survivor's room.
-        let asked = log.read(|state| state.first_runs_on(folded.as_str()))?;
-        let runs = match (&log.run_bots, asked.is_empty()) {
-            (Some(run_bots), false) => run_bots(asked.into_iter().collect()).await?,
-            _ => Default::default(),
-        };
+        let runs = log.run_bots(folded.as_str(), None)?;
         let request = MergeRequest {
             folded: folded.clone(),
             survivor: survivor.clone(),
@@ -1677,7 +1654,7 @@ impl Writes {
                 });
             }
         };
-        let job = job::current().unwrap_or_else(|| log.jobless_for(&fact));
+        let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&fact)));
         let admitted = match admit_fact(&Lent(log.port.as_ref()), &fact, &job, at).await? {
             Ok(admitted) => admitted,
             Err(Declined::Blocked {
@@ -1913,9 +1890,9 @@ impl Writes {
     }
 
     /// **A claim edited, decided over the claims State and committed as one append
-    /// through the log port.** The bot each run belongs to is asked of the run lookup
-    /// the handle holds, and what the rules of the declared types found besides a
-    /// refusal goes to the reporter it holds.
+    /// through the log port.** The bot each run belongs to is read from the sessions
+    /// State, and what the rules of the declared types found besides a refusal goes
+    /// to the reporter the handle holds.
     ///
     /// **A role's lease** is read from the State, which lays the last renewal over the
     /// claim; a renewal that appends nothing is kept in the heartbeat home in place, and
@@ -1956,12 +1933,7 @@ impl Writes {
             };
             let renewal = renewal_moment(&patch);
             let at = log.clock().now();
-            let mut asked = log.read(|state| state.first_runs_on(address.home.as_str()))?;
-            asked.extend(patch.session.clone().map(crate::log::RunId));
-            let runs = match (&log.run_bots, asked.is_empty()) {
-                (Some(run_bots), false) => run_bots(asked.into_iter().collect()).await?,
-                _ => Default::default(),
-            };
+            let runs = log.run_bots(address.home.as_str(), patch.session.as_deref())?;
             let heartbeat_fields = (patch.role_move.is_none()
                 && memory::role_named_by(&address.home).is_some())
             .then(|| patch.fields.clone());

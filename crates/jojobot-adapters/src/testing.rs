@@ -205,9 +205,18 @@ async fn template() -> Result<&'static std::path::PathBuf, crate::dolt::StartErr
 /// since sessions moved to the log lives and where a write's run is named. `bot` is the handle
 /// or the stored key the State resolves.
 pub async fn start_run(writer: &crate::writer::Writer, run: &str, bot: &str) {
-    use jojobot_domain::log::sessions::{SessionEvent, Started};
     let sessions = jojobot_domain::log::command::Log::new(writer.family_port(), "sessions")
         .serialised_by(writer.serial());
+    start_run_over(sessions, run, bot).await;
+}
+
+/// [`start_run`] over a sessions log the case built itself.
+pub(crate) async fn start_run_over(
+    sessions: jojobot_domain::log::command::Log,
+    run: &str,
+    bot: &str,
+) {
+    use jojobot_domain::log::sessions::{SessionEvent, Started};
     let bot = sessions
         .read(|view| view.claims.resolve(bot).cloned())
         .expect("the State is lent")

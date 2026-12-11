@@ -127,7 +127,6 @@ async fn filled_fold_serves_recall_and_capture_without_store_fields() {
         jojobot_domain::log::claims::job::within(
             jojobot_domain::log::claims::job::CaptureJob::new(
                 &jojobot_domain::actor::Actor::System("jojobot".into()),
-                None,
                 Arc::new(|_, _| None),
                 None,
             ),

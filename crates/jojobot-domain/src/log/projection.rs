@@ -53,6 +53,7 @@ pub enum CheckError {
 }
 
 /// The shared families and the claims they name, borrowed at one applied position.
+#[derive(Clone, Copy)]
 pub struct FamilyView<'a> {
     pub claims: &'a crate::log::claims::State,
     pub mail: &'a crate::log::mail::State,

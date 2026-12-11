@@ -24,8 +24,8 @@ use crate::dolt::Dolt;
 use crate::ledger_seam::{Seam, SeamPort};
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
+use jojobot_domain::log::claims::WritePort;
 use jojobot_domain::log::claims::capture_write::{self, Admission, Build, Lent};
-use jojobot_domain::log::claims::{WritePort, job};
 
 type ClaimsMeasure<'a> =
     Box<dyn Fn(&jojobot_domain::log::claims::State, &CaptureRequest) -> Measures + Send + 'a>;
@@ -34,7 +34,6 @@ async fn admit(
     seam: &Arc<Seam>,
     build: Build<'_>,
     measure: ClaimsMeasure<'_>,
-    run_bots: Option<Arc<job::RunBotsMeasure>>,
     at: Timestamp,
 ) -> Result<Result<Admission, Declined>, MemoryError> {
     let port = SeamPort(seam.clone());
@@ -43,7 +42,6 @@ async fn admit(
         &Lent(&port),
         build,
         Box::new(move |view, request| measure(view.claims, request)),
-        run_bots,
         at,
     )
     .await?;
@@ -281,7 +279,6 @@ async fn capture_once(
                         .push(state.record(&RecordId("r1".into())).is_some());
                     fits()
                 }),
-                None,
                 at(),
             )
             .await
@@ -419,77 +416,6 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
     server.stop().await;
 }
 
-/// **A capture with no job in a run whose bot cannot be read is refused**, not
-/// decided as if the run had no bot: authorship was never read, so the claim
-/// could not be told from the thing's own (rule 130).
-#[tokio::test]
-async fn a_capture_with_no_job_is_refused_when_the_bot_of_its_run_cannot_be_read() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-jobless-run-unread").await;
-    crate::testing::open_seam(&writer, &store).await;
-    // The sessions State cannot be lent, so the read of the run's bot fails.
-    let memory = Arc::new(
-        jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
-            .serialised_by(writer.serial())
-            .with_run_bots(jojobot_domain::log::claims::job::run_bots_over(Some(
-                jojobot_domain::log::testing::unlent_door("sessions"),
-            ))),
-    );
-    let mut fact = NewFact::about(
-        EntityId("person:homer".into()),
-        "written in a run",
-        date(2026, 4, 19),
-    );
-    fact.session = Some("run-x".into());
-    let answer = writer.run(async move { memory.capture(fact).await }).await;
-    assert!(
-        matches!(&answer, Err(jojobot_domain::memory::MemoryError::Store(_))),
-        "a store error names the read that failed: {answer:?}"
-    );
-    writer.drain().await;
-    server.stop().await;
-}
-
-/// **A served capture whose run cannot be read is refused.** The job the verbs
-/// carry asks the sessions which bot a run belongs to; a failed read is no run
-/// with no bot, so the claim is not decided as the thing's own (rule 130).
-#[tokio::test]
-async fn a_capture_with_a_job_is_refused_when_the_sessions_cannot_name_its_run() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-sessions-down").await;
-    let memory = declared(&writer, &store).await;
-    // The sessions State cannot be lent, so the read of a run fails as a read does.
-    let sessions = jojobot_domain::log::testing::unlent_door("sessions");
-    let job = CaptureJob::new(
-        &Actor::Bot(EntityId("person:homer".into())),
-        Some(sessions),
-        Arc::new(|_, _| {
-            Some(jojobot_domain::log::claims::ClaimSize {
-                size: 1,
-                room: usize::MAX,
-                row: None,
-            })
-        }),
-        None,
-    );
-    let mut fact = NewFact::about(
-        EntityId("person:homer".into()),
-        "written in a run",
-        date(2026, 4, 19),
-    );
-    fact.session = Some("sb01".into());
-    // A claim on a connection edge could be a thought, so the run is asked about.
-    fact.edge = Some(jojobot_domain::memory::Edge::new(
-        jojobot_domain::memory::EdgeShape::Connection,
-        EntityId("person:homer".into()),
-    ));
-    let answer = within(job, writer.run(async move { memory.capture(fact).await })).await;
-    assert!(
-        matches!(&answer, Err(jojobot_domain::memory::MemoryError::Store(why)) if why.contains("sb01")),
-        "the failed read names the run: {answer:?}"
-    );
-    writer.drain().await;
-    server.stop().await;
-}
-
 /// **A bot's write is filed under the id the bot is filed under**, never under the
 /// handle it wore at the write, so a rename of the bot does not change whose write
 /// it was (rule 268).
@@ -587,9 +513,9 @@ async fn filed_in_a_run_of_homer(
     fact: NewFact,
     actor: Actor,
 ) -> Option<Actor> {
-    let mut job = CaptureJob::new(
+    crate::testing::start_run(writer, "sb01", "person:homer").await;
+    let job = CaptureJob::new(
         &actor,
-        None,
         Arc::new(|_, _| {
             Some(jojobot_domain::log::claims::ClaimSize {
                 size: 1,
@@ -599,14 +525,6 @@ async fn filed_in_a_run_of_homer(
         }),
         None,
     );
-    job.run_bots = Arc::new(|runs| {
-        Box::pin(async move {
-            Ok(runs
-                .into_iter()
-                .map(|run| (run, EntityId("person:homer".into())))
-                .collect())
-        })
-    });
     within(
         job,
         writer.run(async move {
@@ -694,7 +612,6 @@ async fn the_request_a_measure_sees_carries_the_moment_of_the_write() {
                     recorded.lock().unwrap().push(request.draft.moment);
                     fits()
                 }),
-                None,
                 at(),
             )
             .await
@@ -731,7 +648,6 @@ fn job_as(actor: Actor) -> CaptureJob {
         }),
         size: Arc::new(|_, _| None),
         measure: Arc::new(|_, _, _| fits()),
-        run_bots: Arc::new(|_| Box::pin(async { Ok(BTreeMap::new()) })),
     }
 }
 
@@ -1015,60 +931,15 @@ async fn the_boot_is_asked_only_of_a_write_that_could_grow_it() {
     server.stop().await;
 }
 
-/// **Which bot a run belongs to is asked of a write that could be a thought**,
-/// with the runs that first wrote the claims on its subject; a write that draws
-/// no `connection` edge asks nothing.
+/// **A write that could be a thought carries the bot of each run behind it**: the
+/// sessions State names the run that first wrote a claim on the subject. A write
+/// that draws no `connection` edge reads no run.
 #[tokio::test]
-async fn the_runs_of_a_subject_are_asked_of_a_write_that_could_be_a_thought() {
-    let (_scratch, mut server, store, _pool, writer) = world("capture-job-run-bots").await;
-    let memory = declared(&writer, &store).await;
-    let asked: Arc<Mutex<Vec<Vec<RunId>>>> = Arc::default();
-    let job = {
-        let asked = Arc::clone(&asked);
-        CaptureJob {
-            run_bots: Arc::new(move |runs| {
-                asked.lock().unwrap().push(runs);
-                Box::pin(async { Ok(BTreeMap::new()) })
-            }),
-            ..job()
-        }
-    };
-    let capture = |fact: NewFact| {
-        let memory = Arc::clone(&memory);
-        within(
-            job.clone(),
-            writer.run(async move { memory.capture(fact).await }),
-        )
-    };
-    let plain = NewFact::about(EntityId("bot:alpha".into()), "a note", date(2026, 4, 19));
-    assert!(matches!(capture(plain).await, Ok(Guarded::Written(_))));
-    assert!(
-        asked.lock().unwrap().is_empty(),
-        "a plain write asks nothing"
-    );
-    let thought = NewFact {
-        edge: Some(jojobot_domain::memory::Edge {
-            shape: jojobot_domain::memory::EdgeShape::Connection,
-            object: EntityId("person:homer".into()),
-        }),
-        ..NewFact::about(EntityId("bot:alpha".into()), "a thought", date(2026, 4, 19))
-    };
-    assert!(matches!(capture(thought).await, Ok(Guarded::Written(_))));
-    assert_eq!(
-        *asked.lock().unwrap(),
-        [vec![RunId("run-x".into())]],
-        "the run that first wrote a claim on the subject is asked about"
-    );
-    writer.drain().await;
-    server.stop().await;
-}
-
-/// **The bot a callback names for a run is the door's**: the map the job is handed
-/// is the map `prepare` decides with, not only a question that was asked.
-#[tokio::test]
-async fn the_bots_a_callback_names_for_runs_reach_the_door() {
-    let (_scratch, mut server, _store, pool, writer) = world("capture-job-runs-door").await;
-    let admitted = {
+async fn a_write_that_could_be_a_thought_carries_the_bots_of_the_runs_behind_it() {
+    let (_scratch, mut server, store, pool, writer) = world("capture-job-runs-door").await;
+    crate::testing::open_seam(&writer, &store).await;
+    crate::testing::start_run(&writer, "run-x", "bot:alpha").await;
+    let (plain, thought) = {
         let pool = pool.clone();
         writer
             .run(async move {
@@ -1079,36 +950,40 @@ async fn the_bots_a_callback_names_for_runs_reach_the_door() {
                         jojobot_domain::memory::EdgeShape::Connection,
                         "person:homer".into(),
                     )),
-                    ..request("bot:alpha", "r1")
+                    ..request("bot:alpha", "r2")
                 };
-                let run_bots: Arc<jojobot_domain::log::claims::job::RunBotsMeasure> =
-                    Arc::new(|runs| {
-                        Box::pin(async move {
-                            Ok(runs
-                                .into_iter()
-                                .map(|run| (run, EntityId("bot:alpha".into())))
-                                .collect())
-                        })
-                    });
-                admit(
+                let plain = admit(
                     &seam,
-                    Box::new(move |_, _| Ok(thought)),
+                    Box::new(move |_, _| Ok(request("bot:alpha", "r1"))),
                     Box::new(|_, _| fits()),
-                    Some(run_bots),
                     at(),
                 )
                 .await
-                .unwrap()
+                .unwrap();
+                let thought = admit(
+                    &seam,
+                    Box::new(move |_, _| Ok(thought)),
+                    Box::new(|_, _| fits()),
+                    at(),
+                )
+                .await
+                .unwrap();
+                (plain, thought)
             })
             .await
     };
-    let Ok(admission) = admitted else {
-        panic!("the thought is admitted");
+    let (Ok(plain), Ok(thought)) = (plain, thought) else {
+        panic!("both writes are admitted");
     };
     assert_eq!(
-        admission.request.door.runs,
+        plain.request.door.runs,
+        BTreeMap::new(),
+        "a plain write reads no run"
+    );
+    assert_eq!(
+        thought.request.door.runs,
         BTreeMap::from([(RunId("run-x".into()), EntityId("bot:alpha".into()))]),
-        "the door carries the bot the callback named for the run"
+        "the door carries the bot of the run that first wrote a claim on the subject"
     );
     writer.drain().await;
     server.stop().await;
@@ -1190,7 +1065,6 @@ async fn declared(
     crate::testing::open_seam(writer, pool).await;
     Arc::new(
         jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
-            .serialised_by(writer.serial())
-            .with_run_bots(crate::follower::served_run_bots(writer)),
+            .serialised_by(writer.serial()),
     )
 }

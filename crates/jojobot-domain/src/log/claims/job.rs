@@ -1,7 +1,7 @@
 //! **What a capture hands the writer's job.** Functions called inside the writer's
 //! job against the State it holds: one fills the door (the writer's grants, runs
 //! and ageing, and the owned keys of the subject's kind), one renders the sizes of
-//! the request, one weighs a bot's boot, one tells which bot a run belongs to. The
+//! the request, one weighs a bot's boot. The
 //! port's `capture` still takes only the claim; these travel beside it on the
 //! call's context, as the request does, so the claim's path through every wrapper
 //! of the port is unchanged.
@@ -12,7 +12,7 @@
 //! read serves it and the weight of a boot, are passed in.
 //!
 //! The old store capture route is gone. A capture with no job is decided under
-//! the job `jobless_for` builds in `writes_handle.rs`.
+//! the job [`jobless_job`](super::capture_write::jobless_job) builds.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use super::{CaptureRequest, ClaimSize, Door, Measures, State};
 use crate::actor::Actor;
 use crate::log::RunId;
 use crate::log::projection::FamilyView;
-use crate::memory::{Fact, MemoryError, NewFact, types::DeclaredType};
+use crate::memory::{EntityId, Fact, MemoryError, NewFact, types::DeclaredType};
 
 /// Fills the door for `fact` from the held State and the declarations in force.
 pub type FillDoor =
@@ -29,26 +29,6 @@ pub type FillDoor =
 
 /// Renders the sizes of the request for `fact` as an answer would carry them.
 pub type Measure = dyn Fn(FamilyView<'_>, &NewFact, &CaptureRequest) -> Measures + Send + Sync;
-
-/// **Which bot each run belongs to**, from the sessions the process holds. Called
-/// with the runs that first wrote the claims on the subject and the run the
-/// request is written in, only for a write that could be a thought
-/// ([`CaptureRequest::could_be_a_thought`]). It reaches no write.
-///
-/// TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then, and the door reads the image.
-pub type RunBotsMeasure = dyn Fn(
-        Vec<crate::log::RunId>,
-    ) -> std::pin::Pin<
-        Box<
-            dyn Future<
-                    Output = Result<
-                        std::collections::BTreeMap<crate::log::RunId, crate::memory::EntityId>,
-                        crate::memory::MemoryError,
-                    >,
-                > + Send,
-        >,
-    > + Send
-    + Sync;
 
 /// **The size of a claim as a read would serve it, and the room one answer has for
 /// it**, or `None` for a thing the State does not hold. Pure. It is the answer's
@@ -74,7 +54,6 @@ pub struct CaptureJob {
     /// The size measure the job was built with: an edit asks it directly.
     pub size: Arc<SizeMeasure>,
     pub measure: Arc<Measure>,
-    pub run_bots: Arc<RunBotsMeasure>,
 }
 
 impl CaptureJob {
@@ -83,15 +62,10 @@ impl CaptureJob {
     /// **The door names no owned key and no revoked owner**, because no stored row
     /// binds an object to an app yet; the build that adds the rows (9.3.3 to
     /// 9.3.5) fills both here. The ageing cutoff the caller worked out is carried
-    /// on the claim. A job with no `sessions` names no bot for any run. The
+    /// on the claim. The
     /// default measure weighs no boot: a write that stars a rule or sets a seat
     /// count is the verb's, and the engine's own writes are neither.
-    pub fn new(
-        actor: &Actor,
-        sessions: Option<crate::log::command::Log>,
-        size: Arc<SizeMeasure>,
-        measure: Option<Arc<Measure>>,
-    ) -> Self {
+    pub fn new(actor: &Actor, size: Arc<SizeMeasure>, measure: Option<Arc<Measure>>) -> Self {
         let door_actor = actor.clone();
         Self {
             actor: actor.clone(),
@@ -113,53 +87,31 @@ impl CaptureJob {
                     boot_floor: None,
                 })
             }),
-            run_bots: run_bots_over(sessions),
         }
     }
 }
 
-/// **Which bot each run belongs to, read from the sessions State.** A run no card
-/// answers to names nobody, and a lookup with no `sessions` names nobody for any run.
-/// The capture job and the served handle both ask this one lookup.
-pub fn run_bots_over(sessions: Option<crate::log::command::Log>) -> Arc<RunBotsMeasure> {
-    Arc::new(move |runs| {
-        let sessions = sessions.clone();
-        Box::pin(async move {
-            let mut bots = std::collections::BTreeMap::new();
-            let Some(sessions) = sessions else {
-                return Ok(bots);
-            };
-            for run in runs {
-                // A run no card answers to names nobody. A read that fails
-                // refuses the write: a run whose bot was never read is not
-                // a run with no bot (rule 130).
-                let read = sessions.read(|view| {
-                    crate::log::sessions::run_named(view.sessions, &run.0)
-                        .map(|found| found.and_then(|found| view.claims.handle(&found.bot)))
-                });
-                match read {
-                    Some(Ok(Some(bot))) => {
-                        bots.insert(run, bot);
-                    }
-                    Some(Ok(None)) => {}
-                    Some(Err(error)) => {
-                        return Err(crate::memory::MemoryError::Store(format!(
-                            "the bot of the run {} could not be read: {error}",
-                            run.0
-                        )));
-                    }
-                    None => {
-                        return Err(crate::memory::MemoryError::Store(format!(
-                            "the bot of the run {} could not be read: the sessions \
-                             State is not available",
-                            run.0
-                        )));
-                    }
-                }
-            }
-            Ok(bots)
-        })
-    })
+/// **Which bot each run belongs to, read from the sessions State** at the position
+/// the claims are read at. A run no card answers to names nobody. A read that fails
+/// refuses the write: a run whose bot was never read is not a run with no bot
+/// (rule 130).
+pub fn run_bots(
+    view: &FamilyView<'_>,
+    runs: impl IntoIterator<Item = RunId>,
+) -> Result<std::collections::BTreeMap<RunId, EntityId>, MemoryError> {
+    let mut bots = std::collections::BTreeMap::new();
+    for run in runs {
+        let found = crate::log::sessions::run_named(view.sessions, &run.0).map_err(|error| {
+            MemoryError::Store(format!(
+                "the bot of the run {} could not be read: {error}",
+                run.0
+            ))
+        })?;
+        if let Some(bot) = found.and_then(|found| view.claims.handle(&found.bot)) {
+            bots.insert(run, bot);
+        }
+    }
+    Ok(bots)
 }
 
 /// **A job for the cases that run a store**: the same constructor, with a size
@@ -171,7 +123,6 @@ pub fn run_bots_over(sessions: Option<crate::log::command::Log>) -> Arc<RunBotsM
 pub fn test_job(actor: &Actor) -> CaptureJob {
     CaptureJob::new(
         actor,
-        None,
         Arc::new(|state, claim| {
             let home = match claim {
                 SizeOf::New(new) => &new.subject,
@@ -253,7 +204,6 @@ mod tests {
             door: Arc::new(|_, _, _| Err(MemoryError::Store("no door in this case".into()))),
             size: Arc::new(|_, _| None),
             measure: Arc::new(|_, _, _| Measures::default()),
-            run_bots: Arc::new(|_| Box::pin(async { Ok(Default::default()) })),
         }
     }
 
@@ -272,7 +222,7 @@ mod tests {
     /// the run and the ageing of the claim, and no owned key or revoked owner.
     #[test]
     fn a_job_from_the_constructor_fills_the_door_from_the_call() {
-        let job = CaptureJob::new(&Actor::Operator, None, Arc::new(|_, _| None), None);
+        let job = CaptureJob::new(&Actor::Operator, Arc::new(|_, _| None), None);
         let door = (job.door)(&State::default(), &[], &fact()).expect("a door");
         assert_eq!(door.actor, Actor::Operator);
         assert_eq!(door.run, Some(RunId("run-a".into())));
@@ -281,9 +231,9 @@ mod tests {
     }
 
     /// **The two parts passed in are the job's measure and boot**, and a job with
-    /// no sessions and no boot names no bot and weighs nothing.
-    #[tokio::test]
-    async fn the_parts_passed_in_are_what_the_job_measures_and_weighs() {
+    /// no boot weighs nothing.
+    #[test]
+    fn the_parts_passed_in_are_what_the_job_measures_and_weighs() {
         let size = ClaimSize {
             size: 7,
             room: 9,
@@ -299,7 +249,6 @@ mod tests {
         let weight = heavy.clone();
         let job = CaptureJob::new(
             &Actor::Operator,
-            None,
             Arc::new(move |_, _| Some(wanted.clone())),
             Some(Arc::new(move |_, _, _| Measures {
                 claim: Some(ClaimSize {
@@ -320,14 +269,7 @@ mod tests {
         let measures = measured(&job, &State::default(), &fact(), &request);
         assert_eq!(measures.claim, Some(size));
         assert_eq!(measures.boot_floor, Some(heavy));
-        assert!(
-            (job.run_bots)(vec![RunId("run-a".into())])
-                .await
-                .expect("the runs are read")
-                .is_empty()
-        );
-
-        let bare = CaptureJob::new(&Actor::Operator, None, Arc::new(|_, _| None), None);
+        let bare = CaptureJob::new(&Actor::Operator, Arc::new(|_, _| None), None);
         assert_eq!(
             measured(&bare, &State::default(), &fact(), &request).boot_floor,
             None

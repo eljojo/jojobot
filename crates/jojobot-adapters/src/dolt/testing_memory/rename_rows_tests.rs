@@ -96,7 +96,6 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
     let job = || {
         CaptureJob::new(
             &Actor::Operator,
-            None,
             Arc::new(|_, _| {
                 Some(ClaimSize {
                     size: 1,

@@ -2839,49 +2839,49 @@ async fn merge_of_two_lists_keeps_each_order_through_the_writes_handle() {
     );
 }
 
-/// **A merge asks the run lookup of the handle for the runs behind the duplicate.**
-/// The claim of the duplicate was first written in a run, so the merge asks which bot
-/// that run belongs to, and a handle with no lookup asks nobody.
+/// **A merge reads the bot of each run behind the duplicate's claims.** The thought on
+/// the duplicate was written in a run of a third bot, so it takes no seat in the
+/// survivor's room, which holds none. A merge that read no run would count it and be
+/// refused.
 #[tokio::test]
-async fn merge_asks_the_run_lookup_for_the_runs_behind_the_duplicate() {
+async fn merge_reads_the_bots_of_the_runs_behind_the_duplicate() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::RunId;
     use jojobot_domain::log::claims::Writes;
+    use jojobot_domain::log::command::Log;
+    use jojobot_domain::memory::{Edge, EdgeShape};
 
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    for (handle, badge) in [("person:lisa", "badge-1"), ("person:marge", "badge-2")] {
+    for (handle, badge) in [
+        ("bot:otto", "badge-0"),
+        ("bot:lisa", "badge-1"),
+        ("bot:marge", "badge-2"),
+    ] {
         seam.submit(vec![], creating(&seam, handle, badge), at(1))
             .await
             .expect("the thing commits");
     }
-    let asked: Arc<std::sync::Mutex<Vec<RunId>>> = Arc::default();
-    let sink = asked.clone();
-    let lookup: Arc<jojobot_domain::log::claims::job::RunBotsMeasure> = Arc::new(move |runs| {
-        sink.lock().expect("the sink").extend(runs);
-        Box::pin(async { Ok(std::collections::BTreeMap::new()) })
-    });
-    let writes = Writes::over_log(
-        Arc::new(crate::ledger_seam::SeamPort(seam.clone())),
-        Clock::Real,
-    )
-    .with_run_bots(lookup);
-    let (lisa, marge) = (
-        EntityId("person:lisa".into()),
-        EntityId("person:marge".into()),
-    );
+    let port = Arc::new(crate::ledger_seam::SeamPort(seam.clone()));
+    let writes = Writes::over_log(port.clone(), Clock::Real);
+    let (lisa, marge) = (EntityId("bot:lisa".into()), EntityId("bot:marge".into()));
     let day = jiff::civil::date(2026, 11, 1);
-    let mut claim = NewFact::about(marge.clone(), "likes jazz", day);
-    claim.session = Some("run-one".into());
-    writes
-        .capture(claim)
-        .await
-        .expect("captured")
-        .written()
-        .expect("admitted");
-
-    // The capture asked for its own run; only what the merge asks is measured.
-    asked.lock().expect("the sink").clear();
+    let mut ceiling = NewFact::about(lisa.clone(), "room for none", day);
+    ceiling.fields = [("thought_capacity".to_string(), "0".to_string())].into();
+    ceiling.sets = ["thought_capacity".to_string()].into();
+    let mut thought = NewFact::about(marge.clone(), "likes jazz", day);
+    thought.session = Some("run-one".into());
+    thought.edge = Some(Edge::new(EdgeShape::Connection, lisa.clone()));
+    for claim in [ceiling, thought] {
+        writes
+            .capture(claim)
+            .await
+            .expect("captured")
+            .written()
+            .expect("admitted");
+    }
+    // The run starts after the claim was written, so the claim's first writer names no
+    // bot and only the sessions State can.
+    crate::testing::start_run_over(Log::new(port, "sessions"), "run-one", "bot:otto").await;
 
     writes
         .merge(
@@ -2894,12 +2894,6 @@ async fn merge_asks_the_run_lookup_for_the_runs_behind_the_duplicate() {
         )
         .await
         .expect("the merge commits");
-
-    assert_eq!(
-        asked.lock().expect("the sink").as_slice(),
-        [RunId("run-one".into())],
-        "the merge asked for the run that first wrote the claim of the duplicate"
-    );
 }
 
 /// **The merge of a role clears the heartbeat home of the folded role, after the

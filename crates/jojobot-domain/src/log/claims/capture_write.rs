@@ -86,10 +86,9 @@ pub async fn request_of(
     view: &impl StateView,
     build: Build<'_>,
     measure: Measure<'_>,
-    run_bots: Option<Arc<job::RunBotsMeasure>>,
     at: Timestamp,
 ) -> Result<CaptureRequest, MemoryError> {
-    let mut request = view.families(|view| {
+    view.families(|view| {
         let state = view.claims;
         let declared = state.declared_types();
         let mut request = build(state, &declared)?;
@@ -97,27 +96,21 @@ pub async fn request_of(
         // decides it hands the State a claim that already has one.
         request.draft.moment = Some(at);
         request.door.measures = measure(view, &request);
-        Ok::<_, MemoryError>(request)
-    })??;
-    // **Which bot each run belongs to is asked of a write that could be a thought,
-    // and of a write made in a run that names no bot**, for the runs that first
-    // wrote the claims on its subject and the run it is written in.
-    // TEMPORARY(9.3.6) `q-936-sessions-as-events`: sessions reach the log then.
-    let names_no_bot = request.door.run.is_some()
-        && !matches!(
-            request.door.actor,
-            crate::actor::Actor::Bot(_) | crate::actor::Actor::App(_)
-        );
-    if (request.could_be_a_thought() || names_no_bot)
-        && let Some(run_bots) = &run_bots
-    {
-        let mut runs = view.view(|state| state.first_runs_on(&request.subject))?;
-        runs.extend(request.door.run.clone());
-        if !runs.is_empty() {
-            request.door.runs = run_bots(runs.into_iter().collect()).await?;
+        // **Which bot each run belongs to is read for a write that could be a thought,
+        // and for a write made in a run that names no bot**, for the runs that first
+        // wrote the claims on its subject and the run it is written in.
+        let names_no_bot = request.door.run.is_some()
+            && !matches!(
+                request.door.actor,
+                crate::actor::Actor::Bot(_) | crate::actor::Actor::App(_)
+            );
+        if request.could_be_a_thought() || names_no_bot {
+            let mut runs = state.first_runs_on(&request.subject);
+            runs.extend(request.door.run.clone());
+            request.door.runs = job::run_bots(&view, runs)?;
         }
-    }
-    Ok(request)
+        Ok::<_, MemoryError>(request)
+    })?
 }
 
 /// **What a decision staged**: the events to append.
@@ -255,7 +248,6 @@ pub async fn request_of_fact(
 ) -> Result<CaptureRequest, MemoryError> {
     let record = job::fresh_record();
     let (door, measure) = (Arc::clone(&job.door), Arc::clone(&job.measure));
-    let run_bots = Some(Arc::clone(&job.run_bots));
     request_of(
         view,
         Box::new(move |state, declared| {
@@ -278,7 +270,6 @@ pub async fn request_of_fact(
             Ok(CaptureRequest::of_fact(fact, record, route, door))
         }),
         Box::new(move |view, request| measure(view, fact, request)),
-        run_bots,
         at,
     )
     .await
@@ -301,7 +292,6 @@ pub async fn admit_fact(
 pub fn jobless_job(actor: &crate::actor::Actor) -> CaptureJob {
     CaptureJob::new(
         actor,
-        None,
         Arc::new(|_, _| {
             Some(super::ClaimSize {
                 size: 0,

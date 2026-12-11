@@ -28,12 +28,7 @@ fn size_measure(clock: &Clock) -> Arc<SizeMeasure> {
 /// itself (rule 731); the engine stars no rule and sets no seat count, so it
 /// weighs no boot.
 pub fn engine_capture_job(clock: &Clock) -> CaptureJob {
-    CaptureJob::new(
-        &Actor::System("jojobot".into()),
-        None,
-        size_measure(clock),
-        None,
-    )
+    CaptureJob::new(&Actor::System("jojobot".into()), size_measure(clock), None)
 }
 
 impl Jojobot {
@@ -42,7 +37,6 @@ impl Jojobot {
         let (clock, skills) = (*self.clock(), self.skills);
         CaptureJob::new(
             actor,
-            Some(self.session_log.clone()),
             size_measure(self.clock()),
             Some(Arc::new(move |view, new, request| Measures {
                 claim: Jojobot::measure_claim(view.claims, SizeOf::New(new), clock.now()),
