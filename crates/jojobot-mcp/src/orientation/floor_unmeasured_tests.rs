@@ -394,3 +394,71 @@ async fn a_capture_measured_over_unreadable_claims_says_the_floor_was_not_measur
         reads.block_layers()
     );
 }
+
+/// **A capture through the former handle of a renamed bot, whose boot the roster does not list
+/// under that handle, says the floor was not measured.** The bot's claims read through either
+/// handle, so the claims read succeeds and only the floor itself comes back absent; the answer
+/// still names the handle the claim was written through.
+/// Sabotage: drop the note the absent floor leaves on the collector.
+#[tokio::test]
+async fn a_capture_through_a_former_handle_says_the_floor_was_not_measured() {
+    use jojobot_domain::memory::NewFact;
+    use rmcp::handler::server::wrapper::Parameters;
+    use std::sync::Arc;
+
+    let (healthy, _) = handler_staged();
+    make_bot(&healthy, "gamma").await;
+    let renamed = json_of(
+        &healthy
+            .rename_entity(Parameters(crate::memory::rename_entity::RenameEntityArgs {
+                request_id: None,
+                handle: "bot:gamma".into(),
+                to: "bot:epsilon".into(),
+                parent: None,
+                recorded_at: None,
+                override_token: None,
+                override_reason: None,
+                sid: Some(writing_as(&healthy)),
+            }))
+            .await
+            .expect("rename answers"),
+    );
+    assert_ne!(renamed["status"], "blocked", "{renamed}");
+
+    let today = healthy.clock().today_in(&jiff::tz::TimeZone::UTC);
+    let now = healthy.clock().now();
+    let measure = async |handle: &str| {
+        let mut new = NewFact::about(
+            jojobot_domain::memory::EntityId(handle.into()),
+            "Label the rack.",
+            today,
+        );
+        new.fields = [("starred".to_string(), "true".to_string())].into();
+        let reads = Arc::new(crate::memory::reads_left::ReadsLeft::default());
+        let job = healthy.capture_job(
+            &jojobot_domain::actor::Actor::Bot(gamma()),
+            Arc::clone(&reads),
+        );
+        let state = healthy
+            .session_log
+            .read(|view| view.to_owned())
+            .expect("the decision's State");
+        let request =
+            jojobot_domain::log::claims::capture_write::request_of_fact(&state, &new, &job, now)
+                .await
+                .expect("the capture request");
+        (request.door.measures.boot_floor.is_some(), reads)
+    };
+
+    let (weighed, reads) = measure("bot:epsilon").await;
+    assert!(weighed, "the current handle's boot is weighed");
+    assert!(
+        reads.block_layers().is_empty(),
+        "{:?}",
+        reads.block_layers()
+    );
+
+    let (weighed, reads) = measure("bot:gamma").await;
+    assert!(!weighed, "a handle the roster does not list weighs no boot");
+    assert!(names_gamma_unmeasured(&reads), "{:?}", reads.block_layers());
+}
