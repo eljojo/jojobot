@@ -65,39 +65,9 @@ pub(crate) const HELD_CHANGED: &str = "held_changed";
 
 /// An internal mark, consumed before the answer reaches the transport.
 const SEARCH_ANSWER: &str = "jojobot/search-answer";
-/// The caller asked for what it holds served whole (`reship: true`).
-#[cfg(test)]
-const RESHIP: &str = "jojobot/reship";
-
-/// The answer is one the held pass may collapse: its verb publishes `reship`.
-#[cfg(test)]
-const COLLAPSIBLE: &str = "jojobot/collapsible";
-
-#[cfg(test)]
-const VERB: &str = "jojobot/collapse-verb";
-
 /// **The verbs whose answers may collapse**: those that publish `reship`, so a
 /// collapsed answer always has a call that returns it whole.
 const OFFERS_RESHIP: [&str; 3] = ["recall", "search", "list_entities"];
-
-/// Mark the answer of `verb` for the held pass: a verb that publishes `reship` is
-/// collapsible, and one whose caller sent `reship: true` is served whole. The
-/// dispatch reads the argument once for every verb.
-#[cfg(test)]
-pub(crate) fn mark_call(answered: &mut CallToolResponse, verb: &str, reship: bool) {
-    let CallToolResponse::Complete(result) = answered else {
-        return;
-    };
-    let meta = &mut result.meta.get_or_insert_with(Default::default).0;
-    #[cfg(any(test, feature = "testing"))]
-    meta.insert(VERB.into(), verb.into());
-    if reship {
-        meta.insert(RESHIP.into(), Value::Bool(true));
-    }
-    if OFFERS_RESHIP.contains(&verb) {
-        meta.insert(COLLAPSIBLE.into(), Value::Bool(true));
-    }
-}
 
 /// Refused searches defer unrelated news just as successful searches do.
 pub(crate) fn search_answer(mut result: Answer) -> Answer {
@@ -141,49 +111,6 @@ pub(crate) fn native_call_marks(answer: &mut Answer, verb: &str, reship: bool) -
         collapsible: OFFERS_RESHIP.contains(&verb),
         #[cfg(any(test, feature = "testing"))]
         verb: verb.to_string(),
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn take_marks(result: &mut CallToolResult) -> HeldMarks {
-    #[cfg(any(test, feature = "testing"))]
-    let verb = result
-        .meta
-        .as_mut()
-        .and_then(|meta| meta.0.remove(VERB))
-        .and_then(|value| value.as_str().map(str::to_string))
-        .unwrap_or_else(|| "unknown".into());
-    let versions = result
-        .meta
-        .as_mut()
-        .and_then(|meta| meta.0.remove(ENTITY_VERSIONS))
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default();
-    let search = result
-        .meta
-        .as_mut()
-        .and_then(|meta| meta.0.remove(SEARCH_ANSWER))
-        .is_some();
-    let reship = result
-        .meta
-        .as_mut()
-        .and_then(|meta| meta.0.remove(RESHIP))
-        .is_some();
-    let collapsible = result
-        .meta
-        .as_mut()
-        .and_then(|meta| meta.0.remove(COLLAPSIBLE))
-        .is_some();
-    if result.meta.as_ref().is_some_and(|meta| meta.0.is_empty()) {
-        result.meta = None;
-    }
-    HeldMarks {
-        versions,
-        search,
-        reship,
-        collapsible,
-        #[cfg(any(test, feature = "testing"))]
-        verb,
     }
 }
 
@@ -985,11 +912,12 @@ mod tests {
             &self,
             answered: &mut CallToolResponse,
             sid: Option<&str>,
+            verb: &str,
+            reship: bool,
         ) {
             let CallToolResponse::Complete(result) = answered else {
                 return;
             };
-            let marks = take_marks(result);
             let Ok(Some(caller)) = self.caller(sid) else {
                 return;
             };
@@ -1009,12 +937,16 @@ mod tests {
             if !body.is_object() {
                 return;
             }
+            let mut native = Answer::new(body, Vec::new());
+            native.meta = result.meta.take();
+            let marks = native_call_marks(&mut native, verb, reship);
+            result.meta = native.meta.take();
             let (finish, receipt) = self
-                .sample_held_changed(&body, caller.sid.as_str(), marks)
+                .sample_held_changed(&native.candidates(), caller.sid.as_str(), marks)
                 .await
                 .finish();
             let body = crate::answer::compose::compose(
-                &crate::Answer::new(body, Vec::new()).with_finisher(Some(&finish)),
+                &native.with_finisher(Some(&finish)),
                 crate::settings::budget(),
                 &Default::default(),
             )
@@ -1217,7 +1149,7 @@ mod tests {
         .await;
         let mut unrelated = answered(serde_json::json!({"status": "ok"}));
         jojobot
-            .add_held_changed(&mut unrelated, Some(&reader))
+            .add_held_changed(&mut unrelated, Some(&reader), "unknown", false)
             .await;
         let body = body_in(&unrelated);
         assert!(
@@ -2184,24 +2116,25 @@ mod tests {
     #[tokio::test]
     async fn collapse_guard_catches_a_changed_part_at_an_unchanged_version() {
         fn answer(prose: &str) -> CallToolResponse {
-            let mut answered =
-                CallToolResponse::from(CallToolResult::success(vec![ContentBlock::text(
-                    serde_json::json!({"objects":[{
-                        "id":"person:homer", "name":"Homer", "prose":prose
-                    }]})
-                    .to_string(),
-                )]));
-            mark_call(&mut answered, "recall", false);
-            answered
+            CallToolResponse::from(CallToolResult::success(vec![ContentBlock::text(
+                serde_json::json!({"objects":[{
+                    "id":"person:homer", "name":"Homer", "prose":prose
+                }]})
+                .to_string(),
+            )]))
         }
 
         let jojobot = handler();
         let sid = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
         ensure(&jojobot, "homer").await;
         let mut first = answer("received page");
-        jojobot.add_held_changed(&mut first, Some(&sid)).await;
+        jojobot
+            .add_held_changed(&mut first, Some(&sid), "recall", false)
+            .await;
         let mut same = answer("received page");
-        jojobot.add_held_changed(&mut same, Some(&sid)).await;
+        jojobot
+            .add_held_changed(&mut same, Some(&sid), "recall", false)
+            .await;
         let CallToolResponse::Complete(same) = same else {
             panic!("the unchanged control completes");
         };
@@ -2211,7 +2144,9 @@ mod tests {
         // store version stays put. The guard must catch the text it would hide.
         let caught = tokio::spawn(async move {
             let mut changed = answer("unreceived page");
-            jojobot.add_held_changed(&mut changed, Some(&sid)).await;
+            jojobot
+                .add_held_changed(&mut changed, Some(&sid), "recall", false)
+                .await;
         })
         .await
         .expect_err("the guard must catch unseen prose at the same version");
@@ -2266,7 +2201,9 @@ mod tests {
                 .collect::<Vec<_>>(),
         }));
         let before = board.reads();
-        jojobot.add_held_changed(&mut served, Some(&otto)).await;
+        jojobot
+            .add_held_changed(&mut served, Some(&otto), "unknown", false)
+            .await;
         assert_eq!(
             board.reads() - before,
             1,
@@ -2290,7 +2227,9 @@ mod tests {
         //    and finds that all four moved ───────────────────────────────────
         let mut quiet = answer(serde_json::json!({"status": "ok"}));
         let before = board.reads();
-        jojobot.add_held_changed(&mut quiet, Some(&otto)).await;
+        jojobot
+            .add_held_changed(&mut quiet, Some(&otto), "unknown", false)
+            .await;
         assert_eq!(
             board.reads() - before,
             ids.len() + 1,
@@ -2864,7 +2803,9 @@ mod tests {
         let mut served = answered(serde_json::json!({
             "claims": [{"address": claim, "content": "likes donuts", "provenance": "inference"}],
         }));
-        blind.add_held_changed(&mut served, Some(&otto)).await;
+        blind
+            .add_held_changed(&mut served, Some(&otto), "unknown", false)
+            .await;
 
         // Another session edits it.
         healthy
@@ -2880,7 +2821,9 @@ mod tests {
         // The second history read of the next answer fails, the first does not.
         counter.store(2, Ordering::SeqCst);
         let mut first = answered(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut first, Some(&otto)).await;
+        blind
+            .add_held_changed(&mut first, Some(&otto), "unknown", false)
+            .await;
         assert_eq!(counter.load(Ordering::SeqCst), 0, "the read failed");
         assert!(
             body_in(&first).get(HELD_CHANGED).is_none(),
@@ -2889,7 +2832,9 @@ mod tests {
 
         // The next answer reads again and names the edit.
         let mut next = answered(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut next, Some(&otto)).await;
+        blind
+            .add_held_changed(&mut next, Some(&otto), "unknown", false)
+            .await;
         let told = body_in(&next);
         assert_eq!(
             told[HELD_CHANGED][0]["address"], claim,
@@ -2919,7 +2864,9 @@ mod tests {
         let mut served = answered(serde_json::json!({
             "objects": [{"id": "person:homer", "name": "Homer"}],
         }));
-        blind.add_held_changed(&mut served, Some(&otto)).await;
+        blind
+            .add_held_changed(&mut served, Some(&otto), "unknown", false)
+            .await;
 
         let added = capture_ok(
             &healthy,
@@ -2933,7 +2880,9 @@ mod tests {
 
         counter.store(1, Ordering::SeqCst);
         let mut failed = answered(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut failed, Some(&otto)).await;
+        blind
+            .add_held_changed(&mut failed, Some(&otto), "unknown", false)
+            .await;
         assert_eq!(counter.load(Ordering::SeqCst), 0, "the read failed");
         assert!(
             body_in(&failed).get(HELD_CHANGED).is_none(),
@@ -2941,7 +2890,9 @@ mod tests {
         );
 
         let mut next = answered(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut next, Some(&otto)).await;
+        blind
+            .add_held_changed(&mut next, Some(&otto), "unknown", false)
+            .await;
         let told = body_in(&next);
         assert_eq!(told[HELD_CHANGED][0]["handle"], "person:homer", "{told}");
         assert_eq!(
@@ -2977,7 +2928,9 @@ mod tests {
         let other = as_bot(&healthy, "gamma");
         let mut served =
             answered(serde_json::json!({"objects": [{"id": "person:homer", "name": "Homer"}]}));
-        blind.add_held_changed(&mut served, Some(&otto)).await;
+        blind
+            .add_held_changed(&mut served, Some(&otto), "unknown", false)
+            .await;
         healthy
             .writes
             .archive_entity(&EntityId("person:homer".into()), "duplicate", Some(&other))
@@ -2985,7 +2938,9 @@ mod tests {
             .unwrap();
         armed.store(true, Ordering::SeqCst);
         let mut failed = answered(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut failed, Some(&otto)).await;
+        blind
+            .add_held_changed(&mut failed, Some(&otto), "unknown", false)
+            .await;
         assert_eq!(failures.load(Ordering::SeqCst), 1);
         assert_eq!(
             body_in(&failed)["held_changed"][0]["handle"],
@@ -2993,7 +2948,9 @@ mod tests {
         );
         assert_eq!(body_in(&failed)["held_changed"][0]["read"], false);
         let mut next = answered(serde_json::json!({"status": "ok"}));
-        blind.add_held_changed(&mut next, Some(&otto)).await;
+        blind
+            .add_held_changed(&mut next, Some(&otto), "unknown", false)
+            .await;
         assert_eq!(body_in(&next)["held_changed"][0]["handle"], "person:homer");
         assert_eq!(body_in(&next)["held_changed"][0]["archived"], true);
     }
@@ -3333,7 +3290,9 @@ mod tests {
         let mut served = answered(serde_json::json!({
             "messages": [{"id": id, "mailbox": "otto", "state": "new"}],
         }));
-        jojobot.add_held_changed(&mut served, Some(&otto)).await;
+        jojobot
+            .add_held_changed(&mut served, Some(&otto), "unknown", false)
+            .await;
 
         let other = crate::harness::as_bot(&jojobot, "otto");
         jojobot
@@ -3350,7 +3309,9 @@ mod tests {
         arm(&board);
         assert!(board.failure_pending(), "the failure is armed");
         let mut failed = answered(serde_json::json!({"status": "ok"}));
-        jojobot.add_held_changed(&mut failed, Some(&otto)).await;
+        jojobot
+            .add_held_changed(&mut failed, Some(&otto), "unknown", false)
+            .await;
         assert!(!board.failure_pending(), "the read failed");
         assert!(
             body_in(&failed).get(HELD_CHANGED).is_none(),
@@ -3358,7 +3319,9 @@ mod tests {
         );
 
         let mut next = answered(serde_json::json!({"status": "ok"}));
-        jojobot.add_held_changed(&mut next, Some(&otto)).await;
+        jojobot
+            .add_held_changed(&mut next, Some(&otto), "unknown", false)
+            .await;
         let told = body_in(&next);
         assert_eq!(told[HELD_CHANGED][0]["message"], id, "{told}");
         assert_eq!(told[HELD_CHANGED][0]["state"], "read", "{told}");
