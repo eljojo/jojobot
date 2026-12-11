@@ -1914,6 +1914,7 @@ fn bulk_review_receipt(body: &Value) {
         "crm",
         "boot",
         "parent",
+        "archived",
         "address",
         "claim",
         "subject",
