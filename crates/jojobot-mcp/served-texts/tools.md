@@ -735,7 +735,7 @@ kept on the claim.
 ```text
 **The token a refusal of this write carried**, sent again to land the write anyway.
 A write that finishes work while what it needs is unfinished is refused with one
-(rule 769); a rule a type declares carries one too while the rule is on.
+(rule 769).
 ```
 
 #### `capture` — argument `/inputSchema.provenance`
@@ -4758,7 +4758,7 @@ kept on the claim.
 ```text
 **The token a refusal of this edit carried**, sent again to land the edit anyway.
 An edit that finishes work while what it needs is unfinished is refused with one
-(rule 769); a rule a type declares carries one too while the rule is on.
+(rule 769).
 ```
 
 #### `update_fact` — argument `/inputSchema.provenance`

@@ -372,7 +372,7 @@ pub struct UpdateFactArgs {
     pub(crate) request_id: Option<String>,
     /// **The token a refusal of this edit carried**, sent again to land the edit anyway.
     /// An edit that finishes work while what it needs is unfinished is refused with one
-    /// (rule 769); a rule a type declares carries one too while the rule is on.
+    /// (rule 769).
     #[serde(default)]
     pub(crate) override_token: Option<String>,
     /// **Why the edit should land anyway**, sent beside `override_token`. The reason is
