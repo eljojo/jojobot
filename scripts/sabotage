@@ -74,7 +74,8 @@ record once it restores, and a later invocation that finds one left behind
 says so — the file, and the exact command that puts it back. `--gate` is the
 one place that refuses: the bar and a commit run it, and it exits 1 while this
 checkout holds a mutation nobody restored, a record whose kept copy is gone, or
-a record this tool cannot read.
+a record this tool cannot read. ⚠️ `git clean -fdx` and `-X` delete the records
+and the kept copies and leave a mutated file mutated.
 """
 
 import fcntl
@@ -253,16 +254,14 @@ def report_outstanding():
     """Runs first in every sabotage; it is a report, and it blocks nothing."""
     for target, kept, _, record in outstanding():
         if os.path.isfile(kept):
+            state = f"{target} is still mutated from a run that never restored it"
             then = f"Put it back with: {shlex.join(['cp', kept, target])}"
         else:
-            then = (
-                f"Its kept copy {kept} is gone: check the file, then remove the "
-                f"record with: {shlex.join(['rm', record])}"
-            )
+            state = f"{target} may still be mutated, because its kept copy {kept} is gone"
+            then = f"Check the file, then remove the record with: {shlex.join(['rm', record])}"
         print(
-            f"SABOTAGE OUTSTANDING: {target} is still mutated from a run that never "
-            f"restored it — an earlier sabotage was killed outright rather than ended. "
-            f"{then}",
+            f"SABOTAGE OUTSTANDING: {state} — an earlier sabotage was killed outright "
+            f"rather than ended. {then}",
             flush=True,
         )
 
@@ -274,14 +273,16 @@ def gate():
     left = list(outstanding())
     for target, kept, old, record in left:
         if os.path.isfile(kept):
+            state = f"A sabotage left {target} changed."
             then = f"Restore it with:\n{shlex.join(['cp', kept, target])}"
         else:
+            state = f"A sabotage may have left {target} changed: its kept copy {kept} is gone."
             then = (
-                f"Its kept copy {kept} is gone. Put that text back if it is not there, "
-                f"then remove the record with:\n{shlex.join(['rm', record])}"
+                "Put that text back if it is not there, then remove the record with:\n"
+                f"{shlex.join(['rm', record])}"
             )
         print(
-            f"A sabotage left {target} changed.\n"
+            f"{state}\n"
             f"The replaced text was {json.dumps(old)}.\n"
             f"{then}"
         )

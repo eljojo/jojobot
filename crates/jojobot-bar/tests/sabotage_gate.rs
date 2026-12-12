@@ -101,6 +101,73 @@ fn a_lost_recovery_copy_refuses_the_gate() {
     assert!(line.bar().0, "removing the record did not clear the gate");
 }
 
+/// The report a later run prints names the file and the `rm` that clears the record.
+#[test]
+fn a_lost_recovery_copy_is_reported_with_the_rm_that_clears_it() {
+    let line = Line::new("mine", &root("lost-report"));
+    fs::write(line.0.join("u.txt"), "free\n").unwrap();
+    line.crash(|fields| fs::remove_file(&fields[3]).unwrap());
+    let next = || {
+        let args = [
+            "scripts/sabotage",
+            "u.txt",
+            "free",
+            "taken",
+            "--",
+            "sh",
+            "-c",
+            "echo 'test result: ok. 1 passed; 0 failed;'",
+        ];
+        let out = support::output_fenced(&mut line.run("python3", &args)).unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let said = next();
+    let report = said
+        .lines()
+        .find(|line| line.starts_with("SABOTAGE OUTSTANDING"))
+        .expect(&said);
+    assert!(report.contains("t.txt"), "{report}");
+    let (_, remove) = report.split_once("record with: ").expect(report);
+    support::output_fenced(&mut line.run("sh", &["-c", remove])).unwrap();
+    let said = next();
+    assert!(!said.contains("SABOTAGE OUTSTANDING"), "{said}");
+}
+
+/// **A kill while a run tidies up leaves no record for a restored file.** The record goes
+/// before the kept copy, so the worst left behind is a copy nobody names.
+#[test]
+fn a_kill_between_the_two_removals_does_not_refuse_the_gate() {
+    let line = Line::new("mine", &root("kill-tidying"));
+    let kill_after_first_removal = r#"
+import os, runpy, signal, sys
+unlink = os.unlink
+def unlinking(path, *args, **kwargs):
+    unlink(path, *args, **kwargs)
+    if os.path.basename(str(path)).startswith(("run-", "sabotage-")):
+        os.kill(os.getpid(), signal.SIGKILL)
+os.unlink = unlinking
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"#;
+    let args = [
+        "-c",
+        kill_after_first_removal,
+        "scripts/sabotage",
+        "t.txt",
+        "before",
+        "after",
+        "--",
+        "sh",
+        "-c",
+        "echo 'test result: ok. 1 passed; 0 failed;'",
+    ];
+    let ran = support::output_fenced(&mut line.run("python3", &args)).unwrap();
+    assert_eq!(ran.status.code(), None, "the run was not killed");
+    assert_eq!(line.text(), "before\n");
+    let (passed, said) = line.bar();
+    assert!(passed, "{said}");
+}
+
 #[test]
 fn a_sabotage_still_running_does_not_stop_the_bar() {
     let line = Line::new("mine", &root("live"));
@@ -632,32 +699,6 @@ with tempfile.TemporaryDirectory() as folder:
     );
 }
 
-/// Removes a recovery copy, and the record that names it, when the case ends on a
-/// pass or a failure.
-struct RemovedAtEnd(PathBuf);
-
-impl Drop for RemovedAtEnd {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-        let kept = self.0.to_string_lossy();
-        for entry in self
-            .0
-            .parent()
-            .and_then(|dir| fs::read_dir(dir).ok())
-            .into_iter()
-            .flatten()
-        {
-            let Ok(entry) = entry else { continue };
-            if entry.file_name().to_string_lossy().starts_with("run-")
-                && fs::read_to_string(entry.path())
-                    .is_ok_and(|record| record.split('\t').any(|field| field == kept))
-            {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-    }
-}
-
 #[test]
 fn the_default_record_directory_survives_a_change_of_temporary_directory() {
     let root = root("different-temporaries");
@@ -687,16 +728,12 @@ fn the_default_record_directory_survives_a_change_of_temporary_directory() {
     gate.env_remove("SABOTAGE_STATE_DIR").env("TMPDIR", &second);
     let out = support::output_fenced(&mut gate).unwrap();
     // Restore before asserting, including when the gate wrongly let it pass.
-    let _copy;
     let said = String::from_utf8_lossy(&out.stdout);
     if let Some(restore) = said.lines().find(|line| line.starts_with("cp ")) {
-        // The copy stays in the shared record directory, so the case removes its own.
-        // The guard waits for the gate below: a missing copy clears the gate by itself.
         let kept = restore
             .split_whitespace()
             .nth(1)
             .expect("cp names the copy");
-        _copy = RemovedAtEnd(PathBuf::from(kept));
         // The record directory is in the checkout, which a restart does not empty.
         assert!(
             Path::new(kept).starts_with(line.0.join(".sabotage")),

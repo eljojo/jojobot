@@ -933,10 +933,10 @@ fn runs_that_start_together_all_leave_an_entry_a_later_run_reports() {
 
 /// 🚨 **The startup report names only the entries of its own checkout.**
 ///
-/// Every line shares one state directory, so the report listed other lines'
-/// mutations as if they were the caller's. A hard-killed run in one checkout is
-/// reported by the next run in that checkout and by none in another, so each
-/// line sees what is its own to put back.
+/// Where `SABOTAGE_STATE_DIR` is set, lines share one state directory, so the report
+/// listed other lines' mutations as if they were the caller's. A hard-killed run in
+/// one checkout is reported by the next run in that checkout and by none in another,
+/// so each line sees what is its own to put back.
 #[test]
 fn a_hard_kill_is_reported_in_its_own_checkout_and_in_no_other() {
     let state = private_state("checkouts");
