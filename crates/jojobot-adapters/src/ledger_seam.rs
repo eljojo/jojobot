@@ -469,7 +469,9 @@ impl Seam {
     /// end** (rule 197). The job that commits the batch answers its caller and then makes
     /// the mark. The next job starts after the mark, so no later write is in it, and a call
     /// that has more to write after the boundary waits for it. A mark that fails only logs.
-    /// Only a live write comes here, so the sessions an import brings in mark nothing.
+    /// Only a live write comes here, so the sessions an import brings in mark nothing. A
+    /// commit whose acknowledgement is lost is applied by the catch-up, which marks
+    /// nothing.
     fn mark_sessions(&self, members: &[Member]) {
         let (Some(pool), Some(writer)) = (self.marks.clone(), Writer::current()) else {
             return;

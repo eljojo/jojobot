@@ -133,7 +133,7 @@ impl Server {
             .expect("the run writes");
     }
 
-    /// The mark is a later job of the writer, so the call's answer comes first.
+    /// The job that commits a boundary answers before it marks, so the answer comes first.
     async fn wait_for_mark(&self, message: &str) {
         let mut marks = Vec::<String>::new();
         let found = tokio::time::timeout(Duration::from_secs(20), async {
