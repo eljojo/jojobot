@@ -47,7 +47,11 @@ pub(super) async fn served(handler: &crate::Jojobot, verb: &str, mut args: Value
     );
     info.protocol_version = ProtocolVersion::V_2024_11_05;
     let server = rmcp::service::serve_directly(handler.clone(), transport, Some(info));
-    let reply = replies.recv().await.expect("a tool response");
+    // A handler panic can leave the transport open without sending a reply.
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(10), replies.recv())
+        .await
+        .expect("SERVED-REPLY-TIMEOUT: the tool reply did not arrive within 10 seconds")
+        .expect("a tool response");
     server.waiting().await.expect("the request ends");
     let reply = serde_json::to_value(reply).expect("a JSON response");
     let body: Value = serde_json::from_str(
@@ -58,6 +62,62 @@ pub(super) async fn served(handler: &crate::Jojobot, verb: &str, mut args: Value
     .expect("an answer body");
     assert_ne!(body["status"], "blocked", "{body}");
     body
+}
+
+#[tokio::test]
+async fn a_served_handler_panic_fails_at_the_reply_wait() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    let handler = crate::harness::handler();
+    ensure(&handler, "thing:alpha").await;
+    let reached = Arc::new(AtomicBool::new(false));
+    let saw_read = reached.clone();
+    let reads = handler
+        .reads
+        .clone()
+        .with_subject_fault(move |read, subject| {
+            if read == "recall" && subject == "thing:alpha" {
+                saw_read.store(true, Ordering::SeqCst);
+                panic!("SERVED-HANDLER-PANIC");
+            }
+            Ok(())
+        });
+    let handler = handler.with_reads(reads);
+    let mut call = tokio::spawn(async move {
+        served(
+            &handler,
+            "recall",
+            json!({"subject":"thing:alpha", "facts":true}),
+        )
+        .await
+    });
+    let outcome = tokio::time::timeout(Duration::from_secs(15), &mut call).await;
+    let joined = match outcome {
+        Ok(joined) => joined,
+        Err(_) => {
+            call.abort();
+            let _ = call.await;
+            assert!(
+                reached.load(Ordering::SeqCst),
+                "the served handler must panic"
+            );
+            panic!("the served reply wait did not fail within its bound");
+        }
+    };
+    assert!(
+        reached.load(Ordering::SeqCst),
+        "the served handler must panic"
+    );
+    let caught = joined.expect_err("the helper must fail after the handler panics");
+    assert!(caught.is_panic(), "{caught}");
+    let payload = caught.into_panic();
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .expect("a reply-phase failure");
+    assert!(message.contains("SERVED-REPLY-TIMEOUT"), "{message}");
 }
 
 /// A served handler gives the call native parts for one final selection.
