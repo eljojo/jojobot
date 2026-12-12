@@ -327,6 +327,9 @@ class Stop:
             if libc.prctl(pr_set_child_subreaper, 1, 0, 0, 0) != 0:
                 number = ctypes.get_errno()
                 raise OSError(number, os.strerror(number))
+        # Children the tool already has are the caller's, such as the `tee` of a
+        # `>(tee log)`. Only what a runner leaves behind is stopped.
+        self.earlier = self.children() if sys.platform == "linux" else set()
 
     def request(self, number, _frame):
         if self.code:
@@ -361,19 +364,16 @@ class Stop:
         # Join before the next runner starts, so this one's cleanup cannot
         # reach the next runner, which is also a direct child of this tool.
         self.ender.join()
+        # A writer the runner left in another session outlives it and can write
+        # over the restored source. Call this only once the output is read to
+        # its end: until then a descendant may still be writing the verdict.
+        self.kill_tree(self.child)
 
     def kill_adopted_children(self, child):
         # Each killed parent hands its children to this subreaper, including
         # children that left the runner's session and still own its pipes.
         while True:
-            children = set()
-            with os.scandir(f"/proc/{os.getpid()}/task") as tasks:
-                for task in tasks:
-                    try:
-                        with open(f"{task.path}/children", encoding="utf-8") as reading:
-                            children.update(map(int, reading.read().split()))
-                    except FileNotFoundError:
-                        pass
+            children = {pid for pid in self.children() - self.earlier if not self.shared(pid)}
             if not children:
                 return
             for pid in children:
@@ -385,6 +385,26 @@ class Stop:
                 except (ProcessLookupError, ChildProcessError):
                     pass
             time.sleep(0.005)
+
+    def children(self):
+        found = set()
+        with os.scandir(f"/proc/{os.getpid()}/task") as tasks:
+            for task in tasks:
+                try:
+                    with open(f"{task.path}/children", encoding="utf-8") as reading:
+                        found.update(map(int, reading.read().split()))
+                except FileNotFoundError:
+                    pass
+        return found
+
+    def shared(self, pid):
+        # The compiler cache server starts inside whichever build needs it first
+        # and then serves every checkout on the host, so it is not this run's.
+        try:
+            with open(f"/proc/{pid}/comm", encoding="utf-8") as reading:
+                return reading.read().strip() == "sccache"
+        except (FileNotFoundError, ProcessLookupError):
+            return False
 
     def start(self, command, **streams):
         # The runner's descendants own its pipes too. Give them a group that
@@ -427,8 +447,8 @@ def run_and_keep(command, stop):
         print(line, end="", flush=True)
         kept.append(line)
     running.wait()
-    stop.finish()
     watcher.join()
+    stop.finish()
     return running.returncode, "".join(kept), "".join(errored)
 
 

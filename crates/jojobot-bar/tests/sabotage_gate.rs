@@ -181,7 +181,7 @@ tool, case = str(pathlib.Path(sys.argv[1]).resolve()), sys.argv[2]
 runner = '''
 import fcntl, os, pathlib, subprocess, sys, time
 root, phase = pathlib.Path(sys.argv[1]), sys.argv[2]
-if phase in ('probe', 'probe_sessions') and 'panic!' not in (root/'alpha.rs').read_text():
+if phase in ('probe', 'probe_sessions', 'probe_exits') and 'panic!' not in (root/'alpha.rs').read_text():
     print('test result: ok. 1 passed; 0 failed;')
     sys.exit(0)
 if phase == 'pipe':
@@ -203,10 +203,35 @@ time.sleep(30)
     while not (root/'escaped-leaf').exists():
         assert time.monotonic() < until, 'the escaped leaf did not start'
         time.sleep(0.005)
+if phase in ('exits', 'probe_exits'):
+    # A writer in its own session that holds none of the runner's pipes.
+    writer = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+        start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+    (root/'writer.partial').write_text(str(writer.pid))
+    (root/'writer.partial').replace(root/'escaped-writer')
+    # A build daemon the runner starts, such as the compiler cache server, is not a
+    # leftover writer. It is told apart by its process name.
+    subprocess.Popen([sys.executable, '-c',
+        "import pathlib, sys, time; pathlib.Path('/proc/self/comm').write_text('sccache'); "
+        "root = pathlib.Path(sys.argv[1]); (root/'daemon.partial').write_text(str(__import__('os').getpid())); "
+        "(root/'daemon.partial').replace(root/'daemon'); time.sleep(30)", str(root)],
+        start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+    until = time.monotonic() + 5
+    while not (root/'daemon').exists():
+        assert time.monotonic() < until, 'the build daemon did not start'
+        time.sleep(0.005)
 (root/'ready.partial').write_text(str(os.getpgrp() if phase == 'pipe' else os.getpid()))
 (root/'ready.partial').replace(root/'ready')
 if phase == 'sessions_orphan':
     os._exit(0)
+if phase in ('exits', 'probe_exits'):
+    while not (root/'exit-runner').exists():
+        time.sleep(0.005)
+    print('running 1 test')
+    print('test result: FAILED. 0 passed; 1 failed;', flush=True)
+    sys.exit(1)
 if phase == 'waiting':
     with (root/'slot').open() as slot:
         fcntl.flock(slot, fcntl.LOCK_EX)
@@ -246,6 +271,30 @@ signal.signal = installing
 sys.argv = sys.argv[2:]
 runpy.run_path(sys.argv[0], run_name='__main__')
 '''
+watching = '''
+import pathlib, runpy, shutil, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+# A child the tool already had when it started, as a shell's `>(tee log)` leaves one.
+earlier = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+    start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL)
+(root/'earlier').write_text(str(earlier.pid))
+copy = shutil.copyfile
+def copying(source, target, *args, **kwargs):
+    # The restore must find the leftover writer already stopped.
+    if pathlib.Path(target) == root/'alpha.rs' and (root/'escaped-writer').exists():
+        pid = (root/'escaped-writer').read_text()
+        try:
+            state = pathlib.Path('/proc', pid, 'stat').read_text().rsplit(')', 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            state = 'X'
+        if state not in ('Z', 'X'):
+            (root/'alive-at-restore').touch()
+    return copy(source, target, *args, **kwargs)
+shutil.copyfile = copying
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+'''
 def gone(pid):
     # One read: the process can be reaped between a look and a read of its entry.
     try:
@@ -282,6 +331,10 @@ elif case == 'escaped_runner':
     rows = [('sessions', signal.SIGKILL, False)]
 elif case == 'escaped_probe_runner':
     rows = [('probe_sessions', signal.SIGKILL, False)]
+elif case == 'exited_runner':
+    rows = [('exits', None, False)]
+elif case == 'exited_probe_runner':
+    rows = [('probe_exits', None, False)]
 for attempt, (phase, number, group) in enumerate(rows):
     with tempfile.TemporaryDirectory() as folder:
         root = pathlib.Path(folder)
@@ -300,6 +353,8 @@ for attempt, (phase, number, group) in enumerate(rows):
             command = ['timeout', '30'] + command
         elif case == 'repeat':
             command = [sys.executable, '-c', cleanup, folder] + command
+        elif case in ('exited_runner', 'exited_probe_runner'):
+            command = [sys.executable, '-c', watching, folder] + command
         child = subprocess.Popen(
             command,
             cwd=root, env=env, start_new_session=True,
@@ -313,13 +368,17 @@ for attempt, (phase, number, group) in enumerate(rows):
             if phase in ('sessions', 'sessions_orphan', 'probe_sessions'):
                 assert len(escaped_pids) == 2
                 assert len({os.getsid(pid) for pid in escaped_pids} | {int(ready.read_text())}) == 3
+            if phase in ('exits', 'probe_exits'):
+                assert len(escaped_pids) == 1
+                spared = [int((root/name).read_text()) for name in ('daemon', 'earlier')]
+                groups.update(spared)
             if phase == 'pipe':
                 # Absence proves wait() reaped the leader before cancellation.
                 wait_for(lambda: not pathlib.Path('/proc', ready.read_text()).exists())
             elif phase == 'sessions_orphan':
                 # The leader is a zombie, or already reaped, once it has exited.
                 wait_for(lambda: gone(ready.read_text()))
-            applied = b'panic!' if phase in ('probe', 'probe_sessions') else b'42'
+            applied = b'panic!' if phase in ('probe', 'probe_sessions', 'probe_exits') else b'42'
             assert applied in target.read_bytes(), 'the mutation must really be applied'
             if case in ('parent', 'pipe_parent', 'escaped_parent'):
                 groups.add(int(child.stdout.readline()))
@@ -333,7 +392,10 @@ for attempt, (phase, number, group) in enumerate(rows):
                     raise AssertionError(f'parent exited but source stayed mutated: {(root/"output").read_text()}')
                 out, err = (root/'output').read_text(), ''
             else:
-                if case in ('escaped_runner', 'escaped_probe_runner'):
+                if case in ('exited_runner', 'exited_probe_runner'):
+                    # The runner ends by itself with a failure; nothing gets a signal.
+                    (root/'exit-runner').touch()
+                elif case in ('escaped_runner', 'escaped_probe_runner'):
                     # Only the runner dies; the tool and its caller get no signal.
                     os.kill(int(ready.read_text()), number)
                 elif case not in ('timeout', 'escaped_timeout'):
@@ -344,8 +406,12 @@ for attempt, (phase, number, group) in enumerate(rows):
                     wait_for(lambda: (root/'repeat-handled').exists() or child.poll() is not None)
                     (root/'continue-restore').touch()
                 out, err = child.communicate(timeout=8)
-                expected = 124 if case in ('timeout', 'escaped_timeout') else 128 + number
-                if case == 'escaped_runner':
+                expected = (1 if number is None else
+                            124 if case in ('timeout', 'escaped_timeout') else 128 + number)
+                if case == 'exited_probe_runner':
+                    # The green run's own exit stands; the probe only reports.
+                    expected = 0
+                elif case == 'escaped_runner':
                     # The killed run printed no test count, so the tool refuses a verdict.
                     expected = 2
                 elif case == 'escaped_probe_runner':
@@ -359,6 +425,10 @@ for attempt, (phase, number, group) in enumerate(rows):
                     wait_for(lambda: gone(pid))
                 except AssertionError:
                     raise AssertionError(f'owned descendant {pid} survived: {out!r} {err!r}')
+            if case in ('exited_runner', 'exited_probe_runner'):
+                assert not (root/'alive-at-restore').exists(), f'the writer outlived the restore\n{out}'
+                assert not gone(spared[0]), f'the build daemon was stopped\n{out}\n{err}'
+                assert not gone(spared[1]), f'an earlier child of the tool was stopped\n{out}\n{err}'
             if case not in ('parent', 'pipe_parent', 'escaped_parent'):
                 assert child.returncode == expected, f'exit {child.returncode}, expected {expected}\n{out}\n{err}'
         finally:
@@ -450,6 +520,18 @@ fn a_sabotage_whose_runner_is_killed_alone_restores_and_stops_escaped_sessions()
 #[cfg(target_os = "linux")]
 fn a_sabotage_whose_probe_runner_is_killed_alone_restores_and_stops_escaped_sessions() {
     stopped_sabotage("escaped_probe_runner");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_sabotage_whose_runner_exits_stops_the_writer_it_left_in_another_session() {
+    stopped_sabotage("exited_runner");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_sabotage_whose_probe_runner_exits_stops_the_writer_it_left_in_another_session() {
+    stopped_sabotage("exited_probe_runner");
 }
 
 #[test]
