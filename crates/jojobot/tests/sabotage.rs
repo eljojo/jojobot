@@ -32,20 +32,35 @@ fn a_file(named: &str, holding: &str) -> PathBuf {
 
 /// Run the tool over a file and hand back what it printed and how it ended.
 fn sabotage(path: &PathBuf, old: &str, new: &str, command: &[&str]) -> (String, Option<i32>) {
-    let ran = Command::new(tool())
-        .arg(path)
-        .arg(old)
-        .arg(new)
-        .arg("--")
-        .args(command)
-        .output()
-        .expect("the tool runs");
-    let said = format!(
-        "{}{}",
-        String::from_utf8_lossy(&ran.stdout),
-        String::from_utf8_lossy(&ran.stderr)
+    let named = path.file_name().expect("a case file has a name").display();
+    let state = private_state(&format!("helper-{named}"));
+    sabotage_with_state(&state, path, old, new, command)
+}
+
+/// **A run a case makes records in a directory of its own.** The default one is
+/// shared with the gate of the real checkout, and a killed test would leave a
+/// record there that refuses that checkout's bar.
+#[test]
+fn a_run_a_case_makes_keeps_its_record_out_of_the_shared_directory() {
+    let path = a_file("private-record", "the answer is 41\n");
+    let named = path.to_string_lossy().into_owned();
+    let (said, code) = sabotage(
+        &path,
+        "41",
+        "42",
+        &[
+            "sh",
+            "-c",
+            "grep -qs \"$0\" \"$SABOTAGE_STATE_DIR\"/run-* && \
+             ! grep -qs \"$0\" /tmp/jojobot-sabotage/run-*",
+            &named,
+        ],
     );
-    (said, ran.status.code())
+    assert_eq!(
+        code,
+        Some(0),
+        "the record is in the shared directory: {said}"
+    );
 }
 
 /// **An ordinary run: the verdict is the real one and the file comes back.**
@@ -105,6 +120,7 @@ fn a_run_asked_to_stop_mid_flight_still_puts_the_file_back() {
     let path = a_file("stopped", held);
 
     let mut running = Command::new(tool())
+        .env("SABOTAGE_STATE_DIR", private_state("stopped"))
         .arg(&path)
         .arg("41")
         .arg("42")

@@ -585,3 +585,59 @@ with tempfile.TemporaryDirectory() as folder:
         String::from_utf8_lossy(&ran.stderr)
     );
 }
+
+#[test]
+fn the_default_record_directory_survives_a_change_of_temporary_directory() {
+    let root = root("different-temporaries");
+    let line = Line::new("mine", &root);
+    let first = root.join("first");
+    let second = root.join("second");
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    let mut crash = line.run(
+        "python3",
+        &[
+            "scripts/sabotage",
+            "t.txt",
+            "before",
+            "after",
+            "--",
+            "sh",
+            "-c",
+            "kill -KILL $PPID",
+        ],
+    );
+    crash.env_remove("SABOTAGE_STATE_DIR").env("TMPDIR", &first);
+    support::output_fenced(&mut crash).unwrap();
+    assert_eq!(line.text(), "after\n");
+    fs::remove_dir_all(&first).unwrap();
+    let mut gate = line.run("python3", &["scripts/sabotage", "--gate"]);
+    gate.env_remove("SABOTAGE_STATE_DIR").env("TMPDIR", &second);
+    let out = support::output_fenced(&mut gate).unwrap();
+    // Restore before asserting, including when the gate wrongly let it pass.
+    let said = String::from_utf8_lossy(&out.stdout);
+    if let Some(restore) = said.lines().find(|line| line.starts_with("cp ")) {
+        let recovered = support::output_fenced(&mut line.run("sh", &["-c", restore])).unwrap();
+        assert!(recovered.status.success(), "the recovery copy must survive");
+        // The copy stays in the shared record directory, so the case removes its own.
+        let kept = restore
+            .split_whitespace()
+            .nth(1)
+            .expect("cp names the copy");
+        fs::remove_file(kept).expect("the copy is there to remove");
+    } else {
+        fs::write(line.0.join("t.txt"), "before\n").unwrap();
+    }
+    assert_eq!(line.text(), "before\n");
+    let restored = support::output_fenced(&mut gate).unwrap();
+    assert!(restored.status.success(), "restoration must clear the gate");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success(),
+        "a different temporary directory hid the mutation: {said}"
+    );
+    assert!(
+        said.contains("t.txt"),
+        "the refusal names the mutation: {said}"
+    );
+}

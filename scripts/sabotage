@@ -91,19 +91,16 @@ USAGE = "usage: scripts/sabotage <file> <from> <to> -- <command...>"
 # **Where an in-flight mutation is recorded, so a later invocation can find
 # what a hard kill left behind.** `SABOTAGE_STATE_DIR` is a caller's override
 # — the test suite sets it, so concurrent test runs each get their own
-# directory. Outside a test, the default is a fixed path under the system temp
-# directory: fixed, so a later invocation looks in the same place the
-# interrupted one wrote to, and under the temp directory rather than the
-# tracked tree, so there is nothing here for git to see.
+# directory. Outside a test, the default is a fixed path under /tmp, independent
+# of TMPDIR: Nix shells each name a different temporary directory, but a later
+# gate must find the record an interrupted shell wrote.
 #
 # ⚠️ **One file per run, never one file for all of them.** Every line shares
 # this directory, and one file that each run read and rewrote whole lost an
 # entry when two runs started or ended together: the second write carried the
 # list the first had not yet joined. A run now writes and removes only its own
 # file, so no run can drop another's entry.
-STATE_DIR = os.environ.get("SABOTAGE_STATE_DIR") or os.path.join(
-    tempfile.gettempdir(), "jojobot-sabotage"
-)
+STATE_DIR = os.environ.get("SABOTAGE_STATE_DIR") or "/tmp/jojobot-sabotage"
 RECORD_PREFIX = "run-"
 
 # **The checkout this copy of the tool lives in**, which is what makes a record
@@ -595,8 +592,10 @@ def main(argv):
     if after == before:
         return refuse("the replacement leaves the file unchanged, so nothing would be sabotaged")
 
+    # The recovery copy must outlive the shell that holds TMPDIR.
+    os.makedirs(STATE_DIR, exist_ok=True)
     kept = tempfile.NamedTemporaryFile(
-        prefix="sabotage-", suffix=os.path.basename(path), delete=False
+        prefix="sabotage-", suffix=os.path.basename(path), dir=STATE_DIR, delete=False
     ).name
     shutil.copyfile(path, kept)
     print(f"SABOTAGE {path}: kept at {kept}", flush=True)
