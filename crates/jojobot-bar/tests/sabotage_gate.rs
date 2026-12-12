@@ -172,6 +172,37 @@ fn a_process_that_reused_the_number_of_a_dead_sabotage_does_not_hide_its_leftove
     assert!(!ran, "a reused process number hid the leftover: {said}");
 }
 
+/// **A second sabotage on a held file is refused.** It would keep the first
+/// one's mutation as the original, and put that back after the first restored.
+/// Another file is still free while the first runs.
+#[test]
+fn a_second_sabotage_on_a_held_file_is_refused() {
+    let root = root("second-on-held");
+    let line = Line::new("mine", &root);
+    fs::write(line.0.join("u.txt"), "free\n").unwrap();
+    // The outer run is GREEN on a text file, which takes no panic probe, so the script runs once.
+    let inside = r#"
+python3 scripts/sabotage t.txt after other -- true >held.log 2>&1; echo $? >held.code
+python3 scripts/sabotage u.txt free taken -- true >free.log 2>&1; echo $? >free.code
+echo 'test result: ok. 1 passed; 0 failed;'
+"#;
+    let head = ["scripts/sabotage", "t.txt", "before", "after", "--"];
+    let ran = support::output_fenced(
+        &mut line.run("python3", &[&head[..], &["sh", "-c", inside]].concat()),
+    )
+    .unwrap();
+
+    let read = |name: &str| fs::read_to_string(line.0.join(name)).unwrap();
+    assert_eq!(read("held.code").trim(), "2", "{}", read("held.log"));
+    assert!(read("held.log").contains("REFUSED"), "{}", read("held.log"));
+    assert_eq!(read("free.code").trim(), "0", "{}", read("free.log"));
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stdout)
+    );
+}
+
 fn stopped_sabotage(case: &str) {
     let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/sabotage");
     let ran = support::output_fenced(

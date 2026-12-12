@@ -44,6 +44,9 @@ no probe, and the compiler's error is above it.
 ⚠️ **A probe roughly doubles a sabotage**, and the tool says so before it runs
 one.
 
+**It refuses a file another sabotage holds**, because the second would keep
+the first one's mutation as the original.
+
 **It refuses unless the text it is replacing appears EXACTLY ONCE.** Asserting
 that a sabotage applied is not enough when a file has more than one site that
 looks like the target: a patch that lands somewhere else changes something,
@@ -73,6 +76,7 @@ one place that refuses: the bar and a commit run it, and it exits 1 while this
 checkout holds a mutation nobody restored, or a record this tool cannot read.
 """
 
+import fcntl
 import json
 import os
 import re
@@ -577,6 +581,14 @@ def main(argv):
 
     if not os.path.isfile(path):
         return refuse(f"{path} is no file")
+    # **One sabotage at a time on a file.** A second one would keep the first one's
+    # mutation as the original, and put that back after the first restored. The lock
+    # is held until this process ends, so a killed run holds nothing.
+    held = open(path, "rb")
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return refuse(f"another sabotage holds {path}: run this one after it ends")
     before = open(path, encoding="utf-8").read()
 
     # **The site has to be the one you meant.** A needle matching twice is a
