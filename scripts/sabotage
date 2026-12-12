@@ -73,7 +73,8 @@ invocation writes where it is about to mutate before it does, clears that
 record once it restores, and a later invocation that finds one left behind
 says so — the file, and the exact command that puts it back. `--gate` is the
 one place that refuses: the bar and a commit run it, and it exits 1 while this
-checkout holds a mutation nobody restored, or a record this tool cannot read.
+checkout holds a mutation nobody restored, a record whose kept copy is gone, or
+a record this tool cannot read.
 """
 
 import fcntl
@@ -95,16 +96,14 @@ USAGE = "usage: scripts/sabotage <file> <from> <to> -- <command...>"
 # **Where an in-flight mutation is recorded, so a later invocation can find
 # what a hard kill left behind.** `SABOTAGE_STATE_DIR` is a caller's override
 # — the test suite sets it, so concurrent test runs each get their own
-# directory. Outside a test, the default is a fixed path under /tmp, independent
-# of TMPDIR: Nix shells each name a different temporary directory, but a later
-# gate must find the record an interrupted shell wrote.
+# directory. Outside a test, the default is in the checkout the tool lives in:
+# a restart empties /tmp, and Nix shells each name a different temporary
+# directory, but a later gate must find the record an interrupted run wrote.
 #
-# ⚠️ **One file per run, never one file for all of them.** Every line shares
-# this directory, and one file that each run read and rewrote whole lost an
-# entry when two runs started or ended together: the second write carried the
-# list the first had not yet joined. A run now writes and removes only its own
-# file, so no run can drop another's entry.
-STATE_DIR = os.environ.get("SABOTAGE_STATE_DIR") or "/tmp/jojobot-sabotage"
+# ⚠️ **One file per run, never one file for all of them.** One file that each
+# run read and rewrote whole lost an entry when two runs started or ended
+# together: the second write carried the list the first had not yet joined. A
+# run writes and removes only its own file, so no run can drop another's entry.
 RECORD_PREFIX = "run-"
 
 # **The checkout this copy of the tool lives in**, which is what makes a record
@@ -112,6 +111,7 @@ RECORD_PREFIX = "run-"
 # record names its checkout and the startup report names only the records of
 # the checkout it runs from.
 CHECKOUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATE_DIR = os.environ.get("SABOTAGE_STATE_DIR") or os.path.join(CHECKOUT, ".sabotage")
 
 
 def _record_path(kept):
@@ -212,7 +212,7 @@ def clear_in_flight(path, kept):
 
 def outstanding():
     """**What an earlier run in this checkout left mutated**, as
-    `(file, kept copy, text that was replaced)`. The startup report and
+    `(file, kept copy, text that was replaced, record)`. The startup report and
     `--gate` both read it, so they agree on what is still to be put back.
 
     **Only this checkout's records are named.** Another line's mutation is
@@ -226,9 +226,9 @@ def outstanding():
     warning about a mutation that is no longer there would be a tool worth
     learning to ignore. Checked by the bytes, not by whether the tool did the
     restoring, because the operator restoring a file by hand is exactly as
-    good an ending as this tool's own `finally` reaching it. An entry whose
-    kept copy is itself gone cannot be verified or restored either way, so it
-    is dropped rather than reported on evidence that no longer exists.
+    good an ending as this tool's own `finally` reaching it. **An entry whose
+    kept copy is gone stays outstanding**: nothing can show that the file was
+    put back, so a person says so by removing the record.
 
     Every entry still genuinely outstanding is kept on record, so it is
     reported again on the next invocation too, until it is actually resolved.
@@ -240,37 +240,50 @@ def outstanding():
         # entry of a run that is about to be killed.
         if checkout != CHECKOUT or _running(pid, start):
             continue
-        if not os.path.isfile(kept) or (
-            os.path.isfile(target) and _same_bytes(target, kept)
-        ):
+        if os.path.isfile(kept) and os.path.isfile(target) and _same_bytes(target, kept):
             try:
                 os.unlink(record)
             except FileNotFoundError:
                 pass
             continue
-        yield target, kept, old
+        yield target, kept, old, record
 
 
 def report_outstanding():
     """Runs first in every sabotage; it is a report, and it blocks nothing."""
-    for target, kept, _ in outstanding():
+    for target, kept, _, record in outstanding():
+        if os.path.isfile(kept):
+            then = f"Put it back with: {shlex.join(['cp', kept, target])}"
+        else:
+            then = (
+                f"Its kept copy {kept} is gone: check the file, then remove the "
+                f"record with: {shlex.join(['rm', record])}"
+            )
         print(
             f"SABOTAGE OUTSTANDING: {target} is still mutated from a run that never "
             f"restored it — an earlier sabotage was killed outright rather than ended. "
-            f"Put it back with: {shlex.join(['cp', kept, target])}",
+            f"{then}",
             flush=True,
         )
 
 
 def gate():
     """**Refuse while this checkout holds a mutation**: the file, the replaced
-    text and the one command that puts it back, and nothing else."""
+    text and the one command that puts it back, or that removes the record of a
+    kept copy that is gone, and nothing else."""
     left = list(outstanding())
-    for target, kept, old in left:
+    for target, kept, old, record in left:
+        if os.path.isfile(kept):
+            then = f"Restore it with:\n{shlex.join(['cp', kept, target])}"
+        else:
+            then = (
+                f"Its kept copy {kept} is gone. Put that text back if it is not there, "
+                f"then remove the record with:\n{shlex.join(['rm', record])}"
+            )
         print(
             f"A sabotage left {target} changed.\n"
             f"The replaced text was {json.dumps(old)}.\n"
-            f"Restore it with:\n{shlex.join(['cp', kept, target])}"
+            f"{then}"
         )
     return 1 if left else 0
 
@@ -685,8 +698,9 @@ def main(argv):
         shutil.copyfile(kept, path)
         if not _same_bytes(path, kept):
             raise RuntimeError(f"restoring {path} did not match its kept bytes at {kept}")
-        os.unlink(kept)
+        # The record goes first: a record without its copy refuses the gate.
         clear_in_flight(os.path.abspath(path), kept)
+        os.unlink(kept)
         print(f"SABOTAGE RESTORED {path}", flush=True)
 
 

@@ -55,9 +55,10 @@ fn a_run_a_case_makes_keeps_its_record_out_of_the_shared_directory() {
             "-c",
             "test \"$SABOTAGE_STATE_DIR\" = \"$1\" && \
              grep -qs \"$0\" \"$SABOTAGE_STATE_DIR\"/run-* && \
-             ! grep -qs \"$0\" /tmp/jojobot-sabotage/run-*",
+             ! grep -qs \"$0\" \"$2\"/run-*",
             &named,
             &own,
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../.sabotage"),
         ],
     );
     assert_eq!(

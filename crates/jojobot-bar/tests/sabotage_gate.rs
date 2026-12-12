@@ -86,6 +86,21 @@ fn a_leftover_sabotage_stops_the_bar_and_names_how_to_put_it_back() {
     assert!(line.bar().0, "the put-back did not clear the gate");
 }
 
+/// **A record whose recovery copy is gone still stops the bar.** Nothing then shows
+/// that the file was put back, so a person says so by removing the record.
+#[test]
+fn a_lost_recovery_copy_refuses_the_gate() {
+    let line = Line::new("mine", &root("lost-copy"));
+    line.crash(|fields| fs::remove_file(&fields[3]).unwrap());
+    let (ran, said) = line.bar();
+    assert!(!ran && said.contains("t.txt"), "{said}");
+    let (ran, said) = line.bar();
+    assert!(!ran, "the first refusal dropped the record: {said}");
+    let remove = said.lines().find(|l| l.starts_with("rm ")).expect(&said);
+    support::output_fenced(&mut line.run("sh", &["-c", remove])).unwrap();
+    assert!(line.bar().0, "removing the record did not clear the gate");
+}
+
 #[test]
 fn a_sabotage_still_running_does_not_stop_the_bar() {
     let line = Line::new("mine", &root("live"));
@@ -682,6 +697,11 @@ fn the_default_record_directory_survives_a_change_of_temporary_directory() {
             .nth(1)
             .expect("cp names the copy");
         _copy = RemovedAtEnd(PathBuf::from(kept));
+        // The record directory is in the checkout, which a restart does not empty.
+        assert!(
+            Path::new(kept).starts_with(line.0.join(".sabotage")),
+            "{kept}"
+        );
         let recovered = support::output_fenced(&mut line.run("sh", &["-c", restore])).unwrap();
         assert!(recovered.status.success(), "the recovery copy must survive");
     } else {
