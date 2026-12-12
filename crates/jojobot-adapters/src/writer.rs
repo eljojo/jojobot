@@ -86,6 +86,8 @@ struct Driver {
     seam: tokio::sync::OnceCell<Arc<crate::ledger_seam::Seam>>,
     uncertain: Mutex<BTreeSet<&'static str>>,
     publication: publish::Publication,
+    /// What the job now running still has to do once its caller has the answer.
+    after_answer: Mutex<Vec<Pin<Box<dyn Future<Output = ()> + Send>>>>,
     attempted: AtomicU64,
     recovered: AtomicU64,
     failed: AtomicU64,
@@ -114,6 +116,7 @@ impl Default for Writer {
             seam: tokio::sync::OnceCell::new(),
             uncertain: Mutex::new(BTreeSet::new()),
             publication: publish::Publication::default(),
+            after_answer: Mutex::new(Vec::new()),
             attempted: AtomicU64::new(0),
             recovered: AtomicU64::new(0),
             failed: AtomicU64::new(0),
@@ -384,7 +387,9 @@ impl Writer {
         #[cfg(any(test, feature = "testing"))]
         self.0.submitted.fetch_add(1, Ordering::SeqCst);
         let job: Job = Box::pin(async move {
-            let result = sql::job(&owner, context.run(work)).instrument(span).await;
+            let result = sql::job(&owner, context.run(work))
+                .instrument(span.clone())
+                .await;
             // After the State holds the write and before the next write
             // starts. The job owns this step, so a caller that stopped
             // waiting cannot lose it.
@@ -394,6 +399,10 @@ impl Writer {
                 .subscriber_panics
                 .fetch_add(panicked, Ordering::SeqCst);
             let _ = answer.send(result);
+            let due = std::mem::take(&mut *owner.0.after_answer.lock().expect("after answer lock"));
+            for work in due {
+                sql::job(&owner, work).instrument(span.clone()).await;
+            }
         });
         let accepted = {
             let mut admission = sender.lock().expect("writer admission lock");
@@ -418,6 +427,17 @@ impl Writer {
         waiting
             .await
             .expect("the writer task stopped during a write")
+    }
+
+    /// **Run `work` inside the job now running, after its caller has the answer.** The job
+    /// does not end until `work` has run, so no later write starts before it, and closing
+    /// admission cannot drop it. Call it from inside a job.
+    pub(crate) fn after_answer(&self, work: impl Future<Output = ()> + Send + 'static) {
+        self.0
+            .after_answer
+            .lock()
+            .expect("after answer lock")
+            .push(Box::pin(work));
     }
 
     /// Wait for accepted writes before stopping their store.

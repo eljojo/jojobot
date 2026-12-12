@@ -25,9 +25,11 @@ use std::time::Instant;
 use jiff::Timestamp;
 use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::log::projection::{Member, State as Projection};
+use jojobot_domain::log::sessions::{Change, SessionEvent};
 use jojobot_domain::log::{Append, BatchId, Event, LogStore, Position, SealedBatch};
 use jojobot_domain::request::Reservation;
 use jojobot_domain::request::events::{LedgerEvent, State};
+use jojobot_domain::session::SessionState;
 use sqlx::{MySql, Transaction};
 
 use crate::dolt_log::{DoltLog, Staged};
@@ -209,6 +211,12 @@ pub(crate) struct Seam {
     /// **The rows' own log**, for the families that still stage a batch inside a SQL
     /// transaction until 9.3.6. None over a store that has no rows.
     rows: Option<DoltLog>,
+    /// **The store whose history marks where a session starts and ends.** None over a
+    /// store of the log that keeps no history.
+    marks: Option<sql::Pool>,
+    /// Where a case sends the marks instead, so that a mark can fail while writes land.
+    #[cfg(test)]
+    pub(crate) marks_to: std::sync::OnceLock<sql::Pool>,
     held: RwLock<Held>,
     /// **The teaching half of the State the boot restored, with the position the boot restored
     /// it at**, held for the teaching ledger to take once. One boot serves every family, so the
@@ -314,6 +322,34 @@ impl jojobot_domain::log::LogStore for RowsLog {
                 .map_err(sql::store_error::<jojobot_domain::log::LogError>),
         }
     }
+}
+
+/// The words that mark `member` in the store's history, when it starts or ends a session.
+fn session_boundary(state: &Projection, member: &Member) -> Option<String> {
+    let Member::Sessions(event) = member else {
+        return None;
+    };
+    let (run, how) = match &event.payload {
+        SessionEvent::SessionStarted(started) => (&started.run, "opened"),
+        SessionEvent::SessionChanged {
+            run,
+            change: Change::State { state, .. },
+            ..
+        } => match state {
+            SessionState::Wrapped => (run, "ended wrapped"),
+            SessionState::Abandoned => (run, "ended abandoned"),
+            SessionState::Active => return None,
+        },
+        _ => return None,
+    };
+    let bot = jojobot_domain::log::sessions::session(&state.sessions, run)
+        .ok()?
+        .bot;
+    let bot = state
+        .claims
+        .handle(&bot)
+        .map_or(bot.0, |handle| handle.to_string());
+    Some(format!("session {} ({bot}) {how}", run.0))
 }
 
 /// **Events staged in the caller's transaction.** Call [`Pending::committed`]
@@ -427,6 +463,32 @@ impl Seam {
                 },
             ));
         }
+    }
+
+    /// **Mark in the store's own history where the sessions of a committed batch start or
+    /// end** (rule 197). The job that commits the batch answers its caller and then makes
+    /// the mark. The next job starts after the mark, so no later write is in it, and a call
+    /// that has more to write after the boundary waits for it. A mark that fails only logs.
+    /// Only a live write comes here, so the sessions an import brings in mark nothing.
+    fn mark_sessions(&self, members: &[Member]) {
+        let (Some(pool), Some(writer)) = (self.marks.clone(), Writer::current()) else {
+            return;
+        };
+        let boundaries: Vec<String> = {
+            let (held, _hold) = self.lock("repair");
+            members
+                .iter()
+                .filter_map(|member| session_boundary(&held.projection, member))
+                .collect()
+        };
+        if boundaries.is_empty() {
+            return;
+        }
+        // One batch is one change to the store, so one mark names every boundary in it.
+        let boundary = boundaries.join("; ");
+        #[cfg(test)]
+        let pool = self.marks_to.get().cloned().unwrap_or(pool);
+        writer.after_answer(async move { crate::dolt::snapshot(&pool.writer(), &boundary).await });
     }
 
     /// **Commit a write as one append through the log port** (the way the teaching
@@ -587,6 +649,7 @@ impl Seam {
                         false,
                         range.last,
                     );
+                    self.mark_sessions(&members);
                     return Ok(key);
                 }
                 Ok(Append::DefinitelyNotCommitted) => {
@@ -657,7 +720,7 @@ impl Seam {
         // does not hold yet: this makes it, as it is made when the log opens, and it is idempotent.
         log.create_validity().await.map_err(refused)?;
         let store: Arc<dyn LogStore> = Arc::new(RowsLog::new(log.clone(), pool.clone()));
-        Self::assembled(store, Some(log)).await
+        Self::assembled(store, Some(log), Some(pool.clone())).await
     }
 
     /// **The seam over a log that is only a [`LogStore`]**: no rows, no transaction. It
@@ -665,7 +728,7 @@ impl Seam {
     /// through [`Seam::submit`].
     #[cfg(any(test, feature = "testing"))]
     pub(crate) async fn over(store: Arc<dyn LogStore>) -> Result<Arc<Self>, LedgerError> {
-        let seam = Box::pin(Self::assembled(store, None)).await?;
+        let seam = Box::pin(Self::assembled(store, None, None)).await?;
         seam.catch_up().await?;
         Ok(seam)
     }
@@ -673,6 +736,7 @@ impl Seam {
     async fn assembled(
         store: Arc<dyn LogStore>,
         rows: Option<DoltLog>,
+        marks: Option<sql::Pool>,
     ) -> Result<Arc<Self>, LedgerError> {
         let crate::log_snapshot::Boot {
             state: mut booted,
@@ -693,6 +757,9 @@ impl Seam {
         Ok(Arc::new(Self {
             store,
             rows,
+            marks,
+            #[cfg(test)]
+            marks_to: std::sync::OnceLock::new(),
             held: RwLock::new(Held {
                 projection: booted,
                 applied: position,
