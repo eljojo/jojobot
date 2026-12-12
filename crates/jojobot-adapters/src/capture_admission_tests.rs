@@ -42,6 +42,7 @@ async fn admit(
         &Lent(&port),
         build,
         Box::new(move |view, request| measure(view.claims, request)),
+        true,
         at,
     )
     .await?;

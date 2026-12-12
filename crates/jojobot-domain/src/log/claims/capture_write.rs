@@ -86,6 +86,7 @@ pub async fn request_of(
     view: &impl StateView,
     build: Build<'_>,
     measure: Measure<'_>,
+    reads_runs: bool,
     at: Timestamp,
 ) -> Result<CaptureRequest, MemoryError> {
     view.families(|view| {
@@ -104,7 +105,9 @@ pub async fn request_of(
                 request.door.actor,
                 crate::actor::Actor::Bot(_) | crate::actor::Actor::App(_)
             );
-        if request.could_be_a_thought() || names_no_bot {
+        // A job that reads no run bot never reads the sessions State, so a failed
+        // read of it cannot refuse the write.
+        if reads_runs && (request.could_be_a_thought() || names_no_bot) {
             let mut runs = state.first_runs_on(&request.subject);
             runs.extend(request.door.run.clone());
             request.door.runs = job::run_bots(&view, runs)?;
@@ -249,7 +252,7 @@ pub async fn request_of_fact(
     let record = job::fresh_record();
     let reads_run_bots = job.reads_run_bots;
     let (door, measure) = (Arc::clone(&job.door), Arc::clone(&job.measure));
-    let mut request = request_of(
+    let request = request_of(
         view,
         Box::new(move |state, declared| {
             // **The request is about the thing under the handle it wears now**, so
@@ -271,14 +274,10 @@ pub async fn request_of_fact(
             Ok(CaptureRequest::of_fact(fact, record, route, door))
         }),
         Box::new(move |view, request| measure(view, fact, request)),
+        reads_run_bots,
         at,
     )
     .await?;
-    // The runs of the subject are read for every caller that reads bots, so an engine
-    // job drops them here and no run's bot judges or files its record.
-    if !reads_run_bots {
-        request.door.runs.clear();
-    }
     Ok(request)
 }
 
