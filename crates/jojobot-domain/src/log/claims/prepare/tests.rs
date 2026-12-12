@@ -1516,6 +1516,37 @@ fn a_field_value_names_a_thing_where_the_link_decision_says() {
     )));
 }
 
+/// **A capture that names nothing is refused with the near names**; the same key
+/// naming a held thing lands.
+#[test]
+fn a_capture_naming_nothing_under_an_undeclared_key_is_refused_with_candidates() {
+    let state = replay(&[thing("work:sigma"), thing("person:milhouse")].concat());
+    let waiting_on = |value: &str| CaptureRequest {
+        fields: BTreeMap::from([("blocks".to_string(), value.to_string())]),
+        sets: BTreeSet::from(["blocks".to_string()]),
+        ..request("person:milhouse")
+    };
+
+    let refused = prepare(&state, &[], &waiting_on("work:sigmo"))
+        .expect_err("a handle naming nothing is refused");
+    match refused.declined(&state) {
+        Declined::Blocked {
+            attempted,
+            candidates,
+        } => {
+            assert_eq!(attempted.as_str(), "work:sigmo");
+            assert_eq!(candidates[0].handle.as_str(), "work:sigma");
+        }
+        other => panic!("{other:?}"),
+    }
+
+    let landed = prepare(&state, &[], &waiting_on("work:sigma")).expect("a held thing lands");
+    assert!(landed.iter().any(|event| matches!(
+        event,
+        ClaimEvent::FieldWritten { targets, .. } if targets == &vec![object("work:sigma")]
+    )));
+}
+
 /// **A handle in a field value is stored as the id of the thing it names**, so
 /// the value is served as the handle the thing wears when it is read: after a
 /// rename the value names the new handle.
