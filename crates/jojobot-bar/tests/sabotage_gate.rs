@@ -586,12 +586,29 @@ with tempfile.TemporaryDirectory() as folder:
     );
 }
 
-/// Removes a file when the case ends, on a pass or a failure.
+/// Removes a recovery copy, and the record that names it, when the case ends on a
+/// pass or a failure.
 struct RemovedAtEnd(PathBuf);
 
 impl Drop for RemovedAtEnd {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+        let kept = self.0.to_string_lossy();
+        for entry in self
+            .0
+            .parent()
+            .and_then(|dir| fs::read_dir(dir).ok())
+            .into_iter()
+            .flatten()
+        {
+            let Ok(entry) = entry else { continue };
+            if entry.file_name().to_string_lossy().starts_with("run-")
+                && fs::read_to_string(entry.path())
+                    .is_ok_and(|record| record.split('\t').any(|field| field == kept))
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
     }
 }
 
@@ -627,8 +644,6 @@ fn the_default_record_directory_survives_a_change_of_temporary_directory() {
     let _copy;
     let said = String::from_utf8_lossy(&out.stdout);
     if let Some(restore) = said.lines().find(|line| line.starts_with("cp ")) {
-        let recovered = support::output_fenced(&mut line.run("sh", &["-c", restore])).unwrap();
-        assert!(recovered.status.success(), "the recovery copy must survive");
         // The copy stays in the shared record directory, so the case removes its own.
         // The guard waits for the gate below: a missing copy clears the gate by itself.
         let kept = restore
@@ -636,6 +651,8 @@ fn the_default_record_directory_survives_a_change_of_temporary_directory() {
             .nth(1)
             .expect("cp names the copy");
         _copy = RemovedAtEnd(PathBuf::from(kept));
+        let recovered = support::output_fenced(&mut line.run("sh", &["-c", restore])).unwrap();
+        assert!(recovered.status.success(), "the recovery copy must survive");
     } else {
         fs::write(line.0.join("t.txt"), "before\n").unwrap();
     }
