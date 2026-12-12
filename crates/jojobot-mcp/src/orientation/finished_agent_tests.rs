@@ -555,7 +555,40 @@ async fn p1_the_first_claim_of_a_role_is_not_filed_under_the_claimant() {
     );
     let first = &asked["objects"][0]["history"]["writes"][0];
     assert!(first["run"].is_string(), "written inside the run: {asked}");
-    assert_ne!(first["writer"], "bot:gamma", "{asked}");
+    assert!(
+        first.get("writer").is_none_or(|writer| writer.is_null()),
+        "the engine's record names no writer: {asked}"
+    );
+
+    // **Control**: a key the bot writes itself, in the same run, names the bot, so the
+    // absence above is the first claim's and not a history that never names a writer.
+    json_of(
+        &jojobot
+            .capture(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "subject": "bot:gamma", "content": "a setting", "sid": sid,
+                    "sets": {"shelf": "green"}
+                }))
+                .expect("capture args"),
+            ))
+            .await
+            .expect("capture answered"),
+    );
+    let own = json_of(
+        &jojobot
+            .recall(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "subject": "bot:gamma", "history": "shelf"
+                }))
+                .expect("recall args"),
+            ))
+            .await
+            .expect("recall answered"),
+    );
+    assert_eq!(
+        own["objects"][0]["history"]["writes"][0]["writer"], "bot:gamma",
+        "{own}"
+    );
 }
 
 #[test]
