@@ -44,6 +44,8 @@ fn sabotage(path: &PathBuf, old: &str, new: &str, command: &[&str]) -> (String, 
 fn a_run_a_case_makes_keeps_its_record_out_of_the_shared_directory() {
     let path = a_file("private-record", "the answer is 41\n");
     let named = path.to_string_lossy().into_owned();
+    let own = private_state("helper-sabotage-case-private-record");
+    let own = own.to_string_lossy();
     let (said, code) = sabotage(
         &path,
         "41",
@@ -51,9 +53,11 @@ fn a_run_a_case_makes_keeps_its_record_out_of_the_shared_directory() {
         &[
             "sh",
             "-c",
-            "grep -qs \"$0\" \"$SABOTAGE_STATE_DIR\"/run-* && \
+            "test \"$SABOTAGE_STATE_DIR\" = \"$1\" && \
+             grep -qs \"$0\" \"$SABOTAGE_STATE_DIR\"/run-* && \
              ! grep -qs \"$0\" /tmp/jojobot-sabotage/run-*",
             &named,
+            &own,
         ],
     );
     assert_eq!(
@@ -119,8 +123,9 @@ fn a_run_asked_to_stop_mid_flight_still_puts_the_file_back() {
     let held = "the answer is 41\nand a second line\n";
     let path = a_file("stopped", held);
 
+    let state = private_state("stopped");
     let mut running = Command::new(tool())
-        .env("SABOTAGE_STATE_DIR", private_state("stopped"))
+        .env("SABOTAGE_STATE_DIR", &state)
         .arg(&path)
         .arg("41")
         .arg("42")
@@ -143,6 +148,12 @@ fn a_run_asked_to_stop_mid_flight_still_puts_the_file_back() {
     assert!(
         mutated,
         "the file was never sabotaged, so a clean tree afterwards says nothing",
+    );
+    assert!(
+        fs::read_dir(&state).is_ok_and(|entries| entries
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with("run-"))),
+        "the record is not in the directory this case owns",
     );
 
     // **Asked to stop, not killed outright.** SIGKILL cannot be caught by this

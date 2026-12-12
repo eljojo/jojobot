@@ -586,6 +586,15 @@ with tempfile.TemporaryDirectory() as folder:
     );
 }
 
+/// Removes a file when the case ends, on a pass or a failure.
+struct RemovedAtEnd(PathBuf);
+
+impl Drop for RemovedAtEnd {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 #[test]
 fn the_default_record_directory_survives_a_change_of_temporary_directory() {
     let root = root("different-temporaries");
@@ -615,16 +624,18 @@ fn the_default_record_directory_survives_a_change_of_temporary_directory() {
     gate.env_remove("SABOTAGE_STATE_DIR").env("TMPDIR", &second);
     let out = support::output_fenced(&mut gate).unwrap();
     // Restore before asserting, including when the gate wrongly let it pass.
+    let _copy;
     let said = String::from_utf8_lossy(&out.stdout);
     if let Some(restore) = said.lines().find(|line| line.starts_with("cp ")) {
         let recovered = support::output_fenced(&mut line.run("sh", &["-c", restore])).unwrap();
         assert!(recovered.status.success(), "the recovery copy must survive");
         // The copy stays in the shared record directory, so the case removes its own.
+        // The guard waits for the gate below: a missing copy clears the gate by itself.
         let kept = restore
             .split_whitespace()
             .nth(1)
             .expect("cp names the copy");
-        fs::remove_file(kept).expect("the copy is there to remove");
+        _copy = RemovedAtEnd(PathBuf::from(kept));
     } else {
         fs::write(line.0.join("t.txt"), "before\n").unwrap();
     }
