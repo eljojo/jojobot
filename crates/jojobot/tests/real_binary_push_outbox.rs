@@ -151,6 +151,12 @@ async fn push_outbox(window: Option<&str>) {
             1,
             "the failed push was not delivered"
         );
+        // A server that is down publishes nothing, so only the count shows a try.
+        assert!(
+            ntfy.attempts() >= 2,
+            "the failed push was tried: {} attempts",
+            ntfy.attempts()
+        );
     }
     live.close().await;
     surface.finish().await;
