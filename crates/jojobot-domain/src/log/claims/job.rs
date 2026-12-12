@@ -54,8 +54,11 @@ pub struct CaptureJob {
     /// The size measure the job was built with: an edit asks it directly.
     pub size: Arc<SizeMeasure>,
     pub measure: Arc<Measure>,
-    /// **Whether the bot of each run is read for the write.** An engine job reads
-    /// none: a record jojobot writes inside a bot's run stays jojobot's own.
+    /// **Whether the sessions State is read for the bot of each run the write
+    /// needs.** When false, none is read and the door carries no runs, so no run's
+    /// bot judges or files the record and a failed sessions read cannot refuse it.
+    /// An engine job reads none: a record jojobot writes inside a bot's run stays
+    /// jojobot's own.
     pub reads_run_bots: bool,
 }
 
