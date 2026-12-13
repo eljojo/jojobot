@@ -74,8 +74,10 @@ record once it restores, and a later invocation that finds one left behind
 says so — the file, and the exact command that puts it back. `--gate` is the
 one place that refuses: the bar and a commit run it, and it exits 1 while this
 checkout holds a mutation nobody restored, a record whose kept copy is gone, or
-a record this tool cannot read. ⚠️ `git clean -fdx` and `-X` delete the records
-and the kept copies and leave a mutated file mutated.
+a record this tool cannot read. ⚠️ `git clean -fdx` and `-fdX` delete the records
+and the kept copies and leave a mutated file mutated. It does not read
+`/tmp/jojobot-sabotage`, where an older build wrote its records, so a mutation
+recorded there passes the gate.
 """
 
 import fcntl

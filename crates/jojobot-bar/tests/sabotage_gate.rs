@@ -93,7 +93,9 @@ fn a_lost_recovery_copy_refuses_the_gate() {
     let line = Line::new("mine", &root("lost-copy"));
     line.crash(|fields| fs::remove_file(&fields[3]).unwrap());
     let (ran, said) = line.bar();
-    assert!(!ran && said.contains("t.txt"), "{said}");
+    // The whole path: the name of the kept copy also ends in `t.txt`.
+    let target = line.0.join("t.txt");
+    assert!(!ran && said.contains(target.to_str().unwrap()), "{said}");
     let (ran, said) = line.bar();
     assert!(!ran, "the first refusal dropped the record: {said}");
     let remove = said.lines().find(|l| l.starts_with("rm ")).expect(&said);
@@ -126,7 +128,8 @@ fn a_lost_recovery_copy_is_reported_with_the_rm_that_clears_it() {
         .lines()
         .find(|line| line.starts_with("SABOTAGE OUTSTANDING"))
         .expect(&said);
-    assert!(report.contains("t.txt"), "{report}");
+    let target = line.0.join("t.txt");
+    assert!(report.contains(target.to_str().unwrap()), "{report}");
     let (_, remove) = report.split_once("record with: ").expect(report);
     support::output_fenced(&mut line.run("sh", &["-c", remove])).unwrap();
     let said = next();
