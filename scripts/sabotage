@@ -249,6 +249,9 @@ def outstanding():
             except FileNotFoundError:
                 pass
             continue
+        # **A run that ended during this read** removed its record and then its copy.
+        if not os.path.isfile(kept) and not os.path.exists(record):
+            continue
         yield target, kept, old, record
 
 

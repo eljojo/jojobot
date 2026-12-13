@@ -1,6 +1,7 @@
 //! A sabotage a crash left applied stops the bar of its own checkout.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -730,7 +731,9 @@ fn the_default_record_directory_survives_a_change_of_temporary_directory() {
     let mut gate = line.run("python3", &["scripts/sabotage", "--gate"]);
     gate.env_remove("SABOTAGE_STATE_DIR").env("TMPDIR", &second);
     let out = support::output_fenced(&mut gate).unwrap();
-    // Restore before asserting, including when the gate wrongly let it pass.
+    // **The first answer is judged last**, so that one run also shows that the printed
+    // command restores the file and that a restored file clears the gate. A gate that
+    // printed no command gets the text put back by hand.
     let said = String::from_utf8_lossy(&out.stdout);
     if let Some(restore) = said.lines().find(|line| line.starts_with("cp ")) {
         let kept = restore
@@ -755,8 +758,42 @@ fn the_default_record_directory_survives_a_change_of_temporary_directory() {
         !out.status.success(),
         "a different temporary directory hid the mutation: {said}"
     );
+    // The whole path: the name of the kept copy also ends in `t.txt`.
+    let target = line.0.join("t.txt");
     assert!(
-        said.contains("t.txt"),
+        said.contains(target.to_str().unwrap()),
         "the refusal names the mutation: {said}"
     );
+}
+
+/// **A run that ends while the gate reads its record is not reported.** The record is a
+/// named pipe here, so the run can remove it between the read and the check of its copy,
+/// which it has removed too.
+#[test]
+fn a_run_that_ends_during_the_read_is_not_reported() {
+    let line = Line::new("mine", &root("ends-during-read"));
+    let state = line.0.parent().unwrap().join("state");
+    let record = state.join("run-ended");
+    let made = support::output_fenced(Command::new("mkfifo").arg(&record)).unwrap();
+    assert!(made.status.success(), "the pipe is made");
+    let mut ended = Command::new("true").spawn().unwrap();
+    ended.wait().unwrap();
+    let fields = [
+        line.0.clone(),
+        ended.id().to_string().into(),
+        line.0.join("t.txt"),
+        state.join("removed-copy"),
+    ]
+    .map(|field| field.to_str().unwrap().to_string())
+    .join("\t");
+    let pipe = record.clone();
+    std::thread::spawn(move || {
+        // The open waits until the gate reads.
+        let mut writing = fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+        fs::remove_file(&pipe).unwrap();
+        writeln!(writing, "{fields}").unwrap();
+    });
+    let (ran, said) = line.bar();
+    assert!(!record.exists(), "the gate did not read the record: {said}");
+    assert!(ran, "a run that ended left a refusal: {said}");
 }
