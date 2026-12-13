@@ -81,52 +81,85 @@ fn seam_histogram(index: usize, site: &'static str, suffix: &str) -> f64 {
 
 /// **Every acquisition of the seam's lock carries its own site label**, so a long wait or
 /// hold on the histograms names the job that took it. The spellings are served as label
-/// values and nothing else declares them, so this is where they are pinned.
+/// values and nothing else declares them, so this is where they are pinned, each to the
+/// function that takes the lock, in the order of the source. A label that is not written
+/// out at the acquisition reads as none here.
 #[test]
 fn every_seam_acquisition_names_its_own_site() {
-    let source = include_str!("../ledger_seam.rs");
-    let mut sites: Vec<&str> = ["lock(", "lock_mut("]
-        .iter()
-        .flat_map(|call| source.split(call).skip(1))
-        .filter_map(|after| after.trim_start().strip_prefix('"')?.split('"').next())
+    let taken: Vec<(&str, &str)> = [
+        include_str!("../ledger_seam.rs"),
+        include_str!("write_port.rs"),
+    ]
+    .into_iter()
+    .flat_map(acquisitions)
+    .collect();
+    assert_eq!(
+        taken,
+        [
+            ("unknown", "staged_unknown"),
+            ("applied_commit", "apply"),
+            ("mark_sessions", "session_mark"),
+            ("spend_id", "spend_id"),
+            ("submit_attempts", "commit_check"),
+            ("submit_attempts", "commit_head"),
+            ("submit_attempts", "commit_unknown"),
+            ("submit_attempts", "conflict_before"),
+            ("submit_attempts", "conflict_after"),
+            ("open", "boot_report"),
+            ("catch_up", "catch_up_reset"),
+            ("catch_up", "catch_up_cursor"),
+            ("catch_up", "catch_up_finish"),
+            ("catch_up", "catch_up_apply"),
+            ("stage_import", "import_check"),
+            ("admit", "admit_behind"),
+            ("admit", "admit_check"),
+            ("admit", "admit_import"),
+            ("checked_claims", "claims_check"),
+            ("checked_members", "members_check"),
+            ("numbered", "number_claims"),
+            ("settle", "settle"),
+            ("behind", "behind"),
+            ("claims_behind", "claims_behind"),
+            ("settle_claims", "claims_settle"),
+            ("settle_claims", "claims_settle_cursor"),
+            ("settle_claims", "claims_settle_finish"),
+            ("settle_claims", "claims_settle_apply"),
+            ("read", "ledger_read"),
+            ("lend_families", "family_lend"),
+            ("read_claims_served", "served_read"),
+            ("read_claims", "import_plan"),
+        ]
+    );
+}
+
+/// Each `.lock(` and `.lock_mut(` of `source` that takes an argument, as the function it is
+/// in and the label written there, or an empty label when the argument is not a literal. A
+/// `.lock()` with no argument is a mutex, not the seam's lock.
+fn acquisitions(source: &str) -> Vec<(&str, &str)> {
+    let mut found: Vec<(usize, &str, &str)> = [".lock(", ".lock_mut("]
+        .into_iter()
+        .flat_map(|call| source.match_indices(call))
+        .filter_map(|(at, call)| {
+            let argument = source[at + call.len()..].trim_start();
+            if argument.starts_with(')') {
+                return None;
+            }
+            let label = argument
+                .strip_prefix('"')
+                .and_then(|rest| rest.split('"').next())
+                .unwrap_or_default();
+            let (_, after) = source[..at].rsplit_once("fn ")?;
+            let function = after
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()?;
+            Some((at, function, label))
+        })
         .collect();
-    sites.sort_unstable();
-    let mut named = [
-        "admit_behind",
-        "admit_check",
-        "admit_import",
-        "apply",
-        "behind",
-        "boot_report",
-        "catch_up_apply",
-        "catch_up_cursor",
-        "catch_up_finish",
-        "catch_up_reset",
-        "claims_behind",
-        "claims_check",
-        "claims_read",
-        "claims_settle_apply",
-        "claims_settle",
-        "claims_settle_cursor",
-        "claims_settle_finish",
-        "commit_check",
-        "commit_head",
-        "commit_unknown",
-        "conflict_after",
-        "conflict_before",
-        "family_lend",
-        "import_check",
-        "ledger_read",
-        "members_check",
-        "number_claims",
-        "served_read",
-        "session_mark",
-        "settle",
-        "spend_id",
-        "staged_unknown",
-    ];
-    named.sort_unstable();
-    assert_eq!(sites, named);
+    found.sort_unstable();
+    found
+        .into_iter()
+        .map(|(_, function, label)| (function, label))
+        .collect()
 }
 
 #[tokio::test]

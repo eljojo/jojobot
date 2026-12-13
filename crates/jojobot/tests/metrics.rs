@@ -116,7 +116,7 @@ fn has(
 }
 
 /// The values the `site` label of the seam lock histograms can take.
-const SEAM_SITES: [&str; 32] = [
+const SEAM_SITES: [&str; 31] = [
     "admit_behind",
     "admit_check",
     "admit_import",
@@ -127,9 +127,7 @@ const SEAM_SITES: [&str; 32] = [
     "catch_up_cursor",
     "catch_up_finish",
     "catch_up_reset",
-    "claims_behind",
     "claims_check",
-    "claims_read",
     "claims_settle_apply",
     "claims_settle",
     "claims_settle_cursor",
@@ -141,6 +139,7 @@ const SEAM_SITES: [&str; 32] = [
     "conflict_before",
     "family_lend",
     "import_check",
+    "import_plan",
     "ledger_read",
     "members_check",
     "number_claims",

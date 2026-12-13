@@ -1213,9 +1213,8 @@ impl Seam {
     }
 
     /// **Whether the claims state is behind the log** because a claims member could
-    /// not be read. The capture job asks before it reads the state it prepares
-    /// against, and it is the next commit; until then the cases read it.
-    #[allow(dead_code)]
+    /// not be read. Only the cases ask.
+    #[cfg(test)]
     pub(crate) fn claims_behind(&self) -> bool {
         self.lock("claims_behind").0.claims_unreadable.is_some()
     }
@@ -1300,13 +1299,13 @@ impl Seam {
         true
     }
 
-    /// Read the held claims state. The capture job reads the State it prepares
-    /// against through this.
+    /// Read the held claims state. The startup passes plan what they append over it, and
+    /// the test support reads it here too.
     pub(crate) fn read_claims<T>(
         &self,
         read: impl FnOnce(&jojobot_domain::log::claims::State) -> T,
     ) -> T {
-        read(&self.lock("claims_read").0.projection.claims)
+        read(&self.lock("import_plan").0.projection.claims)
     }
 }
 
