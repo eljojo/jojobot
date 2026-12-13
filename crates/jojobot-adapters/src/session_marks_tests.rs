@@ -1,6 +1,9 @@
 //! **The store's history marks where a session starts and ends** (rule 197), whatever else
 //! the writer's queue holds when it does.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use jiff::{SignedDuration, Timestamp};
 use jojobot_domain::log::RunId;
 use jojobot_domain::log::command::{Log, Prepared};
@@ -10,6 +13,7 @@ use jojobot_domain::memory::{EntityId, NewEntity};
 use jojobot_domain::session::{SessionError, SessionState};
 use tokio::sync::oneshot;
 
+use crate::dolt_log::tests::{lost_commit_reply_proxy_when, unsent_commit_proxy_when};
 use crate::session_import::import_sessions_once;
 use crate::testing::{TestStore, start_run};
 use crate::writer::Writer;
@@ -20,7 +24,13 @@ async fn world(label: &str) -> (sqlx::MySqlPool, TestStore) {
         .await
         .expect("a database of its own");
     crate::testing::booted(&pool).await;
-    let store = TestStore::open(&pool).await;
+    let store = opened(&pool).await;
+    (pool, store)
+}
+
+/// The store over `pool`, holding one bot and a completed sessions import.
+async fn opened(pool: &sqlx::MySqlPool) -> TestStore {
+    let store = TestStore::open(pool).await;
     store
         .writes
         .add_entity(NewEntity::new(
@@ -32,10 +42,45 @@ async fn world(label: &str) -> (sqlx::MySqlPool, TestStore) {
         .expect("the entity is created")
         .written()
         .expect("not blocked");
-    import_sessions_once(&store.writer(), &pool, &[], &[], Timestamp::UNIX_EPOCH)
+    import_sessions_once(&store.writer(), pool, &[], &[], Timestamp::UNIX_EPOCH)
         .await
         .expect("the sessions import completes");
-    (pool, store)
+    store
+}
+
+/// Wrap `run` through a store whose connection drops at the wrap's COMMIT, and hand back
+/// what the wrap was told and the store's marks. `lands` says whether the store was sent
+/// that COMMIT.
+async fn wrap_without_an_answer(
+    label: &str,
+    run: &'static str,
+    lands: bool,
+) -> (Result<(), SessionError>, Vec<String>) {
+    let pool = crate::testing::shared_database(label)
+        .await
+        .expect("a database of its own");
+    let armed = Arc::new(AtomicBool::new(false));
+    let upstream = pool.connect_options().get_port();
+    let (port, dropped, proxy) = if lands {
+        lost_commit_reply_proxy_when(upstream, armed.clone()).await
+    } else {
+        unsent_commit_proxy_when(upstream, armed.clone()).await
+    };
+    let through = sqlx::mysql::MySqlPoolOptions::new()
+        .connect_lazy_with((*pool.connect_options()).clone().port(port));
+    let store = opened(&through).await;
+    let writer = store.writer();
+    start_run(&writer, run, "bot:marge").await;
+    writer.drain().await;
+
+    armed.store(true, Ordering::SeqCst);
+    let told = close(writer.clone(), run).await;
+    writer.drain().await;
+    dropped.notified().await;
+
+    let marks = marks(&pool).await;
+    proxy.abort();
+    (told, marks)
 }
 
 fn sessions(writer: &Writer) -> Log {
@@ -44,6 +89,11 @@ fn sessions(writer: &Writer) -> Log {
 
 /// Wrap `run`, as the job a served verb is.
 async fn wrap(writer: Writer, run: &'static str) {
+    close(writer, run).await.expect("the run wraps");
+}
+
+/// What a wrap of `run` is told.
+async fn close(writer: Writer, run: &'static str) -> Result<(), SessionError> {
     let sessions = sessions(&writer);
     writer
         .run_as_a_job(async move {
@@ -59,9 +109,9 @@ async fn wrap(writer: Writer, run: &'static str) {
                     })
                 })
                 .await
-                .expect("the run wraps");
+                .map(|_| ())
         })
-        .await;
+        .await
 }
 
 /// Hold the writer at a job that ends when the case says so, so that what the case sends
@@ -207,5 +257,34 @@ async fn a_mark_that_fails_warns_and_the_write_stands() {
         said.lines()
             .any(|line| line.contains("WARN") && line.contains("run-zeta")),
         "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_lost_acknowledgement_still_marks_the_end_of_the_run() {
+    let (told, marks) = wrap_without_an_answer("session-marks-lost-ack", "run-eta", true).await;
+
+    assert!(told.is_err(), "the caller is not told the wrap landed");
+    assert!(
+        marked(&marks, "session run-eta (bot:marge) ended wrapped"),
+        "{marks:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_commit_that_did_not_land_marks_no_end() {
+    let (told, marks) = wrap_without_an_answer("session-marks-unsent", "run-theta", false).await;
+
+    assert!(
+        told.is_err(),
+        "the caller is told nothing landed, or does not know"
+    );
+    assert!(
+        marked(&marks, "session run-theta (bot:marge) opened"),
+        "the control: {marks:?}"
+    );
+    assert!(
+        !marked(&marks, "session run-theta (bot:marge) ended"),
+        "{marks:?}"
     );
 }

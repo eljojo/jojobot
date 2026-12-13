@@ -68,12 +68,32 @@ pub(crate) async fn lost_commit_reply_proxy_when(
     lost_commit_reply_proxy_counted(upstream, once, Arc::new(Default::default())).await
 }
 
+/// **A proxy that drops the connection at the first COMMIT after `armed` is set,
+/// before the server sees it**: the commit did not land, and the caller cannot
+/// know that. The signal and the proxy task are as [`lost_commit_reply_proxy`]'s.
+pub(crate) async fn unsent_commit_proxy_when(
+    upstream: u16,
+    armed: Arc<std::sync::atomic::AtomicBool>,
+) -> (u16, Arc<tokio::sync::Notify>, tokio::task::JoinHandle<()>) {
+    lost_commit_proxy(upstream, armed, Arc::new(Default::default()), false).await
+}
+
 /// The same real connection fault, with each client packet counted so a State read can
 /// assert that it sent nothing to the native store.
 pub(crate) async fn lost_commit_reply_proxy_counted(
     upstream: u16,
     once: Arc<std::sync::atomic::AtomicBool>,
     calls: Arc<std::sync::atomic::AtomicUsize>,
+) -> (u16, Arc<tokio::sync::Notify>, tokio::task::JoinHandle<()>) {
+    lost_commit_proxy(upstream, once, calls, true).await
+}
+
+/// The proxies above: `lands` says whether the server is sent the COMMIT.
+async fn lost_commit_proxy(
+    upstream: u16,
+    once: Arc<std::sync::atomic::AtomicBool>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    lands: bool,
 ) -> (u16, Arc<tokio::sync::Notify>, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -99,6 +119,10 @@ pub(crate) async fn lost_commit_reply_proxy_counted(
                             && once.swap(false, std::sync::atomic::Ordering::SeqCst)
                         {
                             withholding.store(true, std::sync::atomic::Ordering::SeqCst);
+                            if !lands {
+                                signal.notify_one();
+                                return Err(std::io::Error::other("drop the COMMIT"));
+                            }
                         }
                         to_server.write_all(&bytes).await?;
                     }
