@@ -9,12 +9,14 @@ use jojobot_domain::log::RunId;
 use jojobot_domain::log::command::{Log, Prepared};
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::sessions::{prepare_close, sweep_and_find};
-use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::memory::{Entity, EntityId, NewEntity};
 use jojobot_domain::session::{SessionError, SessionState};
 use tokio::sync::oneshot;
 
 use crate::dolt_log::tests::{lost_commit_reply_proxy_when, unsent_commit_proxy_when};
+use crate::import_activation::ImportOutcome;
 use crate::session_import::import_sessions_once;
+use crate::session_import::legacy_rows::{LegacyRows, LegacyRun};
 use crate::testing::{TestStore, start_run};
 use crate::writer::Writer;
 
@@ -38,14 +40,14 @@ async fn opened(pool: &sqlx::MySqlPool) -> TestStore {
     store
 }
 
-async fn add(store: &TestStore, handle: &str) {
+async fn add(store: &TestStore, handle: &str) -> Entity {
     store
         .writes
         .add_entity(NewEntity::new(EntityId(handle.into()), handle, "fixture"))
         .await
         .expect("the entity is created")
         .written()
-        .expect("not blocked");
+        .expect("not blocked")
 }
 
 /// Wrap `run` through a store whose connection drops at the wrap's COMMIT, and hand back
@@ -290,4 +292,41 @@ async fn a_commit_that_did_not_land_marks_no_end() {
         !marked(&marks, "session run-theta (bot:marge) ended"),
         "{marks:?}"
     );
+}
+
+#[tokio::test]
+async fn an_import_of_ended_sessions_marks_nothing() {
+    let pool = crate::testing::legacy_import_database("session-marks-import")
+        .await
+        .expect("a database with the legacy tables");
+    let legacy = LegacyRows::new(&pool, Timestamp::UNIX_EPOCH);
+    legacy
+        .run(
+            "card-iota",
+            LegacyRun {
+                sid: "iota",
+                bot: "bot:marge",
+                focus: "a case",
+                started_at: Timestamp::UNIX_EPOCH,
+                timezone: None,
+                started_on: None,
+                key_hash: None,
+            },
+        )
+        .await;
+    legacy.close("card-iota", SessionState::Wrapped).await;
+    let store = TestStore::open(&pool).await;
+    let known = [add(&store, "bot:marge").await];
+
+    let imported = import_sessions_once(&store.writer(), &pool, &known, &[], Timestamp::UNIX_EPOCH)
+        .await
+        .expect("the sessions import completes");
+    store.writer().drain().await;
+
+    assert!(
+        matches!(imported, ImportOutcome::Done { events } if events > 0),
+        "the import brought the run in"
+    );
+    let marks = marks(&pool).await;
+    assert!(!marked(&marks, "iota"), "{marks:?}");
 }
