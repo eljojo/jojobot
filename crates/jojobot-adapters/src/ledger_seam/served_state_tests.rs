@@ -79,6 +79,56 @@ fn seam_histogram(index: usize, site: &'static str, suffix: &str) -> f64 {
         .unwrap()
 }
 
+/// **Every acquisition of the seam's lock carries its own site label**, so a long wait or
+/// hold on the histograms names the job that took it. The spellings are served as label
+/// values and nothing else declares them, so this is where they are pinned.
+#[test]
+fn every_seam_acquisition_names_its_own_site() {
+    let source = include_str!("../ledger_seam.rs");
+    let mut sites: Vec<&str> = ["lock(", "lock_mut("]
+        .iter()
+        .flat_map(|call| source.split(call).skip(1))
+        .filter_map(|after| after.trim_start().strip_prefix('"')?.split('"').next())
+        .collect();
+    sites.sort_unstable();
+    let mut named = [
+        "admit_behind",
+        "admit_check",
+        "admit_import",
+        "apply",
+        "behind",
+        "boot_report",
+        "catch_up_apply",
+        "catch_up_cursor",
+        "catch_up_finish",
+        "catch_up_reset",
+        "claims_behind",
+        "claims_check",
+        "claims_read",
+        "claims_settle_apply",
+        "claims_settle",
+        "claims_settle_cursor",
+        "claims_settle_finish",
+        "commit_check",
+        "commit_head",
+        "commit_unknown",
+        "conflict_after",
+        "conflict_before",
+        "family_lend",
+        "import_check",
+        "ledger_read",
+        "members_check",
+        "number_claims",
+        "served_read",
+        "session_mark",
+        "settle",
+        "spend_id",
+        "staged_unknown",
+    ];
+    named.sort_unstable();
+    assert_eq!(sites, named);
+}
+
 #[tokio::test]
 async fn seam_hold_histogram_measures_the_callback() {
     let seam = booted(&InMemoryLog::default()).await;

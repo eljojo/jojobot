@@ -115,6 +115,42 @@ fn has(
     })
 }
 
+/// The values the `site` label of the seam lock histograms can take.
+const SEAM_SITES: [&str; 32] = [
+    "admit_behind",
+    "admit_check",
+    "admit_import",
+    "apply",
+    "behind",
+    "boot_report",
+    "catch_up_apply",
+    "catch_up_cursor",
+    "catch_up_finish",
+    "catch_up_reset",
+    "claims_behind",
+    "claims_check",
+    "claims_read",
+    "claims_settle_apply",
+    "claims_settle",
+    "claims_settle_cursor",
+    "claims_settle_finish",
+    "commit_check",
+    "commit_head",
+    "commit_unknown",
+    "conflict_after",
+    "conflict_before",
+    "family_lend",
+    "import_check",
+    "ledger_read",
+    "members_check",
+    "number_claims",
+    "served_read",
+    "session_mark",
+    "settle",
+    "spend_id",
+    "staged_unknown",
+];
+
 #[tokio::test]
 async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_no_metrics() {
     let metrics_port = free_port();
@@ -284,10 +320,7 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                 }
                 "outcome" => ends.contains(value.as_str()),
                 "rail" => matches!(value.as_str(), "teachings"),
-                "site" => matches!(
-                    value.as_str(),
-                    "served_read" | "family_lend" | "ledger_read" | "apply" | "repair"
-                ),
+                "site" => SEAM_SITES.contains(&value.as_str()),
                 "operation" => {
                     use jojobot_adapters::observe::TeachingOperation;
                     TeachingOperation::ALL.iter().any(|op| op.as_str() == value)
@@ -328,7 +361,23 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
         "jojobot_seam_lock_wait_seconds",
         "jojobot_seam_lock_hold_seconds",
     ] {
-        assert!(has(&all, family, &[("site", "served_read")]), "{text}");
+        // The sites a served write and a served read pass through.
+        for site in [
+            "admit_behind",
+            "admit_check",
+            "admit_import",
+            "apply",
+            "claims_check",
+            "claims_settle",
+            "commit_check",
+            "commit_head",
+            "members_check",
+            "number_claims",
+            "served_read",
+            "session_mark",
+        ] {
+            assert!(has(&all, family, &[("site", site)]), "{site}: {text}");
+        }
     }
     assert!(has(&all, "jojobot_build", &[]), "{text}");
     assert!(
