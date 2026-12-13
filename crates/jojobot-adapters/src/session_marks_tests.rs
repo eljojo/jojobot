@@ -31,21 +31,21 @@ async fn world(label: &str) -> (sqlx::MySqlPool, TestStore) {
 /// The store over `pool`, holding one bot and a completed sessions import.
 async fn opened(pool: &sqlx::MySqlPool) -> TestStore {
     let store = TestStore::open(pool).await;
-    store
-        .writes
-        .add_entity(NewEntity::new(
-            EntityId("bot:marge".into()),
-            "bot:marge",
-            "fixture",
-        ))
-        .await
-        .expect("the entity is created")
-        .written()
-        .expect("not blocked");
+    add(&store, "bot:marge").await;
     import_sessions_once(&store.writer(), pool, &[], &[], Timestamp::UNIX_EPOCH)
         .await
         .expect("the sessions import completes");
     store
+}
+
+async fn add(store: &TestStore, handle: &str) {
+    store
+        .writes
+        .add_entity(NewEntity::new(EntityId(handle.into()), handle, "fixture"))
+        .await
+        .expect("the entity is created")
+        .written()
+        .expect("not blocked");
 }
 
 /// Wrap `run` through a store whose connection drops at the wrap's COMMIT, and hand back
@@ -71,6 +71,9 @@ async fn wrap_without_an_answer(
     let store = opened(&through).await;
     let writer = store.writer();
     start_run(&writer, run, "bot:marge").await;
+    // A change that no mark holds yet, so that a mark of the wrap has something to record
+    // even when the wrap itself changed nothing.
+    add(&store, "person:maude").await;
     writer.drain().await;
 
     armed.store(true, Ordering::SeqCst);
