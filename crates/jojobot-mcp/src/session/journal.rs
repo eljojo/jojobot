@@ -52,17 +52,9 @@ pub struct JournalArgs {
     /// or `update_fact` points it for you.
     #[serde(default)]
     pub(crate) working_on: Option<String>,
-    /// **Your session id**, exactly as the boot door returned it. A session is
-    /// bound to the bot that booted it; there is no way to write into another
-    /// one.
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " A session is bound to the bot that booted it; there is no way to write into another one."))]
     pub(crate) sid: String,
-    /// **A name of your choosing for this write**, up to 128 bytes.
-    /// **Send it on the first call of the beat**, because a call sent without
-    /// one cannot be repeated safely. A beat is made of parts, the entry, the
-    /// focus it moves and the thing you say you are working on: if an answer is
-    /// lost or a part fails, send the same call again with the same
-    /// `request_id` and the parts that landed are not written again and the rest
-    /// are, so the entry lands once.
+    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " The parts are the entry, the focus it moves and the thing you say you are working on."))]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

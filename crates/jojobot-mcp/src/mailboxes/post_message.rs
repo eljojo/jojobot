@@ -38,26 +38,9 @@ pub struct PostMessageArgs {
     pub(crate) to: String,
     #[doc = descriptions::quote_operator!()]
     pub(crate) body: String,
-    /// **Your session id.** Required here, because it is what jojobot records
-    /// as the sender: a message from nobody is a message nobody can reply to,
-    /// and identity that is merely declared is identity that can be wrong.
-    ///
-    /// The message carries `sender_mail_waiting_at_send`: what was genuinely
-    /// waiting in YOUR OWN box at the moment you sent it, the same count
-    /// your_mail's delivery would have shown, read before this post could touch it.
-    /// `null` means jojobot could not tell (no session, no box, an unreadable
-    /// board) and is NEVER zero; `0` is a real and different answer. It is stamped
-    /// once, here, and carried unchanged wherever read_mailbox or list_sent returns
-    /// the message later, so a reader can check a claim about your own mail against
-    /// what was true when you hit send.
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " Required here, because it is what jojobot records as the sender: a message from nobody is a message nobody can reply to, and identity that is merely declared is identity that can be wrong. The message carries `sender_mail_waiting_at_send`: what was genuinely waiting in YOUR OWN box at the moment you sent it, the same count your_mail's delivery would have shown, read before this post could touch it. `null` means jojobot could not tell (no session, no box, an unreadable board) and is NEVER zero; `0` is a real and different answer. It is stamped once, here, and carried unchanged wherever read_mailbox or list_sent returns the message later, so a reader can check a claim about your own mail against what was true when you hit send."))]
     pub(crate) sid: String,
-    /// **A name of your choosing for this write**, up to 128 bytes.
-    /// **Send it on the first call of the write**, because a call sent without
-    /// one cannot be repeated safely. If an answer is lost, send the
-    /// same call again with the same `request_id`: if
-    /// the first call wrote, you get its receipt back marked `repeat` and nothing
-    /// is written a second time, so the message is posted once. It needs a `sid`, and a call that
-    /// wrote nothing spends no id.
+    #[schemars(description = crate::arguments::clauses::request_id_clause!())]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

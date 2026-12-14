@@ -19,7 +19,7 @@ pub struct AmendJournalArgs {
     /// Text inside backticks or a fenced block is literal: a handle there is
     /// kept as written and never becomes a link.
     pub(crate) entry: String,
-    /// Your session id — the session whose newest entry to rewrite.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     pub(crate) sid: String,
 }
 

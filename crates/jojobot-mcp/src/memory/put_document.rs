@@ -75,18 +75,10 @@ pub struct PutDocumentArgs {
     /// run is in.
     #[serde(default)]
     pub(crate) recorded_at: Option<String>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
-    /// **A name of your choosing for this write**, up to 128 bytes.
-    /// **Send it on the first call of a put of `markdown`**, because a call sent
-    /// without one cannot be repeated safely. The sections commit together.
-    /// If an answer is lost, send the same call again with the same `request_id`
-    /// to receive the first receipt without writing the sections again. It needs a
-    /// `sid`, and a call that wrote nothing spends no id. A `restore_to` takes
-    /// none: putting a document back to a moment twice writes nothing the second
-    /// time.
+    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " For a put of markdown, whose sections commit together; restore_to takes none because restoring twice writes nothing the second time."))]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

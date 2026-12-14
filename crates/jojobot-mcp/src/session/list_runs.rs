@@ -15,23 +15,14 @@ const DEFAULT_LIMIT: usize = 20;
 /// Arguments to `list_runs`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ListRunsArgs {
-    /// How many runs to return, newest first. Defaults to twenty. An answer
-    /// that would pass the answer ceiling carries fewer. When runs are left to
-    /// show it carries at least one: a run that alone passes the ceiling is
-    /// served whole, and the answer says `over_budget`.
+    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " At least 1; defaults to 20 runs, newest first. When runs are left to show it carries at least one: a run that alone passes the ceiling is served whole, and the answer says `over_budget`."))]
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub(crate) limit: Option<u32>,
-    /// **How many of the newest runs you have already read.** The answer names
-    /// the `offset` that returns the next part whenever it left runs out;
-    /// repeat the same call with it. Defaults to 0. An offset past the last run
-    /// answers no runs and a `past_the_end` note naming it, so an empty page is
-    /// never mistaken for a bot that has no runs.
+    #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " Counts runs, newest first; past the last run, an empty page carries `past_the_end`."))]
     #[serde(default)]
     pub(crate) offset: Option<u32>,
-    /// **Your session id**, exactly as the boot door returned it. It is what
-    /// tells jojobot which bot is asking — there is no other way to name
-    /// whose runs this reads, and no way to name a different one.
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " Reads only your own bot's runs; no different identity can be named."))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

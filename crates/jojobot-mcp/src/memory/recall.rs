@@ -448,36 +448,10 @@ pub struct RecallArgs {
     /// reads on. `offset` pages the answer's objects and is not this.
     #[serde(default)]
     pub(crate) ticks_offset: Option<u32>,
-    /// **How many you have already read, when an answer stopped at the answer
-    /// ceiling.** The answer names the `offset` that returns the next part;
-    /// repeat the same call with it. A call selecting ONE object counts its
-    /// claims (`facts: true` on a subject with more than fit), or a list's
-    /// entries; a call that selects several, a kind or a walk, counts the
-    /// objects. Defaults to 0.
-    ///
-    /// One subject with more claims than fit is read the same way, `offset` counting
-    /// them, and a list with more entries than fit pages its entries the same
-    /// way, and a list read with `facts: true` counts its entries and then its
-    /// claims; an object that cannot fit even first in its part carries
-    /// `facts_not_shown`, or for a list `entries_not_shown`, naming that subject to
-    /// recall alone, which reads them in parts, and a single claim larger than the
-    /// ceiling still comes back whole.
-    ///
-    /// **On a session named as the subject with `history`, `offset` counts the
-    /// changes or wordings of its history already read, newest first.** A run
-    /// has no claims, so that call has one thing to read on through.
+    #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " A call selecting ONE object counts its claims (`facts: true` on a subject with more than fit), or a list's entries; a call that selects several, a kind or a walk, counts the objects. One subject with more claims than fit is read the same way, `offset` counting them, and a list with more entries than fit pages its entries the same way, and a list read with `facts: true` counts its entries and then its claims; an object that cannot fit even first in its part carries `facts_not_shown`, or for a list `entries_not_shown`, naming that subject to recall alone, which reads them in parts, and a single claim larger than the ceiling still comes back whole. **On a session named as the subject with `history`, `offset` counts the changes or wordings of its history already read, newest first.** A run has no claims, so that call has one thing to read on through."))]
     #[serde(default)]
     pub(crate) offset: Option<u32>,
-    /// **The size of a page**: the most a part of the answer holds, counting
-    /// what `offset` counts, so on a call that selects several objects it is
-    /// objects, and on one subject with `facts` (or a list's entries) it is
-    /// records, and on a run named with `history` its changes or wordings. The answer ceiling can make a part shorter, never longer, and
-    /// `not_shown` names the `offset` that reads on. At least 1; omit it and a
-    /// part holds whatever fits.
-    ///
-    /// A read of several things serves the readable ones and names any it could
-    /// not read under `unreadable`, each with the reason and `fix_by: person`;
-    /// the rest of the answer is complete without them.
+    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " At least 1; omit it to serve whatever fits; count objects on several subjects, claims or list entries on one subject, and changes or wordings on a session with history. A read of several things serves the readable ones and names any it could not read under `unreadable`, each with the reason and `fix_by: person`; the rest of the answer is complete without them."))]
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub(crate) limit: Option<u32>,
@@ -584,17 +558,12 @@ pub struct RecallArgs {
     /// its shape.
     #[serde(default)]
     pub(crate) inputs: Option<std::collections::BTreeMap<String, serde_json::Value>>,
-    /// **Send `true` to be served in full what you already hold.** An entity or
-    /// claim you were served earlier in this session, still as it stood, comes
-    /// back as its handle or address alone; with `reship: true` the same call
-    /// returns it whole.
+    #[schemars(description = crate::arguments::clauses::reship_clause!())]
     // Read from the raw arguments by the dispatch, which every verb passes.
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) reship: Option<bool>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking. Reads are
-    /// attributed, never journalled.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

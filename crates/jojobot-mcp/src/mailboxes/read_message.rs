@@ -12,9 +12,7 @@ pub struct ReadMessageArgs {
     /// The message's id, exactly as a search hit, a delivery or `post_message`
     /// returned it.
     pub(crate) message_id: String,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking. Reads are
-    /// attributed, never journalled.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
     /// **Read the message's history of state changes instead of taking it.**

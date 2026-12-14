@@ -138,16 +138,10 @@ pub struct SearchArgs {
     /// still recall with history_record.
     #[serde(default)]
     pub(crate) include_history: Option<bool>,
-    /// **The size of a page**: how many results come back at most; defaults to
-    /// 5. An answer carries the best of them that fit under the answer ceiling
-    /// and says how many it left out; `offset` reads on from there.
+    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " Defaults to 5 ranked results."))]
     #[serde(default)]
     pub(crate) limit: Option<u32>,
-    /// **How many of the ranked results you have already read**, which is where
-    /// the next page starts. The answer stops at the ceiling and names the
-    /// `offset` that returns the next part; repeat the same call with it. The
-    /// same `limit` with a larger `offset` walks to the end of the same ranking
-    /// and returns every hit exactly once. Defaults to 0.
+    #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " Counts ranked results; keep limit unchanged to walk the same ranking and read each hit once."))]
     #[serde(default)]
     pub(crate) offset: Option<u32>,
     /// **Whether each claim comes back with its details.** Off by default: a hit
@@ -183,18 +177,12 @@ pub struct SearchArgs {
     /// itself did.
     #[serde(default)]
     pub(crate) clock: Option<String>,
-    /// **Send `true` to be served in full what you already hold.** An entity or
-    /// claim you were served earlier in this session, still as it stood, comes
-    /// back as its handle or address alone; with `reship: true` the same call
-    /// returns it whole.
+    #[schemars(description = crate::arguments::clauses::reship_clause!())]
     // Read from the raw arguments by the dispatch, which every verb passes.
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) reship: Option<bool>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking. Reads are
-    /// attributed, never journalled. With one, your own past runs also come
-    /// back as hits, ranked last; without one, no run does.
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " With one, your own past runs also come back as hits, ranked last; without one, no run does."))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

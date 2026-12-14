@@ -20,21 +20,15 @@ pub struct ListEntitiesArgs {
     /// means "nothing is under it", which is a different answer.
     #[serde(default)]
     pub(crate) parent: Option<String>,
-    /// **How many entities you have already read.** The listing stops at the
-    /// answer ceiling and names the `offset` that reads on; repeat the call
-    /// with it to walk the rest.
+    #[schemars(description = crate::arguments::clauses::offset_clause!())]
     #[serde(default)]
     pub(crate) offset: Option<u32>,
-    /// **Send `true` to be served in full what you already hold.** An entity you
-    /// were served earlier in this session, still as it stood, comes back as its
-    /// handle alone; with `reship: true` the same call returns it whole.
+    #[schemars(description = crate::arguments::clauses::reship_clause!())]
     // Read from the raw arguments by the dispatch, which every verb passes.
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) reship: Option<bool>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking. Reads are
-    /// attributed, never journalled.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

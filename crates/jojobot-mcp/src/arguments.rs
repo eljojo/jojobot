@@ -27,6 +27,9 @@
 use super::*;
 
 pub(crate) mod aliases;
+pub(crate) mod clauses;
+#[cfg(test)]
+mod clauses_tests;
 
 /// How deep the walk follows a schema before it stops. A struct that referred
 /// to itself would otherwise resolve for ever; stopping leaves that level

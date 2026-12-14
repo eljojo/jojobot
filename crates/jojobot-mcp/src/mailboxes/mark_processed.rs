@@ -43,19 +43,10 @@ pub struct MarkProcessedArgs {
     /// fail over the length of its own record.
     #[serde(default)]
     pub(crate) notes: Option<String>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking, and a retire
-    /// or a quarantine acts on the box that bot owns, so a call with none is
-    /// refused.
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " Required here; retirement or quarantine acts on the box this bot owns."))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
-    /// **A name of your choosing for this write**, up to 128 bytes.
-    /// **Send it on the first call of the write**, because a call sent without
-    /// one cannot be repeated safely. If an answer is lost, send the
-    /// same call again with the same `request_id`: if
-    /// the first call wrote, you get its receipt back marked `repeat` and nothing
-    /// is written a second time, so the message is retired once. It needs a `sid`, and a call that
-    /// wrote nothing spends no id.
+    #[schemars(description = crate::arguments::clauses::request_id_clause!())]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

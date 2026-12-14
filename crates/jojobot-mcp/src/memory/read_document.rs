@@ -13,9 +13,7 @@ use jojobot_domain::memory::document;
 pub struct ReadDocumentArgs {
     /// The document, `document:homer`.
     pub(crate) document: String,
-    /// **The record to start from, counting from 0**, when a document is too
-    /// long for one answer; a section cut for size is one record per piece. The
-    /// answer names the next in `next_offset`.
+    #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " Counts document records; a section cut for size is one record per piece, and next_offset names the next part."))]
     #[serde(default)]
     pub(crate) offset: Option<usize>,
     /// **Read the document as it stood then**: a day, `YYYY-MM-DD`, meaning the
@@ -26,9 +24,7 @@ pub struct ReadDocumentArgs {
     /// off to read the document as it stands.
     #[serde(default)]
     pub(crate) as_of: Option<String>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking. Reads are
-    /// attributed, never journalled.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

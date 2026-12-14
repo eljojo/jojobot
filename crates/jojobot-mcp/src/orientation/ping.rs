@@ -9,12 +9,7 @@ use crate::answer::compose::{Answer, Kind, Layer, Tier};
 /// Arguments to `ping` — a probe, with or without a session behind it.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct PingArgs {
-    /// The session id you are carrying, if you have one — the same `sid`
-    /// that rides every other call you make. A probe needs no identity, so it
-    /// is never required and **never turned away**: the answer says whether the
-    /// handle you carried still addresses your session, beside the build that
-    /// is running. Those are the two halves of one question when the surface
-    /// stops looking like the one you booted on.
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " A probe needs no identity, so it is never required and **never turned away**: the answer says whether the handle you carried still addresses your session, beside the build that is running. Those are the two halves of one question when the surface stops looking like the one you booted on."))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

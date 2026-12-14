@@ -95,13 +95,7 @@ pub struct OrientArgs {
     /// valid one, `"opening"` included.
     #[serde(default)]
     pub(crate) section: Option<String>,
-    /// The session id you are already carrying, if you have one — the same
-    /// `sid` that rides every other call you make. Leave it off when you have
-    /// none: this door is where one comes from, so a first boot has nothing to
-    /// pass. A key ended by a wrap is refused: that session is finished.
-    /// Other keys are answered by whether they still address your session, so
-    /// a session that came back to a server it does not recognise learns that
-    /// in the same call it re-orients with.
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " Leave it off when you have none: this door is where one comes from, so a first boot has nothing to pass. A key ended by a wrap is refused: that session is finished. Other keys are answered by whether they still address your session, so a session that came back to a server it does not recognise learns that in the same call it re-orients with."))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
     /// **Send `true` with your live `sid` when your context was compacted.** If
@@ -123,11 +117,7 @@ pub struct OrientArgs {
     /// bot the `sid` belongs to.
     #[serde(default)]
     pub(crate) compacted: Option<bool>,
-    /// **A name of your choosing for a compaction report**, up to 128 bytes, sent
-    /// with `compacted: true` and your `sid`. The report is made of parts, the
-    /// mark in the chronology and the restart of the running total: if an answer
-    /// is lost or a part fails, send the same call again with the same
-    /// `request_id` and the mark is not written twice. A boot takes none.
+    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " For compacted: true only, covering the chronology mark and the restart of the running total; a boot takes none."))]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

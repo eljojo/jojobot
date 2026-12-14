@@ -30,19 +30,10 @@ pub struct ListSentArgs {
     /// colleague, so this is how you ask after them.
     #[serde(default)]
     pub(crate) to: Option<String>,
-    /// How many messages to return, newest first. Defaults to twenty. This is
-    /// the size of a page: an answer that would pass the answer ceiling carries
-    /// fewer and says so, and `offset` reads on. When messages are left to
-    /// show it carries at least one: one that does not fit comes without its
-    /// body, and if it still passes the ceiling it is served and the answer
-    /// says `over_budget`.
-    ///
-    /// Twenty newest by default: `limit` is the size of a page.
+    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " Defaults to 20 messages, newest first. When messages are left to show it carries at least one: one that does not fit comes without its body, and if it still passes the ceiling it is served and the answer says `over_budget`."))]
     #[serde(default)]
     pub(crate) limit: Option<u32>,
-    /// **How many of the newest messages you have already read.** The answer
-    /// names the `offset` that returns the next page whenever it left messages
-    /// out; repeat the same call with it. Defaults to 0.
+    #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " Counts messages, newest first."))]
     #[serde(default)]
     pub(crate) offset: Option<u32>,
     /// Ship permitted bodies too. Off by default: receipts and digests usually
@@ -53,9 +44,7 @@ pub struct ListSentArgs {
     /// unknown, never zero).
     #[serde(default)]
     pub(crate) include_bodies: Option<bool>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking. Reads are
-    /// attributed, never journalled.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

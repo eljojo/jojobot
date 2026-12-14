@@ -28,7 +28,7 @@ pub struct WrapSessionArgs {
     /// name that does not move and serve today's handle, even after a rename. Text inside
     /// backticks or a fenced block is literal, kept as written and never becomes a link.
     pub(crate) story: String,
-    /// Your session id — the session to wrap.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     pub(crate) sid: String,
 }
 

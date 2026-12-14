@@ -45,9 +45,7 @@ pub struct ReadMailboxArgs {
     /// be read).
     #[serde(default)]
     pub(crate) new_only: Option<bool>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking. Reads are
-    /// attributed, never journalled.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

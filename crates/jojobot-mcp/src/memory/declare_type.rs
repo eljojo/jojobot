@@ -163,18 +163,10 @@ pub struct DeclareTypeArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub(crate) must: Option<String>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking, and a
-    /// declaration is made by a run, so a call with none is refused.
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " Required here; a declaration is made by a run."))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
-    /// **A name of your choosing for this write**, up to 128 bytes.
-    /// **Send it on the first call of the write**, because a call sent without
-    /// one cannot be repeated safely. If an answer is lost, send the
-    /// same call again with the same `request_id`: if
-    /// the first call wrote, you get its receipt back marked `repeat` and nothing
-    /// is written a second time, so the type is declared once. It needs a `sid`, and a call that
-    /// wrote nothing spends no id.
+    #[schemars(description = crate::arguments::clauses::request_id_clause!())]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

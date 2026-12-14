@@ -28,18 +28,10 @@ pub struct SetCharterArgs {
     /// Text inside backticks or a fenced block is literal: a handle there is
     /// kept as written and never becomes a link.
     pub(crate) prose: String,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking. Reads are
-    /// attributed, never journalled.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
-    /// **A name of your choosing for this write**, up to 128 bytes.
-    /// **Send it on the first call of the write**, because a call sent without
-    /// one cannot be repeated safely. If an answer is lost, send the
-    /// same call again with the same `request_id`: if
-    /// the first call wrote, you get its receipt back marked `repeat` and nothing
-    /// is written a second time, so the charter is written once. It needs a `sid`, and a call that
-    /// wrote nothing spends no id.
+    #[schemars(description = crate::arguments::clauses::request_id_clause!())]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

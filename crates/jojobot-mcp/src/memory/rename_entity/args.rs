@@ -50,18 +50,10 @@ pub struct RenameEntityArgs {
     /// kept on the renamed entity as `told_apart_by`, shown beside its name.
     #[serde(default)]
     pub(crate) override_reason: Option<String>,
-    /// **Your session id**, exactly as the boot door returned it. Pass it on
-    /// every call — it is what tells jojobot which bot is asking. Reads are
-    /// attributed, never journalled.
+    #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
-    /// **A name of your choosing for this write**, up to 128 bytes.
-    /// **Send it on the first call of the write**, because a call sent without
-    /// one cannot be repeated safely. This call is made of parts, the entity, the
-    /// override reason and the box: if an answer is lost or a part fails, send
-    /// the same call again with the same `request_id` and the parts that landed
-    /// are not written again and the rest are. It needs a `sid`, and a call that
-    /// wrote nothing spends no id.
+    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " The parts are the entity, the override reason and the box."))]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

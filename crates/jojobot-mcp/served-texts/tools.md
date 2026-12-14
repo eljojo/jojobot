@@ -168,13 +168,7 @@ what says on what.
 #### `add_entity` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the entity is made once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `add_entity` — argument `/inputSchema.root`
@@ -222,9 +216,7 @@ out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or
 #### `add_entity` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 #### `add_entity` — argument `/inputSchema.source`
@@ -280,7 +272,7 @@ kept as written and never becomes a link.
 #### `amend_journal` — argument `/inputSchema.sid`
 
 ```text
-Your session id — the session whose newest entry to rewrite.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 ### Tool `archive_entity`
@@ -336,13 +328,7 @@ set to choose from.
 #### `archive_entity` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the entity is archived or restored once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `archive_entity` — argument `/inputSchema.restore`
@@ -358,9 +344,7 @@ names when it was archived and why.
 #### `archive_entity` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 ### Tool `capture`
@@ -801,13 +785,7 @@ touches it.
 #### `capture` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time. It needs a `sid`, and a call that wrote nothing
-spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `capture` — argument `/inputSchema.sets`
@@ -907,9 +885,7 @@ short. An ordinary claim's details have no cap.
 #### `capture` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 Receipt: `success`, `id`, address, `derived` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
@@ -1207,21 +1183,14 @@ back with a new token. Send it with `override_reason`.
 #### `declare_type` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the type is declared once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `declare_type` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking, and a
-declaration is made by a run, so a call with none is refused.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Required here; a declaration is made by a run.
 ```
 
 ### Tool `journal`
@@ -1285,21 +1254,15 @@ sent it **replaces** the current focus, and a blank one is refused. Carries
 #### `journal` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the beat**, because a call sent without
-one cannot be repeated safely. A beat is made of parts, the entry, the
-focus it moves and the thing you say you are working on: if an answer is
-lost or a part fails, send the same call again with the same
-`request_id` and the parts that landed are not written again and the rest
-are, so the entry lands once.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+The parts are the entry, the focus it moves and the thing you say you are working on.
 ```
 
 #### `journal` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. A session is
-bound to the bot that booted it; there is no way to write into another
-one.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+A session is bound to the bot that booted it; there is no way to write into another one.
 ```
 
 #### `journal` — argument `/inputSchema.working_on`
@@ -1349,9 +1312,7 @@ Narrow to one kind; omit for every entity.
 #### `list_entities` — argument `/inputSchema.offset`
 
 ```text
-**How many entities you have already read.** The listing stops at the
-answer ceiling and names the `offset` that reads on; repeat the call
-with it to walk the rest.
+How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
 ```
 
 #### `list_entities` — argument `/inputSchema.parent`
@@ -1368,17 +1329,13 @@ means "nothing is under it", which is a different answer.
 #### `list_entities` — argument `/inputSchema.reship`
 
 ```text
-**Send `true` to be served in full what you already hold.** An entity you
-were served earlier in this session, still as it stood, comes back as its
-handle alone; with `reship: true` the same call returns it whole.
+Send true to be served in full what you already hold; an unchanged entity or claim served earlier in this session otherwise comes back as its handle or address alone.
 ```
 
 #### `list_entities` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 ### Tool `list_runs`
@@ -1417,28 +1374,23 @@ A call with no `sid` at all comes back status: blocked — jojobot will not gues
 #### `list_runs` — argument `/inputSchema.limit`
 
 ```text
-How many runs to return, newest first. Defaults to twenty. An answer
-that would pass the answer ceiling carries fewer. When runs are left to
-show it carries at least one: a run that alone passes the ceiling is
-served whole, and the answer says `over_budget`.
+The size of a page, counting what offset counts; the answer ceiling can return fewer items, and the answer names how to read on.
+At least 1; defaults to 20 runs, newest first.
+When runs are left to show it carries at least one: a run that alone passes the ceiling is served whole, and the answer says `over_budget`.
 ```
 
 #### `list_runs` — argument `/inputSchema.offset`
 
 ```text
-**How many of the newest runs you have already read.** The answer names
-the `offset` that returns the next part whenever it left runs out;
-repeat the same call with it. Defaults to 0. An offset past the last run
-answers no runs and a `past_the_end` note naming it, so an empty page is
-never mistaken for a bot that has no runs.
+How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+Counts runs, newest first; past the last run, an empty page carries `past_the_end`.
 ```
 
 #### `list_runs` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. It is what
-tells jojobot which bot is asking — there is no other way to name
-whose runs this reads, and no way to name a different one.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Reads only your own bot's runs; no different identity can be named.
 ```
 
 ### Tool `list_sent`
@@ -1485,22 +1437,16 @@ unknown, never zero).
 #### `list_sent` — argument `/inputSchema.limit`
 
 ```text
-How many messages to return, newest first. Defaults to twenty. This is
-the size of a page: an answer that would pass the answer ceiling carries
-fewer and says so, and `offset` reads on. When messages are left to
-show it carries at least one: one that does not fit comes without its
-body, and if it still passes the ceiling it is served and the answer
-says `over_budget`.
-
-Twenty newest by default: `limit` is the size of a page.
+The size of a page, counting what offset counts; the answer ceiling can return fewer items, and the answer names how to read on.
+Defaults to 20 messages, newest first.
+When messages are left to show it carries at least one: one that does not fit comes without its body, and if it still passes the ceiling it is served and the answer says `over_budget`.
 ```
 
 #### `list_sent` — argument `/inputSchema.offset`
 
 ```text
-**How many of the newest messages you have already read.** The answer
-names the `offset` that returns the next page whenever it left messages
-out; repeat the same call with it. Defaults to 0.
+How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+Counts messages, newest first.
 ```
 
 #### `list_sent` — argument `/inputSchema.sender`
@@ -1519,9 +1465,7 @@ own or descendant boxes are returned; the rest are counted as withheld.
 #### `list_sent` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 #### `list_sent` — argument `/inputSchema.to`
@@ -1622,22 +1566,14 @@ processing outcome, because none happened.
 #### `mark_processed` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the message is retired once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `mark_processed` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking, and a retire
-or a quarantine acts on the box that bot owns, so a call with none is
-refused.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Required here; retirement or quarantine acts on the box this bot owns.
 ```
 
 ### Tool `merge_entities`
@@ -1726,19 +1662,13 @@ day your run is in.
 #### `merge_entities` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the two are merged once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `merge_entities` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 #### `merge_entities` — argument `/inputSchema.survivor`
@@ -1777,12 +1707,9 @@ No side effects.
 #### `ping` — argument `/inputSchema.sid`
 
 ```text
-The session id you are carrying, if you have one — the same `sid`
-that rides every other call you make. A probe needs no identity, so it
-is never required and **never turned away**: the answer says whether the
-handle you carried still addresses your session, beside the build that
-is running. Those are the two halves of one question when the surface
-stops looking like the one you booted on.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+A probe needs no identity, so it is never required and **never turned away**: the answer says whether the handle you carried still addresses your session, beside the build that is running.
+Those are the two halves of one question when the surface stops looking like the one you booted on.
 ```
 
 ### Tool `post_message`
@@ -1856,30 +1783,17 @@ exactly as read_mailbox's `new_only` argument says.
 #### `post_message` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the message is posted once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `post_message` — argument `/inputSchema.sid`
 
 ```text
-**Your session id.** Required here, because it is what jojobot records
-as the sender: a message from nobody is a message nobody can reply to,
-and identity that is merely declared is identity that can be wrong.
-
-The message carries `sender_mail_waiting_at_send`: what was genuinely
-waiting in YOUR OWN box at the moment you sent it, the same count
-your_mail's delivery would have shown, read before this post could touch it.
-`null` means jojobot could not tell (no session, no box, an unreadable
-board) and is NEVER zero; `0` is a real and different answer. It is stamped
-once, here, and carried unchanged wherever read_mailbox or list_sent returns
-the message later, so a reader can check a claim about your own mail against
-what was true when you hit send.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Required here, because it is what jojobot records as the sender: a message from nobody is a message nobody can reply to, and identity that is merely declared is identity that can be wrong.
+The message carries `sender_mail_waiting_at_send`: what was genuinely waiting in YOUR OWN box at the moment you sent it, the same count your_mail's delivery would have shown, read before this post could touch it.
+`null` means jojobot could not tell (no session, no box, an unreadable board) and is NEVER zero; `0` is a real and different answer.
+It is stamped once, here, and carried unchanged wherever read_mailbox or list_sent returns the message later, so a reader can check a claim about your own mail against what was true when you hit send.
 ```
 
 #### `post_message` — argument `/inputSchema.subject`
@@ -2037,14 +1951,8 @@ run is in.
 #### `put_document` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of a put of `markdown`**, because a call sent
-without one cannot be repeated safely. The sections commit together.
-If an answer is lost, send the same call again with the same `request_id`
-to receive the first receipt without writing the sections again. It needs a
-`sid`, and a call that wrote nothing spends no id. A `restore_to` takes
-none: putting a document back to a moment twice writes nothing the second
-time.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+For a put of markdown, whose sections commit together; restore_to takes none because restoring twice writes nothing the second time.
 ```
 
 #### `put_document` — argument `/inputSchema.restore_to`
@@ -2063,8 +1971,7 @@ never rewritten. Read the moment first with `read_document` and `as_of`.
 #### `put_document` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 #### `put_document` — argument `/inputSchema.source`
@@ -2129,17 +2036,14 @@ The document, `document:homer`.
 #### `read_document` — argument `/inputSchema.offset`
 
 ```text
-**The record to start from, counting from 0**, when a document is too
-long for one answer; a section cut for size is one record per piece. The
-answer names the next in `next_offset`.
+How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+Counts document records; a section cut for size is one record per piece, and next_offset names the next part.
 ```
 
 #### `read_document` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 ### Tool `read_mailbox`
@@ -2218,9 +2122,7 @@ be read).
 #### `read_mailbox` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 ### Tool `read_message`
@@ -2280,9 +2182,7 @@ returned it.
 #### `read_message` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 ### Tool `recall`
@@ -2938,16 +2838,9 @@ you on the chart.
 #### `recall` — argument `/inputSchema.limit`
 
 ```text
-**The size of a page**: the most a part of the answer holds, counting
-what `offset` counts, so on a call that selects several objects it is
-objects, and on one subject with `facts` (or a list's entries) it is
-records, and on a run named with `history` its changes or wordings. The answer ceiling can make a part shorter, never longer, and
-`not_shown` names the `offset` that reads on. At least 1; omit it and a
-part holds whatever fits.
-
-A read of several things serves the readable ones and names any it could
-not read under `unreadable`, each with the reason and `fix_by: person`;
-the rest of the answer is complete without them.
+The size of a page, counting what offset counts; the answer ceiling can return fewer items, and the answer names how to read on.
+At least 1; omit it to serve whatever fits; count objects on several subjects, claims or list entries on one subject, and changes or wordings on a session with history.
+A read of several things serves the readable ones and names any it could not read under `unreadable`, each with the reason and `fix_by: person`; the rest of the answer is complete without them.
 ```
 
 #### `recall` — argument `/inputSchema.near`
@@ -2959,24 +2852,10 @@ the rest of the answer is complete without them.
 #### `recall` — argument `/inputSchema.offset`
 
 ```text
-**How many you have already read, when an answer stopped at the answer
-ceiling.** The answer names the `offset` that returns the next part;
-repeat the same call with it. A call selecting ONE object counts its
-claims (`facts: true` on a subject with more than fit), or a list's
-entries; a call that selects several, a kind or a walk, counts the
-objects. Defaults to 0.
-
-One subject with more claims than fit is read the same way, `offset` counting
-them, and a list with more entries than fit pages its entries the same
-way, and a list read with `facts: true` counts its entries and then its
-claims; an object that cannot fit even first in its part carries
-`facts_not_shown`, or for a list `entries_not_shown`, naming that subject to
-recall alone, which reads them in parts, and a single claim larger than the
-ceiling still comes back whole.
-
-**On a session named as the subject with `history`, `offset` counts the
-changes or wordings of its history already read, newest first.** A run
-has no claims, so that call has one thing to read on through.
+How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+A call selecting ONE object counts its claims (`facts: true` on a subject with more than fit), or a list's entries; a call that selects several, a kind or a walk, counts the objects.
+One subject with more claims than fit is read the same way, `offset` counting them, and a list with more entries than fit pages its entries the same way, and a list read with `facts: true` counts its entries and then its claims; an object that cannot fit even first in its part carries `facts_not_shown`, or for a list `entries_not_shown`, naming that subject to recall alone, which reads them in parts, and a single claim larger than the ceiling still comes back whole.
+**On a session named as the subject with `history`, `offset` counts the changes or wordings of its history already read, newest first.** A run has no claims, so that call has one thing to read on through.
 ```
 
 #### `recall` — argument `/inputSchema.order`
@@ -3071,10 +2950,7 @@ answer ceiling; `not_shown` names the `offset` that reads on.
 #### `recall` — argument `/inputSchema.reship`
 
 ```text
-**Send `true` to be served in full what you already hold.** An entity or
-claim you were served earlier in this session, still as it stood, comes
-back as its handle or address alone; with `reship: true` the same call
-returns it whole.
+Send true to be served in full what you already hold; an unchanged entity or claim served earlier in this session otherwise comes back as its handle or address alone.
 ```
 
 #### `recall` — argument `/inputSchema.review_marks`
@@ -3112,9 +2988,7 @@ Names neither scope for `fields`, which carry their own.
 #### `recall` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 #### `recall` — argument `/inputSchema.status`
@@ -3400,21 +3274,14 @@ caller's own day.
 #### `rename_entity` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. This call is made of parts, the entity, the
-override reason and the box: if an answer is lost or a part fails, send
-the same call again with the same `request_id` and the parts that landed
-are not written again and the rest are. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+The parts are the entity, the override reason and the box.
 ```
 
 #### `rename_entity` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 #### `rename_entity` — argument `/inputSchema.to`
@@ -3503,21 +3370,13 @@ day the call is made — a session catching up on last week says so here.
 #### `retract` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the claim is taken back once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `retract` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 ### Tool `search`
@@ -3738,19 +3597,15 @@ belongs to no entity and so has no kind to match.
 #### `search` — argument `/inputSchema.limit`
 
 ```text
-**The size of a page**: how many results come back at most; defaults to
-5. An answer carries the best of them that fit under the answer ceiling
-and says how many it left out; `offset` reads on from there.
+The size of a page, counting what offset counts; the answer ceiling can return fewer items, and the answer names how to read on.
+Defaults to 5 ranked results.
 ```
 
 #### `search` — argument `/inputSchema.offset`
 
 ```text
-**How many of the ranked results you have already read**, which is where
-the next page starts. The answer stops at the ceiling and names the
-`offset` that returns the next part; repeat the same call with it. The
-same `limit` with a larger `offset` walks to the end of the same ranking
-and returns every hit exactly once. Defaults to 0.
+How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+Counts ranked results; keep limit unchanged to walk the same ranking and read each hit once.
 ```
 
 #### `search` — argument `/inputSchema.provenance`
@@ -3773,10 +3628,7 @@ below is given.
 #### `search` — argument `/inputSchema.reship`
 
 ```text
-**Send `true` to be served in full what you already hold.** An entity or
-claim you were served earlier in this session, still as it stood, comes
-back as its handle or address alone; with `reship: true` the same call
-returns it whole.
+Send true to be served in full what you already hold; an unchanged entity or claim served earlier in this session otherwise comes back as its handle or address alone.
 ```
 
 #### `search` — argument `/inputSchema.review_marks`
@@ -3793,10 +3645,8 @@ too, left out and read back the same way.
 #### `search` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled. With one, your own past runs also come
-back as hits, ranked last; without one, no run does.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+With one, your own past runs also come back as hits, ranked last; without one, no run does.
 ```
 
 #### `search` — argument `/inputSchema.standing`
@@ -3893,21 +3743,13 @@ kept as written and never becomes a link.
 #### `set_charter` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the charter is written once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `set_charter` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 ### Tool `start_here`
@@ -4092,11 +3934,8 @@ Without it, or with another bot's or a used code, the answer is the boot less th
 #### `start_here` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for a compaction report**, up to 128 bytes, sent
-with `compacted: true` and your `sid`. The report is made of parts, the
-mark in the chronology and the restart of the running total: if an answer
-is lost or a part fails, send the same call again with the same
-`request_id` and the mark is not written twice. A boot takes none.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+For compacted: true only, covering the chronology mark and the restart of the running total; a boot takes none.
 ```
 
 #### `start_here` — argument `/inputSchema.resume`
@@ -4142,13 +3981,10 @@ valid one, `"opening"` included.
 #### `start_here` — argument `/inputSchema.sid`
 
 ```text
-The session id you are already carrying, if you have one — the same
-`sid` that rides every other call you make. Leave it off when you have
-none: this door is where one comes from, so a first boot has nothing to
-pass. A key ended by a wrap is refused: that session is finished.
-Other keys are answered by whether they still address your session, so
-a session that came back to a server it does not recognise learns that
-in the same call it re-orients with.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Leave it off when you have none: this door is where one comes from, so a first boot has nothing to pass.
+A key ended by a wrap is refused: that session is finished.
+Other keys are answered by whether they still address your session, so a session that came back to a server it does not recognise learns that in the same call it re-orients with.
 ```
 
 #### `start_here` — argument `/inputSchema.skill`
@@ -4311,13 +4147,7 @@ is.
 #### `update_entity` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the edit is made once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `update_entity` — argument `/inputSchema.reviewed`
@@ -4365,9 +4195,7 @@ A write whose status words could not be read from `topic:instance` still lands. 
 #### `update_entity` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 Receipt: `success`, `id`, any claim address, `derived`, `changed` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
@@ -4822,13 +4650,7 @@ them. Sent with `find`, never alone.
 #### `update_fact` — argument `/inputSchema.request_id`
 
 ```text
-**A name of your choosing for this write**, up to 128 bytes.
-**Send it on the first call of the write**, because a call sent without
-one cannot be repeated safely. If an answer is lost, send the
-same call again with the same `request_id`: if
-the first call wrote, you get its receipt back marked `repeat` and nothing
-is written a second time, so the edit is made once. It needs a `sid`, and a call that
-wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `update_fact` — argument `/inputSchema.sets`
@@ -4887,9 +4709,7 @@ receipt serves the same shape word that a write takes.
 #### `update_fact` — argument `/inputSchema.sid`
 
 ```text
-**Your session id**, exactly as the boot door returned it. Pass it on
-every call — it is what tells jojobot which bot is asking. Reads are
-attributed, never journalled.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 Receipt: `success`, `id`, `address`, `derived`, `changed` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
@@ -4981,7 +4801,7 @@ Pass your `sid`.
 #### `wrap_session` — argument `/inputSchema.sid`
 
 ```text
-Your session id — the session to wrap.
+Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
 ```
 
 #### `wrap_session` — argument `/inputSchema.story`
