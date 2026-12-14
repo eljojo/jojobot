@@ -303,6 +303,13 @@ async fn an_edit_that_makes_a_claim_too_big_to_read_is_refused_and_leaves_it_as_
         "the refused edit changed nothing: {read}"
     );
 
+    // The limit leaves room for the longer status word, so the claim can retire.
+    otto.call(
+        "update_fact",
+        json!({"address": address, "status": "archived"}),
+    )
+    .await;
+
     // An already oversized record remains repairable by a shrinking edit.
     let mut previous = NewFact::about(
         EntityId(subject.clone()),
