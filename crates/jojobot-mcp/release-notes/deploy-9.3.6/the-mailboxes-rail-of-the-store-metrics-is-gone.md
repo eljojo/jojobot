@@ -5,7 +5,7 @@ miss: An absent series is mistaken for a broken scrape.
 
 ## What you can now do
 
-The series of `jojobot_store_operation_duration_seconds` and `jojobot_store_operation_errors_total` no longer carry `rail="mailboxes"`. The rails that remain are `sessions`, `teachings` and `requests`. Mail reads the State and writes through the event log. There is no mailbox store port to time.
+The series of `jojobot_store_operation_duration_seconds` and `jojobot_store_operation_errors_total` no longer carry `rail="mailboxes"`. The rail that remains is `teachings`. Mail reads the State and writes through the event log. There is no mailbox store port to time.
 
 The served mail verbs have their timing in `jojobot_mcp_call_duration_seconds` and their call counts in `jojobot_mcp_calls_total`, by `verb`. Mail State counts remain in `jojobot_mail_messages`; `jojobot_scrape_read_ok{read="mail"}` reports whether the scrape could read them.
 

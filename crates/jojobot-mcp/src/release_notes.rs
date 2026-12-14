@@ -61,6 +61,28 @@ pub(crate) struct Note {
 /// fails for it.
 pub(crate) const SHIPPED: &[(&str, &str)] = &[
     (
+        "a-bot-posts-to-the-operator-only-when-allowed",
+        include_str!(
+            "../release-notes/deploy-9.3.6/a-bot-posts-to-the-operator-only-when-allowed.md"
+        ),
+    ),
+    (
+        "write-receipts-no-longer-suggest-keys",
+        include_str!("../release-notes/deploy-9.3.6/write-receipts-no-longer-suggest-keys.md"),
+    ),
+    (
+        "a-start-needs-a-store-that-release-9-3-5-has-run",
+        include_str!(
+            "../release-notes/deploy-9.3.6/a-start-needs-a-store-that-release-9-3-5-has-run.md"
+        ),
+    ),
+    (
+        "the-requests-rail-of-the-store-metrics-is-gone",
+        include_str!(
+            "../release-notes/deploy-9.3.6/the-requests-rail-of-the-store-metrics-is-gone.md"
+        ),
+    ),
+    (
         "a-required-agent-applies-to-every-boot",
         include_str!("../release-notes/deploy-9.3.6/a-required-agent-applies-to-every-boot.md"),
     ),
