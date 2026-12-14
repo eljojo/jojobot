@@ -220,6 +220,50 @@ async fn an_indeterminate_append_is_recovered_before_the_seam_answers_and_the_ne
     );
 }
 
+/// **A lost acknowledgement whose catch-up fails leaves the seam behind.** A read serves
+/// the State from before the write, and the next submit settles from the log first.
+#[tokio::test]
+async fn a_lost_acknowledgement_whose_catch_up_fails_is_settled_by_the_next_write() {
+    let log = InMemoryLog::default();
+    let seam = booted(&log).await;
+    let reads = reads_of(&seam);
+    let held = async || -> Vec<String> {
+        let entities = reads.list_entities(None).await.expect("the State reads");
+        entities.into_iter().map(|e| e.id.to_string()).collect()
+    };
+    let before = held().await;
+
+    log.inject(Fault::LostAcknowledgementUnreadable).await;
+    let lost = seam
+        .submit(vec![], creating(&seam, "person:marge", "badge-1"), at(1))
+        .await;
+    assert!(matches!(lost, Err(LedgerError::Indeterminate)), "{lost:?}");
+    assert!(seam.behind(), "a failed catch-up leaves the seam behind");
+    assert_eq!(held().await, before, "the read is the State from before");
+
+    seam.submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
+        .await
+        .expect("the next write settles from the log and commits");
+    assert!(!seam.behind());
+    let after = held().await;
+    assert!(
+        after.contains(&"person:marge".to_string()) && after.contains(&"person:lisa".to_string()),
+        "both writes are held: {after:?}"
+    );
+    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
+    let order: Vec<bool> = ["person:marge", "person:lisa"]
+        .iter()
+        .zip(batches.iter().skip(1))
+        .map(|(handle, batch)| {
+            batch.members().iter().any(|member| {
+                let event = crate::claims_log::codec::decode_own(member).expect("a member");
+                format!("{event:?}").contains(handle)
+            })
+        })
+        .collect();
+    assert_eq!((batches.len(), order), (3, vec![true, true]), "log order");
+}
+
 /// **The kind set a write is validated against is the State's**, with no store: empty
 /// before the boot's reconcile, the shipped kinds after it.
 #[tokio::test]

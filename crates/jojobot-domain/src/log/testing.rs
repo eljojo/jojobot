@@ -12,6 +12,8 @@ pub enum Fault {
     LostAcknowledgement,
     DelayedCommit,
     CancelledAcknowledgement,
+    /// A lost acknowledgement whose next `read_from` fails too.
+    LostAcknowledgementUnreadable,
 }
 
 /// Fault controls belong to a test harness, not to the durable port. A real
