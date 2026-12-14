@@ -45,7 +45,7 @@ pub struct ReadMailboxArgs {
     /// be read).
     #[serde(default)]
     pub(crate) new_only: Option<bool>,
-    #[schemars(description = crate::arguments::clauses::sid_clause!())]
+    #[schemars(description = crate::arguments::clauses::sid_clause!(read))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

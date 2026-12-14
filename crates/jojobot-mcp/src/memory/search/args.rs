@@ -182,7 +182,7 @@ pub struct SearchArgs {
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) reship: Option<bool>,
-    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " With one, your own past runs also come back as hits, ranked last; without one, no run does."))]
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(read), " With one, your own past runs also come back as hits, ranked last; without one, no run does."))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

@@ -28,7 +28,7 @@ pub struct ListEntitiesArgs {
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) reship: Option<bool>,
-    #[schemars(description = crate::arguments::clauses::sid_clause!())]
+    #[schemars(description = crate::arguments::clauses::sid_clause!(read))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

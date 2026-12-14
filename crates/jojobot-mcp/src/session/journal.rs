@@ -54,7 +54,7 @@ pub struct JournalArgs {
     pub(crate) working_on: Option<String>,
     #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " A session is bound to the bot that booted it; there is no way to write into another one."))]
     pub(crate) sid: String,
-    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " The parts are the entry, the focus it moves and the thing you say you are working on."))]
+    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " The parts are the entry, the focus it moves and the thing you say you are working on. Landed parts are not written again and the rest are written."))]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

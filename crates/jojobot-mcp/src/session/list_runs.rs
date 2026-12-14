@@ -22,7 +22,7 @@ pub struct ListRunsArgs {
     #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " Counts runs, newest first; past the last run, an empty page carries `past_the_end`."))]
     #[serde(default)]
     pub(crate) offset: Option<u32>,
-    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(), " Reads only your own bot's runs; no different identity can be named."))]
+    #[schemars(description = concat!(crate::arguments::clauses::sid_clause!(read), " Reads only your own bot's runs; no different identity can be named."))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

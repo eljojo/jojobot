@@ -24,7 +24,7 @@ pub struct ReadDocumentArgs {
     /// off to read the document as it stands.
     #[serde(default)]
     pub(crate) as_of: Option<String>,
-    #[schemars(description = crate::arguments::clauses::sid_clause!())]
+    #[schemars(description = crate::arguments::clauses::sid_clause!(read))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

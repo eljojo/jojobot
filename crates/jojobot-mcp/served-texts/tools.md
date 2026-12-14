@@ -168,7 +168,8 @@ what says on what.
 #### `add_entity` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `add_entity` — argument `/inputSchema.root`
@@ -216,7 +217,7 @@ out under `reads_left.not_worked_out`: `due_on`, `working_on_fill` or
 #### `add_entity` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 ```
 
 #### `add_entity` — argument `/inputSchema.source`
@@ -272,7 +273,8 @@ kept as written and never becomes a link.
 #### `amend_journal` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+The session whose newest entry to rewrite.
 ```
 
 ### Tool `archive_entity`
@@ -328,7 +330,8 @@ set to choose from.
 #### `archive_entity` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `archive_entity` — argument `/inputSchema.restore`
@@ -344,7 +347,7 @@ names when it was archived and why.
 #### `archive_entity` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 ```
 
 ### Tool `capture`
@@ -785,7 +788,8 @@ touches it.
 #### `capture` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `capture` — argument `/inputSchema.sets`
@@ -885,7 +889,7 @@ short. An ordinary claim's details have no cap.
 #### `capture` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 Receipt: `success`, `id`, address, `derived` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
@@ -1183,13 +1187,14 @@ back with a new token. Send it with `override_reason`.
 #### `declare_type` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `declare_type` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 Required here; a declaration is made by a run.
 ```
 
@@ -1254,14 +1259,16 @@ sent it **replaces** the current focus, and a blank one is refused. Carries
 #### `journal` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 The parts are the entry, the focus it moves and the thing you say you are working on.
+Landed parts are not written again and the rest are written.
 ```
 
 #### `journal` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 A session is bound to the bot that booted it; there is no way to write into another one.
 ```
 
@@ -1312,7 +1319,7 @@ Narrow to one kind; omit for every entity.
 #### `list_entities` — argument `/inputSchema.offset`
 
 ```text
-How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+How many items you have already read, starting at 0 by default; repeat the same call with the `offset` the answer names to read on.
 ```
 
 #### `list_entities` — argument `/inputSchema.parent`
@@ -1335,7 +1342,8 @@ Send true to be served in full what you already hold; an unchanged entity or cla
 #### `list_entities` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+Reads are attributed, never journalled.
 ```
 
 ### Tool `list_runs`
@@ -1374,7 +1382,7 @@ A call with no `sid` at all comes back status: blocked — jojobot will not gues
 #### `list_runs` — argument `/inputSchema.limit`
 
 ```text
-The size of a page, counting what offset counts; the answer ceiling can return fewer items, and the answer names how to read on.
+The size of a page: at most this many items, counting what offset counts; the answer ceiling can make a page shorter, so a short page alone does not mean the end; the answer names how to read on.
 At least 1; defaults to 20 runs, newest first.
 When runs are left to show it carries at least one: a run that alone passes the ceiling is served whole, and the answer says `over_budget`.
 ```
@@ -1382,14 +1390,15 @@ When runs are left to show it carries at least one: a run that alone passes the 
 #### `list_runs` — argument `/inputSchema.offset`
 
 ```text
-How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+How many items you have already read, starting at 0 by default; repeat the same call with the `offset` the answer names to read on.
 Counts runs, newest first; past the last run, an empty page carries `past_the_end`.
 ```
 
 #### `list_runs` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+Reads are attributed, never journalled.
 Reads only your own bot's runs; no different identity can be named.
 ```
 
@@ -1437,7 +1446,7 @@ unknown, never zero).
 #### `list_sent` — argument `/inputSchema.limit`
 
 ```text
-The size of a page, counting what offset counts; the answer ceiling can return fewer items, and the answer names how to read on.
+The size of a page: at most this many items, counting what offset counts; the answer ceiling can make a page shorter, so a short page alone does not mean the end; the answer names how to read on.
 Defaults to 20 messages, newest first.
 When messages are left to show it carries at least one: one that does not fit comes without its body, and if it still passes the ceiling it is served and the answer says `over_budget`.
 ```
@@ -1445,7 +1454,7 @@ When messages are left to show it carries at least one: one that does not fit co
 #### `list_sent` — argument `/inputSchema.offset`
 
 ```text
-How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+How many items you have already read, starting at 0 by default; repeat the same call with the `offset` the answer names to read on.
 Counts messages, newest first.
 ```
 
@@ -1465,7 +1474,8 @@ own or descendant boxes are returned; the rest are counted as withheld.
 #### `list_sent` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+Reads are attributed, never journalled.
 ```
 
 #### `list_sent` — argument `/inputSchema.to`
@@ -1566,13 +1576,14 @@ processing outcome, because none happened.
 #### `mark_processed` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `mark_processed` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 Required here; retirement or quarantine acts on the box this bot owns.
 ```
 
@@ -1662,13 +1673,14 @@ day your run is in.
 #### `merge_entities` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `merge_entities` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 ```
 
 #### `merge_entities` — argument `/inputSchema.survivor`
@@ -1707,7 +1719,8 @@ No side effects.
 #### `ping` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+Reads are attributed, never journalled.
 A probe needs no identity, so it is never required and **never turned away**: the answer says whether the handle you carried still addresses your session, beside the build that is running.
 Those are the two halves of one question when the surface stops looking like the one you booted on.
 ```
@@ -1783,13 +1796,14 @@ exactly as read_mailbox's `new_only` argument says.
 #### `post_message` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `post_message` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 Required here, because it is what jojobot records as the sender: a message from nobody is a message nobody can reply to, and identity that is merely declared is identity that can be wrong.
 The message carries `sender_mail_waiting_at_send`: what was genuinely waiting in YOUR OWN box at the moment you sent it, the same count your_mail's delivery would have shown, read before this post could touch it.
 `null` means jojobot could not tell (no session, no box, an unreadable board) and is NEVER zero; `0` is a real and different answer.
@@ -1951,7 +1965,8 @@ run is in.
 #### `put_document` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 For a put of markdown, whose sections commit together; restore_to takes none because restoring twice writes nothing the second time.
 ```
 
@@ -1971,7 +1986,7 @@ never rewritten. Read the moment first with `read_document` and `as_of`.
 #### `put_document` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 ```
 
 #### `put_document` — argument `/inputSchema.source`
@@ -2036,14 +2051,15 @@ The document, `document:homer`.
 #### `read_document` — argument `/inputSchema.offset`
 
 ```text
-How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+How many items you have already read, starting at 0 by default; repeat the same call with the `offset` the answer names to read on.
 Counts document records; a section cut for size is one record per piece, and next_offset names the next part.
 ```
 
 #### `read_document` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+Reads are attributed, never journalled.
 ```
 
 ### Tool `read_mailbox`
@@ -2122,7 +2138,8 @@ be read).
 #### `read_mailbox` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+Reads are attributed, never journalled.
 ```
 
 ### Tool `read_message`
@@ -2182,7 +2199,8 @@ returned it.
 #### `read_message` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+Reads are attributed, never journalled.
 ```
 
 ### Tool `recall`
@@ -2838,7 +2856,8 @@ you on the chart.
 #### `recall` — argument `/inputSchema.limit`
 
 ```text
-The size of a page, counting what offset counts; the answer ceiling can return fewer items, and the answer names how to read on.
+The size of a page: at most this many items, counting what offset counts; the answer ceiling can make a page shorter, so a short page alone does not mean the end; the answer names how to read on.
+`not_shown` names the `offset` that reads on.
 At least 1; omit it to serve whatever fits; count objects on several subjects, claims or list entries on one subject, and changes or wordings on a session with history.
 A read of several things serves the readable ones and names any it could not read under `unreadable`, each with the reason and `fix_by: person`; the rest of the answer is complete without them.
 ```
@@ -2852,7 +2871,7 @@ A read of several things serves the readable ones and names any it could not rea
 #### `recall` — argument `/inputSchema.offset`
 
 ```text
-How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+How many items you have already read, starting at 0 by default; repeat the same call with the `offset` the answer names to read on.
 A call selecting ONE object counts its claims (`facts: true` on a subject with more than fit), or a list's entries; a call that selects several, a kind or a walk, counts the objects.
 One subject with more claims than fit is read the same way, `offset` counting them, and a list with more entries than fit pages its entries the same way, and a list read with `facts: true` counts its entries and then its claims; an object that cannot fit even first in its part carries `facts_not_shown`, or for a list `entries_not_shown`, naming that subject to recall alone, which reads them in parts, and a single claim larger than the ceiling still comes back whole.
 **On a session named as the subject with `history`, `offset` counts the changes or wordings of its history already read, newest first.** A run has no claims, so that call has one thing to read on through.
@@ -2988,7 +3007,8 @@ Names neither scope for `fields`, which carry their own.
 #### `recall` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+Reads are attributed, never journalled.
 ```
 
 #### `recall` — argument `/inputSchema.status`
@@ -3274,14 +3294,16 @@ caller's own day.
 #### `rename_entity` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 The parts are the entity, the override reason and the box.
+Landed parts are not written again and the rest are written.
 ```
 
 #### `rename_entity` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 ```
 
 #### `rename_entity` — argument `/inputSchema.to`
@@ -3370,13 +3392,14 @@ day the call is made — a session catching up on last week says so here.
 #### `retract` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `retract` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 ```
 
 ### Tool `search`
@@ -3597,14 +3620,14 @@ belongs to no entity and so has no kind to match.
 #### `search` — argument `/inputSchema.limit`
 
 ```text
-The size of a page, counting what offset counts; the answer ceiling can return fewer items, and the answer names how to read on.
+The size of a page: at most this many items, counting what offset counts; the answer ceiling can make a page shorter, so a short page alone does not mean the end; the answer names how to read on.
 Defaults to 5 ranked results.
 ```
 
 #### `search` — argument `/inputSchema.offset`
 
 ```text
-How many items you have already read, starting at 0 by default; repeat the same call with the returned continuation to read on.
+How many items you have already read, starting at 0 by default; repeat the same call with the `offset` the answer names to read on.
 Counts ranked results; keep limit unchanged to walk the same ranking and read each hit once.
 ```
 
@@ -3645,7 +3668,8 @@ too, left out and read back the same way.
 #### `search` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+Reads are attributed, never journalled.
 With one, your own past runs also come back as hits, ranked last; without one, no run does.
 ```
 
@@ -3743,13 +3767,14 @@ kept as written and never becomes a link.
 #### `set_charter` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `set_charter` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 ```
 
 ### Tool `start_here`
@@ -3934,7 +3959,8 @@ Without it, or with another bot's or a used code, the answer is the boot less th
 #### `start_here` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 For compacted: true only, covering the chronology mark and the restart of the running total; a boot takes none.
 ```
 
@@ -3981,7 +4007,7 @@ valid one, `"opening"` included.
 #### `start_here` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 Leave it off when you have none: this door is where one comes from, so a first boot has nothing to pass.
 A key ended by a wrap is refused: that session is finished.
 Other keys are answered by whether they still address your session, so a session that came back to a server it does not recognise learns that in the same call it re-orients with.
@@ -4147,7 +4173,8 @@ is.
 #### `update_entity` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `update_entity` — argument `/inputSchema.reviewed`
@@ -4195,7 +4222,7 @@ A write whose status words could not be read from `topic:instance` still lands. 
 #### `update_entity` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 Receipt: `success`, `id`, any claim address, `derived`, `changed` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
@@ -4650,7 +4677,8 @@ them. Sent with `find`, never alone.
 #### `update_fact` — argument `/inputSchema.request_id`
 
 ```text
-A name of your choosing for this write, up to 128 bytes; send it on the first call with sid, then reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
+A name of your choosing for this write, up to 128 bytes; send it on the first call of the write, because a call sent without one cannot be repeated safely.
+It needs a `sid`; reuse it for the same call after a lost reply or partial failure so landed parts are not written again; a completed write returns its first receipt marked repeat, and a call that wrote nothing spends no id.
 ```
 
 #### `update_fact` — argument `/inputSchema.sets`
@@ -4709,7 +4737,7 @@ receipt serves the same shape word that a write takes.
 #### `update_fact` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
 Receipt: `success`, `id`, `address`, `derived`, `changed` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
@@ -4801,7 +4829,8 @@ Pass your `sid`.
 #### `wrap_session` — argument `/inputSchema.sid`
 
 ```text
-Your session id from start_here; pass it on every call, reads included, to identify the bot asking; reads are attributed, never journalled.
+Your session id, exactly as the boot door returned it from start_here; pass it on every call, reads included, to identify the bot asking.
+The session to wrap.
 ```
 
 #### `wrap_session` — argument `/inputSchema.story`

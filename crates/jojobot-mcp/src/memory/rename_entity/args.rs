@@ -53,7 +53,7 @@ pub struct RenameEntityArgs {
     #[schemars(description = crate::arguments::clauses::sid_clause!())]
     #[serde(default)]
     pub(crate) sid: Option<String>,
-    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " The parts are the entity, the override reason and the box."))]
+    #[schemars(description = concat!(crate::arguments::clauses::request_id_clause!(), " The parts are the entity, the override reason and the box. Landed parts are not written again and the rest are written."))]
     // Read by the dispatch from the raw arguments, before the verb runs; the field
     // is here so the verb publishes the argument.
     #[allow(dead_code)]

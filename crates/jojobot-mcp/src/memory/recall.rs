@@ -451,7 +451,7 @@ pub struct RecallArgs {
     #[schemars(description = concat!(crate::arguments::clauses::offset_clause!(), " A call selecting ONE object counts its claims (`facts: true` on a subject with more than fit), or a list's entries; a call that selects several, a kind or a walk, counts the objects. One subject with more claims than fit is read the same way, `offset` counting them, and a list with more entries than fit pages its entries the same way, and a list read with `facts: true` counts its entries and then its claims; an object that cannot fit even first in its part carries `facts_not_shown`, or for a list `entries_not_shown`, naming that subject to recall alone, which reads them in parts, and a single claim larger than the ceiling still comes back whole. **On a session named as the subject with `history`, `offset` counts the changes or wordings of its history already read, newest first.** A run has no claims, so that call has one thing to read on through."))]
     #[serde(default)]
     pub(crate) offset: Option<u32>,
-    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " At least 1; omit it to serve whatever fits; count objects on several subjects, claims or list entries on one subject, and changes or wordings on a session with history. A read of several things serves the readable ones and names any it could not read under `unreadable`, each with the reason and `fix_by: person`; the rest of the answer is complete without them."))]
+    #[schemars(description = concat!(crate::arguments::clauses::limit_clause!(), " `not_shown` names the `offset` that reads on. At least 1; omit it to serve whatever fits; count objects on several subjects, claims or list entries on one subject, and changes or wordings on a session with history. A read of several things serves the readable ones and names any it could not read under `unreadable`, each with the reason and `fix_by: person`; the rest of the answer is complete without them."))]
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub(crate) limit: Option<u32>,
@@ -563,7 +563,7 @@ pub struct RecallArgs {
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) reship: Option<bool>,
-    #[schemars(description = crate::arguments::clauses::sid_clause!())]
+    #[schemars(description = crate::arguments::clauses::sid_clause!(read))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

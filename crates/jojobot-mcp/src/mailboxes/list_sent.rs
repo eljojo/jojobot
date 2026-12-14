@@ -44,7 +44,7 @@ pub struct ListSentArgs {
     /// unknown, never zero).
     #[serde(default)]
     pub(crate) include_bodies: Option<bool>,
-    #[schemars(description = crate::arguments::clauses::sid_clause!())]
+    #[schemars(description = crate::arguments::clauses::sid_clause!(read))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
 }

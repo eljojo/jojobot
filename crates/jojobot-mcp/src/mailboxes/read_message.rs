@@ -12,7 +12,7 @@ pub struct ReadMessageArgs {
     /// The message's id, exactly as a search hit, a delivery or `post_message`
     /// returned it.
     pub(crate) message_id: String,
-    #[schemars(description = crate::arguments::clauses::sid_clause!())]
+    #[schemars(description = crate::arguments::clauses::sid_clause!(read))]
     #[serde(default)]
     pub(crate) sid: Option<String>,
     /// **Read the message's history of state changes instead of taking it.**
