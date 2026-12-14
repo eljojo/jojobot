@@ -6,7 +6,8 @@
 //! the subject, and the named thing holds none: the receipt says where they
 //! went, so the writer can move them. It is silent when the caller sent no key
 //! in `sets`, when no other thing is named in full, and when the named thing
-//! holds one of the keys.
+//! holds one of the keys. Every receipt lists the things; a session reads the
+//! sentence about them once, under `keys_missed_note`.
 
 use super::possible_subject::{claim_text, points_at};
 use super::*;
@@ -81,15 +82,19 @@ impl Jojobot {
             .map(|key| key.as_str())
             .collect::<Vec<_>>()
             .join(", ");
+        let handles = missed.iter().map(|(id, _)| id.to_string()).collect();
         let things = missed
             .iter()
             .map(|(id, how)| format!("{id}, named in your {how},"))
             .collect::<Vec<_>>()
             .join(" and ");
         let it = if landed.len() == 1 { "it" } else { "them" };
-        crate::answer::keys_missed_a_named_thing_layers(format!(
-            "{keys} landed on {}; {things} did not receive {it}",
-            fact.subject
-        ))
+        crate::answer::keys_missed_a_named_thing_layers(
+            format!(
+                "{keys} landed on {}; {things} did not receive {it}",
+                fact.subject
+            ),
+            handles,
+        )
     }
 }

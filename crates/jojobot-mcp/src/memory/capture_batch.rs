@@ -85,6 +85,11 @@ const REVIEW_MARK_OWN: &[&str] = &[
     "revision_note",
 ];
 
+/// **The notes whose text is about the one item that earned it.** Each names that
+/// item's own things, so a batch joins them all. A session that was told one
+/// before is still not told again.
+const SAYS_ITS_OWN_ITEM: &[&str] = &["keys_missed_note"];
+
 /// **Fold one note into the one the batch holds under its key.** Arrays keep
 /// each item once, objects fold key by key, and two different texts are kept
 /// apart; anything else keeps the first.
@@ -206,7 +211,9 @@ impl Notes {
                     if item_own(layer.name)
                         || own.contains(layer.name)
                         || layer.domain.as_deref().is_some_and(|domain| {
-                            taught.contains(domain) || !seen.insert(domain.to_string())
+                            taught.contains(domain)
+                                || (!seen.insert(domain.to_string())
+                                    && !SAYS_ITS_OWN_ITEM.contains(&layer.name))
                         })
                     {
                         continue;
@@ -226,6 +233,8 @@ impl Notes {
                             .teaching_domains()
                             .chain(layer.teaching_domains())
                             .map(str::to_string)
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
                             .collect();
                         let mut body = held.body.clone();
                         if !values.contains(&layer.body) {

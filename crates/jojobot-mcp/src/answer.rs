@@ -859,13 +859,17 @@ pub(crate) fn postcondition_layers(line: String) -> Vec<compose::Layer> {
 }
 
 /// **Say that the keys a write set landed on its subject and a thing it names
-/// received none of them.** One sentence, beside the `reached_the_thing` list it
-/// qualifies, which is a list of keys and cannot hold a sentence.
-pub(crate) fn keys_missed_a_named_thing_layers(said: String) -> Vec<compose::Layer> {
-    vec![compose::Layer::core(
-        "a_named_thing_did_not_receive_them",
-        said.into(),
-    )]
+/// received none of them.** The handles of those things on every receipt, and
+/// under its own key one sentence that says which keys and how each thing was
+/// named. The sentence is taught once a session.
+pub(crate) fn keys_missed_a_named_thing_layers(
+    said: String,
+    handles: Vec<String>,
+) -> Vec<compose::Layer> {
+    vec![
+        compose::Layer::core("a_named_thing_did_not_receive_them", handles.into()),
+        receipt_note("keys_missed_note", said.into()),
+    ]
 }
 
 /// **Which keys of a claim reached the thing it is about, and which stayed on

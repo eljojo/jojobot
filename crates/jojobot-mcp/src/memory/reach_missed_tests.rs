@@ -2,9 +2,15 @@ use super::*;
 use crate::harness::*;
 use crate::memory::testing::*;
 
-/// The key the receipt carries the sentence under. A spelling nothing outside
-/// this process declares, and a reader finds the sentence by it.
-const SENTENCE_KEY: &str = "a_named_thing_did_not_receive_them";
+/// The keys the receipt carries the things and the sentence under. Spellings
+/// nothing outside this process declares, and a reader finds them by these.
+const THINGS_KEY: &str = "a_named_thing_did_not_receive_them";
+const SENTENCE_KEY: &str = "keys_missed_note";
+
+/// The receipt says nothing at all of a thing that missed the keys.
+fn silent(receipt: &serde_json::Value) -> bool {
+    receipt.get(THINGS_KEY).is_none() && receipt.get(SENTENCE_KEY).is_none()
+}
 
 async fn known(jojobot: &Jojobot) {
     ensure(jojobot, "thing:the-furnace").await;
@@ -44,6 +50,11 @@ async fn keys_landing_on_the_subject_while_a_ref_receives_none_are_said_to_have_
          receive it",
         "{receipt}"
     );
+    assert_eq!(
+        receipt[THINGS_KEY],
+        serde_json::json!(["thing:the-furnace"]),
+        "{receipt}"
+    );
 }
 
 /// **Nothing extra when no key was set.**
@@ -59,7 +70,7 @@ async fn the_sentence_is_silent_when_the_write_sets_no_key() {
         },
     )
     .await;
-    assert!(no_sets.get(SENTENCE_KEY).is_none(), "{no_sets}");
+    assert!(silent(&no_sets), "{no_sets}");
 }
 
 /// **Nothing extra when the named thing holds the key too.**
@@ -84,7 +95,7 @@ async fn the_sentence_is_silent_when_the_named_thing_holds_the_key() {
         },
     )
     .await;
-    assert!(also_holds.get(SENTENCE_KEY).is_none(), "{also_holds}");
+    assert!(silent(&also_holds), "{also_holds}");
 }
 
 const FURNACE_WORDS: &str = "The furnace's service is due in March";
@@ -134,7 +145,7 @@ async fn a_check_in_whose_words_name_another_thing_is_silent() {
         "ran",
         "the derived schedule reached the thing, so the case is not vacuous: {receipt}"
     );
-    assert!(receipt.get(SENTENCE_KEY).is_none(), "{receipt}");
+    assert!(silent(&receipt), "{receipt}");
 }
 
 /// **A write by defrag carries the review stamp, which the caller did not send.**
@@ -157,7 +168,7 @@ async fn a_write_by_defrag_is_silent_about_its_review_stamp() {
             .is_some_and(|keys| !keys.is_empty()),
         "the stamp reached the thing, so the case is not vacuous: {receipt}"
     );
-    assert!(receipt.get(SENTENCE_KEY).is_none(), "{receipt}");
+    assert!(silent(&receipt), "{receipt}");
 }
 
 /// **A thing named only in the words is named as such.**
@@ -179,6 +190,11 @@ async fn a_thing_named_in_the_words_is_said_to_be_named_in_the_words() {
          receive it",
         "{receipt}"
     );
+    assert_eq!(
+        receipt[THINGS_KEY],
+        serde_json::json!(["thing:the-furnace"]),
+        "{receipt}"
+    );
 }
 
 /// **A thing the claim already points at is not reported**: its handle written
@@ -195,7 +211,7 @@ async fn a_handle_written_into_the_words_is_not_reported() {
         },
     )
     .await;
-    assert!(receipt.get(SENTENCE_KEY).is_none(), "{receipt}");
+    assert!(silent(&receipt), "{receipt}");
 }
 
 /// **At most three things are named, and several keys read "them".**
@@ -228,6 +244,11 @@ async fn at_most_three_things_are_named_and_several_keys_say_them() {
     .await;
     let said = receipt[SENTENCE_KEY].as_str().expect("the sentence");
     assert_eq!(said.matches("named in your refs").count(), 3, "{said}");
+    assert_eq!(
+        receipt[THINGS_KEY].as_array().map(Vec::len),
+        Some(3),
+        "{receipt}"
+    );
     assert!(
         said.starts_with("decide_by, runs_out landed on org:mr-plow;"),
         "{said}"
@@ -288,7 +309,7 @@ async fn the_edge_object_named_in_the_words_is_not_reported() {
             .is_some_and(|keys| keys.iter().any(|k| k == "runs_out")),
         "the key reached the subject, so the case is not vacuous: {edged}"
     );
-    assert!(edged.get(SENTENCE_KEY).is_none(), "{edged}");
+    assert!(silent(&edged), "{edged}");
 }
 
 /// **The subject's parent named in the words is not reported either.** The same
@@ -335,7 +356,7 @@ async fn the_parent_named_in_the_words_is_not_reported() {
             .is_some_and(|keys| keys.iter().any(|k| k == "runs_out")),
         "the key reached the child, so the case is not vacuous: {child}"
     );
-    assert!(child.get(SENTENCE_KEY).is_none(), "{child}");
+    assert!(silent(&child), "{child}");
 }
 
 /// **A failed read of the listing or of a named thing's fields is said on the
@@ -370,7 +391,7 @@ async fn a_failed_read_is_said_where_the_sentence_would_have_been() {
         // A reach read that failed leaves no landed key to check, and says so itself.
         let reach_unread = unworked.contains(&"reach_note".to_string());
         assert!(
-            receipt.get(SENTENCE_KEY).is_some() || left || reach_unread,
+            receipt.get(THINGS_KEY).is_some() || left || reach_unread,
             "read {failing} failed and the receipt neither says it nor that it did not check: {receipt}"
         );
         said |= left;

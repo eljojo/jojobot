@@ -66,6 +66,66 @@ async fn a_plain_entrys_receipt_holds_only_the_keys_a_batch_leaves_to_the_item()
     );
 }
 
+/// Two entries, each naming its own thing in words, under one `sets`.
+async fn batch_naming_two_things(jojobot: &Jojobot) -> serde_json::Value {
+    capture_delivered(
+        jojobot,
+        CaptureArgs {
+            provenance: Some("testimony".into()),
+            sets: Some(
+                [("runs_out".to_string(), "2027-03-01".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            entries: Some(
+                [
+                    "The furnace's service is due in March",
+                    "The kettle is descaled in March",
+                ]
+                .into_iter()
+                .map(|text| crate::memory::capture::EntryItem::Text(text.to_string()))
+                .collect(),
+            ),
+            ..capture_args("list:homer-chores", "")
+        },
+    )
+    .await
+}
+
+/// The receipt lists both things and its sentence names each of them.
+fn says_both_missed(receipt: &serde_json::Value) {
+    assert_eq!(
+        receipt["a_named_thing_did_not_receive_them"],
+        serde_json::json!(["thing:the-furnace", "thing:kettle"]),
+        "{receipt}"
+    );
+    let said = receipt["keys_missed_note"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the sentence ships: {receipt}"));
+    assert!(said.contains("thing:the-furnace"), "{said}");
+    assert!(said.contains("thing:kettle"), "{said}");
+}
+
+/// **A batch joins the sentence of each item**, and a session that was told it
+/// once is handed the things alone.
+#[tokio::test]
+async fn a_batch_says_what_each_item_named_and_missed_once_a_session() {
+    let jojobot = handler();
+    for thing in ["list:homer-chores", "thing:the-furnace", "thing:kettle"] {
+        ensure(&jojobot, thing).await;
+    }
+    let first = batch_naming_two_things(&jojobot).await;
+    says_both_missed(&first);
+
+    let later = batch_naming_two_things(&jojobot).await;
+    assert_eq!(
+        later["a_named_thing_did_not_receive_them"],
+        serde_json::json!(["thing:the-furnace", "thing:kettle"]),
+        "{later}"
+    );
+    assert!(later.get("keys_missed_note").is_none(), "{later}");
+}
+
 /// A ledger in which another call of the session wins one possible-subject row
 /// the batch writes, identified by its ledger domain: the row is
 /// recorded as that call's, and this write answers that it was not the first.

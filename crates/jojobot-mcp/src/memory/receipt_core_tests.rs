@@ -101,6 +101,7 @@ async fn the_notes_of_a_single_write_are_layers_and_not_body() {
         "stayed_on_the_record",
         "a_key_stayed_off_the_thing",
         "a_named_thing_did_not_receive_them",
+        "keys_missed_note",
         "hint",
     ];
     is_a_layer(&handed, &served, &notes);

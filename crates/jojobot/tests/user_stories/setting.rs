@@ -385,6 +385,47 @@ async fn the_receipt_splits_what_reached_the_thing_from_what_stayed_and_hints_at
     assert_eq!(settled["reached_the_thing"], json!(["status"]), "{settled}");
 }
 
+/// **Every receipt lists the named things that received no key, and the session
+/// is told what that means once.** The list has one shape on the first receipt
+/// and on a later one.
+#[tokio::test]
+async fn a_session_is_told_once_that_a_named_thing_received_no_key() {
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
+    s.add("thing:the-furnace", "The Furnace").await;
+    s.add("thing:kettle", "The Kettle").await;
+    s.add("org:mr-plow", "Mr Plow").await;
+
+    let capture = |named: &str| {
+        json!({
+            "subject": "org:mr-plow", "content": "the plan lapses in March",
+            "provenance": "testimony",
+            "refs": [named],
+            "sets": {"runs_out": "2027-03-01"},
+        })
+    };
+    let first = s.call("capture", capture("thing:the-furnace")).await.json();
+    assert_eq!(
+        first["a_named_thing_did_not_receive_them"],
+        json!(["thing:the-furnace"]),
+        "{first}"
+    );
+    let said = first["keys_missed_note"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the first receipt says it in a sentence: {first}"));
+    assert!(
+        said.contains("thing:the-furnace") && said.contains("runs_out"),
+        "{said}"
+    );
+
+    let second = s.call("capture", capture("thing:kettle")).await.json();
+    assert_eq!(
+        second["a_named_thing_did_not_receive_them"],
+        json!(["thing:kettle"]),
+        "{second}"
+    );
+    assert!(second.get("keys_missed_note").is_none(), "{second}");
+}
+
 /// **The due moment jojobot works out does not move a setting between bags.** A
 /// piece of work is made with its decide-by day as a setting, and jojobot keeps the
 /// due moment beside it as one of the claim's own fields. Moving the day, as a
