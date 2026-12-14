@@ -379,7 +379,7 @@ Another bot's such claim is ordinary and takes no seat.
 On a `list`, `after` places an entry and `tick` marks one.
 `sets_add` and `sets_remove` change a list key by its items.
 A claim too big to read back whole is refused.
-The receipt is read back from the store.
+A receipt says `success` when the write landed.
 The receipt's `changed` lists changes, or is `nothing` or `not_read`.
 ```
 
@@ -908,7 +908,7 @@ short. An ordinary claim's details have no cap.
 **Your session id**, exactly as the boot door returned it. Pass it on
 every call — it is what tells jojobot which bot is asking. Reads are
 attributed, never journalled.
-Receipt: `success`, `id`, address, `derived` and warnings, read back from the store; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
+Receipt: `success`, `id`, address, `derived` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
 #### `capture` — argument `/inputSchema.stale_after`
@@ -1397,7 +1397,7 @@ A compaction resets served_since_compaction; the weekly totals are kind usage (v
 An unreadable run carries `unreadable`, `fix_by: person` and no moments.
 Newest first.
 Twenty newest by default: `limit` is the size of a page.
-An answer stops at the answer ceiling, never mid-run, and whatever it leaves out is counted under not_shown with the `offset` that reads the next part: repeat the same call with it.
+An answer never cuts a run, and whatever it leaves out is counted under not_shown with the `offset` that reads the next part: repeat the same call with it.
 A call with no `sid` at all comes back status: blocked — jojobot will not guess whose runs to read.
 ```
 
@@ -1415,8 +1415,10 @@ A call with no `sid` at all comes back status: blocked — jojobot will not gues
 #### `list_runs` — argument `/inputSchema.limit`
 
 ```text
-How many runs to return, newest first.
-Defaults to twenty.
+How many runs to return, newest first. Defaults to twenty. An answer
+that would pass the answer ceiling carries fewer. When runs are left to
+show it carries at least one: a run that alone passes the ceiling is
+served whole, and the answer says `over_budget`.
 ```
 
 #### `list_runs` — argument `/inputSchema.offset`
@@ -1450,7 +1452,7 @@ Damage in boxes you cannot see is only counted, under `unreadable_elsewhere`, wi
 Newest first, each with its state (`new` = nobody has picked it up · `read` = delivered, not yet finished with · `processed` = acted on) plus notes when the consumer recorded an outcome (left out, with `notes_withheld`, for mail in a box above or beside yours); a message a read or a post delivered carries `taken_by` (`reading` = the owner opened the box or took that message by id · `posting` = it rode back with the answer to a post of the owner's own); absent says nothing was recorded, never that nobody looked, since a message processed straight from `new` and one delivered before the record existed have none.
 Permitted bodies are left out unless you ask for them, so each carries body_bytes and a digest of about 120 characters and says body_elided: true.
 MAIL TO THE OPERATOR is listed by id, time and subject only, even with include_bodies, because no bot reads the operator's box back.
-Twenty newest by default; an answer stops at the ceiling, never mid-message, and counts what it left out under not_shown with the `offset` that reads the next page.
+Twenty newest by default; an answer never cuts a message, and counts what it left out under not_shown with the `offset` that reads the next page.
 ```
 
 #### `list_sent` — structure
@@ -1483,7 +1485,10 @@ unknown, never zero).
 ```text
 How many messages to return, newest first. Defaults to twenty. This is
 the size of a page: an answer that would pass the answer ceiling carries
-fewer and says so, and `offset` reads on.
+fewer and says so, and `offset` reads on. When messages are left to
+show it carries at least one: one that does not fit comes without its
+body, and if it still passes the ceiling it is served and the answer
+says `over_budget`.
 
 Twenty newest by default: `limit` is the size of a page.
 ```
@@ -3254,7 +3259,8 @@ Shipped views:
   `dependencies`, the picture of everything unfinished under it. A picture
   cut for room names what it did not enter under `unread`, shrinks to a
   count under `left_out`, and when not even that fits, `dependencies` is
-  left out altogether.
+  left out altogether. Retry with `keys` naming fewer fields to leave
+  room for `dependencies`.
 - `plan`: all unfinished work, ready or not; with `parent` a project's
   whole plan.
 - `due`: what falls due by `inputs: {by}` (a week ahead by default) and
@@ -4388,7 +4394,7 @@ Naming an own key in `sets` moves it.
 An unknown address is blocked with candidates.
 `sets_add` and `sets_remove` change a list key by its items.
 `after` moves a list entry (`first`, `last`, an address) or a section.
-The receipt is read back from the store; `changed` lists what moved.
+A receipt says `success` when the write landed; `changed` lists what moved.
 ```
 
 #### `update_fact` — structure
@@ -4525,23 +4531,14 @@ and removing it are two different edits.
 #### `update_fact` — argument `/inputSchema.clear_edge`
 
 ```text
-**Take the edge off**, leaving a claim that points at nothing. Its own
-flag for the reason the others are: an edit that names neither `shape`
-nor `object` says nothing about edges and leaves the one already there
-alone.
-
-**Reach for this when the rewrite turns a claim about what is true
-NOW into its current negative** — was a member and is not any more,
-was living somewhere and moved away. Then the edge belongs to the
-sentence you just erased, and leaving it standing has every walk go on
-answering through a claim that now denies it. **A rewrite that stays
-positive — who returned it, where it moved to — is not this case: the
-edge still describes something true.** Clearing it anyway costs a
-real path: the walk through it stops answering, and the entity on the
-other end becomes unreachable from this claim. **A PAST EVENT THAT
-TURNED OUT NEVER TO HAVE HAPPENED IS RETRACT'S CASE, NOT THIS ONE**:
-retracting marks the claim rather than rewriting it, and there is no
-un-retract.
+**Take the edge off**, leaving a claim that points at nothing.
+An edit that names neither `shape` nor `object` leaves the edge alone.
+When correcting the wording of the same claim, clear its edge only if that edge no longer describes the corrected claim.
+ARCHIVE, RETRACT OR REWRITE — one rule, stated the same in update_fact, its status argument and retract.
+A claim that was true and has changed, or that was never true: archive it with update_fact (status: archived, the reason in details) and capture the replacement, naming the old claim in derived_from.
+A claim about a past EVENT that turned out never to have happened: retract it, which also leaves a dated claim of the retraction.
+A mistyped or reworded claim: rewrite it.
+Archiving and retracting are one-way for a claim: nothing edits an archived claim, status included, so there is no un-archive (an archived ENTITY comes back with restore: true).
 ```
 
 #### `update_fact` — argument `/inputSchema.clear_fields`
@@ -4889,7 +4886,7 @@ receipt serves the same shape word that a write takes.
 **Your session id**, exactly as the boot door returned it. Pass it on
 every call — it is what tells jojobot which bot is asking. Reads are
 attributed, never journalled.
-Receipt: `success`, `id`, `address`, `derived`, `changed` and warnings; the write is read back; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
+Receipt: `success`, `id`, `address`, `derived`, `changed` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
 ```
 
 #### `update_fact` — argument `/inputSchema.stale_after`

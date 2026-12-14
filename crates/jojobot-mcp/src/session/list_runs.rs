@@ -15,7 +15,10 @@ const DEFAULT_LIMIT: usize = 20;
 /// Arguments to `list_runs`.
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct ListRunsArgs {
-    /// How many runs to return, newest first. Defaults to twenty.
+    /// How many runs to return, newest first. Defaults to twenty. An answer
+    /// that would pass the answer ceiling carries fewer. When runs are left to
+    /// show it carries at least one: a run that alone passes the ceiling is
+    /// served whole, and the answer says `over_budget`.
     #[serde(default)]
     #[schemars(range(min = 1))]
     pub(crate) limit: Option<u32>,
@@ -64,8 +67,8 @@ impl Jojobot {
                        tokenisation), and `compactions`, how many it reported. A compaction \
                        resets served_since_compaction; the weekly totals are kind usage (view: \
                        usage). An unreadable run carries `unreadable`, `fix_by: person` and no moments. Newest first. Twenty newest by default: \
-                       `limit` is the size of a page. An answer stops at the answer ceiling, never \
-                       mid-run, and whatever it leaves out is counted under not_shown with the \
+                       `limit` is the size of a page. An answer never cuts a run, \
+                       and whatever it leaves out is counted under not_shown with the \
                        `offset` that reads the next part: repeat the same call with it. A call \
                        with no `sid` at all comes back status: blocked — \
                        jojobot will not guess whose runs to read."

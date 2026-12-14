@@ -150,12 +150,7 @@ fn recall_names_the_keys_argument_and_what_an_answer_says_it_left_out() {
 
 const DEPENDENCY_PICTURE: Pin = Pin::new(
     Place::Argument("recall", "view"),
-    &[
-        super::descriptions::DEPENDENCY_PICTURE,
-        "dependencies",
-        "unread",
-        "left_out",
-    ],
+    &["dependencies", "unread", "left_out", "`keys`"],
     "A cut picture names unread nodes, counts an omitted picture, or omits the whole block.",
 );
 

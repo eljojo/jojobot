@@ -264,23 +264,13 @@ pub struct UpdateFactArgs {
     /// two different edits.
     #[serde(default)]
     pub(crate) clear_stands_for: Option<bool>,
-    /// **Take the edge off**, leaving a claim that points at nothing. Its own
-    /// flag for the reason the others are: an edit that names neither `shape`
-    /// nor `object` says nothing about edges and leaves the one already there
-    /// alone.
-    ///
-    /// **Reach for this when the rewrite turns a claim about what is true
-    /// NOW into its current negative** — was a member and is not any more,
-    /// was living somewhere and moved away. Then the edge belongs to the
-    /// sentence you just erased, and leaving it standing has every walk go on
-    /// answering through a claim that now denies it. **A rewrite that stays
-    /// positive — who returned it, where it moved to — is not this case: the
-    /// edge still describes something true.** Clearing it anyway costs a
-    /// real path: the walk through it stops answering, and the entity on the
-    /// other end becomes unreachable from this claim. **A PAST EVENT THAT
-    /// TURNED OUT NEVER TO HAVE HAPPENED IS RETRACT'S CASE, NOT THIS ONE**:
-    /// retracting marks the claim rather than rewriting it, and there is no
-    /// un-retract.
+    #[schemars(description = concat!(
+        "**Take the edge off**, leaving a claim that points at nothing. An edit ",
+        "that names neither `shape` nor `object` leaves the edge alone. When ",
+        "correcting the wording of the same claim, clear its edge only if that ",
+        "edge no longer describes the corrected claim. ",
+        crate::memory::clauses::claim_change_rule!(),
+    ))]
     #[serde(default)]
     pub(crate) clear_edge: Option<bool>,
     /// **Keep this claim exactly as it stands — the designed way to bump when
@@ -355,7 +345,7 @@ pub struct UpdateFactArgs {
     /// **Your session id**, exactly as the boot door returned it. Pass it on
     /// every call — it is what tells jojobot which bot is asking. Reads are
     /// attributed, never journalled.
-    /// Receipt: `success`, `id`, `address`, `derived`, `changed` and warnings; the write is read back; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
+    /// Receipt: `success`, `id`, `address`, `derived`, `changed` and warnings; the calling bot's setting_token_saving=on (off by default) tightens the optional-layer budget and keeps the receipt core; set it with capture sets on that bot and read claims with recall facts:true.
     #[serde(default)]
     pub(crate) sid: Option<String>,
     /// **A name of your choosing for this write**, up to 128 bytes.

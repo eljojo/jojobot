@@ -11,11 +11,23 @@ pub(super) struct SearchPage {
     pub hits: Vec<Hit>,
 }
 
+/// The call that returns a note the answer left out. Under token saving a
+/// repeated search leaves the note out again, so the setting write comes first.
+pub(super) fn note_recovery(saving: &crate::settings::TokenSaving) -> &'static str {
+    let normal = crate::answer::compose::Budget::of_setting(false);
+    if saving.budget.layers < normal.layers {
+        "capture sets setting_token_saving=off on the calling bot, then search"
+    } else {
+        "search"
+    }
+}
+
 pub(super) fn selection(
     body: serde_json::Value,
     notes: Vec<crate::answer::compose::TeachingNote>,
     displaced: Vec<crate::answer::compose::Layer>,
     source: SearchPage,
+    recovery: &'static str,
 ) -> crate::answer::compose::Answer {
     use crate::answer::compose::{Answer, Kind, Layer, Tier};
     let serde_json::Value::Object(mut core) = body else {
@@ -50,7 +62,7 @@ pub(super) fn selection(
                 key,
                 Kind::Note,
                 Tier::Medium,
-                "search",
+                recovery,
                 serde_json::json!({"note": text}),
             )
             .taught_once(domain)
@@ -67,7 +79,7 @@ pub(super) fn selection(
             text.as_str().expect("search note"),
         );
         layers.push(
-            Layer::new(key, Kind::Note, Tier::Medium, "search", text)
+            Layer::new(key, Kind::Note, Tier::Medium, recovery, text)
                 .taught_once(domain)
                 .when_page(|_| true),
         );
@@ -116,7 +128,7 @@ pub(super) fn selection(
             "claims_note",
             Kind::Note,
             Tier::Medium,
-            "search",
+            recovery,
             crate::teaching::CLAIMS_TEACHING.into(),
         )
         .taught_once(crate::teaching::CLAIMS_DOMAIN)
@@ -130,14 +142,14 @@ pub(super) fn selection(
             "read_the_document",
             Kind::Note,
             Tier::Medium,
-            "search",
+            recovery,
             READ_THE_DOCUMENT.into(),
         )
         .taught_once(domain)
         .when_page(|items| items.iter().any(|hit| hit.get("document").is_some())),
     );
     layers.extend(notes.into_iter().map(|note| {
-        Layer::new(note.name, Kind::Note, note.tier, "search", note.text.into())
+        Layer::new(note.name, Kind::Note, note.tier, recovery, note.text.into())
             .taught_once(note.domain)
             .in_slot("teaching")
             .when_page(|_| true)

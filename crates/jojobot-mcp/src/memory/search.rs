@@ -635,7 +635,7 @@ impl Jojobot {
                     wanted,
                     displaced.as_ref(),
                     crate::answer::compose::Tier::Medium,
-                    "search",
+                    notes::note_recovery(&saving),
                 )
             })
             .collect();
@@ -708,6 +708,7 @@ impl Jojobot {
                 fallbacks,
                 hits,
             },
+            notes::note_recovery(&saving),
         ))
     }
 }

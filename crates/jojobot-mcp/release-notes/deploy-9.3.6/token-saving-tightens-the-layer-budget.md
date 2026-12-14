@@ -15,4 +15,4 @@ Gamma enables `setting_token_saving` and captures a claim on `thing:kettle`. The
 
 ## What to do
 
-Read `left_out` before treating an absent note as a check that found nothing. Use the named call to retrieve it. Set `setting_token_saving` through `capture` with `sets` on the calling bot; off is the default.
+Read `left_out` before treating an absent note as a check that found nothing. Use the call it names to retrieve it. Under token saving, the call for a search note first sets `setting_token_saving` to `off`, and then repeats the `search`. To turn token saving on or off, use `capture` with `sets` to set `setting_token_saving` on the calling bot. Off is the default.

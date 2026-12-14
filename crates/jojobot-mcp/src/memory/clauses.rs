@@ -68,10 +68,7 @@ pub(crate) const CLAIM_CHANGE_RULE: &str = claim_change_rule!();
 /// A receipt reports the write returned by the store, not a verified world fact.
 macro_rules! receipt_read_back {
     () => {
-        "The receipt is read back from the store"
+        "A receipt says `success` when the write landed"
     };
 }
 pub(crate) use receipt_read_back;
-
-#[cfg(test)]
-pub(crate) const RECEIPT_READ_BACK: &str = receipt_read_back!();

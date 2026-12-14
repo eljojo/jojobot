@@ -9,11 +9,27 @@ const CORE_STATUS_BAR: Pin = Pin::new(
     "Every named boot teaches the mail count in the status bar.",
 );
 
+const CAPTURE_RECEIPT_ARGUMENT: Pin = Pin {
+    absent: &["read back"],
+    ..Pin::new(
+        Place::Argument("capture", "sid"),
+        &["`success`"],
+        "The capture receipt is described by what it carries.",
+    )
+};
+const UPDATE_RECEIPT_ARGUMENT: Pin = Pin {
+    absent: &["read back"],
+    ..Pin::new(
+        Place::Argument("update_fact", "sid"),
+        &["`success`"],
+        "The edit receipt is described by what it carries.",
+    )
+};
 const CAPTURE_RECEIPT_READ_BACK: Pin = Pin {
     absent: &["verified"],
     ..Pin::new(
         Place::Tool("capture"),
-        &[crate::memory::clauses::RECEIPT_READ_BACK],
+        &["`success`", "receipt"],
         "A capture receipt reports persisted data rather than a verified world fact.",
     )
 };
@@ -21,7 +37,7 @@ const UPDATE_RECEIPT_READ_BACK: Pin = Pin {
     absent: &["verified"],
     ..Pin::new(
         Place::Tool("update_fact"),
-        &[crate::memory::clauses::RECEIPT_READ_BACK],
+        &["`success`", "receipt"],
         "An edit receipt reports persisted data rather than a verified world fact.",
     )
 };
@@ -992,6 +1008,11 @@ fn teaching_pins() {
         (stringify!(ESSAY_OWN_BOX), ESSAY_OWN_BOX),
         (stringify!(CORE_HELD_AND_LIST), CORE_HELD_AND_LIST),
         (
+            stringify!(CAPTURE_RECEIPT_ARGUMENT),
+            CAPTURE_RECEIPT_ARGUMENT,
+        ),
+        (stringify!(UPDATE_RECEIPT_ARGUMENT), UPDATE_RECEIPT_ARGUMENT),
+        (
             stringify!(CAPTURE_RECEIPT_READ_BACK),
             CAPTURE_RECEIPT_READ_BACK,
         ),
@@ -1030,11 +1051,25 @@ const CLAIM_RULE_RETRACT: Pin = Pin::new(
     "Taking a claim back teaches the same claim-change rule.",
 );
 
+const CLAIM_RULE_CLEAR_EDGE: Pin = Pin::new(
+    Place::Argument("update_fact", "clear_edge"),
+    &[
+        "archived",
+        "capture",
+        "derived_from",
+        "retract",
+        "shape",
+        "object",
+    ],
+    "Clearing an edge keeps the archive-and-replace and retraction routes discoverable.",
+);
+
 #[test]
 fn claim_change_rule_reaches_each_served_place() {
     check(&[
         (stringify!(CLAIM_RULE_UPDATE), CLAIM_RULE_UPDATE),
         (stringify!(CLAIM_RULE_STATUS), CLAIM_RULE_STATUS),
         (stringify!(CLAIM_RULE_RETRACT), CLAIM_RULE_RETRACT),
+        (stringify!(CLAIM_RULE_CLEAR_EDGE), CLAIM_RULE_CLEAR_EDGE),
     ]);
 }

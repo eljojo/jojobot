@@ -60,14 +60,12 @@ macro_rules! dependency_picture {
             "A picture\n",
             "  cut for room names what it did not enter under `unread`, shrinks to a\n",
             "  count under `left_out`, and when not even that fits, `dependencies` is\n",
-            "  left out altogether.",
+            "  left out altogether. Retry with `keys` naming fewer fields to leave\n",
+            "  room for `dependencies`.",
         )
     };
 }
 pub(crate) use dependency_picture;
-
-#[cfg(test)]
-pub(crate) const DEPENDENCY_PICTURE: &str = dependency_picture!();
 
 macro_rules! view {
     () => {

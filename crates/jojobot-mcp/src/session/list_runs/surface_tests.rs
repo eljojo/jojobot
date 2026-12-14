@@ -14,9 +14,16 @@ const RUN_CHRONOLOGY: Pin = Pin::new(
     "A caller can find the read that returns a run chronology.",
 );
 
+const OVERSIZED_FIRST_RUN: Pin = Pin::new(
+    Place::Argument("list_runs", "limit"),
+    &["`over_budget`"],
+    "A caller knows an answer can pass the ceiling to carry one run.",
+);
+
 #[test]
 fn teaching_pins() {
     check(&[
+        (stringify!(OVERSIZED_FIRST_RUN), OVERSIZED_FIRST_RUN),
         (stringify!(PAST_THE_END), PAST_THE_END),
         (stringify!(RUN_CHRONOLOGY), RUN_CHRONOLOGY),
     ]);

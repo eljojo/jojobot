@@ -32,7 +32,10 @@ pub struct ListSentArgs {
     pub(crate) to: Option<String>,
     /// How many messages to return, newest first. Defaults to twenty. This is
     /// the size of a page: an answer that would pass the answer ceiling carries
-    /// fewer and says so, and `offset` reads on.
+    /// fewer and says so, and `offset` reads on. When messages are left to
+    /// show it carries at least one: one that does not fit comes without its
+    /// body, and if it still passes the ceiling it is served and the answer
+    /// says `over_budget`.
     ///
     /// Twenty newest by default: `limit` is the size of a page.
     #[serde(default)]
@@ -90,8 +93,8 @@ impl Jojobot {
                        so each carries body_bytes and a digest of about 120 characters and says body_elided: \
                        true. MAIL TO THE OPERATOR is listed by id, time and subject only, \
                        even with include_bodies, because no bot reads the operator's box \
-                       back. Twenty newest by default; an answer stops at the ceiling, never \
-                       mid-message, and counts what it left out under not_shown with the \
+                       back. Twenty newest by default; an answer never cuts a message, \
+                       and counts what it left out under not_shown with the \
                        `offset` that reads the next page."
     )]
     pub(crate) async fn list_sent(
