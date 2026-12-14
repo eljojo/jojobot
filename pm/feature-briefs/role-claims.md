@@ -22,6 +22,8 @@
 
 **A claim on a role that another bot carries is refused**, naming the bot that carries it and offering to boot as that bot. A session that names the wrong bot is a mistake, and the answer says how to fix it rather than seating it somewhere it does not belong. A role no bot carries stays free to claim.
 
+**A bot marked `requires_agent` names its agent, with or without a claim.**
+
 ## Where a role lives
 
 **A role is its own object, a child of the bot that holds it**, with plain keys: who holds it and when it was last claimed. A bot that held two roles would hold two children, so nothing collides, and one read over every role answers "who holds what, and since when" in a single call.
@@ -29,8 +31,6 @@
 **A claim binds the booting runtime agent to the role together with its holder**: the agent the run named at boot is written on the role with the holder and the moment, and a release clears all three. An agent id written by hand on a role is not the claim's, and the next claim or release replaces it, because a stale one once ran two copies of one line.
 
 **Only a claim, a renewal or a release writes the holder keys.** A caller cannot edit a role's holder, its claim time or its agent, because a hand-written holder is a seat taken without a lease.
-
-**A change to where roles are stored moves every old claim to the new shape once, at startup.** A reader that understands only the new shape sees an unmoved role as empty, and a watcher that sees an empty role starts a second session for it. So the move runs at startup, nothing reads the old shape as a lease afterwards, and a role the move could not finish keeps its old keys and is moved again at the next start.
 
 ## How a role changes hands
 

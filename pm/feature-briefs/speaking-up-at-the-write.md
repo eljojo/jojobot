@@ -31,7 +31,7 @@ These are the kinds of thing worth one line at a write. They are listed so the f
 - **A neighbour: the same thing under another name.** By meaning, where the words share no letters (*vehicle* and *car*): a thesaurus that states the relation, and a static embedding beside it, the writer told which one proposed it, because an embedding alone also brings opposites close. By spelling, where a name was typed twice slightly differently: normalise, then edit distance and trigram, with a phonetic fallback. By nickname (*Bart* for *Bartholomew*): a curated table, a lookup and nothing more.
 - **The wrong subject.** The claim says another known thing's whole name, so it may belong there.
 - **A feature that fits what was just written.** A long reusable text that would be a document; a second status record on a thread where the first could be rewritten; a correction posted to a box whose original is still unread, where replacing it would spare the reader; a skill that covers the act and was never read.
-- **What the write unlocked or lost.** A key the thing's kind declares and the thing still lacks; a near miss of a key that would make a thing fall due.
+- **What the write lost.** A key the write took off the thing, named and nothing more.
 - **A container close to its ceiling,** said before the write that would be refused.
 
 ## How it is judged

@@ -16,7 +16,7 @@
 
 ## One writer, and the fold in memory
 
-**The store appends what jojobot knows. What is true now is a fold over those writes, and jojobot holds that fold in memory.** **A runtime count is an exception** — what a run was served, how often a verb was called: it is added to in place, and each add takes a lock the store holds itself, so a count is right whoever calls, through the fold or not. **A request-id check resolves its bot from the fold, and spends the id in the same batch as the write.** Ordinary memory reads answer from the fold instead of scanning, and the fold is rebuilt when the server starts: from the newest snapshot of this build's shape and the writes after it, or, when the shape has changed, by replaying the log at that build's own first boot and saving a snapshot at once. Nothing runs at deploy for it, and a boot that cannot use a snapshot says which reason it had.
+**The store appends what jojobot knows. What is true now is a fold over those writes, and jojobot holds that fold in memory.** **A runtime count is appended in batches, so no call waits on the writer to be counted:** what a run was served and how often a verb was called collect on an in-process lane, the one writer appends them to the sessions log, and a batch that fails to write is logged and not retried. **A request-id check resolves its bot from the fold, and spends the id in the same batch as the write.** Ordinary memory reads answer from the fold instead of scanning, and the fold is rebuilt when the server starts: from the newest snapshot of this build's shape and the writes after it, or, when the shape has changed, by replaying the log at that build's own first boot and saving a snapshot at once. Nothing runs at deploy for it, and a boot that cannot use a snapshot says which reason it had.
 
 **jojobot is one server with one application worker, so every write passes through a single process.** That is what makes an in-memory fold authoritative rather than a cache: nothing reaches the store without the same process folding it in.
 
@@ -36,7 +36,7 @@
 
 ## Schema
 
-**Migrations are ordered and versioned. The server applies them. The database records what has run.** Nobody applies one by hand. jojobot infers nothing from the shape it finds, with two exceptions: it finishes a migration its own begun marker says it started; and, until 9.3.10, it records migration 0090 without issuing it when the index migration 0074 already built is there.
+**Migrations are ordered and versioned. The server applies them. The database records what has run.** Nobody applies one by hand. The start reads the ledger and infers nothing from the shape it finds, because a table nobody marked is never assumed to be its own. It records the baseline unapplied on a store already at the cut the baseline covers, refuses an earlier or partial ledger and names the release to run first, applies the baseline to an empty store, and refuses unmarked tables under an empty ledger. A begun marker says a start died inside a migration: inside the baseline, the next start drops every table and applies it again; inside a later one, it finishes that one.
 
 **A migration that somebody has pushed has run somewhere, and it is frozen.** Editing one creates a new migration. *Pushed* is the test because it is the question anybody can answer. The repository does not know which instances are live.
 

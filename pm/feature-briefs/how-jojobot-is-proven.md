@@ -20,7 +20,7 @@
 
 ## Proving a refusal
 
-**A refusal is a capability, and its proof is split by owner like any rule's:** the table at the function that decides it pairs each refused value with an accepted one and holds the boundary; the contract proves a refused write leaves the store unchanged; one story proves an agent meets the refusal and is told what it wanted. jojobot refuses a value that does not hold what its key declared. It refuses a write that would remove a key a kind names. Neither is proven by a test that only writes things that work.
+**A refusal is a capability, and its proof is split by owner like any rule's:** the deciding function's table pairs each refused value with an accepted one and holds the boundary; that table, a seam test that nothing was appended and, where one exists, a contract case prove a refused write leaves the store unchanged; one story proves an agent meets the refusal and is told what it wanted. jojobot refuses a value that does not hold what its key declared. It refuses a write that would remove a key a kind names. Neither is proven by a test that only writes things that work.
 
 **A refusal test passes against a build that refuses everything.** So pair it. In the same read, assert that the bad write fails **and** that the good write still succeeds.
 

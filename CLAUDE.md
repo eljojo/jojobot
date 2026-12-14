@@ -18,13 +18,13 @@ sessions that boot *from jojobot* instead of from files.
 **One server instance, the only writer — so every read comes from memory.**
 jojobot runs as exactly one process, and every write passes through it. That
 is why the claims State is held in memory and answers memory reads; each
-write updates the store and the State in the same step. The fold keeps the
-declared kinds beside that State, with no second copy of memory. **Once the
-fold is enabled, reads use the State**; before its first rebuild or after a
-failed refresh disables it, reads fall through to the store, slower and still
-correct. ⚠️ A second writer of
-any kind — another worker, a restore, a migration tool, a person running SQL
-— makes the memory copy silently wrong. (Decision log 292.)
+write updates the store and the State in the same step. The store holds the
+event log. A boot restores the State from the newest snapshot of that log and
+replays the events after it, and every memory read is answered from the State.
+**No read falls back to the store**: while a write's outcome is unknown and
+the State is not filled, the read is refused. ⚠️ A second writer of any kind —
+another worker, a restore, a migration tool, a person running SQL — makes the
+memory copy silently wrong. (Decision log 292.)
 
 ## ⚠️ THE BRIGHT LINE — zero user PII, zero life specifics. Ever.
 
@@ -247,12 +247,10 @@ A session here starts at jojobot, not at these files. The whole protocol:
   **A story's server runs over a log world**: the real writer over an in-memory
   log, with the write and read handles over its State. The search index scans
   that State on every start; this does not restore or replay a log. The
-  startup passes (the handle registry, the keys of runs that have not written,
-  the prune of their spent notes, the default identity, the instance record and
-  the shipped types) are one function, `run_startup_passes`, that the binary and
-  the story server both call — so a story that writes to the store beneath the
-  served image calls `the_store_changed_underneath`, as a restart would, or it
-  tests a server that cannot exist.
+  startup passes (the handle registry and the keys of runs that have not
+  written, the default identity, the instance record and the shipped types)
+  are one function, `run_startup_passes`, that the binary and the story server
+  both call.
 - **And a third bar, which neither of the first two can reach: whether a session
   that was told nothing FINDS the capability.** A story is written by somebody
   who already knows the answer, so it can only prove a capability is reachable —
@@ -329,13 +327,12 @@ A session here starts at jojobot, not at these files. The whole protocol:
   check`, `make report`, a whole suite, the real-store suites, the upgrade gate,
   `make nix-build` or `make flake-check` locally:** between edits it runs its own cases
   (`make narrow CRATE=<crate> [FILTER=<substring>]`), a suite only when it
-  expects that suite to fail or is debugging a red, then pushes its branch and
-  cites that branch run by id and sha. The full bar runs once per change, at
-  the carry (rules 501, 622). **In CI a job that goes red stops its sibling
+  expects that suite to fail or is debugging a red, then pushes its branch,
+  asks the EM to dispatch the branch run on that exact head (a push starts no
+  run), and cites that run by id and sha. The full bar runs once per change,
+  at the carry (rules 501, 622). **In CI a job that goes red stops its sibling
   jobs** (`scripts/stop-with-siblings`: exit 75, "stopped: <job> failed
-  first"), so a stopped job in a red run is unproven, never passed. An
-  `own-crates` job, which runs only a branch's touched crates, is the
-  exception: its red stops no sibling.
+  first"), so a stopped job in a red run is unproven, never passed.
 - **The size ratchet** (`size-ratchet.toml`, checked by `bar size`): a file over
   `cap` lines (5,000) is red and a new one is refused; over 2,000 is yellow and
   warns. **Any file may grow when the change honestly needs it, with the reason
@@ -344,12 +341,12 @@ A session here starts at jojobot, not at these files. The whole protocol:
 - **The bar has levels, and `make check` runs no room.** Each suite that
   stands up a room sits behind a cargo feature, so the bar compiles and lints
   it and never runs it. `make rooms` runs every room but the year,
-  `make room ROOM=<name>` runs one, and `make year` runs the year room. **Forgejo CI
-  runs them**: a push to a `devN-work` branch runs `static`, then `own-crates`
-  (the tests of the crates its diff touches), `make report` (the check, less
-  the slow jobs its recorded history lets go) and, only when the diff touches
-  a room's own files, `make rooms`, so a defect where two cards meet shows at
-  the dev's report only if a room file changed, and a pull request to
+  `make room ROOM=<name>` runs one, and `make year` runs the year room.
+  **Forgejo CI runs them**: a push to a working branch starts no run. The EM
+  dispatches `branch.yml` on the exact head, which runs `static`, then `make
+  report` (the check, less the slow jobs its recorded history lets go) and
+  `make rooms`; a dispatch can name the `report` or the `rooms` job alone. A
+  pull request to
   `main` runs `static` and `build`, then `check`, `rooms` and `year` side by
   side — the three checks `main` requires, so renaming a job drops a requirement; a `boot-store` job
   beside them feeds `check`, and every run ends with `artifact-cleanup`, which holds no check and deletes
@@ -392,8 +389,9 @@ A session here starts at jojobot, not at these files. The whole protocol:
   the agent CLI on the PATH; this repo does not provision one.
 - **A change to served text commits the files `make snapshot` rewrites**
   (`crates/jojobot-mcp/served-texts`): `make check` fails on any difference
-  between them and what a model reads. It also lints the migrations (one change
-  per file) and the store passes (a changed pass takes a new name).
+  between them and what a model reads. It also lints the migrations:
+  `baseline-1.sql` is the whole starting schema, and each later file holds one
+  change.
 - **A test must travel the path it claims to exercise.** Calling a function
   directly proves the function, not that it is wired to anything. Assert that
   a value survives a journey by sending it on the journey, through the surface
