@@ -523,6 +523,8 @@ async fn a_repeat_replays_no_beat_and_no_accounting() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
     s.call("capture", capture("wears glasses", "r1")).await;
+    // The first read of a session also carries what is taught once.
+    bookkeeping(&s).await;
     let (first, chronology) = bookkeeping(&s).await;
     assert!(
         chronology.contains("person:milhouse"),

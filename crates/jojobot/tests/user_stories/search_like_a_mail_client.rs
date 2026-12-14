@@ -116,12 +116,8 @@ async fn an_archived_claim_is_found_below_the_active_ones_and_a_retracted_one_is
     archive.says("pink bicycle").says("pink sedan");
 
     assert!(
-        default.json()["left_out"]
-            .as_array()
-            .expect("population exclusions")
-            .iter()
-            .any(|line| line.as_str().is_some_and(|line| line.contains("retracted"))),
-        "an excluded population stays explicit: {}",
+        default.json().get("left_out").is_none(),
+        "the session was told this list on the first search: {}",
         default.raw()
     );
 

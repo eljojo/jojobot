@@ -306,3 +306,67 @@ async fn backing_answers_the_keys_asked_for_and_a_shared_claims_note_arrives_onc
         whole.raw(),
     );
 }
+
+/// "You told me that the first time." The line that says the backing is not in
+/// the answer, and search's list of what it leaves out by default, each reach a
+/// session once. An empty search keeps the list, which is what tells absent from
+/// not looked at.
+#[tokio::test]
+async fn a_session_is_told_once_what_a_recall_and_a_search_leave_out() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    s.add("person:lisa", "Lisa").await;
+    s.call(
+        "capture",
+        json!({"subject": "person:lisa", "content": "likes the diner",
+               "provenance": "testimony", "sets": {"table": "booth"}}),
+    )
+    .await;
+
+    let read = json!({"subject": "person:lisa"});
+    let first = s.call("recall", read.clone()).await.json();
+    let second = s.call("recall", read).await.json();
+    assert!(first["fields_backing_note"].is_string(), "{first}");
+    assert_eq!(second["objects"][0]["fields"]["table"], "booth", "{second}");
+    assert!(
+        !second.to_string().contains("\"fields_backing_note\""),
+        "{second}"
+    );
+
+    // Another list is another thing to say, so it is told once too.
+    for query in [
+        json!({"query": "diner"}),
+        json!({"query": "diner", "status": "active"}),
+    ] {
+        let first = s.call("search", query.clone()).await.json();
+        let second = s.call("search", query).await.json();
+        assert!(
+            first["left_out"]
+                .as_array()
+                .is_some_and(|list| !list.is_empty()),
+            "{first}"
+        );
+        assert_ne!(second["count"], 0, "{second}");
+        assert_eq!(second["count"], first["count"], "{second}");
+        assert!(second.get("left_out").is_none(), "{second}");
+    }
+
+    // A page past the last hit is empty, so it keeps the list too.
+    let past = s
+        .call("search", json!({"query": "diner", "offset": 50}))
+        .await
+        .json();
+    assert!(past["past_the_end"].is_string(), "{past}");
+    assert!(past["left_out"].is_array(), "{past}");
+
+    for _ in 0..2 {
+        let empty = s.call("search", json!({"query": "zeppelin"})).await.json();
+        assert_eq!(empty["count"], 0, "{empty}");
+        assert!(
+            empty["left_out"]
+                .as_array()
+                .is_some_and(|list| !list.is_empty()),
+            "{empty}"
+        );
+    }
+}

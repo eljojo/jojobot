@@ -566,6 +566,35 @@ impl Answer {
         self.notes.iter().map(|note| &note.layer)
     }
 
+    /// An untaught list in the [`LEFT_OUT_KEY`] slot joins the exclusions, so
+    /// the account of omitted layers adds to it and never replaces it.
+    fn fold_exclusions(&mut self, taught: &BTreeSet<&str>) {
+        let listed: Vec<Value> = self
+            .layers
+            .iter()
+            .filter(|layer| layer.slot == Some(LEFT_OUT_KEY))
+            .filter(|layer| {
+                layer
+                    .domain
+                    .as_deref()
+                    .is_none_or(|domain| !taught.contains(domain))
+            })
+            .filter_map(|layer| layer.body.as_array())
+            .flatten()
+            .cloned()
+            .collect();
+        if listed.is_empty() {
+            return;
+        }
+        let mut entries = match self.excluded.take() {
+            None => Vec::new(),
+            Some(Value::Array(entries)) => entries,
+            Some(entry) => vec![entry],
+        };
+        entries.extend(listed);
+        self.excluded = Some(Value::Array(entries));
+    }
+
     fn account(&self, omitted: &[LeftOut], form: Form) -> Option<Value> {
         if omitted.is_empty() && self.excluded.is_none() {
             return None;
@@ -1163,7 +1192,8 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
     });
-    let prepared = answer.prepared(budget, taught);
+    let mut prepared = answer.prepared(budget, taught);
+    prepared.fold_exclusions(taught);
     let answer = &prepared;
     // A taught once-per-session layer is dropped: no layer, no omission
     // (table: taught_domain).
@@ -1223,6 +1253,10 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
             if mandatory || taken < k {
                 if !mandatory {
                     taken += 1;
+                }
+                // Folded into the exclusions already, which the account serves.
+                if layer.slot == Some(LEFT_OUT_KEY) {
+                    continue;
                 }
                 if layer.kind != Kind::Core {
                     layers_cost += if layer.items.is_some() {

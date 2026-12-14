@@ -55,6 +55,12 @@ pub(crate) const CLAIMS_TEACHING: &str = "A further claim does not destroy the o
 /// taught once per session, including on thin and empty answers.
 pub(crate) const SEARCH_CAVEATS_DOMAIN: &str = "search-caveats";
 
+/// **Recall's line that the backing of the fields is not in the answer.**
+pub(crate) const FIELDS_BACKING_DOMAIN: &str = "fields-backing";
+pub(crate) const FIELDS_BACKING_TEACHING: &str = "who backs each of these values is not in this \
+    answer: recall again with backing: true and every key names the claim its value came from, \
+    with that claim's provenance and standing";
+
 /// **The second domain — a convention, not a rule about claims themselves.**
 /// A different string from [`CLAIMS_DOMAIN`], so a session already taught one
 /// has not been taught the other: they are independent rows on the same

@@ -16,6 +16,12 @@ A further claim does not destroy the one already there — capture a second clai
 Three corrections, three different moves. Mistyped it just now? update_fact in place — the claim becomes what it should have said, and the wrong wording stays readable through history_record. It changed, or it was never true at all? Archive the old claim with update_fact (status: archived, details saying why) and capture the new one, naming the archived claim as the new one's derived_from when there is a direct replacement. A claim about a past event that never happened? retract it, which leaves a dated record. Archive it, never negate it: rewriting a claim into its own denial — 'the club does NOT meet on Tuesdays' replacing 'the club meets on Tuesdays' — leaves a sentence about what is not so where a claim about what is true belongs. A negative is still an ordinary claim when it corrects nothing: 'he did not attend' stands on its own.
 ```
 
+### Teaching `FIELDS_BACKING_TEACHING`
+
+```text
+who backs each of these values is not in this answer: recall again with backing: true and every key names the claim its value came from, with that claim's provenance and standing
+```
+
 ### Teaching `CLAIM_SUBJECT_TEACHING`
 
 ```text

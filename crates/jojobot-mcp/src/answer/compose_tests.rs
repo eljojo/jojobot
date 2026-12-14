@@ -2047,3 +2047,33 @@ fn a7c_caller_refusals_use_the_composer_floor() {
     assert_eq!(unbound["wrote"], false);
     assert!(unbound.get("attempted").is_none());
 }
+
+/// An untaught list in the exclusions slot and an omitted layer are served in
+/// one `left_out`. A taught list leaves the omission there alone.
+#[test]
+fn an_untaught_list_and_an_omitted_layer_share_one_left_out() {
+    let list = Layer::new(
+        "default_exclusions",
+        Kind::Note,
+        Tier::High,
+        "search",
+        json!(["retracted claims"]),
+    )
+    .in_slot(LEFT_OUT_KEY)
+    .taught_once("list")
+    .outside_the_budget();
+    let answer = Answer::new(
+        core(),
+        vec![list, sized("omitted", Kind::Detail, Tier::High, 30)],
+    );
+    for (taught, listed) in [(BTreeSet::new(), true), (BTreeSet::from(["list"]), false)] {
+        let budget = Budget {
+            layers: 0,
+            ceiling: usize::MAX,
+        };
+        let served = compose(&answer, budget, &taught).served;
+        let left_out = served[LEFT_OUT_KEY].to_string();
+        assert!(left_out.contains("omitted"), "{served}");
+        assert_eq!(left_out.contains("retracted"), listed, "{served}");
+    }
+}

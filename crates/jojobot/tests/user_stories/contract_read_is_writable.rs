@@ -135,7 +135,6 @@ const READ_ONLY: &[(&str, &[&str], &str)] = &[
             "as_of",
             "connected",
             "held",
-            "fields_backing_note",
             "foldedNames",
             "record_history",
             "entries",

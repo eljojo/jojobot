@@ -779,6 +779,8 @@ async fn a_shipped_word_cannot_be_remapped_and_the_refusal_leaves_the_instance_a
     .says("waiting")
     .says("\"wrote\":false");
 
+    // The first recall of a session also carries what is taught once.
+    s.recall("topic:instance").await;
     let before = s.recall("topic:instance").await.json();
     s.refused(
         "capture",

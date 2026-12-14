@@ -305,7 +305,7 @@ async fn a_read_can_ask_who_backs_the_value_it_is_about_to_act_on() {
     // what stops the check below passing against a build that names the
     // call on every answer whether or not it left anything out.
     assert!(
-        object["fields_backing_note"].is_null(),
+        json_of(&read)["fields_backing_note"].is_null(),
         "the answer carrying the backing also tells the caller how to get it: {object}",
     );
 
@@ -320,17 +320,29 @@ async fn a_read_can_ask_who_backs_the_value_it_is_about_to_act_on() {
         }))
         .await
         .expect("the read answers");
-    let object = json_of(&plain)["objects"][0].clone();
+    let answer = json_of(&plain);
+    let object = answer["objects"][0].clone();
     assert!(
         object["fields_backing"].is_null(),
         "a read that asked for no backing was given some anyway: {object}",
     );
     assert!(
-        object["fields_backing_note"]
+        answer["fields_backing_note"]
             .as_str()
             .is_some_and(|note| note.contains("backing")),
         "the answer leaves the backing out and does not say it exists: {object}",
     );
+    // A call with no session is told every time.
+    for _ in 0..2 {
+        let anonymous = jojobot
+            .recall(Parameters(RecallArgs {
+                facts: None,
+                ..recall_args("person:alpha")
+            }))
+            .await
+            .expect("the read answers");
+        assert!(json_of(&anonymous)["fields_backing_note"].is_string());
+    }
 }
 
 /// 🚨 **The caveat rides the value it is about.**
@@ -3591,16 +3603,31 @@ async fn the_write_guards_envelope_names_every_key_a_recall_can_add() {
         let carried = answer.as_object().expect("an answer is an object");
         // The three keys that appear only when something is cut or something
         // is owed are measured by their own widest block, not by this list.
+        // The backing note is not in the envelope. The claim guard's limit does
+        // not change for it, and it is no longer than `ready_note`'s entry.
         let missing: Vec<&String> = carried
             .keys()
             .filter(|key| !named.contains_key(*key))
-            .filter(|key| !matches!(key.as_str(), "status_bar" | "not_shown"))
+            .filter(|key| {
+                !matches!(
+                    key.as_str(),
+                    "status_bar" | "not_shown" | "fields_backing_note"
+                )
+            })
             .collect();
         assert!(
             missing.is_empty(),
             "{what} carries keys the guard's envelope does not count: {missing:?}\n{answer}"
         );
     }
+    assert!(
+        crate::answer::served_len(&serde_json::json!({
+            "fields_backing_note": crate::teaching::FIELDS_BACKING_TEACHING
+        })) <= crate::answer::served_len(&serde_json::json!({
+            "ready_note": named["ready_note"]
+        })),
+        "the backing note outgrew the entry the guard holds for `ready_note`"
+    );
     // The fixtures reach the keys this case exists for.
     assert!(due["overdue_excluded_because"].is_object(), "{due}");
     assert!(ready["ready_left_out"].is_object(), "{ready}");

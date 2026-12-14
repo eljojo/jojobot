@@ -511,7 +511,6 @@ impl Jojobot {
         if !query.include_mail {
             left_out.push("mailbox messages (include_mail reads them)".to_string());
         }
-        body["left_out"] = left_out.clone().into();
         // **An empty answer names what it looked through.** The matching note
         // says the wording may have missed; this says which population the call
         // narrowed to and what the default left out. Added only to an answer
@@ -642,6 +641,28 @@ impl Jojobot {
         // **Whether the claims this answer renders carry their details**: only
         // when the call asked.
         displaced_notes.extend(saving.explain_layers());
+        // Each list reaches a session once. An empty answer always carries it:
+        // there it tells absent from not looked at.
+        if hits.is_empty() {
+            body["left_out"] = serde_json::json!(left_out);
+        } else if !left_out.is_empty() {
+            let list = crate::answer::compose::Layer::new(
+                "default_exclusions",
+                crate::answer::compose::Kind::Note,
+                crate::answer::compose::Tier::High,
+                "search",
+                serde_json::json!(left_out),
+            );
+            let domain = crate::teaching::ledger_key(
+                crate::teaching::SEARCH_CAVEATS_DOMAIN,
+                &left_out.join("; "),
+            );
+            displaced_notes.push(
+                list.in_slot(crate::answer::compose::LEFT_OUT_KEY)
+                    .taught_once(domain)
+                    .outside_the_budget(),
+            );
+        }
         let details_asked = args.details.unwrap_or(false);
         let rendered: Vec<serde_json::Value> = hits
             .iter()

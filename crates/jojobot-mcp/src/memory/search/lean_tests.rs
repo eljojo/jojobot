@@ -557,10 +557,7 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
     }
     let third = answer(&jojobot, "damper", Some(sid.clone())).await;
     assert!(third["corpus"].get("note").is_none(), "{third}");
-    assert!(
-        !second["left_out"].as_array().unwrap().is_empty(),
-        "{second}"
-    );
+    assert!(second.get("left_out").is_none(), "{second}");
     assert!(second["mail"].get("note").is_none(), "{second}");
     assert!(second["matching"].get("note").is_none(), "{second}");
     assert!(
@@ -595,6 +592,7 @@ async fn search_lean_part4_teaches_each_note_once_without_spending_anonymous_not
         let anonymous = answer(&jojobot, "damper", None).await;
         assert!(anonymous["mail"]["note"].is_string(), "{anonymous}");
         assert!(anonymous["read_the_document"].is_string(), "{anonymous}");
+        assert!(anonymous["left_out"].is_array(), "{anonymous}");
     }
 }
 

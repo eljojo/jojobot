@@ -3512,6 +3512,8 @@ impl Jojobot {
                 .cloned()
                 .collect()
         };
+        // Set when an object holds fields whose backing the answer does not carry.
+        let mut backing_unserved = false;
         let mut body = serde_json::json!({
             "count": found.len(),
             "built_on": standing_on,
@@ -3899,11 +3901,7 @@ impl Jojobot {
                         // omission a reader cannot see is the one it will get
                         // wrong. Only where there are values to stand behind.
                         None if !o.fields.is_empty() && !names_keys(narrowing) => {
-                            rendered["fields_backing_note"] = serde_json::json!(
-                                "who backs each of these values is not in this answer: recall \
-                                 again with backing: true and every key names the claim its \
-                                 value came from, with that claim's provenance and standing"
-                            );
+                            backing_unserved = true;
                         }
                         None => {}
                     }
@@ -4299,6 +4297,19 @@ impl Jojobot {
             );
         }
         primary.extend(empty_type_layers);
+        if backing_unserved {
+            primary.push(
+                Layer::new(
+                    "fields_backing_note",
+                    Kind::Note,
+                    Tier::Medium,
+                    "recall",
+                    crate::teaching::FIELDS_BACKING_TEACHING.into(),
+                )
+                .taught_once(crate::teaching::FIELDS_BACKING_DOMAIN)
+                .outside_the_budget(),
+            );
+        }
         // **The notes ride the composed answer after the data**, so at the edge
         // of the ceiling a teaching gives way before a record does.
         let read_names: std::collections::BTreeSet<_> =

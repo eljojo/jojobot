@@ -105,10 +105,6 @@ async fn narrowing_table_keeps_requested_fields_identity_and_walk_controls() {
                         "no per-row note: {row}"
                     );
                     assert!(row.get("records").is_none(), "no per-row note: {row}");
-                    assert!(
-                        row.get("fields_backing_note").is_none(),
-                        "no per-row note: {row}"
-                    );
                     let kept: Vec<&str> = row["fields"]
                         .as_object()
                         .expect("fields")
@@ -119,6 +115,10 @@ async fn narrowing_table_keeps_requested_fields_identity_and_walk_controls() {
                     assert_eq!(row["ready"], true, "the computed answer stays: {row}");
                     assert!(row["id"].is_string() && row["name"].is_string(), "{row}");
                 }
+                assert!(
+                    narrowed.get("fields_backing_note").is_none(),
+                    "a read that names keys carries no backing note: {narrowed}"
+                );
                 let said = &narrowed["narrowed"];
                 assert!(
                     said.is_object(),
