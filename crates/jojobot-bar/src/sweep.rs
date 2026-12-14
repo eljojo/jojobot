@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 pub struct Swept {
     /// The directories removed.
     pub removed: Vec<PathBuf>,
-    /// The directories of a gone owner that a live process still works in.
+    /// The directories of a gone owner that a live process still works in, or
+    /// may: the process table could not be listed whole, or the environment of
+    /// one live process could not be told.
     pub in_use: Vec<PathBuf>,
     /// The directories that could not be removed, and are left as they were.
     pub failed: Vec<PathBuf>,
@@ -148,39 +150,87 @@ fn candidates_in(dir: &Path, user: u32, found: &mut Vec<(PathBuf, u32)>) {
 /// directory, each word of its command line and the temp directory it holds. A
 /// server a run started keeps the temp directory that run gave it, and a build
 /// fails once that directory is gone, so a directory held as one is in use
-/// whatever its cwd and arguments say. One read of `/proc`, however many
-/// directories are judged against it.
-fn where_processes_work() -> Vec<String> {
+/// whatever its cwd and arguments say. One read of the process table, however
+/// many directories are judged against it.
+///
+/// `None` when this cannot be told, so any directory may be held: the process
+/// table cannot be listed, or a live process that may act as `user` has an
+/// environment that reads empty or cannot be read. A process that is starting a
+/// program reads that way, and so does one that is not dumpable.
+fn where_processes_work(processes: &Path, user: u32) -> Option<Vec<String>> {
+    let listing = std::fs::read_dir(processes).ok()?;
+    places_of(listing.map(|entry| entry.map(|entry| entry.path())), user)
+}
+
+/// The places of the processes `entries` lists, or `None` as above. An entry
+/// that cannot be read is a process nothing is known about.
+fn places_of(
+    entries: impl Iterator<Item = std::io::Result<PathBuf>>,
+    user: u32,
+) -> Option<Vec<String>> {
     let mut places = Vec::new();
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return places;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+    for entry in entries {
+        let process = entry.ok()?;
+        let is_process = process
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()));
+        if !is_process {
             continue;
         }
-        if let Ok(cwd) = std::fs::read_link(entry.path().join("cwd")) {
+        match std::fs::read(process.join("environ")) {
+            Ok(environment) if !environment.is_empty() => {
+                for variable in environment.split(|b| *b == 0) {
+                    if let Some(held) = variable.strip_prefix(b"TMPDIR=") {
+                        places.push(String::from_utf8_lossy(held).into_owned());
+                    }
+                }
+            }
+            _ if may_hold(&process, user) => return None,
+            _ => {}
+        }
+        if let Ok(cwd) = std::fs::read_link(process.join("cwd")) {
             places.push(cwd.to_string_lossy().into_owned());
         }
-        if let Ok(command) = std::fs::read(entry.path().join("cmdline")) {
+        if let Ok(command) = std::fs::read(process.join("cmdline")) {
             for word in command.split(|b| *b == 0) {
                 if !word.is_empty() {
                     places.push(String::from_utf8_lossy(word).into_owned());
                 }
             }
         }
-        // A process of another user has an environment this cannot read, and is
-        // not one of this user's servers.
-        if let Ok(environment) = std::fs::read(entry.path().join("environ")) {
-            for variable in environment.split(|b| *b == 0) {
-                if let Some(held) = variable.strip_prefix(b"TMPDIR=") {
-                    places.push(String::from_utf8_lossy(held).into_owned());
-                }
-            }
-        }
     }
-    places
+    Some(places)
+}
+
+/// **Whether a process whose environment cannot be told may still hold a
+/// directory of `user`.** Three answers rule it out: it has ended, none of its
+/// four user numbers is `user`, or it has no memory of its own and no other
+/// thread, as a kernel thread and a zombie do. A process whose main thread ended
+/// reads with no memory while its other threads run, and they are not listed in
+/// the process table.
+fn may_hold(process: &Path, user: u32) -> bool {
+    let status = match std::fs::read_to_string(process.join("status")) {
+        Ok(status) => status,
+        // A process that ends between the two reads answers one of these.
+        Err(e) => {
+            return e.kind() != std::io::ErrorKind::NotFound
+                && e.raw_os_error() != Some(libc::ESRCH);
+        }
+    };
+    // The real, effective, saved and filesystem numbers: a process acts as, or
+    // can return to, any of them.
+    let another_users = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .is_some_and(|numbers| {
+            let numbers: Vec<_> = numbers.split_whitespace().map(str::parse::<u32>).collect();
+            numbers.len() == 4 && numbers.iter().all(|n| matches!(n, Ok(n) if *n != user))
+        });
+    let threads = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Threads:"))
+        .and_then(|count| count.trim().parse::<u32>().ok());
+    !another_users && (status.lines().any(|line| line.starts_with("VmSize:")) || threads != Some(1))
 }
 
 /// **Remove the scratch directories under `parent`, and one level inside each
@@ -197,6 +247,16 @@ pub fn sweep_orphans(parent: &Path, gone: &dyn Fn(u32) -> bool) -> Swept {
 /// memory-backed one is owned by root and shared, so the user who made the
 /// scratch directories in it is not the user who owns it.
 pub fn sweep_orphans_of(parent: &Path, user: u32, gone: &dyn Fn(u32) -> bool) -> Swept {
+    sweep_orphans_among(parent, user, gone, Path::new("/proc"))
+}
+
+/// The same sweep over the process table at `processes`.
+pub fn sweep_orphans_among(
+    parent: &Path,
+    user: u32,
+    gone: &dyn Fn(u32) -> bool,
+    processes: &Path,
+) -> Swept {
     let mut swept = Swept::default();
     let mut found = Vec::new();
     candidates_in(parent, user, &mut found);
@@ -219,7 +279,10 @@ pub fn sweep_orphans_of(parent: &Path, user: u32, gone: &dyn Fn(u32) -> bool) ->
     if found.is_empty() {
         return swept;
     }
-    let places = where_processes_work();
+    let Some(places) = where_processes_work(processes, user) else {
+        swept.in_use = found.into_iter().map(|(dir, _)| dir).collect();
+        return swept;
+    };
     for (dir, _) in found {
         let shown = dir.to_string_lossy();
         if places.iter().any(|place| place.contains(shown.as_ref())) {
@@ -236,6 +299,22 @@ pub fn sweep_orphans_of(parent: &Path, user: u32, gone: &dyn Fn(u32) -> bool) ->
         }
     }
     swept
+}
+
+#[cfg(test)]
+mod listing_tests {
+    use super::places_of;
+
+    /// **An entry that cannot be read leaves the processes unknown.** A listing
+    /// that fails part of the way has not named every process. The same listing
+    /// without the failure is read.
+    #[test]
+    fn a_process_entry_that_cannot_be_read_leaves_the_places_unknown() {
+        let failed = [Err(std::io::Error::from_raw_os_error(libc::EIO))];
+
+        assert_eq!(places_of(failed.into_iter(), 1), None);
+        assert_eq!(places_of(std::iter::empty(), 1), Some(Vec::new()));
+    }
 }
 
 #[cfg(test)]

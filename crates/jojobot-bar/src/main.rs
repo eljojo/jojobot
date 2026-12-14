@@ -216,7 +216,7 @@ fn sweep_orphaned_scratch() {
 fn say_what_was_swept(parent: &Path, swept: jojobot_bar::sweep::Swept) {
     if !(swept.removed.is_empty() && swept.in_use.is_empty() && swept.failed.is_empty()) {
         eprintln!(
-            "bar: swept {} scratch directories whose owner is gone from {} ({} kept, a process works in them; {} could not be removed)",
+            "bar: swept {} scratch directories whose owner is gone from {} ({} kept, a process may work in them; {} could not be removed)",
             swept.removed.len(),
             parent.display(),
             swept.in_use.len(),
