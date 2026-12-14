@@ -2781,82 +2781,36 @@ async fn keep_combined_with_a_change_is_refused() {
     );
 }
 
-/// **The thing a ceiling binds cannot write that ceiling — through a
-/// patch, exactly as through a fresh capture.** A patch is a write like
-/// any other, and this one can reach the same key: bot:otto (this
-/// harness's default caller) editing its own fact cannot add
-/// `thought_capacity` to it.
+/// The caller's identity reaches patch admission: its own ceiling is refused,
+/// while the same setting on another bot lands and reads back.
 #[tokio::test]
-async fn a_bot_cannot_raise_its_own_thought_capacity_by_patch() {
-    let jojobot = handler();
-    ensure(&jojobot, "bot:otto").await;
-    let captured = capture_ok(&jojobot, capture_args("bot:otto", "a claim about myself")).await;
-    let address = address_of(&captured);
-
-    let refused = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: Some(
-                    [(
-                        jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                        "5".to_string(),
-                    )]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("a refusal is an answer, not a failure"),
-    );
-    assert_eq!(refused["status"], "blocked", "{refused}");
-    assert_eq!(refused["wrote"], false, "{refused}");
-
-    let after = fields_of(&jojobot, "bot:otto").await;
-    assert!(
-        after
-            .get(jojobot_domain::memory::THOUGHT_CAPACITY)
-            .is_none(),
-        "the refused patch must not be readable back: {after}"
-    );
-}
-
-/// **The positive half.** A different identity patching the same key
-/// onto the same kind of subject lands.
-#[tokio::test]
-async fn a_different_bot_can_raise_this_bots_thought_capacity_by_patch() {
-    let jojobot = handler();
-    let captured = capture_ok(
-        &jojobot,
-        capture_args("bot:milhouse", "a claim about milhouse"),
-    )
-    .await;
-    let address = address_of(&captured);
-
-    let edited = json_of(
-        &jojobot
-            .update_fact(Parameters(UpdateFactArgs {
-                sets: Some(
-                    [(
-                        jojobot_domain::memory::THOUGHT_CAPACITY.to_string(),
-                        "5".to_string(),
-                    )]
-                    .into_iter()
-                    .collect(),
-                ),
-                ..update_args(&address)
-            }))
-            .await
-            .expect("update ok"),
-    );
-    assert_ne!(edited["status"], "blocked", "{edited}");
-
-    let after = fields_of(&jojobot, "bot:milhouse").await;
-    assert_eq!(
-        after[jojobot_domain::memory::THOUGHT_CAPACITY],
-        "5",
-        "a different identity's patch must land: {after}"
-    );
+async fn a_patch_uses_the_callers_identity_for_ceiling_settings() {
+    for (subject, own) in [("bot:otto", true), ("bot:milhouse", false)] {
+        let jojobot = handler();
+        ensure(&jojobot, subject).await;
+        let captured = capture_ok(&jojobot, capture_args(subject, "a claim about capacity")).await;
+        let answer = json_of(
+            &jojobot
+                .update_fact(Parameters(UpdateFactArgs {
+                    sets: Some([("thought_capacity".to_string(), "5".to_string())].into()),
+                    ..update_args(&address_of(&captured))
+                }))
+                .await
+                .expect("update_fact answers"),
+        );
+        let after = fields_of(&jojobot, subject).await;
+        if own {
+            assert_eq!(answer["status"], "blocked", "{answer}");
+            assert_eq!(answer["wrote"], false, "{answer}");
+            assert!(
+                after.get("thought_capacity").is_none(),
+                "the refused setting must not read back: {after}"
+            );
+        } else {
+            assert_ne!(answer["status"], "blocked", "{answer}");
+            assert_eq!(after["thought_capacity"], "5", "{after}");
+        }
+    }
 }
 
 /// **The three side doors `update_fact` would otherwise leave open on a
