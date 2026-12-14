@@ -256,7 +256,9 @@ async fn the_limit_for_a_claim_is_where_a_read_of_it_stops_fitting() {
 /// record stays as it was, and the largest edit that lands is read back whole.**
 #[tokio::test]
 async fn an_edit_that_makes_a_claim_too_big_to_read_is_refused_and_leaves_it_as_it_was() {
-    let (_story, otto) = Story::begin_with_session("bot:otto").await;
+    use jojobot_domain::memory::{EntityId, Guarded, NewFact};
+
+    let (story, otto) = Story::begin_with_session("bot:otto").await;
     let subject = fresh_thing(&otto, 20_000).await;
     let address = otto.fact(&subject, "a note").await;
     let over = first_refused(100, ANSWER_CEILING + 5_000, |len| {
@@ -301,13 +303,34 @@ async fn an_edit_that_makes_a_claim_too_big_to_read_is_refused_and_leaves_it_as_
         "the refused edit changed nothing: {read}"
     );
 
-    // And an edit that does not grow it lands even when a record is over: here
-    // the claim is archived, which says nothing new.
+    // An already oversized record remains repairable by a shrinking edit.
+    let mut previous = NewFact::about(
+        EntityId(subject.clone()),
+        "a previous oversized note",
+        "2026-10-01".parse().expect("a day"),
+    );
+    previous.details = Some(text(ANSWER_CEILING + 2_000));
+    let Guarded::Written(previous) = story.writes().capture(previous).await.expect("stored note")
+    else {
+        panic!("the fixture's log write must land");
+    };
+    let address = previous.address().to_string();
     otto.call(
         "update_fact",
-        json!({"address": address, "status": "archived", "details": text(over - 1)}),
+        json!({"address": address, "details": text(ANSWER_CEILING + 1_000)}),
     )
     .await;
+    // Still over the ceiling, so the read is measured rather than held to it.
+    let (kept, _) = otto
+        .answer_and_size("recall", json!({"records": [address], "details": true}))
+        .await;
+    let repaired = &kept["records"][0];
+    assert_eq!(repaired["address"], address, "{kept}");
+    assert_eq!(
+        repaired["details"].as_str().map(str::len),
+        Some(ANSWER_CEILING + 1_000),
+        "{kept}"
+    );
 }
 
 /// **A creation whose first claim cannot be read back whole makes nothing.**
