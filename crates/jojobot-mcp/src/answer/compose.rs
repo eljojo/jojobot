@@ -1313,12 +1313,31 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
             let raw_before = super::served_len(&Value::Object(served.clone()));
             let before = answer.measured_len(&served);
             let base = served.clone();
+            // A conditional note outside the budget is added after the page is
+            // fixed, so the page leaves its room.
+            let candidates: Vec<Value> = page
+                .items
+                .iter()
+                .take(page.limit.max(1))
+                .map(|item| item.body.clone())
+                .collect();
+            let reserved: usize = answer
+                .notes
+                .iter()
+                .filter(|note| note.layer.outside_budget && (note.trigger)(&candidates))
+                .filter(|note| {
+                    note.layer
+                        .domain
+                        .as_deref()
+                        .is_none_or(|domain| !taught.contains(domain))
+                })
+                .map(|note| note.layer.cost)
+                .sum();
+            let room = budget.ceiling.saturating_sub(reserved);
             let ceiling = if layer.kind == Kind::Core {
-                budget.ceiling
+                room
             } else {
-                budget
-                    .ceiling
-                    .min(before + budget.layers.saturating_sub(layers_cost + account_cost))
+                room.min(before + budget.layers.saturating_sub(layers_cost + account_cost))
             };
             layer.in_map(&mut served, |fields| {
                 page.fit_measured(
@@ -1395,7 +1414,7 @@ pub fn compose(answer: &Answer, budget: Budget, taught: &BTreeSet<&str>) -> Comp
         for layer in notes {
             let mut proposed = served.clone();
             layer.write_scalar_into(&mut proposed);
-            if used.saturating_add(layer.cost) <= budget.layers
+            if (layer.outside_budget || used.saturating_add(layer.cost) <= budget.layers)
                 && answer.measured_len(&proposed) + beyond <= budget.ceiling
             {
                 served = proposed;

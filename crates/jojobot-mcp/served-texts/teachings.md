@@ -25,31 +25,25 @@ who backs each of these values is not in this answer: recall again with backing:
 ### Teaching `HELD_WALK_TEACHING`
 
 ```text
-this answer lists no record that mentions this thing, because this call follows links of its own: recall the handle on its own to see the records that mention it
+a held block with `count` 0 lists no record that mentions its thing, because this call follows links of its own: recall that handle on its own to see the records that mention it
 ```
 
 ### Teaching `HELD_EMPTY_TEACHING`
 
 ```text
-nothing points at this, so there is nothing anybody holds for it and nothing else naming it
+a held block with `count` 0 means nothing points at its thing, so there is nothing anybody holds for it and nothing else naming it
 ```
 
 ### Teaching `HELD_RELATED_TEACHING`
 
 ```text
-these records mention this thing through a key other than `admits`: they link to it and say nothing about who may use it
-```
-
-### Teaching `HELD_RELATED_CUT_TEACHING`
-
-```text
-these records mention this thing through a key other than `admits`: they link to it and say nothing about who may use it; the rest did not fit this answer's budget: recall this handle with follow {direction: "in"}, naming no relation, for all of them
+held items marked `related` mention their thing through a key other than `admits`: they link to it and say nothing about who may use it
 ```
 
 ### Teaching `HELD_CUT_TEACHING`
 
 ```text
-the rest did not fit this answer's budget: recall this handle with follow {relation: "admits", direction: "in"} for all of them
+a held block with `left_out` above 0 lists only part: the rest did not fit this answer's budget, and recalling its thing with the block's `follow` reads all of them
 ```
 
 ### Teaching `CLAIM_SUBJECT_TEACHING`

@@ -444,3 +444,143 @@ async fn a_walk_does_not_stand_for_the_plain_read_of_what_points_at_a_thing() {
     let plain = s.call("recall", json!({"subject": "place:moes"})).await;
     plain.says("the couch goes on a trip");
 }
+
+/// Homer may use the hall, nothing points at the couch, and Bart's record only
+/// mentions the kettle.
+async fn a_held_thing_a_bare_thing_and_a_mentioned_thing(s: &super::dsl::Session) {
+    s.add("person:homer", "Homer").await;
+    s.add("person:bart", "Bart").await;
+    s.add("thing:springfield-hall", "Springfield Hall").await;
+    s.add("thing:the-couch", "The Couch").await;
+    s.add("thing:kettle", "The kettle").await;
+    s.event_with(
+        "person:homer",
+        "holds a key to the hall",
+        json!({"admits": "thing:springfield-hall"}),
+        &[],
+    )
+    .await;
+    s.event_with(
+        "person:bart",
+        "left a slingshot beside it",
+        json!({"departs_from": "thing:kettle"}),
+        &[],
+    )
+    .await;
+}
+
+/// The handle of the only thing a page shows.
+fn only_thing(page: &serde_json::Value) -> String {
+    let objects = page["objects"].as_array().expect("a page of objects");
+    assert_eq!(objects.len(), 1, "{page}");
+    objects[0]["id"].as_str().unwrap_or_default().to_string()
+}
+
+/// "I asked for one and you told me nothing points at it." A held note describes
+/// the things the page shows. A thing on a later page keeps its note for the call
+/// that shows it.
+#[tokio::test]
+async fn a_held_note_describes_only_the_things_a_limited_page_shows() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    a_held_thing_a_bare_thing_and_a_mentioned_thing(&s).await;
+
+    let mut told = std::collections::BTreeMap::new();
+    for offset in 0..3 {
+        let page = s
+            .call(
+                "recall",
+                json!({"kind": "thing", "limit": 1, "offset": offset}),
+            )
+            .await
+            .json();
+        told.insert(only_thing(&page), page["held_note"].to_string());
+    }
+    assert_eq!(told["thing:springfield-hall"], "null", "{told:?}");
+    assert!(told["thing:the-couch"].contains("`count` 0"), "{told:?}");
+    assert!(
+        !told["thing:the-couch"].contains("marked `related`"),
+        "{told:?}"
+    );
+    assert!(
+        told["thing:kettle"].contains("marked `related`"),
+        "{told:?}"
+    );
+    assert!(!told["thing:kettle"].contains("`count` 0"), "{told:?}");
+}
+
+/// The same when the answer ceiling cuts the page, and no limit was sent.
+#[tokio::test]
+async fn a_held_note_describes_only_the_things_a_full_page_shows() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    s.add("person:bart", "Bart").await;
+    s.add("thing:kettle", "The kettle").await;
+    s.add("thing:the-couch", "The Couch").await;
+    // Each thing holds three long values, so two of them pass one answer.
+    let long = "the long afternoon set-up and the clear-down after it ".repeat(100);
+    for thing in ["thing:kettle", "thing:the-couch"] {
+        for key in ["first", "second", "third"] {
+            s.event_with(thing, "what happened to it", json!({key: long}), &[])
+                .await;
+        }
+    }
+    s.event_with(
+        "person:bart",
+        "left a slingshot beside it",
+        json!({"departs_from": "thing:kettle"}),
+        &[],
+    )
+    .await;
+
+    let first = s.call("recall", json!({"kind": "thing"})).await.json();
+    let shown = only_thing(&first);
+    let offset = first["not_shown"]["offset"]
+        .as_u64()
+        .expect("a second page");
+    let second = s
+        .call("recall", json!({"kind": "thing", "offset": offset}))
+        .await
+        .json();
+    let mut told = std::collections::BTreeMap::new();
+    told.insert(shown, first["held_note"].to_string());
+    told.insert(only_thing(&second), second["held_note"].to_string());
+    assert!(
+        told["thing:kettle"].contains("marked `related`"),
+        "{told:?}"
+    );
+    assert!(!told["thing:kettle"].contains("`count` 0"), "{told:?}");
+    assert!(told["thing:the-couch"].contains("`count` 0"), "{told:?}");
+}
+
+/// Several things in one answer get each note once, and each note says which
+/// block it is about. A caller with no session is told on every call.
+#[tokio::test]
+async fn a_caller_with_no_session_is_told_each_held_note_of_the_answer_every_time() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    a_held_thing_a_bare_thing_and_a_mentioned_thing(&s).await;
+
+    for _ in 0..2 {
+        let answer = story
+            .call("recall", json!({"kind": "thing"}))
+            .await
+            .0
+            .json();
+        assert_eq!(answer["count"], 3, "{answer}");
+        let notes: Vec<&str> = answer["held_note"]
+            .as_array()
+            .expect("the answer's held notes")
+            .iter()
+            .filter_map(|note| note.as_str())
+            .collect();
+        assert_eq!(notes.len(), 2, "{answer}");
+        assert!(
+            notes.iter().any(|note| note.contains("`count` 0")),
+            "{answer}"
+        );
+        assert!(
+            notes.iter().any(|note| note.contains("marked `related`")),
+            "{answer}"
+        );
+    }
+}

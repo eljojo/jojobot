@@ -868,6 +868,67 @@ fn conditional_page_notes_do_not_displace_core_or_force_an_account_over_the_ceil
     assert_eq!(accounted.over_budget, None);
 }
 
+/// A conditional note outside the budget rides with the page that calls for it:
+/// the layer allowance does not drop it, and the page leaves room for it under
+/// the ceiling.
+#[test]
+fn a_conditional_note_outside_the_budget_ships_with_its_page() {
+    let page = Page {
+        items: ["alpha", "beta"]
+            .into_iter()
+            .map(|name| PageItem::new(json!(name.repeat(40))))
+            .collect(),
+        what: "entities",
+        offset: 0,
+        limit: usize::MAX,
+        total: 2,
+        not_shown: "not_shown",
+        by_id: None,
+    };
+    let answer = Answer::new(
+        json!({}),
+        vec![Layer::items(
+            "entities",
+            Kind::Core,
+            Tier::High,
+            "recall",
+            page,
+        )],
+    )
+    .with_notes(vec![
+        teaching_note("claims_note", Tier::Medium, &"note ".repeat(20))
+            .outside_the_budget()
+            .when_page(|_| true),
+    ]);
+    let whole = compose(
+        &answer,
+        Budget {
+            layers: 1000,
+            ceiling: 1000,
+        },
+        &BTreeSet::new(),
+    );
+    assert_eq!(whole.served["entities"].as_array().unwrap().len(), 2);
+
+    // Both items fit under this ceiling, and both with the note do not.
+    let cut = compose(
+        &answer,
+        Budget {
+            layers: 0,
+            ceiling: super::super::served_len(&whole.served) - 1,
+        },
+        &BTreeSet::new(),
+    );
+    assert_eq!(
+        cut.served["entities"].as_array().unwrap().len(),
+        1,
+        "{}",
+        cut.served
+    );
+    assert!(cut.served["teaching"].is_array(), "{}", cut.served);
+    assert!(cut.left_out.is_empty(), "{}", cut.served);
+}
+
 #[test]
 #[should_panic(expected = "conditional notes need exactly one page")]
 fn conditional_notes_require_a_native_page() {

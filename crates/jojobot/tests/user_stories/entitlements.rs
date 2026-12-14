@@ -134,7 +134,8 @@ async fn reading_the_thing_says_who_holds_what_gets_them_in() {
     // ── and the other silence, which is a different answer ──────────────────
     let nothing = later.recall("place:moes").await;
     nothing
-        .says("nothing points at this")
+        .says("\"count\":0")
+        .says("held_note")
         .never_says("\"standing\":\"live\"");
 }
 
@@ -219,17 +220,16 @@ async fn ten_records_about_the_hall(s: &super::dsl::Session, key: &str) {
     }
 }
 
-/// The held block's note on a read of the hall, and how many it left out.
-async fn held_of_the_hall(s: &super::dsl::Session) -> (String, u64) {
+/// The held notes of a read of the hall, how many records its block left out,
+/// and the walk the block names for the rest.
+async fn held_of_the_hall(s: &super::dsl::Session) -> (String, u64, serde_json::Value) {
     let read = s.recall("thing:springfield-hall").await;
     let answer = read.json();
     let held = &answer["objects"][0]["held"];
     (
-        answer["held_note"][0]
-            .as_str()
-            .unwrap_or_default()
-            .to_string(),
+        answer["held_note"].to_string(),
         held["left_out"].as_u64().unwrap_or_default(),
+        held["follow"].clone(),
     )
 }
 
@@ -239,6 +239,8 @@ async fn held_of_the_hall(s: &super::dsl::Session) -> (String, u64) {
 #[tokio::test]
 async fn an_overflowing_block_of_related_records_names_the_walk_that_reads_them_all() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
+    // The second read of the block is served whole.
+    let s = s.asking_whole();
     s.call(
         "declare_type",
         json!({"name": "booking", "fields": [{"key": "booked_into", "holds": "reference"}]}),
@@ -246,21 +248,19 @@ async fn an_overflowing_block_of_related_records_names_the_walk_that_reads_them_
     .await;
     ten_records_about_the_hall(&s, "booked_into").await;
 
-    let (note, left_out) = held_of_the_hall(&s).await;
+    let (note, left_out, follow) = held_of_the_hall(&s).await;
     assert!(left_out > 0, "ten records overflow the budget: {note}");
-    assert!(
-        note.contains("direction: \"in\""),
-        "the note names the walk in: {note}"
-    );
-    assert!(
-        !note.contains("relation: \"admits\""),
-        "the walk it names is not the admits one: {note}"
-    );
+    assert!(note.contains("did not fit"), "{note}");
+    assert_eq!(follow, json!({"direction": "in"}), "the walk in: {note}");
 
+    // Told once; the block still names the walk on the next read.
+    let (note, left_out, follow) = held_of_the_hall(&s).await;
+    assert_eq!(note, "null");
+    assert!(left_out > 0, "{left_out}");
     let walk = s
         .call(
             "recall",
-            json!({"subject": "thing:springfield-hall", "follow": {"direction": "in"}}),
+            json!({"subject": "thing:springfield-hall", "follow": follow}),
         )
         .await;
     for holder in HOLDERS {
@@ -273,14 +273,18 @@ async fn an_overflowing_block_of_related_records_names_the_walk_that_reads_them_
 #[tokio::test]
 async fn an_overflowing_block_of_admitting_records_keeps_its_own_note() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
+    // The second read of the block is served whole.
+    let s = s.asking_whole();
     ten_records_about_the_hall(&s, "admits").await;
-    let (note, left_out) = held_of_the_hall(&s).await;
+    let (note, left_out, follow) = held_of_the_hall(&s).await;
     assert!(left_out > 0, "{note}");
-    assert!(
-        note.contains("admits") && note.contains("did not fit"),
-        "the note names the admits walk: {note}"
-    );
+    assert!(note.contains("did not fit"), "{note}");
+    assert_eq!(follow, json!({"relation": "admits", "direction": "in"}));
     assert!(!note.contains("mention"), "{note}");
+
+    let (note, _, follow) = held_of_the_hall(&s).await;
+    assert_eq!(note, "null");
+    assert_eq!(follow, json!({"relation": "admits", "direction": "in"}));
 }
 
 /// **A block of related records that fits says the related note only** (the
@@ -302,8 +306,9 @@ async fn a_related_block_that_fits_says_only_that_the_records_mention_the_hall()
         &[],
     )
     .await;
-    let (note, left_out) = held_of_the_hall(&s).await;
+    let (note, left_out, follow) = held_of_the_hall(&s).await;
     assert_eq!(left_out, 0, "{note}");
+    assert!(follow.is_null(), "{follow}");
     assert!(note.contains("mention"), "{note}");
     assert!(!note.contains("did not fit"), "{note}");
 }
