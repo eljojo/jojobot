@@ -419,8 +419,8 @@ async fn a_session_is_told_each_held_note_once() {
     assert!(told["held_note"].to_string().contains("nothing"), "{told}");
 }
 
-/// A read that follows links lists no mention of the thing. The plain read after
-/// it must not count that block as served.
+/// A walk that reaches nothing lists no mention of the thing. The plain read
+/// after it must not count that block as served.
 #[tokio::test]
 async fn a_walk_does_not_stand_for_the_plain_read_of_what_points_at_a_thing() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
@@ -437,9 +437,10 @@ async fn a_walk_does_not_stand_for_the_plain_read_of_what_points_at_a_thing() {
     s.call(
         "recall",
         json!({"subject": "place:moes",
-               "follow": {"shape": "location", "direction": "in"}}),
+               "follow": {"shape": "attendance", "direction": "in"}}),
     )
     .await;
-    let plain = s.recall("place:moes").await;
+    // No `facts`: a part the walk never served would keep the thing whole.
+    let plain = s.call("recall", json!({"subject": "place:moes"})).await;
     plain.says("the couch goes on a trip");
 }
