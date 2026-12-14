@@ -415,10 +415,12 @@ pub fn prepare_patch_sized(
                 )
             })
             .collect();
+        // A clear names its key as a write does. The check reads only the keys.
         let named = patch
             .fields
-            .iter()
-            .map(|(key, value)| (key.trim().to_string(), value.clone()))
+            .keys()
+            .chain(&patch.clear_fields)
+            .map(|key| (key.trim().to_string(), String::new()))
             .collect();
         if let Some(refused) =
             memory::refuses_unlicensed_write_by(&ceilings, &handle, caller, &named, None)

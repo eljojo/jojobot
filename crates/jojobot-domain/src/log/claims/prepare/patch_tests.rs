@@ -473,10 +473,6 @@ fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
         sets: [key.to_string()].into(),
         ..FactPatch::default()
     };
-    let cleared = FactPatch {
-        clear_fields: vec!["thought_capacity".into()],
-        ..FactPatch::default()
-    };
     let uncapped = FactPatch {
         clear_fields: vec!["thought_body_cap".into()],
         ..FactPatch::default()
@@ -493,9 +489,7 @@ fn an_edit_that_moves_a_bots_own_ceiling_is_refused_for_that_bot_alone() {
             false,
             "thought_capacity",
         ),
-        ("bot:alpha#f9", set("rule_seats"), false, "rule_seats"),
         ("bot:alpha#f9", set("claims_role"), false, "claims_role"),
-        ("bot:alpha#f1", cleared, false, "thought_capacity"),
         ("bot:alpha#f1", archived.clone(), false, "thought_capacity"),
         ("bot:alpha#f1", archived, true, "thought_capacity"),
         ("bot:alpha#f2", uncapped, false, "thought_body_cap"),
@@ -2268,6 +2262,137 @@ fn patch_rewrite_provenance_transitions() {
             }
         }
     }
+}
+
+/// A bot's own write of a ceiling key is refused by name, as the claim's own
+/// field and as a setting. Another bot's write about it lands: an own field stays
+/// on the claim, and a setting reaches the thing's fold.
+#[test]
+fn patch_guarded_ceiling_licence() {
+    use super::super::tests::{apply, declare_shipped_kinds, record};
+    use crate::memory::WriteClass;
+
+    enum Edit {
+        Field,
+        Set,
+        Clear,
+    }
+    use Edit::{Clear, Field, Set};
+    use WriteClass::{Sets, Stays};
+    // A row: its name, what the claim holds before, the edit, and what the
+    // claim's field and the thing's fold read after another bot's edit.
+    let rows = [
+        ("add own field", None, Field, Some("5"), None),
+        ("add setting", None, Set, Some("5"), Some("5")),
+        ("edit own field", Some((Stays, "3")), Field, Some("5"), None),
+        ("edit setting", Some((Sets, "3")), Set, Some("5"), Some("5")),
+        (
+            "move to settings",
+            Some((Stays, "3")),
+            Set,
+            Some("5"),
+            Some("5"),
+        ),
+        ("clear own field", Some((Stays, "3")), Clear, None, None),
+        ("clear setting", Some((Sets, "3")), Clear, None, None),
+        (
+            "resend setting",
+            Some((Sets, "5")),
+            Set,
+            Some("5"),
+            Some("5"),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for key in ["thought_capacity", "rule_seats", "thought_ages_after_runs"] {
+        for (name, initial, edit, expected_field, expected_fold) in &rows {
+            for own in [true, false] {
+                let row = format!("{key} {name} own={own}");
+                let mut events = Vec::new();
+                for handle in ["bot:alpha", "bot:beta"] {
+                    events.extend([
+                        ClaimEvent::ObjectCreated {
+                            object: object(handle),
+                            body: body("bot", handle),
+                        },
+                        ClaimEvent::AddressBound {
+                            object: object(handle),
+                            address: handle.to_string(),
+                        },
+                    ]);
+                }
+                events.push(created(
+                    "r1",
+                    ClaimBody {
+                        provenance: Provenance::Inference,
+                        standing: Standing::Open,
+                        ..claim("f1", "bot:alpha", "a claim about alpha", 1)
+                    },
+                ));
+                if let Some((class, value)) = initial {
+                    let mut event = write("r1", "bot:alpha", key, 1, value);
+                    if let ClaimEvent::FieldWritten { class: written, .. } = &mut event {
+                        *written = *class;
+                    }
+                    events.push(event);
+                }
+                let mut state = replay(&events);
+                declare_shipped_kinds(&mut state);
+                let value = || [(key.to_string(), "5".to_string())].into();
+                let patch = match edit {
+                    Field => FactPatch {
+                        fields: value(),
+                        ..FactPatch::default()
+                    },
+                    Set => FactPatch {
+                        fields: value(),
+                        sets: [key.to_string()].into(),
+                        ..FactPatch::default()
+                    },
+                    Clear => FactPatch {
+                        clear_fields: vec![key.to_string()],
+                        ..FactPatch::default()
+                    },
+                };
+                let caller = if own { "bot:alpha" } else { "bot:beta" };
+                let mut asked = request("bot:alpha#f1", patch);
+                asked.door.actor = Actor::Bot(EntityId(caller.to_string()));
+                let outcome = prepare_patch(&state, &[], &asked);
+                if own {
+                    if !matches!(&outcome, Err(Refusal::Unlicensed(MemoryError::KeyNotYours { subject, key: named, .. }))
+                        if subject == "bot:alpha" && named == key)
+                    {
+                        wrong.push(format!(
+                            "{row}: {}",
+                            if outcome.is_ok() {
+                                "admitted"
+                            } else {
+                                "refused otherwise"
+                            }
+                        ));
+                    }
+                    continue;
+                }
+                let Ok(events) = outcome else {
+                    wrong.push(format!("{row}: refused"));
+                    continue;
+                };
+                for event in &events {
+                    apply(&mut state, event);
+                }
+                let after = state.fact(&record("r1")).expect("the edited record");
+                let fold = state.fields(&object("bot:alpha"), &[]);
+                let read = (
+                    after.fields.get(key).map(String::as_str),
+                    fold.get(key).map(String::as_str),
+                );
+                if read != (*expected_field, *expected_fold) {
+                    wrong.push(format!("{row}: {read:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Promotion changes who backs a claim; settlement changes how sure it is.
