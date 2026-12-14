@@ -582,6 +582,17 @@ async fn s5_a_cut_recall_reserves_its_keys_note() {
     }
     let args = json!({"sid": reader, "subject": "person:ralph", "facts": true,
         "keys": ["purpose"], "reship": true});
+    // The first read spends the notes a session is told once, so both reads
+    // measured below carry the same ones.
+    s5_recall_with_budget(
+        &handler,
+        args.clone(),
+        Budget {
+            layers: 2400,
+            ceiling: jojobot_domain::text::ANSWER_CEILING,
+        },
+    )
+    .await;
     let whole = s5_recall_with_budget(
         &handler,
         args.clone(),
