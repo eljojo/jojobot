@@ -222,9 +222,13 @@ async fn ten_records_about_the_hall(s: &super::dsl::Session, key: &str) {
 /// The held block's note on a read of the hall, and how many it left out.
 async fn held_of_the_hall(s: &super::dsl::Session) -> (String, u64) {
     let read = s.recall("thing:springfield-hall").await;
-    let held = &read.json()["objects"][0]["held"];
+    let answer = read.json();
+    let held = &answer["objects"][0]["held"];
     (
-        held["note"].as_str().unwrap_or_default().to_string(),
+        answer["held_note"][0]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
         held["left_out"].as_u64().unwrap_or_default(),
     )
 }

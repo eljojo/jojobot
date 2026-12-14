@@ -183,17 +183,11 @@ fn parts_of(fields: &Map<String, Value>, part: &mut impl FnMut(u64, &str, &Value
                         if BARE.contains(&key.as_str()) {
                             continue;
                         }
-                        // **The held block is named by the frame it was read under**: the
-                        // day it stands on (`as_of`) and the note that says which way the
-                        // call asked (a walk of its own, or a plain read). The same block
-                        // read under another frame says other things.
+                        // **The held block is named by what it lists**: the day it
+                        // stands on and the records. A walk lists no mention, so the
+                        // plain read after it is another part.
                         let frame = match key.as_str() {
-                            "held" => {
-                                let text = |name: &str| {
-                                    inner.get(name).and_then(Value::as_str).unwrap_or_default()
-                                };
-                                Some(format!("{}|{}", text("as_of"), text("note")))
-                            }
+                            "held" => Some(inner.to_string()),
                             // A walk that found nothing is a result, not the
                             // absence of one: it is another part than a walk that
                             // found a neighbor.
@@ -694,16 +688,17 @@ mod tests {
         }
     }
 
-    /// **A held block read under another frame is another part**: the same
-    /// thing read on another day, or by a call that walks, has not been handed
-    /// what this answer says.
+    /// **A held block that lists other records is another part**: the same
+    /// thing read on another day, or by a walk that lists none of its mentions,
+    /// has not been handed what this answer says.
     #[test]
     fn a_held_block_read_under_another_frame_is_another_part() {
-        let held = |as_of: &str, note: &str| {
+        let held = |as_of: &str, items: Value| {
             json!({"id": "work:phi", "name": "Phi",
-                   "held": {"as_of": as_of, "count": 0, "items": [], "note": note}})
+                   "held": {"as_of": as_of, "count": 0, "left_out": 0, "items": items}})
         };
-        let plain = held("2026-06-01", "nothing points at this");
+        let mention = json!([{"holder": "work:sigma", "liveness": "related"}]);
+        let plain = held("2026-06-01", mention.clone());
         let shapes = |what: &Value| {
             let mut shape = Shape::new();
             for (_, parts) in shapes_in(&json!({"objects": [what]})) {
@@ -711,15 +706,13 @@ mod tests {
             }
             shape
         };
+        let had = shapes(&held("2026-06-01", json!([])));
+        assert!(!shapes(&plain).is_subset(&had), "a walk is another part");
         let had = shapes(&plain);
-        assert!(shapes(&plain).is_subset(&had), "the same frame is held");
+        assert!(shapes(&plain).is_subset(&had), "the same block is held");
         assert!(
-            !shapes(&held("2026-06-02", "nothing points at this")).is_subset(&had),
+            !shapes(&held("2026-06-02", mention)).is_subset(&had),
             "another day is another part"
-        );
-        assert!(
-            !shapes(&held("2026-06-01", "this call follows links of its own")).is_subset(&had),
-            "a walk is another part"
         );
     }
 

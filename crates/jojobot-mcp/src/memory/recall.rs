@@ -702,6 +702,9 @@ fn key_filters(args: &[KeyFilterArgs]) -> Result<Vec<graph::FieldFilter>, McpErr
         .collect()
 }
 
+/// The layer name and the words of a held block's note.
+type HeldNote = (&'static str, &'static str);
+
 /// **What is held that points at one thing, ranked and inside a budget.**
 ///
 /// The read is targeted — the store answers who points at a handle without
@@ -712,10 +715,10 @@ fn held_json(
     held: &[entitlement::Held<'_>],
     as_of: jiff::civil::Date,
     widen: entitlement::Widen,
-) -> serde_json::Value {
+) -> (serde_json::Value, Option<HeldNote>) {
     let rendered: Vec<serde_json::Value> = held.iter().map(held_item).collect();
     let kept = text::HELD_CONTEXT.head(&rendered, |item| item.to_string().chars().count());
-    let mut body = serde_json::json!({
+    let body = serde_json::json!({
         "as_of": as_of.to_string(),
         "count": held.len(),
         "left_out": kept.omitted(),
@@ -725,20 +728,12 @@ fn held_json(
     // and nothing gets anybody in but other things point here, are what a
     // reader acts on differently — and the failure this whole read exists to
     // end was a silence nobody could tell apart from an absence.
-    let note: Option<String> = if held.is_empty() && widen == entitlement::Widen::Never {
+    let note = if held.is_empty() && widen == entitlement::Widen::Never {
         // **Empty here is a choice this call made**, and saying "nothing points
         // at this" would be a claim nobody checked.
-        Some(
-            "this answer lists no record that mentions this thing, because this call follows \
-             links of its own: recall the handle on its own to see the records that mention it"
-                .into(),
-        )
+        Some(("held_note_walk", crate::teaching::HELD_WALK_TEACHING))
     } else if held.is_empty() {
-        Some(
-            "nothing points at this, so there is nothing anybody holds for it and nothing else \
-             naming it"
-                .into(),
-        )
+        Some(("held_note_empty", crate::teaching::HELD_EMPTY_TEACHING))
     } else if held
         .iter()
         .all(|h| h.standing == entitlement::Standing::Related)
@@ -746,30 +741,20 @@ fn held_json(
         // **Both facts when both hold**: they link without admitting, and some did
         // not fit. The walk that reads them all follows every link in, with no
         // relation named, which reaches a link held in a field.
-        let mut note = String::from(
-            "these records mention this thing through a key other than `admits`: they link to it \
-             and say nothing about who may use it",
-        );
-        if kept.omitted() > 0 {
-            note.push_str(
-                "; the rest did not fit this answer's budget: recall this handle with follow \
-                 {direction: \"in\"}, naming no relation, for all of them",
-            );
-        }
-        Some(note)
+        Some(if kept.omitted() > 0 {
+            (
+                "held_note_related_cut",
+                crate::teaching::HELD_RELATED_CUT_TEACHING,
+            )
+        } else {
+            ("held_note_related", crate::teaching::HELD_RELATED_TEACHING)
+        })
     } else if kept.omitted() > 0 {
-        Some(
-            "the rest did not fit this answer's budget: recall this handle with follow \
-             {relation: \"admits\", direction: \"in\"} for all of them"
-                .into(),
-        )
+        Some(("held_note_cut", crate::teaching::HELD_CUT_TEACHING))
     } else {
         None
     };
-    if let Some(note) = note {
-        body["note"] = note.into();
-    }
-    body
+    (body, note)
 }
 
 /// One record that points here, with what a reader acts on: who holds it, how
@@ -2711,7 +2696,7 @@ impl Jojobot {
         let held_floor = if ships_held {
             [entitlement::Widen::Never, entitlement::Widen::WhenEmpty]
                 .into_iter()
-                .map(|widen| crate::answer::served_len(&held_json(&[], today, widen)) + 1)
+                .map(|widen| crate::answer::served_len(&held_json(&[], today, widen).0) + 1)
                 .min()
                 .unwrap_or_default()
         } else {
@@ -3023,6 +3008,8 @@ impl Jojobot {
             }
         }
         let mut held = Vec::with_capacity(found.len());
+        // Each different held note of the answer, once.
+        let mut held_notes = std::collections::BTreeMap::new();
         for object in &found {
             // A read that names keys and did not ask for `held` reads none of it.
             if !ships_held {
@@ -3039,11 +3026,13 @@ impl Jojobot {
             } else {
                 entitlement::Widen::WhenEmpty
             };
-            held.push(Some(held_json(
+            let (block, note) = held_json(
                 &entitlement::ranked(&pointing, &object.entity.id, day, &keys, widen),
                 day,
                 widen,
-            )));
+            );
+            held_notes.extend(note);
+            held.push(Some(block));
         }
         // **Lineage, when the call asked for it.** It is a claim-level question
         // rather than an object-level one, so it rides beside the objects
@@ -4277,6 +4266,15 @@ impl Jojobot {
                 )
                 .taught_once(crate::teaching::FIELDS_BACKING_DOMAIN)
                 .outside_the_budget(),
+            );
+        }
+        for (name, note) in held_notes {
+            let domain = crate::teaching::ledger_key(crate::teaching::HELD_NOTE_DOMAIN, note);
+            primary.push(
+                Layer::new(name, Kind::Note, Tier::Medium, "recall", note.into())
+                    .in_slot("held_note")
+                    .taught_once(domain)
+                    .outside_the_budget(),
             );
         }
         // **The notes ride the composed answer after the data**, so at the edge

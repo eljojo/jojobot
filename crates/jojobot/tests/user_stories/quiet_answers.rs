@@ -370,3 +370,76 @@ async fn a_session_is_told_once_what_a_recall_and_a_search_leave_out() {
         );
     }
 }
+
+/// "Stop telling me that nothing points at it." The held block's note reaches a
+/// session once for each distinct note, and the block keeps what it lists. A new
+/// session is told again.
+#[tokio::test]
+async fn a_session_is_told_each_held_note_once() {
+    let (story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    s.add("person:lisa", "Lisa").await;
+    s.add("person:bart", "Bart").await;
+    s.add("place:moes", "Moe's").await;
+    s.event_with(
+        "person:bart",
+        "goes back for his slingshot",
+        json!({"departs_from": "place:moes"}),
+        &[],
+    )
+    .await;
+
+    let lisa = json!({"subject": "person:lisa"});
+    let moes = json!({"subject": "place:moes"});
+    let first = s.call("recall", lisa.clone()).await.json();
+    let second = s.call("recall", lisa.clone()).await.json();
+    assert!(
+        first["held_note"].to_string().contains("nothing"),
+        "{first}"
+    );
+    assert_eq!(second["objects"][0]["held"]["count"], 0, "{second}");
+    assert!(second.get("held_note").is_none(), "{second}");
+    assert!(
+        second["objects"][0]["held"].get("note").is_none(),
+        "{second}"
+    );
+
+    // Another note is another thing to say, so it is told once too.
+    let first = s.call("recall", moes.clone()).await.json();
+    let second = s.call("recall", moes).await.json();
+    assert!(
+        first["held_note"].to_string().contains("mention"),
+        "{first}"
+    );
+    assert_eq!(second["objects"][0]["held"]["count"], 1, "{second}");
+    assert!(second.get("held_note").is_none(), "{second}");
+
+    let again = story.session_in("UTC", Some("new")).await.asking_whole();
+    let told = again.call("recall", lisa).await.json();
+    assert!(told["held_note"].to_string().contains("nothing"), "{told}");
+}
+
+/// A read that follows links lists no mention of the thing. The plain read after
+/// it must not count that block as served.
+#[tokio::test]
+async fn a_walk_does_not_stand_for_the_plain_read_of_what_points_at_a_thing() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("place:moes", "Moe's").await;
+    s.add("thing:the-couch", "The Couch").await;
+    s.event_with(
+        "thing:the-couch",
+        "the couch goes on a trip",
+        json!({"departs_from": "place:moes"}),
+        &[],
+    )
+    .await;
+
+    s.call(
+        "recall",
+        json!({"subject": "place:moes",
+               "follow": {"shape": "location", "direction": "in"}}),
+    )
+    .await;
+    let plain = s.recall("place:moes").await;
+    plain.says("the couch goes on a trip");
+}

@@ -342,6 +342,7 @@ async fn a_read_can_ask_who_backs_the_value_it_is_about_to_act_on() {
             .await
             .expect("the read answers");
         assert!(json_of(&anonymous)["fields_backing_note"].is_string());
+        assert!(json_of(&anonymous)["held_note"].is_array());
     }
 }
 
@@ -3603,6 +3604,8 @@ async fn the_write_guards_envelope_names_every_key_a_recall_can_add() {
         let carried = answer.as_object().expect("an answer is an object");
         // The three keys that appear only when something is cut or something
         // is owed are measured by their own widest block, not by this list.
+        // The guard's object carries no held block, so it holds no room for
+        // the block's note either.
         // The backing note is not in the envelope. The claim guard's limit does
         // not change for it, and it is no longer than `ready_note`'s entry.
         let missing: Vec<&String> = carried
@@ -3611,7 +3614,7 @@ async fn the_write_guards_envelope_names_every_key_a_recall_can_add() {
             .filter(|key| {
                 !matches!(
                     key.as_str(),
-                    "status_bar" | "not_shown" | "fields_backing_note"
+                    "status_bar" | "not_shown" | "fields_backing_note" | "held_note"
                 )
             })
             .collect();
