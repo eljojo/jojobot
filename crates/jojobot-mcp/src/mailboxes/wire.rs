@@ -288,7 +288,7 @@ pub(crate) fn message_receipt_json(
     how_to_read: Option<&str>,
 ) -> serde_json::Value {
     let mut body = message_json(message);
-    elide_body(&mut body, message);
+    elide_body(&mut body, &message.body);
     if let Some(how_to_read) = how_to_read
         && let Some(obj) = body.as_object_mut()
     {
@@ -302,15 +302,12 @@ pub(crate) fn message_receipt_json(
 /// `body_head` is enough of it to tell which message this is. One function for
 /// the receipt of a write and for a body that did not fit under the answer
 /// ceiling, so the two cannot flag it differently.
-pub(crate) fn elide_body(rendered: &mut serde_json::Value, message: &Message) {
+pub(crate) fn elide_body(rendered: &mut serde_json::Value, body: &str) {
     if let Some(obj) = rendered.as_object_mut() {
         obj.insert("body".into(), serde_json::Value::Null);
         obj.insert("body_elided".into(), true.into());
-        obj.insert("body_bytes".into(), message.body.len().into());
-        obj.insert(
-            "body_head".into(),
-            text::BODY_DIGEST.render(&message.body).into(),
-        );
+        obj.insert("body_bytes".into(), body.len().into());
+        obj.insert("body_head".into(), text::BODY_DIGEST.render(body).into());
     }
 }
 
@@ -610,10 +607,7 @@ pub(crate) fn owed_read_layers(owed: u64) -> Vec<crate::answer::compose::Layer> 
     )]
 }
 
-pub(crate) fn delivery_layer(
-    core: &mut serde_json::Value,
-    delivery: &Delivery,
-) -> crate::answer::compose::Layer {
+pub(crate) fn delivery_layer(core: &mut serde_json::Value) -> crate::answer::compose::Layer {
     use crate::answer::compose::{ById, Kind, Layer, Page, PageItem, Tier};
     let messages = core
         .as_object_mut()
@@ -621,15 +615,19 @@ pub(crate) fn delivery_layer(
         .remove("messages")
         .and_then(|value| value.as_array().cloned())
         .expect("delivery messages");
+    let previous = core.as_object_mut().unwrap().remove("not_shown");
     let items = messages
         .into_iter()
-        .zip(&delivery.messages)
-        .map(|(body, delivered)| {
+        .map(|body| {
+            let id = body["id"]
+                .as_str()
+                .expect("a delivered message id")
+                .to_string();
             let mut smaller = body.clone();
-            elide_body(&mut smaller, &delivered.message);
-            PageItem::new(body)
-                .named(delivered.message.id.as_str())
-                .degrade(smaller)
+            if let Some(text) = body["body"].as_str() {
+                elide_body(&mut smaller, text);
+            }
+            PageItem::new(body).named(id).degrade(smaller)
         })
         .collect::<Vec<_>>();
     let total = items.len();
@@ -645,7 +643,26 @@ pub(crate) fn delivery_layer(
             cut_note: ("how_to_read", HOW_TO_READ_A_CUT),
         }),
     };
-    Layer::items("messages", Kind::Core, Tier::High, "read_message", page).with_count("count")
+    Layer::items("messages", Kind::Core, Tier::High, "read_message", page)
+        .with_count("count")
+        .with_frame(move |fields, _| {
+            // A saved delivery may already name mail beyond this page.
+            if let Some(previous) = &previous {
+                if let Some(current) = fields.get_mut("not_shown") {
+                    let ids = current["ids"].as_array_mut().expect("omitted ids");
+                    ids.extend(
+                        previous["ids"]
+                            .as_array()
+                            .expect("saved omitted ids")
+                            .iter()
+                            .cloned(),
+                    );
+                    current["count"] = ids.len().into();
+                } else {
+                    fields.insert("not_shown".into(), previous.clone());
+                }
+            }
+        })
 }
 
 /// What a delivery says when it was cut to fit the ceiling.

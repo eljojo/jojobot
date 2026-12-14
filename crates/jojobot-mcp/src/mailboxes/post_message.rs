@@ -484,7 +484,7 @@ impl Jojobot {
                 if delivery.messages.is_empty() {
                     drop_the_envelope_of_an_empty_delivery(&mut rendered);
                 }
-                Some((rendered, delivery, leftovers.len()))
+                Some((rendered, leftovers.len()))
             }
         } else {
             None
@@ -522,9 +522,9 @@ impl Jojobot {
                 .taught_once(crate::teaching::OPERATOR_QUOTE_DOMAIN),
             );
         }
-        if let Some((mut delivered, delivery, leftover_count)) = delivered {
+        if let Some((mut delivered, leftover_count)) = delivered {
             if delivered.get("messages").is_some() {
-                layers.push(delivery_layer(&mut delivered, &delivery).under_object("your_mail"));
+                layers.push(delivery_layer(&mut delivered).under_object("your_mail"));
             }
             body["your_mail"] = delivered;
             layers.extend(

@@ -242,7 +242,7 @@ async fn s6_interface_native_page(nested: bool) {
         .await
         .unwrap();
     let mut smaller = rows[0].clone();
-    crate::mailboxes::wire::elide_body(&mut smaller, &stored[0]);
+    crate::mailboxes::wire::elide_body(&mut smaller, &stored[0].body);
     let page = Page {
         items: vec![PageItem::new(rows[0].clone()).degrade(smaller)],
         what: "messages",
@@ -1808,4 +1808,85 @@ async fn s7_a_cut_change_list_keeps_its_recovery_route() {
         body.get("how_to_read").is_none(),
         "the shared recovery domain is said once: {body}"
     );
+}
+
+#[tokio::test]
+async fn a_post_with_waiting_mail_and_its_replay_fit_the_answer_ceiling() {
+    use crate::mailboxes::testing::{mailbox_world, owning, send};
+
+    for (size, count) in [(16, 3), (16, 150)]
+        .into_iter()
+        .chain((1_000..=1_300).step_by(10).map(|size| (size, 25)))
+    {
+        let (handler, world) = mailbox_world();
+        let handler = handler.with_requests(world.requests());
+        let reader = owning(&handler, "otto").await;
+        owning(&handler, "epsilon").await;
+        for _ in 0..count {
+            send(&handler, "otto", "epsilon", &"x".repeat(size)).await;
+        }
+        let args = json!({"sid": reader, "to": "epsilon", "body": "report",
+            "request_id": "alpha"});
+        let first = served(&handler, "post_message", args.clone()).await;
+        assert_eq!(
+            first["your_mail"]["messages"].as_array().unwrap().len() as u64
+                + first["your_mail"]["not_shown"]["count"]
+                    .as_u64()
+                    .unwrap_or(0),
+            count
+        );
+        let replay = served(&handler, "post_message", args.clone()).await;
+        assert_eq!(replay["repeat"], true);
+        let mut changed = args;
+        changed["body"] = "another report".into();
+        let changed = served(&handler, "post_message", changed).await;
+        assert_eq!(changed["arguments_differed"], true);
+        let ids = |body: &Value| {
+            let mail = &body["your_mail"];
+            mail["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["id"].as_str().unwrap())
+                .chain(
+                    mail["not_shown"]["ids"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|id| id.as_str().unwrap()),
+                )
+                .map(str::to_string)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(ids(&first).len() as u64, count);
+        assert_eq!(ids(&first), ids(&replay));
+        assert_eq!(ids(&first), ids(&changed));
+        assert_eq!(first["id"], replay["id"]);
+        if count == 3 {
+            let mut unmarked = replay.clone();
+            for key in ["repeat", "repeat_note"] {
+                unmarked.as_object_mut().unwrap().remove(key);
+            }
+            assert_eq!(first, unmarked);
+        }
+        for (name, body) in [("first", first), ("replay", replay), ("changed", changed)] {
+            let mail = &body["your_mail"];
+            let omitted = mail["not_shown"]["ids"].as_array().map_or(0, Vec::len) as u64;
+            assert_eq!(
+                mail["not_shown"]["count"].as_u64().unwrap_or(0),
+                omitted,
+                "{name}, mail bodies {size}: omitted count matches its ids"
+            );
+            assert_eq!(
+                mail["messages"].as_array().unwrap().len() as u64 + omitted,
+                count,
+                "{name}, mail bodies {size}: every message occurs once"
+            );
+            let length = crate::answer::served_len(&body);
+            assert!(
+                length <= 28_000,
+                "{name}, mail bodies {size}: {length} characters"
+            );
+        }
+    }
 }

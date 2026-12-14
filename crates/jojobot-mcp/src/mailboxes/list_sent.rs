@@ -300,7 +300,7 @@ impl Jojobot {
                 }
                 if json["body"].is_string() {
                     let mut smaller = json.clone();
-                    elide_body(&mut smaller, m);
+                    elide_body(&mut smaller, &m.body);
                     PageItem::new(json).degrade(smaller)
                 } else {
                     PageItem::new(json)

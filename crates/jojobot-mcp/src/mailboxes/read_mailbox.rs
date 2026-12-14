@@ -312,7 +312,7 @@ impl Jojobot {
                 self.mark_other_runs(&mut rendered, &delivery, viewer.as_ref())
                     .await;
                 self.mark_replaces_seen(&mut rendered, &delivery).await;
-                let page = delivery_layer(&mut rendered, &delivery);
+                let page = delivery_layer(&mut rendered);
                 let mut layers = leftovers_layers(&leftovers);
                 layers.push(page);
                 Ok(Answer::new(rendered, layers))

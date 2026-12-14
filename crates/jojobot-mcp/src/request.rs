@@ -506,8 +506,21 @@ fn replay(stored: &Stored, verb: &str, digest: &str) -> CallToolResult {
         }
     };
     // The saved receipt is the core, and the marks are layers beside it.
-    let body =
+    let mut body =
         crate::answer::compose::beside_saved(body, replay_marker_layers(stored, verb, digest));
+    // Repeat marks can displace mail that fit beside the first receipt.
+    if crate::answer::served_len(&body) > jojobot_domain::text::ANSWER_CEILING
+        && let Some(mail) = body.get_mut("your_mail")
+        && mail["messages"].is_array()
+    {
+        let mail = crate::mailboxes::wire::delivery_layer(mail).under_object("your_mail");
+        body = crate::answer::compose::compose(
+            &crate::Answer::from_selected(body).with_layers(&[mail]),
+            crate::settings::budget(),
+            &Default::default(),
+        )
+        .served;
+    }
     result.content = vec![ContentBlock::text(body.to_string())];
     result
 }
