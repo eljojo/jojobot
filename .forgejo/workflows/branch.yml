@@ -21,31 +21,29 @@ on:
   # line starts the workflow again on its branch and names the job:
   #   POST /api/v1/repos/jojo/jojobot/actions/workflows/branch.yml/dispatches
   #   {"ref": "<branch>", "inputs": {"job": "rooms"}}
-  # An empty `job` runs both. The input is a string and not a choice: a choice
-  # with an empty option is a workflow file this forge could refuse to read, and
-  # a file it cannot read stops every push to a working branch.
+  # An empty `job` runs them all, `own-crates` included. The input is a string
+  # and not a choice: a choice with an empty option is a workflow file this forge
+  # could refuse to read, and a file it cannot read leaves every working branch
+  # without a run.
   workflow_dispatch:
     inputs:
       job:
-        description: 'report or rooms; empty runs both'
+        description: 'report or rooms; empty runs both, and own-crates'
         required: false
         default: ''
 
-# The newest head wins. A newer push to the same branch cancels the older run,
-# started or not, because a superseded head's verdict is about code nobody will
-# land. The group is keyed on the ref, so two lines never share one. **A
-# dispatch has a group of its own, one for each job it names**: in the group of
-# the push it would cancel the push's run, and the job beside the one it reruns.
+# The newest head wins. A newer dispatch on the same branch that names the same
+# job cancels the older run, started or not, because a superseded head's verdict
+# is about code nobody will land. The group is keyed on the ref, so two lines
+# never share one. **Each job a dispatch names has a group of its own**: in the
+# group of the full run, a rerun of one job would cancel the jobs beside it.
 concurrency:
   group: branch-${{ forgejo.ref }}-${{ forgejo.event_name }}-${{ forgejo.event.inputs.job }}
   cancel-in-progress: true
 
 env:
-  BAR_BOUNDARY_LEFT: ${{ forgejo.event.inputs.job == 'report' && 'rooms, history-eligible slow tests, year' || forgejo.event.inputs.job == 'rooms' && 'report tests, year' || forgejo.event_name == 'push' && 'rooms unless a room file changed, history-eligible slow tests, year' || 'history-eligible slow tests, year' }}
+  BAR_BOUNDARY_LEFT: ${{ forgejo.event.inputs.job == 'report' && 'rooms, history-eligible slow tests, year' || forgejo.event.inputs.job == 'rooms' && 'report tests, year' || 'history-eligible slow tests, year' }}
   BAR_CI_BASE: ${{ forgejo.event.before }}
-  # Select only on working-branch pushes. Dispatch and every boundary lane
-  # keep their full plan. A job with no trunk line leaves the base unset, and the selector runs everything.
-  BAR_SELECT_BY_CRATE: ${{ forgejo.event_name == 'push' && '1' || '0' }}
   SIZE_BASE: origin/main
   JOJOBOT_METRICS_WORKFLOW: branch
   JOJOBOT_METRICS_JOB: ${{ forgejo.job }}
@@ -97,17 +95,17 @@ jobs:
         env:
           JOJOBOT_METRICS_OUTCOME: ${{ job.status }}
 
-  # The first verdict of a push: the tests and lint of the crates the branch
+  # The first verdict of a dispatch: the tests and lint of the crates the branch
   # touched, through `make dev`, the one way the bar picks crates. The crates
   # that depend on them are left to `report`. It has no `needs`, so it starts
   # with `static` and not after it, and it ends at its first red test. `report`
   # and `rooms` run everything they ran before; a red here leaves them running
-  # (scripts/stop-with-siblings). A push only: a dispatch names the job it
-  # reruns, and this is not one of them. BAR_OWN_CRATES measures the branch
+  # (scripts/stop-with-siblings). A dispatch that names no job runs it; one that
+  # names a job reruns that job alone. BAR_OWN_CRATES measures the branch
   # against the trunk it is cut from, not `main`, and the SIZE_BASE here is the
   # bare `main` so that the trunk, not origin/main, is the base.
   own-crates:
-    if: ${{ forgejo.event_name == 'push' }}
+    if: ${{ forgejo.event.inputs.job == '' }}
     runs-on: nix
     timeout-minutes: 90
     steps:
@@ -120,10 +118,9 @@ jobs:
       - uses: ${{ forgejo.server_url }}/${{ forgejo.repository_owner }}/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
-      # A push that changed only docs has no crate to run, so the plan skips the
-      # step as it does for the jobs beside this one. A push that touches no
-      # package and is not docs-only still runs `make dev`, which passes under
-      # BAR_OWN_CRATES and runs nothing.
+      # The plan skips the step when it proves the range docs-only, as it does
+      # for the jobs beside this one. A branch that touches no package still runs
+      # `make dev`, which passes under BAR_OWN_CRATES and runs nothing.
       # The crate selection diffs against the remote line this branch is cut
       # from, the one `make dev` measures against. One fixed carry made every
       # branch cut from a later one a full run. No line found leaves the base
@@ -168,7 +165,7 @@ jobs:
   boot-store:
     needs: static
     # It runs when the report job does, which needs it.
-    if: ${{ forgejo.event_name != 'workflow_dispatch' || forgejo.event.inputs.job == '' || forgejo.event.inputs.job == 'report' }}
+    if: ${{ forgejo.event.inputs.job == '' || forgejo.event.inputs.job == 'report' }}
     runs-on: nix
     timeout-minutes: 200
     steps:
@@ -215,8 +212,8 @@ jobs:
 
   report:
     needs: [static, boot-store]
-    # A push runs it, and so does a dispatch that names no job or names this one.
-    if: ${{ forgejo.event_name != 'workflow_dispatch' || forgejo.event.inputs.job == '' || forgejo.event.inputs.job == 'report' }}
+    # A dispatch that names no job or names this one runs it.
+    if: ${{ forgejo.event.inputs.job == '' || forgejo.event.inputs.job == 'report' }}
     # A host executor: see pull-request.yml for what the runner sees.
     runs-on: nix
     # The bar kills a test binary that runs past its own deadline (twenty minutes,
@@ -313,7 +310,7 @@ jobs:
   # server.
   rooms:
     needs: static
-    if: ${{ forgejo.event_name != 'workflow_dispatch' || forgejo.event.inputs.job == '' || forgejo.event.inputs.job == 'rooms' }}
+    if: ${{ forgejo.event.inputs.job == '' || forgejo.event.inputs.job == 'rooms' }}
     runs-on: nix
     # The bar kills a test binary that runs past its own deadline (twenty minutes,
     # BINARY_DEADLINE in crates/jojobot-bar/src/deadline.rs), names it and keeps

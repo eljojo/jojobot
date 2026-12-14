@@ -647,12 +647,12 @@ fn a_pull_request_runs_each_real_store_suite_once() {
 /// **One job of a branch run can be run alone.**
 ///
 /// The forge has no endpoint to re-run a job, so the branch workflow takes a
-/// dispatch with a `job` input, and each job runs for a push, for a dispatch
-/// that names no job, and for a dispatch that names it. **The positive is in the
+/// dispatch with a `job` input, and each job runs for a dispatch that names no
+/// job and for a dispatch that names it. **The positive is in the
 /// same case**: both jobs are found and each is gated, so a gate that fits one
 /// job and a file with a job missing do not pass. A dispatch has a concurrency
-/// group of its own, because a dispatch in the group of the push would cancel the
-/// push's run, and the job beside it.
+/// group for each job it names, because a rerun of one job in the group of the
+/// full run would cancel that run, and the job beside it.
 #[test]
 fn each_branch_job_can_be_dispatched_alone() {
     let yaml = forgejo_workflow("branch");
@@ -673,21 +673,21 @@ fn each_branch_job_can_be_dispatched_alone() {
             .into_iter()
             .find(|line| line.trim_start().starts_with("if:") && line.starts_with("    if:"))
             .unwrap_or_else(|| panic!("the {job} job has no gate of its own:\n{jobs}"));
-        for part in [
-            "forgejo.event_name != 'workflow_dispatch'",
-            "inputs.job == ''",
-            &format!("inputs.job == '{job}'"),
-        ] {
+        for part in ["inputs.job == ''", &format!("inputs.job == '{job}'")] {
             assert!(gate.contains(part), "the {job} gate lacks {part}: {gate}");
         }
     }
+    assert!(
+        !yaml.contains("event_name == 'push'") && !yaml.contains("event_name != "),
+        "the branch workflow has no push trigger, so a test for a push is dead:\n{yaml}"
+    );
     let group = lines_under(&yaml, "concurrency:", 0)
         .into_iter()
         .find(|line| line.trim_start().starts_with("group:"))
         .expect("the branch workflow names a concurrency group");
     assert!(
         group.contains("forgejo.event_name") && group.contains("inputs.job"),
-        "a dispatch shares the group of a push, and cancels its run: {group}",
+        "a rerun of one job shares the group of the full run, and cancels it: {group}",
     );
 }
 

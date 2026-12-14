@@ -87,18 +87,6 @@ fn the_startup_branch_banner_names_omitted_work_for_each_selection() {
         ("report", omitted("report"), false, true),
         ("rooms", omitted("rooms"), true, false),
         ("default", both, false, false),
-        // A push runs the rooms only when a room file changed (rule 760).
-        (
-            "push",
-            left.split("forgejo.event_name == 'push' && '")
-                .nth(1)
-                .expect("a push says what it leaves")
-                .split('\'')
-                .next()
-                .unwrap(),
-            false,
-            true,
-        ),
     ] {
         assert_eq!(
             words.contains("report"),
@@ -253,9 +241,11 @@ fn a_steps_script_is_read_past_the_keys_between_its_name_and_run() {
     assert_eq!(workflow_step(&keyed, "Build-free gates"), script);
 }
 
-/// The push's first crate verdict runs beside the other jobs on its own base.
+/// The branch's first crate verdict runs beside the other jobs on its own base,
+/// on a dispatch that names no job. A dispatch that names a job reruns that job
+/// alone.
 #[test]
-fn the_own_crates_job_runs_dev_on_push_without_waiting_for_another_job() {
+fn the_own_crates_job_runs_dev_on_a_full_dispatch_without_waiting_for_another_job() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let text = fs::read_to_string(root.join(".forgejo/workflows/branch.yml")).unwrap();
     let job = workflow_job(&text, "own-crates");
@@ -263,8 +253,8 @@ fn the_own_crates_job_runs_dev_on_push_without_waiting_for_another_job() {
     assert!(
         routing
             .lines()
-            .any(|line| line.trim() == "if: ${{ forgejo.event_name == 'push' }}"),
-        "own-crates runs only on pushes: {routing}"
+            .any(|line| line.trim() == "if: ${{ forgejo.event.inputs.job == '' }}"),
+        "own-crates runs on a dispatch that names no job: {routing}"
     );
     assert!(
         !routing

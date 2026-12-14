@@ -707,8 +707,8 @@ pub async fn boot_store_observed(
 /// the story harness both call this, so breaking a pass here reddens a story. A
 /// pass that cannot read its store logs what it cost and does not stop the boot.
 ///
-/// What stays out is what needs the real store: the old role claims, which want
-/// the pool, and the kinds, which the store opens with.
+/// What stays out is what needs the real store: declaring the kinds in the log,
+/// which wants the pool.
 pub async fn run_startup_passes(
     writes: &jojobot_domain::log::claims::Writes,
     reads: &jojobot_domain::log::claims::Reads,
