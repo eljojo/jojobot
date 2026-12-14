@@ -16,10 +16,10 @@ use super::*;
 /// receipt reaches it first, a single tick or a batch of ticks.
 pub(crate) const PLAN_CARRY_DOMAIN: &str = "plan-carry";
 
-/// The sentence a tick receipt adds when an entry of a plan is still open.
-const CARRY_LINE: &str = "To carry an open entry to the next plan, first make that plan if it \
-    does not exist: add_entity with kind list and sets.covers for its day or ISO week. Then \
-    capture the entry there with derived_from set to the old entry's address.";
+/// The sentence a tick receipt adds when an entry of a plan is still open. A receipt under
+/// the token-saving setting leaves out a layer over its small allowance, so keep it short.
+const CARRY_LINE: &str = "To carry an open entry: if no next plan exists, add_entity kind list \
+    with sets.covers, then capture it there, derived_from the old entry.";
 
 impl Jojobot {
     /// Prepare the hint without spending it; final selection records its domain.

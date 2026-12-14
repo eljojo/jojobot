@@ -348,3 +348,46 @@ async fn lean_receipts_token_saving_old_argument_is_unpublished_and_refused_on_a
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// **A lean tick receipt still teaches the carry.** The setting's allowance for optional
+/// layers is small, and a hint longer than it is left out whole.
+#[tokio::test]
+async fn a_lean_tick_receipt_still_teaches_the_carry_of_an_open_entry() {
+    for batch in [false, true] {
+        let (_story, s) = Story::begin_with_session("bot:otto").await;
+        s.call("capture", json!({"subject":"bot:otto", "content":"Use lean receipts", "sets":{"setting_token_saving":"on"}})).await;
+        s.add("thing:kettle", "The Kettle").await;
+        s.call(
+            "add_entity",
+            json!({"kind":"list", "handle":"errands", "name":"Errands", "source":"user-named",
+                   "parent":"thing:kettle", "sets":{"tick":"sink", "covers":"2026-W43"}}),
+        )
+        .await;
+        let mut at = Vec::new();
+        for text in ["buy flour", "clean the oven"] {
+            let added = s
+                .call("capture", json!({"subject":"list:errands", "content":text}))
+                .await
+                .json();
+            at.push(added["address"].clone());
+        }
+        let tick = json!({"entry": at[0], "act": "done"});
+        let receipt = if batch {
+            json!({"subject":"list:errands", "ticks":[tick]})
+        } else {
+            json!({"subject":"list:errands", "content":"Bought", "tick":tick})
+        };
+        let receipt = s.call("capture", receipt).await.json();
+        let hint = receipt["hint"].as_str().unwrap_or_default();
+        for name in ["add_entity", "covers", "capture", "derived_from"] {
+            assert!(
+                hint.contains(name),
+                "batch={batch}, missing {name}: {receipt}"
+            );
+        }
+        // The two receipts of a tick are the same under both settings, so the hint is
+        // also measured against the lean allowance of 160.
+        let layer = json!({"hint": hint}).to_string();
+        assert!(layer.len() <= 160, "batch={batch}: {layer}");
+    }
+}

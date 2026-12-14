@@ -203,10 +203,10 @@ pub struct RecallArgs {
     /// at the read by the due and ready views' own passes and stored nowhere. A
     /// thing the plan could not read is left out of it and named under the plan's
     /// `unreadable`, so a plan without that key is complete. To carry an entry
-    /// to a plan that does not exist, first `add_entity` with `kind: list` and
-    /// `sets.covers` for its day or ISO week, then `capture` with `derived_from`
-    /// naming the old entry. An entry carried from another plan (capture it with `derived_from` naming the
-    /// old entry) reads `carried_from`, and the old entry reads `carried_to`; it
+    /// to another plan, `capture` it there with `derived_from` naming the old
+    /// entry. When that plan does not exist, first `add_entity` with `kind: list`
+    /// and `sets.covers` for its day or ISO week. The new entry reads
+    /// `carried_from`, and the old entry reads `carried_to`; it
     /// stays as it was. It is the list's own read, so no `facts` are needed for it.
     ///
     /// **A named subject comes back** even when the filters below keep none of
