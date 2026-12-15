@@ -874,14 +874,7 @@ impl Carrier for RunsOut {
     /// report rather than a reason to look away. **An ended thing owes
     /// nothing**, and the day stays where it was written.
     fn due(&self, fields: &BTreeMap<String, String>) -> Due {
-        if has_ended(fields) {
-            return Due::Never;
-        }
-        match fields.get(RUNS_OUT).map(|held| held.trim().parse()) {
-            Some(Ok(day)) => Due::On(day),
-            Some(Err(_)) => Due::Unreadable,
-            None => Due::Never,
-        }
+        due_on_a_named_day(fields, RUNS_OUT)
     }
 }
 
@@ -916,14 +909,7 @@ impl Carrier for DecideBy {
     /// **An ended decision owes nothing**, and the day stays where it was
     /// written.
     fn due(&self, fields: &BTreeMap<String, String>) -> Due {
-        if has_ended(fields) {
-            return Due::Never;
-        }
-        match fields.get(DECIDE_BY).map(|held| held.trim().parse()) {
-            Some(Ok(day)) => Due::On(day),
-            Some(Err(_)) => Due::Unreadable,
-            None => Due::Never,
-        }
+        due_on_a_named_day(fields, DECIDE_BY)
     }
 }
 
@@ -937,6 +923,19 @@ pub const REGARDING: &str = "regarding";
 /// **How a promise ended**, one of [`PromiseEnd`]'s words. A promise carrying
 /// none is open.
 pub const ENDED: &str = "ended";
+
+/// **When a thing that names its own day falls due.** An ended thing owes nothing,
+/// and a day that will not parse is reported as unreadable.
+fn due_on_a_named_day(fields: &BTreeMap<String, String>, key: &str) -> Due {
+    if has_ended(fields) {
+        return Due::Never;
+    }
+    match fields.get(key).map(|held| held.trim().parse()) {
+        Some(Ok(day)) => Due::On(day),
+        Some(Err(_)) => Due::Unreadable,
+        None => Due::Never,
+    }
+}
 
 /// **Whether a thing carries an ending word.** Any non-empty value counts, the
 /// way a promise's does.
@@ -1024,14 +1023,7 @@ impl Carrier for Promises {
     /// open one with a day that will not parse is loud**, as every carrier's
     /// is: a thing holding the key at all is this carrier's business.
     fn due(&self, fields: &BTreeMap<String, String>) -> Due {
-        if has_ended(fields) {
-            return Due::Never;
-        }
-        match fields.get(PROMISED_BY).map(|held| held.trim().parse()) {
-            Some(Ok(day)) => Due::On(day),
-            Some(Err(_)) => Due::Unreadable,
-            None => Due::Never,
-        }
+        due_on_a_named_day(fields, PROMISED_BY)
     }
 }
 
