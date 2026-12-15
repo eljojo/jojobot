@@ -905,7 +905,10 @@ mod tests {
             );
             take_claim_writes_rendered();
             homes.store(0, Ordering::SeqCst);
-            let mut answer = CallToolResponse::from(native);
+            let mut answer =
+                CallToolResponse::from(CallToolResult::success(vec![ContentBlock::text(text_of(
+                    &native,
+                ))]));
             jojobot
                 .add_held_changed(&mut answer, Some(&sid), "recall", false)
                 .await;
