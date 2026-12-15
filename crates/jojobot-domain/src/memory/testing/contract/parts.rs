@@ -4,7 +4,7 @@
 use super::*;
 
 /// How many parts the contract is dealt into: one test each, on a store of its
-/// own. At sixteen, the largest part of the real store's folded run stays under a
+/// own. At sixteen, the largest part of the real store's run stays under a
 /// minute, and a fake's store stays small enough that a read through it is cheap.
 pub const PARTS: usize = 16;
 

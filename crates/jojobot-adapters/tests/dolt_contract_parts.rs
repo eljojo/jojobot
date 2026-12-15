@@ -1,10 +1,11 @@
 //! **The shared memory contract, against the real store, one test per part.**
 //!
 //! The contract is dealt into sixteen parts of neighbouring cases and each part
-//! is a test of its own, so a red names its part and no test runs a minute. Four
-//! families run it: the bare store, the store under a fold, the store under the
-//! search index and the `scan_entity` comparison over what each part leaves
-//! behind. Each part starts its own Dolt server and database.
+//! is a test of its own, so a red names its part and no test runs a minute. Three
+//! families run it: each case alone on its own database, the `scan_entity`
+//! comparison over what each part leaves behind, and the store under the search
+//! index. Each part starts its own Dolt server. The `scan_entity` family is the
+//! plain run of the contract on the real store: it runs the part, then compares.
 
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
@@ -57,38 +58,6 @@ fn the_parts_of_every_contract_family_cover_every_case() {
     memory::parts_cover_every_case(memory::PARTS);
     memory::searchable_parts_cover_every_case(memory::PARTS);
 }
-
-/// **The memory contract against the real store**, opened as the served process opens it. One
-/// test per part.
-async fn folded_contract_part(part: usize) {
-    let expected = memory::part_share(memory::case_count(), part);
-    one_part_of_the_contract("memory_folded", part, expected, move |pool| async move {
-        let store = jojobot_adapters::testing::TestStore::open(&pool)
-            .await
-            .port();
-        memory::run_part(&store, part, memory::PARTS).await
-    })
-    .await;
-}
-
-jojobot_domain::contract_parts!(complete tokio::test(flavor = "multi_thread", worker_threads = 4), folded_contract_part:
-    dolt_satisfies_the_memory_contract_when_folded_part_00 = 0,
-    dolt_satisfies_the_memory_contract_when_folded_part_01 = 1,
-    dolt_satisfies_the_memory_contract_when_folded_part_02 = 2,
-    dolt_satisfies_the_memory_contract_when_folded_part_03 = 3,
-    dolt_satisfies_the_memory_contract_when_folded_part_04 = 4,
-    dolt_satisfies_the_memory_contract_when_folded_part_05 = 5,
-    dolt_satisfies_the_memory_contract_when_folded_part_06 = 6,
-    dolt_satisfies_the_memory_contract_when_folded_part_07 = 7,
-    dolt_satisfies_the_memory_contract_when_folded_part_08 = 8,
-    dolt_satisfies_the_memory_contract_when_folded_part_09 = 9,
-    dolt_satisfies_the_memory_contract_when_folded_part_10 = 10,
-    dolt_satisfies_the_memory_contract_when_folded_part_11 = 11,
-    dolt_satisfies_the_memory_contract_when_folded_part_12 = 12,
-    dolt_satisfies_the_memory_contract_when_folded_part_13 = 13,
-    dolt_satisfies_the_memory_contract_when_folded_part_14 = 14,
-    dolt_satisfies_the_memory_contract_when_folded_part_15 = 15,
-);
 
 /// **Every case of the contract holds alone, on a database of its own.** A part is a
 /// run of neighbouring cases on one database, so a case that leans on a record an
