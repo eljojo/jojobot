@@ -24,6 +24,10 @@ pub struct State {
     /// read back from a snapshot carries it. Nothing reads it now that no import follows a
     /// boot; it stays because the snapshot shape holds it.
     pub ledger_seen: bool,
+    /// Derived across claims and sessions after apply, rebuilt on snapshot restore.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub stale_working_on: std::collections::BTreeSet<crate::memory::EntityId>,
 }
 
 /// One event of one family, as a batch holds it.
@@ -69,6 +73,7 @@ pub struct FamilyView<'a> {
     pub claims: &'a crate::log::claims::State,
     pub mail: &'a crate::log::mail::State,
     pub sessions: &'a crate::log::sessions::State,
+    pub stale_working_on: &'a std::collections::BTreeSet<crate::memory::EntityId>,
     pub position: super::Position,
 }
 
@@ -79,6 +84,7 @@ pub struct FamilyImage {
     pub claims: crate::log::claims::State,
     pub mail: crate::log::mail::State,
     pub sessions: crate::log::sessions::State,
+    pub stale_working_on: std::collections::BTreeSet<crate::memory::EntityId>,
     pub position: super::Position,
 }
 
@@ -89,6 +95,7 @@ impl FamilyView<'_> {
             claims: self.claims.clone(),
             mail: self.mail.clone(),
             sessions: self.sessions.clone(),
+            stale_working_on: self.stale_working_on.clone(),
             position: self.position,
         }
     }
@@ -101,6 +108,7 @@ impl FamilyImage {
             claims: &self.claims,
             mail: &self.mail,
             sessions: &self.sessions,
+            stale_working_on: &self.stale_working_on,
             position: self.position,
         }
     }
@@ -157,6 +165,7 @@ impl State {
             claims: &self.claims,
             mail: &self.mail,
             sessions: &self.sessions,
+            stale_working_on: &self.stale_working_on,
             position,
         }
     }
@@ -209,9 +218,17 @@ impl State {
                 event.run.as_ref().map(|run| run.0.as_str()),
                 position,
             )?,
-            Member::Sessions(event) => self.sessions.apply(&event.payload)?,
+            Member::Sessions(event) => {
+                self.sessions.apply(&event.payload)?;
+                self.refresh_stale_working_on();
+            }
         }
         Ok(Default::default())
+    }
+
+    /// Finish the cross-family projection before a batch is lent to readers.
+    pub fn refresh_stale_working_on(&mut self) {
+        self.stale_working_on = self.claims.computed_stale_working_on(&self.sessions);
     }
 
     /// Apply one ledger event and note that the log holds one.
@@ -228,6 +245,7 @@ impl State {
     /// through: what each family leaves out of its serialized form is made again here.
     pub fn restored(mut self) -> Result<Self, String> {
         self.claims = self.claims.restored()?;
+        self.refresh_stale_working_on();
         Ok(self)
     }
 }

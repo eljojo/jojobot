@@ -467,8 +467,14 @@ async fn stale_working_on_read_builds_stay_constant_when_the_world_doubles() {
         writing_as(&jojobot);
         let world = seed(&memory, size).await;
         State::reset_read_builds();
+        State::reset_read_walks();
         let stale = jojobot.stale_working_on_bots().await;
         costs.push(State::read_builds());
+        assert_eq!(
+            State::read_walks(),
+            [0, 0, 0],
+            "stale working_on reads no key streams, backing or history per request"
+        );
         assert_eq!(
             stale.into_iter().map(|id| id.0).collect::<Vec<_>>(),
             vec![world.held_bot]

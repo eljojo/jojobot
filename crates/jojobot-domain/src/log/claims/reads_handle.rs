@@ -425,7 +425,14 @@ impl Reads {
         self.named("backing")?;
         self.named_of("backing", entity.as_str())?;
         self.leased(entity).await?;
-        self.served(entity, |state, object, declared| {
+        self.at(|state| Self::backing_from(state, entity))?
+    }
+
+    fn backing_from(
+        state: &State,
+        entity: &EntityId,
+    ) -> Result<std::collections::BTreeMap<String, memory::FieldBacking>, MemoryError> {
+        Self::served_from(state, entity, |state, object, declared| {
             let mut backing = state.backing(object, declared);
             let notes: Vec<&str> = backing
                 .values()
@@ -983,20 +990,25 @@ impl Reads {
     ) -> Result<Vec<ClaimWrite>, MemoryError> {
         self.named("claim_history")?;
         self.leased(&address.home).await?;
-        let answered = self.at(|state| {
-            let mut chain = stored_chain_in(state, address)?;
-            let texts: Vec<&str> = chain
-                .iter()
-                .flat_map(|w| std::iter::once(w.content.as_str()).chain(w.details.as_deref()))
-                .collect();
-            let known = known_among(state, &texts)?;
-            for write in &mut chain {
-                mention::render_claim_write(&known.kinds, write, &known);
-            }
-            Ok(chain)
-        });
+        let answered = self.at(|state| Self::claim_history_from(state, address));
         self.followed("claim_history").await;
         answered?
+    }
+
+    fn claim_history_from(
+        state: &State,
+        address: &FactAddress,
+    ) -> Result<Vec<ClaimWrite>, MemoryError> {
+        let mut chain = stored_chain_in(state, address)?;
+        let texts: Vec<&str> = chain
+            .iter()
+            .flat_map(|w| std::iter::once(w.content.as_str()).chain(w.details.as_deref()))
+            .collect();
+        let known = known_among(state, &texts)?;
+        for write in &mut chain {
+            mention::render_claim_write(&known.kinds, write, &known);
+        }
+        Ok(chain)
     }
 
     /// **Every wording of one claim, as stored**: the marks a mention is kept as are not
@@ -1442,5 +1454,46 @@ fn a_thing_found_and_not_placed_is_damage_naming_it() {
             assert!(what.contains("work:gamma"), "{what}");
         }
         other => panic!("answered as {other:?}, which a caller is told to retry"),
+    }
+}
+
+impl State {
+    /// Compute the mask while a batch applies, using the same field, backing,
+    /// history and session rules the served read used.
+    pub(crate) fn computed_stale_working_on(
+        &self,
+        sessions: &crate::log::sessions::State,
+    ) -> std::collections::BTreeSet<EntityId> {
+        let mut stale = std::collections::BTreeSet::new();
+        for bot in self.listing_of_kind(memory::EntityKind::BOT) {
+            if !Reads::fields_from(self, &bot.id)
+                .is_ok_and(|held| held.contains_key(memory::kinds::WORKING_ON))
+            {
+                continue;
+            }
+            let run = (|| -> Result<Option<String>, MemoryError> {
+                let Some(held) =
+                    Reads::backing_from(self, &bot.id)?.remove(memory::kinds::WORKING_ON)
+                else {
+                    return Ok(None);
+                };
+                let chain =
+                    Reads::claim_history_from(self, &FactAddress::new(bot.id.clone(), held.fact))?;
+                Ok(chain.last().and_then(|write| write.session.clone()))
+            })();
+            let live = run
+                .ok()
+                .flatten()
+                .and_then(|run| {
+                    crate::log::sessions::summary_named(sessions, &run)
+                        .ok()
+                        .flatten()
+                })
+                .is_some_and(|summary| summary.state == crate::session::SessionState::Active);
+            if !live {
+                stale.insert(bot.id);
+            }
+        }
+        stale
     }
 }

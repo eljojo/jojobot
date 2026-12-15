@@ -8,8 +8,8 @@
 //! carries the session that made it.
 //!
 //! **A reader never gets the stored value.** [`Jojobot::working_on_of`] is the
-//! one read: it looks up the session behind the write that holds the value and
-//! answers only while that session is active.
+//! one read: the applied mask lets it answer only while the session that wrote
+//! the value is active.
 
 use super::*;
 
@@ -17,6 +17,7 @@ use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::graph::Object;
 use jojobot_domain::memory::kinds::WORKING_ON;
 use jojobot_domain::memory::{FactAddress, FactPatch, Guarded, NewFact};
+#[cfg(test)]
 use jojobot_domain::session::SessionState;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,28 +56,12 @@ pub async fn working_on_of(
     let Some(value) = reads.fields(bot).await?.remove(WORKING_ON) else {
         return Ok(WorkingOn::Unset);
     };
-    let Some(held) = reads.backing(bot).await?.remove(WORKING_ON) else {
-        return Ok(WorkingOn::Stale);
-    };
-    let chain = reads
-        .claim_history(&FactAddress::new(bot.clone(), held.fact))
-        .await?;
-    let Some(run) = chain.last().and_then(|write| write.session.clone()) else {
-        return Ok(WorkingOn::Stale);
-    };
-    let named =
-        sessions.read(|view| jojobot_domain::log::sessions::summary_named(view.sessions, &run));
-    match named {
-        Some(Ok(Some(summary))) if summary.state == SessionState::Active => {
-            Ok(WorkingOn::Live(value))
-        }
-        Some(Ok(_)) => Ok(WorkingOn::Stale),
+    let current = reads.current_handle(bot).await?;
+    match sessions.read(|view| view.stale_working_on.contains(&current)) {
+        Some(false) => Ok(WorkingOn::Live(value)),
+        Some(true) => Ok(WorkingOn::Stale),
         None => {
             tracing::warn!(%bot, "the sessions State is not available to decide working_on");
-            Ok(WorkingOn::Stale)
-        }
-        Some(Err(e)) => {
-            tracing::warn!(error = %e, %bot, "could not read the session behind working_on");
             Ok(WorkingOn::Stale)
         }
     }
@@ -227,9 +212,9 @@ impl Jojobot {
     }
 
     /// **The bots whose stored `working_on` is not shown**: the session that
-    /// wrote it is gone. Read from the one gate, [`working_on_of`]; a bot whose
-    /// session cannot be decided is counted as gone, so the stored value is never
-    /// the fallback.
+    /// wrote it is gone. Read from the same applied mask as [`working_on_of`];
+    /// a bot whose session cannot be decided is counted as gone, so the stored
+    /// value is never the fallback.
     pub(crate) async fn stale_working_on_bots(&self) -> BTreeSet<EntityId> {
         stale_working_on_bots(&self.reads, &self.session_log).await
     }
@@ -259,6 +244,14 @@ pub async fn stale_working_on_bots(
     reads: &Reads,
     sessions: &jojobot_domain::log::command::Log,
 ) -> BTreeSet<EntityId> {
+    if let Err(e) = reads.at(|_| ()) {
+        tracing::warn!(error = %e, "could not read the State to decide working_on");
+        return BTreeSet::new();
+    }
+    if let Some(stale) = sessions.read(|view| view.stale_working_on.clone()) {
+        return stale;
+    }
+    // Without the sessions State every stored value is hidden, as before.
     let mut stale = BTreeSet::new();
     let bots = match reads.list_entities(Some(EntityKind::BOT)).await {
         Ok(bots) => bots,
@@ -272,17 +265,7 @@ pub async fn stale_working_on_bots(
             Ok(held) if held.contains_key(WORKING_ON) => {}
             _ => continue,
         }
-        match working_on_of(reads, sessions, &bot.id).await {
-            Ok(WorkingOn::Live(_)) => {}
-            Ok(WorkingOn::Unset) => {}
-            Ok(WorkingOn::Stale) => {
-                stale.insert(bot.id);
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, bot = %bot.id, "could not decide working_on, so it is not shown");
-                stale.insert(bot.id);
-            }
-        }
+        stale.insert(bot.id);
     }
     stale
 }

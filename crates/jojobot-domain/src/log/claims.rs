@@ -1698,6 +1698,8 @@ impl State {
         &'a self,
         subject: &'a ObjectId,
     ) -> impl Iterator<Item = (&'a KeyId, &'a Vec<Write>)> {
+        #[cfg(any(test, feature = "testing"))]
+        State::note_read_walk(0);
         self.streams
             .range((subject.clone(), KeyId(String::new()))..)
             // Counted where a stream is first looked at, before any filter, so
@@ -1712,6 +1714,8 @@ impl State {
 
     /// The writes of one key of a subject, as [`Self::key_writes`] reads them.
     fn key_writes_of(&self, subject: &ObjectId, key: &KeyId) -> Vec<KeyWrite> {
+        #[cfg(any(test, feature = "testing"))]
+        State::note_read_walk(0);
         let mut out = Vec::new();
         if let Some(stream) = self
             .streams

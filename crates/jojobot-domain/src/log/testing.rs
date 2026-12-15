@@ -36,6 +36,7 @@ impl projection::FamilyLender for std::sync::Mutex<claims::State> {
             claims: &self.lock().expect("the State is not poisoned"),
             mail: &Default::default(),
             sessions: &Default::default(),
+            stale_working_on: &Default::default(),
             position: Position(0),
         });
         true

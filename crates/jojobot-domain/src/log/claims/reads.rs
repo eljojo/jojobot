@@ -24,11 +24,30 @@ use crate::memory::{
 thread_local! {
     pub(super) static STREAMS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static READ_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static READ_WALKS: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
     static LISTINGS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "testing"))]
 impl State {
+    /// Key-stream reads, backing folds and claim-history reads on this thread.
+    pub fn read_walks() -> [usize; 3] {
+        READ_WALKS.with(std::cell::Cell::get)
+    }
+
+    /// Start a new observation after the fixture's writes have applied.
+    pub fn reset_read_walks() {
+        READ_WALKS.with(|n| n.set([0; 3]));
+    }
+
+    pub(super) fn note_read_walk(slot: usize) {
+        READ_WALKS.with(|n| {
+            let mut counts = n.get();
+            counts[slot] += 1;
+            n.set(counts);
+        });
+    }
+
     /// Entity rows and field maps built on this thread, including listing rows.
     pub fn read_builds() -> usize {
         READ_BUILDS.with(std::cell::Cell::get)
@@ -323,6 +342,8 @@ impl State {
         subject: &ObjectId,
         declared: &[DeclaredType],
     ) -> BTreeMap<String, FieldBacking> {
+        #[cfg(any(test, feature = "testing"))]
+        State::note_read_walk(1);
         let mut backing = memory::folded_backing(&self.key_writes(subject), declared);
         backing.retain(|key, _| !memory::owned::is_overlay_key(key));
         backing
@@ -746,6 +767,8 @@ impl State {
     /// **Every write of one claim, oldest first**, the last being the claim now.
     /// A claim the State does not hold has none.
     pub fn claim_history(&self, record: &RecordId) -> &[Revision] {
+        #[cfg(any(test, feature = "testing"))]
+        State::note_read_walk(2);
         self.records
             .get(record)
             .map_or(&[], |held| held.history.as_slice())
