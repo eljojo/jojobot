@@ -444,8 +444,9 @@ async fn recall_cost_by_shape_on_a_production_sized_world() {
 /// lines are appended to `target/bar/recall-cost.log`, which CI uploads with the
 /// run's other logs.
 fn record(text: &str) {
-    println!("{text}");
     use std::io::Write as _;
+    // Direct output reaches the runner even when libtest captures print macros.
+    writeln!(std::io::stdout().lock(), "{text}").expect("the runner takes the table");
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/bar");
     std::fs::create_dir_all(&dir).expect("target/bar");
     let mut file = std::fs::OpenOptions::new()
