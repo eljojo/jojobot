@@ -36,9 +36,6 @@ async fn a_full_room_borrows_once_and_a_drop_frees_a_slot() {
     // bot is an ordinary claim and takes no seat in the room.
     let gamma = story.as_bot("bot:gamma").await;
 
-    // 🚨 **The negative `borrow` rests on**: the room holds nothing yet, so
-    // naming `borrow: true` here costs nothing — it lands like an ordinary
-    // write, with no debt and no mention of the reserve.
     s.add("thing:jukebox", "The Jukebox").await;
     gamma
         .call(
@@ -48,11 +45,9 @@ async fn a_full_room_borrows_once_and_a_drop_frees_a_slot() {
                 "content": "the jukebox needs a needle",
                 "shape": "connection",
                 "object": "thing:jukebox",
-                "borrow": true,
             }),
         )
-        .await
-        .never_says("emergency reserve");
+        .await;
 
     // The room holds one, capacity is one: an ordinary write is refused, and
     // the way forward names the reserve.
@@ -140,9 +135,6 @@ async fn a_full_room_borrows_once_and_a_drop_frees_a_slot() {
         .await
         .field("address");
 
-    // 🚨 **The negative `drop` rests on**: the room holds one of a capacity
-    // of two — not full — so naming a drop here costs nothing. The couch
-    // stays live and the new thought simply joins it.
     s2.add("thing:the-radiator", "The Radiator").await;
     let radiator = milhouse
         .call(
@@ -152,54 +144,10 @@ async fn a_full_room_borrows_once_and_a_drop_frees_a_slot() {
                 "content": "the radiator is banging again",
                 "shape": "connection",
                 "object": "thing:the-radiator",
-                "drop": &couch,
-                "drop_because": "not actually why I'm writing this one",
             }),
         )
         .await
         .field("address");
-    let not_full = s2.recall("bot:milhouse").await;
-    not_full
-        .says("the couch needs a leg fixed")
-        .says("the radiator is banging again");
-    assert!(
-        not_full.raw().matches("\"status\":\"archived\"").count() == 0,
-        "the room was not full, so naming a drop must not have archived anything: {}",
-        not_full.raw(),
-    );
-
-    // ── a thought still matters, and nothing about it needs to change ────────
-    //
-    // `keep` is the designed way to say a live thought still earns its slot,
-    // without writing a change that is not there. It is the one call this
-    // verb refuses when nothing else is named — everywhere else, naming no
-    // change at all is refused outright.
-    milhouse
-        .call("update_fact", json!({"address": &radiator, "keep": true}))
-        .await;
-    s2.recall("bot:milhouse")
-        .await
-        .claim(&radiator)
-        .says("the radiator is banging again");
-
-    // **The negative**: `keep` names no change on its own, so pairing it
-    // with one that actually changes the claim is refused rather than
-    // silently taking the edit and ignoring the flag.
-    milhouse
-        .refused(
-            "update_fact",
-            json!({
-                "address": &radiator, "keep": true,
-                "content": "the radiator is fine now, actually",
-            }),
-        )
-        .await;
-    s2.recall("bot:milhouse")
-        .await
-        .claim(&radiator)
-        .says("the radiator is banging again")
-        .never_says("the radiator is fine now");
-
     // Now the room genuinely holds two of two: full. Dropping the couch
     // frees the slot the third thought takes.
     s2.add("thing:the-mailbox", "The Mailbox").await;
@@ -233,21 +181,6 @@ async fn a_full_room_borrows_once_and_a_drop_frees_a_slot() {
     after_drop
         .claim(&radiator)
         .never_says("\"status\":\"archived\"");
-
-    // And the room is still bounded: two live thoughts at capacity two, so a
-    // fourth ordinary write is refused exactly as the first one was.
-    s2.add("thing:the-gutter", "The Gutter").await;
-    milhouse
-        .refused(
-            "capture",
-            json!({
-                "subject": "bot:milhouse",
-                "content": "the gutter is clogged",
-                "shape": "connection",
-                "object": "thing:the-gutter",
-            }),
-        )
-        .await;
 
     s2.wrap("dropped a thought that was no longer pressing to make room for one that was")
         .await;

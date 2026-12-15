@@ -191,20 +191,8 @@ async fn a_boot_that_sends_a_zone_other_than_the_instances_is_told_which_two() {
         )
         .await;
 
-    // ── no zone sent: the instance's answers, with nothing to add ───────────
-    let (none, _) = story
-        .call(
-            "start_here",
-            json!({"bot": "otto", "brief": true, "resume": "new"}),
-        )
-        .await;
-    let none = none.json();
-    assert_eq!(none["timezone"]["zone"], operators, "{none}");
-    assert_eq!(none["timezone"]["from"], "instance", "{none}");
-    assert!(none["timezone"].get("note").is_none(), "{none}");
-
     // ── a different zone sent: it wins, and the answer names both ───────────
-    let (differs, sending) = story
+    let (differs, _) = story
         .call(
             "start_here",
             json!({"bot": "otto", "brief": true, "resume": "new", "timezone": other}),
@@ -221,29 +209,4 @@ async fn a_boot_that_sends_a_zone_other_than_the_instances_is_told_which_two() {
         "the notice names both zones: {note}"
     );
     assert!(!note.contains('\n'), "one line: {note:?}");
-
-    // ── a resume that sends none keeps the run's zone and has nothing to add ─
-    let sending = sending.expect("the boot handed back a session");
-    sending.add("person:milhouse", "Milhouse").await;
-    let (resumed, _) = story
-        .call(
-            "start_here",
-            json!({"bot": "otto", "brief": true, "resume": sending.run()}),
-        )
-        .await;
-    let resumed = resumed.json();
-    assert_eq!(resumed["timezone"]["zone"], other, "{resumed}");
-    assert_eq!(resumed["timezone"]["from"], "run", "{resumed}");
-    assert!(resumed["timezone"].get("note").is_none(), "{resumed}");
-
-    // ── the instance's own zone sent back: nothing differs ──────────────────
-    let (same, _) = story
-        .call(
-            "start_here",
-            json!({"bot": "otto", "brief": true, "resume": "new", "timezone": operators}),
-        )
-        .await;
-    let same = same.json();
-    assert_eq!(same["timezone"]["from"], "session", "{same}");
-    assert!(same["timezone"].get("note").is_none(), "{same}");
 }

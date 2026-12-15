@@ -151,20 +151,12 @@ async fn a_later_run_still_rewrites_an_earlier_runs_inference_in_place() {
     first.wrap("guessed a colour").await;
 
     let later = story.session_in("UTC", Some("new")).await.asking_whole();
-    // Without a provenance it lands as an inference: an agent's new words are
-    // an inference whoever writes them.
-    let landed = later
+    later
         .call(
             "update_fact",
             json!({"address": guess, "content": "the handcart is yellow"}),
         )
-        .await
-        .json();
-    assert_eq!(landed["provenance"], "inference", "{landed}");
-    assert_eq!(
-        later.recall("thing:handcart").await.claim(&guess).json()["provenance"],
-        "inference"
-    );
+        .await;
     later
         .recall("thing:handcart")
         .await

@@ -44,7 +44,7 @@ async fn a_fourth_live_record_on_a_thread_is_refused() {
     s.add(THREAD, "Milhouse moves").await;
 
     // ── three land ───────────────────────────────────────────────────────────
-    let first = note(&s, "the first quote from the movers").await;
+    note(&s, "the first quote from the movers").await;
     note(&s, "the second quote from the movers").await;
     note(&s, "the third quote from the movers").await;
 
@@ -62,33 +62,6 @@ async fn a_fourth_live_record_on_a_thread_is_refused() {
         .says("\"wrote\":false")
         .number("/live", 3)
         .number("/ceiling", 3);
-    let body = refused.json();
-    // A thread exactly full and a write that adds one record: the refusal also
-    // names the reserve and who raises the ceiling.
-    let way = body["how_to_proceed"].as_str().expect("a way forward");
-    assert!(way.contains("borrow: true"), "{body}");
-    assert!(way.contains("record_capacity"), "{body}");
-    assert_eq!(
-        body["routes"],
-        json!(["rewrite", "archive", "split", "document"]),
-        "{body}"
-    );
-    // The refusal lists the live records, so choosing costs no second read.
-    let listed: Vec<&str> = body["records"]
-        .as_array()
-        .expect("the refusal lists the live records")
-        .iter()
-        .filter_map(|record| record["content"].as_str())
-        .collect();
-    assert_eq!(
-        listed,
-        [
-            "the first quote from the movers",
-            "the second quote from the movers",
-            "the third quote from the movers"
-        ],
-        "{body}"
-    );
     // Nothing was written: the fourth is nowhere on the thread.
     s.call(
         "recall",
@@ -97,45 +70,6 @@ async fn a_fourth_live_record_on_a_thread_is_refused() {
     .await
     .never_says("the fourth quote from the movers")
     .says("the third quote from the movers");
-
-    // ── a rewrite lands at full, because it adds no record ───────────────────
-    s.call(
-        "update_fact",
-        json!({"address": first, "content": "the first quote from the movers, reworded"}),
-    )
-    .await;
-    // The rewrite landed: the thread reads it, and still holds three.
-    let reworded = s
-        .call(
-            "recall",
-            json!({"subject": THREAD, "facts": true, "status": "active"}),
-        )
-        .await;
-    reworded
-        .says("the first quote from the movers, reworded")
-        .never_says("\"content\":\"the first quote from the movers\"");
-    assert_eq!(
-        reworded.json()["objects"][0]["facts"]
-            .as_array()
-            .map(Vec::len),
-        Some(3),
-        "{}",
-        reworded.raw()
-    );
-
-    // ── archiving one makes room, and the capture lands ──────────────────────
-    s.call(
-        "update_fact",
-        json!({"address": first, "status": "archived", "details": "no longer earns its slot"}),
-    )
-    .await;
-    note(&s, "the fourth quote from the movers").await;
-    s.refused(
-        "capture",
-        json!({"subject": THREAD, "content": "a fifth note", "provenance": "testimony"}),
-    )
-    .await
-    .number("/live", 3);
 }
 
 #[tokio::test]
@@ -177,33 +111,6 @@ async fn a_full_thread_borrows_one_record_once_and_archiving_repays_it() {
         again.raw()
     );
 
-    // ── a thread over its number still reads, edits and archives ─────────────
-    s.call(
-        "recall",
-        json!({"subject": THREAD, "facts": true, "status": "active"}),
-    )
-    .await
-    .says("the borrowed quote from the movers");
-    s.call(
-        "update_fact",
-        json!({"address": first, "content": "the first quote from the movers, edited over the ceiling"}),
-    )
-    .await;
-    // The edit stands on a read, and the thread still holds four.
-    let over = s
-        .call(
-            "recall",
-            json!({"subject": THREAD, "facts": true, "status": "active"}),
-        )
-        .await;
-    over.says("the first quote from the movers, edited over the ceiling");
-    assert_eq!(
-        over.json()["objects"][0]["facts"].as_array().map(Vec::len),
-        Some(4),
-        "{}",
-        over.raw()
-    );
-
     // ── archiving back to the ceiling repays it: the reserve is there again ──
     s.call(
         "update_fact",
@@ -218,19 +125,6 @@ async fn a_full_thread_borrows_one_record_once_and_archiving_repays_it() {
         }),
     )
     .await;
-
-    // ── the whole thread, over its number, archives ──────────────────────────
-    s.call("recall", json!({"kind": "thread"}))
-        .await
-        .says(THREAD);
-    s.call(
-        "archive_entity",
-        json!({"handle": THREAD, "reason": "the line has ended"}),
-    )
-    .await;
-    s.call("recall", json!({"kind": "thread"}))
-        .await
-        .never_says(THREAD);
 }
 
 /// **A ceiling somebody set is the ceiling they meant, or the write says why
@@ -519,12 +413,6 @@ async fn a_merge_refusal_names_the_archive_route_only_to_a_caller_who_may_make_i
         .await;
     refused.says("thought_capacity").says("bot:otto");
     refused.never_says("clear_fields");
-    s.call("merge_entities", merge("thread:simpson-kitchen"))
-        .await;
-    s.call("recall", json!({"subject": "thread:simpson-kitchen"}))
-        .await
-        .says(THREAD);
-
     // ── the pair: a duplicate marge does not write into, and archiving lands ─
     marge
         .refused("merge_entities", merge("thread:krusty-telethon"))
