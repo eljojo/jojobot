@@ -3708,7 +3708,7 @@ pub(crate) mod tests {
                 .unwrap(),
             );
             assert_eq!(answer["room"], serde_json::json!([]));
-            assert!(answer.get("archive_needed").is_none(), "{answer}");
+            assert!(answer["archive_needed"].is_null(), "{answer}");
             assert!(
                 !answer["how_to_proceed"]
                     .as_str()

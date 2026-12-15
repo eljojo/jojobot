@@ -193,22 +193,6 @@ async fn a_ceiling_that_is_not_a_whole_number_of_one_or_more_is_refused_on_every
     .number("/ceiling", 5);
 }
 
-/// How many records a thing holds, read through the surface, with the fields it
-/// answers at its own handle. The handle in the answer is the thing's own, so a
-/// thing folded into another reads as that other.
-async fn held(s: &Session, handle: &str) -> (String, usize, serde_json::Value) {
-    let read = s
-        .call("recall", json!({"subject": handle, "facts": true}))
-        .await
-        .json();
-    let object = &read["objects"][0];
-    (
-        object["id"].as_str().unwrap_or_default().to_string(),
-        object["facts"].as_array().map_or(0, Vec::len),
-        object["fields"].clone(),
-    )
-}
-
 /// Three live notes on a thread, so it holds its number.
 async fn a_full_thread(s: &Session, handle: &str, name: &str) {
     s.add(handle, name).await;
