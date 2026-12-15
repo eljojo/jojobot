@@ -4,9 +4,13 @@ use crate::support::ui_board::*;
 use crate::support::{browser, log_in, spawn_idp};
 use crate::ui_views::memory_with_views;
 use jiff::civil::Date;
+use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::Writes;
-use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
+use jojobot_domain::memory::{Entity, EntityId, FactPatch, MemoryError, NewEntity, NewFact};
+use jojobot_query_api::{
+    Answered, Answerer, Failed, QueryHandle, Question, SearchQuestion, Searched,
+};
 use std::sync::Arc;
 
 #[tokio::test]
@@ -458,69 +462,66 @@ async fn a_listing_row_says_how_much_sits_under_a_thing_directly_and_in_all() {
     ct.cancel();
 }
 
+/// **Answers as the handle it holds, and notes each read the page makes**: which
+/// read it was, and how long it took.
+struct TimedQueries {
+    inner: QueryHandle,
+    phases: Arc<std::sync::Mutex<Vec<(&'static str, std::time::Duration)>>>,
+}
+#[async_trait::async_trait]
+impl Answerer for TimedQueries {
+    async fn ask(&self, asker: &Actor, question: Question) -> Result<Answered, Failed> {
+        let phase = if question.view.is_some() {
+            "due"
+        } else if question.query.include.counted {
+            "counted_question"
+        } else {
+            "other_query"
+        };
+        let started = std::time::Instant::now();
+        let answer = self.inner.ask(asker, question).await;
+        self.phases.lock().unwrap().push((phase, started.elapsed()));
+        answer
+    }
+    async fn search(
+        &self,
+        asker: &Actor,
+        question: SearchQuestion,
+    ) -> Result<Searched, MemoryError> {
+        self.inner.search(asker, question).await
+    }
+    async fn entity_index(&self, asker: &Actor) -> Result<Vec<Entity>, MemoryError> {
+        let started = std::time::Instant::now();
+        let answer = self.inner.entity_index(asker).await;
+        self.phases
+            .lock()
+            .unwrap()
+            .push(("entity_index", started.elapsed()));
+        answer
+    }
+    async fn counted(
+        &self,
+        asker: &Actor,
+        things: &[EntityId],
+    ) -> Result<std::collections::HashMap<EntityId, jojobot_query_api::Counts>, MemoryError> {
+        let started = std::time::Instant::now();
+        let answer = self.inner.counted(asker, things).await;
+        self.phases
+            .lock()
+            .unwrap()
+            .push(("counted", started.elapsed()));
+        answer
+    }
+}
+
 /// The index must stay usable at the instance's entity and claim counts.
 #[tokio::test]
 async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
-    use jojobot_domain::actor::Actor;
     use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
     use jojobot_domain::log::claims::{emit, import};
     use jojobot_domain::log::{ObjectId, RecordId};
-    use jojobot_domain::memory::{Entity, MemoryError};
-    use jojobot_query_api::{
-        Answered, Answerer, Failed, QueryHandle, Question, SearchQuestion, Searched,
-    };
     use tower::ServiceExt;
 
-    struct TimedQueries {
-        inner: QueryHandle,
-        phases: Arc<std::sync::Mutex<Vec<(&'static str, std::time::Duration)>>>,
-    }
-    #[async_trait::async_trait]
-    impl Answerer for TimedQueries {
-        async fn ask(&self, asker: &Actor, question: Question) -> Result<Answered, Failed> {
-            let phase = if question.view.is_some() {
-                "due"
-            } else if question.query.include.counted {
-                "counted"
-            } else {
-                "other_query"
-            };
-            let started = std::time::Instant::now();
-            let answer = self.inner.ask(asker, question).await;
-            self.phases.lock().unwrap().push((phase, started.elapsed()));
-            answer
-        }
-        async fn search(
-            &self,
-            asker: &Actor,
-            question: SearchQuestion,
-        ) -> Result<Searched, MemoryError> {
-            self.inner.search(asker, question).await
-        }
-        async fn entity_index(&self, asker: &Actor) -> Result<Vec<Entity>, MemoryError> {
-            let started = std::time::Instant::now();
-            let answer = self.inner.entity_index(asker).await;
-            self.phases
-                .lock()
-                .unwrap()
-                .push(("entity_index", started.elapsed()));
-            answer
-        }
-        async fn counted(
-            &self,
-            asker: &Actor,
-            things: &[EntityId],
-        ) -> Result<std::collections::HashMap<EntityId, jojobot_query_api::Counts>, MemoryError>
-        {
-            let started = std::time::Instant::now();
-            let answer = self.inner.counted(asker, things).await;
-            self.phases
-                .lock()
-                .unwrap()
-                .push(("counted", started.elapsed()));
-            answer
-        }
-    }
     let board = memory_for_the_homepage().await;
     let sample = board
         .reads()
@@ -944,10 +945,26 @@ async fn the_homepage_counts_render_the_page_the_counted_question_renders() {
         "{counts:?}"
     );
     for uri in ["/", "/?sort=written"] {
+        let phases = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let noted = QueryHandle::from(Arc::new(TimedQueries {
+            inner: production.clone(),
+            phases: phases.clone(),
+        }) as Arc<dyn Answerer>);
         assert_eq!(
-            page_through(&board, production.clone(), uri).await,
+            page_through(&board, noted, uri).await,
             page_through(&board, reference.clone(), uri).await,
             "{uri}"
         );
+        // Both reads give one page, so the bytes cannot say which one it used. A
+        // counted question reads the document of every thing it answers.
+        let reads: Vec<&str> = phases
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(read, _)| *read)
+            .collect();
+        let asked = |wanted: &str| reads.iter().filter(|read| **read == wanted).count();
+        assert_eq!(asked("counted"), 1, "{uri}: {reads:?}");
+        assert_eq!(asked("counted_question"), 0, "{uri}: {reads:?}");
     }
 }
