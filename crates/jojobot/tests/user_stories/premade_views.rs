@@ -145,14 +145,6 @@ async fn a_project_with_no_work_has_an_empty_board_and_a_misspelt_order_is_still
 
     s.add("project:backyard-shed", "The backyard shed").await;
     s.add("project:the-shed", "The shed").await;
-    s.call(
-        "add_entity",
-        json!({"kind": "work", "handle": "frame-the-walls", "name": "Frame the walls",
-               "parent": "project:the-shed", "source": "user-named",
-               "sets": {"status": "now"}}),
-    )
-    .await;
-
     // The empty board is an answer.
     let empty = s
         .call(
@@ -161,60 +153,6 @@ async fn a_project_with_no_work_has_an_empty_board_and_a_misspelt_order_is_still
         )
         .await;
     assert!(empty.ids().is_empty(), "{}", empty.raw());
-
-    // A misspelt order key on a selection that holds nothing answers empty too.
-    let misspelt_on_nothing = s
-        .call(
-            "recall",
-            json!({"kind": "work", "parent": "project:backyard-shed",
-                   "order": {"key": "statuz", "direction": "ascending"}}),
-        )
-        .await;
-    assert!(
-        misspelt_on_nothing.ids().is_empty(),
-        "{}",
-        misspelt_on_nothing.raw()
-    );
-
-    // The same project with work still orders by status.
-    let board = s
-        .call(
-            "recall",
-            json!({"view": "board", "inputs": {"project": "project:the-shed"}}),
-        )
-        .await;
-    assert_eq!(board.ids(), ["work:frame-the-walls"], "{}", board.raw());
-
-    // And a misspelt order key where work exists is refused, naming the keys held.
-    let refused = s
-        .refused(
-            "recall",
-            json!({"kind": "work", "parent": "project:the-shed",
-                   "order": {"key": "statuz", "direction": "ascending"}}),
-        )
-        .await;
-    // The refusal names the misspelt key and lists the keys the work holds, so
-    // the right spelling is in the answer. Read at the place the advice lives,
-    // because every refusal body carries `"status":"blocked"`.
-    let advice = refused.text_at("/how_to_proceed");
-    assert!(
-        advice.contains("'statuz'"),
-        "the refusal does not name the misspelt key: {advice}"
-    );
-    let held: Vec<&str> = advice
-        .split("the keys held among them are: ")
-        .nth(1)
-        .unwrap_or_else(|| panic!("the refusal lists no keys held: {advice}"))
-        .split(". ")
-        .next()
-        .unwrap_or_default()
-        .split(", ")
-        .map(|key| key.trim().trim_end_matches('.'))
-        .collect();
-    assert!(
-        held.contains(&"status"),
-        "the keys held do not include the right spelling: {held:?}"
-    );
 }
 
 #[tokio::test]

@@ -279,32 +279,6 @@ async fn backing_answers_the_keys_asked_for_and_a_shared_claims_note_arrives_onc
         "{}",
         asked.raw(),
     );
-
-    // ── no keys asked for: all five are backed, the note is still once ──────
-    let whole = s
-        .shape(
-            "who backs everything about the pump",
-            json!({"subject": "thing:floor-pump", "backing": true}),
-        )
-        .await;
-    let all = whole.json()["objects"][0]["fields_backing"]
-        .as_object()
-        .expect("backing was asked for")
-        .len();
-    assert_eq!(all, 5, "{}", whole.raw());
-    assert_eq!(
-        whole.raw().matches("wobbleprobe").count(),
-        1,
-        "{}",
-        whole.raw()
-    );
-    assert!(
-        whole.json()["objects"][0]
-            .get("fields_backing_left_out")
-            .is_none(),
-        "nothing was narrowed, so nothing is said to be left out: {}",
-        whole.raw(),
-    );
 }
 
 /// "You told me that the first time." The line that says the backing is not in

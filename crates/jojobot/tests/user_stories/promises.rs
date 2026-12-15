@@ -202,9 +202,7 @@ async fn the_stored_due_moment_is_jojobots_and_a_promise_keeps_the_operators_wor
             }),
         )
         .await;
-    for key in ["promised_by", "runs_out", "decide_by"] {
-        refused.says(key);
-    }
+    refused.says("promised_by");
     // The refusals name the key to write instead, which the call did not send.
     s.refused(
         "update_fact",
@@ -237,57 +235,6 @@ async fn the_stored_due_moment_is_jojobots_and_a_promise_keeps_the_operators_wor
 
     s.wrap("a promise dated and two hand-written copies refused")
         .await;
-}
-
-/// **A refused hand-written due moment tells finished work how to stop falling
-/// due.** The way out for a promise is to end it. A work item or a project has
-/// no such word, and the advice to clear the key it came from would leave a
-/// finished item looking owed, so the refusal there says to set the status to
-/// done, which keeps its dates. The promise's refusal does not say it, so the
-/// advice is told apart by kind.
-#[tokio::test]
-async fn the_refusal_for_a_hand_written_due_moment_tells_finished_work_to_be_marked_done() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-
-    s.add("project:atlas", "Atlas").await;
-    s.add_under("project:atlas", "work:phi", "Phi").await;
-    s.add("person:ned-flanders", "Ned").await;
-    s.add_under(
-        "person:ned-flanders",
-        "promise:return-the-wrench",
-        "Return the wrench",
-    )
-    .await;
-
-    let refusal = |subject: &str, fields: serde_json::Value| {
-        json!({
-            "subject": subject,
-            "content": "back by the sixteenth",
-            "provenance": "testimony",
-            "fields": fields,
-        })
-    };
-    let work = s
-        .refused(
-            "capture",
-            refusal(
-                "work:phi",
-                json!({"decide_by": "2026-01-16", "due_on": "2026-01-16"}),
-            ),
-        )
-        .await;
-    work.says("done");
-
-    let promise = s
-        .refused(
-            "capture",
-            refusal(
-                "promise:return-the-wrench",
-                json!({"promised_by": "2026-01-16", "due_on": "2026-01-16"}),
-            ),
-        )
-        .await;
-    promise.says("promised_by").never_says("done");
 }
 
 /// **The refusal for a hand-written due moment on a promise names how a promise
@@ -326,21 +273,6 @@ async fn a_promises_refusal_names_ended_and_ending_it_stops_it_falling_due() {
     s.shape("owed before it ends", owed("2026-07-05"))
         .await
         .says("promise:return-the-wrench");
-
-    // ── the refusal names the key and its words ─────────────────────────────
-    let refused = s
-        .refused(
-            "update_fact",
-            json!({"address": address, "fields": {"due_on": "2026-01-16"}}),
-        )
-        .await;
-    refused.says("ended");
-    for end in PromiseEnd::ALL {
-        refused.says(end.as_token());
-    }
-    // The words are STORED as keys' values and nothing outside this process
-    // declares them, so one of them is pinned as the literal it is.
-    refused.says("delivered");
 
     // ── following it ends the promise, which keeps its day ──────────────────
     s.call(

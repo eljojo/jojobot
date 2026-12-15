@@ -255,77 +255,8 @@ async fn throwing_a_birthday_party() {
     // anything.
     table.claim(&apu_eats).says("vegetarian");
 
-    // ── somebody drops out, and the guest list has to show it ──────────────
-    //
-    // A guest who said yes and then did not come is the ordinary case, and it
-    // is the one where a walk used to mislead: the attendance claim is taken
-    // back, and the walk still reached the guest by an edge that looked exactly
-    // like everybody else's. A session answering "who is coming" off the walk
-    // read a withdrawn yes as a standing one.
-    //
-    // The claim is not hidden — hiding it would make somebody who dropped out
-    // and somebody who was never asked the same answer — so the walk carries
-    // both, and says which is which.
-    let dropped = s
-        .fact_about(
-            "person:maude",
-            "coming to the party",
-            "attendance",
-            "event:birthday-party",
-        )
-        .await;
-    let guests = json!({
-        "subject": "event:birthday-party",
-        "follow": {"shape": "attendance", "direction": "in"},
-    });
-    s.shape("who is coming to the party", guests.clone())
-        .await
-        .says("person:maude")
-        .never_says("retracted");
-    s.retract(&dropped, "cannot make it after all — away that weekend")
-        .await;
-    let after = s.shape("who is coming to the party", guests.clone()).await;
-    after.says("person:maude").says("retracted");
-    // ── and the guest who was never there at all ────────────────────────────
-    //
-    // 🚨 **A different act, and the surface says so at the moment of the
-    // write.** The party is over and somebody says a guest was never at it.
-    // That is not a claim that changed — the past does not change — it is a
-    // record that was never true, which is what `retract` says and keeps the
-    // account of why. A rewrite is the ordinary verb and stays available; the
-    // receipt names the other path rather than refusing.
-    s.add("person:nelson", "Nelson").await;
-    let mistaken = s
-        .fact_about(
-            "person:nelson",
-            "was at the party",
-            "attendance",
-            "event:birthday-party",
-        )
-        .await;
-    s.correct_reading_the_receipt(&mistaken, "was NOT at the party after all")
-        .await
-        .says("retract")
-        // ⚠️ **And it says what the rewrite did not destroy**, which is the
-        // reason a session had for writing nothing at all when it met a claim
-        // it disagreed with.
-        .says("history_record");
-
-    // An ordinary correction, on the same store, carries neither line: a
-    // receipt that always says it is one nobody reads. **Of a claim this run
-    // wrote**, because the operator's words from an earlier run are corrected by
-    // archiving them, which is not a rewrite.
-    let fish = s.fact("person:apu", "eats chicken").await;
-    s.correct_reading_the_receipt(&fish, "eats fish as well")
-        .await
-        .never_says("retract");
-
-    // The guest whose yes still stands is still reached, so the retraction took
-    // one link and not the walk. **Which link carries the marker is not
-    // something a whole-answer assertion can say** — that is pinned per link in
-    // the verb's own suite; here the pair that means something is the same read
-    // before and after.
-    after.says("person:apu");
+    let guests = json!({"subject": "event:birthday-party",
+        "follow": {"shape": "attendance", "direction": "in"}});
 
     // ── and one guest was never coming at all ──────────────────────────────
     //

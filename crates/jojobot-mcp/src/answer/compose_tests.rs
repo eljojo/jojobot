@@ -1709,6 +1709,7 @@ fn a1_past_the_end_differs_from_an_empty_population() {
     let past = paged(page_layer(vec![], 9, 2, 5), 500);
     assert_eq!(past.served["entities"], json!([]));
     assert!(past.served["past_the_end"].is_string());
+    assert!(past.served["past_the_end"].as_str().unwrap().contains('5'));
     let text = past.served["past_the_end"].as_str().unwrap();
     assert!(!text.contains('\n') && !text.contains("  "));
     assert!(past.served.get("not_shown").is_none());

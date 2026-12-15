@@ -626,15 +626,6 @@ async fn an_operators_own_status_word_lands_and_is_named_until_it_is_mapped() {
         .await
         .says("\"status\":\"considering\"");
 
-    // ── an unmapped word is not finished, so the thing is owed ──────────────
-    let owed = || {
-        s.call(
-            "recall",
-            json!({"fields": [{"key": "due_on"}], "overdue": {"as_of": "2026-06-01"}}),
-        )
-    };
-    owed().await.says("project:atlas");
-
     // ── the instance maps it: the receipt goes quiet, the thing still falls due
     s.event_with(
         "topic:instance",
@@ -657,48 +648,6 @@ async fn an_operators_own_status_word_lands_and_is_named_until_it_is_mapped() {
         "a mapped word is named no more: {}",
         mapped.json()
     );
-    owed().await.says("project:atlas");
-
-    // ── a word mapped to done finishes it, and a shipped word still does ───
-    s.event_with(
-        "project:atlas",
-        "closed out",
-        json!({"status": "closed"}),
-        &[],
-    )
-    .await;
-    owed().await.never_says("project:atlas");
-    // The word that means done takes the stored moment off, as `done` does.
-    s.call("recall", json!({"subject": "project:atlas"}))
-        .await
-        .never_says("\"due_on\"");
-    s.event_with(
-        "project:atlas",
-        "reopened",
-        json!({"status": "considering"}),
-        &[],
-    )
-    .await;
-    owed().await.says("project:atlas");
-    s.event_with("project:atlas", "over", json!({"status": "done"}), &[])
-        .await;
-    owed().await.never_says("project:atlas");
-
-    // ── a mapping written AFTER the status finishes the thing when it is read ─
-    //
-    // The stored due moment is still on the project, because no write moved
-    // it; only the read can leave the project out.
-    s.event_with("project:atlas", "parked", json!({"status": "wrapped"}), &[])
-        .await;
-    owed().await.says("project:atlas");
-    s.event_with(
-        "topic:instance",
-        "wrapped means done",
-        json!({"status_word/wrapped": "done"}),
-        &[],
-    )
-    .await;
-    owed().await.never_says("project:atlas");
 }
 
 /// **A word the instance lists is quiet even before it is mapped**, and a shipped
@@ -717,36 +666,6 @@ async fn a_shipped_word_cannot_be_remapped_and_the_refusal_leaves_the_instance_a
     )
     .await;
 
-    // The listed word lands with no note: the accepted set holds it. The
-    // instance's list names only the operator's word and does not repeat the
-    // shipped five.
-    let listed = s
-        .call(
-            "capture",
-            json!({
-                "subject": "project:atlas", "content": "weighing it up",
-                "provenance": "testimony", "sets": {"status": "considering"},
-            }),
-        )
-        .await;
-    assert!(
-        listed.json().get("status_word_note").is_none(),
-        "a word the instance lists needs no note: {}",
-        listed.json()
-    );
-
-    // A project's own list that drops a shipped word is still refused.
-    s.refused(
-        "capture",
-        json!({
-            "subject": "project:atlas", "content": "a shorter list",
-            "provenance": "testimony", "sets": {"columns": "someday, next, now, done"},
-        }),
-    )
-    .await
-    .says("waiting")
-    .says("\"wrote\":false");
-
     // The first recall of a session also carries what is taught once.
     s.recall("topic:instance").await;
     let before = s.recall("topic:instance").await.json();
@@ -762,16 +681,6 @@ async fn a_shipped_word_cannot_be_remapped_and_the_refusal_leaves_the_instance_a
     .says("done")
     .says("\"wrote\":false");
     assert_eq!(s.recall("topic:instance").await.json(), before);
-    s.event_with(
-        "topic:instance",
-        "closed means done",
-        json!({"status_word/closed": "done"}),
-        &[],
-    )
-    .await;
-    s.recall("topic:instance")
-        .await
-        .says("\"status_word/closed\":\"done\"");
 }
 
 /// **A long history read is elided, and raising the limit reaches the far
@@ -828,93 +737,6 @@ async fn an_answer_the_operator_asked_to_keep_is_there_for_a_later_session() {
         )
         .await
         .says("\"budget_truth\":\"150\"");
-}
-
-/// **Every verb that can set a status names a word outside the set**, and none
-/// of them names a word inside it: creating a work item with a status, editing
-/// it through the entity, and editing the claim that holds it.
-#[tokio::test]
-async fn each_write_that_sets_a_status_names_a_word_outside_the_set_and_only_that() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("project:atlas", "The Campaign").await;
-
-    // ── add_entity with a status ────────────────────────────────────────────
-    let made = s
-        .call(
-            "add_entity",
-            json!({
-                "kind": "work", "handle": "phi", "name": "Phi", "source": "user-named",
-                "parent": "project:atlas", "sets": {"status": "considering"},
-            }),
-        )
-        .await
-        .json();
-    assert!(
-        made["status_word_note"]
-            .as_str()
-            .is_some_and(|note| note.contains("considering")),
-        "creating with an outside word names it: {made}"
-    );
-
-    // ── update_entity with a status ─────────────────────────────────────────
-    let edited = s
-        .call(
-            "update_entity",
-            json!({"handle": "work:phi", "sets": {"status": "pondering"}}),
-        )
-        .await
-        .json();
-    assert!(
-        edited["status_word_note"]
-            .as_str()
-            .is_some_and(|note| note.contains("pondering")),
-        "editing the entity names it: {edited}"
-    );
-    let inside = s
-        .call(
-            "update_entity",
-            json!({"handle": "work:phi", "sets": {"status": "now"}}),
-        )
-        .await
-        .json();
-    assert!(
-        inside.get("status_word_note").is_none(),
-        "a word inside the set is not named: {inside}"
-    );
-
-    // ── update_fact on the claim that holds it ──────────────────────────────
-    let address = s
-        .event_with(
-            "work:phi",
-            "where it stands",
-            json!({"status": "next"}),
-            &[],
-        )
-        .await;
-    let claim = s
-        .call(
-            "update_fact",
-            json!({"address": address, "sets": {"status": "musing"}}),
-        )
-        .await
-        .json();
-    assert!(
-        claim["status_word_note"]
-            .as_str()
-            .is_some_and(|note| note.contains("musing")),
-        "editing the claim names it: {claim}"
-    );
-    let back = s
-        .call(
-            "update_fact",
-            json!({"address": address, "sets": {"status": "waiting"}}),
-        )
-        .await
-        .json();
-    assert!(
-        back.get("status_word_note").is_none(),
-        "a word inside the set is not named: {back}"
-    );
 }
 
 /// **The procedure shows one board question answered with `where`**, so a

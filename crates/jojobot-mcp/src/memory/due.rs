@@ -1013,4 +1013,32 @@ mod tests {
             "no carriers, no sentence",
         );
     }
+    #[tokio::test]
+    async fn a_hand_written_due_moment_names_the_ending_for_its_kind() {
+        let jojobot = crate::harness::handler();
+        for (subject, key, finished) in [
+            ("work:phi", "decide_by", true),
+            ("project:atlas", "decide_by", true),
+            ("promise:return-the-wrench", "promised_by", false),
+        ] {
+            let sent = [
+                (key.into(), "2026-01-16".into()),
+                ("due_on".into(), "2026-01-16".into()),
+            ]
+            .into();
+            let answer = jojobot
+                .refuses_a_hand_written_due_moment(&EntityId(subject.into()), &sent, &[])
+                .await
+                .unwrap();
+            let text = crate::answer::compose::compose(
+                &answer,
+                crate::answer::compose::Budget::of_setting(false),
+                &Default::default(),
+            )
+            .served
+            .to_string();
+            assert!(text.contains(key), "{text}");
+            assert_eq!(text.contains("done"), finished, "{text}");
+        }
+    }
 }

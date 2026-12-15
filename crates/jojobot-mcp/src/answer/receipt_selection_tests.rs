@@ -1,10 +1,10 @@
 //! Selection and teaching ownership over native receipt candidates.
 
-use crate::CaptureArgs;
 use crate::answer::compose::{Answer, Budget, TeachingNote, Tier, compose};
 use crate::harness::*;
 use crate::memory::possible_subject::PossibleSubject;
 use crate::memory::testing::*;
+use crate::{CaptureArgs, memory::UpdateFactArgs};
 use rmcp::handler::server::wrapper::Parameters;
 use serde_json::{Value, json};
 
@@ -720,4 +720,61 @@ async fn a_receipt_that_cannot_spend_serves_its_core_and_no_teaching() {
         assert!(served.get(key).is_none(), "{key} shipped: {served}");
     }
     assert_eq!(served["address"], "work:atlas-root#f1", "{served}");
+}
+
+#[tokio::test]
+async fn each_write_that_sets_a_status_names_only_an_outside_word() {
+    let jojobot = handler();
+    for (slug, word) in [("phi", "considering"), ("tau", "now")] {
+        let made = json_of(
+            &jojobot
+                .add_entity(Parameters(
+                    serde_json::from_value(json!({
+                        "kind": "work", "handle": slug, "name": "Alpha",
+                        "source": "user-named", "sid": TEST_SID, "sets": {"status": word}
+                    }))
+                    .unwrap(),
+                ))
+                .await
+                .unwrap(),
+        );
+        let handle = format!("work:{slug}");
+        let captured = capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sets: Some([("status".into(), word.into())].into()),
+                ..capture_args(&handle, "where it stands")
+            },
+        )
+        .await;
+        let edited = json_of(
+            &jojobot
+                .update_entity(Parameters(
+                    serde_json::from_value(json!({
+                        "handle": handle, "sid": TEST_SID, "sets": {"status": word}
+                    }))
+                    .unwrap(),
+                ))
+                .await
+                .unwrap(),
+        );
+        let rewritten = json_of(
+            &jojobot
+                .update_fact(Parameters(UpdateFactArgs {
+                    sets: Some([("status".into(), word.into())].into()),
+                    ..update_args(&address_of(&captured))
+                }))
+                .await
+                .unwrap(),
+        );
+        for answer in [made, edited, rewritten] {
+            assert_eq!(
+                answer["status_word_note"]
+                    .as_str()
+                    .is_some_and(|s| s.contains(word)),
+                word == "considering",
+                "{answer}"
+            );
+        }
+    }
 }

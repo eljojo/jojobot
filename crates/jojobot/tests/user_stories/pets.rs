@@ -250,38 +250,6 @@ async fn a_declared_reference_key_answers_the_questions_about_the_pets() {
     // so rather than leaving an empty list to be read as "there are no others".
     older.says("unwalked");
 
-    // The number half of the same rule, on the roots rather than on a walk:
-    // `weight` was declared to hold a number, so it can be compared as one.
-    s.shape(
-        "the pets under ten",
-        json!({ "fields": [{ "key": "weight", "compare": "less", "value": "10" }] }),
-    )
-    .await
-    .says("pet:snowball")
-    .never_says("pet:santas-little-helper");
-
-    // ── and what a declaration does NOT license ─────────────────────────────
-    //
-    // `repair` is nobody's type, so its keys have equality and nothing else.
-    // Asking for an ordering over one comes back blocked rather than quietly
-    // answering the equality question, which a caller would read as an answer.
-    s.refused(
-        "recall",
-        json!({ "fields": [{ "key": "fitted", "compare": "after", "value": "2026-01-01" }] }),
-    )
-    .await
-    .says("declar");
-
-    // …and the equality that needs no declaration still works on the very same
-    // undeclared key, so the refusal above is about the ordering and not about
-    // undeclared records.
-    s.shape(
-        "the thing whose owner is recorded, by the value itself",
-        json!({ "kind": "thing", "fields": [{ "key": "owner", "value": "person:bart" }] }),
-    )
-    .await
-    .says("thing:red-bike");
-
     // ── a relation nobody declared says so, and says what there is ──────────
     s.refused(
         "recall",

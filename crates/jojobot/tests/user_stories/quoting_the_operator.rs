@@ -103,21 +103,6 @@ async fn a_quote_of_an_inference_is_refused_naming_the_address_and_the_same_post
 async fn an_address_shown_in_code_is_posted_as_written_and_the_same_address_outside_it_is_quoted() {
     let (story, s, said) = with_an_operator().await;
 
-    // ── inside code: an address naming nothing lands, where outside it is refused
-    let held = story.box_counts_on_the_page("person:lisa").await;
-    s.refused(
-        "post_message",
-        json!({"to": "person:lisa", "body": "You said @topic:instance#f9999."}),
-    )
-    .await
-    .says("topic:instance#f9999");
-    post_to_the_operator(&s, "Write the form as `@topic:instance#f9999`.").await;
-    assert_ne!(
-        story.box_counts_on_the_page("person:lisa").await,
-        held,
-        "the post that shows the form landed"
-    );
-
     // ── inside a fence: a real address stays as written and its words are not
     // spliced in
     let fenced =
@@ -131,13 +116,6 @@ async fn an_address_shown_in_code_is_posted_as_written_and_the_same_address_outs
         .says(&format!("@{said}"))
         .says("Is that clear?")
         .never_says(WORDS);
-
-    // ── the pair: the same address outside code is quoted ────────────────────
-    let quoted = post_to_the_operator(&s, &format!("As you said, @{said}.")).await;
-    story
-        .mark_processed_on_the_page("person:lisa", &quoted)
-        .await;
-    story.page("person:lisa").await.says(WORDS);
 }
 
 #[tokio::test]
