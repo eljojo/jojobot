@@ -157,3 +157,25 @@ fn sessions_family_starts_a_run_and_replays_its_decision() {
         ObjectId("alpha".into())
     );
 }
+
+/// A snapshot holds a copy while it encodes, so a run that starts then pays for what the copy
+/// does not share.
+#[test]
+fn a_copy_changed_by_one_start_shares_the_runs_it_did_not_change() {
+    let start = |n: usize| {
+        SessionEvent::SessionStarted(Started {
+            run: RunId(format!("run{n}")),
+            card: SessionCardId(format!("card{n}")),
+            ..started()
+        })
+    };
+    let held = 500;
+    let state = State::replay(&(0..held).map(start).collect::<Vec<_>>()).unwrap();
+    let mut changed = state.clone();
+    changed.apply(&start(held)).unwrap();
+    assert_eq!((state.runs.len(), changed.runs.len()), (held, held + 1));
+    let copied = (state.runs.iter())
+        .filter(|(id, row)| !std::ptr::eq(*row, &changed.runs[*id]))
+        .count();
+    assert!(copied * 4 < held, "one start copied {copied} of {held}");
+}

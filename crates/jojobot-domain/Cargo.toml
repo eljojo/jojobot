@@ -25,6 +25,9 @@ serde_json = { workspace = true, optional = true }
 # sha2: a run's key is stored as its SHA-256 and never as itself, and the hash
 # is a pure function of the key, so it lives beside the key's shape rules.
 sha2 = "0.10"
+# imbl: ordered maps whose copies share their entries, so the State can be copied for
+# each write batch. A data structure in memory, with no I/O.
+imbl = "7.1"
 jiff = { workspace = true, features = ["serde"] }
 rrule = { workspace = true }
 chrono = { workspace = true }

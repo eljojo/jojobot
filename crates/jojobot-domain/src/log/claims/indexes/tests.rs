@@ -1575,8 +1575,8 @@ fn assert_indexes_equal_a_recomputation(
     merges: u64,
     context: &str,
 ) {
-    assert_eq!(
-        &state.addresses, bindings,
+    assert!(
+        state.addresses.iter().eq(bindings),
         "{context}: merges preserve the object each spelling was bound to"
     );
     assert_eq!(state.highest_merge_number(), merges, "{context}: merges");

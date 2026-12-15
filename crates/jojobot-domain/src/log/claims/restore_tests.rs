@@ -415,3 +415,48 @@ fn the_fixture_populates_every_part_of_the_state() {
          would pass: {empty:?}"
     );
 }
+
+/// A write batch applies its claims to a copy of the State, so what a copy shares is what the
+/// batch does not pay for.
+#[test]
+fn a_copy_changed_by_one_claim_shares_the_claims_it_did_not_change() {
+    let filed = |from: usize, to: usize| {
+        (from..to).flat_map(|n| {
+            let (record, home) = (format!("r{n}"), format!("t{}", n % 20));
+            [
+                created(&record, claim(&format!("f{n}"), &home, "alpha", 1)),
+                write(&record, &home, &format!("key-{n}"), 1, "steady"),
+            ]
+        })
+    };
+    let held = 2_000;
+    let state = replay_stamped(&filed(0, held).collect::<Vec<_>>());
+    let mut changed = state.clone();
+    for event in filed(held, held + 1) {
+        changed.apply_at(&stamped(held, event), at(2 * held));
+    }
+    assert_eq!(changed.records.len(), held + 1);
+    assert_eq!(
+        state.records.len(),
+        held,
+        "the copied State stays as it was"
+    );
+
+    let records = state
+        .records
+        .iter()
+        .filter(|(id, held)| (changed.records.get(*id)).is_some_and(|now| std::ptr::eq(*held, now)))
+        .count();
+    let streams = state
+        .streams
+        .iter()
+        .filter(|(id, held)| (changed.streams.get(*id)).is_some_and(|now| std::ptr::eq(*held, now)))
+        .count();
+    for (what, shared) in [("records", records), ("streams", streams)] {
+        assert!(
+            shared * 4 > held * 3,
+            "one claim copied {} of the {held} {what}",
+            held - shared
+        );
+    }
+}

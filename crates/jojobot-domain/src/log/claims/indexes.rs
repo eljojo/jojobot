@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::shared_map::SharedMap;
 use super::{ClaimBody, FieldValue, KeyId, MovedRecord, ObjectId, RecordId, State};
 use crate::memory::{
     self, FactStatus,
@@ -46,10 +47,10 @@ pub(super) struct Indexes {
         deserialize_with = "super::deserialize_entries"
     )]
     #[schemars(with = "Vec<((ObjectId, KeyId), u64)>")]
-    top_ordinal: BTreeMap<(ObjectId, KeyId), u64>,
+    top_ordinal: SharedMap<(ObjectId, KeyId), u64>,
     /// Per home, how many claims hold each claim number. A count, so a claim
     /// that leaves a home gives its number back.
-    claim_numbers: BTreeMap<ObjectId, BTreeMap<u64, u32>>,
+    claim_numbers: SharedMap<ObjectId, BTreeMap<u64, u32>>,
     merges: u64,
     /// (home, label) to the claim that holds it.
     #[serde(
@@ -57,7 +58,7 @@ pub(super) struct Indexes {
         deserialize_with = "super::deserialize_entries"
     )]
     #[schemars(with = "Vec<((ObjectId, String), RecordId)>")]
-    labels: BTreeMap<(ObjectId, String), RecordId>,
+    labels: SharedMap<(ObjectId, String), RecordId>,
     /// (home, label) the claim was CREATED under to the claim. A merge changes the
     /// home and the label a claim is served under and never the pair it was filed
     /// under in the store's rows, so this is the key of a write that names the claim
@@ -67,45 +68,45 @@ pub(super) struct Indexes {
         deserialize_with = "super::deserialize_entries"
     )]
     #[schemars(with = "Vec<((ObjectId, String), RecordId)>")]
-    origins: BTreeMap<(ObjectId, String), RecordId>,
+    origins: SharedMap<(ObjectId, String), RecordId>,
     /// The claims homed on each object, whatever label they hold. A merge that
     /// retains two claims under one label leaves one slot in `labels` and both
     /// claims here.
-    homed: BTreeMap<ObjectId, BTreeSet<RecordId>>,
+    homed: SharedMap<ObjectId, BTreeSet<RecordId>>,
     /// The spellings bound to each object now, the reverse of the map of
     /// addresses.
-    spellings: BTreeMap<ObjectId, BTreeSet<String>>,
+    spellings: SharedMap<ObjectId, BTreeSet<String>>,
     /// The records whose newest write of some key names the object as a target,
     /// by the object as it was written.
-    referred: BTreeMap<ObjectId, BTreeSet<RecordId>>,
+    referred: SharedMap<ObjectId, BTreeSet<RecordId>>,
     /// The objects each record's newest writes name now: what `referred` holds
     /// for the record, so a later write finds what to take back.
-    naming: BTreeMap<RecordId, BTreeSet<ObjectId>>,
+    naming: SharedMap<RecordId, BTreeSet<ObjectId>>,
     /// The claims worked out from each claim, by the source's identity. A merge
     /// never changes an identity, so a source that moved is found as before.
-    built_on: BTreeMap<RecordId, BTreeSet<RecordId>>,
+    built_on: SharedMap<RecordId, BTreeSet<RecordId>>,
     /// The objects whose parent is the key.
-    children: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
+    children: SharedMap<ObjectId, BTreeSet<ObjectId>>,
     /// The streams each claim wrote to: a revision changes what they fold to.
-    written_by: BTreeMap<RecordId, BTreeSet<(ObjectId, KeyId)>>,
+    written_by: SharedMap<RecordId, BTreeSet<(ObjectId, KeyId)>>,
     /// Each seat to the members that hold it; two only if the writes disagree.
     #[serde(
         serialize_with = "super::serialize_entries",
         deserialize_with = "super::deserialize_entries"
     )]
     #[schemars(with = "Vec<(Seat, BTreeSet<ObjectId>)>")]
-    seats: BTreeMap<Seat, BTreeSet<ObjectId>>,
+    seats: SharedMap<Seat, BTreeSet<ObjectId>>,
     /// The seats each member holds, to take them back when the member changes.
-    held_seats: BTreeMap<ObjectId, BTreeSet<Seat>>,
+    held_seats: SharedMap<ObjectId, BTreeSet<Seat>>,
     /// Every seat a claim ever held, whatever became of the claim. Nothing is
     /// removed: a number issued once is never issued again.
     issued: BTreeSet<Seat>,
     /// The things each thing points at now, as merge survivors. A thing that
     /// points at none has no entry.
-    links_out: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
+    links_out: SharedMap<ObjectId, BTreeSet<ObjectId>>,
     /// The same pointers read the other way: a thing to the things that point
     /// at it.
-    links_in: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
+    links_in: SharedMap<ObjectId, BTreeSet<ObjectId>>,
 }
 
 impl Indexes {

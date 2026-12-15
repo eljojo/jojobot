@@ -17,6 +17,7 @@ use super::events::{
     BoxId, Imported, ImportedState, MailEvent, Posted, PushEnd, PushOutcome, Sender, To,
     Transition, Unreadable,
 };
+use crate::log::shared_map::SharedMap;
 use crate::log::{ObjectId, Position};
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 
@@ -85,7 +86,7 @@ pub struct Step {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-struct Row {
+pub(super) struct Row {
     posted: Posted,
     /// Where the message sits among the messages in the order they were filed.
     seq: u64,
@@ -131,26 +132,26 @@ pub struct PushRow {
 /// by order, who replaced whom, the outbox with its due index, and each message's history.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct State {
-    boxes: BTreeMap<BoxId, BoxRow>,
-    names: BTreeMap<MailboxName, BoxId>,
-    messages: BTreeMap<MessageId, Row>,
+    boxes: SharedMap<BoxId, BoxRow>,
+    names: SharedMap<MailboxName, BoxId>,
+    pub(super) messages: SharedMap<MessageId, Row>,
     /// Per box: the messages a delivery hands over or holds, `new` (not superseded) and
     /// `read`, oldest first by the instant the sender declared, filing order breaking a tie.
-    unprocessed: BTreeMap<BoxId, BTreeSet<(Timestamp, u64, MessageId)>>,
+    unprocessed: SharedMap<BoxId, BTreeSet<(Timestamp, u64, MessageId)>>,
     /// Per box: the `new` messages that are not superseded, in the same order.
-    waiting: BTreeMap<BoxId, BTreeSet<(Timestamp, u64, MessageId)>>,
+    waiting: SharedMap<BoxId, BTreeSet<(Timestamp, u64, MessageId)>>,
     /// Per box: the messages that were set aside.
-    quarantined: BTreeMap<BoxId, BTreeSet<MessageId>>,
-    by_sender: BTreeMap<ObjectId, BTreeSet<MessageId>>,
-    by_app: BTreeMap<crate::app::AppId, BTreeSet<MessageId>>,
+    quarantined: SharedMap<BoxId, BTreeSet<MessageId>>,
+    by_sender: SharedMap<ObjectId, BTreeSet<MessageId>>,
+    by_app: SharedMap<crate::app::AppId, BTreeSet<MessageId>>,
     by_jojobot: BTreeSet<MessageId>,
     /// The messages that answer a message.
-    children: BTreeMap<MessageId, BTreeSet<MessageId>>,
+    children: SharedMap<MessageId, BTreeSet<MessageId>>,
     /// An original, and the message that replaced it.
-    replaced_by: BTreeMap<MessageId, MessageId>,
+    replaced_by: SharedMap<MessageId, MessageId>,
     /// Rows the import could not read, by card id.
-    unreadable: BTreeMap<MessageId, Unreadable>,
-    outbox: BTreeMap<MessageId, PushRow>,
+    unreadable: SharedMap<MessageId, Unreadable>,
+    outbox: SharedMap<MessageId, PushRow>,
     due: BTreeSet<(Timestamp, MessageId)>,
     imported: bool,
     /// The boxes in the order they were opened.
@@ -704,7 +705,7 @@ impl State {
 }
 
 fn remove(
-    sets: &mut BTreeMap<BoxId, BTreeSet<(Timestamp, u64, MessageId)>>,
+    sets: &mut SharedMap<BoxId, BTreeSet<(Timestamp, u64, MessageId)>>,
     box_id: &BoxId,
     key: &(Timestamp, u64, MessageId),
 ) {

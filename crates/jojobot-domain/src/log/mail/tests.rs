@@ -591,3 +591,25 @@ fn an_unreadable_row_is_kept_whole_and_counted_in_its_box_and_never_dropped() {
     let back: State = serde_json::from_slice(&bytes).expect("reads back");
     assert_eq!(back, state);
 }
+
+/// A snapshot holds a copy while it encodes, so a post that lands then pays for what the copy
+/// does not share.
+#[test]
+fn a_copy_changed_by_one_post_shares_the_messages_it_did_not_change() {
+    let held = 500;
+    let mut events = vec![created("alpha")];
+    events.extend((0..held).map(|n| post(&format!("m{n}"), "alpha", n)));
+    let state = state_after(&events);
+    let mut changed = state.clone();
+    changed
+        .apply(&post("later", "alpha", held))
+        .expect("the post applies");
+    assert_eq!(changed.messages.len(), state.messages.len() + 1);
+    let copied = (state.messages.iter())
+        .filter(|(id, row)| !std::ptr::eq(*row, &changed.messages[*id]))
+        .count();
+    assert!(
+        copied * 4 < state.messages.len(),
+        "one post copied {copied}"
+    );
+}

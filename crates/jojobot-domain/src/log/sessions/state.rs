@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Change, SessionEvent, Started, Unreadable, UsageKey, Verifier, Window};
 use crate::log::ObjectId;
+use crate::log::shared_map::SharedMap;
 use crate::log::{RunId, SessionCardId};
 use crate::session::{EntryId, JournalEntry, RetiredBy, SessionState};
 
@@ -72,24 +73,24 @@ pub(super) struct Row {
 /// Runtime facts only. The family is not a member of projection::State in S1.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct State {
-    pub(super) runs: BTreeMap<RunId, Row>,
-    pub(super) cards: BTreeMap<SessionCardId, RunId>,
-    pub(super) keys: BTreeMap<RunId, Key>,
-    pub(super) verifiers: BTreeMap<Verifier, RunId>,
-    pub(super) agents: BTreeMap<String, BTreeSet<RunId>>,
-    pub(super) charters: BTreeMap<ObjectId, (ObjectId, Timestamp)>,
+    pub(super) runs: SharedMap<RunId, Row>,
+    pub(super) cards: SharedMap<SessionCardId, RunId>,
+    pub(super) keys: SharedMap<RunId, Key>,
+    pub(super) verifiers: SharedMap<Verifier, RunId>,
+    pub(super) agents: SharedMap<String, BTreeSet<RunId>>,
+    pub(super) charters: SharedMap<ObjectId, (ObjectId, Timestamp)>,
     #[serde(with = "usage_entries")]
     #[schemars(with = "Vec<(UsageKey, u64)>")]
-    pub(super) usage: BTreeMap<UsageKey, u64>,
-    pub(super) served: BTreeMap<RunId, BTreeMap<Date, u64>>,
-    pub(super) baselines: BTreeMap<RunId, u64>,
-    pub(super) imported_days: BTreeMap<RunId, BTreeMap<Date, u64>>,
-    pub(super) imported_run_usage: BTreeMap<RunId, Vec<super::ImportedRunUsage>>,
-    pub(super) imported_charters: BTreeMap<ObjectId, BTreeMap<String, super::ImportedCharter>>,
-    pub(super) resets: BTreeMap<RunId, Vec<(u64, Timestamp)>>,
+    pub(super) usage: SharedMap<UsageKey, u64>,
+    pub(super) served: SharedMap<RunId, BTreeMap<Date, u64>>,
+    pub(super) baselines: SharedMap<RunId, u64>,
+    pub(super) imported_days: SharedMap<RunId, BTreeMap<Date, u64>>,
+    pub(super) imported_run_usage: SharedMap<RunId, Vec<super::ImportedRunUsage>>,
+    pub(super) imported_charters: SharedMap<ObjectId, BTreeMap<String, super::ImportedCharter>>,
+    pub(super) resets: SharedMap<RunId, Vec<(u64, Timestamp)>>,
     pub(super) unreadable: Vec<Unreadable>,
     /// Replaced from the durable heartbeat home at boot, never emitted as an event.
-    pub(super) leases: BTreeMap<ObjectId, (RunId, Timestamp)>,
+    pub(super) leases: SharedMap<ObjectId, (RunId, Timestamp)>,
     pub(super) imported: bool,
 }
 
@@ -97,14 +98,14 @@ pub struct State {
 mod usage_entries {
     use super::*;
     pub fn serialize<S: serde::Serializer>(
-        map: &BTreeMap<UsageKey, u64>,
+        map: &SharedMap<UsageKey, u64>,
         s: S,
     ) -> Result<S::Ok, S::Error> {
         map.iter().collect::<Vec<_>>().serialize(s)
     }
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(
         d: D,
-    ) -> Result<BTreeMap<UsageKey, u64>, D::Error> {
+    ) -> Result<SharedMap<UsageKey, u64>, D::Error> {
         Ok(Vec::<(UsageKey, u64)>::deserialize(d)?
             .into_iter()
             .collect())

@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{Timestamp, civil::Date};
 
+use super::shared_map::SharedMap;
 use super::{Event, ObjectId, Position, RecordId, RunId};
 use crate::actor::Actor;
 use crate::app::{AppId, AppStamp};
@@ -513,7 +514,7 @@ pub struct Payload {
 /// events are equal whatever they hold here.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 struct HeldFields {
-    things: BTreeMap<ObjectId, HeldThing>,
+    things: SharedMap<ObjectId, HeldThing>,
     /// **The records that carry the ledger of release notes**, which no write of
     /// theirs counts as a change of the thing. Found by the write that names them.
     ledgers: BTreeSet<RecordId>,
@@ -577,7 +578,7 @@ pub struct State {
     /// A document is acknowledged only while no claims event has moved its image.
     #[serde(default)]
     read_revision: u64,
-    objects: BTreeMap<ObjectId, ObjectBody>,
+    objects: SharedMap<ObjectId, ObjectBody>,
     /// Kind rows and their standing declarations, maintained as object events apply.
     /// Snapshots rebuild these indexes from the object rows.
     #[serde(skip)]
@@ -586,28 +587,28 @@ pub struct State {
     #[serde(skip)]
     #[schemars(skip)]
     kind_snapshot: crate::memory::kinds::KindSet,
-    addresses: BTreeMap<String, ObjectId>,
-    redirects: BTreeMap<ObjectId, ObjectId>,
+    addresses: SharedMap<String, ObjectId>,
+    redirects: SharedMap<ObjectId, ObjectId>,
     /// The spellings an object answered to once and no longer does, for the
     /// claim lookup. It is read only after the current spellings, so a spelling
     /// bound again answers to its new object.
-    retired_addresses: BTreeMap<String, ObjectId>,
-    records: BTreeMap<RecordId, Record>,
+    retired_addresses: SharedMap<String, ObjectId>,
+    records: SharedMap<RecordId, Record>,
     #[serde(
         serialize_with = "serialize_entries",
         deserialize_with = "deserialize_entries"
     )]
     #[schemars(with = "Vec<((ObjectId, KeyId), Vec<Write>)>")]
-    streams: BTreeMap<(ObjectId, KeyId), Vec<Write>>,
+    streams: SharedMap<(ObjectId, KeyId), Vec<Write>>,
     /// Every declaration of each kind, oldest first.
-    declarations: BTreeMap<ObjectId, Vec<DeclaredType>>,
+    declarations: SharedMap<ObjectId, Vec<DeclaredType>>,
     /// **The caller's declaration that a shipped one took the name from**, kept while
     /// the shipped one is in force: what the caller's type held and the UTC day the
     /// landing event says. It is derived as the declarations apply and serialized, so
     /// a State read back from a snapshot keeps it. A snapshot from before it existed
     /// holds none.
     #[serde(default)]
-    displaced: BTreeMap<ObjectId, DisplacedNote>,
+    displaced: SharedMap<ObjectId, DisplacedNote>,
     /// **What each thing holds, folded** under the declarations in force: a write
     /// folds the thing it lands on, a declaration folds the things that hold a key
     /// it names, and a read takes this and folds nothing. Keyed by the survivor of a
@@ -625,21 +626,21 @@ pub struct State {
     declared_snapshot: std::sync::Arc<Vec<DeclaredType>>,
     /// Every observed write of each object's own row, in the order the events
     /// arrived, under the object that was written.
-    observed: BTreeMap<ObjectId, Vec<ObservedWrite>>,
+    observed: SharedMap<ObjectId, Vec<ObservedWrite>>,
     /// Every write of each object's own row, oldest first, under the object
     /// that was written.
-    versions: BTreeMap<ObjectId, Vec<ObjectVersion>>,
+    versions: SharedMap<ObjectId, Vec<ObjectVersion>>,
     /// Every object folded into each survivor, at any depth.
-    folded_under: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
+    folded_under: SharedMap<ObjectId, BTreeSet<ObjectId>>,
     /// The end of the chain of each merge that would have closed a loop, and the
     /// things that merge named. The merge is not applied, and a read of everything
     /// under that end is the damage a person repairs.
-    merge_damage: BTreeMap<ObjectId, BTreeSet<ObjectId>>,
+    merge_damage: SharedMap<ObjectId, BTreeSet<ObjectId>>,
     /// Where in the log the event that folded each object into another sits. A merge
     /// renumbers the writes of a key and moves a folded thing's writes under its survivor,
     /// so the entries of a thing's history cannot be rebuilt from the writes' own events
     /// without the merges that changed them.
-    merge_positions: BTreeMap<ObjectId, Position>,
+    merge_positions: SharedMap<ObjectId, Position>,
     version_seq: u64,
     /// Every numbered merge, in the order they were made.
     merge_log: Vec<MergeEntry>,
@@ -672,14 +673,14 @@ pub struct State {
 /// key that appears twice is refused.
 fn deserialize_entries<
     'de,
-    K: serde::Deserialize<'de> + Ord,
-    V: serde::Deserialize<'de>,
+    K: serde::Deserialize<'de> + Ord + Clone,
+    V: serde::Deserialize<'de> + Clone,
     D: serde::Deserializer<'de>,
 >(
     deserializer: D,
-) -> Result<BTreeMap<K, V>, D::Error> {
+) -> Result<SharedMap<K, V>, D::Error> {
     let entries: Vec<(K, V)> = serde::Deserialize::deserialize(deserializer)?;
-    let mut map = BTreeMap::new();
+    let mut map = SharedMap::default();
     for (key, value) in entries {
         // A key twice would let the later entry replace the earlier without a word.
         if map.contains_key(&key) {
@@ -693,8 +694,8 @@ fn deserialize_entries<
 }
 
 // JSON object keys cannot hold tuples; entries preserve their structure.
-fn serialize_entries<K: serde::Serialize, V: serde::Serialize, S: serde::Serializer>(
-    entries: &BTreeMap<K, V>,
+fn serialize_entries<K: serde::Serialize + Ord, V: serde::Serialize, S: serde::Serializer>(
+    entries: &SharedMap<K, V>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     serializer.collect_seq(entries.iter())
@@ -1057,13 +1058,11 @@ impl State {
                     && declaration.origin == crate::memory::types::Origin::Shipped
                     && let Some(at) = event.imported_source_time.or(event.written_at)
                 {
-                    self.displaced.insert(
-                        kind.clone(),
-                        DisplacedNote {
-                            fields: held.fields.clone(),
-                            replaced_on: at.to_zoned(jiff::tz::TimeZone::UTC).date(),
-                        },
-                    );
+                    let note = DisplacedNote {
+                        fields: held.fields.clone(),
+                        replaced_on: at.to_zoned(jiff::tz::TimeZone::UTC).date(),
+                    };
+                    self.displaced.insert(kind.clone(), note);
                 }
                 self.declarations
                     .entry(kind.clone())
