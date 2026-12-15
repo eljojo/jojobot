@@ -519,3 +519,62 @@ async fn linked_list_read_builds_stay_constant_when_unrelated_work_doubles() {
         "linked lists build only their fixed links"
     );
 }
+
+#[tokio::test]
+async fn kind_list_plan_reads_require_a_subject_or_explicit_keys() {
+    let memory = Served::plain();
+    let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+    let sid = writing_as(&jojobot);
+    seed(&memory, 128).await;
+    let args = || RecallArgs {
+        kind: Some("list".into()),
+        sid: Some(sid.clone()),
+        reship: Some(true),
+        ..RecallArgs::default()
+    };
+    let browse = json_of(
+        &jojobot
+            .recall(Parameters(args()))
+            .await
+            .expect("lists answer"),
+    );
+    let pointer = &browse["objects"][0]["plan"];
+    let how = pointer["how_to_read"]
+        .as_str()
+        .expect("a kind browse names the plan read");
+    assert_eq!(how.lines().count(), 1);
+    assert!(!how.contains("  "));
+    for key in ["due", "overdue", "ready"] {
+        assert!(
+            pointer.get(key).is_none(),
+            "a browse leaves {key} to the plan read"
+        );
+    }
+    let explicit = json_of(
+        &jojobot
+            .recall(Parameters(RecallArgs {
+                keys: Some(vec!["plan".into()]),
+                ..args()
+            }))
+            .await
+            .expect("an explicit plan answers"),
+    );
+    let subject = json_of(
+        &jojobot
+            .recall(Parameters(RecallArgs {
+                kind: None,
+                subject: Some(numbered("list", "epsilon", 0)),
+                ..args()
+            }))
+            .await
+            .expect("a subject plan answers"),
+    );
+    assert_eq!(
+        explicit["objects"][0]["plan"],
+        subject["objects"][0]["plan"]
+    );
+    assert_eq!(subject["objects"][0]["plan"]["covers"], "2026-W45");
+    for key in ["due", "overdue", "ready"] {
+        assert!(subject["objects"][0]["plan"][key].is_array(), "{subject}");
+    }
+}

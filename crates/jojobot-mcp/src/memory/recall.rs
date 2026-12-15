@@ -3296,8 +3296,16 @@ impl Jojobot {
             // **What the period holds**, worked out now by the passes the due and
             // ready views run, and stored nowhere.
             if let Some((from, to)) = span {
+                let browsing = query.select.kind.is_some() && query.select.subject.is_none();
                 if !wants("plan") {
                     read.insert("plan".into(), serde_json::Value::Null);
+                } else if browsing && narrowing.is_none() {
+                    read.insert(
+                        "plan".into(),
+                        serde_json::json!({
+                            "how_to_read": "recall this list by subject, or name plan in keys"
+                        }),
+                    );
                 } else {
                     match self
                         .plan_of_period(object.fields["covers"].trim(), from, to)
