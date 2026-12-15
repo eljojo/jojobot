@@ -8,7 +8,7 @@
 use super::completion::{Completion, completion};
 use super::filter::Lookup;
 use super::kinds::STATUS;
-use super::readiness::{Blocker, DEPENDS_ON, WAITING_ON, Why, blocked_by, is_ready};
+use super::readiness::{Blocker, DEPENDS_ON, WAITING_ON, Why, blocked_by};
 use super::types::list_items;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -76,10 +76,11 @@ pub fn picture(root: &str, lookup: &dyn Lookup, bound: usize) -> Picture {
                 queue.push_back(dependency.to_string());
             }
         }
+        let blockers = blocked_by(&subject, lookup);
         picture.nodes.push(Node {
             handle,
-            ready: is_ready(&subject, lookup),
-            blockers: blocked_by(&subject, lookup),
+            ready: blockers.is_empty(),
+            blockers,
             status: subject.fields.get(STATUS).cloned(),
             waiting_on: subject.fields.get(WAITING_ON).cloned(),
             needs,

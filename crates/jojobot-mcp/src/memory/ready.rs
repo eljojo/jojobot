@@ -73,14 +73,10 @@ pub async fn verdicts_of(reads: &Reads, asked: &[Asked<'_>]) -> Result<Vec<Verdi
                 fields: work.fields,
                 archived: work.archived,
             };
-            let ready = readiness::is_ready(&subject, &referents);
+            let blockers = readiness::blocked_by(&subject, &referents);
             Verdict {
-                ready,
-                blockers: if ready {
-                    Vec::new()
-                } else {
-                    readiness::blocked_by(&subject, &referents)
-                },
+                ready: blockers.is_empty(),
+                blockers,
             }
         })
         .collect())

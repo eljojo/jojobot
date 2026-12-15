@@ -1,18 +1,19 @@
 //! **Whether a piece of work can be started, and what stops it if it cannot.**
 //!
 //! Work is ready when it is not itself finished, every thing it `depends_on` is
-//! finished, and nothing is held under `waiting_on`. The question is a filter tree ([`tree`]), so the
-//! shipped behaviour runs on the same evaluator a bot's own view runs on.
-//! [`blocked_by`] answers the other half, which a boolean cannot: which
-//! dependency stops it, or what it waits on. It is computed for the work a
-//! caller asked about and for nothing else.
+//! finished, and nothing is held under `waiting_on`. [`blocked_by`] answers the
+//! question and says what stops the work: which dependency, or what it waits on.
+//! Work is ready exactly when nothing stops it. The cases check that answer
+//! against a filter tree, which states the rule a second way.
 //!
 //! **One hop.** A dependency is finished or it is not. What stops the
 //! dependency is its own record's business, so a cycle reads as blocked on both
 //! sides and no walk can loop.
 
 use super::completion::{Completion, completion};
-use super::filter::{Filter, Lookup, Quantifier, Subject};
+#[cfg(test)]
+use super::filter::Quantifier;
+use super::filter::{Filter, Lookup, Subject};
 use super::types::list_items;
 
 /// The key a piece of work holds the things it needs finished first under.
@@ -68,7 +69,8 @@ impl Ask {
     }
 }
 
-/// **The tree for "can be started".**
+/// **The tree for "can be started"**, the cases' independent statement of the rule.
+#[cfg(test)]
 pub fn tree() -> Filter {
     Filter::All(vec![
         Filter::negated(Filter::Finished),
@@ -114,7 +116,7 @@ pub enum Blocker {
 
 /// **Everything that stops this work, in the order the work names it**: that
 /// it is finished, then the dependencies, then what it waits on. Empty exactly
-/// when [`tree`] holds.
+/// when the work can be started.
 pub fn blocked_by(subject: &Subject<'_>, lookup: &dyn Lookup) -> Vec<Blocker> {
     let fields = subject.fields;
     let mut blockers = Vec::new();
@@ -152,6 +154,7 @@ pub fn blocked_by(subject: &Subject<'_>, lookup: &dyn Lookup) -> Vec<Blocker> {
 /// **Whether this work can be started**, asked of the tree. Archived work is
 /// not ready: the tree's `Finished` leaf is false for it, so the tree alone would
 /// read it as unfinished and startable.
+#[cfg(test)]
 pub fn is_ready(subject: &Subject<'_>, lookup: &dyn Lookup) -> bool {
     !subject.archived && tree().holds_in(subject, lookup)
 }
