@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::completion::{Completion, completion};
 use jojobot_domain::memory::dependencies::{self, Picture, Unblocks};
-use jojobot_domain::memory::filter::{Lookup, Subject};
+use jojobot_domain::memory::done_gate::NeedsRead;
+use jojobot_domain::memory::filter::Lookup;
 use jojobot_domain::memory::readiness::DEPENDS_ON;
 use jojobot_domain::memory::types::list_items;
 use jojobot_domain::memory::{EntityId, MemoryError};
@@ -21,32 +22,10 @@ use crate::orientation::instance_zone::instance_fields_of;
 /// `unread`, with the call that reads on.
 pub const BOUND: usize = 40;
 
-/// **The things the walk reached**, each by the handle the dependant wrote.
-struct Loaded {
-    named: BTreeMap<String, (String, BTreeMap<String, String>, bool)>,
-    instance: BTreeMap<String, String>,
-}
-
-impl Lookup for Loaded {
-    fn thing(&self, handle: &str) -> Option<Subject<'_>> {
-        self.named
-            .get(handle)
-            .map(|(kind, fields, archived)| Subject {
-                kind,
-                fields,
-                archived: *archived,
-            })
-    }
-
-    fn instance(&self) -> &BTreeMap<String, String> {
-        &self.instance
-    }
-}
-
 /// **Read what the domain's walk will ask for**: the root, and every dependency of each piece of
 /// work the walk will enter. Finished work is read to learn that it is finished and is not walked
 /// through. The expansion stops where the domain's does, at `bound` pieces of work.
-async fn load(reads: &Reads, root: &EntityId, bound: usize) -> Result<Loaded, MemoryError> {
+async fn load(reads: &Reads, root: &EntityId, bound: usize) -> Result<NeedsRead, MemoryError> {
     let instance = instance_fields_of(reads).await?;
     let mut named = BTreeMap::new();
     let mut seen = BTreeSet::from([root.0.clone()]);
@@ -76,7 +55,7 @@ async fn load(reads: &Reads, root: &EntityId, bound: usize) -> Result<Loaded, Me
             }
         }
     }
-    Ok(Loaded { named, instance })
+    Ok(NeedsRead { named, instance })
 }
 
 /// **The picture of one piece of work**, or `None` when the handle names nothing.
@@ -157,7 +136,7 @@ pub fn render(picture: &Picture) -> serde_json::Value {
 /// `None` when the handle names nothing.
 async fn ensure(
     reads: &Reads,
-    loaded: &mut Loaded,
+    loaded: &mut NeedsRead,
     handle: &str,
 ) -> Result<Option<bool>, MemoryError> {
     if let Some((kind, fields, _)) = loaded.named.get(handle) {
@@ -191,7 +170,7 @@ pub async fn unblocks_of(
     root: &EntityId,
     bound: usize,
 ) -> Result<Option<Unblocks>, MemoryError> {
-    let mut loaded = Loaded {
+    let mut loaded = NeedsRead {
         named: BTreeMap::new(),
         instance: instance_fields_of(reads).await?,
     };

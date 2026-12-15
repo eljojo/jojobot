@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jojobot_domain::log::claims::Reads;
 use jojobot_domain::memory::MemoryError;
-use jojobot_domain::memory::filter::{Lookup, Subject};
+use jojobot_domain::memory::done_gate::NeedsRead;
+use jojobot_domain::memory::filter::Subject;
 use jojobot_domain::memory::readiness::{self, Blocker, Why};
 use jojobot_domain::memory::types::list_items;
 
@@ -33,28 +34,6 @@ pub struct Asked<'a> {
     pub fields: &'a BTreeMap<String, String>,
     /// Whether it is archived.
     pub archived: bool,
-}
-
-/// **The things a batch of work names, and the instance's status words.**
-struct Referents {
-    named: BTreeMap<String, (String, BTreeMap<String, String>, bool)>,
-    instance: BTreeMap<String, String>,
-}
-
-impl Lookup for Referents {
-    fn thing(&self, handle: &str) -> Option<Subject<'_>> {
-        self.named
-            .get(handle)
-            .map(|(kind, fields, archived)| Subject {
-                kind,
-                fields,
-                archived: *archived,
-            })
-    }
-
-    fn instance(&self) -> &BTreeMap<String, String> {
-        &self.instance
-    }
 }
 
 pub use jojobot_query_api::Verdict;
@@ -82,7 +61,7 @@ pub async fn verdicts_of(reads: &Reads, asked: &[Asked<'_>]) -> Result<Vec<Verdi
             }
         }
     }
-    let referents = Referents {
+    let referents = NeedsRead {
         named,
         instance: instance_fields_of(reads).await?,
     };
