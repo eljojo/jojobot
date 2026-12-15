@@ -1,12 +1,15 @@
-use super::*;
+//! **The memory verbs of the writer over the log**: damage a loop of merges leaves, the
+//! draw of a badge, and who a claim names as its writer after a merge.
+
 use crate::dolt::migrate;
 use crate::testing::shared_database;
 use jiff::civil::date;
-use jojobot_domain::memory::EdgeShape;
-use jojobot_domain::memory::{FactPatch, NewEntity, NewFact};
+use jojobot_domain::memory::{
+    Edge, EdgeShape, EntityId, FactAddress, FactId, FactPatch, MemoryError, NewEntity, NewFact,
+    Provenance,
+};
 
 mod bare_merge;
-mod held_kinds;
 mod merge_numbering;
 
 #[tokio::test]

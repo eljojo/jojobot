@@ -3,11 +3,8 @@
 use crate::ledger_log::LedgerError;
 use crate::ledger_seam::Pending;
 use crate::writer::Writer;
-pub(crate) use crate::writer::sql::commit as commit_native;
 use jojobot_domain::clock::Clock;
-#[cfg(any(test, feature = "testing"))]
 use jojobot_domain::request::events::{NotSpent, RequestKey};
-#[cfg(any(test, feature = "testing"))]
 use jojobot_domain::request::{Reservation, take};
 use sqlx::{MySql, Transaction};
 
@@ -18,21 +15,17 @@ use sqlx::{MySql, Transaction};
 /// what the store says for a write that collided with another (SQLSTATE `40001`),
 /// which every mapper of a store failure already tells apart and answers with a
 /// retry.
-#[cfg(any(test, feature = "testing"))]
 #[derive(Debug)]
 struct SpentByAnother;
 
-#[cfg(any(test, feature = "testing"))]
 impl std::fmt::Display for SpentByAnother {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("the request id was spent by another call that committed first")
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
 impl std::error::Error for SpentByAnother {}
 
-#[cfg(any(test, feature = "testing"))]
 impl sqlx::error::DatabaseError for SpentByAnother {
     fn message(&self) -> &str {
         "the request id was spent by another call that committed first"
@@ -66,7 +59,6 @@ impl sqlx::error::DatabaseError for SpentByAnother {
 /// other way (the commit failed, or an earlier step returned) leaves the id
 /// unspent, because the ledger event went into the same transaction and the
 /// transaction did not commit.
-#[cfg(any(test, feature = "testing"))]
 pub(crate) struct Claim {
     reservation: Option<Reservation>,
     /// What the store returned for a part, as the event holds it. Empty for the
@@ -77,7 +69,6 @@ pub(crate) struct Claim {
     key: Option<RequestKey>,
 }
 
-#[cfg(any(test, feature = "testing"))]
 impl Claim {
     pub(crate) fn committed(mut self) {
         if let Some(pending) = self.pending.take() {
@@ -100,7 +91,6 @@ impl Claim {
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
 impl Drop for Claim {
     fn drop(&mut self) {
         if let Some(reservation) = self.reservation.take() {
@@ -120,7 +110,6 @@ fn ledger(e: LedgerError) -> sqlx::Error {
 /// The ledger is the one the writer opened (see
 /// [`crate::writer::Writer::ensure_seam`]); a commit that finds none fails and
 /// never writes the old tables.
-#[cfg(any(test, feature = "testing"))]
 pub(crate) async fn claim(
     tx: &mut Transaction<'_, MySql>,
     clock: &Clock,
@@ -200,7 +189,6 @@ pub(crate) async fn claim(
 /// **Commit the transaction that stores a write, with the id's ledger event in
 /// it** when the call carries an id. This is the whole of what a covered write
 /// does at its commit point.
-#[cfg(any(test, feature = "testing"))]
 pub(crate) async fn commit(
     mut tx: Transaction<'_, MySql>,
     clock: &Clock,

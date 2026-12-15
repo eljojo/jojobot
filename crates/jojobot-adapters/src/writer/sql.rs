@@ -31,12 +31,12 @@ struct Native {
     phase: Phase,
     unhandled: bool,
     /// The claims events the open transaction's writer has added to its batch.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     emitted: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
 }
 
 // Only a test emits claims events into a transaction; production writers stage theirs.
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub(crate) mod emitted;
 
 tokio::task_local! {
@@ -226,7 +226,7 @@ impl Pool {
         set_phase(Phase::BeforeCommit);
         // **A transaction starts with nothing emitted**: what an earlier one
         // emitted and did not commit (it rolled back) is not this one's.
-        #[cfg(any(test, feature = "testing"))]
+        #[cfg(test)]
         emitted::take_emitted();
         // **The ledgers open before the first transaction of a job begins**, never
         // inside one: the writer holds one connection, and the open writes.

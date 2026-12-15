@@ -88,56 +88,6 @@ index a978a5ede..7c94294b5 100644
          "provenance": "testimony",
          "receipt": {"confirmed": {"at": "message m1", "on": "2026-11-05"}},
          "recorded_at": "2026-11-05", "refs": ["k3"], "stale_after": "2026-12-01",
-diff --git a/crates/jojobot-adapters/src/dolt/testing_memory/mod.rs b/crates/jojobot-adapters/src/dolt/testing_memory/mod.rs
-index 1fece186b..62b887b45 100644
---- a/crates/jojobot-adapters/src/dolt/testing_memory/mod.rs
-+++ b/crates/jojobot-adapters/src/dolt/testing_memory/mod.rs
-@@ -1577,10 +1577,10 @@ impl DoltMemory {
-     ) -> Result<(), MemoryError> {
-         sqlx::query(
-             "REPLACE INTO fact (entity, id, content, details, provenance, standing, status,
--                                recorded_at, happened_at, happened_through, edge_shape,
--                                edge_object, derived_from, derived_from_id, inserted_at,
--                                stale_after, receipt, app_stamp)
--             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-+                                recorded_at, happened_at, happened_through, kiln_label,
-+                                edge_shape, edge_object, derived_from, derived_from_id,
-+                                inserted_at, stale_after, receipt, app_stamp)
-+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-         )
-         .bind(fact.home.as_str())
-         .bind(fact.id.as_str())
-@@ -1592,6 +1592,7 @@ impl DoltMemory {
-         .bind(fact.recorded_at.to_string())
-         .bind(fact.happened_at.map(|d| d.to_string()))
-         .bind(fact.happened_through.map(|d| d.to_string()))
-+        .bind(fact.kiln_label.as_deref())
-         .bind(fact.edge.as_ref().map(|e| e.shape.as_token()))
-         .bind(fact.edge.as_ref().map(|e| e.object.as_str()))
-         .bind(fact.derived_from.as_ref().map(|d| d.home.as_str()))
-@@ -1710,12 +1711,12 @@ impl DoltMemory {
-         sqlx::query(
-             "INSERT INTO fact_write (entity, fact_id, ordinal, content, details, provenance,
-                                      standing, status, recorded_at, happened_at,
--                                     happened_through, edge_shape,
-+                                     happened_through, kiln_label, edge_shape,
-                                      edge_object,
-                                      derived_from, derived_from_id, inserted_at, stale_after,
-                                      written_at, session, refs, stands_for, receipt, app_stamp,
-                                      bot)
--             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-         )
-         .bind(fact.home.as_str())
-         .bind(fact.id.as_str())
-@@ -1728,6 +1729,7 @@ impl DoltMemory {
-         .bind(fact.recorded_at.to_string())
-         .bind(fact.happened_at.map(|d| d.to_string()))
-         .bind(fact.happened_through.map(|d| d.to_string()))
-+        .bind(fact.kiln_label.as_deref())
-         .bind(fact.edge.as_ref().map(|e| e.shape.as_token()))
-         .bind(fact.edge.as_ref().map(|e| e.object.as_str()))
-         .bind(fact.derived_from.as_ref().map(|d| d.home.as_str()))
 diff --git a/crates/jojobot-adapters/src/dolt/migrate/lints.rs b/crates/jojobot-adapters/src/dolt/migrate/lints.rs
 --- a/crates/jojobot-adapters/src/dolt/migrate/lints.rs
 +++ b/crates/jojobot-adapters/src/dolt/migrate/lints.rs
@@ -159,18 +109,6 @@ diff --git a/crates/jojobot-adapters/src/dolt/migrate/lints.rs b/crates/jojobot-
 +            }
 +        }
      }
-diff --git a/crates/jojobot-adapters/src/dolt/testing_memory/seed_rows.rs b/crates/jojobot-adapters/src/dolt/testing_memory/seed_rows.rs
-index ab01d3df1..b4dc0736e 100644
---- a/crates/jojobot-adapters/src/dolt/testing_memory/seed_rows.rs
-+++ b/crates/jojobot-adapters/src/dolt/testing_memory/seed_rows.rs
-@@ -67,6 +67,7 @@ impl DoltMemory {
-             recorded_at: fact.recorded_at,
-             happened_at: fact.happened_at,
-             happened_through: fact.happened_through,
-+            kiln_label: fact.kiln_label.clone(),
-             edge,
-             fields: fact.fields.clone(),
-             refs,
 diff --git a/crates/jojobot-adapters/src/dolt/migrate.rs b/crates/jojobot-adapters/src/dolt/migrate.rs
 --- a/crates/jojobot-adapters/src/dolt/migrate.rs
 +++ b/crates/jojobot-adapters/src/dolt/migrate.rs

@@ -20,14 +20,8 @@ use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
 
 pub mod lease_note;
 mod lifetime;
-#[cfg(any(test, feature = "testing"))]
-pub mod testing_memory;
-#[cfg(any(test, feature = "testing"))]
-pub use testing_memory as memory;
 pub mod memory_boot;
 pub mod migrate;
-#[cfg(any(test, feature = "testing"))]
-mod ordinal;
 mod start_gate;
 
 /// **Whether the store refused a write on a rule it enforces**, and the kind of

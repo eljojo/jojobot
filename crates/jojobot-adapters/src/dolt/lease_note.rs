@@ -18,8 +18,8 @@ use sqlx::{MySql, MySqlPool, Transaction};
 /// the log by this hook and the call is not failed.
 #[derive(Clone)]
 pub struct HeartbeatHome {
-    pub(super) pool: crate::writer::sql::Pool,
-    pub(super) clock: Clock,
+    pool: crate::writer::sql::Pool,
+    clock: Clock,
 }
 
 impl HeartbeatHome {

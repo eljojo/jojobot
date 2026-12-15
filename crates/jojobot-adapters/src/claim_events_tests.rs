@@ -9,7 +9,7 @@ use jojobot_domain::memory::{
 use jojobot_domain::request::{self, Request, RequestId, Scope};
 
 use crate::dolt::Dolt;
-use crate::dolt::memory::DoltMemory;
+use crate::dolt::lease_note::HeartbeatHome;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
 
@@ -24,16 +24,14 @@ fn scope(id: &str) -> std::sync::Arc<Scope> {
 
 /// A store with one thing, and the claim writes that follow it run as the
 /// writer's jobs, one request each.
-async fn world(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPool) {
+async fn world(name: &str) -> (Scratch, Dolt, Writer, sqlx::MySqlPool) {
     let scratch = Scratch::new(name);
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
     crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
     // The thing is added by the writer, so the State holds it: an edit is decided
     // over the State and finds nothing a bare add left behind.
-    let memory = memory.journaled();
     let writer = Writer::default();
     crate::testing::open_seam(&writer, &pool).await;
     let adding = jojobot_domain::log::claims::Writes::over_log(
@@ -55,7 +53,7 @@ async fn world(name: &str) -> (Scratch, Dolt, DoltMemory, Writer, sqlx::MySqlPoo
                 .expect("written");
         })
         .await;
-    (scratch, server, memory, writer, pool)
+    (scratch, server, writer, pool)
 }
 
 #[derive(Clone)]
@@ -66,8 +64,8 @@ struct Store {
 }
 
 async fn store_world(name: &str) -> (Scratch, Dolt, Store, Writer, sqlx::MySqlPool) {
-    let (scratch, server, memory, writer, pool) = world(name).await;
-    let home = memory.heartbeat_home();
+    let (scratch, server, writer, pool) = world(name).await;
+    let home = HeartbeatHome::open(pool.clone(), jojobot_domain::clock::Clock::Real);
     let folded =
         std::sync::Arc::new(crate::fold::Folded::new(home.clone()).with_writer(writer.clone()));
     let store = Store {

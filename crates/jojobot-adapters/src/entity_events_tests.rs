@@ -4,7 +4,6 @@ use jiff::civil::date;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::memory::{EntityId, EntityPatch, MemoryError, NewEntity, Override};
 
-use super::DoltMemory;
 use crate::dolt::Dolt;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
@@ -12,7 +11,6 @@ use crate::writer::Writer;
 struct World {
     _scratch: Scratch,
     server: Dolt,
-    memory: DoltMemory,
     store: sqlx::MySqlPool,
     writer: Writer,
 }
@@ -40,7 +38,6 @@ async fn world_over(name: &str, imported: bool) -> World {
     World {
         _scratch: scratch,
         server,
-        memory: DoltMemory::open(store.clone()).journaled(),
         store,
         writer: Writer::default(),
     }
@@ -978,8 +975,11 @@ async fn the_adapter_refuses_a_reference_to_a_kind_its_store_does_not_declare() 
 /// archived kind's object, and the fold answers a read from it before the store.
 async fn the_fold_over(world: &World) -> crate::fold::Folded {
     // The world's own writer holds the seam, so the fold shares it.
-    let folded =
-        crate::fold::Folded::new(world.memory.heartbeat_home()).with_writer(world.writer.clone());
+    let folded = crate::fold::Folded::new(crate::dolt::lease_note::HeartbeatHome::open(
+        world.store.clone(),
+        jojobot_domain::clock::Clock::Real,
+    ))
+    .with_writer(world.writer.clone());
     folded.rebuild().await.expect("the fold loads");
     folded
 }

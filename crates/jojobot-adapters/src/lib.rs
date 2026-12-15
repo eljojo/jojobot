@@ -72,3 +72,24 @@ mod push_tests;
 
 #[cfg(test)]
 mod capture_admission_tests;
+
+#[cfg(test)]
+mod claim_events_tests;
+
+#[cfg(test)]
+mod entity_events_tests;
+
+#[cfg(test)]
+mod memory_writer_tests;
+
+#[cfg(test)]
+mod rename_rows_tests;
+
+#[cfg(test)]
+mod row_writer_tests;
+
+#[cfg(test)]
+mod serial_tests;
+
+#[cfg(test)]
+mod serial_verbs_tests;

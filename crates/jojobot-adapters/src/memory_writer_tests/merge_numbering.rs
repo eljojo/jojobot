@@ -1,4 +1,4 @@
-//! **Two merges into one request never name one generation, and the number is a row.**
+//! **Two merges into one request never name one generation.**
 //! The merge verb holds no lock of a request's. A merge is one transaction on the
 //! writer's one connection, which holds the log's lock, so a second merge waits to
 //! begin until the first has committed: the State is read for the number and the claim
@@ -10,9 +10,7 @@
 //! writer's queue from the connection that excludes the second merge**: either holds it
 //! back, and the case says only that nothing lets it through.
 //!
-//! **The numbers are read from the rows of the bare store, never through the fold.** The
-//! seam numbers a batch at commit whether or not the store wrote the claim, so the State
-//! alone cannot show that the store wrote it.
+//! **The numbers are read from the history the State serves**, one write for each merge.
 
 use super::*;
 use jojobot_domain::log::claims::Writes;

@@ -15,7 +15,7 @@ use jojobot_domain::session::role_write::RoleWrite;
 use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};
 
 use crate::dolt::Dolt;
-use crate::dolt::memory::DoltMemory;
+use crate::dolt::lease_note::HeartbeatHome;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
 
@@ -27,7 +27,7 @@ struct World {
     server: Dolt,
     writer: Writer,
     pool: sqlx::MySqlPool,
-    dolt: DoltMemory,
+    home: HeartbeatHome,
     writes: Writes,
     bot: EntityId,
     homer: EntityId,
@@ -40,8 +40,7 @@ async fn world(name: &str) -> World {
     let pool = migrated_database(&server, "alpha").await.unwrap();
     crate::testing::begin_fresh_log(&pool).await;
     crate::testing::declare_shipped_kinds_in_the_log(&pool).await;
-    let memory = DoltMemory::open(pool.clone());
-    let dolt = memory.journaled();
+    let home = HeartbeatHome::open(pool.clone(), Clock::Real);
     let writer = Writer::default();
     let (bot, homer, role) = (
         EntityId("bot:marge".into()),
@@ -72,13 +71,13 @@ async fn world(name: &str) -> World {
         .await;
     let writes = Writes::over_log(writer.write_port(), Clock::Real)
         .serialised_by(writer.serial())
-        .with_lease_home(Arc::new(dolt.heartbeat_home()));
+        .with_lease_home(Arc::new(home.clone()));
     World {
         _scratch: scratch,
         server,
         writer,
         pool,
-        dolt,
+        home,
         writes,
         bot,
         homer,
@@ -92,7 +91,7 @@ impl World {
         only: Option<&EntityId>,
     ) -> Result<Vec<jojobot_domain::session::LeaseRenewal>, MemoryError> {
         use crate::served_state::LeaseSource;
-        let mut renewals = self.dolt.heartbeat_home().renewals().await?;
+        let mut renewals = self.home.renewals().await?;
         if let Some(handle) = only {
             let key = self
                 .reads()

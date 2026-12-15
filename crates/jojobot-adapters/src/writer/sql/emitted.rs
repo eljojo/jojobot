@@ -14,7 +14,6 @@ use crate::writer::Writer;
 /// seals them with the request's ledger event (see `requests::commit`), so a
 /// writer never stages a batch of its own. Outside a writer job there is no
 /// batch to join, and the call fails.
-#[cfg(test)]
 pub(crate) fn emit(events: Vec<Event<ClaimEvent>>) -> Result<(), sqlx::Error> {
     NATIVE
         .try_with(|native| native.borrow_mut().emitted.extend(events))
