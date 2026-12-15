@@ -2,7 +2,6 @@
 //! parsing uses the process-wide interner.
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 
 #[tokio::test]
@@ -33,16 +32,8 @@ async fn two_dolt_stores_each_see_only_the_kinds_they_declare() {
     legacy::seed_kind_in_log(&second_pool, "walrus", Origin::Declared)
         .await
         .expect("the second kind event");
-    let first = TestStore::over_begun_log(
-        &first_pool,
-        std::sync::Arc::new(DoltMemory::open(first_pool.clone()).journaled()),
-    )
-    .await;
-    let second = TestStore::over_begun_log(
-        &second_pool,
-        std::sync::Arc::new(DoltMemory::open(second_pool.clone()).journaled()),
-    )
-    .await;
+    let first = TestStore::over_begun_log(&first_pool).await;
+    let second = TestStore::over_begun_log(&second_pool).await;
     let first_kinds = first.reads.declared_kinds().await.expect("the first reads");
     let second_kinds = second
         .reads
@@ -159,12 +150,9 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
         .database_with("kindscold", 1)
         .await
         .expect("a pool of one connection");
-    let writer = jojobot_adapters::testing::TestStore::over(
-        &cold,
-        std::sync::Arc::new(DoltMemory::open(cold.clone()).journaled()),
-    )
-    .await
-    .into_folded();
+    let writer = jojobot_adapters::testing::TestStore::open(&cold)
+        .await
+        .into_folded();
     writer.rebuild().await.expect("the image fills");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         writer.writer().write_port(),
@@ -196,7 +184,6 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
 #[tokio::test]
 async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
     use jojobot_domain::memory::{EntityId, EntityPatch, NewEntity};
-    use std::sync::Arc;
     use std::time::Duration;
 
     let scratch = Scratch::new("entity-one-connection");
@@ -229,12 +216,9 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
         .database_with("entityone", 1)
         .await
         .expect("a pool of one connection");
-    let writer = jojobot_adapters::testing::TestStore::over(
-        &cold,
-        Arc::new(DoltMemory::open(cold.clone()).journaled()),
-    )
-    .await
-    .into_folded();
+    let writer = jojobot_adapters::testing::TestStore::open(&cold)
+        .await
+        .into_folded();
     writer.rebuild().await.expect("the image fills");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         writer.writer().write_port(),

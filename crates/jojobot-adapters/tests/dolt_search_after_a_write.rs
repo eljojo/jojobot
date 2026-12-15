@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::{free_port, migrated_database};
 use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
@@ -245,11 +244,7 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
         .expect("a database of its own");
     jojobot_adapters::testing::begin_fresh_log(&pool).await;
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
-    let world = jojobot_adapters::testing::TestStore::over_begun_log(
-        &pool,
-        Arc::new(DoltMemory::open(pool.clone()).journaled()),
-    )
-    .await;
+    let world = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     let indexed = Arc::new(
         IndexedMemory::over_reads(world.reads.clone(), world.writer())
             .expect("the search index opens"),

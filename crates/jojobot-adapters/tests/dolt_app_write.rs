@@ -9,7 +9,6 @@
 use std::sync::Arc;
 
 use jiff::civil::date;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::{booted, shared_database};
@@ -112,12 +111,9 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
     let thread = EntityId("thread:deploys-alpha".into());
     let first_receipt = {
         let memory = Store::of(
-            jojobot_adapters::testing::TestStore::over(
-                &pool,
-                Arc::new(DoltMemory::open(pool.clone()).journaled()),
-            )
-            .await
-            .into_folded(),
+            jojobot_adapters::testing::TestStore::open(&pool)
+                .await
+                .into_folded(),
         );
         memory
             .writes
@@ -138,12 +134,9 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
 
     // A new writer is a new process: it holds nothing and replays the log.
     let memory = Store::of(
-        jojobot_adapters::testing::TestStore::over(
-            &pool,
-            Arc::new(DoltMemory::open(pool.clone()).journaled()),
-        )
-        .await
-        .into_folded(),
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
     );
     let again = memory
         .writes
@@ -191,12 +184,9 @@ async fn calls_racing_on_one_attempt_land_one_event() {
     booted(&pool).await;
     jojobot_adapters::testing::TestStore::open(&pool).await;
     let memory = Store::of(
-        jojobot_adapters::testing::TestStore::over(
-            &pool,
-            Arc::new(DoltMemory::open(pool.clone()).journaled()),
-        )
-        .await
-        .into_folded(),
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
     );
     let thread = EntityId("thread:deploys-alpha".into());
     memory

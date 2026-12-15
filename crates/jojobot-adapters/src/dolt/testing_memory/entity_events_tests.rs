@@ -978,8 +978,8 @@ async fn the_adapter_refuses_a_reference_to_a_kind_its_store_does_not_declare() 
 /// archived kind's object, and the fold answers a read from it before the store.
 async fn the_fold_over(world: &World) -> crate::fold::Folded {
     // The world's own writer holds the seam, so the fold shares it.
-    let folded = crate::fold::Folded::new(std::sync::Arc::new(world.memory.clone()))
-        .with_writer(world.writer.clone());
+    let folded =
+        crate::fold::Folded::new(world.memory.heartbeat_home()).with_writer(world.writer.clone());
     folded.rebuild().await.expect("the fold loads");
     folded
 }

@@ -6,15 +6,12 @@ use super::*;
 #[tokio::test]
 async fn scale_to_grows_the_retained_log_population() {
     use jojobot_domain::memory::{EntityId, FactPatch, NewEntity, NewFact};
-    use std::sync::Arc;
 
     let scratch = Scratch::new("scale-retained-log");
     let mut store = scaling_store(&scratch).await;
     let pool = store.pool().clone();
     {
-        let rows =
-            Arc::new(jojobot_adapters::dolt::memory::DoltMemory::open(pool.clone()).journaled());
-        let fixture = jojobot_adapters::testing::TestStore::over(&pool, rows).await;
+        let fixture = jojobot_adapters::testing::TestStore::open(&pool).await;
         let home = EntityId("thing:kettle".into());
         fixture
             .writes

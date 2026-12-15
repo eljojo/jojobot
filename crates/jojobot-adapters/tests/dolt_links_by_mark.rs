@@ -8,7 +8,6 @@
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database, shared_database};
 use jojobot_domain::memory::testing::contract as memory;
@@ -57,11 +56,7 @@ async fn link_rule_leftovers_mixed_history_keeps_raw_rows_across_restarts() {
             server = Dolt::start(&scratch.0, free_port()).await.unwrap();
             pool = server.database(DATABASE).await.unwrap();
         }
-        let memory = jojobot_adapters::testing::TestStore::over_begun_log(
-            &pool,
-            std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled()),
-        )
-        .await;
+        let memory = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
         assert_eq!(
             memory
                 .reads
@@ -164,11 +159,7 @@ async fn link_rule_leftovers_declarations_keep_rows_across_two_store_restarts() 
             server.stop().await;
             server = Dolt::start(&scratch.0, free_port()).await.unwrap();
             pool = server.database(DATABASE).await.unwrap();
-            memory = jojobot_adapters::testing::TestStore::over_begun_log(
-                &pool,
-                std::sync::Arc::new(DoltMemory::open(pool.clone()).journaled()),
-            )
-            .await;
+            memory = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
         }
         for owner in [&holder, &other] {
             assert_eq!(memory.reads.fields(owner).await.unwrap()["labels"], value);

@@ -54,12 +54,9 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
         seeding.writer().drain().await;
         drop(seeding);
         let memory = Store::of(
-            jojobot_adapters::testing::TestStore::over_begun_log(
-                &pool,
-                Arc::new(DoltMemory::open(pool.clone()).journaled()),
-            )
-            .await
-            .into_folded(),
+            jojobot_adapters::testing::TestStore::over_begun_log(&pool)
+                .await
+                .into_folded(),
         );
         let _ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
         let (stored, _) = captured(
@@ -83,12 +80,9 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
     assert_eq!(imports(&before), 1, "the log holds the one imported row");
     // A new process holds nothing and replays the log.
     let memory = Store::of(
-        jojobot_adapters::testing::TestStore::over_begun_log(
-            &pool,
-            Arc::new(DoltMemory::open(pool.clone()).journaled()),
-        )
-        .await
-        .into_folded(),
+        jojobot_adapters::testing::TestStore::over_begun_log(&pool)
+            .await
+            .into_folded(),
     );
     let _ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let (stored, _) = captured(
@@ -121,7 +115,6 @@ async fn a_restart_over_old_rows_and_other_families_imports_nothing_again() {
 }
 
 use jiff::civil::date;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::testing::shared_database;
@@ -942,12 +935,9 @@ async fn an_id_is_a_repeat_only_while_it_is_kept() {
     };
     jojobot_adapters::testing::TestStore::open(&pool).await;
     let memory = Store::at(
-        jojobot_adapters::testing::TestStore::over(
-            &pool,
-            Arc::new(DoltMemory::open(pool.clone()).journaled().on_clock(at(0))),
-        )
-        .await
-        .into_folded(),
+        jojobot_adapters::testing::TestStore::open(&pool)
+            .await
+            .into_folded(),
         at(0),
     );
     let writer = memory.writer();
@@ -1781,12 +1771,9 @@ async fn an_unknown_kind_of_the_ledgers_own_family_stops_the_first_write() {
     seeding.writer().drain().await;
     drop(seeding);
     let memory = Store::of(
-        jojobot_adapters::testing::TestStore::over_begun_log(
-            &pool,
-            Arc::new(DoltMemory::open(pool.clone()).journaled()),
-        )
-        .await
-        .into_folded(),
+        jojobot_adapters::testing::TestStore::over_begun_log(&pool)
+            .await
+            .into_folded(),
     );
     let _ledger = memory.writer().requests(jojobot_domain::clock::Clock::Real);
     let planted = jojobot_adapters::testing::plant_unknown_ledger_member(&pool, "future").await;
@@ -1858,12 +1845,9 @@ async fn a_restart_recognises_the_ids_of_a_memory_a_mail_and_a_session_write() {
     let rails = |pool: sqlx::MySqlPool| async move {
         let pool = &pool;
         let memory = Store::of(
-            jojobot_adapters::testing::TestStore::over(
-                pool,
-                Arc::new(DoltMemory::open(pool.clone()).journaled()),
-            )
-            .await
-            .into_folded(),
+            jojobot_adapters::testing::TestStore::open(pool)
+                .await
+                .into_folded(),
         );
         let mail = mail_over(&memory);
         let sessions =

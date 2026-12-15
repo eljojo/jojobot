@@ -516,10 +516,10 @@ async fn begin_the_log(
 /// [`folded`](Self::folded), so every write is an event and no row is imported.
 #[derive(Clone)]
 pub struct TestStore {
-    /// The fold over the journaled store; the writes of a case go through it.
+    /// The fold over the claims State; the writes of a case go through it.
     pub folded: std::sync::Arc<crate::fold::Folded>,
-    /// The journaled store beneath the fold, for the checks that ask the store itself.
-    pub store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
+    /// The home the renewals of a role are kept in, over the same store.
+    pub home: crate::dolt::lease_note::HeartbeatHome,
     /// The reads of the fold's claims State, with the publication gate open.
     pub reads: jojobot_domain::log::claims::Reads,
     /// The handle the served process writes through, built by the function the boot
@@ -545,7 +545,7 @@ impl TestStore {
 
     /// The handle a case writes through when the server acts out `clock`'s day.
     pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
-        crate::follower::served_writes(&self.folded.writer(), clock, &self.store.heartbeat_home())
+        crate::follower::served_writes(&self.folded.writer(), clock, &self.home)
     }
 
     /// A store that knows no supplied record.
@@ -559,49 +559,23 @@ impl TestStore {
         pool: &sqlx::MySqlPool,
         supplied: jojobot_domain::memory::owned::Provisions,
     ) -> TestStore {
-        let store = std::sync::Arc::new(
-            crate::dolt::memory::DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(supplied.clone()),
-        );
-        Self::assemble(pool, &supplied, store).await
-    }
-
-    /// A store over a journaled store the case builds itself (a clock, a wrapper),
-    /// for a case that knows no supplied record.
-    pub async fn over(
-        pool: &sqlx::MySqlPool,
-        store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
-    ) -> TestStore {
-        Self::assemble(
-            pool,
-            &jojobot_domain::memory::owned::Provisions::default(),
-            store,
-        )
-        .await
-    }
-
-    async fn assemble(
-        pool: &sqlx::MySqlPool,
-        supplied: &jojobot_domain::memory::owned::Provisions,
-        store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
-    ) -> TestStore {
         booted(pool).await;
-        begin_the_log(pool, supplied).await;
+        begin_the_log(pool, &supplied).await;
         assert!(
-            settle_supply(pool, supplied).await > 0,
+            settle_supply(pool, &supplied).await > 0,
             "the State holds no shipped kind: the kind tables were never seeded"
         );
-        Self::over_begun_log(pool, store).await
+        Self::over_begun_log(pool).await
     }
 
     /// A store over a log that is already begun, as a restart finds it: the caller
-    /// imported or began the log, and this opens the seam on a new fold over `store`.
-    pub async fn over_begun_log(
-        pool: &sqlx::MySqlPool,
-        store: std::sync::Arc<crate::dolt::memory::DoltMemory>,
-    ) -> TestStore {
-        let folded = std::sync::Arc::new(crate::fold::Folded::new(store.clone()));
+    /// imported or began the log, and this opens the seam on a new fold.
+    pub async fn over_begun_log(pool: &sqlx::MySqlPool) -> TestStore {
+        let home = crate::dolt::lease_note::HeartbeatHome::open(
+            pool.clone(),
+            jojobot_domain::clock::Clock::Real,
+        );
+        let folded = std::sync::Arc::new(crate::fold::Folded::new(home.clone()));
         open_seam(&folded.writer(), pool).await;
         folded.rebuild().await.expect("the image fills");
         let lender = folded
@@ -615,7 +589,7 @@ impl TestStore {
         let writes = crate::follower::served_writes(
             &folded.writer(),
             jojobot_domain::clock::Clock::Real,
-            &store.heartbeat_home(),
+            &home,
         );
         let known = reads
             .list_entities(None)
@@ -643,7 +617,7 @@ impl TestStore {
         );
         TestStore {
             folded,
-            store,
+            home,
             reads,
             writes,
             mail,

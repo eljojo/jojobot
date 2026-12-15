@@ -6,13 +6,11 @@
 //! **A test binary of its own.** `boot_store` seeds the process-wide kind set on
 //! success, and a case running beside this one would see it already loaded.
 
-use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{Scratch, free_port};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+use jojobot_domain::memory::{EntityId, NewEntity};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_boot_over_memory_rows_with_no_claims_import_stops_and_names_the_rows() {
@@ -24,7 +22,6 @@ async fn a_boot_over_memory_rows_with_no_claims_import_stops_and_names_the_rows(
     // An old-shape store: a thing and a claim in the memory tables, no claims event.
     let mut seeding = Dolt::start(&path, port).await.expect("the store comes up");
     migrate::run(seeding.pool()).await.expect("the schema");
-    let memory = DoltMemory::open(seeding.pool().clone());
     let homer = EntityId("person:homer".to_string());
     jojobot_adapters::testing::legacy::seed_entity_rows(
         seeding.pool(),
@@ -32,14 +29,15 @@ async fn a_boot_over_memory_rows_with_no_claims_import_stops_and_names_the_rows(
     )
     .await
     .expect("the legacy entity row is seeded");
-    memory
-        .seed_capture(NewFact::about(homer, "likes donuts", date(2026, 9, 2)))
-        .await
-        .expect("capture")
-        .written()
-        .expect("not blocked");
+    sqlx::query(
+        "INSERT INTO fact (entity, id, content, provenance, standing, status, recorded_at)
+         VALUES (?, 'f1', 'likes donuts', 'inference', 'open', 'active', '2026-09-02')",
+    )
+    .bind(homer.as_str())
+    .execute(seeding.pool())
+    .await
+    .expect("the legacy claim row is seeded");
     seeding.stop().await;
-    drop(memory);
 
     let refused = match jojobot::wiring::boot_store(&path, port, Clock::Real).await {
         Ok(_) => panic!("a boot over memory rows with no claims import must stop"),

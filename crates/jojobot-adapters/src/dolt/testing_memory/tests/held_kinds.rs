@@ -11,9 +11,8 @@ async fn an_admission_asks_the_kinds_the_state_holds_and_not_the_table() {
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let begun = crate::testing::TestStore::open(&pool).await;
-    let store = begun.store.clone();
-    let memory = begun.into_folded();
+    let memory = crate::testing::TestStore::open(&pool).await.into_folded();
+    let store = DoltMemory::open(pool.clone());
     let writer = memory.writer();
     let seam = writer.seam().expect("the log is open");
     let events = seam.read_claims(|state| {

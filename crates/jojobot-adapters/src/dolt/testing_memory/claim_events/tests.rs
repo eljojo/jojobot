@@ -67,17 +67,16 @@ struct Store {
 
 async fn store_world(name: &str) -> (Scratch, Dolt, Store, Writer, sqlx::MySqlPool) {
     let (scratch, server, memory, writer, pool) = world(name).await;
-    let home = std::sync::Arc::new(memory.heartbeat_home());
-    let folded = std::sync::Arc::new(
-        crate::fold::Folded::new(std::sync::Arc::new(memory)).with_writer(writer.clone()),
-    );
+    let home = memory.heartbeat_home();
+    let folded =
+        std::sync::Arc::new(crate::fold::Folded::new(home.clone()).with_writer(writer.clone()));
     let store = Store {
         writes: jojobot_domain::log::claims::Writes::over_log(
             writer.write_port(),
             jojobot_domain::clock::Clock::Real,
         )
         .serialised_by(writer.serial())
-        .with_lease_home(home),
+        .with_lease_home(std::sync::Arc::new(home)),
         reads: folded.reads(),
         _folded: folded,
     };

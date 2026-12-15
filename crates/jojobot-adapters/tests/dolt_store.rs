@@ -321,7 +321,7 @@ mod state_links;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
+use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
@@ -1703,13 +1703,6 @@ async fn an_edit_does_not_re_stamp_the_claims_own_moment() {
 /// **A folded value's backing carries the note the record it came from
 /// carries.**
 ///
-/// 🚨 **The real store answers this over a DIFFERENT path from the double.**
-/// `DoltMemory` overrides `backing` and folds `KeyWrite`s read off a join; a
-/// store with no override walks `FieldWrite`s instead. **Both produce a
-/// `FieldBacking` and only one of them is exercised by any in-process case**,
-/// so a note that reached the second and not the first would be invisible
-/// everywhere but production.
-///
 /// **Both halves**, because a build that always emits the note satisfies the
 /// positive on its own.
 #[tokio::test]
@@ -1798,8 +1791,7 @@ async fn a_store_acting_out_a_day_stamps_that_day() {
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
     let day = || jojobot_domain::clock::Clock::stating(JUNE.parse().expect("a day"));
-    let dolt = Arc::new(DoltMemory::open(pool.clone()).on_clock(day()).journaled());
-    let opened = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let opened = jojobot_adapters::testing::TestStore::open(&pool).await;
     let reads = opened.reads.clone();
     let memory = {
         let mut kept = opened;
@@ -2698,13 +2690,6 @@ async fn latest_write_wins(survivor_day: i8, duplicate_day: i8, holds: &str) {
     // A writer stamps on the day its clock states, and two writers cannot hold the
     // log at once: the survivor's writer is shut down before the duplicate's opens.
     let clock = |day: i8| jojobot_domain::clock::Clock::stating(date(2026, 8, day));
-    let on = |day: i8| {
-        std::sync::Arc::new(
-            DoltMemory::open(pool.clone())
-                .on_clock(clock(day))
-                .journaled(),
-        )
-    };
     let duplicate = EntityId("thing:contract-links-duplicate".into());
     let survivor = EntityId("thing:contract-links-survivor".into());
     let write_status = async |memory: &TestStore, id: &EntityId, value: &str| {
@@ -2722,8 +2707,7 @@ async fn latest_write_wins(survivor_day: i8, duplicate_day: i8, holds: &str) {
             .expect("the claim lands");
     };
     {
-        let mut survivors =
-            jojobot_adapters::testing::TestStore::over(&pool, on(survivor_day)).await;
+        let mut survivors = jojobot_adapters::testing::TestStore::open(&pool).await;
         survivors.writes = survivors.at(clock(survivor_day));
         for (id, name) in [(&survivor, "Survivor"), (&duplicate, "Duplicate")] {
             survivors
@@ -2736,7 +2720,7 @@ async fn latest_write_wins(survivor_day: i8, duplicate_day: i8, holds: &str) {
         }
         write_status(&survivors, &survivor, "now").await;
     }
-    let mut survivors = jojobot_adapters::testing::TestStore::over(&pool, on(duplicate_day)).await;
+    let mut survivors = jojobot_adapters::testing::TestStore::open(&pool).await;
     survivors.writes = survivors.at(clock(duplicate_day));
     write_status(&survivors, &duplicate, "done").await;
 
@@ -3412,15 +3396,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     .expect("the log begins");
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(&pool, &first_build)
         .await;
-    let before = jojobot_adapters::testing::TestStore::over_begun_log(
-        &pool,
-        Arc::new(
-            DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(first_build),
-        ),
-    )
-    .await;
+    let before = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     let named = EntityId("view:loops".into());
     before
         .writes
@@ -3456,15 +3432,7 @@ async fn an_upgrade_that_renames_a_shipped_record_leaves_the_operators_name_on_t
     .expect("the log begins");
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(&pool, &second_build)
         .await;
-    let after = jojobot_adapters::testing::TestStore::over_begun_log(
-        &pool,
-        Arc::new(
-            DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(second_build),
-        ),
-    )
-    .await;
+    let after = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     let listed = after.reads.list_entities(None).await.expect("lists");
     let name_of = |handle: &str| {
         listed
@@ -3507,15 +3475,7 @@ async fn a_sets_only_edit_of_a_still_supplied_record_lands_over_the_real_store()
     .await
     .expect("the log begins");
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log_supplying(&pool, &provisions).await;
-    let served = jojobot_adapters::testing::TestStore::over_begun_log(
-        &pool,
-        Arc::new(
-            DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(provisions),
-        ),
-    )
-    .await;
+    let served = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     let handle = EntityId("view:loops".into());
     let claim = jojobot_domain::memory::NewFact {
         sets: ["note_9".to_string()].into(),
@@ -3647,16 +3607,7 @@ async fn a_name_and_aliases_set_on_a_supplied_record_are_served_back_over_the_re
 
     // A stack opened afresh on the same database, as a restart opens one.
     drop(served);
-    let provisions = jojobot_adapters::testing::overlay_contract::supplied();
-    let again = jojobot_adapters::testing::TestStore::over_begun_log(
-        &pool,
-        Arc::new(
-            DoltMemory::open(pool.clone())
-                .journaled()
-                .knowing(provisions),
-        ),
-    )
-    .await;
+    let again = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     assert_eq!(
         wears(again.reads.list_entities(None).await.expect("lists")),
         wanted,
@@ -4117,7 +4068,10 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
     // store, which lays the home over the claim itself, so the lease is read with
     // `image_field`, which answers from the State alone.
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
-    let folded = Folded::new(Arc::new(DoltMemory::open(pool.clone()).journaled()));
+    let folded = Folded::new(HeartbeatHome::open(
+        pool.clone(),
+        jojobot_domain::clock::Clock::Real,
+    ));
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
     folded.rebuild().await.expect("the fold fills");
     folded
@@ -4146,7 +4100,7 @@ async fn a_restart_serves_the_lease_of_a_renewed_role_merged_into_another() {
 /// **The real heartbeat home, but one read of the whole home fails once the case arms it**,
 /// and every other read answers.
 struct HomeReadFailsOnce {
-    home: jojobot_adapters::dolt::memory::lease_note::HeartbeatHome,
+    home: HeartbeatHome,
     armed: std::sync::atomic::AtomicBool,
 }
 
@@ -4185,7 +4139,7 @@ async fn a_fill_after_a_failed_heartbeat_read_serves_the_renewed_lease() {
     booted(&pool).await;
     let memory = TestStore::open(&pool).await;
     let flaky = Arc::new(HomeReadFailsOnce {
-        home: memory.store.heartbeat_home(),
+        home: memory.home.clone(),
         armed: std::sync::atomic::AtomicBool::new(false),
     });
     let served = ServedState::new(memory.writer(), flaky.clone());

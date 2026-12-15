@@ -1,10 +1,7 @@
 //! A claim whose merge recorded no mapping is served from its retained log history.
 
-use std::sync::Arc;
-
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database};
 use jojobot_domain::memory::{EntityId, FactAddress, NewEntity, NewFact, Provenance};
@@ -117,8 +114,7 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     jojobot_adapters::testing::plant_claim_event(&pool, "stray-claim", &stray_event).await;
     drop(fixture);
     let stray = FactAddress::new(gone.clone(), jojobot_domain::memory::FactId("f9".into()));
-    let store = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let folded = jojobot_adapters::testing::TestStore::over_begun_log(&pool, store.clone())
+    let folded = jojobot_adapters::testing::TestStore::over_begun_log(&pool)
         .await
         .into_folded();
     folded.rebuild().await.expect("the fold loads");

@@ -68,14 +68,7 @@ async fn a_boot_loads_a_kind_a_caller_declared_before_it_reads_a_thing_of_it() {
         .await
         .expect("the preceding release kind event");
     {
-        let world = jojobot_adapters::testing::TestStore::over_begun_log(
-            seeding.pool(),
-            Arc::new(
-                jojobot_adapters::dolt::memory::DoltMemory::open(seeding.pool().clone())
-                    .journaled(),
-            ),
-        )
-        .await;
+        let world = jojobot_adapters::testing::TestStore::over_begun_log(seeding.pool()).await;
         world
             .writes
             .add_entity(NewEntity::new(

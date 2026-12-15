@@ -650,7 +650,8 @@ use jojobot_domain::memory::{
 #[derive(Clone)]
 pub struct Folded {
     writer: crate::writer::Writer,
-    inner: Arc<crate::dolt::memory::DoltMemory>,
+    /// The home the renewals of a role are kept in, which the fold lays over the State.
+    home: crate::dolt::lease_note::HeartbeatHome,
     /// **Set once a [`rebuild`](Folded::rebuild) has filled the fold**, and dropped by a
     /// refresh that failed; `None` sends every read to the store. The fold holds no copy
     /// of what the claims State answers: this is the mark that the State is the answer.

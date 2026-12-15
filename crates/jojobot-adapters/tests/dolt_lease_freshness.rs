@@ -2,10 +2,7 @@
 //! renewal is no event (rule 743): State can still hold the moment of the claim.
 //! Admission must check the newer renewal on the home before a rival can take it.
 
-use std::sync::Arc;
-
 use jiff::civil::date;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{booted, shared_database};
 use jojobot_domain::log::claims::lease_home::LeaseHome;
@@ -80,8 +77,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         .expect("the State reads");
     assert_eq!(claimed_in_state, claimed.to_string());
     memory
-        .store
-        .heartbeat_home()
+        .home
         .keep(&key, &renewed_at.to_string())
         .await
         .expect("the heartbeat home keeps the renewal");
@@ -118,8 +114,7 @@ async fn a_rival_cannot_take_a_role_whose_renewal_the_state_was_never_told_of() 
         .expect("the State reads");
     assert_eq!(held, "delta", "a refused claim lands nothing");
     memory
-        .store
-        .heartbeat_home()
+        .home
         .keep(&key, &claimed.to_string())
         .await
         .expect("the home now holds an expired renewal");
@@ -201,11 +196,7 @@ async fn a_role_live_at_a_restart_with_no_heartbeat_row_refuses_a_rival() {
     drop(before_writes);
     drop(before);
     drop(before_writer);
-    let after = jojobot_adapters::testing::TestStore::over_begun_log(
-        &pool,
-        Arc::new(DoltMemory::open(pool.clone()).journaled()),
-    )
-    .await;
+    let after = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     let after_writes = after.writes.clone();
     let rival = after_writes
         .capture(NewFact {
@@ -300,11 +291,7 @@ async fn a_role_with_a_heartbeat_row_and_an_old_claim_refuses_a_rival_after_a_re
     drop(before_writes);
     drop(before);
     drop(before_writer);
-    let after = jojobot_adapters::testing::TestStore::over_begun_log(
-        &pool,
-        Arc::new(DoltMemory::open(pool.clone()).journaled()),
-    )
-    .await;
+    let after = jojobot_adapters::testing::TestStore::over_begun_log(&pool).await;
     let after_writes = after.writes.clone();
     after
         .load_leases()
@@ -334,8 +321,7 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
     let memory_writes = memory.writes.clone();
     let bot = EntityId("bot:contract-lease-holder".into());
     memory_writes
@@ -388,7 +374,7 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
         .await
         .expect("the version rows are taken out");
 
-    let kept = jojobot_adapters::served_state::LeaseSource::renewals(&dolt.heartbeat_home())
+    let kept = jojobot_adapters::served_state::LeaseSource::renewals(&memory.home.clone())
         .await
         .expect("the renewals are read");
     assert_eq!(kept.len(), 1, "one renewal: {kept:?}");
@@ -409,8 +395,7 @@ async fn a_renewal_leaves_the_version_rows_of_the_role_as_they_were() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
     let memory_writes = memory.writes.clone();
     let bot = EntityId("bot:contract-lease-holder".into());
     memory_writes
@@ -484,8 +469,7 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_a_version_row() {
         .expect("a database of this case's own");
     migrate::run(&pool).await.expect("the schema");
     booted(&pool).await;
-    let dolt = Arc::new(DoltMemory::open(pool.clone()).journaled());
-    let memory = jojobot_adapters::testing::TestStore::over(&pool, dolt.clone()).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
     let memory_writes = memory.writes.clone();
     let role = EntityId("role:contract-lease-stamp".into());
     memory_writes
@@ -519,7 +503,7 @@ async fn the_heartbeat_home_keeps_a_renewal_in_place_without_a_version_row() {
     };
     let before = versions().await;
 
-    let home = dolt.heartbeat_home();
+    let home = memory.home.clone();
     let moment = jiff::Timestamp::now().to_string();
     home.keep_in_place(&EntityId(key.clone()), &role, &moment, None)
         .await

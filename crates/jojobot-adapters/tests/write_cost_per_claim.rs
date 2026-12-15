@@ -17,12 +17,10 @@ use std::time::Instant;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::IndexedMemory;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
-use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, Fact, FactPatch, FactStatus, Guarded, NewEntity, NewFact,
     Provenance, guard,
@@ -211,14 +209,8 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
     // time, and the new store opens its ledgers on the log that is already begun.
     drop(memory_store);
     drop(seed);
-    let supplied = Provisions::new(Vec::new());
-    let provisioned: Arc<DoltMemory> = Arc::new(
-        DoltMemory::open(counter.clone())
-            .journaled()
-            .knowing(supplied),
-    );
     let folded = Arc::new(
-        jojobot_adapters::testing::TestStore::over_begun_log(&counter, provisioned)
+        jojobot_adapters::testing::TestStore::over_begun_log(&counter)
             .await
             .into_folded(),
     );

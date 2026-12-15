@@ -7,7 +7,7 @@ use crate::testing::{Scratch, free_port, migrated_database};
 
 #[tokio::test]
 async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
-    use crate::{dolt::memory::DoltMemory, served_state::ServedState};
+    use crate::{dolt::lease_note::HeartbeatHome, served_state::ServedState};
     use jojobot_domain::memory::testing::contract::state;
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -93,17 +93,13 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     .await;
     let source = sqlx::mysql::MySqlPoolOptions::new()
         .connect_lazy_with((*pool.connect_options()).clone().port(port));
-    let served = DoltMemory::open(source.clone()).journaled();
+    let home = HeartbeatHome::open(source.clone(), jojobot_domain::clock::Clock::Real);
     let writer = crate::writer::Writer::default();
-    let image = ServedState::new(writer.clone(), Arc::new(served.heartbeat_home()));
+    let image = ServedState::new(writer.clone(), Arc::new(home.clone()));
     crate::testing::open_seam(&writer, &source).await;
     image.rebuild().await.expect("published rail");
     let reads = image.reads();
-    let writes = crate::follower::served_writes(
-        &writer,
-        jojobot_domain::clock::Clock::Real,
-        &served.heartbeat_home(),
-    );
+    let writes = crate::follower::served_writes(&writer, jojobot_domain::clock::Clock::Real, &home);
     let folded = crate::search::IndexedMemory::over_reads(reads.clone(), writer.clone())
         .expect("the production search decorator");
     folded.rebuild().await.expect("published index");
@@ -163,7 +159,7 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
 /// process could not write.
 #[tokio::test]
 async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writer() {
-    use crate::{dolt::memory::DoltMemory, served_state::ServedState};
+    use crate::{dolt::lease_note::HeartbeatHome, served_state::ServedState};
     use jojobot_domain::memory::testing::contract::state;
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
@@ -174,14 +170,14 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     let pool = migrated_database(&server, "fence_drop")
         .await
         .expect("schema");
-    let native = Arc::new(DoltMemory::open(pool.clone()).journaled());
+    let home = HeartbeatHome::open(pool.clone(), jojobot_domain::clock::Clock::Real);
     crate::testing::TestStore::open(&pool).await;
     let date = jiff::civil::date(2026, 9, 1);
     let id = EntityId("topic:alpha".into());
 
     let first = crate::writer::Writer::default();
     crate::testing::open_seam(&first, &pool).await;
-    let image = ServedState::new(first.clone(), Arc::new(native.heartbeat_home()));
+    let image = ServedState::new(first.clone(), Arc::new(home.clone()));
     image.rebuild().await.expect("published rail");
     let indexed = crate::search::IndexedMemory::over_reads(image.reads(), first.clone())
         .expect("the production search decorator");
@@ -227,7 +223,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
 
     let second = crate::writer::Writer::default();
     crate::testing::open_seam(&second, &pool).await;
-    let fresh = ServedState::new(second.clone(), Arc::new(native.heartbeat_home()));
+    let fresh = ServedState::new(second.clone(), Arc::new(home.clone()));
     fresh.rebuild().await.expect("published rail");
     let writes = jojobot_domain::log::claims::Writes::over_log(
         second.write_port(),

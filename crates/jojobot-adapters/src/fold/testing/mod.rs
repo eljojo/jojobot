@@ -43,7 +43,8 @@ use jojobot_domain::memory::{
 #[derive(Clone)]
 pub struct Folded {
     writer: crate::writer::Writer,
-    inner: Arc<crate::dolt::memory::DoltMemory>,
+    /// The home the renewals of a role are kept in, which the fold lays over the State.
+    home: crate::dolt::lease_note::HeartbeatHome,
     /// **Set once a [`rebuild`](Folded::rebuild) has filled the fold**, and dropped by a
     /// refresh that failed; `None` sends every read to the store. The fold holds no copy
     /// of what the claims State answers: this is the mark that the State is the answer.
@@ -99,10 +100,10 @@ impl Folded {
     /// filled by [`rebuild`](Folded::rebuild), separately, so a store that is
     /// not reachable yet cannot stop the wrap itself from succeeding. Every
     /// read answers correctly before a rebuild: it goes to the store.
-    pub fn new(inner: Arc<crate::dolt::memory::DoltMemory>) -> Self {
+    pub fn new(home: crate::dolt::lease_note::HeartbeatHome) -> Self {
         Folded {
             writer: crate::writer::Writer::default(),
-            inner,
+            home,
             filled: Arc::new(AtomicBool::new(false)),
             leases_stale: Arc::new(AtomicBool::new(false)),
             lease_retry: Arc::new(LeaseRetry::default()),
@@ -239,7 +240,8 @@ impl Folded {
     }
 
     async fn load_leases_in_the_job(&self) -> Result<(), MemoryError> {
-        match crate::writer::sql::reading(Box::pin(self.inner.lease_renewals())).await {
+        use crate::served_state::LeaseSource;
+        match crate::writer::sql::reading(self.home.renewals()).await {
             Ok(renewals) => {
                 let _ = self.claims(|state| {
                     state.load_leases(

@@ -6,7 +6,6 @@
 //! table, because the table is what a history read is built on.
 
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database, shared_database};
 use jojobot_domain::memory::{EntityId, EntityPatch, NewEntity};
@@ -49,12 +48,11 @@ async fn versions(reads: &jojobot_domain::log::claims::Reads, handle: &str) -> V
 
 async fn log_handles(
     pool: &sqlx::MySqlPool,
-    store: DoltMemory,
 ) -> (
     jojobot_domain::log::claims::Writes,
     jojobot_domain::log::claims::Reads,
 ) {
-    let folded = jojobot_adapters::testing::TestStore::over(pool, std::sync::Arc::new(store)).await;
+    let folded = jojobot_adapters::testing::TestStore::open(pool).await;
     let writes = jojobot_domain::log::claims::Writes::over_log(
         folded.writer().write_port(),
         jojobot_domain::clock::Clock::Real,
@@ -91,7 +89,7 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let (writer, memory) = log_handles(&pool, DoltMemory::open(pool.clone())).await;
+    let (writer, memory) = log_handles(&pool).await;
     let handcart = EntityId("thing:handcart".into());
     writer
         .add_entity(NewEntity {
@@ -196,7 +194,7 @@ async fn each_write_of_an_entity_keeps_its_whole_row_and_the_earlier_ones_stay()
 /// **A store with the pre-snapshot shape, a handle freed by a rename and taken by
 /// a new thing.** The rows an older build appended name no badge, so the table
 /// cannot say which thing they belong to; the former-handle table can.
-async fn store_with_old_rows(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, DoltMemory) {
+async fn store_with_old_rows(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool) {
     let scratch = Scratch(jojobot_adapters::testing::scratch_path(&format!(
         "jojobot-freed-handle-{name}"
     )));
@@ -208,8 +206,7 @@ async fn store_with_old_rows(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, Dol
         .await
         .expect("a database of its own");
     migrate::run(&pool).await.expect("the schema");
-    let memory = DoltMemory::open(pool.clone());
-    (scratch, store, pool, memory)
+    (scratch, store, pool)
 }
 
 /// The same creation over the verbs of the log.
@@ -230,7 +227,7 @@ async fn on_log(memory: &jojobot_domain::log::claims::Writes, handle: &str, name
 /// thing that wears that handle today.
 #[tokio::test]
 async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_is_reused() {
-    let (_scratch, mut store, pool, _memory) = store_with_old_rows("survivor").await;
+    let (_scratch, mut store, pool) = store_with_old_rows("survivor").await;
     let folded_store = jojobot_adapters::testing::TestStore::open(&pool)
         .await
         .into_folded();

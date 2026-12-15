@@ -727,7 +727,6 @@ fn parse_stamp(stamp: Option<String>, entity: &str) -> Option<jiff::Timestamp> {
 mod claim_events;
 #[cfg(test)]
 mod entity_events_tests;
-mod fold_reads;
 mod key_trails;
 mod link_rule;
 #[cfg(any(test, feature = "testing"))]

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::dolt::memory::DoltMemory;
+use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
@@ -73,10 +73,10 @@ async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_an
 }
 
 /// **The served State over the real store, loaded from its log and heartbeat home.**
-async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, ServedState) {
+async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, ServedState) {
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let store = world.store.clone();
-    let folded = ServedState::new(world.writer(), Arc::new(store.heartbeat_home()));
+    let home = world.home.clone();
+    let folded = ServedState::new(world.writer(), Arc::new(home.clone()));
     folded
         .load_leases()
         .await
@@ -115,7 +115,7 @@ async fn loaded(pool: sqlx::MySqlPool) -> (Arc<DoltMemory>, ServedState) {
     )
     .await
     .expect("the shipped declarations reach the log");
-    (store, folded)
+    (home, folded)
 }
 
 #[tokio::test]
@@ -128,7 +128,7 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
         .await
         .expect("a database");
     migrate::run(&pool).await.expect("the schema");
-    let (store, folded) = loaded(pool.clone()).await;
+    let (home, folded) = loaded(pool.clone()).await;
     let job = jojobot_domain::log::claims::job::test_job(&jojobot_domain::actor::Actor::System(
         "jojobot".into(),
     ));
@@ -138,7 +138,7 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     let writes = jojobot_adapters::follower::served_writes(
         &writer,
         jojobot_domain::clock::Clock::Real,
-        &store.heartbeat_home(),
+        &home,
     );
     Box::pin(jojobot_domain::log::claims::job::within(
         job,

@@ -57,7 +57,7 @@ fn at() -> Timestamp {
 /// Sabotage: reconcile the build's bare keys instead of the effective stored declaration.
 #[tokio::test]
 async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
-    use jojobot_adapters::dolt::memory::type_field_rows;
+    use jojobot_adapters::dolt::memory_boot::type_field_rows_by_key;
     use jojobot_adapters::testing::legacy::seed_declaration_rows;
     use jojobot_domain::log::ObjectId;
     use jojobot_domain::memory::types::{DeclaredType, Field, Origin, ValueType};
@@ -65,10 +65,11 @@ async fn a_kind_declaration_in_the_state_keeps_every_key_the_rows_keep() {
     // Each refresh uses the independent SQL declaration as production boot does,
     // then reads the resulting State by replaying the committed log.
     async fn refresh(pool: &sqlx::MySqlPool) -> (DeclaredType, DeclaredType) {
-        let held = type_field_rows(pool)
+        let held = type_field_rows_by_key(pool)
             .await
             .expect("the retained declarations read")
             .into_iter()
+            .map(|stored| stored.declaration)
             .find(|declaration| declaration.name == "pledge")
             .expect("the rows hold pledge")
             .normalized();
