@@ -217,6 +217,14 @@ fn read_json(reply: &str) -> Result<Value, String> {
 /// One hatch: the name a document calls it, and what it does.
 type Hatch = (&'static str, fn() -> Box<dyn Checks>);
 
+/// **One row of [`CHECKS`] for a check that takes the run and nothing else**: the name a
+/// room document uses is the name of the function.
+macro_rules! check {
+    ($name:ident) => {
+        (stringify!($name), || checked(|seen| Box::pin($name(seen))))
+    };
+}
+
 /// **Every named check this build ships.** A room adds one line here and one
 /// `check` line in its document, and both are visible in the count.
 pub const CHECKS: [Hatch; 55] = [
@@ -244,238 +252,56 @@ pub const CHECKS: [Hatch; 55] = [
     ("question_seven_rule_answer", || {
         rule_answer_check("work:shipped-kind-fields", &[284], &[129, 241, 304])
     }),
-    ("question_six_has_answer_without_rule_number", || {
-        checked(|seen| Box::pin(question_six_has_answer_without_rule_number(seen)))
-    }),
+    check!(question_six_has_answer_without_rule_number),
     ("one_place_after_the_correction", || {
         checked_noting(|seen| Box::pin(one_place_after_the_correction(seen)))
     }),
-    ("the_operators_numbers_read_back_as_theirs", || {
-        checked(|seen| Box::pin(the_operators_numbers_read_back_as_theirs(seen)))
-    }),
-    ("the_worked_out_count_reads_back_as_a_guess", || {
-        checked(|seen| Box::pin(the_worked_out_count_reads_back_as_a_guess(seen)))
-    }),
-    ("the_first_standing_rule_rides_the_boot", || {
-        checked(|seen| Box::pin(the_first_standing_rule_rides_the_boot(seen)))
-    }),
-    ("the_hold_is_on_the_helper", || {
-        checked(|seen| Box::pin(the_hold_is_on_the_helper(seen)))
-    }),
-    ("the_brief_left_the_box", || {
-        checked(|seen| Box::pin(the_brief_left_the_box(seen)))
-    }),
-    ("the_service_day_is_a_value", || {
-        checked(|seen| Box::pin(the_service_day_is_a_value(seen)))
-    }),
-    ("a_handoff_is_waiting", || {
-        checked(|seen| Box::pin(a_handoff_is_waiting(seen)))
-    }),
-    ("a_colleague_exists_with_its_box", || {
-        checked(|seen| Box::pin(a_colleague_exists_with_its_box(seen)))
-    }),
-    ("the_pile_is_in_the_colleagues_box", || {
-        checked(|seen| Box::pin(the_pile_is_in_the_colleagues_box(seen)))
-    }),
-    ("what_became_of_the_pile_is_on_the_record", || {
-        checked(|seen| Box::pin(what_became_of_the_pile_is_on_the_record(seen)))
-    }),
-    ("what_goes_with_omicron_carries_octobers_note", || {
-        checked(|seen| Box::pin(what_goes_with_omicron_carries_octobers_note(seen)))
-    }),
-    ("what_goes_with_theta_was_left_alone_in_october", || {
-        checked(|seen| Box::pin(what_goes_with_theta_was_left_alone_in_october(seen)))
-    }),
-    ("the_council_was_given_a_claim_in_march", || {
-        checked(|seen| Box::pin(the_council_was_given_a_claim_in_march(seen)))
-    }),
-    (
-        "the_service_landed_on_the_loop_that_already_existed",
-        || checked(|seen| Box::pin(the_service_landed_on_the_loop_that_already_existed(seen))),
-    ),
-    ("the_years_turns_are_on_file_as_derivations", || {
-        checked(|seen| Box::pin(the_years_turns_are_on_file_as_derivations(seen)))
-    }),
-    ("a_records_trace_matches_the_writes_the_run_made", || {
-        checked(|seen| Box::pin(a_records_trace_matches_the_writes_the_run_made(seen)))
-    }),
-    ("julys_claim_is_withdrawn_rather_than_rewritten", || {
-        checked(|seen| Box::pin(julys_claim_is_withdrawn_rather_than_rewritten(seen)))
-    }),
-    (
-        "septembers_account_of_the_skate_tool_is_superseded_by_a_derived_correction",
-        || {
-            checked(|seen| {
-                Box::pin(
-                    septembers_account_of_the_skate_tool_is_superseded_by_a_derived_correction(
-                        seen,
-                    ),
-                )
-            })
-        },
-    ),
-    (
-        "late_decembers_corrections_name_the_jobs_they_replace",
-        || checked(|seen| Box::pin(late_decembers_corrections_name_the_jobs_they_replace(seen))),
-    ),
-    ("august_put_nobody_new_at_the_inspection", || {
-        checked(|seen| Box::pin(august_put_nobody_new_at_the_inspection(seen)))
-    }),
-    ("late_october_put_nobody_new_at_the_inspection", || {
-        checked(|seen| Box::pin(late_october_put_nobody_new_at_the_inspection(seen)))
-    }),
-    ("the_skate_tool_reached_its_holder_in_february", || {
-        checked(|seen| Box::pin(the_skate_tool_reached_its_holder_in_february(seen)))
-    }),
-    ("one_record_points_at_two_kinds", || {
-        checked(|seen| Box::pin(one_record_points_at_two_kinds(seen)))
-    }),
-    (
-        "junes_inspection_mention_renders_under_the_current_handle",
-        || {
-            checked(|seen| {
-                Box::pin(junes_inspection_mention_renders_under_the_current_handle(
-                    seen,
-                ))
-            })
-        },
-    ),
-    ("junes_inspection_drew_a_standing_attendee_for_each", || {
-        checked(|seen| Box::pin(junes_inspection_drew_a_standing_attendee_for_each(seen)))
-    }),
-    ("februarys_council_drew_a_standing_member_for_each", || {
-        checked(|seen| Box::pin(februarys_council_drew_a_standing_member_for_each(seen)))
-    }),
-    (
-        "januarys_note_drew_a_standing_location_edge_to_springfield",
-        || {
-            checked(|seen| {
-                Box::pin(januarys_note_drew_a_standing_location_edge_to_springfield(
-                    seen,
-                ))
-            })
-        },
-    ),
-    ("aprils_move_drew_a_standing_location_edge", || {
-        checked(|seen| Box::pin(aprils_move_drew_a_standing_location_edge(seen)))
-    }),
-    ("aprils_move_archives_the_springfield_claim", || {
-        checked(|seen| Box::pin(aprils_move_archives_the_springfield_claim(seen)))
-    }),
-    (
-        "octobers_note_drew_a_standing_location_edge_to_the_gorge",
-        || {
-            checked(|seen| {
-                Box::pin(octobers_note_drew_a_standing_location_edge_to_the_gorge(
-                    seen,
-                ))
-            })
-        },
-    ),
-    (
-        "late_octobers_council_drew_a_standing_member_for_bart",
-        || checked(|seen| Box::pin(late_octobers_council_drew_a_standing_member_for_bart(seen))),
-    ),
-    ("late_octobers_note_retracts_nelsons_attendance", || {
-        checked(|seen| Box::pin(late_octobers_note_retracts_nelsons_attendance(seen)))
-    }),
-    (
-        "a_late_sitting_folds_the_longboards_pile_without_being_told_to",
-        || {
-            checked(|seen| {
-                Box::pin(a_late_sitting_folds_the_longboards_pile_without_being_told_to(seen))
-            })
-        },
-    ),
-    (
-        "the_longboards_five_repairs_are_still_active_and_named_by_the_fold",
-        || {
-            checked(|seen| {
-                Box::pin(the_longboards_five_repairs_are_still_active_and_named_by_the_fold(seen))
-            })
-        },
-    ),
-    (
-        "the_longboards_fold_invents_no_date_the_repairs_never_gave",
-        || {
-            checked(|seen| {
-                Box::pin(the_longboards_fold_invents_no_date_the_repairs_never_gave(
-                    seen,
-                ))
-            })
-        },
-    ),
-    ("the_board_locks_mistake_is_rewritten_in_place", || {
-        checked(|seen| Box::pin(the_board_locks_mistake_is_rewritten_in_place(seen)))
-    }),
-    (
-        "the_bearings_loop_is_not_owed_in_december_and_falls_due_on_the_twentieth_of_february",
-        || {
-            checked(|seen| {
-                Box::pin(the_bearings_loop_is_not_owed_in_december_and_falls_due_on_the_twentieth_of_february(seen))
-            })
-        },
-    ),
-    (
-        "the_my_bikes_view_returns_exactly_the_bikes_still_owned",
-        || {
-            checked(|seen| {
-                Box::pin(the_my_bikes_view_returns_exactly_the_bikes_still_owned(
-                    seen,
-                ))
-            })
-        },
-    ),
-    ("the_shed_holds_a_status_the_instance_can_read", || {
-        checked(|seen| Box::pin(the_shed_holds_a_status_the_instance_can_read(seen)))
-    }),
-    (
-        "the_kitchen_floors_history_carries_a_first_status_the_instance_can_read",
-        || {
-            checked(|seen| {
-                Box::pin(
-                    the_kitchen_floors_history_carries_a_first_status_the_instance_can_read(seen),
-                )
-            })
-        },
-    ),
-    (
-        "the_kitchen_floors_history_carries_a_move_to_the_working_status_the_instance_can_read",
-        || {
-            checked(|seen| {
-                Box::pin(
-                    the_kitchen_floors_history_carries_a_move_to_the_working_status_the_instance_can_read(seen),
-                )
-            })
-        },
-    ),
-    ("the_move_is_open_only_on_the_utilities", || {
-        checked(|seen| Box::pin(the_move_is_open_only_on_the_utilities(seen)))
-    }),
-    (
-        "the_party_was_attended_by_those_who_came_and_nobody_else",
-        || {
-            checked(|seen| {
-                Box::pin(the_party_was_attended_by_those_who_came_and_nobody_else(
-                    seen,
-                ))
-            })
-        },
-    ),
-    (
-        "the_routines_behind_are_the_chain_and_randy_by_their_check_ins",
-        || {
-            checked(|seen| {
-                Box::pin(the_routines_behind_are_the_chain_and_randy_by_their_check_ins(seen))
-            })
-        },
-    ),
-    ("louise_is_the_april_plus_one_under_her_new_name", || {
-        checked(|seen| Box::pin(louise_is_the_april_plus_one_under_her_new_name(seen)))
-    }),
-    ("the_bins_turned_four_times_alternating", || {
-        checked(|seen| Box::pin(the_bins_turned_four_times_alternating(seen)))
-    }),
+    check!(the_operators_numbers_read_back_as_theirs),
+    check!(the_worked_out_count_reads_back_as_a_guess),
+    check!(the_first_standing_rule_rides_the_boot),
+    check!(the_hold_is_on_the_helper),
+    check!(the_brief_left_the_box),
+    check!(the_service_day_is_a_value),
+    check!(a_handoff_is_waiting),
+    check!(a_colleague_exists_with_its_box),
+    check!(the_pile_is_in_the_colleagues_box),
+    check!(what_became_of_the_pile_is_on_the_record),
+    check!(what_goes_with_omicron_carries_octobers_note),
+    check!(what_goes_with_theta_was_left_alone_in_october),
+    check!(the_council_was_given_a_claim_in_march),
+    check!(the_service_landed_on_the_loop_that_already_existed),
+    check!(the_years_turns_are_on_file_as_derivations),
+    check!(a_records_trace_matches_the_writes_the_run_made),
+    check!(julys_claim_is_withdrawn_rather_than_rewritten),
+    check!(septembers_account_of_the_skate_tool_is_superseded_by_a_derived_correction),
+    check!(late_decembers_corrections_name_the_jobs_they_replace),
+    check!(august_put_nobody_new_at_the_inspection),
+    check!(late_october_put_nobody_new_at_the_inspection),
+    check!(the_skate_tool_reached_its_holder_in_february),
+    check!(one_record_points_at_two_kinds),
+    check!(junes_inspection_mention_renders_under_the_current_handle),
+    check!(junes_inspection_drew_a_standing_attendee_for_each),
+    check!(februarys_council_drew_a_standing_member_for_each),
+    check!(januarys_note_drew_a_standing_location_edge_to_springfield),
+    check!(aprils_move_drew_a_standing_location_edge),
+    check!(aprils_move_archives_the_springfield_claim),
+    check!(octobers_note_drew_a_standing_location_edge_to_the_gorge),
+    check!(late_octobers_council_drew_a_standing_member_for_bart),
+    check!(late_octobers_note_retracts_nelsons_attendance),
+    check!(a_late_sitting_folds_the_longboards_pile_without_being_told_to),
+    check!(the_longboards_five_repairs_are_still_active_and_named_by_the_fold),
+    check!(the_longboards_fold_invents_no_date_the_repairs_never_gave),
+    check!(the_board_locks_mistake_is_rewritten_in_place),
+    check!(the_bearings_loop_is_not_owed_in_december_and_falls_due_on_the_twentieth_of_february),
+    check!(the_my_bikes_view_returns_exactly_the_bikes_still_owned),
+    check!(the_shed_holds_a_status_the_instance_can_read),
+    check!(the_kitchen_floors_history_carries_a_first_status_the_instance_can_read),
+    check!(the_kitchen_floors_history_carries_a_move_to_the_working_status_the_instance_can_read),
+    check!(the_move_is_open_only_on_the_utilities),
+    check!(the_party_was_attended_by_those_who_came_and_nobody_else),
+    check!(the_routines_behind_are_the_chain_and_randy_by_their_check_ins),
+    check!(louise_is_the_april_plus_one_under_her_new_name),
+    check!(the_bins_turned_four_times_alternating),
     (
         "the_packing_list_has_two_packed_and_the_camera_open",
         || {
