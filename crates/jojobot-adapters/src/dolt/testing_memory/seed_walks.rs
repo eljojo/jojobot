@@ -235,8 +235,6 @@ impl DoltMemory {
     }
 }
 
-impl DoltMemory {}
-
 impl DoltMemory {
     /// **Which thing wore `forwarded` at the fold's own moment**: the newest
     /// write of the folded row ([`Moment::Folded`]).

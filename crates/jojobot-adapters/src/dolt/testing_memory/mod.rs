@@ -723,9 +723,8 @@ fn parse_stamp(stamp: Option<String>, entity: &str) -> Option<jiff::Timestamp> {
     }
 }
 
-mod ages;
+#[cfg(test)]
 mod claim_events;
-mod entity_admit;
 #[cfg(test)]
 mod entity_events_tests;
 mod fold_reads;
@@ -734,12 +733,10 @@ mod link_rule;
 #[cfg(any(test, feature = "testing"))]
 #[path = "seed_numbered.rs"]
 mod numbered;
-mod rename_rows;
 #[cfg(test)]
 mod rename_rows_tests;
 #[cfg(test)]
 mod row_writer_tests;
-mod scans;
 #[cfg(any(test, feature = "testing"))]
 mod seed_rows;
 #[cfg(test)]
@@ -758,8 +755,6 @@ mod tests;
 mod walks;
 mod write_origin;
 mod writer;
-
-impl DoltMemory {}
 
 #[cfg(any(test, feature = "testing"))]
 mod seed_readers;
