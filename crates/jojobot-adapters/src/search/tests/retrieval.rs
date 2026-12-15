@@ -1589,3 +1589,47 @@ async fn an_edge_filter_beats_a_prose_mention() {
         "got {hits:?}"
     );
 }
+
+#[test]
+fn related_uses_rare_active_words_only() {
+    let fair = "event:wagstaff-fair";
+    let college = "org:quahog-community-college";
+    for (word, copies, active, archived, expected) in [
+        ("certificate", 1, true, false, 1),
+        ("certificate", 0, true, false, 0),
+        ("certificate", 4, true, false, 0),
+        ("certificate", 1, false, false, 0),
+        ("certificate", 1, true, true, 0),
+    ] {
+        let mut scans = vec![scan(
+            "fair",
+            entity(fair, "Wagstaff Fair"),
+            "",
+            vec![fact(fair, "f1", word, date(2026, 4, 1))],
+        )];
+        for (n, id) in [college, "person:alpha", "person:beta", "person:gamma"]
+            .into_iter()
+            .take(copies)
+            .enumerate()
+        {
+            let mut claim = fact(id, "f1", word, date(2026, 6, 1));
+            if !active {
+                claim.status = FactStatus::Archived;
+            }
+            let mut target = entity(id, "Alpha");
+            if archived {
+                target.archived = Some(Archived {
+                    reason: "a mistaken write".into(),
+                    at: jiff::Timestamp::constant(1_780_000_000, 0),
+                });
+            }
+            scans.push(scan(&format!("doc-{n}"), target, "", vec![claim]));
+        }
+        let index = index_of(scans);
+        let hits = index.related(&EntityId(fair.into())).unwrap();
+        assert_eq!(hits.len(), expected, "copies={copies} active={active}");
+        if expected == 1 {
+            assert_eq!(hits[0].id.as_str(), college);
+        }
+    }
+}

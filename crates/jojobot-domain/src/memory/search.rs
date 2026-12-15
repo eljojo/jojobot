@@ -709,6 +709,10 @@ impl Behind {
 /// scan; it is I/O, and the port says so.
 #[async_trait::async_trait]
 pub trait Search: Send + Sync {
+    /// Unlinked things whose active words resemble one named subject.
+    async fn related(&self, _: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
+        Ok(Vec::new())
+    }
     /// Match using the projection's vocabulary; choosing the passage is domain policy.
     fn excerpt(&self, fact: &Fact, query: &str) -> String {
         excerpt::of_fact(fact, |text| excerpt::literal_matches(text, query))

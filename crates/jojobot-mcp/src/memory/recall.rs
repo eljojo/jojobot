@@ -4007,6 +4007,20 @@ impl Jojobot {
         }
         let mut versions = std::collections::BTreeMap::new();
         versions_of(&found, &mut versions);
+        if let (Some(_), None, None) = (&args.subject, &args.view, &query.follow)
+            && let [one] = found.as_slice()
+        {
+            match self.search.related(&one.entity.id).await {
+                Ok(related) if !related.is_empty() => {
+                    body["related"] = related
+                        .iter()
+                        .map(|e| serde_json::json!({"id": e.id, "name": e.name}))
+                        .collect();
+                }
+                Ok(_) => {}
+                Err(e) => return memory_declined("recall", e),
+            }
+        }
         let mut answer = Answer::new(body, notes).with_fit(move |answer, budget, taught| {
             let mut setting = setting;
             setting.budget = budget;

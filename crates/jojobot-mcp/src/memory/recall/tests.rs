@@ -3813,3 +3813,55 @@ async fn a_named_rhythm_still_lacks_optional_type_keys() {
         "optional keys still lack: {asked}"
     );
 }
+
+#[tokio::test]
+async fn recall_related_finds_the_unlinked_certificate_course() {
+    let jojobot = crate::harness::handler_indexed();
+    let sid = writing_as(&jojobot);
+    for (id, words) in [
+        (
+            "event:wagstaff-fair",
+            "still need the food-handling certificate",
+        ),
+        (
+            "org:quahog-community-college",
+            "the certificate course takes six weeks",
+        ),
+    ] {
+        ensure(&jojobot, id).await;
+        capture_ok(
+            &jojobot,
+            CaptureArgs {
+                sid: Some(sid.clone()),
+                ..capture_args(id, words)
+            },
+        )
+        .await;
+    }
+    let args = || RecallArgs {
+        sid: Some(sid.clone()),
+        ..recall_args("event:wagstaff-fair")
+    };
+    let body = recall_json(&jojobot, args()).await;
+    assert_eq!(
+        body["related"][0]["id"], "org:quahog-community-college",
+        "{body}"
+    );
+    assert!(
+        body["related"][0]["name"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        "{body}"
+    );
+    capture_ok(
+        &jojobot,
+        CaptureArgs {
+            sid: Some(sid.clone()),
+            refs: Some(vec!["org:quahog-community-college".into()]),
+            ..capture_args("event:wagstaff-fair", "course details")
+        },
+    )
+    .await;
+    let body = recall_json(&jojobot, args()).await;
+    assert!(body.get("related").is_none(), "already linked: {body}");
+}

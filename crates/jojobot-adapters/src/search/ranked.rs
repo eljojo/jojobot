@@ -54,7 +54,7 @@ impl Drop for ScoreNoise {
 
 impl FullTextIndex {
     /// Rank and count in the same index walk; only the bounded winners load payloads.
-    fn collect(
+    pub(super) fn collect(
         &self,
         clauses: Vec<(Occur, Box<dyn Query>)>,
         limit: usize,

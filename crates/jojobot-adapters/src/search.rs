@@ -20,8 +20,10 @@
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use tantivy::query::{BooleanQuery, Occur, Query, TermQuery};
-use tantivy::schema::{FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, Value};
+use tantivy::query::{BooleanQuery, MoreLikeThisQuery, Occur, Query, TermQuery};
+use tantivy::schema::{
+    FAST, Field, INDEXED, IndexRecordOption, OwnedValue, STORED, STRING, Schema, Value,
+};
 use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument, Term, doc};
 
 use jojobot_domain::mailbox::visibility::MailScope;
@@ -32,7 +34,7 @@ use jojobot_domain::log::projection::FamilyView;
 use jojobot_domain::memory::{
     Edge, EdgeShape, Entity, EntityId, Fact, FactAddress, FactId, FactStatus, MemoryError,
     guard::{self, MatchReason},
-    kinds,
+    kinds, mention,
     search::{
         Behind, Coverage, DocScan, EntityRef, Hit, RankClock, RankedPage, Search, SearchQuery,
         SourceStanding, relevance,
@@ -300,6 +302,73 @@ pub struct FullTextIndex {
 }
 
 impl FullTextIndex {
+    /// Unlinked entities whose active records share the subject's rare words.
+    pub fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
+        let (scan, kinds) = self.reads.over(|view| {
+            Ok::<_, MemoryError>((
+                Reads::scan_entity_from(view.claims, subject)?,
+                view.claims.kind_set(),
+            ))
+        })??;
+        let Some(scan) = scan else {
+            return Ok(Vec::new());
+        };
+        let facts: Vec<_> = scan
+            .facts
+            .iter()
+            .filter(|f| &f.subject == subject)
+            .collect();
+        let mut excluded: HashSet<_> = facts.iter().flat_map(|f| f.linked()).collect();
+        excluded.insert(subject.clone());
+        for fact in &facts {
+            excluded.extend(fact.edge.iter().map(|e| e.object.clone()));
+            let mentions = mention::served_names(&kinds, &fact.content, fact.details.as_deref());
+            excluded.extend(mentions);
+        }
+        let mut words: Vec<_> = facts
+            .iter()
+            .filter(|f| f.status == FactStatus::Active)
+            .flat_map(|f| [f.content.clone(), f.details.clone().unwrap_or_default()])
+            .collect();
+        words.push(scan.prose.clone());
+        excluded.extend(scan.field_links.values().flatten().cloned());
+        let values = vec![OwnedValue::Str(words.join(" "))];
+        let query = MoreLikeThisQuery::builder()
+            .with_min_doc_frequency(2)
+            .with_max_doc_frequency(3)
+            .with_min_term_frequency(1)
+            .with_max_query_terms(8)
+            .with_document_fields(vec![(self.fields.text, values)]);
+        let limit = (self.reader.searcher().num_docs() as usize).max(1);
+        let clauses = vec![(Occur::Must, Box::new(query) as Box<dyn Query>)];
+        let (hits, _) = self.collect(clauses, limit, &SearchQuery::default(), false)?;
+        self.reads
+            .over(|view| -> Result<Vec<EntityRef>, MemoryError> {
+                let state = view.claims;
+                let mut out = Vec::new();
+                for (_, _, payload) in hits {
+                    let id = match payload {
+                        Payload::Fact(address) => match Reads::claim_from(state, &address)? {
+                            Some(fact) if fact.status == FactStatus::Active => fact.subject,
+                            _ => continue,
+                        },
+                        Payload::Prose(id) => id,
+                        _ => continue,
+                    };
+                    if !excluded.insert(id.clone()) {
+                        continue;
+                    }
+                    if let Some(entity) = state.entity(&id).filter(|e| e.browsable()) {
+                        out.push(EntityRef::resolved(&entity));
+                        if out.len() == 3 {
+                            break;
+                        }
+                    }
+                }
+                Ok(out)
+            })?
+    }
+
     /// An empty index whose hits are filled through `reads`, ready to be filled by a scan.
     pub(crate) fn over(
         reads: jojobot_domain::log::claims::Reads,
@@ -1382,6 +1451,12 @@ impl Retrieval {
 
 #[async_trait]
 impl Search for Retrieval {
+    async fn related(&self, subject: &EntityId) -> Result<Vec<EntityRef>, MemoryError> {
+        for half in &self.halves {
+            half.refresh().await?;
+        }
+        self.index.related(subject)
+    }
     fn excerpt(&self, fact: &Fact, query: &str) -> String {
         self.index.fact_excerpt(fact, query)
     }
