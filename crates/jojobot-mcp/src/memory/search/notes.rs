@@ -196,3 +196,64 @@ pub(crate) fn coverage_notes() -> Vec<(String, String)> {
     }
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::harness::*;
+    use crate::memory::testing::*;
+    use jojobot_domain::memory::{EntityId, EntityKind, words::sharing_a_word};
+    use rmcp::handler::server::wrapper::Parameters;
+
+    #[tokio::test]
+    async fn a_parent_word_is_not_shared_evidence_but_an_own_word_is() {
+        let jojobot = handler();
+        ensure(&jojobot, "project:atlas").await;
+        jojobot
+            .add_entity(Parameters(
+                serde_json::from_value(serde_json::json!({
+                    "kind": "work", "handle": "atlas-x-donut-stand", "name": "Donut Stand",
+                    "parent": "project:atlas", "source": "user-named", "sid": TEST_SID
+                }))
+                .unwrap(),
+            ))
+            .await
+            .unwrap();
+        let entities = jojobot
+            .reads
+            .list_entities(Some(EntityKind::WORK))
+            .await
+            .unwrap();
+        assert!(sharing_a_word("atlas schedule rota budget", &entities).is_empty());
+        let own = sharing_a_word("donut schedule rota budget", &entities);
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].0.id, EntityId("work:atlas-x-donut-stand".into()));
+        assert_eq!(own[0].1, ["donut"]);
+    }
+
+    #[tokio::test]
+    async fn a_common_word_names_nothing_and_a_rare_word_still_names_its_thing() {
+        let jojobot = handler();
+        for slug in [
+            "alpha", "omega", "kappa", "sigma", "theta", "lambda", "epsilon", "iota", "tau",
+        ] {
+            ensure(&jojobot, &format!("work:{slug}")).await;
+        }
+        let mut entities = jojobot
+            .reads
+            .list_entities(Some(EntityKind::WORK))
+            .await
+            .unwrap();
+        for entity in &mut entities {
+            entity.name = if entity.id.slug() == "tau" {
+                "Tau kwikmart".into()
+            } else {
+                format!("{} with batter", entity.id.slug())
+            };
+        }
+        assert!(sharing_a_word("commute bridge subway with", &entities).is_empty());
+        let rare = sharing_a_word("commute bridge subway kwikmart", &entities);
+        assert_eq!(rare.len(), 1);
+        assert_eq!(rare[0].0.id, EntityId("work:tau".into()));
+        assert_eq!(rare[0].1, ["kwikmart"]);
+    }
+}

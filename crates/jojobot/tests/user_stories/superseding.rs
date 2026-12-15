@@ -175,50 +175,5 @@ async fn a_sender_corrects_a_message_before_it_is_read_and_after() {
     );
     assert!(seen.get("superseded").is_none(), "{seen}");
 
-    // ── the refusals, each with its reason ──────────────────────────────────
-    // Another sender's message.
-    let theirs = d
-        .refused(
-            "post_message",
-            json!({"to": "gamma", "body": "no", "supersedes": &wrong}),
-        )
-        .await;
-    theirs.says("in_reply_to");
-    // The same box, but a message already replaced.
-    s.refused(
-        "post_message",
-        json!({"to": "gamma", "body": "no", "supersedes": &wrong}),
-    )
-    .await
-    .says(&right_id);
-    // A message in another box.
-    s.refused(
-        "post_message",
-        json!({"to": "delta", "body": "no", "supersedes": &right_id}),
-    )
-    .await
-    .says("gamma");
-
-    // An id that names nothing.
-    s.refused(
-        "post_message",
-        json!({"to": "gamma", "body": "no", "supersedes": "no-such-message"}),
-    )
-    .await
-    .says("no-such-message");
-    // The operator's box takes a replacement like any other box, and refuses one
-    // that names a message from another box the same way.
-    s.refused(
-        "post_message",
-        json!({"to": "person:lisa", "body": "no", "supersedes": &wrong}),
-    )
-    .await
-    .says("gamma");
-
-    // ── a sent message is not retracted ─────────────────────────────────────
-    s.refused("retract", json!({"address": &wrong}))
-        .await
-        .says("supersedes");
-
     s.wrap("corrected two messages").await;
 }

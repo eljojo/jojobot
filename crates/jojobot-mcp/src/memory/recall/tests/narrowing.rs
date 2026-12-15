@@ -509,3 +509,43 @@ async fn a_named_subject_is_dropped_by_overdue_and_kept_without_it() {
     assert_eq!(ask(None).await, vec!["person:ned-flanders".to_string()]);
     assert!(ask(Some(OverdueArgs { as_of: None })).await.is_empty());
 }
+
+#[tokio::test]
+async fn backing_follows_the_latest_write_in_both_provenance_orders() {
+    let jojobot = handler();
+    for (key, order) in [
+        ("shoulder_width", ["inference", "testimony"]),
+        ("sleeve_length", ["testimony", "inference"]),
+    ] {
+        for provenance in order {
+            capture_ok(
+                &jojobot,
+                CaptureArgs {
+                    provenance: Some(provenance.into()),
+                    sets: Some([(key.into(), "narrow".into())].into()),
+                    ..capture_args("alpha", "measured")
+                },
+            )
+            .await;
+        }
+        let backed = recall_json(
+            &jojobot,
+            RecallArgs {
+                backing: Some(true),
+                ..recall_args("person:alpha")
+            },
+        )
+        .await;
+        let object = &backed["objects"][0];
+        assert_eq!(object["fields"][key], "narrow", "{backed}");
+        assert_eq!(
+            object["fields_backing"][key]["provenance"], order[1],
+            "{backed}"
+        );
+    }
+    let plain = recall_json(&jojobot, recall_args("person:alpha")).await;
+    assert!(
+        plain["objects"][0].get("fields_backing").is_none(),
+        "{plain}"
+    );
+}

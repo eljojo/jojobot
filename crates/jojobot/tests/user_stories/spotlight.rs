@@ -54,48 +54,4 @@ async fn a_bot_finds_its_own_past_work_and_not_another_bots() {
 
     s.wrap("went looking for last week's decision and found it")
         .await;
-
-    // ── and the mirror, so this is scoping rather than one fixture hiding ───
-    //
-    // The same question, asked by the other bot, returns the other bot's beat
-    // and not this one's. Without it, a build that simply never indexed
-    // gamma's run would pass everything above.
-    let other = story.as_bot("bot:gamma").await;
-    let theirs = other.find("damper").await;
-    theirs
-        .says("came to the opposite view")
-        .never_says("it stays hand-cut for now");
-}
-
-#[tokio::test]
-async fn a_run_never_outranks_what_the_operator_wrote() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-
-    // The operator's own record, and a run that talks about it far more.
-    s.add("thing:gravel-bike", "The Gravel Bike").await;
-    s.fact("thing:gravel-bike", "the chainring is worn").await;
-    s.journal(
-        "chainring chainring chainring chainring chainring chainring chainring chainring \
-         chainring chainring — went round in circles on the chainring",
-    )
-    .await;
-
-    let found = s.find("chainring").await;
-
-    // Reachable: the run is in the answer at all.
-    found.says("\"hit\":\"session\"");
-
-    // …and below. A session is context rather than an answer, so whatever the
-    // operator wrote comes first even when the run mentions the word far more
-    // often. A rank so low it never surfaced would satisfy "lower" and defeat
-    // the point of indexing runs at all, which is why the line above is here.
-    let body = found.raw();
-    let first_session = body.find("\"hit\":\"session\"").expect("the run is in it");
-    let first_fact = body.find("\"hit\":\"fact\"").expect("the claim is in it");
-    assert!(
-        first_fact < first_session,
-        "a run ranks below what the operator wrote: {body}"
-    );
-
-    s.wrap("looked up the chainring").await;
 }

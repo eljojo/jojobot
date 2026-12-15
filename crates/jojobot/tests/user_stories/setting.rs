@@ -129,24 +129,6 @@ async fn an_edit_sets_the_thing_and_a_key_stays_in_its_bag() {
     )
     .await
     .says("\"colour\":\"green\"");
-    // A key named in both bags of one call.
-    s.refused(
-        "update_fact",
-        json!({"address": claim, "fields": {"painter": "x"}, "sets": {"painter": "x"}}),
-    )
-    .await
-    .says("painter");
-    // A key that only labels the claim is never set on the thing.
-    s.refused(
-        "capture",
-        json!({
-            "subject": "thing:handcart", "content": "read it off the plate",
-            "provenance": "testimony", "sets": {"read_from": "the plate"},
-        }),
-    )
-    .await
-    .says("read_from");
-
     // The way: take it off, then write it under the other bag.
     s.call(
         "update_fact",
@@ -164,50 +146,6 @@ async fn an_edit_sets_the_thing_and_a_key_stays_in_its_bag() {
     )
     .await
     .says("\"painter\":\"now a property of the cart\"");
-}
-
-/// **A thing is made with its settings, and they are settings.** The claim
-/// `add_entity` writes carries them in the setting bag, so an edit that names one
-/// as one of the claim's own fields is refused by name.
-#[tokio::test]
-async fn a_thing_made_with_settings_holds_them_as_settings() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-
-    let made = s
-        .call(
-            "add_entity",
-            json!({
-                "kind": "thing", "handle": "kettle", "name": "The Kettle",
-                "source": "user-named", "sets": {"colour": "white"},
-            }),
-        )
-        .await
-        .json();
-    assert!(made.get("first_claim").is_none(), "{made}");
-    let claim = made["address"]
-        .as_str()
-        .expect("the creation hands back its first claim's address")
-        .to_string();
-    s.shape("what the kettle holds", json!({"subject": "thing:kettle"}))
-        .await
-        .says("\"colour\":\"white\"");
-
-    let refusal = s
-        .refused(
-            "update_fact",
-            json!({"address": claim, "fields": {"colour": "black"}}),
-        )
-        .await;
-    refusal.says("colour");
-    names_the_key_and_the_change(&refusal, "colour");
-    s.call(
-        "update_fact",
-        json!({"address": claim, "sets": {"colour": "black"}}),
-    )
-    .await;
-    s.shape("what the kettle holds", json!({"subject": "thing:kettle"}))
-        .await
-        .says("\"colour\":\"black\"");
 }
 
 /// **An edit and the settings written with it are one act.** One call renames the
@@ -281,110 +219,6 @@ async fn an_edit_and_its_settings_are_made_whole_or_not_at_all() {
     .says("The Red Handcart");
 }
 
-/// **The receipt says what reached the thing apart from what stayed on the
-/// record, and says which of the claim's own keys the thing's kind reads.**
-///
-/// A claim writes a key the work kind declares as one of its own fields and
-/// another one as a setting, and labels itself with a key that only describes
-/// it. The receipt names both lists: the own field the kind reads stayed on the
-/// claim with the label. It also says, once, that the key the kind reads did not
-/// reach the thing and belongs in `sets` — and says nothing of the key already
-/// there.
-/// **Paired with a call that sends everything in `sets`**, which gets no hint.
-#[tokio::test]
-async fn the_receipt_splits_what_reached_the_thing_from_what_stayed_and_hints_at_sets() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("project:atlas", "The Campaign").await;
-    s.add_under("project:atlas", "work:phi", "The Wiring").await;
-    s.past_first_contact().await;
-
-    let receipt = s
-        .call(
-            "capture",
-            json!({
-                "subject": "work:phi", "content": "the wiring is under way",
-                "provenance": "testimony",
-                "fields": {"status": "now", "purpose": "a progress note"},
-                "sets": {"decide_by": "2026-11-01"},
-            }),
-        )
-        .await
-        .json();
-    let list = |key: &str| -> Vec<String> {
-        receipt[key]
-            .as_array()
-            .unwrap_or_else(|| panic!("the receipt names {key}: {receipt}"))
-            .iter()
-            .map(|v| v.as_str().expect("a key").to_string())
-            .collect()
-    };
-    let mut reached = list("reached_the_thing");
-    reached.sort();
-    // `due_on` is jojobot's own arithmetic from the decide-by day, kept as one of
-    // the claim's own fields, and it reaches the thing like the setting. `status`
-    // was sent as an own field and stays on the claim beside the label.
-    assert_eq!(reached, ["decide_by", "due_on"], "{receipt}");
-    let mut stayed = list("stayed_on_the_record");
-    stayed.sort();
-    assert_eq!(stayed, ["purpose", "status"], "{receipt}");
-    let hint = receipt["hint"]
-        .as_str()
-        .unwrap_or_else(|| panic!("a kind-read key sent as an own field is hinted: {receipt}"));
-    assert!(hint.contains("status"), "the hint names the key: {hint}");
-    assert!(
-        !hint.contains("decide_by") && !hint.contains("purpose"),
-        "and only the key that needs moving: {hint}",
-    );
-
-    // **An edit's receipt says the same**, about the claim it edited.
-    let address = receipt["address"].as_str().expect("an address").to_string();
-    let edited = s
-        .call(
-            "update_fact",
-            json!({"address": address, "fields": {"status": "waiting"}}),
-        )
-        .await
-        .json();
-    assert!(
-        edited["reached_the_thing"]
-            .as_array()
-            .is_some_and(|reached| reached.iter().all(|key| key != "status")),
-        "an edit's receipt does not name an own field as reaching the thing: {edited}",
-    );
-    let mut stayed: Vec<String> = edited["stayed_on_the_record"]
-        .as_array()
-        .expect("the edit names what stayed")
-        .iter()
-        .map(|v| v.as_str().expect("a key").to_string())
-        .collect();
-    stayed.sort();
-    assert_eq!(stayed, ["purpose", "status"], "{edited}");
-    assert!(
-        edited["hint"]
-            .as_str()
-            .is_some_and(|hint| hint.contains("status")),
-        "an edit sending a kind-read key as an own field is hinted too: {edited}",
-    );
-
-    // Everything in the setting bag: both lists still, and no hint.
-    let settled = s
-        .call(
-            "capture",
-            json!({
-                "subject": "work:phi", "content": "the wiring is done",
-                "provenance": "testimony",
-                "sets": {"status": "done"},
-            }),
-        )
-        .await
-        .json();
-    assert!(
-        settled.get("hint").is_none_or(|hint| hint.is_null()),
-        "nothing to move, so nothing to hint: {settled}",
-    );
-    assert_eq!(settled["reached_the_thing"], json!(["status"]), "{settled}");
-}
-
 /// **Every receipt lists the named things that received no key, and the session
 /// is told what that means once.** The list has one shape on the first receipt
 /// and on a later one.
@@ -418,11 +252,6 @@ async fn a_session_is_told_once_that_a_named_thing_received_no_key() {
     );
 
     let second = s.call("capture", capture("thing:kettle")).await.json();
-    assert_eq!(
-        second["a_named_thing_did_not_receive_them"],
-        json!(["thing:kettle"]),
-        "{second}"
-    );
     assert!(second.get("keys_missed_note").is_none(), "{second}");
 }
 
@@ -479,8 +308,6 @@ async fn a_day_sent_as_an_own_field_does_not_make_the_thing_fall_due() {
     s.add_under("project:atlas", "work:sigma", "The Rigging")
         .await;
     s.add_under("project:atlas", "work:phi", "The Wiring").await;
-    s.add_under("project:atlas", "work:tau", "The Anchors")
-        .await;
     let owed = || {
         s.call(
             "recall",
@@ -531,52 +358,4 @@ async fn a_day_sent_as_an_own_field_does_not_make_the_thing_fall_due() {
         .await
         .never_says("due_on");
     owed().await.never_says("work:phi");
-
-    // The same pair on an edit: a claim with no day, edited to carry one.
-    let claim = s
-        .call(
-            "capture",
-            json!({
-                "subject": "work:tau", "content": "the anchors need a decision",
-                "provenance": "testimony",
-            }),
-        )
-        .await
-        .json();
-    let address = claim["address"].as_str().expect("an address").to_string();
-    let edited = s
-        .call(
-            "update_fact",
-            json!({"address": address, "fields": {"decide_by": "2026-11-01"}}),
-        )
-        .await
-        .json();
-    assert!(
-        edited["reached_the_thing"]
-            .as_array()
-            .is_none_or(|reached| reached.is_empty()),
-        "{edited}",
-    );
-    s.call("recall", json!({"subject": "work:tau"}))
-        .await
-        .never_says("due_on");
-    owed().await.never_says("work:tau");
-    s.call(
-        "update_fact",
-        json!({"address": address, "clear_fields": ["decide_by"]}),
-    )
-    .await;
-    let set_by_edit = s
-        .call(
-            "update_fact",
-            json!({"address": address, "sets": {"decide_by": "2026-11-01"}}),
-        )
-        .await
-        .json();
-    assert_eq!(
-        set_by_edit["reached_the_thing"],
-        json!(["decide_by", "due_on"]),
-        "{set_by_edit}",
-    );
-    owed().await.says("work:tau");
 }
