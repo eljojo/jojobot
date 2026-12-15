@@ -347,8 +347,7 @@ impl Jojobot {
         ),
         MemoryError,
     > {
-        let held = self.reads.recall(list).await?;
-        let setting = entries::Setting::of(&self.reads.fields(list).await?);
+        let (held, setting) = self.list_as_held(list).await?;
         let states = entries::view(&held, setting).states;
         Ok((setting, states))
     }
@@ -501,12 +500,8 @@ impl Jojobot {
             subject.clone()
         };
         let places = if !ticking && resuming.is_none() {
-            let held = match self.reads.recall(&subject).await {
-                Ok(held) => held,
-                Err(error) => return memory_declined("capture", error),
-            };
-            let fields = match self.reads.fields(&subject).await {
-                Ok(fields) => fields,
+            let (held, setting) = match self.list_as_held(&subject).await {
+                Ok(read) => read,
                 Err(error) => return memory_declined("capture", error),
             };
             let placement = match entries::parse_placement(args.after.as_deref()) {
@@ -520,13 +515,7 @@ impl Jojobot {
                     return memory_declined("capture", super::list_move::refused(&subject, error));
                 }
             };
-            match entries::place_new_many(
-                &held,
-                entries::Setting::of(&fields),
-                &subject,
-                &placement,
-                count,
-            ) {
+            match entries::place_new_many(&held, setting, &subject, &placement, count) {
                 Ok(places) => places,
                 Err(error) => {
                     return memory_declined("capture", super::list_move::refused(&subject, error));

@@ -151,9 +151,7 @@ impl Jojobot {
         under.sort_by(|a, b| a.id.cmp(&b.id));
         let mut rows = Vec::new();
         for list in under {
-            let held = self.reads.recall(&list.id).await?;
-            let fields = self.reads.fields(&list.id).await?;
-            let setting = jojobot_domain::memory::entries::Setting::of(&fields);
+            let (held, setting) = self.list_as_held(&list.id).await?;
             let counted = jojobot_domain::memory::entries::counted_links(&held, setting);
             let linked = self.linked_state(&counted).await?;
             if let Some(progress) = Progress::of(&counted, &linked) {

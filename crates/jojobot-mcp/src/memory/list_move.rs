@@ -12,6 +12,16 @@ use super::*;
 use jojobot_domain::memory::entries::{self, PlaceError, Placement};
 
 impl Jojobot {
+    /// **A list as a write on it reads it**: its records, and its `tick` setting.
+    pub(crate) async fn list_as_held(
+        &self,
+        list: &EntityId,
+    ) -> Result<(Vec<Fact>, entries::Setting), MemoryError> {
+        let held = self.reads.recall(list).await?;
+        let setting = entries::Setting::of(&self.reads.fields(list).await?);
+        Ok((held, setting))
+    }
+
     /// **Whether this address is a record of a list.** A move of one is placed by
     /// [`Self::plan_entry_move`]; a move of a document's section is not.
     pub(crate) async fn is_on_a_list(&self, address: &FactAddress) -> bool {
@@ -36,8 +46,7 @@ impl Jojobot {
             Ok(other) => other,
             Err(e) => return Err(refused(&entry.home, e)),
         };
-        let facts = self.reads.recall(&entry.home).await?;
-        let setting = entries::Setting::of(&self.reads.fields(&entry.home).await?);
+        let (facts, setting) = self.list_as_held(&entry.home).await?;
         let moved = entries::move_entry(&facts, setting, &entry, &placement)
             .map_err(|e| refused(&entry.home, e))?;
         Ok([

@@ -1433,12 +1433,8 @@ impl Jojobot {
                 Ok(now) => now,
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
-            let held = match self.reads.recall(&subject).await {
-                Ok(held) => held,
-                Err(e) => return memory_declined("capture", e).map(Err),
-            };
-            let setting = match self.reads.fields(&subject).await {
-                Ok(fields) => jojobot_domain::memory::entries::Setting::of(&fields),
+            let (held, setting) = match self.list_as_held(&subject).await {
+                Ok(read) => read,
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
             let seen = jojobot_domain::memory::entries::view(&held, setting);
@@ -1509,12 +1505,8 @@ impl Jojobot {
                 fields.insert(TICK_SESSION.to_string(), stamp.to_string());
             }
         } else if subject_kind == Some(EntityKind::LIST) {
-            let held = match self.reads.recall(&subject).await {
-                Ok(held) => held,
-                Err(e) => return memory_declined("capture", e).map(Err),
-            };
-            let setting = match self.reads.fields(&subject).await {
-                Ok(fields) => jojobot_domain::memory::entries::Setting::of(&fields),
+            let (held, setting) = match self.list_as_held(&subject).await {
+                Ok(read) => read,
                 Err(e) => return memory_declined("capture", e).map(Err),
             };
             // **An address from before a merge is followed to where its entry is
