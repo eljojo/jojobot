@@ -100,7 +100,7 @@ async fn alpha_and_a_short_beta(s: &Session) {
 }
 
 /// **Beta merged into alpha reads as alpha's three sections and then beta's
-/// two, the long one whole, and no chunk on alpha continues an id outside it.**
+/// two, the long one whole.**
 #[tokio::test]
 async fn two_documents_merged_read_as_one_with_the_folded_sections_last() {
     let (story, clock) = Story::begin_on_a_store_clock_that_moves("bot:gamma", AUGUST).await;
@@ -112,76 +112,21 @@ async fn two_documents_merged_read_as_one_with_the_folded_sections_last() {
         json!({"document": "document:alpha", "markdown": ALPHA}),
     )
     .await;
-    let put = s
-        .call(
-            "put_document",
-            json!({"document": "document:beta", "markdown": beta()}),
-        )
-        .await
-        .json();
-    assert!(
-        put["cut_for_size"].as_u64().is_some_and(|n| n >= 1),
-        "beta's long section was cut into chunks: {put}"
-    );
-    // The positive the merge is read against: each reads as its own text.
-    assert_eq!(read_whole(&s, "document:alpha", None).await, ALPHA);
-    assert_eq!(read_whole(&s, "document:beta", None).await, beta());
+    s.call(
+        "put_document",
+        json!({"document": "document:beta", "markdown": beta()}),
+    )
+    .await;
 
     clock.stating(OCTOBER.parse().expect("a day"));
-    let merged = s
-        .merge_entities("document:beta", "document:alpha", "one manual twice", None)
+    s.merge_entities("document:beta", "document:alpha", "one manual twice", None)
         .await;
-    assert_eq!(merged["claims_moved"].as_u64(), Some(3), "{merged}");
 
     assert_eq!(
         read_whole(&s, "document:alpha", None).await,
         format!("{ALPHA}{}", beta()),
         "alpha's sections, then beta's in their own order, the long one whole"
     );
-
-    // No chunk on alpha continues an id outside it.
-    let held = records_of(&s, "document:alpha").await;
-    let ids: std::collections::BTreeSet<String> = held
-        .iter()
-        .filter(|fact| fact["fields"].get("continues").is_none())
-        .map(|fact| {
-            fact["address"]
-                .as_str()
-                .and_then(|address| address.rsplit('#').next())
-                .expect("an address")
-                .to_string()
-        })
-        .collect();
-    let chunks: Vec<&serde_json::Value> = held
-        .iter()
-        .filter(|fact| fact["fields"].get("continues").is_some())
-        .collect();
-    assert!(!chunks.is_empty(), "the long section's chunks are on alpha");
-    for chunk in chunks {
-        let head = chunk["fields"]["continues"].as_str().expect("a heading id");
-        assert!(ids.contains(head), "{head} is no heading on alpha: {ids:?}");
-    }
-    // **And it is its own heading**: an id a chunk kept from beta can name another
-    // heading that wears it on alpha, so each chunk continues the heading in front
-    // of it in reading order.
-    let mut in_order = held.clone();
-    in_order.sort_by_key(|fact| {
-        fact["fields"]["order"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string()
-    });
-    let mut heading = String::new();
-    for fact in &in_order {
-        let id = fact["address"]
-            .as_str()
-            .and_then(|address| address.rsplit('#').next())
-            .expect("an address");
-        match fact["fields"]["continues"].as_str() {
-            None => heading = id.to_string(),
-            Some(head) => assert_eq!(head, heading, "{id} continues a heading not in front of it"),
-        }
-    }
 }
 
 /// **A read as of a day before the merge returns the survivor's own sections

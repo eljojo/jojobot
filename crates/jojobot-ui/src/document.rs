@@ -274,4 +274,66 @@ mod tests {
             ["sec-notes", "sec-notes-2", "sec-other"]
         );
     }
+
+    /// **A raw tag in a section is shown as text, and the markdown beside it
+    /// still renders.**
+    #[test]
+    fn a_raw_tag_in_a_section_is_text_and_the_markdown_beside_it_renders() {
+        let block = render(
+            "## Notes\n\n<script>alert(1)</script>\n\nSome <b onclick=\"x()\">inline</b> html and **bold**.\n\n<div class=\"x\">block</div>\n",
+            &HashMap::new(),
+        );
+        assert!(block.contains("<strong>bold</strong>"), "{block}");
+        assert!(
+            block.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+            "{block}"
+        );
+        for tag in ["<script", "<b onclick", "<div class=\"x\">"] {
+            assert!(!block.contains(tag), "{tag} reached the page: {block}");
+        }
+    }
+
+    /// **A link that runs a script is not a link, an image is not fetched, and
+    /// an ordinary link and an anchor stay links.**
+    #[test]
+    fn a_link_that_runs_a_script_and_an_image_do_not_reach_the_page() {
+        let block = render(
+            "[bad](javascript:alert(1)) and [good](https://example.org/path) and ![pic](http://tracker.example/p.png) and [anchor](#sec-targets)\n",
+            &HashMap::new(),
+        );
+        assert!(
+            block.contains("href=\"https://example.org/path\""),
+            "{block}"
+        );
+        assert!(block.contains("href=\"#sec-targets\""), "{block}");
+        assert!(block.contains(">good</a>"), "{block}");
+        assert!(block.contains("bad"), "{block}");
+        assert!(block.contains("pic"), "{block}");
+        for refused in ["javascript:", "<img", "tracker.example"] {
+            assert!(
+                !block.contains(refused),
+                "{refused} reached the page: {block}"
+            );
+        }
+    }
+
+    /// **Two headings of one wording get two anchors, and a frontmatter block
+    /// is shown as the text it is.**
+    #[test]
+    fn two_headings_of_one_wording_get_two_anchors_and_frontmatter_is_not_prose() {
+        let block = render(
+            "---\ntitle: Fryer & oil\n---\n\n## Notes\n\nfirst\n\n## Notes\n\nsecond\n",
+            &HashMap::new(),
+        );
+        assert!(block.contains("<h3 id=\"sec-notes\">Notes</h3>"), "{block}");
+        assert!(
+            block.contains("<h3 id=\"sec-notes-2\">Notes</h3>"),
+            "{block}"
+        );
+        assert!(
+            block.contains("<pre class=\"frontmatter\">title: Fryer &amp; oil"),
+            "{block}"
+        );
+        assert!(!block.contains("<hr"), "{block}");
+    }
 }

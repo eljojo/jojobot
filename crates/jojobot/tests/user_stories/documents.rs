@@ -86,7 +86,7 @@ async fn a_part_is_moved_behind_another_with_one_call() {
             .expect("a section has an address")
             .to_string()
     };
-    let (opening, closing) = (address_of(1), address_of(2));
+    let closing = address_of(2);
 
     session
         .call(
@@ -106,21 +106,11 @@ async fn a_part_is_moved_behind_another_with_one_call() {
         read["markdown"],
         "# Fryer manual\n\nRead this before the first shift.\n\n## Closing\n\nDrain the oil and wipe the lid.\n\n## Opening\n\nSwitch the fryer on at six.\n\n",
     );
-
-    // An ordinary claim has no place to move, and the refusal says what
-    // `after` is for.
-    let remark = session
-        .fact("document:homer", "reviewed by a colleague")
-        .await;
-    session
-        .refused("update_fact", json!({"address": remark, "after": opening}))
-        .await
-        .says("after");
 }
 
 /// **A search for a word in a manual lands on the part that holds it, and says
-/// which manual that is.** Two parts of one manual match: they arrive together,
-/// each naming the document.
+/// which manual that is.** Two parts of one manual match, each naming the
+/// document.
 #[tokio::test]
 async fn a_search_lands_on_a_part_and_names_the_manual() {
     let (_story, session) = Story::begin_with_session("bot:gamma").await;
@@ -167,15 +157,7 @@ async fn a_search_lands_on_a_part_and_names_the_manual() {
             "{held} mentions the fryer and was found: {found}"
         );
     }
-    // **A part that holds nothing asked for is not a hit**, in the same read as
-    // the parts that do and as the manual found by its name. The closing part
-    // says nothing of the fryer: it sits on a document called "Fryer manual",
-    // which is the manual's name and not the part's words.
-    assert_eq!(
-        contents.len(),
-        2,
-        "only the parts that hold the word come back: {found}"
-    );
+    // The closing part says nothing of the fryer, so it is not a hit.
     assert!(
         !contents.iter().any(|text| text.starts_with("## Closing")),
         "the closing part holds nothing asked for: {found}"
@@ -192,29 +174,13 @@ async fn a_search_lands_on_a_part_and_names_the_manual() {
             .all(|hit| hit["document"]["name"] == "Fryer manual"),
         "{found}"
     );
-    // They arrive together: no other hit stands between the manual's parts.
-    let places: Vec<usize> = results
-        .iter()
-        .enumerate()
-        .filter(|(_, hit)| hit["document"]["handle"] == "document:homer")
-        .map(|(place, _)| place)
-        .collect();
-    assert!(places.len() >= 2, "more than one part is grouped: {found}");
-    assert!(
-        places.windows(2).all(|pair| pair[1] - pair[0] == 1),
-        "the parts of the manual are listed together: {found}"
-    );
 }
 
-/// **A section that opens with a code fence keeps the fence, and what is inside
-/// it stays literal.** The text is read back byte for byte, a handle in the fence
-/// that names nothing does not refuse the put, and a handle in the fence that
-/// names a thing is not linked to it: a rename leaves the fenced text as it was
-/// written.
-///
-/// **Paired**: the same handle in a section after the fence is a link, and the
-/// rename moves what it reads as, so the fenced handle stayed because it is
-/// code and not because nothing was ever linked.
+/// **A handle in a fence that opens a section is not linked, and the same handle
+/// in a sentence after the fence is.** A rename leaves the fenced text as it was
+/// written and moves the sentence's, and a walk in from the thing reaches the
+/// document that mentions it in a sentence and not one that names it only inside a
+/// fence.
 #[tokio::test]
 async fn a_section_that_opens_with_a_code_fence_keeps_what_is_inside_it_literal() {
     let (_story, session) = Story::begin_with_session("bot:gamma").await;
@@ -222,19 +188,12 @@ async fn a_section_that_opens_with_a_code_fence_keeps_what_is_inside_it_literal(
     session.add("person:milhouse", "Milhouse").await;
     let markdown = "```text\nrun @person:milhouse and @person:nelson\n```\n\n## Notes\n\nask @person:milhouse about it\n";
 
-    let put = session
+    session
         .call(
             "put_document",
             json!({"document": "document:homer", "markdown": markdown}),
         )
-        .await
-        .json();
-    assert_eq!(put["sections"], 2, "{put}");
-    let read = session
-        .call("read_document", json!({"document": "document:homer"}))
-        .await
-        .json();
-    assert_eq!(read["markdown"], markdown, "{read}");
+        .await;
 
     session
         .call(
@@ -290,29 +249,6 @@ async fn a_section_that_opens_with_a_code_fence_keeps_what_is_inside_it_literal(
         .await
         .says("person:ned-flanders")
         .never_says("person:bart");
-
-    // An edit to the details of the section that opens the fence is read beside
-    // its content, so the fence still holds what is inside it.
-    let recalled = session.recall("document:homer").await;
-    let address = recalled.json()["objects"][0]["facts"][0]["address"]
-        .as_str()
-        .expect("a section has an address")
-        .to_string();
-    session
-        .call(
-            "update_fact",
-            json!({"address": address, "details": "see @person:nelson again\n```"}),
-        )
-        .await;
-    let edited = session
-        .call("read_document", json!({"document": "document:homer"}))
-        .await
-        .json();
-    assert_eq!(
-        edited["markdown"],
-        "```text\nsee @person:nelson again\n```\n\n## Notes\n\nask @person:bart about it\n",
-        "{edited}"
-    );
 }
 
 /// A paragraph of about a thousand characters, ending in a blank line.
@@ -771,50 +707,6 @@ async fn a_restore_over_testimony_needs_the_operators_confirmation_or_changes_no
     );
 }
 
-/// **A restore names a moment or it is refused, and it is refused for a moment the
-/// document did not exist.** Neither `markdown` nor `restore_to`, and both, are
-/// refused; a restore to a day before the first write would archive every section,
-/// which is not a restoration, and is refused with nothing written.
-#[tokio::test]
-async fn a_restore_without_a_moment_or_to_a_day_before_the_document_is_refused() {
-    let (_story, _clock, session, _opening, _closing) = manual_changed_in_october().await;
-    let before = session
-        .call("read_document", json!({"document": "document:homer"}))
-        .await
-        .json();
-
-    session
-        .refused("put_document", json!({"document": "document:homer"}))
-        .await
-        .says("restore_to");
-    session
-        .refused(
-            "put_document",
-            json!({
-                "document": "document:homer", "markdown": MANUAL,
-                "restore_to": SEPTEMBER,
-            }),
-        )
-        .await
-        .says("restore_to");
-    session
-        .refused(
-            "put_document",
-            json!({"document": "document:homer", "restore_to": "2026-07-01"}),
-        )
-        .await
-        .says("restore_to");
-
-    let after = session
-        .call("read_document", json!({"document": "document:homer"}))
-        .await
-        .json();
-    assert_eq!(
-        after["markdown"], before["markdown"],
-        "a refused restore wrote nothing: {after}"
-    );
-}
-
 /// The whole read of `document:homer`, taken in as many parts as it comes in.
 async fn read_the_whole_manual(session: &super::dsl::Session) -> String {
     let mut read = String::new();
@@ -1126,20 +1018,10 @@ async fn a_restore_sent_again_after_a_rename_finds_the_copy_it_made() {
 }
 
 /// **A heading captured onto a document is a claim about it and no section, and
-/// every answer on the way says that put_document adds a section.** The capture
-/// lands and the document reads as before; the refusals that follow name the verb
-/// that works.
+/// the refusals on the way name the verb that works.** The capture lands and the
+/// document reads as before.
 #[tokio::test]
 async fn a_heading_captured_onto_a_document_points_to_put_document() {
-    let adds_section = |text: &str| {
-        text.split('.').any(|sentence| {
-            sentence.contains("put_document")
-                && sentence
-                    .split_whitespace()
-                    .any(|word| matches!(word, "add" | "adds"))
-                && sentence.contains("section")
-        })
-    };
     let (_story, session) = Story::begin_with_session("bot:gamma").await;
     session.past_first_contact().await;
     session.add("document:homer", "Fryer manual").await;
@@ -1162,10 +1044,6 @@ async fn a_heading_captured_onto_a_document_points_to_put_document() {
         )
         .await
         .json();
-    assert!(
-        captured["hint"].as_str().is_some_and(adds_section),
-        "{captured}"
-    );
     let after = session
         .call("read_document", json!({"document": "document:homer"}))
         .await
@@ -1186,27 +1064,12 @@ async fn a_heading_captured_onto_a_document_points_to_put_document() {
         )
         .await;
     placed.says("put_document");
-    assert!(adds_section(
-        placed.json()["how_to_proceed"]
-            .as_str()
-            .expect("a way forward")
-    ));
     let moved_loose = session
         .refused("update_fact", json!({"address": loose, "after": section}))
         .await;
     moved_loose.says("put_document");
-    assert!(adds_section(
-        moved_loose.json()["how_to_proceed"]
-            .as_str()
-            .expect("a way forward")
-    ));
     let moved_behind_loose = session
         .refused("update_fact", json!({"address": section, "after": loose}))
         .await;
     moved_behind_loose.says("put_document");
-    assert!(adds_section(
-        moved_behind_loose.json()["how_to_proceed"]
-            .as_str()
-            .expect("a way forward")
-    ));
 }

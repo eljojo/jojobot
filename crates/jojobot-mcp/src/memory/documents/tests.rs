@@ -604,6 +604,33 @@ async fn a_put_from_nobody_is_refused() {
     assert!(records(&jojobot, "document:alpha").await.is_empty());
 }
 
+/// **A restore names a moment or it is refused, and it is refused for a moment
+/// the document did not exist.** Neither `markdown` nor `restore_to`, and both,
+/// are refused; a restore to a day before the first write is refused with nothing
+/// written.
+#[tokio::test]
+async fn a_restore_without_a_moment_or_to_a_day_before_the_document_is_refused() {
+    let jojobot = handler();
+    put_ok(&jojobot, "document:alpha", "# One\n\nbody\n").await;
+    for (markdown, restore_to) in [
+        (None, None),
+        (Some("# One\n\nbody\n"), Some("2026-09-15")),
+        (None, Some("2026-07-01")),
+    ] {
+        let args = PutDocumentArgs {
+            markdown: markdown.map(Into::into),
+            restore_to: restore_to.map(Into::into),
+            ..put_args("document:alpha", "").await
+        };
+        let refused = blocked(&put(&jojobot, args).await);
+        assert!(refused.to_string().contains("restore_to"), "{refused}");
+    }
+    assert_eq!(
+        read_all(&jojobot, "document:alpha").await,
+        "# One\n\nbody\n"
+    );
+}
+
 /// **A handle in prose that names something is a link, and a document reads back
 /// the handle its thing wears.** Outside code the mention is stored as the
 /// permanent id; inside a fence it stays the characters typed.

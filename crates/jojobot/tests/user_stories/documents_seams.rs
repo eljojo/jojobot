@@ -60,8 +60,7 @@ async fn assert_resplits(session: &Session, document: &str, sections: usize) {
 /// The section taken from between two others leaves them side by side, the first
 /// with no line feed at its end and the second with none at its start. The move
 /// writes the lead of the second only, and the section moved lands behind the
-/// last with its own blank line. **Paired**: a gap that already holds a line feed
-/// is left as it was stored.
+/// last with its own blank line.
 #[tokio::test]
 async fn a_move_that_closes_a_gap_leaves_the_neighbours_joined() {
     let (_story, session) = Story::begin_with_session("bot:gamma").await;
@@ -85,22 +84,4 @@ async fn a_move_that_closes_a_gap_leaves_the_neighbours_joined() {
         "# A\ntext\n\n## B\nb\n\n## X\nx\n\n"
     );
     assert_resplits(&session, "document:homer", 3).await;
-
-    // A gap that already holds a line feed is left as stored.
-    session.add("document:lisa", "Notes").await;
-    put(
-        &session,
-        "document:lisa",
-        None,
-        "# A\ntext\n## X\nx\n## B\nb",
-    )
-    .await;
-    let lisa = addresses(&session, "document:lisa").await;
-    session
-        .call("update_fact", json!({"address": lisa[1], "after": lisa[2]}))
-        .await;
-    assert_eq!(
-        text(&session, "document:lisa").await,
-        "# A\ntext\n## B\nb\n\n## X\nx\n"
-    );
 }

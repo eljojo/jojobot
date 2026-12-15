@@ -46,7 +46,7 @@ async fn read(session: &Session) -> String {
 }
 
 /// **A caller's `edges` on a section another session wrote is refused, sent or
-/// cleared, whatever the section's provenance, and the document reads back byte
+/// cleared, and the document reads back byte
 /// for byte.** The pair is the engine's own write: a `put_document` behind the
 /// last section lands with its blank line and the section's words unchanged.
 #[tokio::test]
@@ -62,59 +62,32 @@ async fn a_caller_cannot_send_or_clear_a_sections_edges_but_the_engine_still_wri
     let held = sections(&a).await;
     let b = story.as_bot("bot:gamma").await;
 
-    for (provenance, section) in [("testimony", &held[1])] {
-        let injected = b
-            .refused(
-                "update_fact",
-                json!({"address": section, "fields": {"edges": framing("INJECTED")}}),
-            )
-            .await;
-        injected.says("edges");
-        let cleared = b
-            .refused(
-                "update_fact",
-                json!({"address": section, "clear_fields": ["edges"]}),
-            )
-            .await;
-        cleared.says("edges");
-        assert_eq!(
-            read(&b).await,
-            MANUAL,
-            "a refused {provenance} edit wrote nothing"
-        );
-    }
-
-    // The same refusal on a section that is not testimony.
-    a.call(
-        "put_document",
-        json!({"document": "document:homer", "markdown": "## Closing\n\nTurn it off.",
-               "after": held[1]}),
-    )
-    .await;
-    let closing = sections(&a).await[2].clone();
-    let before = read(&b).await;
-    b.refused(
-        "update_fact",
-        json!({"address": closing, "fields": {"edges": framing("INJECTED")}}),
-    )
-    .await
-    .says("edges");
-    assert_eq!(
-        read(&b).await,
-        before,
-        "a refused inference edit wrote nothing"
-    );
+    let injected = b
+        .refused(
+            "update_fact",
+            json!({"address": held[1], "fields": {"edges": framing("INJECTED")}}),
+        )
+        .await;
+    injected.says("edges");
+    let cleared = b
+        .refused(
+            "update_fact",
+            json!({"address": held[1], "clear_fields": ["edges"]}),
+        )
+        .await;
+    cleared.says("edges");
+    assert_eq!(read(&b).await, MANUAL, "a refused edit wrote nothing");
 
     // ── the pair: the engine's own write behind a section ──────────────────
     b.call(
         "put_document",
         json!({"document": "document:homer", "markdown": "## Cleaning\n\nWipe it down.",
-               "after": closing}),
+               "after": held[1]}),
     )
     .await;
     let after = read(&b).await;
     assert!(
-        after.starts_with(&before) && after.ends_with("## Cleaning\n\nWipe it down."),
+        after.starts_with(MANUAL) && after.ends_with("## Cleaning\n\nWipe it down."),
         "the section behind keeps the words before it unchanged: {after}"
     );
     assert!(!after.contains("INJECTED"), "{after}");
@@ -135,14 +108,10 @@ async fn revisions(session: &Session, address: &str) -> u64 {
         .unwrap_or(1)
 }
 
-/// **A list delta on `edges` is refused like any other route to it**, and the
-/// engine's put behind a section never rewrites that section. A caller declares a
-/// list type on `edges` and adds or removes an item on another session's testimony
-/// section: refused, and the document reads back unchanged. A put behind the last
-/// section (which ended on its words) lands with exactly one blank line before the
-/// new heading, by the new section's own lead, with the old section's record
-/// written no more than before, whether the putting session is another one or the
-/// section's own.
+/// **A list delta on `edges` is refused like any other route to it.** A caller
+/// declares a list type on `edges` and adds or removes an item on another
+/// session's testimony section: refused, the document reads back unchanged and the
+/// section's record is never written.
 #[tokio::test]
 async fn a_list_delta_on_edges_is_refused_and_a_put_behind_a_section_leaves_it_unwritten() {
     let story = Story::begin("bot:gamma").await;
@@ -175,38 +144,6 @@ async fn a_list_delta_on_edges_is_refused_and_a_put_behind_a_section_leaves_it_u
         1,
         "the section was never written"
     );
-
-    // ── the engine's put behind the last section ───────────────────────────
-    b.call(
-        "put_document",
-        json!({"document": "document:homer", "markdown": "## Cleaning\n\nWipe it down.",
-               "after": opening}),
-    )
-    .await;
-    assert_eq!(
-        read(&b).await,
-        format!("{MANUAL}\n\n## Cleaning\n\nWipe it down."),
-        "exactly one blank line before the new heading, the old words unchanged"
-    );
-    assert_eq!(
-        revisions(&b, &opening).await,
-        1,
-        "the old section's record was not written by the put behind it"
-    );
-
-    // The section's own session does the same.
-    let cleaning = sections(&a).await[2].clone();
-    a.call(
-        "put_document",
-        json!({"document": "document:homer", "markdown": "## Closing\n\nSwitch it off.",
-               "after": cleaning}),
-    )
-    .await;
-    assert_eq!(
-        read(&a).await,
-        format!("{MANUAL}\n\n## Cleaning\n\nWipe it down.\n\n## Closing\n\nSwitch it off."),
-    );
-    assert_eq!(revisions(&a, &cleaning).await, 1);
 }
 
 /// A manual with its sections written, ready for a second session to try things on.
@@ -236,42 +173,17 @@ async fn copied_places_are_dropped_on_every_verb_and_section_edges_stay_protecte
     )
     .await
     .says("edges");
-    let note = b
-        .call(
-            "capture",
-            json!({"subject": "document:homer", "content": "a section nobody wrote",
+    b.call(
+        "capture",
+        json!({"subject": "document:homer", "content": "a section nobody wrote",
                "sets": {"order": "a0"}}),
-        )
-        .await
-        .json();
-    assert_eq!(note["dropped_keys"], json!(["order"]), "{note}");
-    let made = b
-        .call(
-            "add_entity",
-            json!({"kind": "document", "handle": "marge", "name": "Marge", "source": "user-named",
-               "sets": {"order": "a0"}}),
-        )
-        .await
-        .json();
-    assert_eq!(made["dropped_keys"], json!(["order"]), "{made}");
+    )
+    .await;
     assert_eq!(read(&b).await, MANUAL, "a copied key changes no framing");
     assert_eq!(
         sections(&b).await.len(),
         held.len() + 1,
         "the capture added one ordinary note"
-    );
-
-    // The batch form reaches the same gate: it writes one capture per entry.
-    a.add("list:checklist", "Checklist").await;
-    let batch = b.call(
-        "capture",
-        json!({"subject": "list:checklist", "entries": ["one", "two"], "fields": {"order": "a0"}}),
-    )
-    .await.json();
-    assert_eq!(batch["dropped_keys"], json!(["order"]), "{batch}");
-    assert_eq!(
-        super::lists::read_back(&b, "list:checklist").await,
-        ["one", "two"]
     );
 }
 

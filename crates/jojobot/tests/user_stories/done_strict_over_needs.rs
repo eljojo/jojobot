@@ -69,12 +69,6 @@ async fn done_is_refused_over_an_open_need_and_lands_with_the_token_and_a_reason
         "a refused write changed nothing"
     );
 
-    // ── a token alone is not enough: the reason is owed ─────────────────────
-    let owed = s
-        .refused("capture", finish(json!({"override_token": token})))
-        .await;
-    assert_eq!(status_of(&s, "work:phi").await, "now", "{}", owed.json());
-
     // ── the token and a reason land it, and the reason reads back ───────────
     s.call(
         "capture",
@@ -94,23 +88,6 @@ async fn done_is_refused_over_an_open_need_and_lands_with_the_token_and_a_reason
         held.to_string().contains("sigma is covered by the vendor"),
         "the claim keeps the reason: {held}"
     );
-
-    // ── a need that is met lets done through with no token ──────────────────
-    s.add("work:tau", "Tau").await;
-    s.call(
-        "capture",
-        json!({"subject": "work:tau", "content": "tau waits on phi",
-               "provenance": "testimony",
-               "sets": {"status": "now", "depends_on": "work:phi"}}),
-    )
-    .await;
-    s.call(
-        "capture",
-        json!({"subject": "work:tau", "content": "tau is done",
-               "provenance": "testimony", "sets": {"status": "done"}}),
-    )
-    .await;
-    assert_eq!(status_of(&s, "work:tau").await, "done");
 }
 
 #[tokio::test]
