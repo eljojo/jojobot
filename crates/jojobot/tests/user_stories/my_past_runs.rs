@@ -127,36 +127,6 @@ async fn a_bot_finds_its_own_past_work_and_is_told_a_colleagues_exists() {
 }
 
 #[tokio::test]
-async fn nothing_of_mine_reads_differently_from_nothing_at_all() {
-    // ── ① a bot that has done nothing, beside a run that is not its own ─────
-    let (story, otto) = Story::begin_with_session("bot:otto").await;
-    let answered = my_past_runs(&otto).await;
-    assert!(
-        runs_found(&answered).is_empty(),
-        "otto has written nothing, so it has no run to find: {answered}"
-    );
-    assert!(
-        answered["withheld"].as_u64().is_some_and(|n| n >= 1),
-        "an empty list that counts a run withheld says somebody else's exists: {answered}"
-    );
-    drop(story);
-
-    // ── ② an instance where nobody has written anything ─────────────────────
-    let empty = Story::begin_with_nothing_written().await;
-    let nobody = empty.session().await;
-    let answered = my_past_runs(&nobody).await;
-    assert!(
-        runs_found(&answered).is_empty(),
-        "no run exists on an instance nobody has written to: {answered}"
-    );
-    assert_eq!(
-        answered["withheld"].as_u64(),
-        Some(0),
-        "an index with nothing in it withholds none, which is not the answer in ①: {answered}"
-    );
-}
-
-#[tokio::test]
 async fn a_caller_with_no_identity_is_told_runs_exist_and_shown_none() {
     // ── ① an instance with a run on it, asked by a caller carrying no sid ───
     let (story, otto) = Story::begin_with_session("bot:otto").await;

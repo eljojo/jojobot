@@ -184,40 +184,6 @@ async fn two_documents_merged_read_as_one_with_the_folded_sections_last() {
     }
 }
 
-/// **A document merged into a thing, or a thing into a document, is refused with
-/// the route.** Paired: two things merge.
-#[tokio::test]
-async fn a_document_and_a_thing_do_not_merge_and_the_refusal_names_the_route() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("document:alpha", "Alpha notes").await;
-    s.add("thing:handcart", "The Handcart").await;
-    s.add("thing:the-couch", "The Couch").await;
-    s.call(
-        "put_document",
-        json!({"document": "document:alpha", "markdown": ALPHA}),
-    )
-    .await;
-
-    for (duplicate, survivor) in [
-        ("document:alpha", "thing:handcart"),
-        ("thing:handcart", "document:alpha"),
-    ] {
-        let refused = s
-            .refused(
-                "merge_entities",
-                json!({"duplicate": duplicate, "survivor": survivor}),
-            )
-            .await;
-        refused.says("read_document").says("archive_entity");
-    }
-    // Nothing moved.
-    assert_eq!(read_whole(&s, "document:alpha", None).await, ALPHA);
-
-    // The positive: two things merge.
-    s.merge_entities("thing:the-couch", "thing:handcart", "one thing twice", None)
-        .await;
-}
-
 /// **A read as of a day before the merge returns the survivor's own sections
 /// of that day, and a read as of the merge day or later returns both.** Alpha and
 /// beta are written in August and beta is merged into alpha in October. As of

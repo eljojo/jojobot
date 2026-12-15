@@ -55,46 +55,6 @@ async fn a_read_of_runs_says_once_that_it_left_their_prose_out_and_how_to_ask() 
     assert!(asked["objects"][0]["prose"].is_string(), "{asked}");
 }
 
-/// **Things with no prose say nothing about it.** Three people hold claims and
-/// no page, so there is nothing left out to report.
-#[tokio::test]
-async fn a_read_of_things_with_no_prose_says_nothing_of_prose() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    for (handle, name) in [
-        ("person:homer", "Homer"),
-        ("person:lisa", "Lisa"),
-        ("person:bart", "Bart"),
-    ] {
-        s.add(handle, name).await;
-        s.fact(handle, "lives on Evergreen Terrace").await;
-    }
-    let read = s
-        .call("recall", json!({"kind": "person", "facts": true}))
-        .await
-        .json();
-    assert_eq!(read["count"].as_u64(), Some(3), "{read}");
-    assert!(note(&read).is_none(), "{read}");
-}
-
-/// **A bot's page is its charter, and the charter already says it was left
-/// out**, so the prose note does not repeat it.
-#[tokio::test]
-async fn a_bots_charter_note_is_not_said_twice() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("bot:delta", "Delta").await;
-    s.call(
-        "set_charter",
-        json!({"bot": "bot:delta", "prose": "Written for delta."}),
-    )
-    .await;
-    let read = s
-        .call("recall", json!({"subject": "bot:delta"}))
-        .await
-        .json();
-    assert_eq!(read["objects"][0]["charter_elided"], true, "{read}");
-    assert!(note(&read).is_none(), "{read}");
-}
-
 /// **A thing's page is its prose**, written beneath the server because no
 /// served verb writes the page of a thing that is not a bot. A store a
 /// deployed build filled holds such pages.

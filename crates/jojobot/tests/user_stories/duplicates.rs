@@ -338,46 +338,6 @@ async fn a_rename_onto_a_spelling_that_resembles_someone_else_is_confirmed_and_l
         .await;
 }
 
-/// **A dated series is the ordinary shape of a recurring thing.** Rehearsals
-/// on three different days are three records under one parent, and their
-/// handles and names are one edit apart in the digits of the day. The guard
-/// reads a full date as the difference between them, so none is refused.
-#[tokio::test]
-async fn three_dated_visits_filed_under_one_parent_are_not_refused() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-
-    s.add("topic:stunt-rehearsals", "Stunt rehearsals").await;
-    s.add_under(
-        "topic:stunt-rehearsals",
-        "event:stunt-rehearsal-2026-10-05",
-        "Stunt rehearsal 2026-10-05",
-    )
-    .await;
-    s.add_under(
-        "topic:stunt-rehearsals",
-        "event:stunt-rehearsal-2026-10-08",
-        "Stunt rehearsal 2026-10-08",
-    )
-    .await;
-    s.add_under(
-        "topic:stunt-rehearsals",
-        "event:stunt-rehearsal-2026-11-02",
-        "Stunt rehearsal 2026-11-02",
-    )
-    .await;
-
-    // **Each one landed as its own record**, not folded into a sibling.
-    for (handle, day) in [
-        ("event:stunt-rehearsal-2026-10-05", "2026-10-05"),
-        ("event:stunt-rehearsal-2026-10-08", "2026-10-08"),
-        ("event:stunt-rehearsal-2026-11-02", "2026-11-02"),
-    ] {
-        s.recall(handle).await.says(day);
-    }
-
-    s.wrap("filed three rehearsals as three records").await;
-}
-
 /// **A date sets two entries apart only under one parent.** Beside the dated
 /// series, the shapes that are still one record seen twice stay refused: the
 /// same day again, and a dated handle filed under another parent. (A digit

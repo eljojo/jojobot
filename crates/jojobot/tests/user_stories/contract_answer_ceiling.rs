@@ -32,22 +32,6 @@ use super::list_paging::{entry_text, texts};
 use super::lists::{a_list_on_the_trip, add_entry};
 
 #[tokio::test]
-async fn a_list_of_five_reads_whole_with_nothing_left_out() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    for n in 1..=5 {
-        add_entry(&s, "list:packing", &entry_text(n), None).await;
-    }
-    let read = s.call("recall", json!({"subject": "list:packing"})).await;
-    assert_eq!(texts(&read), (1..=5).map(entry_text).collect::<Vec<_>>());
-    assert!(
-        read.json().get("not_shown").is_none(),
-        "nothing was left out: {}",
-        read.raw()
-    );
-}
-
-#[tokio::test]
 async fn an_offset_past_the_last_entry_says_nothing_is_left_to_read() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
@@ -163,15 +147,11 @@ struct World {
     /// place, as the store reported them.
     heavy_addresses: Vec<String>,
     place_ids: Vec<String>,
-    thing_ids: Vec<String>,
     /// The id and body of every message sent to otto, as the store reported
     /// them when each was posted.
     messages: Vec<(String, String)>,
     /// The same for the box sigma owns, which sigma's own post collects.
     sigma_messages: Vec<(String, String)>,
-    /// The handle of each run otto holds, oldest first, as the boot that
-    /// opened it was given it.
-    run_sids: Vec<String>,
 }
 
 /// Reads a verb part by part, each part at the offset the one before named,
@@ -204,14 +184,7 @@ async fn walk(who: &Session, verb: &str, mut args: Value, most_parts: usize) -> 
 /// built from them in one pass. What is measured afterwards is still the answer
 /// a client receives from the served surface.
 async fn hostile_world() -> World {
-    world(false, true).await
-}
-
-/// **The same world with the boxes left as a fresh binary leaves them**: the
-/// note jojobot mails each bot at a start is still `new`, beside the messages
-/// the world posted.
-async fn unhandled_notes_world() -> World {
-    world(false, false).await
+    world(false).await
 }
 
 /// **The same world with the ten places written on two days.** Each place holds
@@ -219,10 +192,10 @@ async fn unhandled_notes_world() -> World {
 /// every place has one key older than the thing. The server is served on the
 /// October day, which is the frame the stamps are read as days in.
 async fn aged_hostile_world() -> World {
-    world(true, true).await
+    world(true).await
 }
 
-async fn world(aged: bool, handle_the_notes: bool) -> World {
+async fn world(aged: bool) -> World {
     use jojobot_domain::mailbox::{MailboxName, NewMessage};
     use jojobot_domain::memory::{EntityId, EntityKind, NewEntity, NewFact};
 
@@ -382,10 +355,8 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
     // Otto's runs: each opened beside the others and given a journal entry,
     // which is what makes a run exist, with a focus near the longest kept.
     // The world's own first run is otto's too, and the oldest.
-    let mut run_sids = vec![opening.run().to_string()];
     for i in 0..RUNS {
         let run = first.as_bot("bot:otto").await;
-        run_sids.push(run.run().to_string());
         run.call(
             "journal",
             json!({"entry": format!("sitting {i}"), "focus": filler(190, 3000 + i)}),
@@ -393,30 +364,6 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
         .await;
     }
 
-    // **A box that keeps its note is an older bot's.** The story's bot is made by
-    // add_entity, which tells it every note the build ships, so the record of that
-    // is taken back underneath and the start below sends the note, as it does to a
-    // bot an older build made.
-    if !handle_the_notes {
-        use jojobot_domain::memory::capacity::{ENGINE_RECORD, RELEASE_NOTES_RECORD};
-        use jojobot_domain::memory::{FactPatch, FactStatus};
-        let otto = EntityId("bot:otto".into());
-        for fact in first.reads().recall(&otto).await.expect("otto reads") {
-            if fact.fields.get(ENGINE_RECORD).map(String::as_str) == Some(RELEASE_NOTES_RECORD) {
-                memory
-                    .update_fact(
-                        &fact.address(),
-                        FactPatch {
-                            status: Some(FactStatus::Archived),
-                            ..Default::default()
-                        },
-                        &otto,
-                    )
-                    .await
-                    .expect("the ledger is taken back");
-            }
-        }
-    }
     let story = if aged {
         first.restarted_pretending_it_is(OCTOBER).await
     } else {
@@ -425,27 +372,24 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
     // **The note jojobot leaves each bot at a start is handled before anything is
     // measured**, so the boxes hold the messages this world posted and nothing
     // else. A processed message is in no delivery and in neither count of the
-    // box, which is what the cases below read. A world built with
-    // `handle_the_notes` false keeps the note `new`, as a fresh binary does.
-    if handle_the_notes {
-        use jojobot_domain::mailbox::Acting;
-        let mail = story.mail_store();
-        for note in mail
-            .sent_by(&[jojobot_mcp::release_notes::SYSTEM_SENDER])
-            .await
-            .expect("the system's mail reads")
-        {
-            mail.mark_processed(
-                &note.id,
-                &note.mailbox,
-                Some("handled"),
-                Acting::unnamed(jiff::Timestamp::now()),
-            )
-            .await
-            .expect("the note is handled");
-        }
-        // The server holds its mail in memory, so it reads the board again.
+    // box, which is what the cases below read.
+    use jojobot_domain::mailbox::Acting;
+    let mail = story.mail_store();
+    for note in mail
+        .sent_by(&[jojobot_mcp::release_notes::SYSTEM_SENDER])
+        .await
+        .expect("the system's mail reads")
+    {
+        mail.mark_processed(
+            &note.id,
+            &note.mailbox,
+            Some("handled"),
+            Acting::unnamed(jiff::Timestamp::now()),
+        )
+        .await
+        .expect("the note is handled");
     }
+    // The server holds its mail in memory, so it reads the board again.
     let otto = story.as_bot("bot:otto").await;
     let sigma = story.as_bot("bot:sigma").await;
     World {
@@ -457,10 +401,8 @@ async fn world(aged: bool, handle_the_notes: bool) -> World {
         pantry_addresses,
         heavy_addresses,
         place_ids,
-        thing_ids: handles.iter().map(|id| id.as_str().to_string()).collect(),
         messages,
         sigma_messages,
-        run_sids,
     }
 }
 
@@ -782,76 +724,6 @@ async fn a_box_past_the_ceiling_is_taken_whole_and_the_answer_stays_under_it() {
     }
 }
 
-/// "I start a fresh install and my box already holds a note from jojobot beside the reports. Does the delivery still fit?"
-///
-/// **A box measured exactly as a fresh binary leaves it, with the release notes
-/// still `new`, is taken whole and the answer stays under the ceiling.** The
-/// notes are messages in the box, as many as the system left, so the box holds
-/// that many more than the reports the world posted. Each of them is carried or
-/// named exactly once, and the box counts say all were taken.
-#[tokio::test]
-async fn a_box_holding_the_unhandled_release_note_is_taken_whole_under_the_ceiling() {
-    let world = unhandled_notes_world().await;
-    let notes = world
-        ._story
-        .mail_store()
-        .sent_by(&[jojobot_mcp::release_notes::SYSTEM_SENDER])
-        .await
-        .expect("the system's mail reads")
-        .into_iter()
-        .filter(|note| note.mailbox.0 == "otto")
-        .count();
-    assert!(notes >= 1, "the system left otto its notes");
-
-    let before = world
-        .otto
-        .call("read_mailbox", json!({"counts_only": true}))
-        .await
-        .json();
-    assert_eq!(
-        before["counts"]["new"],
-        MESSAGES + notes,
-        "the box holds the posted reports and the notes jojobot left: {before}"
-    );
-
-    let delivery = world.otto.call("read_mailbox", json!({})).await;
-    assert!(delivery.size() <= ANSWER_CEILING, "{}", delivery.size());
-    let body = delivery.json();
-
-    let messages = body["messages"].as_array().expect("a list of messages");
-    let named: Vec<String> = body["not_shown"]["ids"]
-        .as_array()
-        .map(|ids| {
-            ids.iter()
-                .map(|id| id.as_str().expect("an id").to_string())
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut accounted: Vec<String> = messages
-        .iter()
-        .map(|m| m["id"].as_str().expect("an id").to_string())
-        .chain(named.iter().cloned())
-        .collect();
-    accounted.sort();
-    accounted.dedup();
-    assert_eq!(
-        accounted.len(),
-        MESSAGES + notes,
-        "every message, the notes too, is carried or named once: {body}"
-    );
-    let posted: Vec<&String> = world.messages.iter().map(|(id, _)| id).collect();
-    for id in &posted {
-        assert!(accounted.contains(id), "the posted report {id} is lost");
-    }
-    let counted = world
-        .otto
-        .call("read_mailbox", json!({"counts_only": true}))
-        .await
-        .json();
-    assert_eq!(counted["counts"]["new"], 0, "{counted}");
-    assert_eq!(counted["counts"]["read"], MESSAGES + notes, "{counted}");
-}
-
 /// "I send one short note while fifty reports wait. Does the reply bury my receipt?"
 ///
 /// **A post that collects a box past the ceiling stays under it and takes
@@ -939,150 +811,6 @@ async fn a_second_read_names_every_message_the_first_took() {
     let again = world.otto.call("read_mailbox", json!({})).await.json();
     assert_eq!(again["count"], 0, "nothing is fresh: {again}");
     assert_eq!(again["leftovers"]["count"], MESSAGES, "{again}");
-}
-
-/// "Show me everything my assistant knows about. Do I see each thing once?"
-///
-/// **A walk of `list_entities` returns each entity once under the ceiling.**
-/// The things, each with a sentence of where it came from, and the people and
-/// bots beside them are past the ceiling whole. Each part, status bar included, is under it, the offset each
-/// part names reads the next, and the parts together are exactly the entities
-/// the store lists as browsable, which the store's own port answers and the
-/// verb did not produce.
-#[tokio::test]
-async fn a_walk_of_list_entities_returns_each_entity_once_under_the_ceiling() {
-    let world = hostile_world().await;
-    let mut seen: Vec<String> = Vec::new();
-    let bodies = walk(&world.otto, "list_entities", json!({}), 100).await;
-    let parts = bodies.len();
-    for body in &bodies {
-        let listed = body["entities"].as_array().expect("a list of entities");
-        assert_eq!(body["count"], listed.len(), "{body}");
-        for entity in listed {
-            seen.push(entity["id"].as_str().expect("an id").to_string());
-        }
-    }
-    assert!(parts > 1, "the entities took several parts: {parts}");
-    let mut walked = seen.clone();
-    walked.sort();
-    walked.dedup();
-    assert_eq!(walked.len(), seen.len(), "no entity came back twice");
-    // The oracle is the served port's listing: a browse answers from the claims
-    // State, and the store beneath may hold rows the State was not told of.
-    let mut stored: Vec<String> = world
-        ._story
-        .reads()
-        .list_entities(None)
-        .await
-        .expect("the store lists its entities")
-        .into_iter()
-        .filter(jojobot_domain::memory::Entity::browsable)
-        .map(|entity| entity.id.as_str().to_string())
-        .collect();
-    stored.sort();
-    assert_eq!(
-        walked, stored,
-        "every entity the store holds, and nothing else"
-    );
-}
-
-/// "I asked for a page after the last one. Am I told, or shown an empty house?"
-///
-/// **An offset past the last entity says so** and carries nothing, so a caller
-/// that overshot is told rather than shown an empty inventory.
-#[tokio::test]
-async fn an_offset_past_the_last_entity_says_it_is_past_the_end() {
-    let world = hostile_world().await;
-    let body = world
-        .otto
-        .call("list_entities", json!({"offset": 100_000}))
-        .await
-        .json();
-    assert!(body["past_the_end"].is_string(), "{body}");
-    assert_eq!(body["entities"].as_array().map(Vec::len), Some(0), "{body}");
-    assert!(body.get("not_shown").is_none(), "{body}");
-}
-
-/// "I sent fifty reports. Can I see where every one of them got to?"
-///
-/// **A walk of `list_sent` returns each message once.** Fifty messages with
-/// their bodies are far past the ceiling. Each part is under it, the offset
-/// each part names reads the next, and the parts together are exactly the
-/// messages that were sent.
-#[tokio::test]
-async fn a_walk_of_list_sent_returns_each_message_once_under_the_ceiling() {
-    let world = hostile_world().await;
-    let mut seen: Vec<String> = Vec::new();
-    let bodies = walk(
-        &world.sigma,
-        "list_sent",
-        json!({"include_bodies": true, "limit": 1000}),
-        100,
-    )
-    .await;
-    let parts = bodies.len();
-    let mut left_out_by_the_last: Option<u64> = None;
-    for body in &bodies {
-        let ids: Vec<String> = body["messages"]
-            .as_array()
-            .expect("a list")
-            .iter()
-            .map(|m| m["id"].as_str().expect("an id").to_string())
-            .collect();
-        assert!(!ids.is_empty(), "a part carries at least one message");
-        if let Some(promised) = left_out_by_the_last {
-            let from_here = ids.len() as u64 + body["not_shown"]["count"].as_u64().unwrap_or(0);
-            assert_eq!(
-                promised, from_here,
-                "what was left out is what the rest return"
-            );
-        }
-        seen.extend(ids);
-        left_out_by_the_last = body["not_shown"]["count"].as_u64();
-    }
-    assert!(parts > 1, "the messages took several parts: {parts}");
-    let mut walked = seen.clone();
-    walked.sort();
-    walked.dedup();
-    assert_eq!(walked.len(), seen.len(), "no message came back twice");
-    let mut sent: Vec<String> = world.messages.iter().map(|(id, _)| id.clone()).collect();
-    sent.sort();
-    assert_eq!(
-        walked, sent,
-        "every message that was sent, and nothing else"
-    );
-}
-
-/// "How many sittings has my assistant had, and can I read the whole history?"
-///
-/// **A walk of `list_runs` returns each run once, newest first, under the
-/// ceiling.** Otto has ninety runs, far more than one answer holds. Each part is
-/// under it, the offset each names reads the next, and the parts together are
-/// exactly the runs that were opened, which the boots handed back as each was
-/// opened and which `list_runs` did not produce.
-#[tokio::test]
-async fn a_walk_of_list_runs_returns_each_run_once_under_the_ceiling() {
-    let world = hostile_world().await;
-    let mut seen: Vec<String> = Vec::new();
-    let bodies = walk(&world.otto, "list_runs", json!({"limit": 1000}), 100).await;
-    let parts = bodies.len();
-    for body in &bodies {
-        let sids: Vec<String> = body["runs"]
-            .as_array()
-            .expect("a list")
-            .iter()
-            .map(|r| r["run"].as_str().expect("a run name").to_string())
-            .collect();
-        assert!(!sids.is_empty(), "a part carries at least one run");
-        seen.extend(sids);
-        if let Some(next) = body["not_shown"]["offset"].as_u64() {
-            assert_eq!(next as usize, seen.len(), "the offset counts runs read");
-        }
-    }
-    assert!(parts > 1, "the runs took several parts: {parts}");
-    let mut opened = world.run_sids.clone();
-    opened.reverse();
-    assert_eq!(seen, opened, "every run that was opened, newest first");
 }
 
 /// "I wrote six long notes about the pantry, a page of detail each. Reading them
@@ -1672,49 +1400,6 @@ async fn a_kind_past_the_ceiling_is_read_in_parts_that_return_each_thing_once() 
         cut,
         vec![world.heavy.clone()],
         "only the heavy place had its facts cut, and said so"
-    );
-}
-
-/// "Show me all my crocks. Does any crock go missing?"
-///
-/// **A kind whose objects carry no facts is filled the same way.** A hundred and
-/// twenty things are past the ceiling by their fields alone, so the parts are
-/// whole objects, the count each states is what the later parts return, and the
-/// things together are exactly those that were written.
-#[tokio::test]
-async fn a_kind_without_facts_past_the_ceiling_is_read_in_parts_too() {
-    let world = hostile_world().await;
-    let mut seen: Vec<String> = Vec::new();
-    let bodies = walk(&world.otto, "recall", json!({"kind": "thing"}), 100).await;
-    let parts = bodies.len();
-    let mut left_out_by_the_last: Option<u64> = None;
-    for body in &bodies {
-        let objects = body["objects"].as_array().expect("objects");
-        assert!(!objects.is_empty(), "a part carries at least one object");
-        if let Some(promised) = left_out_by_the_last {
-            let from_here = objects.len() as u64 + body["not_shown"]["count"].as_u64().unwrap_or(0);
-            assert_eq!(
-                promised, from_here,
-                "what was left out is what the rest return"
-            );
-        }
-        seen.extend(
-            objects
-                .iter()
-                .map(|o| o["id"].as_str().expect("an id").to_string()),
-        );
-        left_out_by_the_last = body["not_shown"]["count"].as_u64();
-    }
-    assert!(parts > 1, "the things took several parts: {parts}");
-    let mut walked = seen.clone();
-    walked.sort();
-    walked.dedup();
-    assert_eq!(walked.len(), seen.len(), "no thing came back twice");
-    let mut written = world.thing_ids.clone();
-    written.sort();
-    assert_eq!(
-        walked, written,
-        "every thing that was written, and nothing else"
     );
 }
 

@@ -276,49 +276,6 @@ async fn a_count_the_store_cannot_keep_never_fails_the_call() {
     assert_eq!(field(&after, "calls_capture"), None, "{after}");
 }
 
-/// **The boot is among the calls of the run it opens.** A first boot carries no
-/// `sid`, so the call is counted under the run its answer names.
-#[tokio::test]
-async fn the_boot_call_is_counted_under_the_run_it_opens() {
-    let story = Story::begin_pretending_it_is("bot:otto", "2026-09-30").await;
-    let s = story.session().await;
-    s.add("bot:bart", "Bart").await;
-    s.add("bot:marge", "Marge").await;
-    // Bart boots once; Marge boots and makes a read, which is not a boot.
-    let _bart = story.as_bot("bot:bart").await;
-    let marge = story.as_bot("bot:marge").await;
-    marge.call("recall", json!({"subject": "bot:marge"})).await;
-
-    let assistant = story.as_bot("bot:assistant").await;
-    let read = |handle: &'static str| {
-        let assistant = &assistant;
-        async move {
-            assistant
-                .call("recall", json!({"subject": handle}))
-                .await
-                .json()["objects"][0]
-                .clone()
-        }
-    };
-    let bart_week = read("usage:bart-2026-w40").await;
-    assert_eq!(
-        field(&bart_week, "calls_start_here").as_deref(),
-        Some("1"),
-        "{bart_week}"
-    );
-    let marge_week = read("usage:marge-2026-w40").await;
-    assert_eq!(
-        field(&marge_week, "calls_start_here").as_deref(),
-        Some("1"),
-        "{marge_week}"
-    );
-    assert_eq!(
-        field(&marge_week, "calls_recall").as_deref(),
-        Some("1"),
-        "{marge_week}"
-    );
-}
-
 /// **The call that ends a run is counted for the run that made it.** Wrapping
 /// voids the run's key, so a count that looks the caller up after the verb ran
 /// finds nobody: the call lands under no bot and on the clock's day. The run

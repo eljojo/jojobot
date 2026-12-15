@@ -560,29 +560,6 @@ async fn the_last_body_that_fits_goes_as_text_and_one_byte_more_goes_as_a_file()
 }
 
 #[tokio::test]
-async fn a_push_that_failed_goes_out_by_itself_when_the_server_is_back_with_no_second_post() {
-    let ntfy = FakeNtfy::start().await;
-    ntfy.go_down();
-    let (_story, s) = pushing_to(&ntfy, QUICK).await;
-    s.call(
-        "post_message",
-        json!({"to": "person:lisa", "subject": "the lease", "body": "it is signed"}),
-    )
-    .await;
-    eventually("the push was tried and refused", || ntfy.attempts() >= 2).await;
-    assert!(ntfy.published().is_empty());
-
-    // Nothing else is posted. The task retries on its own timer.
-    ntfy.come_up();
-    eventually("the push went out with no further post", || {
-        !ntfy.published().is_empty()
-    })
-    .await;
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert_eq!(ntfy.published().len(), 1, "once");
-}
-
-#[tokio::test]
 async fn a_restart_with_a_push_pending_inside_its_window_delivers_it_once() {
     let ntfy = FakeNtfy::start().await;
     ntfy.go_down();

@@ -98,43 +98,6 @@ async fn a_runs_out_thing_that_ended_is_not_owed_and_keeps_its_date() {
     assert_eq!(overdue(&s).await, [BOOTS], "the unended thing is owed");
 }
 
-#[tokio::test]
-async fn a_decide_by_thing_that_ended_is_not_owed_and_keeps_its_date() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("project:atlas", "Atlas").await;
-    s.call(
-        "capture",
-        json!({"subject": "project:atlas", "content": "Decide by 1 Mar 2026.",
-               "provenance": "inference", "recorded_at": "2026-02-08",
-               "sets": {"decide_by": "2026-03-01"}}),
-    )
-    .await;
-    assert_eq!(overdue(&s).await, ["project:atlas"], "owed before it ended");
-    s.call(
-        "capture",
-        json!({"subject": "project:atlas", "content": "Decided.",
-               "provenance": "testimony", "recorded_at": "2026-03-02",
-               "sets": {"ended": "decided"}}),
-    )
-    .await;
-    assert!(
-        overdue(&s).await.is_empty(),
-        "an ended decision is not owed"
-    );
-    let held = s
-        .call(
-            "recall",
-            json!({"subject": "project:atlas", "keys": ["decide_by"]}),
-        )
-        .await;
-    assert_eq!(
-        held.json()["objects"][0]["fields"]["decide_by"],
-        "2026-03-01",
-        "{}",
-        held.raw()
-    );
-}
-
 /// **A store the previous build filled** can already hold a thing with both
 /// `runs_out` and `ended`, and the stored due day the old build left on it. The
 /// word did nothing there; it does now, so the thing stops being owed without

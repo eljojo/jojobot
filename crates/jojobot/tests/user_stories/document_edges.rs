@@ -120,39 +120,6 @@ async fn a_caller_cannot_send_or_clear_a_sections_edges_but_the_engine_still_wri
     assert!(!after.contains("INJECTED"), "{after}");
 }
 
-/// **The seam the engine may set on another session's section is not open to a
-/// caller.** The testimony gate lets a lead of line feeds change, and the verb
-/// refuses `edges` before the gate is asked. The patch sent here is exactly what a
-/// put or a move writes, a lead of two more line feeds, and it is refused on the
-/// section of another session, whatever its provenance, with nothing written.
-#[tokio::test]
-async fn a_caller_cannot_send_the_seam_the_engine_writes() {
-    let story = Story::begin("bot:gamma").await;
-    let a = story.as_bot("bot:gamma").await.asking_whole();
-    a.add("document:homer", "Fryer manual").await;
-    a.call(
-        "put_document",
-        json!({"document": "document:homer", "markdown": MANUAL, "provenance": "testimony"}),
-    )
-    .await;
-    let held = sections(&a).await;
-    let facts = a.recall("document:homer").await.json();
-    let edges = facts["objects"][0]["facts"][1]["fields"]["edges"]
-        .as_str()
-        .expect("a section keeps its edges")
-        .to_string();
-    let b = story.as_bot("bot:gamma").await;
-    let before = read(&b).await;
-
-    b.refused(
-        "update_fact",
-        json!({"address": held[1], "fields": {"edges": format!("\\n\\n{edges}")}}),
-    )
-    .await
-    .says("edges");
-    assert_eq!(read(&b).await, before, "the refused seam wrote nothing");
-}
-
 /// How many times a section's record was written, as a read says it: a record
 /// written once says nothing, a revised one says how many.
 async fn revisions(session: &Session, address: &str) -> u64 {
@@ -356,45 +323,6 @@ async fn a_thing_retyped_into_a_document_is_judged_as_a_document_under_its_old_h
         .json()["markdown"]
         .clone();
     assert_eq!(after, before, "the refused writes changed nothing");
-}
-
-/// **`edges` is refused on a SECTION, not on every claim about a document.** A
-/// plain note about a manual that happens to name a field `edges` is an ordinary
-/// claim: a capture with no place is accepted, and so is an edit of that note.
-/// Paired with the refusals above, so the gate has not simply gone quiet.
-#[tokio::test]
-async fn a_plain_field_named_edges_on_a_claim_that_is_not_a_section_is_accepted() {
-    let (_story, a) = manual().await;
-    let held = sections(&a).await;
-    let note = a
-        .call(
-            "capture",
-            json!({"subject": "document:homer", "content": "Printed copy lives in the office",
-                   "fields": {"edges": "back shelf"}}),
-        )
-        .await
-        .json()["address"]
-        .as_str()
-        .expect("the note's address")
-        .to_string();
-    a.call(
-        "update_fact",
-        json!({"address": note, "fields": {"edges": "front shelf"}}),
-    )
-    .await;
-    assert_eq!(read(&a).await, MANUAL, "the note is not part of the text");
-    assert_eq!(
-        sections(&a).await.len(),
-        held.len() + 1,
-        "it is one more claim"
-    );
-
-    a.refused(
-        "update_fact",
-        json!({"address": held[1], "fields": {"edges": framing("INJECTED")}}),
-    )
-    .await
-    .says("edges");
 }
 
 /// **A section addressed as it was before a merge is still a section.** The

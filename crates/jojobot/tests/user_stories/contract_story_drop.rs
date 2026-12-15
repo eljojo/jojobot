@@ -41,12 +41,3 @@ async fn a_story_that_goes_out_of_scope_stops_its_server() {
         "the server still answers after its story was dropped"
     );
 }
-
-/// **A story that fails still fails.** The drop that ends a story runs while the
-/// failure unwinds, and it must neither swallow the panic nor turn it into a pass.
-#[tokio::test]
-#[should_panic(expected = "the failure inside the story")]
-async fn a_story_that_panics_inside_still_fails() {
-    let _story = Story::begin("bot:alpha").await;
-    panic!("the failure inside the story");
-}

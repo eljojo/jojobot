@@ -127,15 +127,10 @@ pub const ORDINARY: &[&str] = &[
     "work:write-cost-wide",
     // Household loops on the calendar: chores and bills that recur by date.
     // They name nobody.
-    "rhythm:boiler-service",
-    "rhythm:close-the-books",
     "rhythm:mow-the-lawn",
     "rhythm:pay-rent",
     "rhythm:pay-rent-late",
     "rhythm:pay-the-water",
-    "rhythm:read-the-meter",
-    "rhythm:renew-the-licence",
-    "rhythm:swap-the-filter",
     "rhythm:take-out-bins",
     // The usage records: a week of one bot's runs, named for the bot and the
     // ISO week, computed at the read. They name nobody.
@@ -218,8 +213,6 @@ pub const ORDINARY: &[&str] = &[
     "list:errands",
     "list:marge-errands",
     "list:homer-chores",
-    "list:mystery",
-    "list:nonsense",
     "list:packing",
     "list:phi-checklist",
     "list:rotation",
@@ -381,9 +374,7 @@ pub const ORDINARY: &[&str] = &[
     // differ only by a full date.
     "event:stunt-rehearsal-2026-10-05",
     "event:stunt-rehearsal-2026-10-05-final",
-    "event:stunt-rehearsal-2026-10-08",
     "event:stunt-rehearsal-2026-10-09",
-    "event:stunt-rehearsal-2026-11-02",
     // Krusty the Clown's festival, The Simpsons.
     "event:krusty-fest",
     "event:new-tyres",
@@ -482,8 +473,6 @@ pub const ORDINARY: &[&str] = &[
     "person:contract-zzz-nobody",
     "place:contract-a",
     "place:contract-nuclear-plant-tours", // made up: a company, beside the plant it shares two words with
-    "place:contract-nuclear-tours",       // made up: shares only one word with the plant
-    "person:contract-plant",              // made up: a person who shares words with a place
     "person:contract-nuclear-plant-tours", // made up: a fixture of the shared-word reason
     "place:contract-alpha-nuclear-plant", // made up: a fixture of the shared-word reason
     "place:contract-beta-nuclear-plant",  // made up: a fixture of the shared-word reason
@@ -695,7 +684,6 @@ pub const ORDINARY: &[&str] = &[
     "place:contract-wonder-lane",
     "place:contract-wonder-road",
     "place:contract-wonder-wharf",
-    "thread:forwarded-line",
     "thread:contract-ceiling-unwritten",
     "thread:milhouse-moves",
     "thread:simpson-kitchen",
@@ -954,7 +942,6 @@ pub const ORDINARY: &[&str] = &[
     "role:dev3",
     "role:dinners",
     "role:garden",
-    "role:groceries",
     "role:laundry",
     "role:upgrade-fixture-holder",
     "thing:contract-folded-thing",
@@ -1139,10 +1126,6 @@ pub const ORDINARY: &[&str] = &[
     "decision:fryers",
     "decision:grill",
     "decision:doors",
-    "decision:napkins",
-    "decision:straws",
-    "decision:tray-red",
-    "decision:tray-blue",
     "decision:contract-lineage-ember",
     "decision:contract-lineage-flint",
     "decision:contract-lineage-gale",

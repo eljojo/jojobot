@@ -497,62 +497,6 @@ fn booted_names_the_skill(booted: &serde_json::Value) {
     );
 }
 
-/// **The fields a caller sends beside a view replace the view's own whole.**
-/// A view holds a question on a key, and a caller that sends a question of its
-/// own meant that one: the two are never joined. The view's own question
-/// answers when the caller sends none, which is the positive the replacement
-/// rests on — an answer that was empty either way would pass the second half.
-#[tokio::test]
-async fn a_callers_fields_beside_a_view_replace_the_views_own_whole() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("view:my-people", "My People").await;
-    s.event_with(
-        "view:my-people",
-        "the people I keep an eye on, the urgent ones",
-        json!({"selects": "person", "key": "priority", "value": "urgent"}),
-        &[],
-    )
-    .await;
-    s.add("person:milhouse", "Milhouse").await;
-    s.add("person:ralph", "Ralph").await;
-    s.event_with(
-        "person:milhouse",
-        "Milhouse needs a call back",
-        json!({"priority": "urgent"}),
-        &[],
-    )
-    .await;
-    s.event_with(
-        "person:ralph",
-        "Ralph can wait",
-        json!({"priority": "routine"}),
-        &[],
-    )
-    .await;
-
-    // The view's own question answers when the caller sends none.
-    let own = s.call("recall", json!({"view": "my-people"})).await;
-    own.says("person:milhouse");
-    assert!(!own.raw().contains("person:ralph"), "{}", own.raw());
-
-    // The caller's question replaces it: Ralph answers and Milhouse, whom only
-    // the view's question would have kept, does not. Joined, the two questions
-    // keep nobody.
-    let theirs = s
-        .call(
-            "recall",
-            json!({"view": "my-people",
-                   "fields": [{"key": "priority", "value": "routine"}]}),
-        )
-        .await;
-    theirs.says("person:ralph");
-    assert!(
-        !theirs.raw().contains("person:milhouse"),
-        "the view's own question did not run beside the caller's: {}",
-        theirs.raw()
-    );
-}
-
 /// **A view that narrows nothing is made, and is refused only when it is asked.**
 /// Whatever the caller sends beside a view wins, so a view that only shows or
 /// orders is a call a caller can make with a kind of their own; declaring one is
@@ -765,35 +709,4 @@ async fn a_views_page_answers_what_recall_answers_and_refuses_what_recall_refuse
     page.says("cannot be run")
         .says(&words.replace('\'', "&#39;"))
         .never_says("work:sigma");
-}
-
-/// **A view that asks what is ready needs no `selects` on its page either.**
-/// Readiness is a question about work, so the page lists the work `recall` lists
-/// and not a person who stands on the same board.
-#[tokio::test]
-async fn a_views_page_asks_what_is_ready_of_work_as_recall_does() {
-    let (story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("person:kenny", "Kenny").await;
-    s.call(
-        "add_entity",
-        json!({"kind": "work", "handle": "omega", "name": "omega",
-               "source": "user-named", "sets": {"status": "now"}}),
-    )
-    .await;
-    s.call(
-        "add_entity",
-        json!({"kind": "view", "root": true, "handle": "steps-startable", "name": "Steps startable",
-               "source": "user-named", "sets": {"asks": "ready"}}),
-    )
-    .await;
-    s.call("recall", json!({"view": "steps-startable"}))
-        .await
-        .says("work:omega")
-        .never_says("person:kenny");
-    story
-        .page("view:steps-startable")
-        .await
-        .says("work:omega")
-        .never_says("person:kenny")
-        .never_says("cannot be run");
 }

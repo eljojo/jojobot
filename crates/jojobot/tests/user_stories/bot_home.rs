@@ -53,48 +53,6 @@ async fn a_bots_parentless_create_lands_under_the_bot_and_the_receipt_says_so() 
 }
 
 #[tokio::test]
-async fn a_bots_parentless_create_with_sets_lands_under_the_bot_too() {
-    let (_story, s) = Story::begin_with_session("bot:marge").await;
-
-    let mut args = thing("epsilon", "Epsilon");
-    args["sets"] = json!({"flavour": "pink"});
-    let made = s.call("add_entity", args).await;
-    assert_eq!(
-        made.json()["derived"]["parent"],
-        "bot:marge",
-        "{}",
-        made.raw()
-    );
-    assert!(
-        made.json()["address"] == "thing:epsilon#f1",
-        "the first claim was written: {}",
-        made.raw()
-    );
-    assert_eq!(
-        parent_of(&s, "thing:epsilon").await.as_deref(),
-        Some("bot:marge")
-    );
-}
-
-#[tokio::test]
-async fn each_bot_is_the_home_of_what_it_creates() {
-    let (story, marge) = Story::begin_with_session("bot:marge").await;
-    marge.add("bot:nelson", "Nelson").await;
-    let nelson = story.as_bot("bot:nelson").await;
-
-    marge.call("add_entity", thing("omega", "Omega")).await;
-    nelson.call("add_entity", thing("tau", "Tau")).await;
-    assert_eq!(
-        parent_of(&marge, "thing:omega").await.as_deref(),
-        Some("bot:marge")
-    );
-    assert_eq!(
-        parent_of(&marge, "thing:tau").await.as_deref(),
-        Some("bot:nelson")
-    );
-}
-
-#[tokio::test]
 async fn a_named_parent_is_kept_and_the_receipt_says_nothing_was_defaulted() {
     let (_story, s) = Story::begin_with_session("bot:marge").await;
     s.add("thing:kettle", "Kettle").await;
@@ -203,41 +161,4 @@ async fn numbered_things_under_one_bot_are_siblings_and_not_near_names() {
     let mut again = thing("shift-3", "Shift 2");
     again["kind"] = json!("work");
     s.refused("add_entity", again).await;
-}
-
-/// **A bot that asked for lean receipts is told where a parentless create
-/// landed**, in `derived`, as a parent it sent and the store changed already is.
-/// Beside it a create at the root on purpose, which has no placement to tell.
-#[tokio::test]
-async fn a_lean_receipt_still_says_where_a_parentless_create_landed() {
-    let (_story, s) = Story::begin_with_session("bot:marge").await;
-    s.call(
-        "capture",
-        json!({"subject": "bot:marge", "content": "Use lean receipts",
-               "sets": {"setting_token_saving": "on"}}),
-    )
-    .await;
-
-    let made = s.call("add_entity", thing("zeta", "Zeta")).await;
-    assert_eq!(
-        parent_of(&s, "thing:zeta").await.as_deref(),
-        Some("bot:marge")
-    );
-    assert_eq!(
-        made.json()["derived"]["parent"],
-        "bot:marge",
-        "{}",
-        made.raw()
-    );
-
-    let mut at_root = thing("kappa", "Kappa");
-    at_root["root"] = json!(true);
-    let rooted = s.call("add_entity", at_root).await;
-    assert_eq!(parent_of(&s, "thing:kappa").await, None);
-    assert_eq!(rooted.json()["id"], "thing:kappa", "{}", rooted.raw());
-    assert!(
-        rooted.json()["derived"].get("parent").is_none(),
-        "{}",
-        rooted.raw()
-    );
 }

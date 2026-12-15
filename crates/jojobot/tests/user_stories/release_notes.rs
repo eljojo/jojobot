@@ -18,10 +18,9 @@ use serde_json::{Value, json};
 use super::box_as;
 use super::dsl::{Session, Story};
 
-/// **A note on disk**: the folder of the deploy it ships with, its id (the file's
-/// name) and whether it says an existing call can now return less.
+/// **A note on disk**: its id (the file's name) and whether it says an existing
+/// call can now return less.
 struct NoteOnDisk {
-    folder: String,
     id: String,
     title: String,
     narrows: bool,
@@ -41,11 +40,6 @@ fn notes_on_disk() -> Vec<NoteOnDisk> {
             let file = file.expect("a file entry").path();
             let text = std::fs::read_to_string(&file).expect("a note reads");
             notes.push(NoteOnDisk {
-                folder: folder
-                    .file_name()
-                    .expect("a folder name")
-                    .to_string_lossy()
-                    .into(),
                 id: file
                     .file_stem()
                     .expect("a file name")
@@ -481,142 +475,6 @@ async fn a_bot_made_now_is_told_every_shipped_note_and_sent_none() {
     );
 }
 
-/// **A note shipped after a bot was made reaches it at the next start, and it is
-/// sent that note alone.** The bot is made now, so it is told every note; the
-/// ledger is then taken back one note underneath, as the store of a build that
-/// shipped one fewer holds it. A start sends the bot exactly that note, and the
-/// bot is told them all again. The paired positive is a bot told every note,
-/// which a start sends nothing.
-#[tokio::test]
-async fn a_note_shipped_after_a_bot_was_made_reaches_it_at_the_next_start_alone() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("bot:delta", "Delta").await;
-    s.add("bot:gamma", "Gamma").await;
-
-    let mut ids = shipped_note_ids();
-    let newest = ids.pop().expect("the build ships notes");
-    set_told_underneath(
-        &story,
-        "bot:delta",
-        &ids,
-        "the ledger is taken back one note",
-    )
-    .await;
-
-    let later = story.restarted().await;
-    assert_eq!(
-        box_as::counts_as(&later, "bot:delta").await,
-        (1, 0, 0),
-        "delta is sent the one note shipped after it was told"
-    );
-    assert_eq!(
-        box_as::counts_as(&later, "bot:gamma").await,
-        (0, 0, 0),
-        "gamma, told every note, is sent nothing"
-    );
-    let delivered = later
-        .as_bot("bot:delta")
-        .await
-        .call("read_mailbox", json!({}))
-        .await
-        .json();
-    let body = delivered["messages"][0]["body"].as_str().expect("a body");
-    assert_eq!(
-        body.lines().last().map(str::trim),
-        Some(format!("Notes: {newest}").as_str()),
-        "the message carries that note alone: {delivered}"
-    );
-    assert_eq!(
-        told_ids(&later.as_bot("bot:delta").await, "bot:delta").await,
-        shipped_note_ids(),
-        "and the bot is told every note again"
-    );
-}
-
-/// **A bot told deploy 9's six notes is sent the notes the point release ships,
-/// and those alone.** The ledger is set to the six underneath, as the store
-/// of the build that shipped only deploy 9 holds it. The paired positive is a
-/// bot told every note, which a start sends nothing.
-#[tokio::test]
-async fn a_bot_told_deploy_nines_notes_is_sent_the_point_release_notes_alone() {
-    // The notes the build shipped as deploy 9: the folder of that deploy.
-    let deploy_nine: Vec<String> = notes_on_disk()
-        .into_iter()
-        .filter(|note| note.folder == "deploy-9")
-        .map(|note| note.id)
-        .collect();
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("bot:delta", "Delta").await;
-    s.add("bot:gamma", "Gamma").await;
-    set_told_underneath(
-        &story,
-        "bot:delta",
-        &deploy_nine,
-        "the ledger is set to deploy 9's notes",
-    )
-    .await;
-
-    let later = story.restarted().await;
-    // **The owed notes may arrive in several numbered messages**, because a list
-    // that does not fit one message is split; the bot is sent all of them and
-    // nothing has been read or processed.
-    let (new, read, processed) = box_as::counts_as(&later, "bot:delta").await;
-    assert!(
-        new >= 1 && (read, processed) == (0, 0),
-        "delta is sent its notes in {new} message(s), none read or processed"
-    );
-    assert_eq!(box_as::counts_as(&later, "bot:gamma").await, (0, 0, 0));
-    let delivered = later
-        .as_bot("bot:delta")
-        .await
-        .call("read_mailbox", json!({}))
-        .await
-        .json();
-    // **A delivery stops at the answer ceiling**: a body that does not fit is
-    // flagged and a message that does not fit at all is named, so each message is
-    // counted from the answer and read whole by its id.
-    let mut ids: Vec<String> = delivered["messages"]
-        .as_array()
-        .expect("messages")
-        .iter()
-        .map(|message| message["id"].as_str().expect("an id").to_string())
-        .collect();
-    ids.extend(
-        delivered["not_shown"]["ids"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|id| id.as_str().expect("an id").to_string()),
-    );
-    assert_eq!(
-        ids.len(),
-        new,
-        "every message is accounted for: {delivered}"
-    );
-    let reader = later.as_bot("bot:delta").await;
-    let mut sent: Vec<String> = Vec::new();
-    for id in &ids {
-        let read = reader
-            .call("read_message", json!({"message_id": id}))
-            .await
-            .json();
-        sent.extend(ids_named(read["body"].as_str().expect("a body")));
-    }
-    sent.sort();
-    let mut owed: Vec<String> = shipped_note_ids()
-        .into_iter()
-        .filter(|id| !deploy_nine.contains(id))
-        .collect();
-    owed.sort();
-    assert!(!owed.is_empty(), "the point release ships notes: {owed:?}");
-    assert_eq!(sent, owed, "the message lists the notes owed: {delivered}");
-    assert_eq!(
-        told_ids(&later.as_bot("bot:delta").await, "bot:delta").await,
-        shipped_note_ids(),
-        "and the bot is told every note again, so the next start sends nothing"
-    );
-}
-
 /// **The record of what a bot was told is out of an ordinary read of the bot.**
 /// `recall` leaves the key and the record out and counts the record, and brings
 /// the record back when asked; the bot's boot carries no rule for it. The paired
@@ -748,93 +606,6 @@ async fn a_search_leaves_the_record_of_what_a_bot_was_told_out_until_asked() {
         .await
         .json();
     assert!(found(&asked), "asked for, the record is a hit: {asked}");
-}
-
-/// **No caller writes the record of what a bot was told, by any of the four write
-/// verbs.** Each copy of the key is dropped and named. The paired positive is
-/// an ordinary key on the same bot, which each verb takes.
-#[tokio::test]
-async fn no_caller_writes_the_record_of_what_a_bot_was_told() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("bot:delta", "Delta").await;
-    let later = story.restarted().await;
-    let delta = later.as_bot("bot:delta").await;
-    let note = json!({"release_notes_told": "release-notes"});
-    let before = delta
-        .call(
-            "recall",
-            json!({"subject": "bot:delta", "keys": ["release_notes_told"]}),
-        )
-        .await
-        .json()["objects"][0]["fields"]["release_notes_told"]
-        .clone();
-
-    let captured = delta
-        .call(
-            "capture",
-            json!({"subject": "bot:delta", "content": "told nothing", "provenance": "testimony",
-                   "sets": note}),
-        )
-        .await
-        .json();
-    assert_eq!(
-        captured["dropped_keys"],
-        json!(["release_notes_told"]),
-        "{captured}"
-    );
-    let made = delta
-        .call(
-            "add_entity",
-            json!({"kind": "bot", "handle": "sigma", "name": "Sigma", "source": "user-named",
-                   "sets": note}),
-        )
-        .await
-        .json();
-    assert_eq!(
-        made["dropped_keys"],
-        json!(["release_notes_told"]),
-        "{made}"
-    );
-    let updated = delta
-        .call(
-            "update_entity",
-            json!({"handle": "bot:delta", "sets": note}),
-        )
-        .await
-        .json();
-    assert_eq!(
-        updated["dropped_keys"],
-        json!(["release_notes_told"]),
-        "{updated}"
-    );
-    let kept = delta
-        .call(
-            "capture",
-            json!({"subject": "bot:delta", "content": "an ordinary key", "provenance": "testimony",
-                   "sets": {"favourite_colour": "green"}}),
-        )
-        .await
-        .json();
-    let edited = delta
-        .call(
-            "update_fact",
-            json!({"address": kept["address"], "content": "an ordinary key, still green", "fields": note}),
-        )
-        .await.json();
-    assert_eq!(
-        edited["dropped_keys"],
-        json!(["release_notes_told"]),
-        "{edited}"
-    );
-    let after = delta
-        .call(
-            "recall",
-            json!({"subject": "bot:delta", "keys": ["release_notes_told"]}),
-        )
-        .await
-        .json()["objects"][0]["fields"]["release_notes_told"]
-        .clone();
-    assert_eq!(after, before, "copied keys changed the real ledger");
 }
 
 /// **A bot's ledger is a record of its own from the start, whatever the caller

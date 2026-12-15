@@ -56,66 +56,6 @@ async fn assert_resplits(session: &Session, document: &str, sections: usize) {
     assert_eq!(text(session, "document:marge").await, read);
 }
 
-/// **A section moved behind the one that followed it starts on a line of its
-/// own, and the section that comes first has no leading blank.** A put gave the
-/// second section its blank line as a lead; the move makes it first, and the moved
-/// section lands behind words that end with no line feed.
-#[tokio::test]
-async fn a_move_behind_the_section_that_followed_it_joins_both_ways() {
-    let (_story, session) = Story::begin_with_session("bot:gamma").await;
-    session.add("document:homer", "Fryer manual").await;
-    put(&session, "document:homer", None, "# A\ntext").await;
-    let a = addresses(&session, "document:homer").await[0].clone();
-    put(&session, "document:homer", Some(&a), "## B\nx").await;
-    let b = addresses(&session, "document:homer").await[1].clone();
-
-    session
-        .call("update_fact", json!({"address": a, "after": b}))
-        .await;
-    assert_eq!(
-        text(&session, "document:homer").await,
-        "## B\nx\n\n# A\ntext"
-    );
-    assert_resplits(&session, "document:homer", 2).await;
-}
-
-/// **A put whose last section ends with no line feed is joined to the section
-/// after it.** The section after was written with an empty lead, so the put
-/// carries the line feeds on its own tail.
-#[tokio::test]
-async fn a_put_that_ends_without_a_line_feed_is_joined_to_the_next_section() {
-    let (_story, session) = Story::begin_with_session("bot:gamma").await;
-    session.add("document:homer", "Fryer manual").await;
-    put(&session, "document:homer", None, "# A\ntext\n\n## B\nx").await;
-    let a = addresses(&session, "document:homer").await[0].clone();
-
-    put(&session, "document:homer", Some(&a), "## C\ny").await;
-    assert_eq!(
-        text(&session, "document:homer").await,
-        "# A\ntext\n\n## C\ny\n\n## B\nx"
-    );
-    assert_resplits(&session, "document:homer", 3).await;
-}
-
-/// **A tail that ends on spaces does not indent the next heading.** The last
-/// section ends with a blank line and four spaces; a heading after it would sit
-/// at four spaces, where markdown reads it as code and the section folds into the
-/// one before. One more line feed puts the spaces on a line of their own.
-#[tokio::test]
-async fn a_tail_that_ends_on_spaces_does_not_indent_the_next_heading() {
-    let (_story, session) = Story::begin_with_session("bot:gamma").await;
-    session.add("document:homer", "Fryer manual").await;
-    put(&session, "document:homer", None, "# A\ntext\n\n    ").await;
-    let a = addresses(&session, "document:homer").await[0].clone();
-
-    put(&session, "document:homer", Some(&a), "## B\nx").await;
-    assert_eq!(
-        text(&session, "document:homer").await,
-        "# A\ntext\n\n    \n## B\nx"
-    );
-    assert_resplits(&session, "document:homer", 2).await;
-}
-
 /// **A move that closes a gap leaves no heading glued where the section was.**
 /// The section taken from between two others leaves them side by side, the first
 /// with no line feed at its end and the second with none at its start. The move

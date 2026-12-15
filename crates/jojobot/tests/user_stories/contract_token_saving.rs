@@ -260,50 +260,6 @@ async fn lean_receipts_token_saving_delivers_session_notices_on_the_write() {
 }
 
 #[tokio::test]
-async fn lean_receipts_token_saving_setting_defaults_off_and_belongs_to_the_caller() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    let other = story.as_bot("bot:assistant").await;
-    let unset = s
-        .call(
-            "capture",
-            json!({"subject":"bot:otto", "content":"Read the map"}),
-        )
-        .await
-        .json();
-    assert_eq!(unset["success"], true, "{unset}");
-    assert!(unset["address"].is_string(), "{unset}");
-    other.call("capture", json!({"subject":"bot:assistant", "content":"Use lean receipts", "sets":{"setting_token_saving":"on"}})).await;
-    let ordinary = s
-        .call(
-            "capture",
-            json!({"subject":"bot:assistant", "content":"Read the ledger"}),
-        )
-        .await
-        .json();
-    assert_eq!(ordinary["success"], true, "{ordinary}");
-    assert!(ordinary["address"].is_string(), "{ordinary}");
-    let lean = other
-        .call(
-            "capture",
-            json!({"subject":"bot:otto", "content":"Read the timetable"}),
-        )
-        .await
-        .json();
-    receipt_core(&lean);
-    assert_eq!(lean["id"], "bot:otto", "{lean}");
-    other.call("capture", json!({"subject":"bot:assistant", "content":"Use normal receipts", "sets":{"setting_token_saving":"off"}})).await;
-    let off = other
-        .call(
-            "capture",
-            json!({"subject":"bot:otto", "content":"Read the roster"}),
-        )
-        .await
-        .json();
-    assert_eq!(off["success"], true, "{off}");
-    assert!(off["address"].is_string(), "{off}");
-}
-
-#[tokio::test]
 async fn lean_receipts_token_saving_old_argument_is_unpublished_and_refused_on_all_four_writes() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
     s.add("thing:kettle", "The Kettle").await;

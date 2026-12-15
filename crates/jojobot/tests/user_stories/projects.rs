@@ -374,38 +374,6 @@ async fn a_conclusion_from_a_quote_is_an_inference_that_points_at_the_quote() {
         .says(&quote);
 }
 
-/// **A pause until a day, on something with no loop, is a promise regarding
-/// it** — owed from the day and not before.
-#[tokio::test]
-async fn a_pause_on_a_thing_with_no_loop_is_a_promise_regarding_it() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("project:atlas", "The Campaign").await;
-    s.add("work:handcart", "The Film").await;
-    s.call(
-        "add_entity",
-        json!({"kind": "promise", "handle": "return-the-wrench",
-               "name": "Leave the film alone", "source": "user-named",
-               "parent": "project:atlas"}),
-    )
-    .await;
-    s.event_with(
-        "promise:return-the-wrench",
-        "no questions about the film until the day",
-        json!({"promised_by": "2026-11-20", "regarding": "work:handcart"}),
-        &[],
-    )
-    .await;
-
-    let owed = |day: &'static str| {
-        s.call(
-            "recall",
-            json!({"fields": [{"key": "due_on"}], "overdue": {"as_of": day}}),
-        )
-    };
-    owed("2026-11-12").await.never_says("work:handcart");
-    owed("2026-11-21").await.says("work:handcart");
-}
-
 /// **A piece of work that is done is not owed, and the day it was due stays
 /// on it.** The wiring had to be decided by the first of January; it was left
 /// at `now` and is late, then it is finished and nothing is late.

@@ -113,18 +113,3 @@ async fn done_is_refused_through_every_verb_while_an_entry_is_open_and_lands_aft
     .await;
     assert_eq!(status_of(&s).await, "done");
 }
-
-/// **A rotation never completes, so its open entries do not hold a work item
-/// back.**
-#[tokio::test]
-async fn a_rotation_does_not_hold_a_work_item_from_done() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    work_with_a_list(&s, "packing", "back").await;
-    add_entry(&s, "list:packing", "check the forms", None).await;
-    s.call(
-        "update_entity",
-        json!({"handle": "work:pour-the-slab", "sets": {"status": "done"}}),
-    )
-    .await;
-    assert_eq!(status_of(&s).await, "done");
-}

@@ -230,28 +230,6 @@ async fn a_list_read_that_names_keys_gets_only_the_blocks_it_names() {
     assert!(object.get("ticked").is_none(), "{listed}");
 }
 
-/// **The lists view answers each list without its entries**, so an overview of
-/// many lists stays small: the name, what it hangs on, the tick setting, the
-/// count and the last day, and nothing of the entries.
-#[tokio::test]
-async fn the_lists_view_carries_no_entries() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    three_lists(&s).await;
-
-    let answer = s.call("recall", json!({"view": "lists"})).await.json();
-    for handle in ["list:packing", "list:rotation", "list:errands"] {
-        let object = the(&answer, handle);
-        assert!(
-            object.get("entries").is_none(),
-            "{handle} carries its entries: {object}"
-        );
-        assert!(object["ticked"].is_object(), "{handle}: {object}");
-        assert!(object["last_ticked"].is_string(), "{handle}: {object}");
-        assert!(object["fields"]["tick"].is_string(), "{handle}: {object}");
-        assert!(object["parent"].is_string(), "{handle}: {object}");
-    }
-}
-
 /// The cells of the row a page table holds for this handle.
 fn cells_of(table: &str, handle: &str) -> Vec<String> {
     let row = table

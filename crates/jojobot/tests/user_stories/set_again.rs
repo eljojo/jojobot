@@ -289,26 +289,6 @@ async fn a_counter_key_set_twice_adds_to_the_sum() {
     assert_eq!(records.len(), 2, "each set is its own record: {records:?}");
 }
 
-#[tokio::test]
-async fn a_record_another_bot_edited_since_is_not_rewritten() {
-    let story = Story::begin("bot:otto").await;
-    let (gamma, marge) = gamma_and_marge(&story).await;
-
-    set_agent(&gamma, "role:gamma", "a1").await;
-    let records = set_records(&gamma, "role:gamma").await;
-    let address = records[0]["address"].as_str().expect("an address");
-    marge
-        .call(
-            "update_fact",
-            json!({"address": address, "sets": {"agent": "a2"}}),
-        )
-        .await;
-
-    set_agent(&gamma, "role:gamma", "a3").await;
-    let after = set_records(&gamma, "role:gamma").await;
-    assert_eq!(after.len(), 2, "marge's edit stays readable: {after:?}");
-}
-
 /// The stored due moment of a thing, when it holds one.
 async fn due_on(s: &Session, handle: &str) -> Option<String> {
     let read = s

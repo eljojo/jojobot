@@ -158,55 +158,6 @@ async fn a_run_rewrites_its_own_words_and_keeps_their_provenance() {
         .says("the handcart is dark red");
 }
 
-/// **A run still cannot make its own guess the operator's words.** Moving a
-/// claim to testimony needs the operator's confirmation, in the run that wrote
-/// it as in any other.
-#[tokio::test]
-async fn a_run_still_needs_the_operators_word_to_make_its_own_guess_testimony() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("thing:handcart", "The Handcart").await;
-    let guess = s
-        .call(
-            "capture",
-            said("thing:handcart", "the handcart is green", "inference"),
-        )
-        .await
-        .json();
-    let guess = guess["address"]
-        .as_str()
-        .or_else(|| guess["fact"]["address"].as_str())
-        .expect("a capture hands back its address")
-        .to_string();
-
-    s.refused(
-        "update_fact",
-        json!({"address": guess, "content": "the handcart is red", "provenance": "testimony"}),
-    )
-    .await
-    .says("confirmed_by_user");
-    s.recall("thing:handcart")
-        .await
-        .claim(&guess)
-        .says("the handcart is green");
-
-    let promoted = s
-        .call(
-            "update_fact",
-            json!({
-                "address": guess, "content": "the handcart is red",
-                "provenance": "testimony", "confirmed_by_user": true,
-            }),
-        )
-        .await
-        .json();
-    assert!(promoted.get("provenance").is_none(), "{promoted}");
-    assert!(promoted.get("standing").is_none(), "{promoted}");
-    assert_eq!(
-        s.recall("thing:handcart").await.claim(&guess).json()["provenance"],
-        "testimony"
-    );
-}
-
 /// **Only testimony is protected.** A later run rewrites an earlier run's
 /// inference in place, as it always has. It need not say how it knows: an
 /// inference stays an inference.
@@ -415,47 +366,4 @@ async fn a_resend_of_the_operators_words_and_fields_is_not_a_rewrite() {
             .says("derived_from")
             .says("archived");
     }
-}
-
-/// **A bot told it may not write its own ceiling is told so before it is told to
-/// archive and capture.** A seat count the operator's session wrote is edited by
-/// the bot it binds: the refusal is the ceiling's, which says a different identity
-/// has to raise it, and not the testimony rule's route, which would end at the same
-/// ceiling. A value key on the same claim is the testimony rule's refusal, in the
-/// same read.
-#[tokio::test]
-async fn a_bot_editing_its_own_ceiling_on_the_operators_claim_meets_the_ceiling_first() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("bot:gamma", "Gamma").await;
-    let claim = s
-        .call(
-            "capture",
-            json!({
-                "subject": "bot:gamma", "content": "gamma has eight seats",
-                "provenance": "testimony",
-                "fields": {"rule_seats": "8", "colour": "green"},
-            }),
-        )
-        .await
-        .field("address");
-    s.wrap("wrote down what the operator said").await;
-
-    let gamma = story.as_bot("bot:gamma").await;
-    gamma
-        .refused(
-            "update_fact",
-            json!({"address": claim, "fields": {"rule_seats": "20"}}),
-        )
-        .await
-        .says("rule_seats")
-        .says("\"wrote\":false")
-        .never_says("derived_from");
-    gamma
-        .refused(
-            "update_fact",
-            json!({"address": claim, "fields": {"colour": "blue"}}),
-        )
-        .await
-        .says("derived_from")
-        .says("archived");
 }

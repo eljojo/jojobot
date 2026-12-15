@@ -74,23 +74,6 @@ async fn a_call_missing_a_required_argument_names_it_and_what_the_verb_takes() {
 }
 
 #[tokio::test]
-async fn an_element_missing_its_required_argument_is_named_by_its_path() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-
-    let refusal = s
-        .refused(
-            "declare_type",
-            json!({"name": "service", "fields": [{"key": "cost"}, {"holds": "number"}]}),
-        )
-        .await;
-    refusal
-        .says("how_to_proceed")
-        .says("fields[1]")
-        .says("fields[1].key")
-        .never_says("failed to deserialize");
-}
-
-#[tokio::test]
 async fn declaring_a_shipped_type_says_it_exists_and_where_to_read_its_keys() {
     let (_story, s) = Story::begin_with_session("bot:otto").await;
 

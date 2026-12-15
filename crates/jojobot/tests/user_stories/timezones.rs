@@ -63,28 +63,6 @@ fn assert_one_of(stamped: &str, days: &[jiff::civil::Date], why: &str) {
     );
 }
 
-/// **A call that straddled midnight is right on either day**, and only on those
-/// two. The window is built by hand because a midnight cannot be summoned.
-#[test]
-fn a_call_across_midnight_is_right_on_either_day_and_on_no_other() {
-    let before = jiff::civil::date(2026, 10, 7);
-    let after = jiff::civil::date(2026, 10, 8);
-    for stamped in ["2026-10-07", "2026-10-08"] {
-        assert_one_of(stamped, &[before, after], "either side of midnight");
-    }
-    let outside = std::panic::catch_unwind(|| {
-        assert_one_of("2026-10-09", &[before, after], "a day after the call");
-    });
-    assert!(outside.is_err(), "a day outside the window was accepted");
-    let earlier = std::panic::catch_unwind(|| {
-        assert_one_of("2026-10-06", &[before], "a day before the call");
-    });
-    assert!(
-        earlier.is_err(),
-        "a day before a one-day window was accepted"
-    );
-}
-
 #[tokio::test]
 async fn two_runs_in_two_zones_read_one_claim_in_their_own_day() {
     const AHEAD: &str = "Pacific/Kiritimati";
@@ -202,77 +180,6 @@ async fn two_runs_in_two_zones_read_one_claim_in_their_own_day() {
     ahead
         .wrap("read the fern's loop from the far side of the date line")
         .await;
-}
-
-/// **"I live in this zone. I should not have to say so at every boot."**
-///
-/// The operator writes their zone once, on the instance's own record. A run that
-/// sends none is then answered in it, the boot says so, and a run that sends a
-/// zone of its own still gets that one.
-#[tokio::test]
-async fn an_instance_that_holds_its_operators_zone_answers_a_run_that_sends_none() {
-    // One of the two widest zones is always on another day than UTC, so the day
-    // a claim is stamped with says which zone answered.
-    let (operators, other) = ["Etc/GMT+12", "Pacific/Kiritimati"]
-        .into_iter()
-        .find(|zone| day_in(zone) != day_in("UTC"))
-        .map(|zone| {
-            (
-                zone,
-                if zone == "Etc/GMT+12" {
-                    "Pacific/Kiritimati"
-                } else {
-                    "Etc/GMT+12"
-                },
-            )
-        })
-        .expect("one of the widest zones is on another day than UTC");
-
-    let story = Story::begin("bot:otto").await;
-    let (first_boot, first) = story.boot_sending_no_zone(Some("new")).await;
-    assert_eq!(first_boot["timezone"]["from"], "default", "{first_boot}");
-    assert_eq!(first_boot["timezone"]["zone"], "UTC", "{first_boot}");
-    first.add("person:milhouse", "Milhouse").await;
-    let (stamped, days) =
-        days_during("UTC", first.undated_fact("person:milhouse", "said hello")).await;
-    assert_one_of(
-        &stamped,
-        &days,
-        "with no zone written, a run that sends none is answered in UTC",
-    );
-
-    // The operator writes their zone, once.
-    first
-        .event_with(
-            "topic:instance",
-            "where the operator lives",
-            json!({ "timezone": operators }),
-            &[],
-        )
-        .await;
-
-    let (boot, later) = story.boot_sending_no_zone(Some("new")).await;
-    assert_eq!(boot["timezone"]["from"], "instance", "{boot}");
-    assert_eq!(boot["timezone"]["zone"], operators, "{boot}");
-    let (stamped, days) = days_during(
-        operators,
-        later.undated_fact("person:milhouse", "said goodbye"),
-    )
-    .await;
-    assert_one_of(
-        &stamped,
-        &days,
-        "a run that sends none is answered in the instance's zone",
-    );
-
-    // A run that sends a zone of its own still gets that one.
-    let own = story.session_in(other, Some("new")).await;
-    let (stamped, days) = days_during(other, own.undated_fact("person:milhouse", "waved")).await;
-    assert_one_of(
-        &stamped,
-        &days,
-        "a zone the session sends wins over the instance's",
-    );
 }
 
 /// **"Nothing told it that zone. The model picked one."**

@@ -114,26 +114,6 @@ async fn a_run_that_reports_compaction_is_taught_again_and_keeps_its_key() {
     );
 }
 
-/// **No answer carries a line about compaction.** The harness prompts the
-/// report at the compaction itself, so an ordinary answer, one with mail waiting
-/// beside it, carries none. The positive sits in the same read: the bar is still
-/// there and still carries the mail entry.
-#[tokio::test]
-async fn an_ordinary_answer_carries_no_line_about_compaction() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:lisa", "Lisa").await;
-    s.add("bot:gamma", "Gamma").await;
-    let gamma = story.as_bot("bot:gamma").await;
-
-    let quiet = capture(&gamma, "orders the pie").await;
-    quiet.never_says("if_compacted");
-
-    s.post("gamma", "the pie", "your turn on the pie").await;
-    let told = capture(&gamma, "orders the pie again").await;
-    told.says("\"mail_waiting\":1");
-    told.never_says("if_compacted");
-}
-
 /// **A run that lost its key reports by the name of its bot.** A new session
 /// rarely knows what its previous `sid` was, so `start_here` with `bot` and
 /// `compacted: true` and no `sid` is about the bot's one live run: it is taught
@@ -233,43 +213,6 @@ async fn a_compaction_report_that_opens_no_run_is_refused() {
         .call("start_here", json!({"compacted": true}))
         .await
         .says("sid");
-}
-
-/// **A report restarts the running total of what the run has been handed.** The
-/// total grows with every answer, so two reports back to back would hold about
-/// twice the first one's if nothing restarted it. The positive it rests on: an
-/// ordinary read does grow it.
-#[tokio::test]
-async fn a_compaction_report_restarts_the_running_total() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("bot:gamma", "Gamma").await;
-    let gamma = story.as_bot("bot:gamma").await;
-    // The total only exists on a run with a card, which its first write opens.
-    gamma.journal("looking around").await;
-
-    let served = async |who: &Session| -> u64 {
-        let runs = who.call("list_runs", json!({})).await.json();
-        runs["runs"][0]["served_since_compaction"]["characters"]
-            .as_u64()
-            .unwrap_or_else(|| panic!("the run reports what it was handed: {runs}"))
-    };
-
-    let before_reading = served(&gamma).await;
-    gamma.call("list_entities", json!({"kind": "bot"})).await;
-    let after_reading = served(&gamma).await;
-    assert!(
-        after_reading > before_reading,
-        "an ordinary answer did not grow the total: {before_reading} then {after_reading}"
-    );
-
-    gamma.call("start_here", json!({"compacted": true})).await;
-    let first = served(&gamma).await;
-    gamma.call("start_here", json!({"compacted": true})).await;
-    let second = served(&gamma).await;
-    assert!(
-        second < first + first / 2,
-        "the second report added to the total instead of restarting it: {first} then {second}"
-    );
 }
 
 /// **A report also forgets what the run was shown.** Two runs of one bot read

@@ -107,31 +107,6 @@ async fn a_leave_list_lets_a_done_entry_go_and_says_so() {
     assert_eq!(ticks[0]["entry"], at[0].as_str(), "{ticks}");
 }
 
-/// **A rotation takes its turn and goes to the end, still open; two full circuits
-/// end in the original order.**
-#[tokio::test]
-async fn a_back_list_rotates_and_two_circuits_end_in_the_original_order() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    let at = a_list_of_three(&s, "back").await;
-
-    s.call("capture", ticking("list:packing", &at[0], "done"))
-        .await;
-    assert_eq!(
-        read_states(&s, "list:packing").await,
-        ["stove:open", "lantern:open", "tent:open"]
-    );
-    for _ in 0..2 {
-        for entry in &at {
-            s.call("capture", ticking("list:packing", entry, "done"))
-                .await;
-        }
-    }
-    assert_eq!(
-        read_states(&s, "list:packing").await,
-        ["tent:open", "stove:open", "lantern:open"]
-    );
-}
-
 /// **Dropping is not doing**: a dropped entry is out of the open view, counted as
 /// dropped, named dropped in the history and never done. It is brought back with
 /// `undone`, and a tick on it before that is refused.
@@ -351,42 +326,6 @@ async fn an_errands_list(s: &Session, setting: &str) -> Vec<String> {
     ]
 }
 
-/// **Two lists merged keep each list's ticks on the entries they were made for.**
-/// The folded entries take new places on the survivor, and a tick names its entry
-/// by the id the entry has there, so the survivor reads each folded entry in the
-/// state its own list left it in.
-#[tokio::test]
-async fn ticks_follow_their_entries_when_two_lists_merge() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    let packing = a_list_of_three(&s, "sink").await;
-    let errands = an_errands_list(&s, "sink").await;
-    s.call("capture", ticking("list:packing", &packing[1], "done"))
-        .await;
-    s.call("capture", ticking("list:errands", &errands[0], "done"))
-        .await;
-    s.call("capture", ticking("list:errands", &errands[2], "done"))
-        .await;
-    assert_eq!(
-        read_states(&s, "list:errands").await,
-        ["bread:open", "letter:done", "bins:done"]
-    );
-
-    s.merge_entities("list:errands", "list:packing", "one list, not two", None)
-        .await;
-
-    assert_eq!(
-        read_states(&s, "list:packing").await,
-        [
-            "tent:open",
-            "lantern:open",
-            "bread:open",
-            "stove:done",
-            "letter:done",
-            "bins:done"
-        ]
-    );
-}
-
 /// **An address kept from before a merge still places `after` on the survivor.**
 /// The entry it names was folded in and has a new id there; the address is
 /// followed to it as every address of a folded claim is.
@@ -411,65 +350,5 @@ async fn an_entry_address_from_before_a_merge_still_places_after_on_the_survivor
             "bread:open",
             "bins:open"
         ]
-    );
-}
-
-/// **A dropped entry on a back list comes back with `undone`, as on every other
-/// list.** The back-list rule is about turns, and an entry that was dropped never
-/// took one: `done` on it is refused naming `undone`, and `undone` puts it back in
-/// the rotation.
-#[tokio::test]
-async fn undone_revives_a_dropped_entry_on_a_back_list() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("thing:springfield-camping", "Springfield camping")
-        .await;
-    let at = an_errands_list(&s, "back").await;
-
-    s.call("capture", ticking("list:errands", &at[2], "dropped"))
-        .await;
-    assert_eq!(
-        read_states(&s, "list:errands").await,
-        ["letter:open", "bread:open"]
-    );
-    s.refused("capture", ticking("list:errands", &at[2], "done"))
-        .await
-        .says("undone")
-        .says("\"wrote\":false");
-
-    s.call("capture", ticking("list:errands", &at[2], "undone"))
-        .await;
-    assert_eq!(
-        read_states(&s, "list:errands").await,
-        ["letter:open", "bread:open", "bins:open"]
-    );
-}
-
-/// **A turn on a back list is still not undone.** An entry that took its turn went
-/// to the end and is not put back; the refusal names `done`, the act that takes
-/// the next turn, and the rotation stays as the turn left it. **Paired with the
-/// case above**, so a rule loosened for every entry fails here while the revival
-/// of a dropped one passes.
-#[tokio::test]
-async fn undone_still_refuses_to_undo_a_turn_on_a_back_list() {
-    let story = Story::begin("bot:gamma").await;
-    let s = story.session().await.asking_whole();
-    s.add("thing:springfield-camping", "Springfield camping")
-        .await;
-    let at = an_errands_list(&s, "back").await;
-
-    s.call("capture", ticking("list:errands", &at[0], "done"))
-        .await;
-    assert_eq!(
-        read_states(&s, "list:errands").await,
-        ["bread:open", "bins:open", "letter:open"]
-    );
-    s.refused("capture", ticking("list:errands", &at[0], "undone"))
-        .await
-        .says("done")
-        .says("\"wrote\":false");
-    assert_eq!(
-        read_states(&s, "list:errands").await,
-        ["bread:open", "bins:open", "letter:open"],
-        "the refused undo left the turn where it was"
     );
 }

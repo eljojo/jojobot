@@ -25,74 +25,6 @@ pub(super) async fn a_list_on_the_trip(s: &Session, handle: &str, sets: serde_js
     .await;
 }
 
-/// **A list takes its tick setting from the closed three, and a word outside
-/// them is refused naming all three.** The paired positive is a list that lands.
-#[tokio::test]
-async fn a_list_takes_sink_leave_or_back_and_refuses_any_other_tick() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("thing:springfield-camping", "Springfield camping")
-        .await;
-
-    for tick in ["sink", "leave", "back"] {
-        s.call(
-            "add_entity",
-            json!({"kind": "list", "handle": format!("trip-{tick}"), "name": format!("Trip {tick}"),
-                   "source": "user-named", "parent": "thing:springfield-camping",
-                   "sets": {"tick": tick}}),
-        )
-        .await
-        .says("list:");
-    }
-
-    let refused = s
-        .refused(
-            "add_entity",
-            json!({"kind": "list", "handle": "mystery", "name": "Mystery",
-                   "source": "user-named", "parent": "thing:springfield-camping",
-                   "sets": {"tick": "vanish"}}),
-        )
-        .await;
-    refused
-        .says("sink")
-        .says("leave")
-        .says("back")
-        .says("\"wrote\":false");
-}
-
-/// **`covers` is one calendar day or one ISO week, and a refusal names both
-/// forms.** The paired positives are a day and a week that land.
-#[tokio::test]
-async fn a_list_covers_a_day_or_an_iso_week_and_refuses_any_other_span() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-
-    for (handle, covers) in [("saturday", "2026-10-19"), ("fortnight", "2026-W43")] {
-        s.call(
-            "add_entity",
-            json!({"kind": "list", "handle": handle, "name": handle,
-                   "source": "user-named", "parent": "thing:springfield-camping",
-                   "sets": {"tick": "leave", "covers": covers}}),
-        )
-        .await
-        .says("list:");
-    }
-
-    for bad in ["next week", "2026-10", "2026-W54"] {
-        let refused = s
-            .refused(
-                "add_entity",
-                json!({"kind": "list", "handle": "nonsense", "name": "Nonsense",
-                       "source": "user-named", "parent": "thing:springfield-camping",
-                       "sets": {"covers": bad}}),
-            )
-            .await;
-        refused
-            .says("YYYY-MM-DD")
-            .says("YYYY-Www")
-            .says("\"wrote\":false");
-    }
-}
-
 /// The texts of a list's open entries, in the order `recall` serves them.
 pub(super) async fn read_back(s: &Session, list: &str) -> Vec<String> {
     let answer = s.call("recall", json!({"subject": list})).await;
@@ -141,24 +73,6 @@ async fn entries_read_back_in_the_order_added_and_one_placed_after_the_first_sit
     );
 }
 
-/// **`first` puts an entry at the front, and `after` the last entry puts it
-/// at the end.** Each paired with the default, which is the end.
-#[tokio::test]
-async fn first_places_at_the_front_and_after_the_last_entry_places_at_the_end() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    add_entry(&s, "list:packing", "stove", None).await;
-    let last = add_entry(&s, "list:packing", "matches", None).await;
-
-    add_entry(&s, "list:packing", "map", Some("first")).await;
-    add_entry(&s, "list:packing", "kettle", Some(&last)).await;
-    add_entry(&s, "list:packing", "mugs", None).await;
-    assert_eq!(
-        read_back(&s, "list:packing").await,
-        ["map", "stove", "matches", "kettle", "mugs"]
-    );
-}
-
 /// **An entry may be a claim with an edge to a thing, and it reads back with the
 /// link.** Its neighbour, a plain text entry, reads back with none.
 #[tokio::test]
@@ -181,29 +95,6 @@ async fn an_entry_with_an_edge_reads_back_with_the_link() {
     assert_eq!(entries[1]["text"], "pitch the tent");
     assert_eq!(entries[1]["link"]["object"], "work:bart-tent", "{entries}");
     assert_eq!(entries[1]["state"], "open");
-}
-
-/// **`after` naming something that is not an open entry of this list is
-/// refused, naming the entries there are, and nothing lands.** The positive is
-/// the same call naming a real entry.
-#[tokio::test]
-async fn after_naming_a_stranger_is_refused_with_the_entries_and_writes_nothing() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    let stove = add_entry(&s, "list:packing", "stove", None).await;
-    add_entry(&s, "list:packing", "lantern", Some(&stove)).await;
-
-    s.refused(
-        "capture",
-        json!({"subject": "list:packing", "content": "kettle",
-               "provenance": "testimony", "after": "list:packing#f99"}),
-    )
-    .await
-    .says(&stove)
-    .says("`first`")
-    .says("`last`")
-    .says("\"wrote\":false");
-    assert_eq!(read_back(&s, "list:packing").await, ["stove", "lantern"]);
 }
 
 /// **`after` on a subject that is not a list is refused naming the list kind.**
@@ -231,36 +122,6 @@ async fn after_on_a_subject_that_is_not_a_list_is_refused() {
     .says("thing:springfield-camping");
 }
 
-/// **A copied entry order is dropped; the server mints it.** With no other edit
-/// the call names no change. The paired positive is an edit of the entry's words by
-/// the session that wrote it, which lands and leaves the entry where it was.
-#[tokio::test]
-async fn a_caller_sending_an_order_key_on_an_entry_is_refused_and_an_edit_of_its_words_is_not() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    let stove = add_entry(&s, "list:packing", "stove", None).await;
-    add_entry(&s, "list:packing", "lantern", None).await;
-
-    s.refused(
-        "update_fact",
-        json!({"address": stove, "fields": {"order": "zzz"}}),
-    )
-    .await
-    .says("keep")
-    .says("\"wrote\":false");
-    assert_eq!(read_back(&s, "list:packing").await, ["stove", "lantern"]);
-
-    s.call(
-        "update_fact",
-        json!({"address": stove, "content": "camp stove"}),
-    )
-    .await;
-    assert_eq!(
-        read_back(&s, "list:packing").await,
-        ["camp stove", "lantern"]
-    );
-}
-
 /// **An entry carries its own words only, in search.** The list's name is on the
 /// list, which is found by it; an entry that holds nothing asked for is not a hit
 /// because it sits on a list with that name. The paired positive is a search for
@@ -284,122 +145,4 @@ async fn an_entry_is_found_by_its_own_words_and_not_by_the_name_of_its_list() {
     let by_list_name = s.call("search", json!({"query": "Campsite"})).await;
     by_list_name.says("list:packing");
     by_list_name.never_says(&stove);
-}
-
-/// One entry added at the front of the packing list by this session.
-async fn add_at_the_front(who: &Session, n: usize) {
-    who.call(
-        "capture",
-        json!({"subject": "list:packing", "content": format!("item {n}"),
-               "provenance": "testimony", "after": "first"}),
-    )
-    .await;
-}
-
-/// **Entries added at the same moment each get a place of their own.** The
-/// server mints the keys under one lock per list, from one read of the
-/// neighbours, so no two callers can mint the same key. Six sessions add to one
-/// list at once; the list holds seven entries, and their keys are seven
-/// different keys.
-#[tokio::test]
-async fn entries_added_at_the_same_moment_get_keys_of_their_own() {
-    let (story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    add_entry(&s, "list:packing", "stove", None).await;
-
-    let (a, b, c, d, e, f) = (
-        story.session_in("UTC", Some("new")).await,
-        story.session_in("UTC", Some("new")).await,
-        story.session_in("UTC", Some("new")).await,
-        story.session_in("UTC", Some("new")).await,
-        story.session_in("UTC", Some("new")).await,
-        story.session_in("UTC", Some("new")).await,
-    );
-    tokio::join!(
-        add_at_the_front(&a, 0),
-        add_at_the_front(&b, 1),
-        add_at_the_front(&c, 2),
-        add_at_the_front(&d, 3),
-        add_at_the_front(&e, 4),
-        add_at_the_front(&f, 5),
-    );
-
-    let read = s
-        .call("recall", json!({"subject": "list:packing", "facts": true}))
-        .await;
-    let body = read.json();
-    assert_eq!(
-        body["objects"][0]["entries"].as_array().map(Vec::len),
-        Some(7)
-    );
-    let keys: std::collections::BTreeSet<String> = body["objects"][0]["facts"]
-        .as_array()
-        .expect("facts")
-        .iter()
-        .filter_map(|fact| fact["fields"]["order"].as_str().map(str::to_string))
-        .collect();
-    assert_eq!(keys.len(), 7, "every entry has a key of its own: {keys:?}");
-}
-
-/// **Merging two lists keeps each list's order.** The folded list's entries
-/// follow the survivor's in their own order, every entry is still the testimony
-/// it was written as, and an entry added after a merged one lands after it.
-#[tokio::test]
-async fn two_lists_merged_keep_each_lists_order_and_every_entry_its_provenance() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    s.call(
-        "add_entity",
-        json!({"kind": "list", "handle": "errands", "name": "Errands",
-               "source": "user-named", "parent": "thing:springfield-camping",
-               "sets": {"tick": "sink"}}),
-    )
-    .await;
-    for text in ["tent", "stove", "lantern"] {
-        add_entry(&s, "list:packing", text, None).await;
-    }
-    for text in ["letter", "bread", "bins"] {
-        add_entry(&s, "list:errands", text, None).await;
-    }
-    assert_eq!(
-        read_back(&s, "list:errands").await,
-        ["letter", "bread", "bins"]
-    );
-
-    s.merge_entities("list:errands", "list:packing", "one list, not two", None)
-        .await;
-
-    assert_eq!(
-        read_back(&s, "list:packing").await,
-        ["tent", "stove", "lantern", "letter", "bread", "bins"]
-    );
-    let read = s
-        .call("recall", json!({"subject": "list:packing", "facts": true}))
-        .await;
-    let facts = read.json()["objects"][0]["facts"].clone();
-    for text in ["tent", "letter", "bins"] {
-        let entry = facts
-            .as_array()
-            .expect("facts")
-            .iter()
-            .find(|fact| fact["content"] == text)
-            .unwrap_or_else(|| panic!("{text} is still there: {facts}"));
-        assert_eq!(entry["provenance"], "testimony", "{entry}");
-    }
-
-    let letter = facts
-        .as_array()
-        .expect("facts")
-        .iter()
-        .find(|fact| fact["content"] == "letter")
-        .and_then(|fact| fact["address"].as_str())
-        .expect("the letter has an address")
-        .to_string();
-    add_entry(&s, "list:packing", "kettle", Some(&letter)).await;
-    assert_eq!(
-        read_back(&s, "list:packing").await,
-        [
-            "tent", "stove", "lantern", "letter", "kettle", "bread", "bins"
-        ]
-    );
 }

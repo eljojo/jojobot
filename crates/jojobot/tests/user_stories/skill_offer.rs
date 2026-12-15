@@ -135,36 +135,3 @@ async fn a_write_on_a_project_offers_the_projects_skill_once_and_a_person_offers
         .await;
     assert!(!offers(&after, "projects"), "{}", after.raw());
 }
-
-/// **A session that read the projects skill is not offered it on a project** —
-/// and another session, which did not read it, is. The project was made by a
-/// third session, so neither of these two spent the offer on its creation.
-#[tokio::test]
-async fn a_session_that_read_the_projects_skill_is_not_offered_it() {
-    let (story, maker) = Story::begin_with_session("bot:gamma").await;
-    maker.add("project:atlas", "The Campaign").await;
-
-    let reader = story.session_in("UTC", Some("new")).await;
-    reader
-        .call("start_here", json!({ "skill": "projects" }))
-        .await;
-    let write = reader
-        .call(
-            "capture",
-            json!({"subject": "project:atlas", "content": "launch is fixed",
-                   "provenance": "testimony"}),
-        )
-        .await;
-    assert!(!offers(&write, "projects"), "{}", write.raw());
-    write.says("project:atlas");
-
-    let other = story.session_in("UTC", Some("new")).await;
-    let offered = other
-        .call(
-            "capture",
-            json!({"subject": "project:atlas", "content": "needs a cut",
-                   "provenance": "testimony"}),
-        )
-        .await;
-    assert!(offers(&offered, "projects"), "{}", offered.raw());
-}

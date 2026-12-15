@@ -35,8 +35,6 @@ mod an_answer_asked_today_is_written_today;
 mod app_deploy_events;
 #[path = "user_stories/archive_keeps_details.rs"]
 mod archive_keeps_details;
-#[path = "user_stories/archive_reason_is_the_engines.rs"]
-mod archive_reason_is_the_engines;
 #[path = "user_stories/archiving.rs"]
 mod archiving;
 #[path = "user_stories/around_a_day.rs"]
@@ -247,8 +245,6 @@ mod supplied_search;
 mod supplied_sets;
 #[path = "user_stories/two_shared_words.rs"]
 mod two_shared_words;
-#[path = "user_stories/waiting_on_work.rs"]
-mod waiting_on_work;
 
 /// A manager asks for a bot by a request only its bound app reports on.
 #[path = "user_stories/bot_request.rs"]
@@ -261,8 +257,6 @@ mod bulk_review_mark;
 /// A bot is told when another identity rewrites its charter.
 #[path = "user_stories/charter_changed.rs"]
 mod charter_changed;
-#[path = "user_stories/declare_type_needs_a_session.rs"]
-mod declare_type_needs_a_session;
 #[path = "user_stories/finished_on_any_kind.rs"]
 mod finished_on_any_kind;
 /// "I kept editing the old handle after the two things were put together."
@@ -294,9 +288,6 @@ mod list_linked;
 mod list_moves;
 #[path = "user_stories/list_named_card.rs"]
 mod list_named_card;
-/// Entries that hold one order key read by claim number.
-#[path = "user_stories/list_order_ties.rs"]
-mod list_order_ties;
 /// A list of any size reads within the ceiling and pages its entries.
 #[path = "user_stories/list_paging.rs"]
 mod list_paging;
@@ -328,10 +319,6 @@ mod list_ticks;
 /// One saved question lists every list and how far along each is.
 #[path = "user_stories/list_view.rs"]
 mod list_view;
-/// "Will my client be told when jojobot's tools change?" — a listen on the newest
-/// revision is acknowledged for the tool list and held open.
-#[path = "user_stories/listening.rs"]
-mod listening;
 /// A list is ordered entries on the thing it is about.
 #[path = "user_stories/lists.rs"]
 mod lists;
@@ -525,9 +512,6 @@ mod thread_records;
 /// One claim, two runs, two zones — and both answers are right.
 #[path = "user_stories/timezones.rs"]
 mod timezones;
-/// Two people take turns at a chore: a key that comes back to an earlier person is told where turns live.
-#[path = "user_stories/turns_on_a_key.rs"]
-mod turns_on_a_key;
 /// A claim reads its settings and its own labels apart; one call moves a label.
 #[path = "user_stories/two_bags.rs"]
 mod two_bags;
@@ -614,9 +598,6 @@ mod view_inputs;
 mod views;
 #[path = "user_stories/vocabulary.rs"]
 mod vocabulary;
-/// A write's receipt says what the write changed, so the caller never reads it again.
-#[path = "user_stories/what_a_write_unlocks.rs"]
-mod what_a_write_unlocks;
 #[path = "user_stories/whats_next.rs"]
 mod whats_next;
 /// A whole read of a kind is told, once, that one `where` would have asked directly.

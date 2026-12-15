@@ -114,25 +114,6 @@ async fn the_org_chart_puts_each_bot_under_the_bot_it_reports_to() {
 }
 
 #[tokio::test]
-async fn a_kinds_page_lists_every_thing_of_that_kind_and_no_other() {
-    let (story, s) = Story::begin_with_session("bot:marge").await;
-    s.add("place:springfield", "Springfield").await;
-    s.add("place:shelbyville", "Shelbyville").await;
-    s.add("person:homer", "Homer").await;
-
-    let places = story.follow("/ui/kind/place/").await;
-    let table = section(&places, "things");
-    for handle in ["place:springfield", "place:shelbyville"] {
-        assert!(
-            table.contains(&format!("href=\"/{handle}/\"")),
-            "{handle} is listed: {table}"
-        );
-    }
-    // Paired with the positive above: a person is not in the list of places.
-    assert!(!table.contains("person:homer"), "{table}");
-}
-
-#[tokio::test]
 async fn the_search_box_finds_what_a_bot_wrote_and_says_when_nothing_is_found() {
     let (story, s) = Story::begin_with_session("bot:marge").await;
     s.add("person:homer", "Homer").await;

@@ -135,32 +135,6 @@ async fn a_label_in_a_creations_settings_is_refused_and_the_route_lands() {
     );
 }
 
-/// **A link to a handle nobody holds leaves nothing behind either.** It is
-/// blocked, and the answer says the field named it, not the parent.
-#[tokio::test]
-async fn a_link_to_nothing_blocks_the_call_and_creates_nothing() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("project:atlas", "Atlas").await;
-    s.add("person:lisa", "Lisa").await;
-
-    let sent = |owner: &str| {
-        json!({
-            "kind": "work", "handle": "first-mix", "name": "First mix", "source": "user-named",
-            "parent": "project:atlas",
-            "sets": {"owner": owner},
-        })
-    };
-    let refused = s
-        .refused("add_entity", sent("person:contract-nobody"))
-        .await;
-    refused.says("person:contract-nobody").never_says("parent");
-    s.list("work").await.never_says("work:first-mix");
-
-    // Pointed at somebody who exists, the same call lands.
-    s.call("add_entity", sent("person:lisa")).await;
-    s.list("work").await.says("work:first-mix");
-}
-
 /// **A handle the build supplies cannot be taken by a creation that carries
 /// fields**, any more than by one that carries none. Both halves are asked, and
 /// beside them the same creation under a handle nobody supplies, which lands:

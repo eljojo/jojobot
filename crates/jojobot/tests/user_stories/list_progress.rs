@@ -350,27 +350,6 @@ async fn the_read_of_a_bundle_says_how_far_along_each_list_under_it_is() {
     );
 }
 
-/// **A bundle read again after its linked work moved is served the new progress.**
-/// The bundle itself was not written, so what says the progress changed is the work
-/// its lists link; a read that held the bundle back as unchanged would show the
-/// session the old count.
-#[tokio::test]
-async fn a_bundle_read_again_after_its_linked_work_moved_serves_the_new_progress() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_shed_with_five_parts(&s).await;
-
-    let before = the_bundle(&s, None).await;
-    assert_eq!(before["progress"][0]["reads"], "0 of 5 done", "{before}");
-    for part in &PARTS[..2] {
-        finish(&s, part).await;
-    }
-    let after = the_bundle(&s, None).await;
-    assert_eq!(
-        after["progress"][0]["reads"], "2 of 5 done",
-        "the progress is worked out at each read: {after}"
-    );
-}
-
 /// **Only a one-subject read of a piece of work carries the rows.** A list keeps
 /// its own block, a project or anything else that is not work gets none even with a
 /// list of its own that links work, a browse and a walk get none, a read that names

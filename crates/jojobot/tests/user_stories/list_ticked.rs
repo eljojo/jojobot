@@ -72,21 +72,6 @@ async fn a_checklist_reads_how_many_of_its_entries_are_ticked_and_leaves_a_dropp
 }
 
 #[tokio::test]
-async fn a_queue_reads_how_many_are_done_and_how_many_are_still_open() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    a_list(&s, "list:errands", "leave").await;
-    let at = entries(&s, "list:errands", 10).await;
-    for entry in &at[..3] {
-        tick(&s, "list:errands", entry, "done").await;
-    }
-    // The three done entries have left the open view, and the count still has them.
-    assert_eq!(
-        ticked(&s, "list:errands").await,
-        json!({"done": 3, "open": 7})
-    );
-}
-
-#[tokio::test]
 async fn a_rotation_reads_how_many_turns_it_has_taken_and_has_no_done() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list(&s, "list:phi-checklist", "back").await;

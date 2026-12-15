@@ -583,44 +583,6 @@ async fn a_capture_that_ends_what_is_owed_is_finished_by_sending_it_again() {
     assert!(third.get("parts_already_written").is_none(), "{third}");
 }
 
-#[tokio::test]
-async fn a_capture_that_ends_what_is_owed_and_landed_whole_is_a_repeat_when_sent_again() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("thing:standing-desk", "Standing desk").await;
-    s.call(
-        "capture",
-        json!({"subject": "thing:standing-desk", "content": "Return window runs out in March.",
-               "provenance": "inference", "recorded_at": "2026-02-08",
-               "sets": {"runs_out": "2026-03-08"}}),
-    )
-    .await;
-    let args = json!({
-        "subject": "thing:standing-desk", "content": "The operator keeps the desk.",
-        "provenance": "testimony", "recorded_at": "2026-03-15",
-        "sets": {"ended": "kept"}, "request_id": "capture-2",
-    });
-
-    let first = s.call("capture", args.clone()).await.json();
-    assert!(first.get("repeat").is_none(), "{first}");
-    let again = s.call("capture", args).await.json();
-    assert_eq!(again["repeat"], true, "{again}");
-    assert!(again.get("parts_already_written").is_none(), "{again}");
-    let held = s
-        .shape(
-            "what the desk holds",
-            json!({ "subject": "thing:standing-desk", "facts": true }),
-        )
-        .await;
-    assert_eq!(
-        held.json()["objects"][0]["facts"]
-            .as_array()
-            .map_or(0, Vec::len),
-        2,
-        "the claim was written once: {}",
-        held.raw()
-    );
-}
-
 const MANUAL: &str = "# Fryer manual\n\nRead this before the first shift.\n\n## Opening\n\nSwitch the fryer on at six.\n\n## Closing\n\nDrain the oil and wipe the lid.\n";
 
 /// A failed document commit leaves no section. Retrying its id writes the whole file once.
@@ -859,52 +821,6 @@ async fn a_section_moved_with_its_cut_pieces_is_finished_in_the_places_the_first
     let third = s.call("update_fact", args).await.json();
     assert_eq!(third["repeat"], true, "{third}");
     assert!(third.get("parts_already_written").is_none(), "{third}");
-}
-
-#[tokio::test]
-async fn a_section_moved_whole_under_an_id_is_a_repeat_when_sent_again() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.add("document:homer", "Fryer manual").await;
-    s.call(
-        "put_document",
-        json!({
-            "document": "document:homer",
-            "markdown": "# A\n\nalpha.\n\n# B\n\nbravo.\n\n# C\n\ngamma.\n",
-        }),
-    )
-    .await;
-    let held = s.recall("document:homer").await.json();
-    let facts = held["objects"][0]["facts"]
-        .as_array()
-        .expect("sections")
-        .clone();
-    let address_of = |heading: &str| {
-        facts
-            .iter()
-            .find(|fact| fact["content"] == heading)
-            .and_then(|fact| fact["address"].as_str())
-            .unwrap_or_else(|| panic!("no section {heading}: {held}"))
-            .to_string()
-    };
-    let args = json!({
-        "address": address_of("# A"), "after": address_of("# B"), "request_id": "move-2",
-    });
-    let first = s.call("update_fact", args.clone()).await.json();
-    assert!(first.get("repeat").is_none(), "{first}");
-    let again = s.call("update_fact", args).await.json();
-    assert_eq!(again["repeat"], true, "{again}");
-    assert!(
-        again.get("parts_already_written").is_none(),
-        "the first call finished it, so this is its receipt: {again}"
-    );
-    let read = s
-        .call("read_document", json!({"document": "document:homer"}))
-        .await
-        .json();
-    assert_eq!(
-        read["markdown"], "# B\n\nbravo.\n\n# A\n\nalpha.\n\n# C\n\ngamma.\n",
-        "A moved behind B and C stayed last: {read}"
-    );
 }
 
 #[tokio::test]

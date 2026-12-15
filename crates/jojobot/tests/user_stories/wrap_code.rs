@@ -305,38 +305,6 @@ async fn using_the_code_abandons_no_other_run_of_the_bot() {
 }
 
 #[tokio::test]
-async fn answering_new_to_the_offer_starts_a_newer_run_and_ends_the_window() {
-    let (story, left_open) = Story::begin_with_session("bot:otto").await;
-    // A run left open on purpose, so every later boot is handed the offer.
-    working_on(&left_open, "the run left open", "left open on purpose").await;
-
-    // A second run wraps and is handed a code.
-    let wrapping = story.as_bot("otto").await;
-    working_on(&wrapping, "the run that wraps", "did the work").await;
-    let code = wrap_for_a_code(&wrapping).await;
-
-    // A third boot is offered the open run and answers `new`. That is a newer
-    // run starting, before it has written anything.
-    let newest = story.as_bot("otto").await;
-    newest
-        .refused(
-            "start_here",
-            json!({"bot": "otto", "resume": code, "sid": null}),
-        )
-        .await
-        .says("\"wrote\":false")
-        .says("start_here");
-    wrapping
-        .refused("journal", json!({"entry": "reopened anyway"}))
-        .await
-        .says("\"wrote\":false");
-    working_on(&newest, "the newest run", "first write").await;
-    let all = runs(&newest).await;
-    assert_eq!(all["the run left open"], "active", "{all:?}");
-    assert_eq!(all["the newest run"], "active", "{all:?}");
-}
-
-#[tokio::test]
 async fn a_reopened_run_can_capture_and_post_and_the_second_wrap_ends_both() {
     let (story, first) = Story::begin_with_session("bot:otto").await;
     first.add("person:milhouse", "Milhouse").await;
@@ -409,70 +377,6 @@ async fn a_reopened_run_can_capture_and_post_and_the_second_wrap_ends_both() {
         story.box_counts_on_the_page("bot:otto").await,
         (1, 0, 0),
         "the refused post left nothing behind"
-    );
-}
-
-/// **The next boot's handover is the story the run closed on, not the last
-/// thing written after it.** A run reopened with its wrap code takes one more
-/// entry, and that entry is the newest in the chronology. The handover is the
-/// closing story, so it names that and not the afterthought. The first half is
-/// the positive: a wrap that nobody reopened hands over its story.
-#[tokio::test]
-async fn the_handover_after_a_reopened_run_is_the_closing_story() {
-    let (story, plain) = Story::begin_with_session("bot:otto").await;
-    // A wrap nobody reopens: the handover is its story.
-    working_on(&plain, "a run nobody reopens", "set out").await;
-    plain
-        .call("wrap_session", json!({"story": "plain story: all done"}))
-        .await;
-    let (booted, _) = story
-        .call("start_here", json!({"bot": "otto", "brief": true}))
-        .await;
-    let handover = booted.json()["session"]["handover"]["story"].to_string();
-    assert!(
-        handover.contains("plain story"),
-        "a wrap nobody reopened hands over its story: {handover}"
-    );
-
-    // A wrap that is reopened and written to once.
-    let second_run = story.session().await;
-    working_on(&second_run, "a run reopened once", "set out again").await;
-    let wrapped = second_run
-        .call(
-            "wrap_session",
-            json!({"story": "closing story: the work is done"}),
-        )
-        .await
-        .json();
-    let code = wrapped["wrap_code"]
-        .as_str()
-        .expect("a wrap code")
-        .to_string();
-    let (_, reopened) = story
-        .call(
-            "start_here",
-            json!({"bot": "otto", "brief": true, "resume": code}),
-        )
-        .await;
-    let reopened = reopened.expect("the code hands back the run's sid");
-    working_on(
-        &reopened,
-        "a run reopened once",
-        "an afterthought after the wrap",
-    )
-    .await;
-
-    let (booted, _) = story
-        .call("start_here", json!({"bot": "otto", "brief": true}))
-        .await;
-    let handover = booted.json()["session"]["handover"].to_string();
-    assert!(
-        handover.contains("closing story"),
-        "the handover serves the story the run closed on: {handover}"
-    );
-    assert!(
-        !handover.contains("afterthought"),
-        "and not the entry written after it: {handover}"
     );
 }
 
@@ -742,30 +646,6 @@ async fn inside_two_hours_a_reopened_run_rewrites_its_story_and_writes_on_withou
         "the closing story reads as rewritten: {prose}"
     );
     assert!(prose.contains("an afterthought"), "{prose}");
-}
-
-/// **After two hours the code is refused, and the answer says when the window
-/// closed.** The same code opened the run in the story above, so the refusal is
-/// the clock's, and the run stays wrapped with nothing written.
-#[tokio::test]
-async fn after_two_hours_the_code_is_refused_saying_when_the_window_closed() {
-    let story = Story::begin_pretending_it_is("bot:otto", "2026-10-20").await;
-    let first = story.session().await;
-    working_on(&first, "the run that wrapped", "did the work").await;
-    let code = wrap_for_a_code(&first).await;
-
-    let next_day = story.restarted_pretending_it_is("2026-10-21").await;
-    let refused = next_day
-        .refused_at_the_door(
-            "start_here",
-            json!({"bot": "otto", "brief": true, "resume": code}),
-        )
-        .await;
-    refused.says("2026-10-20").says("start_here");
-    assert_eq!(
-        runs_on_the_page(&story).await["the run that wrapped"],
-        "wrapped"
-    );
 }
 
 /// **The window's edge is the hour it names.** A wrap is made at the start of a

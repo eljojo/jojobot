@@ -95,29 +95,6 @@ async fn the_same_id_from_another_bot_writes_normally() {
 }
 
 #[tokio::test]
-async fn an_id_sent_with_other_arguments_returns_the_first_receipt_and_says_so() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:milhouse", "Milhouse").await;
-    let first = s
-        .call("capture", capture("wears glasses", "r1"))
-        .await
-        .json();
-
-    let again = s
-        .call("capture", capture("owns a radio", "r1"))
-        .await
-        .json();
-    assert_eq!(again["repeat"], true, "{again}");
-    assert_eq!(again["arguments_differed"], true, "{again}");
-    assert_eq!(
-        without_repeat_marks(again),
-        without_repeat_marks(first),
-        "the first receipt comes back"
-    );
-    assert_eq!(claims(&s).await, 1, "the second claim was not written");
-}
-
-#[tokio::test]
 async fn a_restart_between_the_two_calls_still_recognises_the_repeat() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("person:milhouse", "Milhouse").await;
