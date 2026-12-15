@@ -483,3 +483,39 @@ async fn stale_working_on_read_builds_stay_constant_when_the_world_doubles() {
     assert_eq!(costs[0], costs[1], "stale working_on reads only its bots");
     assert!(costs.iter().all(|cost| *cost <= BOTS * 4), "{costs:?}");
 }
+
+#[tokio::test]
+async fn linked_list_read_builds_stay_constant_when_unrelated_work_doubles() {
+    use jojobot_domain::log::claims::State;
+    let mut costs = Vec::new();
+    for size in [128, 256] {
+        let memory = Served::plain();
+        let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+        writing_as(&jojobot);
+        let world = seed(&memory, size).await;
+        let handles = (0..ENTRIES_PER_LIST)
+            .map(|n| {
+                EntityId(if n == 7 {
+                    world.subject.clone()
+                } else {
+                    numbered("work", "gamma", n)
+                })
+            })
+            .collect();
+        State::reset_read_builds();
+        let linked = jojobot
+            .linked_state(&handles)
+            .await
+            .expect("linked work answers");
+        costs.push(State::read_builds());
+        assert_eq!(linked.len(), ENTRIES_PER_LIST);
+        assert_eq!(
+            linked[&EntityId(numbered("work", "gamma", 0))].as_read()["status"],
+            "queued"
+        );
+    }
+    assert_eq!(
+        costs[0], costs[1],
+        "linked lists build only their fixed links"
+    );
+}

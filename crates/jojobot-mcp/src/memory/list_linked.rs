@@ -171,12 +171,11 @@ impl Jojobot {
         handles: &BTreeSet<EntityId>,
     ) -> Result<BTreeMap<EntityId, Linked>, MemoryError> {
         let mut found = Vec::new();
-        for kind in [EntityKind::WORK, EntityKind::PROJECT] {
-            if !handles.iter().any(|handle| handle.kind() == Some(kind)) {
+        for handle in handles {
+            if !matches!(handle.kind(), Some(EntityKind::WORK | EntityKind::PROJECT)) {
                 continue;
             }
-            let all = self.reads.list_entities(Some(kind)).await?;
-            for entity in all.into_iter().filter(|e| handles.contains(&e.id)) {
+            if let Some(entity) = self.reads.at(|state| state.entity(handle))? {
                 let fields = self.reads.fields(&entity.id).await?;
                 found.push((entity, fields));
             }
