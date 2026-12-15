@@ -516,9 +516,12 @@ async fn begin_the_log(
 /// [`folded`](Self::folded), so every write is an event and no row is imported.
 #[derive(Clone)]
 pub struct TestStore {
+    /// The database of the store, which a home on another clock opens over.
+    pool: sqlx::MySqlPool,
     /// The fold over the claims State; the writes of a case go through it.
     pub folded: std::sync::Arc<crate::fold::Folded>,
-    /// The home the renewals of a role are kept in, over the same store.
+    /// The home the renewals of a role are kept in, over the same store and on the
+    /// real clock.
     pub home: crate::dolt::lease_note::HeartbeatHome,
     /// The reads of the fold's claims State, with the publication gate open.
     pub reads: jojobot_domain::log::claims::Reads,
@@ -543,9 +546,11 @@ impl TestStore {
         crate::testing::log_memory::LogMemory::over(self.writes.clone(), self.reads.clone())
     }
 
-    /// The handle a case writes through when the server acts out `clock`'s day.
+    /// The handle a case writes through when the server acts out `clock`'s day. A
+    /// renewal of a role is kept on that clock too, as the boot keeps it.
     pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
-        crate::follower::served_writes(&self.folded.writer(), clock, &self.home)
+        let home = crate::dolt::lease_note::HeartbeatHome::open(self.pool.clone(), clock);
+        crate::follower::served_writes(&self.folded.writer(), clock, &home)
     }
 
     /// A store that knows no supplied record.
@@ -616,6 +621,7 @@ impl TestStore {
             .serialised_by(folded.writer().serial()),
         );
         TestStore {
+            pool: pool.clone(),
             folded,
             home,
             reads,

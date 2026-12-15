@@ -385,6 +385,76 @@ async fn a_renewals_change_moment_is_the_moment_the_home_kept_it() {
     );
 }
 
+/// **A renewal made on a stated day is kept on that day.** The process writes and keeps
+/// its renewals on one clock, so a case that acts out a day does the same.
+#[tokio::test]
+async fn a_renewal_on_a_stated_day_is_kept_on_that_day() {
+    let pool = shared_database("leaseday")
+        .await
+        .expect("a database of this case's own");
+    migrate::run(&pool).await.expect("the schema");
+    booted(&pool).await;
+    let memory = jojobot_adapters::testing::TestStore::open(&pool).await;
+    let day = date(2026, 6, 1);
+    let clock = jojobot_domain::clock::Clock::stating(day);
+    let memory_writes = memory.at(clock);
+    let bot = EntityId("bot:contract-lease-holder".into());
+    memory_writes
+        .add_entity(NewEntity::new(
+            bot.clone(),
+            "Contract Lease Holder",
+            "user-named",
+        ))
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let role = EntityId("role:contract-lease-stamp".into());
+    memory_writes
+        .add_entity(NewEntity {
+            parent: Some(bot.clone()),
+            ..NewEntity::new(role.clone(), "lease-stamp", "contract-fixture")
+        })
+        .await
+        .expect("add ok")
+        .written()
+        .expect("not blocked");
+    let claimed = clock.now();
+    let claim = memory_writes
+        .capture(NewFact {
+            fields: fields_at("delta", claimed),
+            derived: fields_at("delta", claimed).into_keys().collect(),
+            ..NewFact::about(role.clone(), "delta claims the role", day)
+        })
+        .await
+        .expect("capture ok")
+        .written()
+        .expect("not blocked");
+    let renewed = memory_writes
+        .update_fact(
+            &claim.address(),
+            RoleWrite::Renew {
+                claimant: "delta",
+                at: claimed + jiff::SignedDuration::from_mins(8),
+            }
+            .patch("lease-stamp"),
+            &bot,
+        )
+        .await
+        .expect("the renewal lands");
+    assert!(renewed.written().is_some(), "the renewal was blocked");
+
+    let kept = jojobot_adapters::served_state::LeaseSource::renewals(&memory.home)
+        .await
+        .expect("the renewals are read");
+    assert_eq!(kept.len(), 1, "one renewal: {kept:?}");
+    assert_eq!(
+        kept[0].kept_at.to_zoned(jiff::tz::TimeZone::UTC).date(),
+        day,
+        "the home stamps the renewal on the day the writes act out: {kept:?}"
+    );
+}
+
 /// **A renewal writes no `entity_write` row.** The row was the signal the old change
 /// count read; the fold counts its own changes, and the lease read takes the moment
 /// the home kept, so the renewal leaves the version table as it was.
