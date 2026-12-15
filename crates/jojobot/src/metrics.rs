@@ -198,7 +198,21 @@ const READ_OK: &str = "jojobot_scrape_read_ok";
 fn latency() -> Histogram {
     // 1 ms to about 33 s: a read answered from memory sits at the bottom, and a
     // write that waits on the store sits in the middle.
-    Histogram::new(exponential_buckets(0.001, 2.0, 16))
+    Histogram::new(latency_edges())
+}
+
+fn latency_edges() -> impl Iterator<Item = f64> {
+    exponential_buckets(0.001, 2.0, 16)
+}
+
+/// **The latency edges and one more at 0.1 s**, the target a tool call is held to (rule
+/// 767), so the share of calls under it is one bucket. The other edges stay as they were,
+/// and a series recorded before this edge compares with one recorded after it.
+fn call_latency() -> Histogram {
+    let mut edges: Vec<f64> = latency_edges().chain([0.1]).collect();
+    // The histogram counts a value at the first edge that holds it, so the edges ascend.
+    edges.sort_by(f64::total_cmp);
+    Histogram::new(edges)
 }
 
 /// **What this process counts**, and the registry the scrape encodes.
@@ -279,7 +293,7 @@ impl Metrics {
             calls.clone(),
         );
         let call_duration: Family<Verb, Histogram, fn() -> Histogram> =
-            Family::new_with_constructor(latency);
+            Family::new_with_constructor(call_latency);
         registry.register(
             "jojobot_mcp_call_duration_seconds",
             "Time an MCP tool call took to answer, by verb",
@@ -877,6 +891,41 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("caller-chose-this"), "{text}");
+    }
+
+    /// **The call histogram has a bucket edge at exactly 0.1 s** (rule 767: 95% of
+    /// calls answer under 100 ms), so the share under 100 ms is a bucket count and not
+    /// a bracket between two edges. A call of 0.05 s is counted at that edge and one of
+    /// 0.15 s is not.
+    #[tokio::test]
+    async fn the_call_histogram_counts_calls_under_a_tenth_of_a_second_at_its_own_edge() {
+        let memory = LogHarness::boot(&Default::default(), &[]).await;
+        let metrics = Metrics::new();
+        metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(50));
+        metrics.call_answered("capture", CallEnd::Answered, "", Duration::from_millis(150));
+        let ports = Ports {
+            sessions: memory.mail.door("sessions"),
+            mailboxes: memory.mail.clone(),
+        };
+        let text = metrics.scrape(&ports).await;
+        // The edges on each side are the ones the series had before.
+        for (edge, calls) in [("0.064", "1"), ("0.1", "1"), ("0.128", "1"), ("0.256", "2")] {
+            let label = format!("le=\"{edge}\"");
+            let at_edge: Vec<_> = text
+                .lines()
+                .filter(|line| {
+                    line.starts_with("jojobot_mcp_call_duration_seconds_bucket{")
+                        && line.contains("verb=\"capture\"")
+                        && line.contains(&label)
+                })
+                .collect();
+            assert_eq!(at_edge.len(), 1, "the edge at {edge}: {text}");
+            assert_eq!(
+                at_edge[0].split_whitespace().nth(1),
+                Some(calls),
+                "the edge at {edge}: {text}"
+            );
+        }
     }
 
     /// A reader that answers once and then fails, as an allocator whose statistics
