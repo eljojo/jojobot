@@ -55,6 +55,25 @@ async fn a_read_of_runs_says_once_that_it_left_their_prose_out_and_how_to_ask() 
     assert!(asked["objects"][0]["prose"].is_string(), "{asked}");
 }
 
+/// **A bot's page is its charter, and the charter already says it was left
+/// out**, so the prose note does not repeat it.
+#[tokio::test]
+async fn a_bots_charter_note_is_not_said_twice() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("bot:delta", "Delta").await;
+    s.call(
+        "set_charter",
+        json!({"bot": "bot:delta", "prose": "Written for delta."}),
+    )
+    .await;
+    let read = s
+        .call("recall", json!({"subject": "bot:delta"}))
+        .await
+        .json();
+    assert_eq!(read["objects"][0]["charter_elided"], true, "{read}");
+    assert!(note(&read).is_none(), "{read}");
+}
+
 /// **A thing's page is its prose**, written beneath the server because no
 /// served verb writes the page of a thing that is not a bot. A store a
 /// deployed build filled holds such pages.

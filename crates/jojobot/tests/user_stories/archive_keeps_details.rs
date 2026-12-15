@@ -75,3 +75,28 @@ async fn an_archive_with_a_reason_keeps_the_details_the_claim_held() {
         "{held}"
     );
 }
+
+#[tokio::test]
+async fn a_read_that_leaves_details_out_names_the_records_it_left_them_out_of() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    s.add("thread:deploys-alpha", "Deploys Alpha").await;
+    let with = said(&s, "Marge said the picnic is on").await;
+    s.fact("thread:deploys-alpha", "Homer brought the cooler")
+        .await;
+
+    let read = s.recall("thread:deploys-alpha").await.json();
+    let note = &read["details_left_out"];
+    assert_eq!(note["count"], 1, "{read}");
+    assert_eq!(note["addresses"], json!([with]), "{read}");
+
+    // The positive: asking for the details leaves nothing out, so names nothing.
+    let whole = s.recall_with_details("thread:deploys-alpha").await.json();
+    assert!(whole.get("details_left_out").is_none(), "{whole}");
+
+    let found = s.call("search", json!({"query": "picnic"})).await.json();
+    assert_eq!(
+        found["details_left_out"]["addresses"],
+        json!([with]),
+        "{found}"
+    );
+}
