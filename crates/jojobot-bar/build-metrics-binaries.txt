@@ -217,7 +217,6 @@ test-upgrade_gate
 test-usage_limit_run
 test-user_stories
 test-vault_room
-test-vault_room_locks
 test-wait_run
 test-wharf_lock
 test-windowed_lock
