@@ -161,6 +161,15 @@ impl Served {
         self.harness.writer()
     }
 
+    /// **Append claims events as one batch**, past the verbs: how a case builds a
+    /// world of production's size in one step rather than one write at a time.
+    pub(crate) async fn submit_events(
+        &self,
+        events: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+    ) {
+        self.harness.submit_events(events).await;
+    }
+
     /// A world that declares the shipped kinds and no keys for them, as [`handler_bare`].
     pub(crate) fn bare() -> Served {
         Served::of(served_declaring(
