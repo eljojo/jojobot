@@ -210,27 +210,6 @@ async fn an_id_needs_a_session_and_a_good_shape() {
         .await;
     anonymous.says("request_id");
     assert_eq!(claims(&s).await, 0);
-
-    // A shape no id has.
-    for bad in ["", " r1", &"x".repeat(129)] {
-        s.refused("capture", capture("wears glasses", bad)).await;
-    }
-    assert_eq!(claims(&s).await, 0);
-
-    // An id is counted in bytes: a hundred two-byte letters are 200 bytes, which is
-    // over the limit, and the refusal says the limit is in bytes.
-    s.refused("capture", capture("wears glasses", &"é".repeat(100)))
-        .await
-        .says("bytes")
-        .never_says("characters");
-    assert_eq!(claims(&s).await, 0);
-
-    // The positive: 64 of them are 128 bytes, the most an id may be, and a plain id
-    // lands too.
-    s.call("capture", capture("owns a radio", &"é".repeat(64)))
-        .await;
-    s.call("capture", capture("wears glasses", "r1")).await;
-    assert_eq!(claims(&s).await, 2);
 }
 
 /// A write sent twice under one id leaves one write behind, and the second

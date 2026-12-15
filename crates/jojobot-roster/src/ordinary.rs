@@ -128,8 +128,6 @@ pub const ORDINARY: &[&str] = &[
     "rhythm:mow-the-lawn",
     "rhythm:pay-rent",
     "rhythm:pay-rent-late",
-    "rhythm:pay-the-water",
-    "rhythm:take-out-bins",
     // The usage records: a week of one bot's runs, named for the bot and the
     // ISO week, computed at the read. They name nobody.
     "usage:bart-2026-w41",
@@ -934,8 +932,6 @@ pub const ORDINARY: &[&str] = &[
     "role:dev2",
     "role:dev3",
     "role:dinners",
-    "role:garden",
-    "role:laundry",
     "role:upgrade-fixture-holder",
     "thing:contract-folded-thing",
     "thing:contract-kettle",

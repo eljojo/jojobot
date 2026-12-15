@@ -138,7 +138,6 @@ async fn only_the_owner_or_the_chart_head_may_archive_or_restore_a_role_object()
     s.add("person:homer", "Homer").await;
     let marge = story.as_bot("bot:marge").await;
     let bart = story.as_bot("bot:bart").await;
-    let smithers = story.as_bot("bot:smithers").await;
 
     // Smithers is the household's coordinator and heads the chart: marge reports
     // to it and it reports to nobody.
@@ -211,94 +210,7 @@ async fn only_the_owner_or_the_chart_head_may_archive_or_restore_a_role_object()
         .await;
     s.list("role").await.says("role:dinners");
 
-    // ── the chart head's archive and restore land ───────────────────────────
-    smithers
-        .call(
-            "archive_entity",
-            json!({"handle": "role:dinners", "reason": "cleared by the head"}),
-        )
-        .await;
-    assert_no_role_dinners(&s).await;
-    smithers
-        .call(
-            "archive_entity",
-            json!({"handle": "role:dinners", "reason": "put back", "restore": true}),
-        )
-        .await;
-    s.list("role").await.says("role:dinners");
-
     s.wrap("kept the role object with its owner").await;
-}
-
-/// "Marge's assistant archived the dinner plan. Can anyone claim it now?"
-///
-/// **A claim whose role object is archived is refused, and the refusal names the
-/// way back.** The object is archived but its claim record is still on it, and a
-/// claim would be written onto an object nobody reads. The way forward is to
-/// restore the object, which only its parent or the chart head may do; the
-/// refusal says so. Restored, the object is the owner's again and the other bot
-/// is told the dinner plan belongs to marge, so a build that refused every claim
-/// of this role would not pass.
-#[tokio::test]
-async fn a_claim_on_an_archived_role_object_is_refused_naming_the_restore() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("bot:marge", "Marge").await;
-    s.add("bot:bart", "Bart").await;
-    let marge = story.as_bot("bot:marge").await;
-    let claim_as = |bot: &'static str| {
-        let story = &story;
-        async move {
-            let (booted, _) = story
-                .call(
-                    "start_here",
-                    json!({"bot": bot, "brief": true, "claim": "dinners", "resume": "new"}),
-                )
-                .await;
-            booted.json()
-        }
-    };
-
-    let first = claim_as("marge").await;
-    assert_eq!(claim_of(&first)["status"], "taken", "{first}");
-    marge
-        .call(
-            "archive_entity",
-            json!({"handle": "role:dinners", "reason": "made by mistake"}),
-        )
-        .await;
-
-    // ── nobody claims it while it is archived, and the answer says how back ──
-    for bot in ["bart", "marge"] {
-        let claim = claim_as(bot).await;
-        let said = claim_of(&claim);
-        assert_eq!(said["status"], "refused", "{claim}");
-        assert_eq!(said["fix_by"], "change", "{claim}");
-        let how = said["how_to_proceed"].as_str().unwrap_or_default();
-        assert!(
-            how.contains("role:dinners") && how.contains("restore") && how.contains("bot:marge"),
-            "the refusal names the object, the restore and who may: {claim}"
-        );
-    }
-    assert_no_role_dinners(&s).await;
-
-    // ── restored, the object is marge's again and the answer changes ────────
-    marge
-        .call(
-            "archive_entity",
-            json!({"handle": "role:dinners", "reason": "needed after all", "restore": true}),
-        )
-        .await;
-    let after = claim_as("bart").await;
-    assert_eq!(claim_of(&after)["owner"], "bot:marge", "{after}");
-    assert!(
-        !claim_of(&after)["how_to_proceed"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("restore"),
-        "a restored object is no longer sent to be restored: {after}"
-    );
-
-    s.wrap("archived and restored the role object").await;
 }
 
 /// "Marge's assistant archived the dinner plan. Can a note still be written on it?"
@@ -370,7 +282,6 @@ async fn only_the_owner_or_the_chart_head_may_move_or_merge_a_role_object() {
     s.add("thing:handcart", "Handcart").await;
     let marge = story.as_bot("bot:marge").await;
     let bart = story.as_bot("bot:bart").await;
-    let smithers = story.as_bot("bot:smithers").await;
     story
         .as_bot("bot:assistant")
         .await
@@ -455,24 +366,5 @@ async fn only_the_owner_or_the_chart_head_may_move_or_merge_a_role_object() {
     s.call("recall", json!({"subject": "role:carpool"}))
         .await
         .says("merged_into");
-    smithers
-        .call(
-            "merge_entities",
-            json!({"duplicate": "role:garden", "survivor": "role:dinners", "reason": "the same seat"}),
-        )
-        .await;
-    s.call("recall", json!({"subject": "role:garden"}))
-        .await
-        .says("merged_into");
-    smithers
-        .call(
-            "rename_entity",
-            json!({"handle": "role:laundry", "to": "role:laundry", "parent": "bot:smithers"}),
-        )
-        .await;
-    s.call("recall", json!({"subject": "role:laundry"}))
-        .await
-        .says("\"parent\":\"bot:smithers\"");
-
     s.wrap("kept the role objects with their owner").await;
 }

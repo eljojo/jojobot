@@ -3406,4 +3406,20 @@ mod tests {
         let stored = held(&[(RRULE, rule), (COUNTS_FROM, "2027-03-01")]);
         assert_eq!(refuses_a_rule(&stored, &stored), None);
     }
+    #[test]
+    fn a_fortnightly_thursday_keeps_its_phase_across_late_check_ins() {
+        let mut held = BTreeMap::from([
+            (RRULE.into(), "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH".into()),
+            (ADVANCES_FROM.into(), "check_in_date".into()),
+        ]);
+        for (day, outcome, due) in [
+            (date(2026, 1, 1), Outcome::Ran, date(2026, 1, 15)),
+            (date(2026, 1, 22), Outcome::Ran, date(2026, 1, 29)),
+            (date(2026, 2, 3), Outcome::Skipped, date(2026, 2, 12)),
+        ] {
+            held.extend(check_in(&held, outcome, day).expect("check in"));
+            assert_eq!(schedule_of(&held).unwrap().due_on(), due);
+            assert_eq!(held[ANCHORED_ON], "2026-01-01");
+        }
+    }
 }

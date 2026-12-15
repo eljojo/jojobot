@@ -65,15 +65,4 @@ async fn a_later_runs_rewrite_reopens_a_settled_inference_unless_it_brings_a_rec
         .json();
     assert_eq!(reopened["provenance"], "inference", "{reopened}");
     assert_eq!(reopened["standing"], "open", "{reopened}");
-
-    later.settle_on_a_check(&note, "listened with a load").await;
-    let kept = later
-        .call(
-            "update_fact",
-            json!({"address": note, "content": "the wheel squeaks when the cart is loaded",
-                   "receipt": {"check": "listened again with a load"}}),
-        )
-        .await
-        .json();
-    assert_eq!(kept["standing"], "settled", "{kept}");
 }

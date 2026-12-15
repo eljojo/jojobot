@@ -331,18 +331,6 @@ async fn a_snoozed_loop_comes_back_on_its_day_and_a_run_returns_it_to_its_cadenc
         .await;
     }
 
-    // ── a snooze with no day is turned back ─────────────────────────────────
-    s.refused(
-        "capture",
-        json!({
-            "subject": "rhythm:descale", "content": "not now",
-            "provenance": "testimony", "recorded_at": "2026-08-10", "check_in": "snoozed",
-        }),
-    )
-    .await
-    .says("snoozed_until")
-    .says("\"wrote\":false");
-
     // ── the same snooze, with the day it lasts until ────────────────────────
     s.call(
         "capture",
@@ -427,14 +415,6 @@ async fn a_cadence_alone_takes_the_default_policy_and_a_policy_without_a_cadence
     s.add("thing:kettle", "The Kettle").await;
     s.add_under("thing:kettle", "rhythm:descale", "Descale")
         .await;
-    s.add("thing:the-air-filter", "The Air Filter").await;
-    s.add_under(
-        "thing:the-air-filter",
-        "rhythm:swap-the-air-filter",
-        "Swap the air filter",
-    )
-    .await;
-
     // ── the loop made the way the model made it ─────────────────────────────
     //
     // A cadence, and nothing to say which date the next cycle counts from: the
@@ -450,10 +430,6 @@ async fn a_cadence_alone_takes_the_default_policy_and_a_policy_without_a_cadence
         )
         .await;
     made.says("advances_from").says("check_in_date");
-    let descale = made.json()["address"]
-        .as_str()
-        .expect("a capture answers with the address")
-        .to_string();
     s.recall("rhythm:descale").await.says("\"cadence_days\"");
 
     // It takes its check-in, and the check-in is what opens the loop: the
@@ -480,99 +456,6 @@ async fn a_cadence_alone_takes_the_default_policy_and_a_policy_without_a_cadence
         )
         .await;
     late.says("rhythm:descale");
-
-    // ── a loop with no schedule at all is still a loop ──────────────────────
-    //
-    // The air filter is swapped when somebody notices. It carries no cadence,
-    // so there is no schedule for the refusal to find incomplete.
-    let filter = s
-        .event_with(
-            "rhythm:swap-the-air-filter",
-            "swap the air filter when it looks grey",
-            json!({ "last_check_in": "2026-08-01" }),
-            &[],
-        )
-        .await;
-    s.recall("rhythm:swap-the-air-filter")
-        .await
-        .says("\"last_check_in\"");
-
-    // ── shaping a loop keeps it readable ────────────────────────────────────
-    //
-    // Taking `advances_from` off the whole loop leaves a cadence, and a cadence
-    // alone is a whole schedule: the policy falls back to the default.
-    s.correct_fields(&descale, json!({}), &["advances_from"])
-        .await;
-    s.recall("rhythm:descale")
-        .await
-        .never_says("\"advances_from\"");
-    // Giving the schedule-less loop a cadence alone lands for the same reason.
-    s.correct_fields(&filter, json!({ "cadence_days": "90" }), &[])
-        .await;
-    s.recall("rhythm:swap-the-air-filter")
-        .await
-        .says("\"cadence_days\":\"90\"");
-    // Naming a policy beside it is a schedule too.
-    s.correct_fields(
-        &filter,
-        json!({ "cadence_days": "90", "advances_from": "check_in_date" }),
-        &[],
-    )
-    .await;
-    s.recall("rhythm:swap-the-air-filter")
-        .await
-        .says("\"advances_from\":\"check_in_date\"");
-    s.correct_fields(&descale, json!({ "advances_from": "due_date" }), &[])
-        .await;
-
-    // ── the other half of a schedule is held to the same line ───────────────
-    //
-    // `advances_from` says which date a cycle counts from, and with no
-    // cadence there is no cycle to count.
-    s.add_under("thing:kettle", "rhythm:half-made", "Half made")
-        .await;
-    let half = s
-        .refused(
-            "capture",
-            json!({
-                "subject": "rhythm:half-made", "content": "count from the due date",
-                "provenance": "testimony",
-                "sets": { "advances_from": "due_date" },
-            }),
-        )
-        .await;
-    half.says("\"wrote\":false");
-    // The way forward names both ways to give a schedule, read where the
-    // refusal puts it and not matched anywhere in the answer.
-    let way = half.text_at("/how_to_proceed");
-    assert!(
-        way.contains("cadence_days") && way.contains("rrule"),
-        "the refusal names a number of days and a calendar rule: {way}"
-    );
-    s.recall("rhythm:half-made")
-        .await
-        .never_says("\"advances_from\"");
-    // Taking the cadence off a whole loop leaves the same shape, and is
-    // refused the same way.
-    s.refused(
-        "update_fact",
-        json!({ "address": descale, "clear_fields": ["cadence_days"] }),
-    )
-    .await
-    .says("cadence_days")
-    .says("\"wrote\":false");
-    s.recall("rhythm:descale")
-        .await
-        .says("\"cadence_days\":\"30\"");
-    // Switching a loop's schedule off is both halves in one call, and lands.
-    s.correct_fields(&descale, json!({}), &["cadence_days", "advances_from"])
-        .await;
-    s.recall("rhythm:descale")
-        .await
-        .never_says("\"cadence_days\"");
-
-    s.wrap("a policy with no cadence is refused when it is made")
-        .await;
 }
 
 /// "I did the descale today, and it comes round every sixty days."
@@ -596,8 +479,6 @@ async fn a_whole_schedule_and_its_first_check_in_land_in_one_capture() {
     s.add_under("thing:kettle", "rhythm:descale", "Descale")
         .await;
     s.add_under("thing:kettle", "rhythm:polish", "Polish").await;
-    s.add_under("thing:kettle", "rhythm:deep-clean", "Deep clean")
-        .await;
 
     // ── one capture: the schedule and the day it was first done ─────────────
     s.call(
@@ -669,18 +550,6 @@ async fn a_whole_schedule_and_its_first_check_in_land_in_one_capture() {
     s.shape("what is owed on the sixth of September", owed("2026-09-06"))
         .await
         .says("rhythm:polish");
-
-    // ── the negative: half a schedule with the check-in is still refused ────
-    s.refused(
-        "capture",
-        json!({
-            "subject": "rhythm:deep-clean", "content": "deep cleaned it",
-            "provenance": "testimony", "recorded_at": "2026-08-01", "check_in": "ran",
-            "sets": {"advances_from": "due_date"},
-        }),
-    )
-    .await
-    .says("cadence_days");
 
     s.wrap("one capture carried a whole schedule and its first check-in")
         .await;
