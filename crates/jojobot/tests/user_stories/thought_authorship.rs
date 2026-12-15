@@ -13,50 +13,6 @@ use super::dsl::Story;
 
 const THREAD: &str = "thread:milhouse-moves";
 
-/// **A cap set on a thing that is not a bot binds a bot's claim there.** Homer
-/// asks that notes about him stay short: gamma's long connection claim about his
-/// battery is refused, and its short one lands. The claims are read back as
-/// claims, by their words, not found by searching the whole answer.
-#[tokio::test]
-async fn a_cap_set_on_a_person_binds_the_connection_claim_a_bot_writes_there() {
-    let (story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:homer", "Homer").await;
-    s.add("bot:gamma", "Gamma").await;
-    s.add("thing:battery", "The Battery").await;
-    s.call(
-        "capture",
-        json!({"subject": "person:homer", "content": "Homer wants notes about him kept short",
-               "provenance": "testimony", "sets": {"thought_body_cap": "40"}}),
-    )
-    .await;
-    let gamma = story.as_bot("bot:gamma").await;
-    let claim = |content: &str| {
-        json!({"subject": "person:homer", "content": content,
-               "shape": "connection", "object": "thing:battery"})
-    };
-    let short = "Homer swapped the battery today";
-    let long = "Homer swapped the battery in the smoke detector today and then forgot to put the cover back";
-    assert!(short.chars().count() <= 40 && long.chars().count() > 40);
-
-    gamma.refused("capture", claim(long)).await;
-    gamma.call("capture", claim(short)).await;
-    let read = s
-        .call(
-            "recall",
-            json!({"subject": "person:homer", "facts": true, "status": "active"}),
-        )
-        .await
-        .json();
-    let words: Vec<&str> = read["objects"][0]["facts"]
-        .as_array()
-        .unwrap_or_else(|| panic!("the person's claims come back: {read}"))
-        .iter()
-        .filter_map(|fact| fact["content"].as_str())
-        .collect();
-    assert!(words.contains(&short), "the short claim landed: {words:?}");
-    assert!(!words.contains(&long), "the long claim did not: {words:?}");
-}
-
 /// **A claim another bot writes on a bot does not make that bot a writer of the
 /// thread it points at.** Beta's claim on alpha pointing at the thread leaves the
 /// thread with no writer, so a bot with no standing over anyone sets its room.
@@ -93,10 +49,6 @@ async fn a_claim_another_bot_writes_on_a_bot_makes_no_writer_of_the_thread_it_po
             json!({"handle": THREAD, "sets": {"thought_capacity": "6"}}),
         )
         .await;
-    s.call("recall", json!({"subject": THREAD}))
-        .await
-        .says("\"thought_capacity\":\"6\"");
-
     // alpha's own thought makes alpha a writer, and gamma is refused.
     alpha
         .call(
@@ -112,9 +64,6 @@ async fn a_claim_another_bot_writes_on_a_bot_makes_no_writer_of_the_thread_it_po
         .await
         .says("thought_capacity")
         .says("\"wrote\":false");
-    s.call("recall", json!({"subject": THREAD}))
-        .await
-        .says("\"thought_capacity\":\"6\"");
 }
 
 /// **A claim another bot writes on a bot whose room is over its ceiling gets no

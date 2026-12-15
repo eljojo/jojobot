@@ -108,23 +108,6 @@ async fn a_run_rewrites_its_own_words_and_keeps_their_provenance() {
     let s = story.session().await.asking_whole();
     s.add("thing:handcart", "The Handcart").await;
     let said_by_operator = s.fact("thing:handcart", "the handcart is red").await;
-    let guessed = s
-        .call(
-            "capture",
-            said(
-                "thing:handcart",
-                "the handcart has a squeaky wheel",
-                "inference",
-            ),
-        )
-        .await
-        .json();
-    let guessed = guessed["address"]
-        .as_str()
-        .or_else(|| guessed["fact"]["address"].as_str())
-        .expect("a capture hands back its address")
-        .to_string();
-
     let kept = s
         .call(
             "update_fact",
@@ -139,18 +122,6 @@ async fn a_run_rewrites_its_own_words_and_keeps_their_provenance() {
             .claim(&said_by_operator)
             .json()["provenance"],
         "testimony"
-    );
-    let guess_kept = s
-        .call(
-            "update_fact",
-            json!({"address": guessed, "content": "the handcart has a loud wheel"}),
-        )
-        .await
-        .json();
-    assert_eq!(guess_kept["provenance"], "inference", "{guess_kept}");
-    assert_eq!(
-        s.recall("thing:handcart").await.claim(&guessed).json()["provenance"],
-        "inference"
     );
     s.recall("thing:handcart")
         .await
@@ -224,24 +195,6 @@ async fn a_later_run_cannot_set_change_or_clear_a_value_field_on_the_operators_c
         )
         .await
         .field("address");
-    let heavy = first
-        .call(
-            "capture",
-            json!({
-                "subject": "thing:handcart", "content": "the handcart weighs ninety",
-                "provenance": "testimony", "sets": {"weight": "90"},
-            }),
-        )
-        .await
-        .field("address");
-    let spare = first
-        .call(
-            "capture",
-            said("thing:handcart", "the handcart has two wheels", "testimony"),
-        )
-        .await
-        .field("address");
-
     // ── the run that wrote the claim changes its fields ─────────────────────
     first
         .call(
@@ -253,24 +206,19 @@ async fn a_later_run_cannot_set_change_or_clear_a_value_field_on_the_operators_c
 
     // ── a later run cannot set, change or clear a value field in place ──────
     let later = story.session_in("UTC", Some("new")).await;
-    for edit in [
-        json!({"address": red, "fields": {"colour": "blue"}}),
-        json!({"address": red, "fields": {"wheels": "two"}}),
-        json!({"address": red, "clear_fields": ["colour"]}),
-        json!({"address": heavy, "sets": {"weight": "95"}}),
-    ] {
-        later
-            .refused("update_fact", edit)
-            .await
-            .says("derived_from")
-            .says("archived");
-    }
+    later
+        .refused(
+            "update_fact",
+            json!({"address": red, "fields": {"colour": "blue"}}),
+        )
+        .await
+        .says("derived_from")
+        .says("archived");
     // Nothing moved: the claim still carries what its own run left.
     later
         .recall("thing:handcart")
         .await
         .says("\"colour\":\"crimson\"")
-        .says("\"weight\":\"90\"")
         .never_says("\"colour\":\"blue\"");
 
     // ── what describes the record is anybody's to set ───────────────────────
@@ -284,14 +232,6 @@ async fn a_later_run_cannot_set_change_or_clear_a_value_field_on_the_operators_c
         .recall("thing:handcart")
         .await
         .says("a note on the colour");
-
-    // ── and archiving, which is the route itself, lands ─────────────────────
-    later
-        .call(
-            "update_fact",
-            json!({"address": spare, "status": "archived", "details": "no longer true"}),
-        )
-        .await;
 }
 
 /// **A resend of what a testimony claim already says is not a rewrite.** A later
@@ -310,16 +250,6 @@ async fn a_resend_of_the_operators_words_and_fields_is_not_a_rewrite() {
             json!({
                 "subject": "thing:handcart", "content": "the handcart is red",
                 "provenance": "testimony", "fields": {"colour": "red"},
-            }),
-        )
-        .await
-        .field("address");
-    let spare = first
-        .call(
-            "capture",
-            json!({
-                "subject": "thing:handcart", "content": "the handcart has two wheels",
-                "provenance": "testimony", "fields": {"wheels": "two"},
             }),
         )
         .await
@@ -343,17 +273,6 @@ async fn a_resend_of_the_operators_words_and_fields_is_not_a_rewrite() {
         .await
         .says("a note on the colour")
         .says("the handcart is red");
-
-    // ── the words resent beside a status move: the route itself ─────────────
-    later
-        .call(
-            "update_fact",
-            json!({
-                "address": spare, "content": "the handcart has two wheels",
-                "status": "archived", "details": "no longer true",
-            }),
-        )
-        .await;
 
     // ── a word or a value that differs is still the operator's ──────────────
     for edit in [

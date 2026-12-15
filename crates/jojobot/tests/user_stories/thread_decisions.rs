@@ -111,31 +111,6 @@ async fn a_cold_read_of_a_thread_puts_its_decisions_before_its_research() {
     read.never_says("finding 3");
 }
 
-/// **A thread nobody decided anything under answers as it always did**: itself,
-/// alone, with nothing added in front of it.
-#[tokio::test]
-async fn a_thread_with_no_decisions_answers_alone() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add(KITCHEN, "The Simpsons' kitchen renovation").await;
-    s.fact(KITCHEN, "finding 1: the old cabinets are rotten")
-        .await;
-    s.add("project:atlas", "Atlas").await;
-    s.add_under("project:atlas", "work:phi", "Phi").await;
-    s.add_under("project:atlas", "decision:sink-copper", "Sink")
-        .await;
-    s.fact("decision:sink-copper", "the sink is copper").await;
-
-    let thread = s.call("recall", json!({"subject": KITCHEN})).await.json();
-    assert_eq!(handles(&thread), vec![KITCHEN], "{thread}");
-    // A decision is a thread's child. What sits under anything else is not pulled
-    // in front of its parent.
-    let project = s
-        .call("recall", json!({"subject": "project:atlas"}))
-        .await
-        .json();
-    assert_eq!(handles(&project), vec!["project:atlas"], "{project}");
-}
-
 /// **A decision that changes is never reworded.** The new decision is a child of
 /// its own whose record names the old one; the old child is archived with its
 /// reason. The thread then shows only the replacement first, says what it left

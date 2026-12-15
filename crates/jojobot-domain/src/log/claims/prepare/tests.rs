@@ -3148,6 +3148,8 @@ fn a_cap_set_on_a_non_bot_binds_a_bots_connection_claim_there() {
             ..
         }))
     ));
+    sent.draft.content = "abcde".into();
+    assert!(prepare(&state, &[], &sent).is_ok());
 }
 
 /// A stored thought's first run identifies its writer when no actor was kept.

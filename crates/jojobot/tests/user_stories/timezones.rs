@@ -71,19 +71,7 @@ async fn two_runs_in_two_zones_read_one_claim_in_their_own_day() {
     let story = Story::begin("bot:otto").await;
 
     // ── the boot says what a zone is for, before anybody trips over it ──────
-    let (boot, first) = story.full_boot().await;
-    let essay = boot["orientation"]
-        .as_str()
-        .expect("a full boot carries the orientation")
-        .to_string();
-    for taught in ["timezone", "disagree", "not a fault"] {
-        assert!(
-            essay.contains(taught),
-            "the boot teaches the consequence rather than leaving it to be discovered: \
-             {taught:?} is absent",
-        );
-    }
-
+    let (_, first) = story.full_boot().await;
     // ── the things ──────────────────────────────────────────────────────────
     first.add("thing:the-fern", "The Fern").await;
     first

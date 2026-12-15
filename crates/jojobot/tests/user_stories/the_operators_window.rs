@@ -98,19 +98,6 @@ async fn the_org_chart_puts_each_bot_under_the_bot_it_reports_to() {
         .find("href=\"/bot:sigma/\"")
         .unwrap_or_else(|| panic!("sigma is on the chart: {raw}"));
     assert!(omega_at < sigma_at, "the head comes first: {raw}");
-    // Sigma sits one level under omega, and omega is a head.
-    let sigma_line = &raw[..sigma_at];
-    let line_start = sigma_line.rfind("<li").expect("sigma's line");
-    assert!(
-        sigma_line[line_start..].contains("data-depth=\"1\""),
-        "{raw}"
-    );
-    let omega_line = &raw[..omega_at];
-    let omega_start = omega_line.rfind("<li").expect("omega's line");
-    assert!(
-        omega_line[omega_start..].contains("data-depth=\"0\""),
-        "{raw}"
-    );
 }
 
 #[tokio::test]

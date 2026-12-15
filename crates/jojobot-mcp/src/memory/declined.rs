@@ -3691,6 +3691,34 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn a_room_with_no_capacity_does_not_offer_a_thought_to_drop() {
+        for verb in ["capture", "update_fact"] {
+            let answer = json_of(
+                &memory_declined(
+                    verb,
+                    MemoryError::RoomFull {
+                        subject: "bot:epsilon".into(),
+                        live: 0,
+                        capacity: 0,
+                        room: Vec::new(),
+                        aged_out: 0,
+                    },
+                )
+                .unwrap(),
+            );
+            assert_eq!(answer["room"], serde_json::json!([]));
+            assert!(answer.get("archive_needed").is_none(), "{answer}");
+            assert!(
+                !answer["how_to_proceed"]
+                    .as_str()
+                    .unwrap()
+                    .contains("naming drop"),
+                "{answer}"
+            );
+        }
+    }
+
     /// **A limit that exists on purpose says so, and a room that holds nothing
     /// does not.** The three rooms that hold thoughts (an edit, a debt, a full
     /// room) say their size is deliberate and keep the moves they had. The room

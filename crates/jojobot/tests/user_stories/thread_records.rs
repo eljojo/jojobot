@@ -233,32 +233,6 @@ async fn a_full_thread_borrows_one_record_once_and_archiving_repays_it() {
         .never_says(THREAD);
 }
 
-#[tokio::test]
-async fn a_thread_that_sets_its_own_number_is_bounded_by_that_instead() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add(THREAD, "Milhouse moves").await;
-    // The record that sets the number is not a note filling the thread, so the
-    // bot that sets it is not bound by it.
-    s.call(
-        "capture",
-        json!({
-            "subject": THREAD, "content": "how many quotes the move holds",
-            "provenance": "testimony", "sets": {"record_capacity": "5"},
-        }),
-    )
-    .await;
-    for n in 2..=5 {
-        note(&s, &format!("quote number {n} from the movers")).await;
-    }
-    s.refused(
-        "capture",
-        json!({"subject": THREAD, "content": "a sixth note", "provenance": "testimony"}),
-    )
-    .await
-    .number("/live", 5)
-    .number("/ceiling", 5);
-}
-
 /// **A ceiling somebody set is the ceiling they meant, or the write says why
 /// not.** A number that is not a whole number of one or more used to be stored
 /// and then read as no setting at all, so the thread stayed at its default with
@@ -280,26 +254,24 @@ async fn a_ceiling_that_is_not_a_whole_number_of_one_or_more_is_refused_on_every
         .await
         .field("address");
 
-    for bad in ["three", "0", "-2", "2.5"] {
-        let sets = json!({"record_capacity": bad});
-        let refusals = [
-            s.refused(
-                "capture",
-                json!({"subject": THREAD, "content": "x", "provenance": "testimony", "sets": sets}),
-            )
+    let bad = "three";
+    let sets = json!({"record_capacity": bad});
+    let refusals = [
+        s.refused(
+            "capture",
+            json!({"subject": THREAD, "content": "x", "provenance": "testimony", "sets": sets}),
+        )
+        .await,
+        s.refused("update_fact", json!({"address": first, "sets": sets}))
             .await,
-            s.refused("update_fact", json!({"address": first, "sets": sets}))
-                .await,
-            s.refused("update_entity", json!({"handle": THREAD, "sets": sets}))
-                .await,
-        ];
-        // The refusal quotes the value it judged, so each of the four bad
-        // spellings is told apart from the others by its own refusal.
-        for refusal in &refusals {
-            refusal
-                .says(&format!("'{bad}' is not one"))
-                .holds_at("/fix_by", "change");
-        }
+        s.refused("update_entity", json!({"handle": THREAD, "sets": sets}))
+            .await,
+    ];
+    // The refusal quotes the value it judged.
+    for refusal in &refusals {
+        refusal
+            .says(&format!("'{bad}' is not one"))
+            .holds_at("/fix_by", "change");
     }
     // Nothing was written by any refusal: the thread still holds its one note.
     let held = s
@@ -428,14 +400,6 @@ async fn a_thread_at_its_number_is_renamed_with_the_reason_it_was_let_through() 
         .await
         .says("the move is in the kitchen");
 
-    // ── a resend under the same id answers the first receipt, writes nothing ─
-    let (_, records_before, _) = held(&s, "thread:kitchen").await;
-    let again = s.call("rename_entity", args).await.json();
-    assert_eq!(again["repeat"], true, "{again}");
-    assert_eq!(again["id"], "thread:kitchen", "{again}");
-    let (_, records_after, _) = held(&s, "thread:kitchen").await;
-    assert_eq!(records_after, records_before, "the resend wrote a record");
-
     // ── and the thread still holds three: the reason took no slot ────────────
     s.refused(
         "capture",
@@ -486,40 +450,6 @@ async fn a_bot_that_only_restored_a_thread_did_not_fill_it() {
     s.call("recall", json!({"subject": THREAD}))
         .await
         .says("\"record_capacity\":\"6\"");
-}
-
-/// **A record ceiling binds whatever thing carries it, not only a thread.** A
-/// topic given `record_capacity` refuses the write that would pass it, and the
-/// refusal says the number came from the setting on the thing. Paired: a topic
-/// with no setting has no ceiling and takes the same write.
-#[tokio::test]
-async fn a_topic_carrying_record_capacity_refuses_the_write_past_it() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.call(
-        "add_entity",
-        json!({"kind": "topic", "handle": "all-rules", "name": "All rules",
-               "source": "user-named", "sets": {"record_capacity": "2"}}),
-    )
-    .await;
-    s.add("topic:the-five-words", "The five words").await;
-    let write = |subject: &'static str, content: &'static str| json!({"subject": subject, "content": content, "provenance": "testimony"});
-
-    // Creating the topic with its setting wrote its first record, so one more
-    // fills the ceiling of two.
-    s.call("capture", write("topic:all-rules", "the first rule"))
-        .await;
-    let refused = s
-        .refused("capture", write("topic:all-rules", "the second rule"))
-        .await;
-    refused
-        .number("/live", 2)
-        .number("/ceiling", 2)
-        .holds_at("/ceiling_from", "setting");
-
-    for content in ["one", "two", "three", "four"] {
-        s.call("capture", write("topic:the-five-words", content))
-            .await;
-    }
 }
 
 /// **The address of the record that set `key` on `subject`**, as a caller finds

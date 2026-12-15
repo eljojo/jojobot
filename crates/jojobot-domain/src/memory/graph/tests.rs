@@ -4143,3 +4143,19 @@ async fn a_walk_over_the_state_marks_a_link_taken_back_by_either_verb() {
         lone.objects[0]
     );
 }
+
+#[test]
+fn a_thread_with_no_decisions_answers_alone() {
+    let scanned = vec![doc(
+        entity("thread:milhouse-moves", "Milhouse moves"),
+        "",
+        vec![],
+    )];
+    let found = resolved(
+        &scanned,
+        &[],
+        &GraphQuery::subject(EntityId("thread:milhouse-moves".into())),
+    )
+    .unwrap();
+    assert_eq!(handles(&found), vec!["thread:milhouse-moves"]);
+}
