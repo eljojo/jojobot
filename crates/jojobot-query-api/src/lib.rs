@@ -33,6 +33,7 @@ pub use runs::{Runs, RunsAsk, RunsFailed, may_read_runs};
 pub use search::{SearchQuestion, Searched};
 pub use working_on::{BotWrites, Declaration, declarations_from};
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use jojobot_domain::actor::Actor;
@@ -64,6 +65,25 @@ pub trait Answerer: Send + Sync {
         &self,
         asker: &Actor,
     ) -> Result<Vec<jojobot_domain::memory::Entity>, MemoryError>;
+
+    /// **The newest write and the child counts of each thing named**, what a
+    /// listing shows beside each row, read without the documents of the things.
+    /// The answer holds the same values a counted question gives for the same
+    /// things. A thing the store cannot serve has no newest write, and a thing
+    /// with nothing under it has no counts.
+    async fn counted(
+        &self,
+        asker: &Actor,
+        things: &[EntityId],
+    ) -> Result<HashMap<EntityId, Counts>, MemoryError>;
+}
+
+/// **What a listing counts for one thing**: the newest write of any kind on it,
+/// and how much sits under it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub written: Option<jiff::Timestamp>,
+    pub children: Option<jojobot_domain::memory::graph::ChildCounts>,
 }
 
 #[derive(Clone)]
@@ -94,5 +114,15 @@ impl QueryHandle {
         asker: &Actor,
     ) -> Result<Vec<jojobot_domain::memory::Entity>, MemoryError> {
         self.0.entity_index(asker).await
+    }
+
+    /// **The newest write and the child counts of each thing**, see
+    /// [`Answerer::counted`].
+    pub async fn counted(
+        &self,
+        asker: &Actor,
+        things: &[EntityId],
+    ) -> Result<HashMap<EntityId, Counts>, MemoryError> {
+        self.0.counted(asker, things).await
     }
 }

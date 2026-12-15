@@ -165,6 +165,23 @@ pub fn handle(
             self.reads.list_entities(None).await
         }
 
+        async fn counted(
+            &self,
+            _asker: &jojobot_domain::actor::Actor,
+            things: &[EntityId],
+        ) -> Result<std::collections::HashMap<EntityId, jojobot_query_api::Counts>, MemoryError>
+        {
+            Ok(self
+                .reads
+                .counted(things)
+                .await?
+                .into_iter()
+                .map(|(thing, (written, children))| {
+                    (thing, jojobot_query_api::Counts { written, children })
+                })
+                .collect())
+        }
+
         async fn search(
             &self,
             asker: &jojobot_domain::actor::Actor,

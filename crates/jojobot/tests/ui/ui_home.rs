@@ -506,6 +506,20 @@ async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
                 .push(("entity_index", started.elapsed()));
             answer
         }
+        async fn counted(
+            &self,
+            asker: &Actor,
+            things: &[EntityId],
+        ) -> Result<std::collections::HashMap<EntityId, jojobot_query_api::Counts>, MemoryError>
+        {
+            let started = std::time::Instant::now();
+            let answer = self.inner.counted(asker, things).await;
+            self.phases
+                .lock()
+                .unwrap()
+                .push(("counted", started.elapsed()));
+            answer
+        }
     }
     let board = memory_for_the_homepage().await;
     let sample = board
@@ -741,4 +755,199 @@ async fn the_home_table_sorts_by_write_inside_the_top_box() {
         place(top, &format!("href=\"/{OLD}/\"")) < place(top, &format!("href=\"/{NEW}/\"")),
         "by handle the roots table lists {OLD} first: {top}"
     );
+}
+
+// The homepage asks for its counts by handle. The question it asked before, a
+// counted question over the same things, is the reference: both must render the
+// same page, byte for byte.
+
+/// **Answers every read as the production handle does, and the counts through a
+/// counted question**, as the homepage asked for them before it named its things.
+struct ThroughTheCountedQuestion(jojobot_query_api::QueryHandle);
+
+#[async_trait::async_trait]
+impl jojobot_query_api::Answerer for ThroughTheCountedQuestion {
+    async fn ask(
+        &self,
+        asker: &jojobot_domain::actor::Actor,
+        question: jojobot_query_api::Question,
+    ) -> Result<jojobot_query_api::Answered, jojobot_query_api::Failed> {
+        self.0.ask(asker, question).await
+    }
+
+    async fn search(
+        &self,
+        asker: &jojobot_domain::actor::Actor,
+        question: jojobot_query_api::SearchQuestion,
+    ) -> Result<jojobot_query_api::Searched, jojobot_domain::memory::MemoryError> {
+        self.0.search(asker, question).await
+    }
+
+    async fn entity_index(
+        &self,
+        asker: &jojobot_domain::actor::Actor,
+    ) -> Result<Vec<jojobot_domain::memory::Entity>, jojobot_domain::memory::MemoryError> {
+        self.0.entity_index(asker).await
+    }
+
+    async fn counted(
+        &self,
+        asker: &jojobot_domain::actor::Actor,
+        things: &[EntityId],
+    ) -> Result<
+        std::collections::HashMap<EntityId, jojobot_query_api::Counts>,
+        jojobot_domain::memory::MemoryError,
+    > {
+        let asked = jojobot_query_api::Question::new(
+            jojobot_query_api::Selection {
+                candidates: Some(things.to_vec()),
+                ..Default::default()
+            },
+            jojobot_query_api::Include {
+                facts: false,
+                prose: false,
+                stood_for: false,
+                counted: true,
+                status: None,
+            },
+            None,
+            None,
+        );
+        let answer = self
+            .0
+            .ask(asker, asked)
+            .await
+            .map_err(|failed| match failed {
+                jojobot_query_api::Failed::Selection(error)
+                | jojobot_query_api::Failed::Readiness(error)
+                | jojobot_query_api::Failed::Preparation(_, error) => error,
+            })?;
+        Ok(answer
+            .selected
+            .objects
+            .into_iter()
+            .map(|object| {
+                (
+                    object.entity.id,
+                    jojobot_query_api::Counts {
+                        written: object.ages.and_then(|ages| ages.newest),
+                        children: object.children,
+                    },
+                )
+            })
+            .collect())
+    }
+}
+
+/// **A page as the production router renders it over `queries`.**
+async fn page_through(
+    board: &LogBoard,
+    queries: jojobot_query_api::QueryHandle,
+    uri: &str,
+) -> String {
+    use tower::ServiceExt;
+    let router: axum::Router = jojobot_ui::pages_router(jojobot_ui::PageState {
+        queries,
+        mail: jojobot_mcp::mailboxes::operator_rail::rail(board.reads(), board.mailboxes.clone()),
+        commands: jojobot_mcp::mailboxes::operator_rail::commands(
+            board.reads(),
+            board.mailboxes.clone(),
+            Clock::Real,
+        ),
+        clock: Clock::Real,
+        admits_exactly_one_person: true,
+        origin: "http://localhost".into(),
+    });
+    let response = router
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(uri)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK, "{uri}");
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+/// **The homepage's counts by handle render the page the counted question
+/// renders**, byte for byte and in both orders, over a world with a nested
+/// branch under an archived parent and a thing folded into another.
+#[tokio::test]
+async fn the_homepage_counts_render_the_page_the_counted_question_renders() {
+    let board = memory_for_the_homepage().await;
+    let writes = &board.stack.harness.writes;
+    for (handle, name, parent) in [
+        ("topic:tarps", "Tarps", "topic:stunt-schedule"),
+        ("topic:pegs", "Pegs", "topic:tarps"),
+    ] {
+        let mut child = NewEntity::new(EntityId(handle.into()), name, "the fixture roster");
+        child.parent = Some(EntityId(parent.into()));
+        writes
+            .add_entity(child)
+            .await
+            .expect("the child is written")
+            .written()
+            .unwrap_or_else(|| panic!("{handle} collides with something on this board"));
+    }
+    writes
+        .archive_entity(&EntityId("topic:tarps".into()), "a mistaken write", None)
+        .await
+        .expect("archive_entity ok");
+    let survivor = EntityId("topic:the-five-words".into());
+    writes
+        .merge(
+            &EntityId("topic:all-rules".into()),
+            &survivor,
+            Some("filed twice"),
+            Date::constant(2026, 3, 6),
+            &survivor,
+            None,
+        )
+        .await
+        .expect("the merge is written");
+    let production = jojobot_mcp::memory::view_run::handle(
+        board.reads(),
+        board.stack.harness.sessions.clone(),
+        board.stack.search.clone(),
+    );
+    let reference = jojobot_query_api::QueryHandle::from(Arc::new(ThroughTheCountedQuestion(
+        production.clone(),
+    ))
+        as Arc<dyn jojobot_query_api::Answerer>);
+    // The reference counts something of each kind the page shows, so an equal
+    // page is not two pages with nothing counted on them.
+    let standing: Vec<EntityId> = production
+        .entity_index(&jojobot_domain::actor::Actor::Operator)
+        .await
+        .expect("the index is read")
+        .into_iter()
+        .filter(|entity| entity.browsable())
+        .map(|entity| entity.id)
+        .collect();
+    let counts = reference
+        .counted(&jojobot_domain::actor::Actor::Operator, &standing)
+        .await
+        .expect("the reference counts are read");
+    assert!(
+        counts.values().any(|counts| counts.written.is_some()),
+        "{counts:?}"
+    );
+    assert!(
+        counts
+            .values()
+            .any(|counts| counts.children.as_ref().is_some_and(|c| c.archived > 0)),
+        "{counts:?}"
+    );
+    for uri in ["/", "/?sort=written"] {
+        assert_eq!(
+            page_through(&board, production.clone(), uri).await,
+            page_through(&board, reference.clone(), uri).await,
+            "{uri}"
+        );
+    }
 }

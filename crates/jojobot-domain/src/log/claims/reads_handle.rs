@@ -681,6 +681,41 @@ impl Reads {
         })
     }
 
+    /// **The newest write and the child counts of each thing named**, from one
+    /// lend of the State and no document of any thing: the values a counted walk
+    /// gives the same things. The newest write is the one [`Reads::field_ages`]
+    /// serves, so a thing the State cannot serve has none. The counts come from
+    /// one inventory of the State, so a thing with nothing under it has none.
+    pub async fn counted(
+        &self,
+        things: &[EntityId],
+    ) -> Result<
+        HashMap<EntityId, (Option<jiff::Timestamp>, Option<memory::graph::ChildCounts>)>,
+        MemoryError,
+    > {
+        // A role's newest write is its lease renewal, which a stale State lacks.
+        if things
+            .iter()
+            .any(|thing| thing.kind() == Some(memory::EntityKind::ROLE))
+        {
+            self.reload_if_stale().await?;
+        }
+        self.at(|state| {
+            let mut children = memory::graph::ChildCounts::all(&state.listing());
+            things
+                .iter()
+                .map(|thing| {
+                    let newest = Self::served_from(state, thing, |state, object, declared| {
+                        Ok(state.field_ages_of(object, declared).newest)
+                    })
+                    .ok()
+                    .flatten();
+                    (thing.clone(), (newest, children.remove(thing)))
+                })
+                .collect()
+        })
+    }
+
     /// **Whether a thing's page holds prose of its own.**
     pub async fn has_prose(&self, entity: &EntityId) -> Result<bool, MemoryError> {
         self.named_of("has_prose", entity.as_str())?;

@@ -222,6 +222,15 @@ mod tests {
         ) -> Result<Vec<jojobot_domain::memory::Entity>, MemoryError> {
             Err(MemoryError::Store("the store is down".into()))
         }
+
+        async fn counted(
+            &self,
+            _: &Actor,
+            _: &[EntityId],
+        ) -> Result<std::collections::HashMap<EntityId, jojobot_query_api::Counts>, MemoryError>
+        {
+            Err(MemoryError::Store("the store is down".into()))
+        }
     }
 
     fn handle(unknown: bool) -> QueryHandle {

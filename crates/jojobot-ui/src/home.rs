@@ -44,36 +44,45 @@ impl Sort {
 }
 
 /// **What recall counts for every thing that stands**: the newest write of any
-/// kind on it (`written_at`) and how much stands under it (`children`). Both come
-/// from one counted question, so the page works out neither.
+/// kind on it (`written_at`) and how much stands under it (`children`). The query
+/// handle answers both, so the page works out neither.
 struct Counted {
     written: HashMap<EntityId, Timestamp>,
     inside: HashMap<EntityId, Inside>,
 }
 
-/// **Counted selections, merged**: the homepage names its standing candidates
-/// once, and a kind page names the kind it lists.
-async fn counted(
+/// **The homepage's counts**, asked of the things that stand by handle: the
+/// newest write and the child counts of each, read without a document of any.
+async fn counted_of(
     queries: &jojobot_query_api::QueryHandle,
-    selections: Vec<jojobot_query_api::Selection>,
+    things: &[EntityId],
 ) -> Result<Counted, MemoryError> {
     let mut counted = Counted {
         written: HashMap::new(),
         inside: HashMap::new(),
     };
-    for select in selections {
-        counted.merge(counted_by(queries, select).await?);
+    for (id, counts) in queries
+        .counted(&jojobot_domain::actor::Actor::Operator, things)
+        .await?
+    {
+        if let Some(newest) = counts.written {
+            counted.written.insert(id.clone(), newest);
+        }
+        if let Some(children) = counts.children {
+            counted.inside.insert(
+                id,
+                Inside {
+                    direct: children.live,
+                    all: children.subtree,
+                },
+            );
+        }
     }
     Ok(counted)
 }
 
-impl Counted {
-    fn merge(&mut self, other: Counted) {
-        self.written.extend(other.written);
-        self.inside.extend(other.inside);
-    }
-}
-
+/// **The counts of a listing the page names by selection**, as a kind page does,
+/// from one counted question.
 async fn counted_by(
     queries: &jojobot_query_api::QueryHandle,
     select: jojobot_query_api::Selection,
@@ -343,11 +352,8 @@ pub async fn body(
             .or_default()
             .push(entity);
     }
-    let asked = vec![jojobot_query_api::Selection {
-        candidates: Some(standing.iter().map(|entity| entity.id.clone()).collect()),
-        ..Default::default()
-    }];
-    let Counted { written, inside } = counted(queries, asked).await?;
+    let things: Vec<EntityId> = standing.iter().map(|entity| entity.id.clone()).collect();
+    let Counted { written, inside } = counted_of(queries, &things).await?;
     let mut boxes: Vec<String> = kinds
         .iter()
         .map(|(kind, members)| kind_box(kind, members, &written, &by_id, &day_of))
@@ -395,12 +401,12 @@ pub(crate) async fn kind_page(
     if members.is_empty() {
         return pages::not_found();
     }
-    let Counted { written, inside } = match counted(
+    let Counted { written, inside } = match counted_by(
         &queries,
-        vec![jojobot_query_api::Selection {
+        jojobot_query_api::Selection {
             kind: Some(members[0].kind),
             ..Default::default()
-        }],
+        },
     )
     .await
     {

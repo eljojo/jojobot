@@ -309,6 +309,85 @@ async fn one_position_counted_rows_are_built_once() {
     }
 }
 
+/// **The counts of named things build no document**: the newest write and the child
+/// counts a counted walk gives the same things, where the walk scans each one.
+#[tokio::test]
+async fn the_counts_of_named_things_scan_none_and_match_the_counted_walk() {
+    use crate::memory::{EntityId, graph};
+    use std::sync::{Arc, Mutex};
+    let mut state = a_thing_of_two_thousand_claims();
+    // One write that carries a moment, so the newest write is one both read.
+    let moment = "2026-04-02T00:00:00Z".parse().ok();
+    state.apply(&stamped(
+        moment,
+        None,
+        write("r1", "work:alpha", "k", CLAIMS as u64 + 1, "last"),
+    ));
+    for event in [
+        ClaimEvent::ObjectCreated {
+            object: object("work:beta"),
+            body: super::super::ObjectBody {
+                parent: Some(object("work:alpha")),
+                ..body("work", "Beta")
+            },
+        },
+        ClaimEvent::AddressBound {
+            object: object("work:beta"),
+            address: "work:beta".to_string(),
+        },
+    ] {
+        state.apply(&stamped(None, None, event));
+    }
+    for event in
+        crate::log::claims::import::reconcile_kinds(&state, &crate::memory::kinds::SHIPPED, &[])
+    {
+        state.apply(&event);
+    }
+    let reads = crate::log::claims::Reads::new(Arc::new(Mutex::new(state)), Arc::new(|| Ok(())));
+    let things: Vec<EntityId> = ["work:alpha", "work:beta"]
+        .iter()
+        .map(|handle| EntityId(handle.to_string()))
+        .collect();
+    let mut query = graph::GraphQuery::default();
+    query.select.candidates = Some(things.clone());
+    query.include.counted = true;
+
+    State::reset_folds_counted();
+    let walked = graph::walk(&reads, &[], &query).await.unwrap();
+    assert_eq!(walked.objects.len(), things.len());
+    assert!(
+        State::scans_counted() >= things.len(),
+        "the walk scans every thing it answers: {}",
+        State::scans_counted()
+    );
+
+    State::reset_folds_counted();
+    let counted = reads.counted(&things).await.unwrap();
+    assert_eq!(State::scans_counted(), 0, "no document is scanned");
+    assert_eq!(counted.len(), things.len());
+    assert_eq!(
+        counted[&things[0]].0, moment,
+        "the write that carries a moment is the newest"
+    );
+    for object in walked.objects {
+        let (newest, children) = &counted[&object.entity.id];
+        assert_eq!(
+            *newest,
+            object.ages.and_then(|ages| ages.newest),
+            "{}",
+            object.entity.id
+        );
+        assert_eq!(*children, object.children, "{}", object.entity.id);
+    }
+    assert_eq!(
+        counted[&things[0]]
+            .1
+            .as_ref()
+            .map(|counts| (counts.live, counts.subtree)),
+        Some((1, 1))
+    );
+}
+
 /// Graph answers retain their fields and requested claims while building one document.
 #[tokio::test]
 async fn a_graph_read_builds_one_document_and_keeps_its_answer() {
