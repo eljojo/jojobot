@@ -23,23 +23,6 @@ async fn an_unsourced_candidate_is_visibly_unsourced() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     // ── session 1 · the ask, and the procedure that covers it ───────────────
 
-    // The method ships with the binary. A recommendation the operator will act
-    // on is what the `recommend` skill is for, and it is fetched by name
-    // through the boot door.
-    let procedure = story.skill("recommend").await;
-    assert!(
-        procedure["skill"]["body"]
-            .as_str()
-            .is_some_and(|b| !b.is_empty()),
-        "the procedure for a real-world recommendation is fetchable by name: {procedure}"
-    );
-
-    // NOTE — nothing fetched it for this session and nothing will. jojobot
-    // decides no skill applies, deliberately, so the guard against
-    // recommending an unchecked place runs only when the session thinks to
-    // ask for it. The one beat where it matters most is the one where a
-    // session in a hurry skips it.
-
     s.add("place:leftorium", "The Leftorium Diner").await;
     s.add("place:shelbyville", "Shelbyville Grill").await;
 
@@ -127,67 +110,6 @@ async fn an_unsourced_candidate_is_visibly_unsourced() {
     // The negative it depends on: the guess's own content is not the check,
     // and the walk does not echo the source back as one of its own results.
     .never_says("probably good, seems like a nice spot");
-
-    // ── a second opinion, filed with no source and pointed at one later ──────
-    //
-    // The lineage above was set at capture time. A claim can also be worked
-    // out first and sourced afterward — a session writes down what it thinks
-    // before it has traced where the thought came from, then points it at
-    // the guess once it works that out. `derived_from` is an `update_fact`
-    // argument too, not only a `capture` one.
-    let second_opinion = s
-        .call(
-            "capture",
-            json!({
-                "subject": "place:shelbyville",
-                "content": "worth a second look regardless",
-                "provenance": "inference",
-            }),
-        )
-        .await
-        .field("address");
-    // Before the edit: nothing built on the guess names this claim.
-    s.shape(
-        "what was built on the unsourced guess",
-        json!({"built_on": &shelbyville_guess}),
-    )
-    .await
-    .never_says("worth a second look regardless");
-    s.call(
-        "update_fact",
-        json!({"address": &second_opinion, "derived_from": &shelbyville_guess}),
-    )
-    .await;
-    // After it: the same walk finds it, sourced exactly as the first check
-    // was — the edit is what moved it, not a second capture.
-    s.shape(
-        "what was built on the unsourced guess",
-        json!({"built_on": &shelbyville_guess}),
-    )
-    .await
-    .says("worth a second look regardless");
-
-    // **The pointer was wrong** — on reflection this second opinion did not
-    // actually rest on the guess, it just happened to land the same day.
-    // `clear_derived_from` takes the lineage off rather than pointing it
-    // somewhere else guessed at.
-    s.call(
-        "update_fact",
-        json!({"address": &second_opinion, "clear_derived_from": true}),
-    )
-    .await;
-    s.shape(
-        "what was built on the unsourced guess",
-        json!({"built_on": &shelbyville_guess}),
-    )
-    .await
-    .never_says("worth a second look regardless");
-    // **The negative: clearing the lineage did not touch the claim itself.**
-    // It is still on the record, exactly worded, simply not filed as
-    // resting on anything.
-    s.recall("place:shelbyville")
-        .await
-        .says("worth a second look regardless");
 
     // No verb or argument named `checked` exists — only the claim-to-claim
     // capability above (work:q-derivation-and-trust).

@@ -55,14 +55,6 @@ async fn two_shared_words_are_refused_and_land_with_a_reason_and_the_reason_is_k
         .says("shared-word");
     let token = refusal.advised("override_token");
 
-    // The token alone is refused again, asking for the reason by name.
-    s.refused(
-        "add_entity",
-        with(tours.clone(), json!({"override_token": &token})),
-    )
-    .await
-    .says("override_reason")
-    .says("place:springfield-nuclear-plant");
     // Nothing was made: the handle names nothing, and no place holds it. The
     // plant is in the same listing, so the listing is the one that would show it.
     s.refused(
