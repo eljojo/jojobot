@@ -141,30 +141,19 @@ pub(super) async fn import_legacy_fields(
     fields: &[(&str, &str)],
 ) {
     use jojobot_domain::log::claims::{ClaimBody, FieldValue, KeyId, import};
-    use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+    use jojobot_domain::memory::WriteClass;
     let home = world
         .reads
         .at(|state| state.resolve(holder.as_str()).unwrap().clone())
         .unwrap();
     let claim = ClaimBody {
-        label: "f2".into(),
-        home: home.clone(),
-        content: "staged past the guard".into(),
-        details: None,
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        status: FactStatus::Active,
-        recorded_at: date(2026, 8, 1),
-        happened_at: None,
-        happened_through: None,
-        stale_after: None,
-        edge: None,
-        derived_from: None,
-        refs: vec![],
-        stands_for: vec![],
-        receipt: None,
-        app: None,
         inserted_at: Some(jiff::Timestamp::now()),
+        ..ClaimBody::about(
+            "f2",
+            home.clone(),
+            "staged past the guard",
+            date(2026, 8, 1),
+        )
     };
     let mut rows = import::Rows::default();
     rows.facts.push(import::FactRow {

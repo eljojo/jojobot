@@ -688,32 +688,12 @@ pub(super) fn entity(id: &str, name: &str) -> Entity {
 }
 
 pub(super) fn fact(home: &str, id: &str, content: &str, on: jiff::civil::Date) -> Fact {
-    Fact {
-        app_stamp: None,
-        written_by_another: false,
-        sets: Default::default(),
-        reaching: Default::default(),
-        field_links: Default::default(),
-        id: jojobot_domain::memory::FactId(id.into()),
-        home: EntityId(home.into()),
-        subject: EntityId(home.into()),
-        content: content.into(),
-        details: None,
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        status: FactStatus::Active,
-        recorded_at: on,
-        happened_at: None,
-        happened_through: None,
-        edge: None,
-        fields: Default::default(),
-        refs: Vec::new(),
-        derived_from: None,
-        stands_for: Vec::new(),
-        inserted_at: None,
-        stale_after: None,
-        receipt: None,
-    }
+    Fact::about(
+        jojobot_domain::memory::FactId(id.into()),
+        EntityId(home.into()),
+        content,
+        on,
+    )
 }
 
 pub(super) fn index_of(scans: Vec<DocScan>) -> IndexOver {

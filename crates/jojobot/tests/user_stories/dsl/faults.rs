@@ -14,7 +14,7 @@ impl Story {
         use jojobot_domain::log::RecordId;
         use jojobot_domain::log::claims::import::live;
         use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
-        use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+        use jojobot_domain::memory::WriteClass;
 
         let harness = &self
             .stack
@@ -43,24 +43,13 @@ impl Story {
             ClaimEvent::RecordCreated {
                 record: record.clone(),
                 claim: ClaimBody {
-                    label: label.clone(),
-                    home: home.clone(),
-                    content: content.to_string(),
-                    details: None,
-                    provenance: Provenance::Inference,
-                    standing: Standing::Open,
-                    status: FactStatus::Active,
-                    recorded_at: jiff::civil::date(2026, 10, 20),
-                    happened_at: None,
-                    happened_through: None,
-                    stale_after: None,
-                    edge: None,
-                    derived_from: None,
-                    refs: Vec::new(),
-                    stands_for: Vec::new(),
-                    receipt: None,
-                    app: None,
                     inserted_at: Some(at),
+                    ..ClaimBody::about(
+                        label.clone(),
+                        home.clone(),
+                        content,
+                        jiff::civil::date(2026, 10, 20),
+                    )
                 },
             },
             at,

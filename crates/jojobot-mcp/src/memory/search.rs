@@ -2704,33 +2704,18 @@ mod tests {
             archived: None,
         };
         let fact = Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id: FactId("f3".into()),
-            home: EntityId::person("person:alpha"),
-            subject: EntityId::person("person:alpha"),
-            content: "spending the winter away".into(),
             details: Some("said so in June".into()),
             provenance: Provenance::Testimony,
-            standing: Standing::Open,
-            status: FactStatus::Active,
-            recorded_at: jiff::civil::date(2026, 7, 1),
-            happened_at: None,
-            happened_through: None,
             edge: Some(Edge::new(
                 EdgeShape::Membership,
                 EntityId("org:contract-guild".into()),
             )),
-            fields: Default::default(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
+            ..Fact::about(
+                FactId("f3".into()),
+                EntityId::person("person:alpha"),
+                "spending the winter away",
+                jiff::civil::date(2026, 7, 1),
+            )
         };
         let alpha = Entity {
             folded_names: Vec::new(),
@@ -2905,30 +2890,13 @@ mod tests {
     /// as counting the right one.
     fn fact_missing_and_holding_happened_at() -> (Fact, Fact, Fact) {
         let base = Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id: FactId("f1".into()),
-            home: EntityId::person("person:alpha"),
-            subject: EntityId::person("person:alpha"),
-            content: "a claim".into(),
-            details: None,
             provenance: Provenance::Testimony,
-            standing: Standing::Open,
-            status: FactStatus::Active,
-            recorded_at: jiff::civil::date(2026, 7, 1),
-            happened_at: None,
-            happened_through: None,
-            edge: None,
-            fields: Default::default(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
+            ..Fact::about(
+                FactId("f1".into()),
+                EntityId::person("person:alpha"),
+                "a claim",
+                jiff::civil::date(2026, 7, 1),
+            )
         };
         let undated_too = Fact {
             id: FactId("f2".into()),

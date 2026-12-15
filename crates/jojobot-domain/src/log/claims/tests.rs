@@ -139,24 +139,9 @@ pub(super) fn body(kind: &str, name: &str) -> ObjectBody {
 
 pub(super) fn claim(label: &str, home: &str, content: &str, on: i8) -> ClaimBody {
     ClaimBody {
-        label: label.to_string(),
-        home: object(home),
-        content: content.to_string(),
-        details: None,
         provenance: Provenance::Testimony,
         standing: Standing::Settled,
-        status: FactStatus::Active,
-        recorded_at: day(on),
-        happened_at: None,
-        happened_through: None,
-        stale_after: None,
-        edge: None,
-        derived_from: None,
-        refs: Vec::new(),
-        stands_for: Vec::new(),
-        receipt: None,
-        app: None,
-        inserted_at: None,
+        ..ClaimBody::about(label, object(home), content, day(on))
     }
 }
 

@@ -1,33 +1,19 @@
 use super::*;
-use crate::memory::{Fact, FactId, FactStatus, Provenance, Standing};
+use crate::memory::{Fact, FactId, Provenance, Standing};
 
 fn claim(edge: Option<Edge>, written_by_another: bool) -> Fact {
     let milhouse = EntityId("bot:milhouse".into());
     Fact {
-        app_stamp: None,
         written_by_another,
-        sets: Default::default(),
-        reaching: Default::default(),
-        field_links: Default::default(),
-        id: FactId("f1".into()),
-        home: milhouse.clone(),
-        subject: milhouse,
-        content: "keeps the ledger".into(),
-        details: None,
         provenance: Provenance::Testimony,
         standing: Standing::Settled,
-        status: FactStatus::Active,
-        recorded_at: jiff::civil::date(2026, 10, 16),
-        happened_at: None,
-        happened_through: None,
         edge,
-        fields: Default::default(),
-        refs: Vec::new(),
-        derived_from: None,
-        stands_for: Vec::new(),
-        inserted_at: None,
-        stale_after: None,
-        receipt: None,
+        ..Fact::about(
+            FactId("f1".into()),
+            milhouse,
+            "keeps the ledger",
+            jiff::civil::date(2026, 10, 16),
+        )
     }
 }
 

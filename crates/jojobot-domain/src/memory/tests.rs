@@ -1006,30 +1006,13 @@ fn the_ageing_setting_is_written_the_way_the_capacity_is() {
 
 fn thought(id: &str, pointer: &str) -> Fact {
     Fact {
-        app_stamp: None,
-        written_by_another: false,
-        sets: Default::default(),
-        reaching: Default::default(),
-        field_links: Default::default(),
-        id: FactId(id.into()),
-        home: EntityId("bot:contract-thought-capacity".into()),
-        subject: EntityId("bot:contract-thought-capacity".into()),
-        content: format!("a thought pointing at {pointer}"),
-        details: None,
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        status: FactStatus::Active,
-        recorded_at: Date::constant(2026, 1, 1),
-        happened_at: None,
-        happened_through: None,
         edge: Some(Edge::new(EdgeShape::Connection, EntityId(pointer.into()))),
-        fields: Default::default(),
-        refs: Vec::new(),
-        derived_from: None,
-        stands_for: Vec::new(),
-        inserted_at: None,
-        stale_after: None,
-        receipt: None,
+        ..Fact::about(
+            FactId(id.into()),
+            EntityId("bot:contract-thought-capacity".into()),
+            format!("a thought pointing at {pointer}"),
+            Date::constant(2026, 1, 1),
+        )
     }
 }
 
@@ -2375,32 +2358,18 @@ fn the_seat_status_counts_against_the_bots_own_seats() {
 /// A starred rule on `bot:sigma` with local id `f{n}`, taken in at `at`.
 fn starred_rule(n: u64, at: Option<&str>) -> Fact {
     Fact {
-        app_stamp: None,
-        written_by_another: false,
-        sets: Default::default(),
-        reaching: Default::default(),
-        field_links: Default::default(),
-        id: FactId(format!("f{n}")),
-        home: EntityId("bot:sigma".into()),
-        subject: EntityId("bot:sigma".into()),
-        content: format!("rule {n}"),
-        details: None,
         provenance: Provenance::Testimony,
         standing: Standing::Settled,
-        status: FactStatus::Active,
-        recorded_at: jiff::civil::date(2026, 8, 1),
-        happened_at: None,
-        happened_through: None,
-        edge: None,
         fields: [("starred".to_string(), "true".to_string())]
             .into_iter()
             .collect(),
-        refs: Vec::new(),
-        derived_from: None,
-        stands_for: Vec::new(),
         inserted_at: at.map(|at| at.parse().expect("a moment")),
-        stale_after: None,
-        receipt: None,
+        ..Fact::about(
+            FactId(format!("f{n}")),
+            EntityId("bot:sigma".into()),
+            format!("rule {n}"),
+            jiff::civil::date(2026, 8, 1),
+        )
     }
 }
 

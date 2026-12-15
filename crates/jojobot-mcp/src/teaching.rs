@@ -2035,33 +2035,17 @@ mod tests {
     #[tokio::test]
     async fn a_search_that_surfaces_a_fact_carries_the_claims_teaching_once() {
         use jojobot_domain::memory::search::Hit;
-        use jojobot_domain::memory::{Fact, FactId, FactStatus, Provenance, Standing};
+        use jojobot_domain::memory::{Fact, FactId, Provenance, Standing};
 
         let fact = Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id: FactId("f1".into()),
-            home: EntityId::person("person:alpha"),
-            subject: EntityId::person("person:alpha"),
-            content: "plays go".into(),
-            details: None,
             provenance: Provenance::Testimony,
             standing: Standing::Settled,
-            status: FactStatus::Active,
-            recorded_at: jiff::civil::date(2026, 7, 1),
-            happened_at: None,
-            happened_through: None,
-            edge: None,
-            fields: Default::default(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
+            ..Fact::about(
+                FactId("f1".into()),
+                EntityId::person("person:alpha"),
+                "plays go",
+                jiff::civil::date(2026, 7, 1),
+            )
         };
         let hit = Hit::Fact {
             fact: Box::new(fact),

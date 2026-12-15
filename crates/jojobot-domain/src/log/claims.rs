@@ -179,6 +179,38 @@ pub struct ClaimBody {
     pub inserted_at: Option<Timestamp>,
 }
 
+impl ClaimBody {
+    /// **A claim that says `content` about `home` and nothing more.** Whoever
+    /// creates one names only what it adds.
+    pub fn about(
+        label: impl Into<String>,
+        home: ObjectId,
+        content: impl Into<String>,
+        recorded_at: Date,
+    ) -> Self {
+        ClaimBody {
+            label: label.into(),
+            home,
+            content: content.into(),
+            details: None,
+            provenance: Provenance::default(),
+            standing: Standing::default_for(Provenance::default()),
+            status: FactStatus::default(),
+            recorded_at,
+            happened_at: None,
+            happened_through: None,
+            stale_after: None,
+            edge: None,
+            derived_from: None,
+            refs: Vec::new(),
+            stands_for: Vec::new(),
+            receipt: None,
+            app: None,
+            inserted_at: None,
+        }
+    }
+}
+
 /// **A claim a merge moved**, and the label it is served under after.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MovedRecord {

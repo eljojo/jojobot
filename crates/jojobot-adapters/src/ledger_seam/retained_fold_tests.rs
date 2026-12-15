@@ -6,10 +6,7 @@
 
 use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
 use jojobot_domain::log::{LogStore, ObjectId, Position, RecordId};
-use jojobot_domain::memory::{
-    EntityId, FactAddress, FactId, FactPatch, FactStatus, NewEntity, Provenance, Standing,
-    WriteClass,
-};
+use jojobot_domain::memory::{EntityId, FactAddress, FactId, FactPatch, NewEntity, WriteClass};
 
 use crate::testing::log_harness::LogHarness;
 
@@ -50,26 +47,7 @@ struct Kept {
 async fn plant(world: &LogHarness, home: &ObjectId, label: &str, content: &str, kept: Vec<Kept>) {
     let record = RecordId(format!("kept-{}-{label}", home.0));
     let at = jiff::Timestamp::from_second(1_780_000_000).expect("a moment");
-    let claim = ClaimBody {
-        label: label.to_string(),
-        home: home.clone(),
-        content: content.to_string(),
-        details: None,
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        status: FactStatus::Active,
-        recorded_at: day(),
-        happened_at: None,
-        happened_through: None,
-        stale_after: None,
-        edge: None,
-        derived_from: None,
-        refs: Vec::new(),
-        stands_for: Vec::new(),
-        receipt: None,
-        app: None,
-        inserted_at: None,
-    };
+    let claim = ClaimBody::about(label, home.clone(), content, day());
     let live = jojobot_domain::log::claims::import::live;
     let mut events = vec![live(
         ClaimEvent::RecordCreated {
@@ -338,24 +316,13 @@ async fn a_relation_walk_reads_older_own_fields_by_what_the_thing_holds_over_the
         let label = format!("f{ordinal}");
         let at = jiff::Timestamp::from_second(1_780_000_000 + ordinal as i64).expect("moment");
         let claim = ClaimBody {
-            label: label.clone(),
-            home: home.clone(),
-            content: format!("legacy needs, write {ordinal}"),
-            details: None,
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            status: FactStatus::Active,
-            recorded_at: day(),
-            happened_at: None,
-            happened_through: None,
-            stale_after: None,
-            edge: None,
-            derived_from: None,
-            refs: Vec::new(),
-            stands_for: Vec::new(),
-            receipt: None,
-            app: None,
             inserted_at: Some(at),
+            ..ClaimBody::about(
+                label.clone(),
+                home.clone(),
+                format!("legacy needs, write {ordinal}"),
+                day(),
+            )
         };
         rows.facts.push(FactRow {
             home: home.clone(),

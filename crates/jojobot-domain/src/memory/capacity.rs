@@ -274,30 +274,15 @@ mod tests {
 
     fn record(local: &str, status: FactStatus) -> Fact {
         Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id: FactId(local.into()),
-            home: handle(),
-            subject: handle(),
-            content: format!("record {local}"),
-            details: None,
             provenance: Provenance::Testimony,
             standing: Standing::Settled,
             status,
-            recorded_at: jiff::civil::date(2026, 10, 16),
-            happened_at: None,
-            happened_through: None,
-            edge: None,
-            fields: Default::default(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
+            ..Fact::about(
+                FactId(local.into()),
+                handle(),
+                format!("record {local}"),
+                jiff::civil::date(2026, 10, 16),
+            )
         }
     }
 

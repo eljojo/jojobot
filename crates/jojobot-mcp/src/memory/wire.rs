@@ -1010,30 +1010,16 @@ mod tests {
     #[test]
     fn a_facts_happened_through_reaches_the_caller_beside_happened_at() {
         let fact = Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id: jojobot_domain::memory::FactId("f1".into()),
-            home: EntityId::person("person:alpha"),
-            subject: EntityId::person("person:alpha"),
-            content: "A festival that ran more than one day".into(),
-            details: None,
             provenance: Provenance::Testimony,
             standing: Standing::Settled,
-            status: FactStatus::Active,
-            recorded_at: jiff::civil::date(2026, 4, 20),
             happened_at: Some(jiff::civil::date(2026, 4, 18)),
             happened_through: Some(jiff::civil::date(2026, 4, 20)),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
-            edge: None,
-            fields: Default::default(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
+            ..Fact::about(
+                jojobot_domain::memory::FactId("f1".into()),
+                EntityId::person("person:alpha"),
+                "A festival that ran more than one day",
+                jiff::civil::date(2026, 4, 20),
+            )
         };
         let served = fact_json(&fact, jiff::civil::date(2026, 4, 20), None).to_string();
         assert!(
@@ -1051,30 +1037,14 @@ mod tests {
     #[test]
     fn a_claim_an_app_wrote_is_rendered_with_recorded_by_and_others_are_not() {
         let mut fact = Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id: jojobot_domain::memory::FactId("f1".into()),
-            home: EntityId::person("person:alpha"),
-            subject: EntityId::person("person:alpha"),
-            content: "Deploy event: commit abc1234".into(),
-            details: None,
             provenance: Provenance::Observation,
             standing: Standing::Settled,
-            status: FactStatus::Active,
-            recorded_at: jiff::civil::date(2026, 10, 18),
-            happened_at: None,
-            happened_through: None,
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
-            edge: None,
-            fields: Default::default(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
+            ..Fact::about(
+                jojobot_domain::memory::FactId("f1".into()),
+                EntityId::person("person:alpha"),
+                "Deploy event: commit abc1234",
+                jiff::civil::date(2026, 10, 18),
+            )
         };
         let day = jiff::civil::date(2026, 10, 18);
         assert!(

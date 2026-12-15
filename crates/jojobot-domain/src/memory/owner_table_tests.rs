@@ -22,33 +22,14 @@ fn claim(content: &str) -> NewFact {
 fn stored(id: &str, status: FactStatus, fields: &[(&str, &str)]) -> Fact {
     let milhouse = who("person:milhouse");
     Fact {
-        app_stamp: None,
-        written_by_another: false,
-        sets: Default::default(),
-        reaching: Default::default(),
-        field_links: Default::default(),
-        id: FactId(id.into()),
-        home: milhouse.clone(),
-        subject: milhouse,
-        content: "keeps the ledger".into(),
-        details: None,
         provenance: Provenance::Testimony,
         standing: Standing::Settled,
         status,
-        recorded_at: day(0),
-        happened_at: None,
-        happened_through: None,
-        edge: None,
         fields: fields
             .iter()
             .map(|(key, value)| (key.to_string(), value.to_string()))
             .collect(),
-        refs: Vec::new(),
-        derived_from: None,
-        stands_for: Vec::new(),
-        inserted_at: None,
-        stale_after: None,
-        receipt: None,
+        ..Fact::about(FactId(id.into()), milhouse, "keeps the ledger", day(0))
     }
 }
 

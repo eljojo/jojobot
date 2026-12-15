@@ -1,6 +1,6 @@
 use super::claims_log::World;
 use jojobot_domain::log::claims::{ClaimBody, FieldValue, KeyId, import};
-use jojobot_domain::memory::{EntityId, FactStatus, Provenance, Standing, WriteClass};
+use jojobot_domain::memory::{EntityId, WriteClass};
 
 /// The old field cells, including literal handles, enter through the row importer.
 pub async fn fields(world: &World, holder: &EntityId, fields: &[(&str, &str)]) {
@@ -9,26 +9,7 @@ pub async fn fields(world: &World, holder: &EntityId, fields: &[(&str, &str)]) {
         .at(|state| state.resolve(holder.as_str()).unwrap().clone())
         .unwrap();
     let day = jiff::civil::date(2026, 8, 1);
-    let claim = ClaimBody {
-        label: "f99".into(),
-        home: home.clone(),
-        content: "historical field cells".into(),
-        details: None,
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        status: FactStatus::Active,
-        recorded_at: day,
-        happened_at: None,
-        happened_through: None,
-        stale_after: None,
-        edge: None,
-        derived_from: None,
-        refs: Vec::new(),
-        stands_for: Vec::new(),
-        receipt: None,
-        app: None,
-        inserted_at: None,
-    };
+    let claim = ClaimBody::about("f99", home.clone(), "historical field cells", day);
     let mut rows = import::Rows::default();
     rows.facts.push(import::FactRow {
         home: home.clone(),

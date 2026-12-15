@@ -197,7 +197,7 @@ fn live(fact: &Fact, as_of: Date) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::{FactId, FactStatus, Standing as FactStanding};
+    use crate::memory::{FactId, FactStatus};
     use jiff::civil::date;
     use std::collections::BTreeMap;
 
@@ -222,30 +222,15 @@ mod tests {
             fields.insert(VALID_UNTIL.to_string(), until.to_string());
         }
         Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            reaching: Default::default(),
             field_links,
-            id: FactId(id.into()),
-            home: EntityId(holder.into()),
-            subject: EntityId(holder.into()),
-            content: "holds one".into(),
-            details: None,
             provenance,
-            standing: FactStanding::Open,
-            status: FactStatus::Active,
-            recorded_at: date(2026, 8, 1),
-            happened_at: None,
-            happened_through: None,
-            edge: None,
-            derived_from: None,
-            stands_for: Vec::new(),
             fields,
-            refs: Vec::new(),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
+            ..Fact::about(
+                FactId(id.into()),
+                EntityId(holder.into()),
+                "holds one",
+                date(2026, 8, 1),
+            )
         }
     }
 

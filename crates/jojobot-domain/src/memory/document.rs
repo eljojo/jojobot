@@ -1305,32 +1305,16 @@ mod tests {
         use crate::memory::EntityId;
         let home = EntityId("document:homer".into());
         Fact {
-            app_stamp: None,
-            written_by_another: false,
-            id: FactId(local.into()),
-            home: home.clone(),
-            subject: home,
-            content: format!("# Section {local}"),
-            details: None,
-            provenance: crate::memory::Provenance::Inference,
-            standing: crate::memory::Standing::Open,
             status,
-            recorded_at: jiff::civil::date(2026, 10, 16),
-            happened_at: None,
-            happened_through: None,
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
-            edge: None,
             fields: [(ORDER.to_string(), order.to_string())]
                 .into_iter()
                 .collect(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
-            sets: Default::default(),
-            reaching: Default::default(),
-            field_links: Default::default(),
+            ..Fact::about(
+                FactId(local.into()),
+                home,
+                format!("# Section {local}"),
+                jiff::civil::date(2026, 10, 16),
+            )
         }
     }
 

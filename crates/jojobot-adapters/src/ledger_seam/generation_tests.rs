@@ -87,24 +87,9 @@ fn spec(
         envelope(ClaimEvent::RecordCreated {
             record: RecordId(record.into()),
             claim: ClaimBody {
-                label: label.into(),
-                home: ObjectId(home.into()),
-                content: "a spec".into(),
-                details: None,
                 provenance: Provenance::Testimony,
                 standing: Standing::Settled,
-                status: FactStatus::Active,
-                recorded_at: date(2026, 4, 19),
-                happened_at: None,
-                happened_through: None,
-                stale_after: None,
-                edge: None,
-                derived_from: None,
-                refs: Vec::new(),
-                stands_for: Vec::new(),
-                receipt: None,
-                app: None,
-                inserted_at: None,
+                ..ClaimBody::about(label, ObjectId(home.into()), "a spec", date(2026, 4, 19))
             },
         }),
         envelope(ClaimEvent::FieldWritten {

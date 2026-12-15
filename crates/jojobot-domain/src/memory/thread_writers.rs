@@ -68,30 +68,14 @@ mod tests {
 
     fn record(on: &str, content: &str) -> Fact {
         Fact {
-            app_stamp: None,
-            written_by_another: false,
-            sets: Default::default(),
-            id: FactId("f1".into()),
-            home: handle(on),
-            subject: handle(on),
-            content: content.into(),
-            details: None,
             provenance: Provenance::Testimony,
             standing: Standing::Settled,
-            status: FactStatus::Active,
-            recorded_at: jiff::civil::date(2026, 10, 1),
-            happened_at: None,
-            happened_through: None,
-            edge: None,
-            fields: Default::default(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
-            reaching: Default::default(),
-            field_links: Default::default(),
+            ..Fact::about(
+                FactId("f1".into()),
+                handle(on),
+                content,
+                jiff::civil::date(2026, 10, 1),
+            )
         }
     }
 

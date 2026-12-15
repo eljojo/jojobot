@@ -4,7 +4,7 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::testing::{free_port, migrated_database};
-use jojobot_domain::memory::{EntityId, FactAddress, NewEntity, NewFact, Provenance};
+use jojobot_domain::memory::{EntityId, FactAddress, NewEntity, NewFact};
 
 use jojobot_adapters::testing::Scratch;
 
@@ -86,27 +86,16 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
     stray_event.actor = None;
     stray_event.run = None;
     assert!(stray_event.written_at.is_some());
-    let expected = jojobot_domain::memory::ClaimWrite {
-        ordinal: 1,
-        written_at: stray_event.written_at,
-        session: None,
-        bot: None,
-        content: "a stray claim".into(),
-        details: None,
-        provenance: Provenance::Inference,
-        standing: jojobot_domain::memory::Standing::Open,
-        status: jojobot_domain::memory::FactStatus::Active,
-        recorded_at: date(2026, 9, 1),
-        happened_at: None,
-        happened_through: None,
-        edge: None,
-        derived_from: None,
-        stale_after: None,
-        receipt: None,
-        app_stamp: None,
-        refs: Some(Vec::new()),
-        stands_for: Some(Vec::new()),
-    };
+    let expected = jojobot_domain::memory::ClaimWrite::of(
+        &jojobot_domain::memory::Fact::about(
+            jojobot_domain::memory::FactId("f9".into()),
+            gone.clone(),
+            "a stray claim",
+            date(2026, 9, 1),
+        ),
+        1,
+        stray_event.written_at,
+    );
     jojobot_adapters::testing::plant_claim_event(&pool, "stray-claim", &stray_event).await;
     drop(fixture);
     let stray = FactAddress::new(gone.clone(), jojobot_domain::memory::FactId("f9".into()));

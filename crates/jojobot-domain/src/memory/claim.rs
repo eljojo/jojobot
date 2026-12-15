@@ -1625,6 +1625,45 @@ pub struct Fact {
 }
 
 impl Fact {
+    /// **A claim that says `content` about `home` and nothing more**, as a fixture
+    /// states one. A case names only what it is about, so a new field of the claim
+    /// is not an edit to it. The projections that fill a claim from a stored one
+    /// name every field instead, so none is dropped in silence.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn about(
+        id: FactId,
+        home: EntityId,
+        content: impl Into<String>,
+        recorded_at: Date,
+    ) -> Self {
+        Fact {
+            id,
+            subject: home.clone(),
+            home,
+            content: content.into(),
+            details: None,
+            provenance: Provenance::default(),
+            standing: Standing::default_for(Provenance::default()),
+            status: FactStatus::default(),
+            recorded_at,
+            happened_at: None,
+            happened_through: None,
+            inserted_at: None,
+            stale_after: None,
+            receipt: None,
+            app_stamp: None,
+            written_by_another: false,
+            edge: None,
+            fields: BTreeMap::new(),
+            refs: Vec::new(),
+            derived_from: None,
+            stands_for: Vec::new(),
+            sets: Default::default(),
+            reaching: Default::default(),
+            field_links: Default::default(),
+        }
+    }
+
     /// **Every entity this record points at — whatever key it sits under.**
     ///
     /// What makes a field's value a walkable reference is that it IS an entity

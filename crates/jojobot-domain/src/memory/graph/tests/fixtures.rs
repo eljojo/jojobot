@@ -91,30 +91,14 @@ pub(super) fn entity(handle: &str, name: &str) -> Entity {
 
 pub(super) fn fact(home: &str, id: &str, content: &str) -> Fact {
     Fact {
-        app_stamp: None,
-        written_by_another: false,
-        sets: Default::default(),
-        reaching: Default::default(),
-        field_links: Default::default(),
-        id: FactId(id.to_string()),
-        home: EntityId(home.to_string()),
-        subject: EntityId(home.to_string()),
-        content: content.to_string(),
-        details: None,
         provenance: Provenance::Testimony,
         standing: Standing::Settled,
-        status: FactStatus::Active,
-        recorded_at: civil("2026-08-10"),
-        happened_at: None,
-        happened_through: None,
-        edge: None,
-        fields: Default::default(),
-        refs: Vec::new(),
-        derived_from: None,
-        stands_for: Vec::new(),
-        inserted_at: None,
-        stale_after: None,
-        receipt: None,
+        ..Fact::about(
+            FactId(id.to_string()),
+            EntityId(home.to_string()),
+            content,
+            civil("2026-08-10"),
+        )
     }
 }
 

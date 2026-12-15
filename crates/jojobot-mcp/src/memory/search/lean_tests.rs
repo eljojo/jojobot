@@ -115,30 +115,16 @@ async fn search_lean_part2_counts_and_pages_distinct_session_passages() {
 
 fn fact(content: &str, details: Option<String>) -> Fact {
     Fact {
-        app_stamp: None,
-        written_by_another: false,
-        sets: Default::default(),
-        reaching: Default::default(),
-        id: FactId("f1".into()),
-        home: EntityId("person:alpha".into()),
-        subject: EntityId("person:alpha".into()),
-        content: content.into(),
         details,
         provenance: Provenance::Testimony,
         standing: Standing::Settled,
-        status: FactStatus::Active,
-        recorded_at: jiff::civil::date(2026, 7, 1),
-        happened_at: None,
-        happened_through: None,
-        edge: None,
-        fields: Default::default(),
-        field_links: Default::default(),
-        refs: Vec::new(),
-        derived_from: None,
-        stands_for: Vec::new(),
         inserted_at: Some("2026-07-01T00:00:00Z".parse().unwrap()),
-        stale_after: None,
-        receipt: None,
+        ..Fact::about(
+            FactId("f1".into()),
+            EntityId("person:alpha".into()),
+            content,
+            jiff::civil::date(2026, 7, 1),
+        )
     }
 }
 

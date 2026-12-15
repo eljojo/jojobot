@@ -14,9 +14,7 @@ use jiff::civil::Date;
 use super::{ClaimBody, ClaimEvent, FieldValue, KeyId, MovedRecord, MovedWrite, State};
 use crate::log::{ObjectId, RecordId};
 use crate::memory::types::DeclaredType;
-use crate::memory::{
-    self, EntityId, FactId, FactStatus, KeyWrite, Provenance, Standing, WriteClass, bot_request,
-};
+use crate::memory::{self, EntityId, FactId, FactStatus, KeyWrite, WriteClass, bot_request};
 
 /// **The generation one batch makes on one request.** `record` is the claim of
 /// the batch that touched the request last. The number is written under it when
@@ -291,26 +289,12 @@ impl State {
                         .max(self.highest_claim_number(&generation.object));
                     events.push(ClaimEvent::RecordCreated {
                         record: record.clone(),
-                        claim: ClaimBody {
-                            label: format!("f{}", held + 1),
-                            home: generation.object.clone(),
-                            content: format!("Set generation on @{}.", generation.handle),
-                            details: None,
-                            provenance: Provenance::Inference,
-                            standing: Standing::default_for(Provenance::Inference),
-                            status: FactStatus::Active,
+                        claim: ClaimBody::about(
+                            format!("f{}", held + 1),
+                            generation.object.clone(),
+                            format!("Set generation on @{}.", generation.handle),
                             recorded_at,
-                            happened_at: None,
-                            happened_through: None,
-                            stale_after: None,
-                            edge: None,
-                            derived_from: None,
-                            refs: Vec::new(),
-                            stands_for: Vec::new(),
-                            receipt: None,
-                            app: None,
-                            inserted_at: None,
-                        },
+                        ),
                     });
                     record
                 }

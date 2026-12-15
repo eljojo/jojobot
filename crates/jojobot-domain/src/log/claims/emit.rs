@@ -166,26 +166,12 @@ mod tests {
     }
 
     fn body() -> ClaimBody {
-        ClaimBody {
-            label: "f1".into(),
-            home: ObjectId("k1".into()),
-            content: "c".into(),
-            details: None,
-            provenance: crate::memory::Provenance::Inference,
-            standing: crate::memory::Standing::Open,
-            status: crate::memory::FactStatus::Active,
-            recorded_at: jiff::civil::date(2026, 9, 1),
-            happened_at: None,
-            happened_through: None,
-            stale_after: None,
-            edge: None,
-            derived_from: None,
-            refs: Vec::new(),
-            stands_for: Vec::new(),
-            receipt: None,
-            app: None,
-            inserted_at: None,
-        }
+        ClaimBody::about(
+            "f1",
+            ObjectId("k1".into()),
+            "c",
+            jiff::civil::date(2026, 9, 1),
+        )
     }
 
     /// **The first write of a claim creates its record and a later one revises it.**

@@ -474,31 +474,21 @@ impl LogHarness {
     ) {
         use jojobot_domain::log::RecordId;
         use jojobot_domain::log::claims::ClaimBody;
-        use jojobot_domain::memory::{FactStatus, Provenance, Standing};
+        use jojobot_domain::memory::{Provenance, Standing};
 
         let home = self
             .read_claims(|state| state.wearer_of(folded.as_str()).cloned())
             .unwrap_or_else(|| panic!("{folded} was worn by an object the State holds"));
         let at = self.clock.now();
         let claim = ClaimBody {
-            label: "f100".to_string(),
-            home: home.clone(),
-            content: content.to_string(),
-            details: None,
             provenance: Provenance::Testimony,
             standing: Standing::Settled,
-            status: FactStatus::Active,
-            recorded_at: self.clock.today_in(&jiff::tz::TimeZone::UTC),
-            happened_at: None,
-            happened_through: None,
-            stale_after: None,
-            edge: None,
-            derived_from: None,
-            refs: Vec::new(),
-            stands_for: Vec::new(),
-            receipt: None,
-            app: None,
-            inserted_at: None,
+            ..ClaimBody::about(
+                "f100",
+                home.clone(),
+                content,
+                self.clock.today_in(&jiff::tz::TimeZone::UTC),
+            )
         };
         let record = RecordId(format!("{}/f100", home.0));
         self.submit_events(vec![jojobot_domain::log::claims::import::live(
@@ -527,7 +517,7 @@ impl LogHarness {
     ) {
         use jojobot_domain::log::claims::{ClaimBody, FieldValue, KeyId};
         use jojobot_domain::log::{ObjectId, RecordId};
-        use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+        use jojobot_domain::memory::{Provenance, Standing, WriteClass};
 
         let object = |handle: &jojobot_domain::memory::EntityId| -> ObjectId {
             self.read_claims(|state| state.resolve(handle.as_str()).cloned())
@@ -540,24 +530,14 @@ impl LogHarness {
         ));
         let at = self.clock.now();
         let claim = ClaimBody {
-            label: format!("planted-{key}"),
-            home: home.clone(),
-            content: content.to_string(),
-            details: None,
             provenance: Provenance::Testimony,
             standing: Standing::Settled,
-            status: FactStatus::Active,
-            recorded_at: self.clock.today_in(&jiff::tz::TimeZone::UTC),
-            happened_at: None,
-            happened_through: None,
-            stale_after: None,
-            edge: None,
-            derived_from: None,
-            refs: Vec::new(),
-            stands_for: Vec::new(),
-            receipt: None,
-            app: None,
-            inserted_at: None,
+            ..ClaimBody::about(
+                format!("planted-{key}"),
+                home.clone(),
+                content,
+                self.clock.today_in(&jiff::tz::TimeZone::UTC),
+            )
         };
         let live = |event| jojobot_domain::log::claims::import::live(event, at, None);
         self.submit_events(vec![

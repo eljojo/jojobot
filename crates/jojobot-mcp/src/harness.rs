@@ -555,7 +555,7 @@ fn staged_fields_events(
     use jojobot_domain::log::RecordId;
     use jojobot_domain::log::claims::import::live;
     use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId};
-    use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+    use jojobot_domain::memory::WriteClass;
 
     let at = jiff::Timestamp::now();
     let (home, label, held) = harness.read_claims(|state| {
@@ -581,24 +581,13 @@ fn staged_fields_events(
         ClaimEvent::RecordCreated {
             record: record.clone(),
             claim: ClaimBody {
-                label,
-                home: home.clone(),
-                content: "staged past the guard".into(),
-                details: None,
-                provenance: Provenance::Inference,
-                standing: Standing::Open,
-                status: FactStatus::Active,
-                recorded_at: jiff::civil::date(2026, 8, 1),
-                happened_at: None,
-                happened_through: None,
-                stale_after: None,
-                edge: None,
-                derived_from: None,
-                refs: Vec::new(),
-                stands_for: Vec::new(),
-                receipt: None,
-                app: None,
                 inserted_at: Some(at),
+                ..ClaimBody::about(
+                    label,
+                    home.clone(),
+                    "staged past the guard",
+                    jiff::civil::date(2026, 8, 1),
+                )
             },
         },
         at,

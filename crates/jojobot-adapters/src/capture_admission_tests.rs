@@ -154,24 +154,14 @@ fn seeded_things() -> Vec<Event<ClaimEvent>> {
             ..envelope(ClaimEvent::RecordCreated {
                 record: RecordId("seed-record".into()),
                 claim: ClaimBody {
-                    label: "f1".into(),
-                    home: ObjectId("k2".into()),
-                    content: "an earlier thought".into(),
-                    details: None,
                     provenance: Provenance::Testimony,
                     standing: Standing::Settled,
-                    status: FactStatus::Active,
-                    recorded_at: date(2026, 4, 1),
-                    happened_at: None,
-                    happened_through: None,
-                    stale_after: None,
-                    edge: None,
-                    derived_from: None,
-                    refs: Vec::new(),
-                    stands_for: Vec::new(),
-                    receipt: None,
-                    app: None,
-                    inserted_at: None,
+                    ..ClaimBody::about(
+                        "f1",
+                        ObjectId("k2".into()),
+                        "an earlier thought",
+                        date(2026, 4, 1),
+                    )
                 },
             })
         },

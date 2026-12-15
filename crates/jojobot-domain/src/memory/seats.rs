@@ -153,39 +153,18 @@ pub fn carried_seats_status(in_force: &[Fact], seats: usize) -> Option<CarriedSe
 #[cfg(test)]
 mod unfiled_tests {
     use super::*;
-    use crate::memory::{EntityId, FactId, FactStatus, Provenance, Standing};
+    use crate::memory::{EntityId, FactId};
 
     /// One claim on the fixture bot, as a read of it serves the claim.
     fn record(id: &str, words: &str, fields: &[(&str, &str)], sets: &[&str]) -> Fact {
         let bot = EntityId("bot:smithers".into());
         Fact {
-            app_stamp: None,
-            written_by_another: false,
             sets: sets.iter().map(|key| key.to_string()).collect(),
-            reaching: Default::default(),
-            field_links: Default::default(),
-            id: FactId(id.into()),
-            home: bot.clone(),
-            subject: bot,
-            content: words.into(),
-            details: None,
-            provenance: Provenance::Inference,
-            standing: Standing::Open,
-            status: FactStatus::Active,
-            recorded_at: jiff::civil::date(2026, 7, 1),
-            happened_at: None,
-            happened_through: None,
-            edge: None,
             fields: fields
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.to_string()))
                 .collect(),
-            refs: Vec::new(),
-            derived_from: None,
-            stands_for: Vec::new(),
-            inserted_at: None,
-            stale_after: None,
-            receipt: None,
+            ..Fact::about(FactId(id.into()), bot, words, jiff::civil::date(2026, 7, 1))
         }
     }
 

@@ -121,7 +121,6 @@ pub(super) async fn plant(
 ) -> FactAddress {
     use jojobot_domain::log::RecordId;
     use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, import::live};
-    use jojobot_domain::memory::{FactStatus, Provenance, Standing};
     use std::sync::atomic::{AtomicUsize, Ordering};
     static PLANTED: AtomicUsize = AtomicUsize::new(0);
     let number = PLANTED.fetch_add(1, Ordering::SeqCst);
@@ -130,24 +129,8 @@ pub(super) async fn plant(
         .unwrap_or_else(|| panic!("{subject} is held by the State"));
     let label = format!("planted-{number}");
     let claim = ClaimBody {
-        label: label.clone(),
-        home,
-        content: content.to_string(),
         details: Some(details.to_string()),
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        status: FactStatus::Active,
-        recorded_at: day,
-        happened_at: None,
-        happened_through: None,
-        stale_after: None,
-        edge: None,
-        derived_from: None,
-        refs: Vec::new(),
-        stands_for: Vec::new(),
-        receipt: None,
-        app: None,
-        inserted_at: None,
+        ..ClaimBody::about(label.clone(), home, content, day)
     };
     let at = jiff::Timestamp::from_second(1_790_000_000 + number as i64).unwrap();
     harness

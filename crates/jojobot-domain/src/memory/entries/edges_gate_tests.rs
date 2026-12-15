@@ -4,8 +4,7 @@
 //! that wrote the words rewrites them.
 
 use crate::memory::{
-    EntityId, Fact, FactId, FactPatch, FactStatus, MemoryError, Provenance, Standing,
-    settle_rewrite,
+    EntityId, Fact, FactId, FactPatch, MemoryError, Provenance, Standing, settle_rewrite,
 };
 
 /// A testimony section of a document, written by session `a`: the claim the gate reads.
@@ -17,30 +16,16 @@ fn a_testimony_section() -> Fact {
 fn a_testimony_section_with(edges: &str) -> Fact {
     let document = EntityId("document:homer".into());
     Fact {
-        app_stamp: None,
-        written_by_another: false,
         sets: ["edges".to_string()].into_iter().collect(),
-        reaching: Default::default(),
-        field_links: Default::default(),
-        id: FactId("f1".into()),
-        home: document.clone(),
-        subject: document,
-        content: "## Opening".into(),
-        details: None,
         provenance: Provenance::Testimony,
         standing: Standing::Settled,
-        status: FactStatus::Active,
-        recorded_at: jiff::civil::date(2026, 10, 21),
-        happened_at: None,
-        happened_through: None,
-        edge: None,
         fields: [("edges".to_string(), edges.to_string())].into(),
-        refs: Vec::new(),
-        derived_from: None,
-        stands_for: Vec::new(),
-        inserted_at: None,
-        stale_after: None,
-        receipt: None,
+        ..Fact::about(
+            FactId("f1".into()),
+            document,
+            "## Opening",
+            jiff::civil::date(2026, 10, 21),
+        )
     }
 }
 

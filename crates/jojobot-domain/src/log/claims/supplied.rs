@@ -4,7 +4,7 @@ use super::import::{self, plain as event};
 use super::{ClaimBody, ClaimEvent, FieldValue, KeyId, ObjectBody, State};
 use crate::log::{Event, ObjectId, RecordId};
 use crate::memory::owned::Provisions;
-use crate::memory::{FactStatus, Provenance, Standing, WriteClass};
+use crate::memory::{Standing, WriteClass};
 use jiff::civil::Date;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -126,24 +126,8 @@ pub fn reconcile(state: &State, supplied: &Provisions, day: Date) -> Vec<Event<C
                 claim
             })
             .unwrap_or_else(|| ClaimBody {
-                label: String::new(),
-                home: identity.clone(),
-                content: prose.into(),
-                details: None,
-                provenance: Provenance::Inference,
                 standing: Standing::Settled,
-                status: FactStatus::Active,
-                recorded_at: day,
-                inserted_at: None,
-                happened_at: None,
-                happened_through: None,
-                stale_after: None,
-                edge: None,
-                derived_from: None,
-                refs: vec![],
-                stands_for: vec![],
-                receipt: None,
-                app: None,
+                ..ClaimBody::about(String::new(), identity.clone(), prose, day)
             });
         let template = claim.clone();
         match held.record(&record) {

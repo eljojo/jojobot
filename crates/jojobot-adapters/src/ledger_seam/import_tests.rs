@@ -222,7 +222,7 @@ async fn canonical_handle_seam_refuses_retirement_of_an_unheld_spelling() {
 async fn a_restarted_seam_holds_the_state_the_first_one_held() {
     use jojobot_domain::log::RecordId;
     use jojobot_domain::log::claims::{ClaimBody, FieldValue, KeyId};
-    use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};
+    use jojobot_domain::memory::{Provenance, Standing, WriteClass};
     let scratch = Scratch::new("seam-restart");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();
@@ -245,24 +245,14 @@ async fn a_restarted_seam_holds_the_state_the_first_one_held() {
         payload: ClaimEvent::RecordCreated {
             record: RecordId("r1".into()),
             claim: ClaimBody {
-                label: "f1".into(),
-                home: ObjectId("k1".into()),
-                content: "likes donuts".into(),
-                details: None,
                 provenance: Provenance::Testimony,
                 standing: Standing::Settled,
-                status: FactStatus::Active,
-                recorded_at: jiff::civil::date(2026, 11, 5),
-                happened_at: None,
-                happened_through: None,
-                stale_after: None,
-                edge: None,
-                derived_from: None,
-                refs: Vec::new(),
-                stands_for: Vec::new(),
-                receipt: None,
-                app: None,
-                inserted_at: None,
+                ..ClaimBody::about(
+                    "f1",
+                    ObjectId("k1".into()),
+                    "likes donuts",
+                    jiff::civil::date(2026, 11, 5),
+                )
             },
         },
         ..envelope.clone()

@@ -1972,34 +1972,17 @@ async fn an_unmarked_record_derived_from_a_version_is_never_taken_for_its_restor
 /// other order would not be the same page every time.
 #[test]
 fn sections_that_share_an_order_key_read_in_the_order_of_their_ids() {
-    use jojobot_domain::memory::{FactId, FactStatus, Provenance, Standing};
+    use jojobot_domain::memory::FactId;
     let section = |local: &str, order: &str| jojobot_domain::memory::Fact {
-        app_stamp: None,
-        written_by_another: false,
-        id: FactId(local.into()),
-        home: EntityId("document:homer".into()),
-        subject: EntityId("document:homer".into()),
-        content: format!("# Section {local}"),
-        details: None,
-        provenance: Provenance::Inference,
-        standing: Standing::Open,
-        status: FactStatus::Active,
-        recorded_at: jiff::civil::date(2026, 10, 16),
-        happened_at: None,
-        happened_through: None,
-        inserted_at: None,
-        stale_after: None,
-        receipt: None,
-        edge: None,
         fields: [("order".to_string(), order.to_string())]
             .into_iter()
             .collect(),
-        refs: Vec::new(),
-        derived_from: None,
-        stands_for: Vec::new(),
-        sets: Default::default(),
-        reaching: Default::default(),
-        field_links: Default::default(),
+        ..jojobot_domain::memory::Fact::about(
+            FactId(local.into()),
+            EntityId("document:homer".into()),
+            format!("# Section {local}"),
+            jiff::civil::date(2026, 10, 16),
+        )
     };
     let facts = [section("f7", "m"), section("f2", "m"), section("f9", "a")];
 
