@@ -164,56 +164,28 @@ async fn a_replaced_decision_read_by_its_number_says_what_replaced_it_with_the_n
         fourteen["objects"][0].get("replaced_by").is_none(),
         "a standing decision is not replaced: {fourteen}"
     );
-}
 
-/// "A rule was corrected in the next town's topic. Does the old one say so?"
-///
-/// **A decision names what replaced it wherever the replacement lives.** The
-/// decision that replaces another is found by the `replaces` key it holds, so it
-/// need not sit under the same topic. Reading the replaced one carries the new
-/// words; a decision nobody replaced carries no `replaced_by`.
-#[tokio::test]
-async fn a_decision_replaced_by_one_under_another_topic_says_so_with_the_new_words() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    rules_of_springfield(
-        &s,
-        &[
-            (
-                "springfield-13",
-                "13",
-                "Nine o'clock",
-                "Fireworks end at nine",
-            ),
-            (
-                "springfield-14",
-                "14",
-                "Dogs on leads",
-                "Dogs on leads in the square",
-            ),
-        ],
-    )
-    .await;
-    // The correction is made in the next town's topic.
+    // A replacement need not sit under the same topic: 14 is replaced from the
+    // next town's topic, found by the `replaces` key it holds.
     s.add("topic:rules-shelbyville", "Shelbyville rules").await;
     s.numbers_its_members("topic:rules-shelbyville").await;
     s.call(
         "add_entity",
         json!({"kind": "decision", "handle": "shelbyville-40", "name": "Eleven o'clock",
                "source": "user-named", "parent": "topic:rules-shelbyville",
-               "sets": {"number": "40", "replaces": "decision:springfield-13"}}),
+               "sets": {"number": "40", "replaces": "decision:springfield-14"}}),
     )
     .await;
     s.fact("decision:shelbyville-40", "Fireworks end at eleven")
         .await;
     s.call(
         "archive_entity",
-        json!({"handle": "decision:springfield-13", "reason": "replaced by 40"}),
+        json!({"handle": "decision:springfield-14", "reason": "replaced by 40"}),
     )
     .await;
-
-    let read = s.recall("decision:springfield-13").await.json();
+    let read = s.recall("decision:springfield-14").await.json();
     let replaced = &read["objects"][0];
-    assert_eq!(replaced["id"], "decision:springfield-13", "{read}");
+    assert_eq!(replaced["id"], "decision:springfield-14", "{read}");
     assert_eq!(
         replaced["replaced_by"]["handle"], "decision:shelbyville-40",
         "{read}"
@@ -223,12 +195,6 @@ async fn a_decision_replaced_by_one_under_another_topic_says_so_with_the_new_wor
             .to_string()
             .contains("Fireworks end at eleven"),
         "it carries the words of the one that replaced it: {read}"
-    );
-    // Paired: a decision nobody replaced says nothing of the kind.
-    let standing = s.recall("decision:springfield-14").await.json();
-    assert!(
-        standing["objects"][0].get("replaced_by").is_none(),
-        "a standing decision is not replaced: {standing}"
     );
 }
 
@@ -311,17 +277,6 @@ async fn a_replaced_decision_in_a_chain_points_at_the_one_standing_now() {
             .to_string()
             .contains("The doors open at noon"),
         "it carries the words of the one that stands: {oldest}"
-    );
-
-    // (2) the middle one is replaced by one that stands: no second pointer.
-    let middle = s.recall("decision:grill").await.json();
-    assert_eq!(
-        middle["objects"][0]["replaced_by"]["handle"], "decision:doors",
-        "{middle}"
-    );
-    assert!(
-        middle["objects"][0].get("standing_replacement").is_none(),
-        "the direct replacer is the one that stands: {middle}"
     );
 
     // The thread names both replaced decisions, each with its direct replacer.

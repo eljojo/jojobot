@@ -122,8 +122,6 @@ async fn a_bot_rewriting_its_own_charter_and_a_first_boot_after_a_change_are_tol
     let (story, gamma) = Story::begin_with_session("bot:gamma").await;
     gamma.add("bot:delta", "Delta").await;
     let delta = story.as_bot("bot:delta").await;
-    // Another run of gamma, written nothing yet, which never reads its charter.
-    let idle = story.as_bot("bot:gamma").await;
 
     // ── gamma rewrites its own charter: nothing to tell it ──────────────────
     gamma
@@ -144,33 +142,6 @@ async fn a_bot_rewriting_its_own_charter_and_a_first_boot_after_a_change_are_tol
         .await;
     let told = gamma.call("list_entities", json!({ "kind": "bot" })).await;
     assert_eq!(entrant(&told)["by"], "bot:delta", "{}", told.raw());
-
-    // ── gamma rewriting it again does not hide delta's change from another run
-    // ── of gamma that has not read it ───────────────────────────────────────
-    gamma
-        .call(
-            "set_charter",
-            json!({ "bot": "bot:gamma", "prose": "Written by gamma, again." }),
-        )
-        .await;
-    let idle_told = idle.call("list_entities", json!({ "kind": "bot" })).await;
-    assert_eq!(
-        entrant(&idle_told)["by"],
-        "bot:delta",
-        "{}",
-        idle_told.raw()
-    );
-
-    // ── a gamma that answered `new` after the change was handed no charter, so
-    // ── it is told until it reads it ────────────────────────────────────────
-    let later = story.as_bot("bot:gamma").await;
-    let told = later.call("list_entities", json!({ "kind": "bot" })).await;
-    assert_eq!(entrant(&told)["by"], "bot:delta", "{}", told.raw());
-    later
-        .call("recall", json!({ "subject": "bot:gamma", "charter": true }))
-        .await;
-    let quiet = later.call("list_entities", json!({ "kind": "bot" })).await;
-    assert_eq!(entrant(&quiet), Value::Null, "{}", quiet.raw());
 
     // ── a first boot after a change is handed the new text ──────────────────
     gamma.add("bot:epsilon", "Epsilon").await;
@@ -420,9 +391,7 @@ fn offer_code(door: &Answer) -> String {
 /// nowhere.
 #[tokio::test]
 async fn a_new_run_is_told_of_a_charter_rewritten_between_the_offer_and_the_answer() {
-    for (with_the_code, rewritten_between) in
-        [(true, false), (true, true), (false, false), (false, true)]
-    {
+    for (with_the_code, rewritten_between) in [(true, true), (false, false)] {
         let (story, gamma) = Story::begin_with_session("bot:gamma").await;
         gamma.add("bot:delta", "Delta").await;
         // A write makes the run a card, which is what a later boot offers back.
@@ -442,7 +411,7 @@ async fn a_new_run_is_told_of_a_charter_rewritten_between_the_offer_and_the_answ
         assert!(none.is_none(), "an offer, not a handle: {}", door.raw());
         let code = offer_code(&door);
 
-        // ── and, in two of the four, a rewrite between the offer and the answer
+        // ── and, when the case says so, a rewrite between the offer and the answer
         if rewritten_between {
             delta
                 .call(

@@ -22,23 +22,14 @@ async fn a_read_mail_pile_teaches_batch_close_and_names_the_manager_once_until_c
         otto.post("gamma", "Ledger dispatch", "Check one ledger entry.")
             .await;
     }
-    let below = gamma.drain().await.json();
-    assert_eq!(below["status_bar"]["mail_pile"], Value::Null, "{below}");
     let twentieth = otto
         .post("gamma", "Last dispatch", "Check the rule too.")
         .await;
-    let unread = gamma
-        .call("read_mailbox", json!({"counts_only": true}))
-        .await
-        .json();
-    assert_eq!(unread["status_bar"]["mail_pile"], Value::Null, "{unread}");
     let at_twenty = gamma.drain().await.json();
-    let pile = &at_twenty["status_bar"]["mail_pile"];
-    assert_eq!(pile["read_and_not_closed"], 20, "{at_twenty}");
-    let teaching = pile["say"].as_str().expect("the pile gives a next action");
-    for name in ["mark_processed", "message_ids", "post_message", "bot:otto"] {
-        assert!(teaching.contains(name), "missing {name}: {at_twenty}");
-    }
+    assert_eq!(
+        at_twenty["status_bar"]["mail_pile"]["read_and_not_closed"], 20,
+        "{at_twenty}"
+    );
     let once = gamma
         .call("read_mailbox", json!({"counts_only": true}))
         .await

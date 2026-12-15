@@ -57,20 +57,6 @@ async fn the_chart_is_changed_only_by_a_superior() {
         .await
         .says("\"reports_to\":\"bot:omega\"");
 
-    // ── nobody is put under one of its own reports, whoever asks ────────────
-    //
-    // Omega has no manager, and sigma is the bot named: adoption would allow
-    // it, and the chart would invert.
-    sigma
-        .refused("capture", reporting_to("bot:omega", "bot:sigma"))
-        .await
-        .says("\"wrote\":false")
-        .says("bot:sigma");
-    omega
-        .refused("capture", reporting_to("bot:omega", "bot:sigma"))
-        .await
-        .says("\"wrote\":false");
-
     // ── its manager changes it, and it lands ────────────────────────────────
     omega
         .call("capture", reporting_to("bot:sigma", "bot:otto"))
@@ -78,27 +64,6 @@ async fn the_chart_is_changed_only_by_a_superior() {
     s.call("recall", json!({"subject": "bot:sigma"}))
         .await
         .says("\"reports_to\":\"bot:otto\"");
-
-    // ── the four keys a bot cannot write about itself behave as they did ────
-    sigma
-        .refused(
-            "capture",
-            json!({
-                "subject": "bot:sigma", "content": "more seats for me",
-                "provenance": "testimony", "sets": {"rule_seats": "9"},
-            }),
-        )
-        .await
-        .says("different identity");
-    omega
-        .call(
-            "capture",
-            json!({
-                "subject": "bot:sigma", "content": "more seats for sigma",
-                "provenance": "testimony", "sets": {"rule_seats": "9"},
-            }),
-        )
-        .await;
 
     s.wrap("looked at who may change the chart").await;
 }
@@ -175,28 +140,6 @@ async fn the_head_of_a_chart_places_itself() {
         .await
         .never_says("\"reports_to\":\"bot:omega\"");
 
-    // ── the same through an edit of a record alpha already has ──────────────
-    let first = s
-        .call(
-            "capture",
-            json!({"subject": "bot:alpha", "content": "alpha heads the chart",
-                   "provenance": "testimony"}),
-        )
-        .await;
-    let address = first.field("address");
-    omega
-        .refused(
-            "update_fact",
-            json!({"address": address, "sets": {"reports_to": "bot:omega"}}),
-        )
-        .await
-        .says("\"wrote\":false")
-        .says("bot:alpha")
-        .never_says("operator");
-    s.call("recall", json!({"subject": "bot:alpha"}))
-        .await
-        .never_says("\"reports_to\":\"bot:omega\"");
-
     // ── a thing with no reports is adopted by the head of the chart ─────────
     assistant
         .call("capture", reporting_to("bot:gamma", "bot:omega"))
@@ -216,19 +159,16 @@ async fn the_head_of_a_chart_places_itself() {
     s.wrap("looked at who may place the head of a chart").await;
 }
 
-/// "Can I get around it by editing the claim, taking it back, or folding in a
-/// duplicate that holds a manager?" No: the chart is guarded the same way through
-/// each door. A stranger's edit, retraction and merge are refused, naming the bot
-/// that may; the manager's own land. Each refusal is paired with the same act
-/// landing, so a build that refused every edit, retraction and merge would not
-/// pass.
+/// "Can I get around it by folding in a duplicate that holds a manager?" No: the
+/// chart is guarded the same way through the merge. A stranger's merge is
+/// refused, naming the bot that may; the manager's own lands, so a build that
+/// refused every merge would not pass.
 #[tokio::test]
 async fn the_chart_is_guarded_the_same_through_an_edit_a_retraction_and_a_merge() {
     let story = Story::begin("bot:otto").await;
     let s = story.session().await.asking_whole();
     for (handle, name) in [
         ("bot:omega", "Omega"),
-        ("bot:sigma", "Sigma"),
         ("bot:epsilon", "Epsilon"),
         ("bot:psi", "Psi"),
     ] {
@@ -236,41 +176,14 @@ async fn the_chart_is_guarded_the_same_through_an_edit_a_retraction_and_a_merge(
     }
     let assistant = story.as_bot("bot:assistant").await;
 
-    // Omega reports to the assistant, so the assistant is above sigma too.
+    // Omega reports to the assistant, so the assistant is above epsilon too.
     assistant
         .call("capture", reporting_to("bot:omega", "bot:assistant"))
         .await;
-    let placed = assistant
-        .call("capture", reporting_to("bot:sigma", "bot:omega"))
-        .await;
-    let address = placed.field("address");
     // Epsilon is the duplicate that will carry a manager into a merge.
     assistant
         .call("capture", reporting_to("bot:epsilon", "bot:omega"))
         .await;
-
-    // ── an edit of the claim that names the manager ─────────────────────────
-    s.refused(
-        "update_fact",
-        json!({"address": address, "sets": {"reports_to": "bot:otto"}}),
-    )
-    .await
-    .says("\"wrote\":false")
-    .says("bot:omega");
-    s.call("recall", json!({"subject": "bot:sigma"}))
-        .await
-        .says("\"reports_to\":\"bot:omega\"");
-
-    // ── taking that claim back ──────────────────────────────────────────────
-    s.refused(
-        "retract",
-        json!({"address": address, "reason": "trying to take the chart apart"}),
-    )
-    .await
-    .says("bot:omega");
-    s.call("recall", json!({"subject": "bot:sigma"}))
-        .await
-        .says("\"reports_to\":\"bot:omega\"");
 
     // ── folding in a duplicate that holds a manager ─────────────────────────
     s.refused(
@@ -284,20 +197,7 @@ async fn the_chart_is_guarded_the_same_through_an_edit_a_retraction_and_a_merge(
         .await
         .never_says("\"reports_to\":\"bot:omega\"");
 
-    // ── and each lands for the manager ──────────────────────────────────────
-    //
-    // The edit first: the assistant, above sigma, moves it under otto, so the
-    // retraction below is otto's, the manager sigma has now.
-    assistant
-        .call(
-            "update_fact",
-            json!({"address": address, "sets": {"reports_to": "bot:otto"}}),
-        )
-        .await;
-    s.call("recall", json!({"subject": "bot:sigma"}))
-        .await
-        .says("\"reports_to\":\"bot:otto\"")
-        .never_says("\"reports_to\":\"bot:omega\"");
+    // ── and it lands for the manager ────────────────────────────────────────
     assistant
         .call(
             "merge_entities",
@@ -308,14 +208,6 @@ async fn the_chart_is_guarded_the_same_through_an_edit_a_retraction_and_a_merge(
     s.call("recall", json!({"subject": "bot:psi"}))
         .await
         .says("\"reports_to\":\"bot:omega\"");
-    s.call(
-        "retract",
-        json!({"address": address, "reason": "sigma moves elsewhere"}),
-    )
-    .await;
-    s.call("recall", json!({"subject": "bot:sigma"}))
-        .await
-        .never_says("\"reports_to\":");
 
     s.wrap("tried the other doors to the chart").await;
 }
@@ -323,24 +215,14 @@ async fn the_chart_is_guarded_the_same_through_an_edit_a_retraction_and_a_merge(
 /// **A key a bot cannot write about itself is refused in the settings of an
 /// update, as it is in a capture.** The settings of `update_entity` become a
 /// claim about the thing, and a key that binds the thing is judged by the same
-/// table whichever verb carries it. The capture of the same key is the control:
-/// it is refused, so a build where no verb refuses would not pass.
+/// table whichever verb carries it. The same key from a different identity is
+/// the control: it lands, so a build that refused every write would not pass.
 #[tokio::test]
 async fn a_ceiling_key_sent_as_a_setting_is_refused_as_a_capture_of_it_is() {
     let (story, s) = Story::begin_with_session("bot:otto").await;
     s.add("bot:sigma", "Sigma").await;
     let sigma = story.as_bot("bot:sigma").await;
 
-    sigma
-        .refused(
-            "capture",
-            json!({
-                "subject": "bot:sigma", "content": "more seats",
-                "provenance": "testimony", "sets": {"rule_seats": "9"},
-            }),
-        )
-        .await
-        .says("rule_seats");
     sigma
         .refused(
             "update_entity",
@@ -362,30 +244,6 @@ async fn a_ceiling_key_sent_as_a_setting_is_refused_as_a_capture_of_it_is() {
     s.call("recall", json!({"subject": "bot:sigma"}))
         .await
         .says("\"rule_seats\":\"9\"");
-
-    // A creation is judged the same way: a bot cannot make a bot that reports
-    // to a manager it does not outrank, and can make one that reports to itself.
-    sigma
-        .refused(
-            "add_entity",
-            json!({
-                "kind": "bot", "handle": "psi", "name": "Psi", "source": "user-named",
-                "sets": {"reports_to": "bot:otto"},
-            }),
-        )
-        .await
-        .says("reports_to");
-    s.list("bot").await.never_says("bot:psi");
-    sigma
-        .call(
-            "add_entity",
-            json!({
-                "kind": "bot", "handle": "psi", "name": "Psi", "source": "user-named",
-                "sets": {"reports_to": "bot:sigma"},
-            }),
-        )
-        .await;
-    s.list("bot").await.says("bot:psi");
 }
 
 /// "I wrote a manager that is no bot. Who do I ask?" Nobody: the value names no

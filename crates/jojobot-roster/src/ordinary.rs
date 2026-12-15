@@ -1070,7 +1070,6 @@ pub const ORDINARY: &[&str] = &[
     "challenge:abcd",
     "challenge:made-by-hand",
     "challenge:nothing",
-    "challenge:renamed",
     "voucher:boot-as-patty",
     "voucher:nothing",
     "voucher:one",
