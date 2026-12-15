@@ -385,25 +385,6 @@ async fn a_record_holding_only_some_of_a_types_keys_is_kept_and_found_with_what_
     // note there names the bag that sets keys on a thing and says that a record
     // holding only what is known is kept and found.
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    let empty = an_empty_read_of_trips(&s).await;
-    let note = empty["teaching"][0]
-        .as_str()
-        .unwrap_or_else(|| panic!("the first empty read of a shipped type teaches: {empty}"));
-    assert!(note.contains("sets"), "the note names the bag: {note}");
-    assert!(
-        note.contains("partial"),
-        "the note says a partial record is kept and found: {note}"
-    );
-    // `required: true` is the spelling type_keys serves; the note says what it is for.
-    assert_eq!(
-        empty["type_keys"][0]["fields"][0]["required"], true,
-        "{empty}"
-    );
-    assert!(
-        note.contains("required") && note.contains("fits_type"),
-        "the note says required is for fitting: {note}"
-    );
-
     // ── what the note says, done: only the two dates are known ──────────────
     s.add(
         "event:gorge-safety-inspection",

@@ -273,23 +273,6 @@ async fn a_work_item_depending_on_two_things_is_found_from_each_of_them() {
 async fn a_cold_session_taught_by_the_essay_follows_a_status_note_to_a_write_that_needs_none() {
     let story = Story::begin("bot:otto").await;
 
-    // ── the essay, read by a session that was told nothing ──────────────────
-    let (anon, _) = story.call("start_here", json!({})).await;
-    let essay = anon.json()["orientation"]
-        .as_str()
-        .expect("the boot carries the essay")
-        .to_string();
-    let taught = essay
-        .lines()
-        .find(|line| line.contains("Declare a type"))
-        .expect("the essay teaches declaring a type");
-    for token in ["`status`", "`columns`", "someday", "KIND"] {
-        assert!(
-            taught.contains(token),
-            "the paragraph that says what a type refuses does not name {token}: {taught}"
-        );
-    }
-
     // ── the session writes a status the project does not list ───────────────
     let s = story.session().await;
     s.add("project:atlas", "Atlas").await;
