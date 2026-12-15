@@ -423,7 +423,7 @@ impl Seam {
     ) {
         let (mut held, hold) = self.lock_mut("apply");
         for event in events {
-            if let Err(error) = held.projection.ledger.apply(event) {
+            if let Err(error) = held.projection.apply_ledger(event) {
                 // The events were built from this state, so this does not happen;
                 // the log holds them and a restart replays them the same way.
                 tracing::error!(%error, "a committed ledger event could not be applied");
@@ -752,7 +752,7 @@ impl Seam {
         marks: Option<sql::Pool>,
     ) -> Result<Arc<Self>, LedgerError> {
         let crate::log_snapshot::Boot {
-            state: mut booted,
+            state: booted,
             position,
             claims_applied,
             claims_unreadable,
@@ -762,8 +762,9 @@ impl Seam {
         } = Box::pin(crate::log_snapshot::boot(&*store))
             .await
             .map_err(refused)?;
-        // The pilot's ledger takes its boot image once and follows its own cursor.
-        let teaching = std::mem::take(&mut booted.teaching);
+        // The teaching ledger takes a copy and follows its own cursor. The seam keeps the
+        // family too, because a snapshot is taken from this State and holds every family.
+        let teaching = booted.teaching.clone();
         // **The import is known from its event**: a State restored from a snapshot that covers
         // it holds the completed import, and a replay reads the event.
         let claims_import = claims_import_batch || booted.claims.import_completed();
@@ -800,6 +801,50 @@ impl Seam {
             .lock()
             .expect("the teaching half is not poisoned")
             .take()
+    }
+
+    /// Whether the State has applied every batch through `head`, and no commit of unknown
+    /// outcome may have left it behind.
+    pub(crate) fn holds_through(&self, head: Position) -> bool {
+        let (held, _hold) = self.lock("holds_through");
+        !held.behind && held.applied >= head
+    }
+
+    /// **The State as a snapshot stores it**, and the position it is whole at. It is encoded
+    /// where it stands, so no second State is made.
+    ///
+    /// A State that may have missed a batch, or whose claims stopped at a member this build
+    /// cannot read, is refused: a boot that restored it would serve claims the log has moved
+    /// past.
+    ///
+    /// ⚠️ It holds the lock while it encodes, and every write waits for that time.
+    pub(crate) fn encoded(&self) -> Result<(Vec<u8>, Position), jojobot_domain::log::LogError> {
+        let refuse = |why: String| Err(jojobot_domain::log::LogError::Store(why));
+        let (held, _hold) = self.lock("snapshot");
+        if held.behind {
+            return refuse("no snapshot is taken while the State is behind the log".into());
+        }
+        if let Some(why) = &held.claims_unreadable {
+            tracing::warn!(
+                reason = %why,
+                "NO SNAPSHOT TAKEN — a claims member of the log cannot be read by this build"
+            );
+            return refuse(format!(
+                "no snapshot is taken while a claims member is unreadable: {why}"
+            ));
+        }
+        let began = Instant::now();
+        match serde_json::to_vec(&held.projection) {
+            Ok(blob) => {
+                tracing::info!(
+                    encoded_bytes = blob.len(),
+                    held_ms = began.elapsed().as_millis() as u64,
+                    "served State encoded"
+                );
+                Ok((blob, held.applied))
+            }
+            Err(error) => refuse(error.to_string()),
+        }
     }
 
     /// What the boot that opened the seam did.
@@ -854,11 +899,18 @@ impl Seam {
                 // cannot be read does NOT fail the seam: every write that spends a
                 // request id needs the ledgers, and the claims can catch up later.
                 let mut claims = Vec::new();
+                let mut teachings = Vec::new();
                 let mut families = Vec::new();
                 let mut family_positions = Vec::new();
                 let mut unreadable_claim = None;
                 for (index, member) in batch.members().iter().enumerate() {
                     let Some(event) = codec::decode_own(member).map_err(unreadable)? else {
+                        if let Some(event) = crate::teaching_log::codec::decode_own(member)
+                            .map_err(|error| LedgerError::Store(error.to_string()))?
+                        {
+                            teachings.push(event);
+                            continue;
+                        }
                         if let Some(member) = crate::family_codec::decode_member(member)
                             .map_err(|error| LedgerError::Store(error.to_string()))?
                         {
@@ -878,8 +930,7 @@ impl Seam {
                         continue;
                     };
                     held.projection
-                        .ledger
-                        .apply(&event)
+                        .apply_ledger(&event)
                         .map_err(|error| LedgerError::Store(error.to_string()))?;
                     held.caught_up_members += 1;
                 }
@@ -890,6 +941,10 @@ impl Seam {
                     held.projection
                         .apply(member, position)
                         .map_err(|error| LedgerError::Store(error.to_string()))?;
+                }
+                // Not counted below: no write is decided over the teaching family.
+                for event in &teachings {
+                    held.projection.teaching.apply(event);
                 }
                 held.caught_up_members += (claims.len() + families.len()) as u64;
                 // A claims member that could not be read moved the head with no

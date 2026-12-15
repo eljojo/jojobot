@@ -1120,7 +1120,26 @@ fn second_boot(state: Scratch) -> Scratch {
     record(&second_boot_line(server_peak, store_peak, after_boot));
     record(&event_log_boot_line(&run.log_boot()));
     record_phase_table("warm boot", spawned, &run.seen, &boot);
-    run.stopped().0
+    let (state, seen) = run.stopped();
+    record_encodes("second boot", &seen);
+    state
+}
+
+/// **How long each snapshot held the State**, which is how long a write waits, read from
+/// everything the server said up to its stop: the served State is encoded while it serves or
+/// as it stops, never before the ready line. Answers how many there were.
+fn record_encodes(when: &str, seen: &[String]) -> usize {
+    let encodes: Vec<&str> = seen
+        .iter()
+        .filter_map(|line| {
+            line.find("encoded_bytes=")
+                .map(|from| line[from..].trim_end())
+        })
+        .collect();
+    for encode in &encodes {
+        record(&format!("memory-report {when} snapshot: {encode}"));
+    }
+    encodes.len()
 }
 
 /// **The line for the boot with no usable snapshot**: the import is done and the
@@ -1531,7 +1550,8 @@ async fn the_servers_memory_after_a_replayed_day() {
     // deploy of the next release makes, and the day runs on it. These two boots and the
     // day, not the import boot, are the bound's.
     let (server_peak, store_peak) = (boot.server_peak, boot.store_peak);
-    let (prepared, _) = boot.run.stopped();
+    let (prepared, seen) = boot.run.stopped();
+    record_encodes("first boot", &seen);
     // **The claims State at the import**, kept for the snapshot proof at the end: the day's
     // real writes change the State, and the proof publishes it before and after.
     let claims_at_the_import = claims_state_bytes(&prepared).await;
@@ -1567,7 +1587,11 @@ async fn the_servers_memory_after_a_replayed_day() {
         .filter_map(memory_of_pid)
         .map(|memory| memory.resident)
         .sum();
-    let (state, _) = served.stopped();
+    let (state, seen) = served.stopped();
+    assert!(
+        record_encodes("day", &seen) > 0,
+        "the day ended with no line that says how long a snapshot held the State"
+    );
     let shape_after = shape_of(&state).await;
     record(&shape_line("after the day", &shape_after));
     let claims_after = shape_after.claims;

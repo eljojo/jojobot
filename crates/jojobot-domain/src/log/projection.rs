@@ -152,10 +152,7 @@ impl State {
     pub fn apply(&mut self, member: &Member, position: super::Position) -> Result<(), ApplyError> {
         match member {
             Member::Teaching(event) => self.teaching.apply(event),
-            Member::Ledger(event) => {
-                self.ledger.apply(event)?;
-                self.ledger_seen = true;
-            }
+            Member::Ledger(event) => self.apply_ledger(event)?,
             Member::Mail(event) => self.mail.apply_in_run(
                 &event.payload,
                 event.run.as_ref().map(|run| run.0.as_str()),
@@ -163,6 +160,16 @@ impl State {
             )?,
             Member::Sessions(event) => self.sessions.apply(&event.payload)?,
         }
+        Ok(())
+    }
+
+    /// Apply one ledger event and note that the log holds one.
+    pub fn apply_ledger(
+        &mut self,
+        event: &LedgerEvent,
+    ) -> Result<(), crate::request::events::MissingPart> {
+        self.ledger.apply(event)?;
+        self.ledger_seen = true;
         Ok(())
     }
 

@@ -46,11 +46,23 @@ fn at(second: i64) -> jiff::Timestamp {
     jiff::Timestamp::from_second(second).unwrap()
 }
 
+/// A writer that serves the State of `log`, as the serving process does.
+async fn serving(log: &(impl LogStore + Clone + 'static)) -> Writer {
+    let writer = Writer::default();
+    writer.hold_seam(
+        crate::ledger_seam::Seam::over(Arc::new(log.clone()))
+            .await
+            .unwrap(),
+    );
+    writer
+}
+
 /// A keeper opened as the serving boot opens it: from what a boot of the log restored.
 async fn keeper(log: &InMemoryLog, cadence: Cadence) -> SnapshotKeeper {
     let report = crate::log_snapshot::boot(log).await.unwrap().report;
     SnapshotKeeper::open(
         Arc::new(log.clone()),
+        serving(log).await,
         cadence,
         crate::log_snapshot::credited(&report),
     )
@@ -186,6 +198,7 @@ async fn a_snapshot_the_boot_replaces_is_coverage() {
     );
     let restarted = SnapshotKeeper::open(
         Arc::new(log.clone()),
+        serving(&log).await,
         SMALL,
         crate::log_snapshot::credited(&boot.report),
     )
@@ -371,6 +384,8 @@ async fn the_writer_refuses_work_from_the_moment_the_final_operation_is_queued()
 struct Publications {
     log: InMemoryLog,
     count: Arc<std::sync::atomic::AtomicUsize>,
+    /// The reads that ask the log for batches.
+    reads: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Publications {
@@ -390,7 +405,12 @@ impl LogStore for Publications {
     }
 
     async fn read_from(&self, from: Position, bound: usize) -> Result<Vec<SealedBatch>, LogError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.log.read_from(from, bound).await
+    }
+
+    async fn checksum_ending_at(&self, position: Position) -> Result<Option<[u8; 32]>, LogError> {
+        self.log.checksum_ending_at(position).await
     }
 
     async fn load_snapshot(
@@ -412,9 +432,14 @@ impl LogStore for Publications {
 #[tokio::test]
 async fn publications_follow_ten_thousand_events_and_not_elapsed_time() {
     let log = Publications::default();
-    let keeper = SnapshotKeeper::open(Arc::new(log.clone()), CADENCE, Position(0))
-        .await
-        .unwrap();
+    let keeper = SnapshotKeeper::open(
+        Arc::new(log.clone()),
+        serving(&log).await,
+        CADENCE,
+        Position(0),
+    )
+    .await
+    .unwrap();
     let t0 = Instant::now();
     let head = append(&log.log, "alpha", 9_999).await;
     keeper.keep(head, t0, at(1)).await.unwrap();
@@ -454,6 +479,7 @@ async fn publications_cover_a_full_replay_and_the_writers_orderly_stop() {
 
     let keeper = SnapshotKeeper::open(
         Arc::new(log.clone()),
+        serving(&log).await,
         CADENCE,
         crate::log_snapshot::credited(&restored.report),
     )
@@ -469,4 +495,133 @@ async fn publications_cover_a_full_replay_and_the_writers_orderly_stop() {
         log.load_snapshot().await.unwrap().unwrap().covered_position,
         head
     );
+}
+
+/// A committed request of the ledger family, under `id`.
+fn committed(id: &str) -> jojobot_domain::request::events::LedgerEvent {
+    use jojobot_domain::log::{ObjectId, RequestId};
+    use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
+    LedgerEvent::RequestCommitted(Commit {
+        request: Request {
+            key: RequestKey {
+                actor: ObjectId("alpha".into()),
+                id: RequestId(id.into()),
+                generation: 1,
+            },
+            verb: "capture".into(),
+            digest: "alpha".into(),
+        },
+        landed: "{}".into(),
+        receipt: None,
+        written_at: jiff::Timestamp::UNIX_EPOCH,
+        expires_at: at(10_000),
+    })
+}
+
+/// **A snapshot is the State the process serves, and no batch is read to take it.** The log
+/// holds a teaching batch, which its own ledger appends, and a write that went through the
+/// State after it. The next boot restores both and has no tail to replay.
+#[tokio::test]
+async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() {
+    let log = Publications::default();
+    let writer = serving(&log).await;
+    let keeper = SnapshotKeeper::open(Arc::new(log.clone()), writer.clone(), SMALL, Position(0))
+        .await
+        .unwrap();
+    append(&log.log, "homer", 1).await;
+    let seam = writer.seam().unwrap();
+    seam.submit(vec![committed("beta")], Vec::new(), at(1))
+        .await
+        .unwrap();
+    let head = Position(2);
+
+    let before = log.reads.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(keeper.flush(head, at(2)).await.unwrap(), Some(head));
+    assert_eq!(
+        log.reads.load(std::sync::atomic::Ordering::SeqCst),
+        before,
+        "a batch was read to take a snapshot of a State that holds the whole log"
+    );
+
+    let boot = crate::log_snapshot::boot(&log).await.unwrap();
+    assert!(boot.report.from_snapshot);
+    assert_eq!(boot.report.tail_batches, 0);
+    assert!(
+        boot.state
+            .teaching
+            .has_contact(&RunId("homer-0".into()), "claims"),
+        "the snapshot lost the teaching family"
+    );
+    assert!(
+        boot.state.ledger_seen,
+        "the snapshot does not say the log holds a ledger event"
+    );
+}
+
+/// **The State a process serves is the State a replay of its log builds**, so the snapshot a
+/// boot starts from is the same whichever of the two it was taken from. The writes go through
+/// the verbs of each family.
+#[tokio::test]
+async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
+    use jojobot_domain::mailbox::MailboxName;
+    use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
+
+    let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;
+    let log = world.log().clone();
+    let homer = EntityId("person:homer".into());
+    world
+        .writes
+        .add_entity(NewEntity::new(homer.clone(), "Homer", "fixture"))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    append(&log, "marge", 2).await;
+    let name = MailboxName("homer".into());
+    world
+        .mail
+        .create_mailbox(&name, &homer, None)
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    world
+        .writes
+        .capture(NewFact::about(
+            homer.clone(),
+            "a kettle".to_string(),
+            jiff::civil::date(2026, 9, 1),
+        ))
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let seam = world.writer().seam().unwrap();
+    seam.submit(vec![committed("gamma")], Vec::new(), at(1))
+        .await
+        .unwrap();
+
+    let (blob, covered) = seam.encoded().unwrap();
+    log.replace_snapshot(None);
+    let replayed = crate::log_snapshot::boot(&log).await.unwrap();
+    assert!(
+        !replayed.report.from_snapshot,
+        "the control is a full replay"
+    );
+    assert_eq!(covered, replayed.position);
+    let served: serde_json::Value = serde_json::from_slice(&blob).unwrap();
+    let replayed = serde_json::to_value(&replayed.state).unwrap();
+    let differing: Vec<_> = [
+        "teaching",
+        "ledger",
+        "claims",
+        "mail",
+        "sessions",
+        "ledger_seen",
+    ]
+    .into_iter()
+    .filter(|family| served[family] != replayed[family])
+    .collect();
+    assert!(differing.is_empty(), "these families differ: {differing:?}");
+    assert_eq!(served, replayed);
 }

@@ -4,7 +4,9 @@
 use jojobot_domain::log::projection::{Member, State};
 use jojobot_domain::log::{LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
+use crate::ledger_seam::Seam;
 use crate::{ledger_log::codec as ledger, teaching_log::codec as teaching};
 
 include!(concat!(env!("OUT_DIR"), "/snapshot_shape.rs"));
@@ -339,14 +341,6 @@ fn apply(boot: &mut Boot, batch: &SealedBatch) -> Result<(), LogError> {
 /// Restore a compatible whole State, or replay from zero when it is disposable.
 /// **A boot that cannot use the snapshot the log holds says so and is counted.**
 pub async fn boot(log: &dyn LogStore) -> Result<Boot, LogError> {
-    replay(log, true).await
-}
-
-/// The replay a boot makes, and the one a snapshot is taken from. **Only a boot
-/// reports a skipped snapshot**: taking a snapshot reads the State the same way and
-/// is not a boot, so it must not warn that the boot replayed the log, and the boots
-/// the scrape counts are the boots the process made.
-async fn replay(log: &dyn LogStore, report_skip: bool) -> Result<Boot, LogError> {
     let began = std::time::Instant::now();
     let validity = log.validity().await?;
     // The skip is reported once the replay is done: whether the log held any history
@@ -355,7 +349,7 @@ async fn replay(log: &dyn LogStore, report_skip: bool) -> Result<Boot, LogError>
     let (mut boot, from_snapshot) = match restored(log, &validity).await? {
         Ok(boot) => (boot, true),
         Err(skip) => {
-            skip_to_report = report_skip.then_some(skip);
+            skip_to_report = Some(skip);
             (Boot::empty(), false)
         }
     };
@@ -379,12 +373,16 @@ async fn replay(log: &dyn LogStore, report_skip: bool) -> Result<Boot, LogError>
                 total_ms = began.elapsed().as_millis() as u64,
                 "event log boot"
             );
-            if report_skip
-                && !from_snapshot
-                && boot.position != Position(0)
-                && boot.claims_unreadable.is_none()
-            {
-                match publish(log, validity, &boot, jiff::Timestamp::now()).await {
+            // A State whose claims stopped at a member this build cannot read is not
+            // published as the State of the whole log.
+            if !from_snapshot && boot.position != Position(0) && boot.claims_unreadable.is_none() {
+                let (position, checksum) = (boot.position, boot.batch_checksum);
+                let now = jiff::Timestamp::now();
+                let published = match serde_json::to_vec(&boot.state) {
+                    Ok(blob) => publish(log, validity, blob, position, checksum, now).await,
+                    Err(error) => Err(unreadable(error)),
+                };
+                match published {
                     Ok(position) => boot.report.published_at = position.0,
                     Err(error) => {
                         tracing::warn!(%error, "no snapshot after replay; the boot uses the replayed State")
@@ -402,50 +400,67 @@ async fn replay(log: &dyn LogStore, report_skip: bool) -> Result<Boot, LogError>
     }
 }
 
-/// Capture every family at one completed position; later appends stay in the tail.
-/// Publication checks the generation again atomically in the backend. Returns the
-/// position the snapshot covers.
-pub async fn take_snapshot(log: &dyn LogStore, at: jiff::Timestamp) -> Result<Position, LogError> {
+/// **Publish the State the process serves** as the snapshot of the log, and answer the
+/// position it covers. It replays nothing and reads no batch: the State is whole at the last
+/// batch it applied, and later appends stay in the tail. Publication checks the generation
+/// again atomically in the backend.
+pub(crate) async fn take(
+    log: &dyn LogStore,
+    seam: Arc<Seam>,
+    at: jiff::Timestamp,
+) -> Result<Position, LogError> {
+    // Read first, so a generation that moves while the State is encoded refuses the result.
     let validity = log.validity().await?;
-    let boot = replay(log, false).await?;
-    publish(log, validity, &boot, at).await
+    // Off the executor: the State of a served log takes a long time to encode.
+    let (blob, covered) = tokio::task::spawn_blocking(move || seam.encoded())
+        .await
+        .map_err(unreadable)??;
+    let checksum = match covered {
+        Position(0) => [0; 32],
+        covered => log
+            .checksum_ending_at(covered)
+            .await?
+            .ok_or_else(|| LogError::Store(format!("no batch of the log ends at {}", covered.0)))?,
+    };
+    publish(log, validity, blob, covered, checksum, at).await
+}
+
+/// Leave a snapshot on a log no process serves, for a case: the log is opened as a process
+/// opens it, and the State that opening holds is published.
+#[cfg(any(test, feature = "testing"))]
+pub async fn take_snapshot(
+    log: &(impl LogStore + Clone + 'static),
+    at: jiff::Timestamp,
+) -> Result<Position, LogError> {
+    let seam = Seam::over(Arc::new(log.clone()))
+        .await
+        .map_err(unreadable)?;
+    take(log, seam, at).await
 }
 
 async fn publish(
     log: &dyn LogStore,
     validity: Validity,
-    boot: &Boot,
+    blob: Vec<u8>,
+    covered_position: Position,
+    batch_checksum: [u8; 32],
     at: jiff::Timestamp,
 ) -> Result<Position, LogError> {
-    // **A snapshot never leaves a claims member out.** A State whose claims stopped at a member
-    // this build cannot read would be published as the State of the whole log, and a boot that
-    // restored it would serve claims the log has moved past. Nothing is published; the boot of
-    // such a log replays from the last snapshot it can use, as it does without this change.
-    if let Some(why) = &boot.claims_unreadable {
-        tracing::warn!(
-            reason = %why,
-            "NO SNAPSHOT TAKEN — a claims member of the log cannot be read by this build"
-        );
-        return Err(LogError::Store(format!(
-            "no snapshot is taken while a claims member is unreadable: {why}"
-        )));
-    }
-    let blob = serde_json::to_vec(&boot.state).map_err(unreadable)?;
     let snapshot = ValidatedSnapshot {
         snapshot_format_version: FORMAT,
         projection_version: PROJECTION_FINGERPRINT,
         log_identity: validity.log_identity,
         representation_epoch: validity.representation_epoch,
         erasure_epoch: validity.erasure_epoch,
-        covered_position: boot.position,
-        batch_checksum: boot.batch_checksum,
+        covered_position,
+        batch_checksum,
         created_at: at,
         checksum: Sha256::digest(&blob).into(),
         serialized_length: blob.len() as u64,
         blob,
     };
     log.store_snapshot(&snapshot).await?;
-    Ok(snapshot.covered_position)
+    Ok(covered_position)
 }
 
 #[cfg(test)]

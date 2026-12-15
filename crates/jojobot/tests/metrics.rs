@@ -116,7 +116,7 @@ fn has(
 }
 
 /// The values the `site` label of the seam lock histograms can take.
-const SEAM_SITES: [&str; 31] = [
+const SEAM_SITES: [&str; 33] = [
     "admit_behind",
     "admit_check",
     "admit_import",
@@ -138,6 +138,7 @@ const SEAM_SITES: [&str; 31] = [
     "conflict_after",
     "conflict_before",
     "family_lend",
+    "holds_through",
     "import_check",
     "import_plan",
     "ledger_read",
@@ -146,6 +147,7 @@ const SEAM_SITES: [&str; 31] = [
     "served_read",
     "session_mark",
     "settle",
+    "snapshot",
     "spend_id",
     "staged_unknown",
 ];

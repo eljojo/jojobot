@@ -68,7 +68,7 @@ pub async fn serving_kept(
         crate::log_snapshot::credited(seam.boot_report())
     });
     let snapshots = Arc::new(
-        crate::snapshot_keeper::ServingSnapshots::open(log.clone(), covered)
+        crate::snapshot_keeper::ServingSnapshots::open(log.clone(), writer.clone(), covered)
             .await
             .map_err(unavailable)?,
     );

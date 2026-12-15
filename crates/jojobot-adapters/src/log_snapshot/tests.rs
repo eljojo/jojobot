@@ -818,7 +818,10 @@ async fn snapshot_publication_failure_keeps_the_replayed_boot() {
     };
     prefix(&log, "homer").await;
     tail(&log).await;
-    let expected = replay(&log, false).await.unwrap();
+    let mut expected = Boot::empty();
+    for batch in log.read_from(Position(0), 256).await.unwrap() {
+        apply(&mut expected, &batch).unwrap();
+    }
     let captured = crate::log_capture::Captured::default();
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)

@@ -1,18 +1,18 @@
 //! **When the serving process takes a snapshot of the log's State.** The design
 //! (event log, section 7) names three moments: after a full replay or family
 //! import, after [`CADENCE`] events, and on an orderly shutdown with writes not
-//! yet covered. The snapshot itself is
-//! [`take_snapshot`]: it rebuilds the State from the log's newest valid snapshot
-//! plus its tail, so the view is coherent at one position. Periodic work does not
-//! hold the writer's queue; the shutdown snapshot is its last job. This type only
-//! decides when to call it. The numbers are engineering defaults to measure, not settings.
+//! yet covered. A snapshot is the State the process serves, encoded where it stands, and
+//! that State is coherent at the last batch it applied. A State that has not read the log
+//! to its head reads the rest first, as a job of the writer. The shutdown snapshot is the
+//! writer's last job. This type only decides when to take one. The numbers are engineering
+//! defaults to measure, not settings.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jojobot_domain::log::{LogError, LogStore, Position};
 
-use crate::log_snapshot::take_snapshot;
+use crate::writer::Writer;
 
 /// How much unsnapshotted work makes a snapshot due.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +36,8 @@ struct Kept {
 
 pub struct SnapshotKeeper {
     log: Arc<dyn LogStore>,
+    /// The writer whose State a snapshot is taken from.
+    writer: Writer,
     cadence: Cadence,
     kept: Mutex<Kept>,
 }
@@ -47,11 +49,13 @@ impl SnapshotKeeper {
     /// A full replay whose snapshot publication failed earns zero coverage.
     pub async fn open(
         log: Arc<dyn LogStore>,
+        writer: Writer,
         cadence: Cadence,
         covered: Position,
     ) -> Result<Self, LogError> {
         Ok(Self {
             log,
+            writer,
             cadence,
             kept: Mutex::new(Kept { covered }),
         })
@@ -86,7 +90,7 @@ impl SnapshotKeeper {
         at: jiff::Timestamp,
     ) -> Result<Option<Position>, LogError> {
         match self.due(head, now) {
-            Some(_) => self.take(at).await.map(Some),
+            Some(_) => self.take(head, at).await.map(Some),
             None => Ok(None),
         }
     }
@@ -101,7 +105,7 @@ impl SnapshotKeeper {
         if head <= self.covered() {
             return Ok(None);
         }
-        self.take(at).await.map(Some)
+        self.take(head, at).await.map(Some)
     }
 
     /// **Keep the log's snapshot while the process serves.** A tick asks whether
@@ -134,8 +138,22 @@ impl SnapshotKeeper {
         }
     }
 
-    async fn take(&self, at: jiff::Timestamp) -> Result<Position, LogError> {
-        let covered = take_snapshot(self.log.as_ref(), at).await?;
+    async fn take(&self, head: Position, at: jiff::Timestamp) -> Result<Position, LogError> {
+        let unavailable = |why: String| LogError::Store(why);
+        let seam = self
+            .writer
+            .seam()
+            .ok_or_else(|| unavailable("the writer holds no State".into()))?;
+        // The teaching ledger appends to the log itself, and the State reads its batches at
+        // the next write. Only a job of the writer may read them in.
+        if !seam.holds_through(head) {
+            let behind = seam.clone();
+            self.writer
+                .run(async move { behind.catch_up().await })
+                .await
+                .map_err(|error| unavailable(error.to_string()))?;
+        }
+        let covered = crate::log_snapshot::take(self.log.as_ref(), seam, at).await?;
         let mut kept = self.kept.lock().expect("the keeper is not poisoned");
         kept.covered = kept.covered.max(covered);
         Ok(covered)
@@ -155,9 +173,10 @@ pub struct ServingSnapshots {
 impl ServingSnapshots {
     pub async fn open(
         log: Arc<crate::writer_log::WriterLog>,
+        writer: Writer,
         covered: Position,
     ) -> Result<Self, LogError> {
-        let keeper = SnapshotKeeper::open(log.clone(), CADENCE, covered).await?;
+        let keeper = SnapshotKeeper::open(log.clone(), writer, CADENCE, covered).await?;
         Ok(Self { keeper, log })
     }
 

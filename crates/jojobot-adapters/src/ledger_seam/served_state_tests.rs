@@ -106,6 +106,8 @@ fn every_seam_acquisition_names_its_own_site() {
             ("submit_attempts", "conflict_before"),
             ("submit_attempts", "conflict_after"),
             ("open", "boot_report"),
+            ("holds_through", "holds_through"),
+            ("encoded", "snapshot"),
             ("catch_up", "catch_up_reset"),
             ("catch_up", "catch_up_cursor"),
             ("catch_up", "catch_up_finish"),
