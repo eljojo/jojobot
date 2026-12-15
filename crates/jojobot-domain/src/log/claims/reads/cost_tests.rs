@@ -210,3 +210,45 @@ fn the_writers_of_a_thread_build_no_document_and_look_at_every_thing_once() {
         "one pass over the things, no document, and one entity built: the thread asked for"
     );
 }
+
+#[test]
+fn listing_by_kind_read_builds_stay_constant_when_the_world_doubles() {
+    use super::super::Reads;
+    let names = [
+        "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+        "lambda", "mu", "nu", "xi", "omicron", "pi", "rho",
+    ];
+    let mut costs = Vec::new();
+    for size in [8, 16] {
+        let mut state = State::default();
+        for (n, name) in names.iter().take(size + 1).enumerate() {
+            let kind = if n == 0 { "bot" } else { "thing" };
+            let id = format!("k{n}");
+            let handle = format!("{kind}:{name}");
+            apply_all(
+                &mut state,
+                [
+                    ClaimEvent::ObjectCreated {
+                        object: object(&id),
+                        body: body(kind, &handle),
+                    },
+                    ClaimEvent::AddressBound {
+                        object: object(&id),
+                        address: handle,
+                    },
+                ],
+            );
+        }
+        assert_eq!(state.listing().len(), size + 1);
+        State::reset_read_builds();
+        let listed = Reads::list_entities_from(&state, Some(EntityKind::BOT)).unwrap();
+        costs.push(State::read_builds());
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id.0, "bot:alpha");
+    }
+    assert_eq!(
+        costs[0], costs[1],
+        "kind listing builds only the requested kind"
+    );
+    assert!(costs.iter().all(|cost| *cost <= 1), "{costs:?}");
+}

@@ -871,11 +871,10 @@ impl Reads {
         state: &State,
         kind: Option<memory::EntityKind>,
     ) -> Result<Vec<Entity>, MemoryError> {
-        let mut listed: Vec<Entity> = state
-            .listing()
-            .into_iter()
-            .filter(|entity| kind.is_none_or(|kind| entity.kind == kind))
-            .collect();
+        let mut listed = match kind {
+            Some(kind) => state.listing_of_kind(kind),
+            None => state.listing(),
+        };
         let marked = |e: &Entity| {
             e.archived
                 .as_ref()

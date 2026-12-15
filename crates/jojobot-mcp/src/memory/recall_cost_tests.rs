@@ -456,3 +456,24 @@ fn record(text: &str) {
         .expect("the measures file");
     writeln!(file, "{text}").expect("the measures file takes the line");
 }
+
+#[tokio::test]
+async fn stale_working_on_read_builds_stay_constant_when_the_world_doubles() {
+    use jojobot_domain::log::claims::State;
+    let mut costs = Vec::new();
+    for size in [16, 32] {
+        let memory = Served::plain();
+        let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+        writing_as(&jojobot);
+        let world = seed(&memory, size).await;
+        State::reset_read_builds();
+        let stale = jojobot.stale_working_on_bots().await;
+        costs.push(State::read_builds());
+        assert_eq!(
+            stale.into_iter().map(|id| id.0).collect::<Vec<_>>(),
+            vec![world.held_bot]
+        );
+    }
+    assert_eq!(costs[0], costs[1], "stale working_on reads only its bots");
+    assert!(costs.iter().all(|cost| *cost <= BOTS * 4), "{costs:?}");
+}

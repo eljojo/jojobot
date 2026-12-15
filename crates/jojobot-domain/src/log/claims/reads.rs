@@ -194,6 +194,30 @@ impl State {
         self.listing_where()
     }
 
+    /// Read one kind's current spellings from the applied address index. Folded
+    /// names still need the rows folded into a selected survivor, across kinds.
+    pub fn listing_of_kind(&self, kind: memory::EntityKind) -> Vec<memory::Entity> {
+        let token = kind.as_token();
+        let selected: std::collections::BTreeSet<&ObjectId> = self
+            .addresses
+            .range(format!("{token}:")..format!("{token};"))
+            .filter(|(handle, object)| self.own_handle_str(object) == Some(handle.as_str()))
+            .map(|(_, object)| object)
+            .collect();
+        let mut needed = selected.clone();
+        for object in selected {
+            needed.extend(self.folded_under.get(object).into_iter().flatten());
+        }
+        self.named_rows(
+            needed
+                .into_iter()
+                .filter_map(|object| self.objects.get(object).map(|body| (object, body))),
+        )
+        .into_iter()
+        .filter(|entity| entity.kind == kind)
+        .collect()
+    }
+
     fn listing_where(&self) -> Vec<memory::Entity> {
         #[cfg(any(test, feature = "testing"))]
         LISTINGS_EXAMINED.with(|n| n.set(n.get() + 1));
