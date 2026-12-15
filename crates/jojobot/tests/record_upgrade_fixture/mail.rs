@@ -121,10 +121,8 @@ fn recording_keeps_the_first_failed_attempt_and_the_sent_control() {
     assert!(recorded_controls(&[failed.clone(), sent.clone()]));
     assert!(!recorded_controls(&[failed]));
     assert!(!recorded_controls(std::slice::from_ref(&sent)));
-    assert!(!recorded_controls(&[
-        (FAILED.into(), "pending".into(), 0),
-        sent
-    ]));
+    let untried = (FAILED.into(), "pending".into(), 0);
+    assert!(!recorded_controls(&[untried, sent]));
     assert!(!recorded_controls(&[
         (FAILED.into(), "sent".into(), 1),
         (SENT.into(), "pending".into(), 1)

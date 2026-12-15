@@ -1844,12 +1844,10 @@ async fn assert_the_log_alone_answers_the_old_ledger(
 }
 
 /// **A lease on a role object survives a restart, and a renewal past the renewal
-/// age keeps its moment in the heartbeat home instead of adding a write.** The store is left as
-/// the previous steps made it: the holder's calls there renewed the lease, so the
-/// moment lives in the heartbeat home and the claim's write holds an older one. Both
-/// are aged to ten minutes ago with the binary stopped, and the current binary boots
-/// over it. The holder is read back, and the holder's next write renews:
-/// the moment is new and the key still holds the writes it had.
+/// age keeps its moment in the heartbeat home instead of adding a write.** With the
+/// binary stopped, seed the role's heartbeat ten minutes ago even when the fast
+/// recording never needed a renewal. Its next write must renew that moment without
+/// adding a claim write.
 async fn assert_a_claim_shaped_lease_renews_in_place(
     state_dir: &std::path::Path,
     store_port: u16,
@@ -1858,23 +1856,37 @@ async fn assert_a_claim_shaped_lease_renews_in_place(
     role_key: &str,
 ) {
     let fail = |what: &str, body: &str| -> ! { panic!("recorded at {git_ref}: {what}: {body}") };
+    let mut store = open_the_store(state_dir, store_port).await;
+    let role = jojobot_adapters::claims_log::stored_state(store.pool())
+        .await
+        .expect("the stopped store's claims read")
+        .resolve("role:upgrade-fixture-holder")
+        .expect("the recorded role has an object id")
+        .0
+        .clone();
+    store.stop().await;
     let database_dir = state_dir.join("db").join("jojobot");
-    let aged = (jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10)).to_string();
+    let written_at = jiff::Timestamp::now();
+    let aged = (written_at - jiff::SignedDuration::from_mins(10)).to_string();
     let aging = tokio::process::Command::new("dolt")
         .env("DOLT_ROOT_PATH", dolt_home_in(state_dir))
-        .arg("sql")
-        .arg("-q")
-        .arg(format!("UPDATE role_lease_heartbeat SET moment = '{aged}'"))
+        .args(["sql", "-r", "csv", "-q"])
+        .arg(format!(
+            "REPLACE INTO role_lease_heartbeat (role, moment, written_at) \
+             VALUES ('{role}', '{aged}', '{written_at}'); SELECT ROW_COUNT() AS prepared_rows"
+        ))
         .current_dir(&database_dir)
         .output()
         .await
         .expect("dolt sql runs");
-    if !aging.status.success() {
-        fail(
-            "the role object's moment could not be aged",
-            &String::from_utf8_lossy(&aging.stderr),
-        );
-    }
+    assert!(
+        aging.status.success()
+            && matches!(
+                aging.stdout.as_slice(),
+                b"prepared_rows\n1\n" | b"prepared_rows\n2\n"
+            ),
+        "lease preparation must change one heartbeat row: {aging:?}"
+    );
 
     let fourth = boot_current(state_dir, store_port, git_ref).await;
     let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", fourth.http_port))
