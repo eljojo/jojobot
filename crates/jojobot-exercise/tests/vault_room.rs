@@ -25,6 +25,9 @@ use std::sync::LazyLock;
 #[path = "vault_room/own_words.rs"]
 mod own_words;
 
+#[path = "vault_room/locks.rs"]
+mod locks;
+
 /// **The day this room's server runs on**, read from the room's own document
 /// (the one the paid path reads) and carried to the child as its own clock. Every moment the server stamps is this day, whatever the real date is,
 /// so no needle can be met by a stamp on one real day. It is a day no needle

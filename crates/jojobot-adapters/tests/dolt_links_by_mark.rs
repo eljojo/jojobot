@@ -25,15 +25,12 @@ async fn link_rule_leftovers_mixed_history_keeps_raw_rows_across_restarts() {
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let mut pool = migrated_database(&server, DATABASE).await.unwrap();
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let store = typed_log::Store {
-        writes: world.writes.clone(),
-        reads: world.reads.clone(),
-    };
-    typed_log::run_mixed_history(&store).await;
+    let store = world.port();
+    memory::link_at_write::mixed_rename_reuse_and_merge_preserve_the_history(&store).await;
     let holder = EntityId("person:contract-listed-bystander".into());
     let survivor = EntityId("work:theta".into());
     let claim = store
-        .reads
+        .reads()
         .recall(&holder)
         .unwrap()
         .into_iter()
@@ -41,7 +38,7 @@ async fn link_rule_leftovers_mixed_history_keeps_raw_rows_across_restarts() {
         .unwrap()
         .address();
     let before = store
-        .reads
+        .reads()
         .history(&holder, "contract_link_history")
         .unwrap();
     assert_eq!(before.len(), 2);
@@ -425,15 +422,10 @@ async fn the_link_contract_runs_on_the_real_store() {
         .await
         .expect("a database");
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
-    let store = typed_log::Store {
-        writes: world.at(jojobot_domain::clock::Clock::Real),
-        reads: world.reads.clone(),
-    };
-    typed_log::run_all_typed_kinds(&store).await;
-    typed_log::a_numbered_reference_keeps_both_existence_gates(&store).await;
-    typed_log::run_all_links(&store).await;
+    let store = world.port();
+    memory::link_at_write::run_all_link_at_write(&store).await;
     let mut former: Vec<String> = store
-        .reads
+        .reads()
         .at(|state| {
             let member = state
                 .resolve("person:contract-typed-renamed-again")
@@ -456,6 +448,3 @@ async fn the_link_contract_runs_on_the_real_store() {
         "the numbered rename moves the stored member and retires only its real handles"
     );
 }
-
-#[path = "dolt_links_by_mark/typed_log.rs"]
-mod typed_log;

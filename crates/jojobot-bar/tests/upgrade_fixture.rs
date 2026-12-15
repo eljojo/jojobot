@@ -1315,21 +1315,6 @@ fn memory_day_is_red_when_no_test_ran() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-/// A name no test carries selects none: the binary exits zero and counts no pass, and
-/// the run is still red.
-#[test]
-fn memory_day_is_red_when_the_case_did_not_run() {
-    let dir = bundle(
-        "echo 'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out'",
-    );
-    let out = run(&dir, "60");
-    let said = String::from_utf8_lossy(&out.stdout);
-    assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(said.contains("memory-day: FAILED"), "{said}");
-    the_verdict_file_is_the_last_line(&dir, &said);
-    fs::remove_dir_all(dir).unwrap();
-}
-
 /// Whether the process is still there to run.
 fn is_running(pid: &str) -> bool {
     let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {

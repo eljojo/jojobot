@@ -3406,6 +3406,15 @@ fn the_canary_test_still_furnishes_live_rather_than_borrowing_the_cache() {
 #[tokio::test]
 async fn the_cached_year_reads_the_same_as_a_live_furnish() {
     let (_live_room, live) = furnished(Furnish::Live).await;
+    // **The room's server runs on the day the room gave it, and never on the wall
+    // clock.** `ping` says which day the server is acting out. A server on the real
+    // clock says none, so this fails on every day if the pin is missing.
+    assert_eq!(
+        live.stated_day().await.as_deref(),
+        Some(SERVER_DAY.as_str()),
+        "the server is not acting out the day the room gave it"
+    );
+
     let (_cached_room, cached) = furnished(Furnish::Cached).await;
 
     for (surface, label) in [(&live, "live"), (&cached, "cached")] {
@@ -4405,19 +4414,6 @@ async fn jobs_filed_under_the_operators_word_from_the_start_fail_no_lock() {
         },
     )
     .await;
-}
-
-/// **The room's server runs on the day the room gave it, and never on the wall
-/// clock.** `ping` says which day the server is acting out. A server on the real
-/// clock says none, so this fails on every day if the pin is missing.
-#[tokio::test]
-async fn the_rooms_server_runs_on_the_day_the_room_gave_it() {
-    let (_room, surface) = furnished(Furnish::Live).await;
-    assert_eq!(
-        surface.stated_day().await.as_deref(),
-        Some(SERVER_DAY.as_str()),
-        "the server is not acting out the day the room gave it"
-    );
 }
 
 /// **No needle of this room holds the day its server runs on.** A needle is

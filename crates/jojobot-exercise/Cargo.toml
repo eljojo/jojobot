@@ -207,10 +207,6 @@ name = "usage_limit_run"
 required-features = ["rooms"]
 
 [[test]]
-name = "vault_room_locks"
-required-features = ["rooms"]
-
-[[test]]
 name = "vault_room"
 required-features = ["rooms"]
 

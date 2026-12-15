@@ -59,17 +59,25 @@ fn window(when: When) -> &'static str {
 
 /// The sorted names of the test files under `tests/`, with their text.
 fn test_sources() -> Vec<(String, String)> {
-    let mut files: Vec<(String, String)> = std::fs::read_dir(tests_dir())
-        .expect("the tests directory must read")
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            if path.extension()? != "rs" {
-                return None;
+    let root = tests_dir();
+    let mut pending = vec![root.clone()];
+    let mut files = Vec::new();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir)
+            .expect("the tests directory must read")
+            .flatten()
+        {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let name = format!("tests/{}", path.strip_prefix(&root).unwrap().display());
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    files.push((name, text));
+                }
             }
-            let name = format!("tests/{}", path.file_name()?.to_str()?);
-            Some((name, std::fs::read_to_string(&path).ok()?))
-        })
-        .collect();
+        }
+    }
     files.sort();
     files
 }

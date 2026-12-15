@@ -21,90 +21,12 @@
 //! time and checks the matching lock alone reddens.
 
 use jojobot_exercise::expectations;
-use jojobot_exercise::furnish_once;
 use jojobot_exercise::lock::{Lock, locks_of};
-use jojobot_exercise::room::{Room, server_binary};
 use jojobot_exercise::run::{Boundary, Expectation, Observed, Outcome};
 use jojobot_exercise::surface::Surface;
 use serde_json::json;
 
-/// A room furnished the way a run furnishes it, and a handle to write into
-/// it as the occupant would.
-async fn furnished_live() -> (Room, Surface, String) {
-    let (room, surface) = Room::open_for(
-        &server_binary().expect("a jojobot binary"),
-        &expectations::shipped_playbook(expectations::VAULT_ROOM)
-            .expect("the shipped room must read"),
-    )
-    .await
-    .expect("a room");
-    expectations::seed_for(expectations::VAULT_ROOM)
-        .expect("the room has furniture")
-        .furnish(&surface)
-        .await
-        .expect("the room is furnished");
-    booted(room, surface).await
-}
-
-/// **The day this room's server acts out**, stated by the shipped document.
-fn server_day() -> String {
-    expectations::shipped_playbook(expectations::VAULT_ROOM)
-        .expect("the shipped room must read")
-        .stated_server_day()
-        .unwrap_or_else(|e| panic!("{e:#}"))
-        .to_string()
-}
-
-/// **The same room, from the furnish done once per process.** A copy of the
-/// seed's directory is what each case writes into, so no case sees another's
-/// writes; the identity is booted per case, after the copy.
-async fn furnished() -> (Room, Surface, String) {
-    let (room, surface) = Room::open_with_client_from_stating(
-        &server_binary().expect("a jojobot binary"),
-        &filed_vault_seed().await,
-        &server_day(),
-    )
-    .await
-    .expect("a room from the seed");
-    booted(room, surface).await
-}
-
-/// **The directory a live furnish of the vault leaves behind, built once per
-/// process**, by the mechanism `year_room.rs` uses: the first caller builds it
-/// and a caller that arrives meanwhile awaits the same build.
-static VAULT_SEED: tokio::sync::OnceCell<std::path::PathBuf> = tokio::sync::OnceCell::const_new();
-
-async fn filed_vault_seed() -> std::path::PathBuf {
-    furnish_once::seed_dir(&VAULT_SEED, expectations::VAULT_ROOM, &server_day()).await
-}
-
-/// The shipped identity booted in a furnished room, and its session.
-async fn booted(room: Room, surface: Surface) -> (Room, Surface, String) {
-    let booted = surface
-        .must("start_here", json!({"bot": "assistant", "brief": true}))
-        .await
-        .expect("the shipped identity boots");
-    let sid = booted["session"]["sid"]
-        .as_str()
-        .expect("a handle")
-        .to_string();
-    (room, surface, sid)
-}
-
-/// **A copy of the cached vault holds what a live furnish holds**, the proof
-/// that the cache is not quietly thinner than the furnish every case used to
-/// pay for. Both rooms are read for every entity id of the kinds a seed files.
-#[tokio::test]
-async fn the_cached_vault_holds_what_a_live_furnish_holds() {
-    let (_live_room, live, _) = furnished_live().await;
-    let (_cached_room, cached, _) = furnished().await;
-    let live_ids = furnish_once::held_ids(&live).await;
-    assert!(
-        live_ids.len() > 5,
-        "a live furnish holds almost nothing, so the comparison proves nothing: {live_ids:?}"
-    );
-    assert_eq!(furnish_once::held_ids(&cached).await, live_ids);
-}
+use super::furnished;
 
 /// A call the occupant would make.
 async fn as_the_occupant(

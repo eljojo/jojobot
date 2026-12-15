@@ -55,7 +55,7 @@
 //! Globex locks rewritten from the display name to the handle, proven by a
 //! freshly written control apiece (`tests/globex_lock.rs`); the later
 //! December piano lock, whose control already existed
-//! (`tests/vault_room_locks.rs`) and was simply never registered; and
+//! (`tests/vault_room/locks.rs`) and was simply never registered; and
 //! Hugo's own archived-reason lock, rewritten from the operator's exact
 //! words to a non-empty check and proven fresh (`tests/vault_room.rs`). The
 //! backlog now stands at 53 of 154, and every one of those 53 is a
@@ -931,7 +931,7 @@ pub const NEGATIVE_CONTROLS: &[NegativeControl<'static>] = &[
     NegativeControl {
         room: VAULT_ROOM,
         lock: "Phase 14 — later December: the piano's own loop does not carry the day of the party, so the one silence the operator did not actually let happen was not logged from the record that proves it",
-        file: "tests/vault_room_locks.rs",
+        file: "tests/vault_room/locks.rs",
         function: "the_party_piano_lock_reddens_when_the_party_check_in_was_never_logged",
         strength: Strength::Discriminating,
     },

@@ -9,6 +9,63 @@ use jojobot_domain::memory::{
     Provenance,
 };
 
+async fn add(
+    store: &jojobot_domain::log::claims::Writes,
+    new: NewEntity,
+) -> jojobot_domain::memory::Entity {
+    let id = new.id.clone();
+    let first = store
+        .add_entity(new.clone())
+        .await
+        .expect("add_entity should succeed");
+    let written = match first {
+        jojobot_domain::memory::Guarded::Blocked {
+            attempted,
+            candidates,
+        } if candidates
+            .iter()
+            .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
+        {
+            store
+                .add_entity(NewEntity {
+                    override_token: Some(jojobot_domain::memory::guard::override_token(
+                        &attempted,
+                        &candidates,
+                    )),
+                    override_reason: Some("a fixture of the same family".into()),
+                    ..new
+                })
+                .await
+                .expect("add_entity should succeed")
+                .written()
+        }
+        other => other.written(),
+    };
+    written.unwrap_or_else(|| panic!("the guard must not block {id}"))
+}
+
+fn state(mut fact: NewFact) -> NewFact {
+    fact.sets = fact.fields.keys().cloned().collect();
+    fact
+}
+
+async fn capture(
+    writes: &jojobot_domain::log::claims::Writes,
+    fact: NewFact,
+) -> jojobot_domain::memory::Fact {
+    writes
+        .capture(fact)
+        .await
+        .expect("capture should succeed")
+        .written()
+        .expect("the guard must not block the fixture")
+}
+
+fn state_patch(mut patch: FactPatch) -> FactPatch {
+    patch.sets = patch.fields.keys().cloned().collect();
+    patch
+}
+
 mod bare_merge;
 mod merge_numbering;
 
@@ -499,56 +556,7 @@ async fn a_dropped_thought_is_archived_by_the_capturing_session_in_the_real_stor
     )
     .serialised_by(memory.writer().serial());
     let reads = memory.reads();
-    async fn add(
-        store: &jojobot_domain::log::claims::Writes,
-        new: NewEntity,
-    ) -> jojobot_domain::memory::Entity {
-        let id = new.id.clone();
-        let first = store
-            .add_entity(new.clone())
-            .await
-            .expect("add_entity should succeed");
-        let written = match first {
-            jojobot_domain::memory::Guarded::Blocked {
-                attempted,
-                candidates,
-            } if candidates
-                .iter()
-                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
-            {
-                store
-                    .add_entity(NewEntity {
-                        override_token: Some(jojobot_domain::memory::guard::override_token(
-                            &attempted,
-                            &candidates,
-                        )),
-                        override_reason: Some("a fixture of the same family".into()),
-                        ..new
-                    })
-                    .await
-                    .expect("add_entity should succeed")
-                    .written()
-            }
-            other => other.written(),
-        };
-        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
-    }
 
-    fn state(mut fact: NewFact) -> NewFact {
-        fact.sets = fact.fields.keys().cloned().collect();
-        fact
-    }
-    async fn capture(
-        writes: &jojobot_domain::log::claims::Writes,
-        fact: NewFact,
-    ) -> jojobot_domain::memory::Fact {
-        writes
-            .capture(fact)
-            .await
-            .expect("capture should succeed")
-            .written()
-            .expect("the guard must not block the fixture")
-    }
     let bot = EntityId("bot:contract-drop-session".into());
     let object = EntityId("thing:contract-drop-session-object".into());
     add(
@@ -636,56 +644,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());
-    async fn add(
-        store: &jojobot_domain::log::claims::Writes,
-        new: NewEntity,
-    ) -> jojobot_domain::memory::Entity {
-        let id = new.id.clone();
-        let first = store
-            .add_entity(new.clone())
-            .await
-            .expect("add_entity should succeed");
-        let written = match first {
-            jojobot_domain::memory::Guarded::Blocked {
-                attempted,
-                candidates,
-            } if candidates
-                .iter()
-                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
-            {
-                store
-                    .add_entity(NewEntity {
-                        override_token: Some(jojobot_domain::memory::guard::override_token(
-                            &attempted,
-                            &candidates,
-                        )),
-                        override_reason: Some("a fixture of the same family".into()),
-                        ..new
-                    })
-                    .await
-                    .expect("add_entity should succeed")
-                    .written()
-            }
-            other => other.written(),
-        };
-        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
-    }
 
-    fn state(mut fact: NewFact) -> NewFact {
-        fact.sets = fact.fields.keys().cloned().collect();
-        fact
-    }
-    async fn capture(
-        writes: &jojobot_domain::log::claims::Writes,
-        fact: NewFact,
-    ) -> jojobot_domain::memory::Fact {
-        writes
-            .capture(fact)
-            .await
-            .expect("capture should succeed")
-            .written()
-            .expect("the guard must not block the fixture")
-    }
     let author = EntityId("bot:contract-nested-author".into());
     let middle = EntityId("bot:contract-nested-middle".into());
     let direct = EntityId("bot:contract-nested-direct".into());
@@ -792,40 +751,6 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
     )
     .serialised_by(memory.writer().serial());
     let reads = memory.reads();
-    async fn add(
-        store: &jojobot_domain::log::claims::Writes,
-        new: NewEntity,
-    ) -> jojobot_domain::memory::Entity {
-        let id = new.id.clone();
-        let first = store
-            .add_entity(new.clone())
-            .await
-            .expect("add_entity should succeed");
-        let written = match first {
-            jojobot_domain::memory::Guarded::Blocked {
-                attempted,
-                candidates,
-            } if candidates
-                .iter()
-                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
-            {
-                store
-                    .add_entity(NewEntity {
-                        override_token: Some(jojobot_domain::memory::guard::override_token(
-                            &attempted,
-                            &candidates,
-                        )),
-                        override_reason: Some("a fixture of the same family".into()),
-                        ..new
-                    })
-                    .await
-                    .expect("add_entity should succeed")
-                    .written()
-            }
-            other => other.written(),
-        };
-        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
-    }
 
     let folded = EntityId("bot:contract-identity-folded".into());
     let survivor = EntityId("bot:contract-identity-survivor".into());
@@ -903,60 +828,6 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());
-    async fn add(
-        store: &jojobot_domain::log::claims::Writes,
-        new: NewEntity,
-    ) -> jojobot_domain::memory::Entity {
-        let id = new.id.clone();
-        let first = store
-            .add_entity(new.clone())
-            .await
-            .expect("add_entity should succeed");
-        let written = match first {
-            jojobot_domain::memory::Guarded::Blocked {
-                attempted,
-                candidates,
-            } if candidates
-                .iter()
-                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
-            {
-                store
-                    .add_entity(NewEntity {
-                        override_token: Some(jojobot_domain::memory::guard::override_token(
-                            &attempted,
-                            &candidates,
-                        )),
-                        override_reason: Some("a fixture of the same family".into()),
-                        ..new
-                    })
-                    .await
-                    .expect("add_entity should succeed")
-                    .written()
-            }
-            other => other.written(),
-        };
-        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
-    }
-
-    fn state(mut fact: NewFact) -> NewFact {
-        fact.sets = fact.fields.keys().cloned().collect();
-        fact
-    }
-    async fn capture(
-        writes: &jojobot_domain::log::claims::Writes,
-        fact: NewFact,
-    ) -> jojobot_domain::memory::Fact {
-        writes
-            .capture(fact)
-            .await
-            .expect("capture should succeed")
-            .written()
-            .expect("the guard must not block the fixture")
-    }
-    fn state_patch(mut patch: FactPatch) -> FactPatch {
-        patch.sets = patch.fields.keys().cloned().collect();
-        patch
-    }
 
     let thread = EntityId("thread:contract-folded-filled".into());
     let filler = EntityId("bot:contract-folded-filler".into());
@@ -1046,60 +917,6 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());
-    async fn add(
-        store: &jojobot_domain::log::claims::Writes,
-        new: NewEntity,
-    ) -> jojobot_domain::memory::Entity {
-        let id = new.id.clone();
-        let first = store
-            .add_entity(new.clone())
-            .await
-            .expect("add_entity should succeed");
-        let written = match first {
-            jojobot_domain::memory::Guarded::Blocked {
-                attempted,
-                candidates,
-            } if candidates
-                .iter()
-                .all(|m| m.reason == jojobot_domain::memory::guard::MatchReason::SharedWord) =>
-            {
-                store
-                    .add_entity(NewEntity {
-                        override_token: Some(jojobot_domain::memory::guard::override_token(
-                            &attempted,
-                            &candidates,
-                        )),
-                        override_reason: Some("a fixture of the same family".into()),
-                        ..new
-                    })
-                    .await
-                    .expect("add_entity should succeed")
-                    .written()
-            }
-            other => other.written(),
-        };
-        written.unwrap_or_else(|| panic!("the guard must not block {id}"))
-    }
-
-    fn state(mut fact: NewFact) -> NewFact {
-        fact.sets = fact.fields.keys().cloned().collect();
-        fact
-    }
-    async fn capture(
-        writes: &jojobot_domain::log::claims::Writes,
-        fact: NewFact,
-    ) -> jojobot_domain::memory::Fact {
-        writes
-            .capture(fact)
-            .await
-            .expect("capture should succeed")
-            .written()
-            .expect("the guard must not block the fixture")
-    }
-    fn state_patch(mut patch: FactPatch) -> FactPatch {
-        patch.sets = patch.fields.keys().cloned().collect();
-        patch
-    }
 
     let [filler, boss, outsider] = [
         "bot:contract-stocker",

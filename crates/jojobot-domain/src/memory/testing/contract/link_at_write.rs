@@ -738,6 +738,11 @@ pub async fn a_declaration_replacement_and_key_removal_change_no_link(store: &Lo
 pub async fn run_all_link_at_write(store: &LogMemory) {
     super::typed_kinds::run_all_typed_kinds(store).await;
     super::typed_addresses::a_numbered_reference_keeps_both_existence_gates(store).await;
+    run_links(store).await;
+}
+
+/// The link-at-write leaves, without the numbered-address families.
+pub async fn run_links(store: &LogMemory) {
     a_handle_in_a_mixed_list_links_at_the_write_and_a_later_type_changes_nothing(store).await;
     a_link_in_a_mixed_list_follows_a_rename_of_its_target(store).await;
     an_edit_decides_links_at_the_write_as_a_capture_does(store).await;
