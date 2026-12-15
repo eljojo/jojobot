@@ -46,14 +46,22 @@ jojobot_domain::contract_parts!(complete tokio::test, log_searchable_contract_pa
     the_contract_holds_over_the_log_index_part_15 = 15,
 );
 
-/// Every searchable contract case holds on an independent log and index.
+/// Every retrieval case of the contract holds on an independent log and index.
+///
+/// A position with no retrieval case builds no index: the memory case there reads none, and
+/// `every_case_of_the_contract_holds_alone_over_the_log` runs it alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn every_searchable_case_holds_alone_over_the_log() {
+async fn every_retrieval_case_holds_alone_over_the_log() {
     use crate::testing::{log_harness::LogHarness, log_memory::LogMemory};
     let total = contract::case_count();
-    let names = contract::case_names();
-    let mut ran = 0usize;
-    for (i, name) in names.iter().enumerate().take(total) {
+    let retrieval = contract::searchable_case_count() - total;
+    let (mut ran, mut worlds) = (0usize, 0usize);
+    for i in 0..total {
+        let (from, to) = contract::part_bounds(retrieval, i, total);
+        if from == to {
+            continue;
+        }
+        worlds += 1;
         ran += tokio::spawn(async move {
             let world =
                 LogHarness::boot(&jojobot_domain::memory::owned::Provisions::default(), &[]).await;
@@ -67,12 +75,17 @@ async fn every_searchable_case_holds_alone_over_the_log() {
             .await
         })
         .await
-        .unwrap_or_else(|_| panic!("position {i}: {name} fails alone over the log"));
+        .unwrap_or_else(|_| {
+            panic!(
+                "position {i}: its memory case or retrieval case {from} fails alone over the log"
+            )
+        });
     }
+    assert_eq!(worlds, retrieval, "each retrieval case has its own world");
     assert_eq!(
         ran,
-        contract::searchable_case_count(),
-        "every searchable case ran once"
+        worlds + retrieval,
+        "each world runs its retrieval case and the memory case at its position"
     );
 }
 
