@@ -1059,7 +1059,6 @@ pub const ORDINANCES: &[&str] = &[
     "person:contract-typed-guest",
     "person:contract-typed-renamed",
     "person:contract-typed-renamed-again",
-    "thing:contract-typed-holder",
     "topic:contract-ordinances-named",
     "decision:contract-ordinance-named-curfew",
     "decision:contract-ordinance-named-parking",
