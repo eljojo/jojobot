@@ -1174,6 +1174,106 @@ async fn a6c_a_served_recall_selects_primary_and_alias_teachings_once() {
     assert_eq!(log.read_from(Position(0), 10).await.unwrap().len(), 1);
 }
 
+/// A log that counts every read of its tail, so a case can say how many reads
+/// one answered call made.
+#[derive(Default)]
+struct ReadCountingLog {
+    log: jojobot_domain::log::testing::InMemoryLog,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl ReadCountingLog {
+    fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl jojobot_domain::log::LogStore for ReadCountingLog {
+    async fn validity(
+        &self,
+    ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
+        self.log.validity().await
+    }
+
+    async fn append(
+        &self,
+        head: jojobot_domain::log::Position,
+        batch: &jojobot_domain::log::SealedBatch,
+    ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
+        self.log.append(head, batch).await
+    }
+
+    async fn read_from(
+        &self,
+        position: jojobot_domain::log::Position,
+        bound: usize,
+    ) -> Result<Vec<jojobot_domain::log::SealedBatch>, jojobot_domain::log::LogError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.log.read_from(position, bound).await
+    }
+
+    async fn load_snapshot(
+        &self,
+    ) -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
+        self.log.load_snapshot().await
+    }
+
+    async fn store_snapshot(
+        &self,
+        snapshot: &jojobot_domain::log::ValidatedSnapshot,
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.log.store_snapshot(snapshot).await
+    }
+}
+
+/// **An answered call that teaches nothing new runs no writer job and reads no
+/// log.** The first served recall teaches its notes. The same recall again finds
+/// every candidate already taught in memory, so it composes without the writer:
+/// a writer job there queues every answer behind unrelated writes, and its tail
+/// read is a store read on a path that holds the State in memory (decision log 292).
+#[tokio::test]
+async fn h1_an_answer_that_teaches_nothing_new_runs_no_writer_job_and_reads_no_log() {
+    let world = crate::harness::Served::plain();
+    let mut handler = crate::harness::handler_on(&world);
+    capture_ok(&handler, capture_args("person:alpha", "plays chess")).await;
+    // The ledger's own writer: the world's writer also runs the call counts, which no
+    // caller waits for, and they would be counted here as teaching jobs.
+    let writer = jojobot_adapters::writer::Writer::default();
+    let log = Arc::new(ReadCountingLog::default());
+    let teachings = Arc::new(jojobot_adapters::counted_rails::CountedTeachings::new(
+        Arc::new(
+            jojobot_adapters::teaching_log::LoggedTeachings::open(log.clone(), &[])
+                .await
+                .unwrap()
+                .with_writer(writer.clone()),
+        ),
+    ));
+    handler.teachings = teachings.clone();
+    let recall = json!({"handle":"person:alpha", "facts":true});
+    let (jobs, reads) = (writer.submitted_jobs(), log.reads());
+    let first = served(&handler, "recall", recall.clone()).await;
+    assert!(
+        first["teaching"]
+            .as_array()
+            .is_some_and(|notes| !notes.is_empty()),
+        "{first}"
+    );
+    assert!(
+        writer.submitted_jobs() > jobs && log.reads() > reads,
+        "a first teaching moves both counters"
+    );
+    let (jobs, reads) = (writer.submitted_jobs(), log.reads());
+    let second = served(&handler, "recall", recall).await;
+    assert_eq!(second["objects"][0]["id"], "person:alpha", "{second}");
+    assert!(second.get("teaching").is_none(), "{second}");
+    assert_eq!(
+        (writer.submitted_jobs() - jobs, log.reads() - reads),
+        (0, 0),
+        "(writer jobs, log reads) of an answer that teaches nothing new"
+    );
+}
+
 #[tokio::test]
 async fn a6c_a_served_receipt_and_mail_pile_share_one_selection() {
     use jojobot_domain::log::{LogStore, Position};
