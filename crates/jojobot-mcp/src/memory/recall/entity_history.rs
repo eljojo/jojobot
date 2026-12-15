@@ -181,15 +181,15 @@ pub(super) fn record_history_json(
                 "written_at": write.written_at.map(|at| at.to_string()),
                 "content": write.content,
                 "recorded_at": write.recorded_at.to_string(),
-                // **What this write said about when the thing happened.**
-                // Versioned like everything else the write carries, so a claim
-                // that gained a day in a later edit reads apart from one that
-                // always had it — and a guessed day taken back leaves a trace.
-                "happened_at": write.attributes.happened_at.map(|day| day.to_string()),
                 "status": write.status.as_token(),
                 "provenance": write.provenance.as_token(),
                 "standing": write.standing.as_token(),
             });
+            // **What this write said about when the thing happened, and how long
+            // it stays good.** Versioned like everything else the write carries, so
+            // a claim that gained a day in a later edit reads apart from one that
+            // always had it — and a guessed day taken back leaves a trace.
+            wire::put_attributes(&mut rendered, &write.attributes, &["happened_at"]);
             if let Some(fields) = rendered.as_object_mut() {
                 // **The run that made this write**, by its public name and never a
                 // key, as the versions of a thing's own row name it. Absent for a
@@ -210,9 +210,6 @@ pub(super) fn record_history_json(
                 }
                 if let Some(source) = &write.derived_from {
                     fields.insert("derived_from".into(), source.to_string().into());
-                }
-                if let Some(day) = &write.attributes.stale_after {
-                    fields.insert("stale_after".into(), day.to_string().into());
                 }
                 // **The receipt this write carried**, so the write that settled
                 // a claim says on what, after a reopening took it off the claim.

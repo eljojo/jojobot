@@ -87,7 +87,7 @@ pub(crate) fn named_in_both(
 }
 
 /// Arguments to `capture`.
-#[derive(Debug, Clone, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, serde::Deserialize, schemars::JsonSchema)]
 pub struct CaptureArgs {
     // The accepted input preserves omitted keys and explicit nulls for core construction.
     #[serde(skip)]

@@ -58,7 +58,7 @@ async fn a_plain_entrys_receipt_holds_only_the_keys_a_batch_leaves_to_the_item()
                 .as_object()
                 .expect("a receipt is an object")
                 .keys()
-                .filter(|key| !ITEM_OWN.contains(&key.as_str()))
+                .filter(|key| !item_owns(key))
                 .collect();
             assert!(strangers.is_empty(), "{strangers:?} in {receipt}");
         }

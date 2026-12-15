@@ -21,7 +21,7 @@ pub(super) struct Notes(Vec<Answer>);
 /// record it wrote, which a batch lists by address, the parts of a receipt
 /// the batch builds itself, and the two lists that say which keys of the item
 /// reached its thing. Every other key of an item's answer is a note, and
-/// the batch carries it (rule 598).
+/// the batch carries it (rule 598). [`item_owns`] adds the claim's optional values.
 const ITEM_OWN: &[&str] = &[
     "address",
     "changed",
@@ -38,8 +38,6 @@ const ITEM_OWN: &[&str] = &[
     "fields",
     "fields_count",
     "fields_elided",
-    "happened_at",
-    "happened_through",
     "how_to_read",
     "inserted_at",
     "postcondition",
@@ -55,7 +53,6 @@ const ITEM_OWN: &[&str] = &[
     "sets_count",
     "sets_elided",
     "stale",
-    "stale_after",
     "stale_note",
     "standing",
     "stands_for",
@@ -64,6 +61,11 @@ const ITEM_OWN: &[&str] = &[
     "subject",
     "ticked",
 ];
+
+/// Whether a key of an item's answer is the item's own.
+fn item_owns(key: &str) -> bool {
+    ITEM_OWN.contains(&key) || is_attribute(key)
+}
 
 /// A review list owns no single entity's identity or claim revision. Operational
 /// notes and the teaching of an edit still belong to the whole call.
@@ -134,9 +136,8 @@ impl Notes {
     ) -> Answer {
         use crate::answer::compose::Layer;
         let reviewing = verb == "update_entity";
-        let item_own = move |key: &str| {
-            ITEM_OWN.contains(&key) || (reviewing && REVIEW_MARK_OWN.contains(&key))
-        };
+        let item_own =
+            move |key: &str| item_owns(key) || (reviewing && REVIEW_MARK_OWN.contains(&key));
         let domains = self.0.iter().flat_map(Answer::domains).collect();
         let own: std::collections::BTreeSet<_> = layers.iter().map(|layer| layer.name).collect();
         let mut others = serde_json::Map::new();

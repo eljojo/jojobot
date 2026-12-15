@@ -35,6 +35,48 @@ pub(crate) fn recorded_by_json(stamp: &jojobot_domain::app::AppStamp) -> serde_j
     })
 }
 
+/// **The optional values of a claim as they read on the wire**, each under its key:
+/// the one list that a claim's read, its history, the changes of an edit and the
+/// receipts take them from. The group is taken apart by name, so a value added to
+/// it does not compile until it is listed here.
+pub(crate) fn attribute_values(
+    attributes: &ClaimAttributes,
+) -> Vec<(&'static str, Option<serde_json::Value>)> {
+    let ClaimAttributes {
+        happened_at,
+        happened_through,
+        stale_after,
+    } = attributes;
+    let day = |day: &Option<jiff::civil::Date>| day.map(|day| day.to_string().into());
+    vec![
+        ("happened_at", day(happened_at)),
+        ("happened_through", day(happened_through)),
+        ("stale_after", day(stale_after)),
+    ]
+}
+
+/// Whether a key of a rendered claim is one of its optional values.
+pub(crate) fn is_attribute(key: &str) -> bool {
+    attribute_values(&ClaimAttributes::default())
+        .iter()
+        .any(|(named, _)| *named == key)
+}
+
+/// **Put a claim's optional values on a rendered record.** A value nobody gave is
+/// left out, because a key that holds nothing carries no information (rule 300).
+/// `or_null` names the keys that are put there even so, holding `null`.
+pub(crate) fn put_attributes(
+    rendered: &mut serde_json::Value,
+    attributes: &ClaimAttributes,
+    or_null: &[&str],
+) {
+    for (key, value) in attribute_values(attributes) {
+        if value.is_some() || or_null.contains(&key) {
+            rendered[key] = value.into();
+        }
+    }
+}
+
 pub(crate) fn fact_json(
     fact: &Fact,
     as_of: jiff::civil::Date,
@@ -53,26 +95,8 @@ pub(crate) fn fact_json(
         "standing": fact.standing.as_token(),
         "status": fact.status.as_token(),
         "recorded_at": fact.recorded_at.to_string(),
-        // **A THIRD question, and absent is its ordinary answer.** `date` is
-        // about the claim and this is about the thing the claim is about. A
-        // claim that says nothing here is complete: nobody gave a day, and a
-        // day nobody gave is not something jojobot invents.
-        //
-        // **Present as `null`, not omitted**, unlike `stale_after` below —
-        // `unprompted` and `bikes` (user stories) pin the literal
-        // `"happened_at":null` on the wire, so a consumer here does read the
-        // bare key rather than only its value.
-        "happened_at": fact.attributes.happened_at.map(|day| day.to_string()),
-        // **The far end of the same span, and it is meaningless without the
-        // key above.** `happened_through` is never the far end of nothing —
-        // see [`ClaimAttributes::happened_through`] — so it earns the same present-and-
-        // null treatment `happened_at` gets rather than the omit-when-empty
-        // treatment `stale_after` gets below: a caller that wrote a span's
-        // end must be able to read it back, through this same key, beside
-        // its start.
-        "happened_through": fact.attributes.happened_through.map(|day| day.to_string()),
-        // **The other clock, and it is not the one above.** `date` says when
-        // the claim is true OF; this says when jojobot took the record in. They
+        // **The other clock, and it is not `recorded_at`.** That says when
+        // the claim was made; this says when jojobot took the record in. They
         // disagree on every backfill and on every booking, and a reader
         // deciding how old a claim is needs the second one — with `null`
         // meaning a record from before the store kept it, never "just now".
@@ -133,16 +157,18 @@ pub(crate) fn fact_json(
     if !set.is_empty() {
         rendered["sets"] = serde_json::json!(set);
     }
-    // **A key that holds nothing carries no information, so it is omitted
-    // rather than spelled out as its own name plus `null`** — a field earns
-    // its place (rule 300). `stale_after` is the one field of its shape with
-    // no consumer reading its bare presence: nothing in the build or the
-    // stories distinguishes "absent" from "null" for it, unlike `edge`,
-    // `derived_from` and `happened_at` above, which real user stories pin as
-    // present-and-null and so are left untouched.
-    if let Some(stale_after) = fact.attributes.stale_after {
-        rendered["stale_after"] = serde_json::json!(stale_after.to_string());
-    }
+    // **When the thing happened is a third question, and absent is its ordinary
+    // answer.** `recorded_at` is about the claim and these two are about the thing
+    // the claim is about. A day nobody gave is not something jojobot invents.
+    //
+    // **Both are present here even when nobody gave a day**, and the far end of a
+    // span reads beside its start. A caller never reads the `null`:
+    // `crate::answer::strip_nulls` takes it off the answer.
+    put_attributes(
+        &mut rendered,
+        &fact.attributes,
+        &["happened_at", "happened_through"],
+    );
     // **Only a claim that was settled on one carries it**, beside the
     // provenance it never changes: a settled inference reads back as an
     // inference with its receipt.

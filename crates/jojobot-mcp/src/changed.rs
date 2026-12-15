@@ -464,21 +464,10 @@ fn claim_changes(before: &Fact, after: &Fact, changes: &mut Vec<Change>) {
         day(Some(before.recorded_at)),
         day(Some(after.recorded_at)),
     );
-    value(
-        "happened_at",
-        day(before.attributes.happened_at),
-        day(after.attributes.happened_at),
-    );
-    value(
-        "happened_through",
-        day(before.attributes.happened_through),
-        day(after.attributes.happened_through),
-    );
-    value(
-        "stale_after",
-        day(before.attributes.stale_after),
-        day(after.attributes.stale_after),
-    );
+    let given = |f: &Fact| crate::memory::wire::attribute_values(&f.attributes);
+    for ((what, was), (_, is)) in given(before).into_iter().zip(given(after)) {
+        value(what, was, is);
+    }
     let edge = |f: &Fact| {
         f.edge
             .as_ref()

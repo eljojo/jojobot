@@ -109,6 +109,16 @@ async fn keeping_track_of_bikes() {
         .claim(&trip)
         .says("\"happened_through\":\"2024-05-27\"");
 
+    // The claim's history keeps each far end the trip was given.
+    let history = s.call("recall", json!({"history_record": trip})).await;
+    let ends: Vec<_> = history.json()["objects"][0]["record_history"]["writes"]
+        .as_array()
+        .expect("the writes of the trip")
+        .iter()
+        .map(|write| write["happened_through"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(ends, [Some("2024-05-26".into()), Some("2024-05-27".into())]);
+
     // ── when the claim was made, corrected after the fact ────────────────────
     //
     // The warranty sentence below was actually worked out from the receipt

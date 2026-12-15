@@ -323,9 +323,6 @@ fn trim_record(body: &mut Value) {
         "standing",
         "status",
         "recorded_at",
-        "happened_at",
-        "happened_through",
-        "stale_after",
         "derived_from",
         "refs",
         "stands_for",
@@ -337,6 +334,7 @@ fn trim_record(body: &mut Value) {
     ] {
         map.remove(key);
     }
+    map.retain(|key, _| !super::wire::is_attribute(key));
 }
 
 /// Keep independent warnings when a write has more than one consequence.
