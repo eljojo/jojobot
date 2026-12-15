@@ -1540,8 +1540,11 @@ impl Jojobot {
             // **Only what the caller sent.** No default and no derivation: a
             // claim that says nothing about when the thing happened says
             // nothing, which is the whole reason this field is separate.
-            happened_at: parse_date(args.happened_at.as_deref())?,
-            happened_through: parse_date(args.happened_through.as_deref())?,
+            attributes: ClaimAttributes {
+                happened_at: parse_date(args.happened_at.as_deref())?,
+                happened_through: parse_date(args.happened_through.as_deref())?,
+                stale_after: parse_date(args.stale_after.as_deref())?,
+            },
             edge,
             fields,
             refs: args
@@ -1551,7 +1554,6 @@ impl Jojobot {
                 .map(|r| EntityId::person(r.trim()))
                 .collect(),
             derived_from,
-            stale_after: parse_date(args.stale_after.as_deref())?,
             receipt: args
                 .receipt
                 .as_ref()
@@ -1576,8 +1578,11 @@ impl Jojobot {
         // `happened_at` has asked no question, and one where both fields
         // name the same day already got the schedule right, whichever the
         // caller believed was doing the work — see [`CHECK_IN_DATE_TEACHING`].
-        let check_in_dates_disagree =
-            checked_in && new.happened_at.is_some_and(|day| day != new.recorded_at);
+        let check_in_dates_disagree = checked_in
+            && new
+                .attributes
+                .happened_at
+                .is_some_and(|day| day != new.recorded_at);
         // **Checked before the write, on exactly what is about to be sent** —
         // never a reason to refuse or to drop a key, only a fact worth
         // naming on the receipt (see `Memory::echoed_defaults`'s own doc for

@@ -10,7 +10,9 @@ use jojobot_domain::log::claims::{CaptureRequest, ClaimEvent, Reads, Route, job,
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{BatchId, LogStore, ObjectId, Position, SealedBatch};
 use jojobot_domain::memory::kinds::{self, KindSet};
-use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, validate_new_fact_in};
+use jojobot_domain::memory::{
+    ClaimAttributes, EntityId, MemoryError, NewEntity, NewFact, validate_new_fact_in,
+};
 
 use super::fixtures::{at, event};
 use crate::ledger_log::{LedgerError, REPRESENTATION_VERSION};
@@ -740,8 +742,11 @@ async fn happened_span_captures_preserve_optional_dates_and_refuse_an_orphan_end
     for (happened_at, happened_through) in [(None, None), (start, None), (start, end)] {
         let written = writes
             .capture(NewFact {
-                happened_at,
-                happened_through,
+                attributes: ClaimAttributes {
+                    happened_at,
+                    happened_through,
+                    ..Default::default()
+                },
                 ..NewFact::about(homer.clone(), "held", recorded)
             })
             .await
@@ -750,7 +755,10 @@ async fn happened_span_captures_preserve_optional_dates_and_refuse_an_orphan_end
             .unwrap();
         assert_eq!(written.recorded_at, recorded);
         assert_eq!(
-            (written.happened_at, written.happened_through),
+            (
+                written.attributes.happened_at,
+                written.attributes.happened_through
+            ),
             (happened_at, happened_through)
         );
         assert_eq!(
@@ -766,7 +774,10 @@ async fn happened_span_captures_preserve_optional_dates_and_refuse_an_orphan_end
     let batches = log.read_from(Position(0), 32).await.unwrap();
     let refused = writes
         .capture(NewFact {
-            happened_through: end,
+            attributes: ClaimAttributes {
+                happened_through: end,
+                ..Default::default()
+            },
             ..NewFact::about(homer.clone(), "orphan end", recorded)
         })
         .await;
@@ -816,8 +827,8 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
             .unwrap()
             .written()
             .unwrap();
-        assert_eq!(written.happened_at, expected_start);
-        assert_eq!(written.happened_through, None);
+        assert_eq!(written.attributes.happened_at, expected_start);
+        assert_eq!(written.attributes.happened_through, None);
         assert_eq!(written.recorded_at, recorded);
         assert_eq!(reads.recall(&homer).unwrap(), vec![written]);
     }
@@ -825,7 +836,7 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
     assert_eq!(
         history
             .iter()
-            .map(|write| write.happened_at)
+            .map(|write| write.attributes.happened_at)
             .collect::<Vec<_>>(),
         vec![None, start, None]
     );
@@ -851,7 +862,10 @@ async fn happened_span_edits_preserve_history_and_refuse_an_orphan_end() {
     }
     let before = reads.recall(&homer).unwrap();
     assert_eq!(
-        (before[0].happened_at, before[0].happened_through),
+        (
+            before[0].attributes.happened_at,
+            before[0].attributes.happened_through
+        ),
         (start, end)
     );
     let history = reads.claim_history(&address).unwrap();

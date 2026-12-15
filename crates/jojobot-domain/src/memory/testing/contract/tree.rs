@@ -102,7 +102,10 @@ pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
     let watched = capture(
         store,
         NewFact {
-            stale_after: Some(date(2026, 12, 1)),
+            attributes: ClaimAttributes {
+                stale_after: Some(date(2026, 12, 1)),
+                ..Default::default()
+            },
             ..NewFact::about(
                 subject.clone(),
                 "the rate is fixed for now",
@@ -111,9 +114,12 @@ pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
         },
     )
     .await;
-    assert_eq!(watched.stale_after, Some(date(2026, 12, 1)));
+    assert_eq!(watched.attributes.stale_after, Some(date(2026, 12, 1)));
     assert_eq!(
-        read_back(store, &subject, &watched.id).await.stale_after,
+        read_back(store, &subject, &watched.id)
+            .await
+            .attributes
+            .stale_after,
         Some(date(2026, 12, 1)),
         "the day did not survive the store",
     );
@@ -127,7 +133,7 @@ pub async fn a_claim_carries_when_it_was_taken_in(store: &LogMemory) {
     )
     .await;
     assert_eq!(
-        cleared.stale_after, None,
+        cleared.attributes.stale_after, None,
         "a claim nobody has to look at again still carries a day",
     );
 

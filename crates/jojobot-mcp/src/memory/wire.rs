@@ -62,15 +62,15 @@ pub(crate) fn fact_json(
         // `unprompted` and `bikes` (user stories) pin the literal
         // `"happened_at":null` on the wire, so a consumer here does read the
         // bare key rather than only its value.
-        "happened_at": fact.happened_at.map(|day| day.to_string()),
+        "happened_at": fact.attributes.happened_at.map(|day| day.to_string()),
         // **The far end of the same span, and it is meaningless without the
         // key above.** `happened_through` is never the far end of nothing —
-        // see [`Fact::happened_through`] — so it earns the same present-and-
+        // see [`ClaimAttributes::happened_through`] — so it earns the same present-and-
         // null treatment `happened_at` gets rather than the omit-when-empty
         // treatment `stale_after` gets below: a caller that wrote a span's
         // end must be able to read it back, through this same key, beside
         // its start.
-        "happened_through": fact.happened_through.map(|day| day.to_string()),
+        "happened_through": fact.attributes.happened_through.map(|day| day.to_string()),
         // **The other clock, and it is not the one above.** `date` says when
         // the claim is true OF; this says when jojobot took the record in. They
         // disagree on every backfill and on every booking, and a reader
@@ -140,7 +140,7 @@ pub(crate) fn fact_json(
     // stories distinguishes "absent" from "null" for it, unlike `edge`,
     // `derived_from` and `happened_at` above, which real user stories pin as
     // present-and-null and so are left untouched.
-    if let Some(stale_after) = fact.stale_after {
+    if let Some(stale_after) = fact.attributes.stale_after {
         rendered["stale_after"] = serde_json::json!(stale_after.to_string());
     }
     // **Only a claim that was settled on one carries it**, beside the
@@ -1012,8 +1012,11 @@ mod tests {
         let fact = Fact {
             provenance: Provenance::Testimony,
             standing: Standing::Settled,
-            happened_at: Some(jiff::civil::date(2026, 4, 18)),
-            happened_through: Some(jiff::civil::date(2026, 4, 20)),
+            attributes: ClaimAttributes {
+                happened_at: Some(jiff::civil::date(2026, 4, 18)),
+                happened_through: Some(jiff::civil::date(2026, 4, 20)),
+                ..Default::default()
+            },
             ..Fact::about(
                 jojobot_domain::memory::FactId("f1".into()),
                 EntityId::person("person:alpha"),

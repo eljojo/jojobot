@@ -1,6 +1,6 @@
 use super::*;
 use crate::log::claims::tests::{Thing, state_of};
-use crate::memory::{Boot, Edge, FactId, FactStatus, Provenance, Standing};
+use crate::memory::{Boot, ClaimAttributes, Edge, FactId, FactStatus, Provenance, Standing};
 
 /// [`super::resolve`] against the shipped kinds, the kinds these cases declare.
 fn resolve(
@@ -892,7 +892,10 @@ fn a_selection_near_a_day_keeps_the_records_in_its_window_and_drops_the_rest() {
     // **Both halves**: it comes back for the day it was recorded on, and
     // it does not come back for the day it happens.
     let booking = Fact {
-        happened_at: Some(civil("2027-06-01")),
+        attributes: ClaimAttributes {
+            happened_at: Some(civil("2027-06-01")),
+            ..Default::default()
+        },
         ..dated("f3", "2026-08-16", "booked the trip for next June")
     };
     let with_booking = vec![doc(
@@ -970,8 +973,11 @@ fn a_selection_near_a_day_keeps_the_records_in_its_window_and_drops_the_rest() {
 fn a_happened_at_window_reaches_the_whole_span_not_only_its_start() {
     shipped_kinds();
     let spanning = Fact {
-        happened_at: Some(civil("2027-06-01")),
-        happened_through: Some(civil("2027-06-10")),
+        attributes: ClaimAttributes {
+            happened_at: Some(civil("2027-06-01")),
+            happened_through: Some(civil("2027-06-10")),
+            ..Default::default()
+        },
         ..fact(
             "person:milhouse",
             "f1",
@@ -1028,7 +1034,10 @@ fn a_happened_at_window_reaches_the_whole_span_not_only_its_start() {
         entity("person:homer", "Homer"),
         "His page.",
         vec![Fact {
-            happened_at: Some(civil("2027-06-01")),
+            attributes: ClaimAttributes {
+                happened_at: Some(civil("2027-06-01")),
+                ..Default::default()
+            },
             ..fact("person:homer", "f2", "a claim about one day, no span")
         }],
     )];

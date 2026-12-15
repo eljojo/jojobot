@@ -75,7 +75,7 @@ pub fn settle_ties<T>(
 pub fn day(fact: &Fact, clock: RankClock) -> u64 {
     let date = match clock {
         RankClock::RecordedAt => fact.recorded_at,
-        RankClock::HappenedAt => fact.happened_at.unwrap_or(fact.recorded_at),
+        RankClock::HappenedAt => fact.attributes.happened_at.unwrap_or(fact.recorded_at),
     };
     (i32::from(date.year()) + 10_000) as u64 * 10_000
         + date.month() as u64 * 100

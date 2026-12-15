@@ -24,7 +24,9 @@ use crate::log::RecordId;
 use crate::memory::merge::ServedWrite;
 use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::DeclaredType;
-use crate::memory::{self, EntityId, Fact, FactId, MemoryError, WriteClass, capacity};
+use crate::memory::{
+    self, ClaimAttributes, EntityId, Fact, FactId, MemoryError, WriteClass, capacity,
+};
 
 #[cfg(test)]
 mod tests;
@@ -345,9 +347,10 @@ pub fn merge_staged_events(
             provenance: account.provenance,
             status: account.status,
             recorded_at: account.recorded_at,
-            happened_at: account.happened_at,
-            happened_through: account.happened_through,
-            stale_after: None,
+            attributes: ClaimAttributes {
+                stale_after: None,
+                ..account.attributes.clone()
+            },
             edge: None,
             derived_from: None,
             refs: Vec::new(),

@@ -368,7 +368,7 @@ impl Jojobot {
             RankClock::HappenedAt => Some(
                 hits.iter()
                     .filter(
-                        |hit| matches!(hit, Hit::Fact { fact, .. } if fact.happened_at.is_none()),
+                        |hit| matches!(hit, Hit::Fact { fact, .. } if fact.attributes.happened_at.is_none()),
                     )
                     .count(),
             ),
@@ -636,7 +636,7 @@ impl Jojobot {
         };
         let fallbacks: Vec<bool> = hits
             .iter()
-            .map(|hit| matches!(hit, Hit::Fact { fact, .. } if fact.happened_at.is_none()))
+            .map(|hit| matches!(hit, Hit::Fact { fact, .. } if fact.attributes.happened_at.is_none()))
             .collect();
         Ok(notes::selection(
             body,
@@ -2904,7 +2904,10 @@ mod tests {
         };
         let dated = Fact {
             id: FactId("f3".into()),
-            happened_at: Some(jiff::civil::date(2026, 6, 1)),
+            attributes: ClaimAttributes {
+                happened_at: Some(jiff::civil::date(2026, 6, 1)),
+                ..Default::default()
+            },
             ..base.clone()
         };
         (base, undated_too, dated)

@@ -35,8 +35,8 @@ fn stored(id: &str, status: FactStatus, fields: &[(&str, &str)]) -> Fact {
 
 fn spanning(start: Option<Date>, end: Option<Date>) -> Fact {
     let mut fact = stored("f1", FactStatus::Active, &[]);
-    fact.happened_at = start;
-    fact.happened_through = end;
+    fact.attributes.happened_at = start;
+    fact.attributes.happened_through = end;
     fact
 }
 
@@ -181,8 +181,8 @@ fn happened_span_patches_use_the_resulting_claim_and_leave_a_refusal_untouched()
             Some((start, end)) => {
                 assert_eq!(answer, Ok(()), "{patch:?}");
                 let mut expected = before;
-                expected.happened_at = start;
-                expected.happened_through = end;
+                expected.attributes.happened_at = start;
+                expected.attributes.happened_through = end;
                 assert_eq!(fact, expected);
             }
             None => {
@@ -759,7 +759,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     let mut bad_edge = claim("keeps the ledger");
     bad_edge.edge = Some(Edge::new(EdgeShape::Location, who("person:homer")));
     let mut orphan_end = claim("keeps the ledger");
-    orphan_end.happened_through = Some(day(2));
+    orphan_end.attributes.happened_through = Some(day(2));
     let mut reserved = claim("keeps the ledger");
     reserved.fields.insert(RETRACTS.into(), "x".into());
     let mut unsourced = claim("keeps the ledger");
@@ -779,7 +779,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     edge_then_source.edge = Some(Edge::new(EdgeShape::Location, who("person:homer")));
     edge_then_source.provenance = Provenance::Observation;
     let mut span_then_fields = claim("keeps the ledger");
-    span_then_fields.happened_through = Some(day(2));
+    span_then_fields.attributes.happened_through = Some(day(2));
     span_then_fields
         .fields
         .insert(RETRACTS.into(), "person:milhouse#f1".into());
@@ -790,7 +790,7 @@ fn a_new_claim_is_refused_by_the_first_clause_it_breaks() {
     // the span follows from content before the edge and the edge before the span.
     let mut edge_then_span = claim("keeps the ledger");
     edge_then_span.edge = Some(Edge::new(EdgeShape::Location, who("person:homer")));
-    edge_then_span.happened_through = Some(day(2));
+    edge_then_span.attributes.happened_through = Some(day(2));
     // The two adjacent pairs of different variants no other row holds: records
     // written beside the claim before the subject, and bad fields before the
     // source an observation owes.

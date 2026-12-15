@@ -167,7 +167,7 @@ impl Jojobot {
         fact: &Fact,
         caller: &Caller,
     ) -> Option<TeachingNote> {
-        if fact.happened_at.is_some() || fact.happened_through.is_some() {
+        if fact.attributes.happened_at.is_some() || fact.attributes.happened_through.is_some() {
             return None;
         }
         let mut text = fact.content.clone();

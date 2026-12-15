@@ -121,8 +121,8 @@ use jojobot_domain::mailbox::{
     guard::MailboxMatch,
 };
 use jojobot_domain::memory::{
-    Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress, FactPatch,
-    FactStatus, Guarded, MemoryError, NewEntity, NewFact, Provenance, Standing,
+    ClaimAttributes, Edge, EdgeShape, Entity, EntityId, EntityKind, EntityPatch, Fact, FactAddress,
+    FactPatch, FactStatus, Guarded, MemoryError, NewEntity, NewFact, Provenance, Standing,
     graph::Direction,
     guard::{self, EntityMatch},
     search::{

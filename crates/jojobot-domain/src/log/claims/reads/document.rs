@@ -57,8 +57,7 @@ fn claim_write(state: &State, ordinal: usize, write: &Revision, current: &ClaimB
         standing: claim.standing,
         status: claim.status,
         recorded_at: claim.recorded_at,
-        happened_at: claim.happened_at,
-        happened_through: claim.happened_through,
+        attributes: claim.attributes.clone(),
         edge: claim.edge.as_ref().and_then(|(shape, object)| {
             EdgeShape::from_token(shape).map(|shape| Edge {
                 shape,
@@ -69,7 +68,6 @@ fn claim_write(state: &State, ordinal: usize, write: &Revision, current: &ClaimB
             .derived_from
             .as_ref()
             .and_then(|record| address_of(state, record)),
-        stale_after: claim.stale_after,
         receipt: claim.receipt.clone(),
         app_stamp: claim.app.clone(),
         // By the handle each thing answers to now: the store resolves the mark of a

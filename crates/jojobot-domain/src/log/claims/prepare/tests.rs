@@ -161,9 +161,7 @@ pub(super) fn request(subject: &str) -> CaptureRequest {
             standing: Standing::Settled,
             status: FactStatus::Active,
             recorded_at: day(3),
-            happened_at: None,
-            happened_through: None,
-            stale_after: None,
+            attributes: Default::default(),
             receipt: None,
             app: None,
             moment: None,
@@ -332,7 +330,7 @@ fn the_claims_own_inputs_are_told_in_the_order_the_store_reads_them() {
             request.edge = Some((EdgeShape::Location, "thing:omega".into()))
         }),
         ("span", |request| {
-            request.draft.happened_through = Some(day(5))
+            request.draft.attributes.happened_through = Some(day(5))
         }),
         ("fields", |request| {
             request
@@ -1852,7 +1850,7 @@ fn the_claims_own_inputs_are_judged_before_any_object_is_looked_up() {
         MemoryError::InvalidFact(_)
     ));
     assert!(matches!(
-        invalid(draft(&|d| d.happened_through = Some(day(5)))),
+        invalid(draft(&|d| d.attributes.happened_through = Some(day(5)))),
         MemoryError::InvalidFact(_)
     ));
     assert!(matches!(

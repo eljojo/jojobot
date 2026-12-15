@@ -19,7 +19,9 @@ use jojobot_domain::log::claims::{
 };
 use jojobot_domain::log::{Event, ObjectId, RecordId};
 use jojobot_domain::memory::types::{DeclaredType, Field, Fold, Kinds, Origin, ValueType};
-use jojobot_domain::memory::{FactStatus, Provenance, Receipt, Standing, WriteClass};
+use jojobot_domain::memory::{
+    ClaimAttributes, FactStatus, Provenance, Receipt, Standing, WriteClass,
+};
 use serde::{Deserialize, Serialize};
 
 const MEANING_VERSION: u32 = 1;
@@ -77,9 +79,8 @@ struct ClaimBodyWire {
     standing: Standing,
     status: FactStatus,
     recorded_at: Date,
-    happened_at: Option<Date>,
-    happened_through: Option<Date>,
-    stale_after: Option<Date>,
+    #[serde(flatten)]
+    attributes: ClaimAttributes,
     edge: Option<(String, ObjectId)>,
     derived_from: Option<RecordId>,
     refs: Vec<ObjectId>,
@@ -322,9 +323,7 @@ fn claim_wire(claim: &ClaimBody) -> ClaimBodyWire {
         standing: claim.standing,
         status: claim.status,
         recorded_at: claim.recorded_at,
-        happened_at: claim.happened_at,
-        happened_through: claim.happened_through,
-        stale_after: claim.stale_after,
+        attributes: claim.attributes.clone(),
         edge: claim.edge.clone(),
         derived_from: claim.derived_from.clone(),
         refs: claim.refs.clone(),
@@ -345,9 +344,7 @@ fn claim_of(wire: ClaimBodyWire) -> ClaimBody {
         standing: wire.standing,
         status: wire.status,
         recorded_at: wire.recorded_at,
-        happened_at: wire.happened_at,
-        happened_through: wire.happened_through,
-        stale_after: wire.stale_after,
+        attributes: wire.attributes,
         edge: wire.edge,
         derived_from: wire.derived_from,
         refs: wire.refs,

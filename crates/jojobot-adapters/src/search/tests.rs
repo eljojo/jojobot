@@ -17,8 +17,8 @@ use jojobot_domain::memory::search::{
 };
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::{
-    Archived, Boot, Edge, EdgeShape, FactStatus, NewEntity, NewFact, Provenance, Standing,
-    validate_subject_in,
+    Archived, Boot, ClaimAttributes, Edge, EdgeShape, FactStatus, NewEntity, NewFact, Provenance,
+    Standing, validate_subject_in,
 };
 
 pub(super) use super::mail_fixtures::asking_for_mail;

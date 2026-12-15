@@ -185,7 +185,7 @@ pub(super) fn record_history_json(
                 // Versioned like everything else the write carries, so a claim
                 // that gained a day in a later edit reads apart from one that
                 // always had it — and a guessed day taken back leaves a trace.
-                "happened_at": write.happened_at.map(|day| day.to_string()),
+                "happened_at": write.attributes.happened_at.map(|day| day.to_string()),
                 "status": write.status.as_token(),
                 "provenance": write.provenance.as_token(),
                 "standing": write.standing.as_token(),
@@ -211,7 +211,7 @@ pub(super) fn record_history_json(
                 if let Some(source) = &write.derived_from {
                     fields.insert("derived_from".into(), source.to_string().into());
                 }
-                if let Some(day) = &write.stale_after {
+                if let Some(day) = &write.attributes.stale_after {
                     fields.insert("stale_after".into(), day.to_string().into());
                 }
                 // **The receipt this write carried**, so the write that settled

@@ -154,7 +154,7 @@ pub struct FactPatch {
     /// with another guess.
     pub clear_happened_at: bool,
     /// **The far end of the span, when an edit names one** — see
-    /// [`Fact::happened_through`]. `None` leaves whatever the record already
+    /// [`ClaimAttributes::happened_through`]. `None` leaves whatever the record already
     /// says, exactly as [`FactPatch::happened_at`] does.
     pub happened_through: Option<Date>,
     /// **Take the far end off**, leaving a single-day claim (or an
@@ -234,7 +234,7 @@ pub struct FactPatch {
     /// Its own flag rather than an empty [`FactPatch::stands_for`], for the
     /// reason [`FactPatch::clear_derived_from`] is its own flag too.
     pub clear_stands_for: bool,
-    /// **A new day to look again on** — see [`Fact::stale_after`]. It is the
+    /// **A new day to look again on** — see [`ClaimAttributes::stale_after`]. It is the
     /// caller's judgement about how long a reading stays trustworthy, so a
     /// caller may move it; the stamp that says when jojobot took the record in
     /// is the store's and is not here.
@@ -870,7 +870,7 @@ impl Fact {
     /// not that the claim is fresh, and not that it is stale. Reading it as
     /// stale would make every record in the store suspect.
     pub fn is_stale(&self, as_of: Date) -> bool {
-        self.stale_after.is_some_and(|day| day < as_of)
+        self.attributes.stale_after.is_some_and(|day| day < as_of)
     }
 }
 
@@ -1081,12 +1081,12 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
     let resulting_happened_at = if patch.clear_happened_at {
         None
     } else {
-        patch.happened_at.or(fact.happened_at)
+        patch.happened_at.or(fact.attributes.happened_at)
     };
     let resulting_happened_through = if patch.clear_happened_through {
         None
     } else {
-        patch.happened_through.or(fact.happened_through)
+        patch.happened_through.or(fact.attributes.happened_through)
     };
     validate_happened_span(resulting_happened_at, resulting_happened_through)?;
     // The same gate the write path has, on the other verb that can reach a
@@ -1116,14 +1116,14 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
     // not mention the day must not take it off, and a day somebody guessed has
     // to be removable without inventing a replacement.
     if patch.clear_happened_at {
-        fact.happened_at = None;
+        fact.attributes.happened_at = None;
     } else if let Some(day) = patch.happened_at {
-        fact.happened_at = Some(day);
+        fact.attributes.happened_at = Some(day);
     }
     if patch.clear_happened_through {
-        fact.happened_through = None;
+        fact.attributes.happened_through = None;
     } else if let Some(day) = patch.happened_through {
-        fact.happened_through = Some(day);
+        fact.attributes.happened_through = Some(day);
     }
     if let Some(provenance) = patch.provenance {
         fact.provenance = provenance;
@@ -1162,7 +1162,7 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
     // **Cleared before set, for the reason the keys are.** A caller that names
     // both meant the day it named.
     if patch.clear_stale_after {
-        fact.stale_after = None;
+        fact.attributes.stale_after = None;
     }
     // **Cleared before set**, the same order every other pair here uses.
     if patch.clear_derived_from {
@@ -1179,7 +1179,7 @@ pub fn apply_fact_patch(fact: &mut Fact, patch: &FactPatch) -> Result<(), Memory
         fact.stands_for = stands_for.clone();
     }
     if let Some(day) = patch.stale_after {
-        fact.stale_after = Some(day);
+        fact.attributes.stale_after = Some(day);
     }
     // **Asked of the claim as it will STAND, and last, so every way in is
     // covered by one question.** A machine read names the system it was read
@@ -1301,13 +1301,8 @@ pub struct NewFact {
     pub status: FactStatus,
     /// **The day the claim was made** — see [`Fact::recorded_at`].
     pub recorded_at: Date,
-    /// **The day the thing happened**, when the caller says. `None` is the
-    /// ordinary case and says nothing — see [`Fact::happened_at`].
-    pub happened_at: Option<Date>,
-    /// **The far end of the span**, when the thing happened is a stretch of
-    /// days rather than one — see [`Fact::happened_through`]. `None` is the
-    /// ordinary case, exactly as `happened_at` being `None` is.
-    pub happened_through: Option<Date>,
+    /// **The optional values the caller gave the claim** — see [`ClaimAttributes`].
+    pub attributes: ClaimAttributes,
     /// The typed edge this fact draws, if it draws one. Written atomically with
     /// the fact: an edge is never a second, separately-failing write.
     ///
@@ -1325,9 +1320,6 @@ pub struct NewFact {
     /// The claim this one was derived from, if any — see [`Fact::derived_from`].
     /// Written atomically with the fact, exactly as an edge is.
     pub derived_from: Option<FactAddress>,
-    /// **When somebody should look at this again** — see [`Fact::stale_after`].
-    /// Optional, and most claims never carry one.
-    pub stale_after: Option<Date>,
     /// **The receipt this claim carries**, when it was written with one — see
     /// [`Receipt`]. A capture is never refused for lacking one: the gate is on
     /// promotion, never on declaring a standing.
@@ -1417,13 +1409,11 @@ impl NewFact {
             standing: None,
             status: FactStatus::default(),
             recorded_at,
-            happened_at: None,
-            happened_through: None,
+            attributes: ClaimAttributes::default(),
             edge: None,
             fields: BTreeMap::new(),
             refs: Vec::new(),
             derived_from: None,
-            stale_after: None,
             receipt: None,
             app_stamp: None,
             drop: None,
@@ -1439,6 +1429,55 @@ impl NewFact {
             needs_override: None,
         }
     }
+}
+
+/// **The optional values a caller gives a claim and every layer carries as they
+/// are.** The log, the State, a claim's history and the reads each hold this one
+/// group, so a value added here reaches all of them and no projection names it.
+/// A value that is resolved, normalized or decided on its way in is a field of
+/// its own instead.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ClaimAttributes {
+    /// **The day the thing this claim is about happened**, when anybody said.
+    ///
+    /// ⛔️ **Absent is ordinary and absent is honest.** *Over the summer* is not
+    /// a day, and a writer with nowhere to put it will approximate one — which
+    /// is a date nobody stated, filed on a claim that may be the operator's own
+    /// word. **A claim that says nothing about when the thing happened is a
+    /// complete claim.**
+    ///
+    /// It is the caller's, always: jojobot never derives it, never defaults it,
+    /// and never fills it in from the day the claim was made.
+    pub happened_at: Option<Date>,
+    /// **The far end of the span, when the thing happened is a stretch of days
+    /// rather than one** — a festival, a course. `None` is the
+    /// ordinary case: a claim about a single day, or one that says nothing
+    /// about when at all.
+    ///
+    /// ⛔️ **Meaningless without [`ClaimAttributes::happened_at`], and never the far end
+    /// of nothing.** A span is the pair or it is not a span — the same reason
+    /// [`super::types::ValueType::DateRange`] is one key rather than two. This
+    /// field is what a NAMED date gets that the caller-declared escape hatch
+    /// already had.
+    ///
+    /// It is the caller's, exactly as `happened_at` is: never derived, never
+    /// defaulted.
+    pub happened_through: Option<Date>,
+    /// **The day after which this reading stops being good**, if anybody said.
+    ///
+    /// **A fact about our KNOWLEDGE, not about the world.** A pass that runs
+    /// out on a date is a claim about the world and belongs in the claim; this
+    /// says how long a reading stays good. Nothing outside jojobot knows this
+    /// date, which is the test that decides where it lives.
+    ///
+    /// **Past it, the claim does not stop being true — it stops being
+    /// trusted**, and a read says so. `None` is not freshness and not
+    /// staleness: it is a claim that **made no promise** about how long it
+    /// stays good.
+    ///
+    /// **Nothing fires on it.** No sweep, no job, no reminder: a claim past its
+    /// day says so when somebody reads it, and that is the whole behaviour.
+    pub stale_after: Option<Date>,
 }
 
 /// A captured fact — a [`NewFact`] with the id its home assigned and its content
@@ -1466,7 +1505,7 @@ pub struct Fact {
     /// **The day the claim was MADE** — the day somebody said it, decided it,
     /// or worked it out.
     ///
-    /// ⛔️ **Not the day the thing happened**, which is [`Fact::happened_at`],
+    /// ⛔️ **Not the day the thing happened**, which is [`ClaimAttributes::happened_at`],
     /// and not the moment the store took the row in, which is
     /// [`Fact::inserted_at`]. **Three questions, three fields, and this one is
     /// the claim's own.**
@@ -1475,31 +1514,9 @@ pub struct Fact {
     /// which is what makes a backfill honest: notes dictated today about what
     /// was said last March carry March here and today in `inserted_at`.
     pub recorded_at: Date,
-    /// **The day the thing this claim is about happened**, when anybody said.
-    ///
-    /// ⛔️ **Absent is ordinary and absent is honest.** *Over the summer* is not
-    /// a day, and a writer with nowhere to put it will approximate one — which
-    /// is a date nobody stated, filed on a claim that may be the operator's own
-    /// word. **A claim that says nothing about when the thing happened is a
-    /// complete claim.**
-    ///
-    /// It is the caller's, always: jojobot never derives it, never defaults it,
-    /// and never fills it in from the day the claim was made.
-    pub happened_at: Option<Date>,
-    /// **The far end of the span, when the thing happened is a stretch of days
-    /// rather than one** — a festival, a course. `None` is the
-    /// ordinary case: a claim about a single day, or one that says nothing
-    /// about when at all.
-    ///
-    /// ⛔️ **Meaningless without [`Fact::happened_at`], and never the far end
-    /// of nothing.** A span is the pair or it is not a span — the same reason
-    /// [`super::types::ValueType::DateRange`] is one key rather than two. This
-    /// field is what a NAMED date gets that the caller-declared escape hatch
-    /// already had.
-    ///
-    /// It is the caller's, exactly as `happened_at` is: never derived, never
-    /// defaulted.
-    pub happened_through: Option<Date>,
+    /// **The optional values the caller gave the claim** — see [`ClaimAttributes`].
+    #[serde(flatten)]
+    pub attributes: ClaimAttributes,
     /// **When jojobot took this record in.** Written by the store, never by a
     /// caller, and never edited afterwards.
     ///
@@ -1514,21 +1531,6 @@ pub struct Fact {
     /// nobody observed, which is the one property this stamp exists to make
     /// unforgeable.
     pub inserted_at: Option<jiff::Timestamp>,
-    /// **The day after which this reading stops being good**, if anybody said.
-    ///
-    /// **A fact about our KNOWLEDGE, not about the world.** A pass that runs
-    /// out on a date is a claim about the world and belongs in the claim; this
-    /// says how long a reading stays good. Nothing outside jojobot knows this
-    /// date, which is the test that decides where it lives.
-    ///
-    /// **Past it, the claim does not stop being true — it stops being
-    /// trusted**, and a read says so. `None` is not freshness and not
-    /// staleness: it is a claim that **made no promise** about how long it
-    /// stays good.
-    ///
-    /// **Nothing fires on it.** No sweep, no job, no reminder: a claim past its
-    /// day says so when somebody reads it, and that is the whole behaviour.
-    pub stale_after: Option<Date>,
     /// **The receipt a promotion to settled carried**, if this claim has one.
     /// It never changes [`Fact::provenance`]: a settled inference reads back as
     /// an inference with its receipt. Reopening the claim takes it off; the
@@ -1646,10 +1648,8 @@ impl Fact {
             standing: Standing::default_for(Provenance::default()),
             status: FactStatus::default(),
             recorded_at,
-            happened_at: None,
-            happened_through: None,
+            attributes: ClaimAttributes::default(),
             inserted_at: None,
-            stale_after: None,
             receipt: None,
             app_stamp: None,
             written_by_another: false,
@@ -1697,14 +1697,17 @@ impl Fact {
 
     /// **Whether this claim's own span covers a day** — the read a window
     /// asking about `happened_at` needs, because a span is not one date to
-    /// compare against, it is every date from [`Fact::happened_at`] through
-    /// [`Fact::happened_through`].
+    /// compare against, it is every date from [`ClaimAttributes::happened_at`] through
+    /// [`ClaimAttributes::happened_through`].
     ///
     /// A single-day claim (`happened_through` absent) covers only that day,
     /// exactly as it always has. A claim that says nothing about when the
     /// thing happened covers nothing — there is no date here to ask about.
     pub fn happened_covers(&self, day: Date) -> bool {
-        match (self.happened_at, self.happened_through) {
+        match (
+            self.attributes.happened_at,
+            self.attributes.happened_through,
+        ) {
             (Some(start), Some(end)) => start <= day && day <= end,
             (Some(start), None) => start == day,
             (None, _) => false,

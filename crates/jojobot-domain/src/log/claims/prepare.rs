@@ -43,8 +43,8 @@ use crate::app::AppStamp;
 use crate::attention;
 use crate::memory::guard::EntityMatch;
 use crate::memory::{
-    self, Edge, EdgeShape, EntityId, FactStatus, MemoryError, Provenance, Standing, WriteClass,
-    receipt::Receipt, types::DeclaredType,
+    self, ClaimAttributes, Edge, EdgeShape, EntityId, FactStatus, MemoryError, Provenance,
+    Standing, WriteClass, receipt::Receipt, types::DeclaredType,
 };
 pub use limits::{BootFloor, ClaimSize, Measures};
 pub use merge::{MergePlan, MergeRequest, merge_staged_events, prepare_merge};
@@ -100,9 +100,7 @@ pub struct Draft {
     pub standing: Standing,
     pub status: FactStatus,
     pub recorded_at: Date,
-    pub happened_at: Option<Date>,
-    pub happened_through: Option<Date>,
-    pub stale_after: Option<Date>,
+    pub attributes: ClaimAttributes,
     pub receipt: Option<Receipt>,
     pub app: Option<AppStamp>,
     /// **The moment the claim is prepared at**, the clock of the write that keeps it.
@@ -466,8 +464,11 @@ pub fn prepare(
         )
         .map_err(Refusal::Invalid)?;
     }
-    memory::validate_happened_span(request.draft.happened_at, request.draft.happened_through)
-        .map_err(Refusal::Invalid)?;
+    memory::validate_happened_span(
+        request.draft.attributes.happened_at,
+        request.draft.attributes.happened_through,
+    )
+    .map_err(Refusal::Invalid)?;
     memory::validate_fields(&request.fields).map_err(Refusal::Invalid)?;
     memory::validate_provenance_source(request.draft.provenance, &request.fields)
         .map_err(Refusal::Invalid)?;
@@ -649,9 +650,7 @@ pub fn prepare(
         standing: draft.standing,
         status: draft.status,
         recorded_at: draft.recorded_at,
-        happened_at: draft.happened_at,
-        happened_through: draft.happened_through,
-        stale_after: draft.stale_after,
+        attributes: draft.attributes.clone(),
         edge,
         derived_from,
         refs,

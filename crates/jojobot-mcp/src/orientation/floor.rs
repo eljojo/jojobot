@@ -68,15 +68,13 @@ pub(crate) fn prospective_fact(
             )),
         status: FactStatus::Active,
         recorded_at: new.recorded_at,
-        happened_at: new.happened_at,
-        happened_through: new.happened_through,
+        attributes: new.attributes.clone(),
         edge: new.edge.clone(),
         fields: new.fields.clone(),
         refs: new.refs.clone(),
         derived_from: new.derived_from.clone(),
         stands_for: Vec::new(),
         inserted_at,
-        stale_after: new.stale_after,
         receipt: None,
     }
 }

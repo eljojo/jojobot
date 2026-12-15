@@ -535,9 +535,7 @@ fn revised(
         standing: after.standing,
         status: after.status,
         recorded_at: after.recorded_at,
-        happened_at: after.happened_at,
-        happened_through: after.happened_through,
-        stale_after: after.stale_after,
+        attributes: after.attributes.clone(),
         receipt: after.receipt.clone(),
         edge: match (&after.edge, edge) {
             (None, _) => None,

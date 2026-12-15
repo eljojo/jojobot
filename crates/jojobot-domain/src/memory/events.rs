@@ -124,23 +124,14 @@ pub struct ClaimWrite {
     pub status: FactStatus,
     /// The day the claim was made, as this write had it.
     pub recorded_at: Date,
-    /// **The day the thing happened, as this write had it** — absent when this
-    /// write said nothing about it.
-    ///
-    /// Versioned like everything else the write carries, or a claim that gained
-    /// an event day in a later edit would read as one that always had it, and
-    /// correcting a guessed day would read as correcting nothing.
-    pub happened_at: Option<Date>,
-    /// **The far end of the span, as this write had it** — see
-    /// [`Fact::happened_through`]. Versioned for the same reason
-    /// `happened_at` is.
-    pub happened_through: Option<Date>,
+    /// **The optional values the caller gave the claim, as this write had them** —
+    /// see [`ClaimAttributes`]. Versioned like everything else the write carries, or a
+    /// claim that gained a day in a later edit would read as one that always had it.
+    pub attributes: ClaimAttributes,
     /// The edge it drew then, if it drew one.
     pub edge: Option<Edge>,
     /// What it was worked out from, as this write had it.
     pub derived_from: Option<FactAddress>,
-    /// When somebody was to look at it again, as this write had it.
-    pub stale_after: Option<Date>,
     /// **The receipt the claim carried at this write**, if it carried one.
     pub receipt: Option<Receipt>,
     /// **The app mark the claim carried at this write**, if it carried one.
@@ -175,11 +166,9 @@ impl ClaimWrite {
             standing: fact.standing,
             status: fact.status,
             recorded_at: fact.recorded_at,
-            happened_at: fact.happened_at,
-            happened_through: fact.happened_through,
+            attributes: fact.attributes.clone(),
             edge: fact.edge.clone(),
             derived_from: fact.derived_from.clone(),
-            stale_after: fact.stale_after,
             receipt: fact.receipt.clone(),
             app_stamp: fact.app_stamp.clone(),
             refs: Some(fact.refs.clone()),

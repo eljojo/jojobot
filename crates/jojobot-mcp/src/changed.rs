@@ -466,18 +466,18 @@ fn claim_changes(before: &Fact, after: &Fact, changes: &mut Vec<Change>) {
     );
     value(
         "happened_at",
-        day(before.happened_at),
-        day(after.happened_at),
+        day(before.attributes.happened_at),
+        day(after.attributes.happened_at),
     );
     value(
         "happened_through",
-        day(before.happened_through),
-        day(after.happened_through),
+        day(before.attributes.happened_through),
+        day(after.attributes.happened_through),
     );
     value(
         "stale_after",
-        day(before.stale_after),
-        day(after.stale_after),
+        day(before.attributes.stale_after),
+        day(after.attributes.stale_after),
     );
     let edge = |f: &Fact| {
         f.edge

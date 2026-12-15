@@ -28,7 +28,8 @@ use super::{Event, ObjectId, Position, RecordId, RunId};
 use crate::actor::Actor;
 use crate::app::{AppId, AppStamp};
 use crate::memory::{
-    self, FactId, FactStatus, KeyWrite, Provenance, Standing, WriteClass, types::DeclaredType,
+    self, ClaimAttributes, FactId, FactStatus, KeyWrite, Provenance, Standing, WriteClass,
+    types::DeclaredType,
 };
 
 /// **The identity of a key across every thing that holds it.** The text a caller
@@ -165,9 +166,8 @@ pub struct ClaimBody {
     pub standing: Standing,
     pub status: FactStatus,
     pub recorded_at: Date,
-    pub happened_at: Option<Date>,
-    pub happened_through: Option<Date>,
-    pub stale_after: Option<Date>,
+    #[serde(flatten)]
+    pub attributes: ClaimAttributes,
     /// The edge's shape and the object it points at.
     pub edge: Option<(String, ObjectId)>,
     pub derived_from: Option<RecordId>,
@@ -197,9 +197,7 @@ impl ClaimBody {
             standing: Standing::default_for(Provenance::default()),
             status: FactStatus::default(),
             recorded_at,
-            happened_at: None,
-            happened_through: None,
-            stale_after: None,
+            attributes: ClaimAttributes::default(),
             edge: None,
             derived_from: None,
             refs: Vec::new(),

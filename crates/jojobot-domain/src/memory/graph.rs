@@ -598,7 +598,7 @@ pub enum Clock {
     /// that says nothing about what it could not reach is the failure this
     /// whole read exists to avoid.
     TakenIn,
-    /// **The day the thing HAPPENED**, [`Fact::happened_at`] rather than
+    /// **The day the thing HAPPENED**, [`ClaimAttributes::happened_at`] rather than
     /// either clock above. *What was going on around then* asks this one:
     /// a claim recorded in October about a summer trip sits in summer here,
     /// which is where a caller asking what was happening that week expects
@@ -639,27 +639,27 @@ impl Nearness {
             Clock::TakenIn => fact
                 .inserted_at
                 .map(|at| at.to_zoned(jiff::tz::TimeZone::UTC).date()),
-            Clock::HappenedAt => fact.happened_at,
+            Clock::HappenedAt => fact.attributes.happened_at,
         }
     }
 
     /// Is this fact inside the window.
     ///
-    /// **On [`Clock::HappenedAt`], a fact carrying [`Fact::happened_through`]
+    /// **On [`Clock::HappenedAt`], a fact carrying [`ClaimAttributes::happened_through`]
     /// occupies the whole closed range from `happened_at` to it** — the day
     /// asked about is near when it falls inside that range, or within the
     /// window of whichever end it is closer to. A fact with no
     /// `happened_through` has a range of one day, which is
-    /// [`Fact::happened_at`] alone: the single-day case is unchanged.
+    /// [`ClaimAttributes::happened_at`] alone: the single-day case is unchanged.
     fn holds(&self, fact: &Fact) -> bool {
         if self.clock == Clock::HappenedAt {
             if fact.happened_covers(self.day) {
                 return true;
             }
-            let Some(start) = fact.happened_at else {
+            let Some(start) = fact.attributes.happened_at else {
                 return false;
             };
-            let end = fact.happened_through.unwrap_or(start);
+            let end = fact.attributes.happened_through.unwrap_or(start);
             let nearest = if self.day < start { start } else { end };
             let span = self.day.since(nearest).map(|s| s.get_days().abs());
             return span.is_ok_and(|days| days <= i64::from(self.within_days) as i32);

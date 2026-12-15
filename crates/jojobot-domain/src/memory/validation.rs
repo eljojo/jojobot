@@ -533,7 +533,10 @@ pub(super) fn validate_new_fact_with(
     if let Some(edge) = &fact.edge {
         validate_edge_in(kinds, edge)?;
     }
-    validate_happened_span(fact.happened_at, fact.happened_through)?;
+    validate_happened_span(
+        fact.attributes.happened_at,
+        fact.attributes.happened_through,
+    )?;
     validate_fields(&fact.fields)?;
     validate_provenance_source(fact.provenance, &fact.fields)?;
     Ok(())

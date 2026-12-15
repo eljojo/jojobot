@@ -125,15 +125,17 @@ pub async fn preserves_all_fields(store: &LogMemory) {
         standing: Some(Standing::Open),
         status: FactStatus::Active,
         recorded_at: date(2026, 3, 9),
-        happened_at: Some(date(2026, 3, 7)),
-        happened_through: Some(date(2026, 3, 8)),
+        attributes: ClaimAttributes {
+            happened_at: Some(date(2026, 3, 7)),
+            happened_through: Some(date(2026, 3, 8)),
+            ..Default::default()
+        },
         edge: None,
         fields: [("seats".to_string(), "2".to_string())]
             .into_iter()
             .collect(),
         refs: vec![subject.clone()],
         derived_from: Some(source.clone()),
-        stale_after: None,
         receipt: None,
         drop: None,
         drop_because: None,
@@ -157,8 +159,8 @@ pub async fn preserves_all_fields(store: &LogMemory) {
     // **The two dates are stored apart and neither takes the other's
     // value.** A store that kept one column would answer this with the
     // claim's own day and look correct until somebody read it.
-    assert_eq!(captured.happened_at, Some(date(2026, 3, 7)));
-    assert_eq!(captured.happened_through, Some(date(2026, 3, 8)));
+    assert_eq!(captured.attributes.happened_at, Some(date(2026, 3, 7)));
+    assert_eq!(captured.attributes.happened_through, Some(date(2026, 3, 8)));
     assert_eq!(captured.fields.get("seats").map(String::as_str), Some("2"));
     assert_eq!(captured.refs, vec![subject.clone()]);
     assert_eq!(captured.derived_from, Some(source));

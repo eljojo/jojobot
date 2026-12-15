@@ -9,7 +9,9 @@ use jojobot_domain::log::claims::{
 };
 use jojobot_domain::log::{Event, ObjectId, RecordId, RequestId, RunId, SessionCardId};
 use jojobot_domain::memory::types::{DeclaredType, Field, Fold, Kinds, Origin, ValueType};
-use jojobot_domain::memory::{EntityKind, FactStatus, Provenance, Receipt, Standing, WriteClass};
+use jojobot_domain::memory::{
+    ClaimAttributes, EntityKind, FactStatus, Provenance, Receipt, Standing, WriteClass,
+};
 
 use super::codec::test_only::shapes_of_the_enum;
 use super::codec::{DecodeError, SHAPES, decode, decode_own, encode};
@@ -62,9 +64,11 @@ fn claim() -> ClaimBody {
         standing: Standing::Settled,
         status: FactStatus::Active,
         recorded_at: date(2026, 11, 5),
-        happened_at: Some(date(2026, 11, 1)),
-        happened_through: Some(date(2026, 11, 2)),
-        stale_after: Some(date(2026, 12, 1)),
+        attributes: ClaimAttributes {
+            happened_at: Some(date(2026, 11, 1)),
+            happened_through: Some(date(2026, 11, 2)),
+            stale_after: Some(date(2026, 12, 1)),
+        },
         edge: Some(("about".into(), object("k2"))),
         derived_from: Some(record("r0")),
         refs: vec![object("k3")],

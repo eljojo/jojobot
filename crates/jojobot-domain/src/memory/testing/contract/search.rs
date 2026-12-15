@@ -95,7 +95,10 @@ pub async fn a_hit_carries_the_clocks_the_store_kept<S: Search>(store: &LogMemor
     let watched = capture(
         store,
         NewFact {
-            stale_after: Some(date(2026, 11, 30)),
+            attributes: ClaimAttributes {
+                stale_after: Some(date(2026, 11, 30)),
+                ..Default::default()
+            },
             ..NewFact::about(subject.clone(), "rides a penny farthing", date(2026, 7, 1))
         },
     )
@@ -118,7 +121,7 @@ pub async fn a_hit_carries_the_clocks_the_store_kept<S: Search>(store: &LogMemor
 
     let carried = hit("farthing");
     assert_eq!(
-        carried.stale_after,
+        carried.attributes.stale_after,
         Some(date(2026, 11, 30)),
         "the day this reading stays good did not survive the index",
     );
@@ -133,7 +136,7 @@ pub async fn a_hit_carries_the_clocks_the_store_kept<S: Search>(store: &LogMemor
 
     let ordinary = hit("whistle");
     assert_eq!(
-        ordinary.stale_after, None,
+        ordinary.attributes.stale_after, None,
         "a record that made no promise came back carrying one",
     );
 }

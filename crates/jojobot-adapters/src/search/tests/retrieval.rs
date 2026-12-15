@@ -19,11 +19,17 @@ fn question_corpus() -> IndexOver {
                 fact(alpha, "f3", "bakes sourdough bread", date(2026, 1, 1)),
                 fact(alpha, "f4", "bakes almond cake", date(2026, 1, 2)),
                 Fact {
-                    happened_at: Some(date(2020, 1, 1)),
+                    attributes: ClaimAttributes {
+                        happened_at: Some(date(2020, 1, 1)),
+                        ..Default::default()
+                    },
                     ..fact(alpha, "f5", "alpha bought the bike", day)
                 },
                 Fact {
-                    happened_at: Some(date(2026, 8, 24)),
+                    attributes: ClaimAttributes {
+                        happened_at: Some(date(2026, 8, 24)),
+                        ..Default::default()
+                    },
                     ..fact(alpha, "f6", "alpha bought the pump", day)
                 },
             ],
