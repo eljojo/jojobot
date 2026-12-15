@@ -18,18 +18,9 @@ use crate::memory::mention;
 use super::SessionError;
 
 /// **The refusal a session's text gets when it carries the stored mark** (see
-/// [`mention::forged_mark`]).
+/// [`mention::forged_refusal`]).
 fn refuse_forged(text: &[&str]) -> Result<(), SessionError> {
-    match text.iter().any(|part| mention::forged_mark(part)) {
-        false => Ok(()),
-        true => Err(SessionError::InvalidEntry(format!(
-            "the text carries '{}' followed by a badge, which is how jojobot stores a link to a \
-             thing, and only jojobot writes it. Write @kind:slug to link a thing, or \
-             leave the '{}' off.",
-            mention::MARK,
-            mention::MARK,
-        ))),
-    }
+    mention::forged_refusal(text).map_or(Ok(()), |told| Err(SessionError::InvalidEntry(told)))
 }
 
 /// **The text as the chronology reads it back once it is stored.** A mention in

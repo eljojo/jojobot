@@ -832,14 +832,7 @@ fn resolved(text: &str, roster: &mention::Roster) -> Result<String, MailboxError
 }
 
 fn refuse_forged(texts: &[&str]) -> Result<(), MailboxError> {
-    if texts.iter().any(|text| mention::forged_mark(text)) {
-        return Err(MailboxError::InvalidMessage(format!(
-            "the text carries '{}' followed by a badge, which is how jojobot stores a link to a thing, and only jojobot writes it. Write @kind:slug to link a thing, or leave the '{}' off.",
-            mention::MARK,
-            mention::MARK
-        )));
-    }
-    Ok(())
+    mention::forged_refusal(texts).map_or(Ok(()), |told| Err(MailboxError::InvalidMessage(told)))
 }
 
 fn ids_json<'a>(ids: impl Iterator<Item = &'a MessageId>) -> String {

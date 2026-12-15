@@ -557,6 +557,19 @@ pub fn forged_mark(text: &str) -> bool {
     })
 }
 
+/// **What a text that carries the stored mark is told**, or `None` when none of
+/// these does. A journal entry and a message both refuse the mark outright; each
+/// puts these words in its own error.
+pub fn forged_refusal(texts: &[&str]) -> Option<String> {
+    texts.iter().any(|text| forged_mark(text)).then(|| {
+        format!(
+            "the text carries '{MARK}' followed by a badge, which is how jojobot stores a link to a \
+             thing, and only jojobot writes it. Write @kind:slug to link a thing, or \
+             leave the '{MARK}' off."
+        )
+    })
+}
+
 /// The error a write reaches for when [`resolved`] refuses. A single spelling
 /// so every call site names the same failure the same way.
 fn unloaded(_: KindsUnloaded) -> super::MemoryError {
