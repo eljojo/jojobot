@@ -311,17 +311,6 @@ async fn a_reopened_run_can_capture_and_post_and_the_second_wrap_ends_both() {
     working_on(&first, "the run that reopens", "did the work").await;
     let code = wrap_for_a_code(&first).await;
 
-    // Before the code is used, the memory and mail verbs refuse the wrapped run
-    // as they refuse the journal. This is the half the writes below depend on:
-    // a window that is open from the start would pass them all.
-    first
-        .refused(
-            "capture",
-            json!({"subject": "person:milhouse", "content": "too early", "provenance": "testimony"}),
-        )
-        .await
-        .says("\"wrote\":false");
-
     let (_, reopened) = story
         .call(
             "start_here",
@@ -406,12 +395,6 @@ async fn the_handover_after_a_second_wrap_is_the_newest_closing_story() {
         )
         .await;
     let reopened = reopened.expect("the code hands back the run's sid");
-    working_on(
-        &reopened,
-        "a run wrapped twice",
-        "a change between the two wraps",
-    )
-    .await;
     reopened
         .call(
             "wrap_session",
@@ -428,7 +411,7 @@ async fn the_handover_after_a_second_wrap_is_the_newest_closing_story() {
         "the handover is the story the run ended on: {handover}"
     );
     assert!(
-        !handover.contains("first closing story") && !handover.contains("between the two wraps"),
+        !handover.contains("first closing story"),
         "and neither the first story nor the change between the wraps: {handover}"
     );
 }

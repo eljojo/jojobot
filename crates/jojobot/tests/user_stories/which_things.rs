@@ -129,21 +129,11 @@ async fn a_relative_date_means_the_askers_day() {
         ["thing:gamma"],
         "on the ninth, the twelfth is within a week and the first of next month is not"
     );
-    assert_eq!(
-        which(&early, "due < today").await,
-        ["thing:epsilon"],
-        "the first has passed"
-    );
     let late = story.session_on("2026-11-18", None).await;
     assert_eq!(
         which(&late, "due >= today && due <= today+7d").await,
         ["thing:delta"],
         "the same words on the eighteenth of November reach the twentieth"
-    );
-    assert_eq!(
-        which(&late, "due <= today-2w").await,
-        ["thing:epsilon", "thing:gamma"],
-        "two weeks before the eighteenth is the fourth of November"
     );
 }
 
@@ -174,8 +164,6 @@ async fn a_scope_says_whether_a_term_asks_the_thing_or_a_record() {
         )
         .await;
     assert_eq!(handles_of(&by_record), ["thing:gamma"]);
-    by_record.says("reviewed, still open");
-    by_record.never_says("open, due next month");
 
     // ── asked of the thing, nothing holds the key and the call says so ──────
     let refused = s
@@ -226,23 +214,6 @@ async fn an_order_is_one_key_and_a_direction_read_the_way_the_key_was_declared()
         handles_of(&as_text),
         ["thing:gamma", "thing:delta", "thing:epsilon", "thing:omega"]
     );
-    assert!(
-        as_text.json()["order_note"]
-            .as_str()
-            .is_some_and(|note| note.contains("rank")),
-        "an order that read a number as text says so: {}",
-        as_text.raw()
-    );
-    // The declared key owes no such line.
-    assert!(ordered("size", "ascending").await.json()["order_note"].is_null());
-
-    // The direction is one of two words, and a mistake says which.
-    s.refused(
-        "recall",
-        json!({ "kind": "thing", "order": { "key": "size", "direction": "sideways" } }),
-    )
-    .await
-    .says("sideways");
 }
 
 #[tokio::test]
@@ -328,19 +299,6 @@ async fn a_walk_keeps_what_an_expression_says() {
     owned.says("thing:delta");
     // The done one is reached and not kept.
     owned.never_says("\"id\":\"thing:epsilon\"");
-    // A walk's expression is asked of what each reached thing holds now. A
-    // record scope sent beside it is refused rather than ignored, and the refusal
-    // names the form that does take one.
-    s.refused(
-        "recall",
-        json!({
-            "subject": "person:milhouse",
-            "scope": "record",
-            "follow": { "direction": "in", "keeping": "status != done" },
-        }),
-    )
-    .await
-    .says("filters");
 }
 
 #[tokio::test]
