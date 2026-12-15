@@ -473,44 +473,6 @@ impl Jojobot {
         }
     }
 
-    /// **The newest moment of anything a claim names**, in its served words and
-    /// note, its edge, its refs and its field values. What it names is served
-    /// under the name the target answers to now (rule 646), so a target renamed
-    /// since the claim was served changes the claim's words with no write to it.
-    /// The words are read as a reader is served them: a stored mark parses as no
-    /// handle.
-    async fn claim_around(&self, address: &str) -> Option<Timestamp> {
-        let address = FactAddress::parse(address).ok()?;
-        let facts = self.reads.recall(&address.home).await.ok()?;
-        let fact = facts.into_iter().find(|fact| fact.address() == address)?;
-        let mut sources: std::collections::BTreeSet<EntityId> =
-            fact.field_links.values().flatten().cloned().collect();
-        let kinds = self.reads.kind_set().await.ok()?;
-        for value in fact.fields.values() {
-            sources.extend(jojobot_domain::memory::handles_in_value(&kinds, value));
-        }
-        sources.extend(fact.refs.iter().cloned());
-        sources.extend(fact.edge.iter().map(|edge| edge.object.clone()));
-        let (in_words, in_note) = jojobot_domain::memory::mention::followable_words(
-            &kinds,
-            &fact.content,
-            fact.details.as_deref(),
-        );
-        sources.extend(
-            in_words
-                .into_iter()
-                .chain(in_note)
-                .map(|(_, handle)| handle),
-        );
-        let mut newest = None;
-        for source in sources {
-            if let Ok(ages) = self.reads.field_ages(&source).await {
-                newest = newest.max(ages.newest);
-            }
-        }
-        newest
-    }
-
     /// **The version to hold for a thing that moved without being served.** A
     /// claim's `around` and `source` are worked out from other things, so a move
     /// of theirs hands the session no new words, and the session holds the version
@@ -543,32 +505,18 @@ impl Jojobot {
                 .inspect_err(|error| unread(what, error))
                 .ok()
                 .map(entity_version),
-            Held::Claim(address) => {
-                let chain = self
-                    .reads
-                    .claim_history(&FactAddress::parse(address).ok()?)
-                    .await
-                    .inspect_err(|e| unread(what, e))
-                    .ok()?;
-                let last = chain.last()?;
-                // **A claim reads the standing of the claim it was derived from**:
-                // taking the source back changes what the derived claim says. A
-                // source that cannot be read stands as none, so a failed read is
-                // a change and the claim is served whole, never hidden.
-                let source = match &last.derived_from {
-                    Some(from) => self.reads.claim_history(from).await.ok().and_then(|chain| {
-                        let last = chain.last()?;
-                        Some((chain.len(), format!("{:?}", last.status).to_lowercase()))
-                    }),
-                    None => None,
-                };
-                Some(Version::Claim {
-                    writes: chain.len(),
-                    status: format!("{:?}", last.status).to_lowercase(),
-                    source,
-                    around: self.claim_around(address).await,
-                })
-            }
+            Held::Claim(address) => self
+                .reads
+                .claim_held(&FactAddress::parse(address).ok()?)
+                .await
+                .inspect_err(|error| unread(what, error))
+                .ok()
+                .map(|version| Version::Claim {
+                    writes: version.writes,
+                    status: version.status,
+                    source: version.source,
+                    around: version.around,
+                }),
             Held::Message(id) => {
                 let message = messages.0.get(id)?;
                 Some(Version::Message(
@@ -895,6 +843,94 @@ mod tests {
     use super::*;
     use crate::harness::*;
     use crate::memory::testing::*;
+
+    /// Sampling an answer's held claims needs versions, not rendered histories or homes.
+    #[tokio::test]
+    async fn held_claim_versions_render_no_chains_or_home_per_answer() {
+        use jojobot_domain::memory::mention::testing::take_claim_writes_rendered;
+        use rmcp::handler::server::wrapper::Parameters;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        let mut jojobot = handler();
+        let sid = crate::mailboxes::testing::owning(&jojobot, "gamma").await;
+        ensure(&jojobot, "person:homer").await;
+        let source =
+            address_of(&capture_ok(&jojobot, capture_args("person:homer", "likes donuts")).await);
+        let derived = address_of(
+            &capture_ok(
+                &jojobot,
+                CaptureArgs {
+                    derived_from: Some(source.clone()),
+                    ..capture_args("person:homer", "visits the diner")
+                },
+            )
+            .await,
+        );
+        let args = || RecallArgs {
+            sid: Some(sid.clone()),
+            facts: Some(true),
+            ..recall_args("person:homer")
+        };
+        let homes = Arc::new(AtomicUsize::new(0));
+        jojobot.reads = jojobot.reads.clone().with_subject_fault({
+            let homes = homes.clone();
+            move |read, _| {
+                if read == "recall" {
+                    homes.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            }
+        });
+        jojobot
+            .reads
+            .recall(&EntityId("person:homer".into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            homes.load(Ordering::SeqCst),
+            1,
+            "the home-read counter observes the real read"
+        );
+        for _ in 0..2 {
+            let native = jojobot.recall(Parameters(args())).await.unwrap();
+            assert_eq!(
+                json_of(&native)["objects"][0]["facts"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            take_claim_writes_rendered();
+            homes.store(0, Ordering::SeqCst);
+            let mut answer = CallToolResponse::from(native);
+            jojobot
+                .add_held_changed(&mut answer, Some(&sid), "recall", false)
+                .await;
+            let writes = take_claim_writes_rendered();
+            let home_reads = homes.load(Ordering::SeqCst);
+            let run = jojobot.caller(Some(&sid)).unwrap().unwrap().sid;
+            assert!(jojobot.registry.held_by(run.as_str()).iter().any(|(what, version)|
+                what == &Held::Claim(derived.clone()) && matches!(version, Version::Claim { writes: 1, source: Some((1, status)), .. } if status == "active")));
+            assert_eq!(
+                (writes, home_reads),
+                (0, 0),
+                "held pass rendered claim wordings or read whole homes"
+            );
+        }
+        let history = jojobot
+            .reads
+            .claim_history(&FactAddress::parse(&source).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            take_claim_writes_rendered(),
+            history.len(),
+            "explicit history still renders every write"
+        );
+    }
 
     async fn missing_in_domain(
         reads: &jojobot_domain::log::claims::Reads,
@@ -2867,7 +2903,10 @@ mod tests {
         use std::sync::atomic::Ordering;
         let (healthy, blind) = healthy_and_down(Down::Nothing);
         let blind = blind.with_reads(healthy.reads.clone().with_read_fault(move |read| {
-            if !matches!(read, "claim_history" | "claim_histories" | "entity_history") {
+            if !matches!(
+                read,
+                "claim_held" | "claim_history" | "claim_histories" | "entity_history"
+            ) {
                 return Ok(());
             }
             match counter.load(Ordering::SeqCst) {

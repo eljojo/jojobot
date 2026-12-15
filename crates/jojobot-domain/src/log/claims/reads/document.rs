@@ -161,7 +161,7 @@ impl State {
     }
 
     /// **One claim's writes, oldest first**, the last being the claim now.
-    fn chain_of(&self, record: &RecordId) -> Vec<ClaimWrite> {
+    pub(in crate::log::claims) fn chain_of(&self, record: &RecordId) -> Vec<ClaimWrite> {
         #[cfg(test)]
         State::note_chain();
         self.claim_history(record)

@@ -922,12 +922,24 @@ pub(crate) fn render_backing_for_reader(
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    thread_local! { pub(super) static CLAIM_WRITES_RENDERED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+    /// Take the count of claim wordings rendered on this thread since the last observation.
+    pub fn take_claim_writes_rendered() -> usize {
+        CLAIM_WRITES_RENDERED.with(|n| n.replace(0))
+    }
+}
+
 /// **One wording of a claim, as a reader is served it.**
 pub(crate) fn render_claim_write(
     kinds: &kinds::KindSet,
     write: &mut super::ClaimWrite,
     known: &[Entity],
 ) {
+    #[cfg(any(test, feature = "testing"))]
+    testing::CLAIM_WRITES_RENDERED.with(|n| n.set(n.get() + 1));
     (write.content, write.details) =
         rendered_words(kinds, &write.content, write.details.as_deref(), known);
 }

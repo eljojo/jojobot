@@ -11,6 +11,56 @@ pub struct EntityHeld {
     pub all_descendants: usize,
 }
 
+/// The claim's own version, source standing and rendered dependencies at one State position.
+pub struct ClaimHeld {
+    pub writes: usize,
+    pub status: String,
+    pub source: Option<(usize, String)>,
+    pub around: Option<Timestamp>,
+}
+
+impl Reads {
+    /// A keyed version read does not build a claim's history or its home.
+    pub async fn claim_held(&self, address: &FactAddress) -> Result<ClaimHeld, MemoryError> {
+        self.named("claim_held")?;
+        self.leased(&address.home).await?;
+        self.at(|state| {
+            let id = record_in(state, address)?;
+            let held = &state.records[&id];
+            let source = held
+                .claim
+                .derived_from
+                .as_ref()
+                .and_then(|id| state.records.get(id))
+                .map(|held| (held.history.len(), held.claim.status.as_token().into()));
+            let mut sources = BTreeSet::new();
+            if let Some(mut fact) = state.fact(&id).filter(|fact| fact.address() == *address) {
+                fact = rendered_facts(state, vec![fact])?.remove(0);
+                let kinds = state.kind_set();
+                sources.extend(fact.field_links.values().flatten().cloned());
+                sources.extend(fact.refs);
+                sources.extend(fact.edge.map(|edge| edge.object));
+                for value in fact.fields.values() {
+                    sources.extend(memory::handles_in_value(&kinds, value));
+                }
+                let (words, note) =
+                    mention::followable_words(&kinds, &fact.content, fact.details.as_deref());
+                sources.extend(words.into_iter().chain(note).map(|(_, handle)| handle));
+            }
+            let around = sources
+                .into_iter()
+                .filter_map(|source| state.newest_change(state.resolve(source.as_str())?))
+                .max();
+            Ok(ClaimHeld {
+                writes: held.history.len(),
+                status: held.claim.status.as_token().into(),
+                source,
+                around,
+            })
+        })?
+    }
+}
+
 impl State {
     /// Dependencies need identities, not a second projection of the claims.
     /// List links are watched at every status, as the list's rendered records are.

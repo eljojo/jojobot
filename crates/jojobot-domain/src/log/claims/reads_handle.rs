@@ -18,7 +18,7 @@ use crate::log::projection::FamilyLender;
 mod faults;
 mod held;
 use crate::log::ObjectId;
-pub use held::EntityHeld;
+pub use held::{ClaimHeld, EntityHeld};
 use std::collections::HashMap;
 
 use crate::memory::{
@@ -1033,49 +1033,48 @@ pub(crate) fn stored_chain_in(
     state: &State,
     address: &FactAddress,
 ) -> Result<Vec<ClaimWrite>, MemoryError> {
-    let found = state
-        .resolved_entity(&address.home)
-        .ok_or_else(|| state.unknown_entity(&address.home))?;
-    let object = state
-        .resolve(&found.id.0)
-        .ok_or_else(|| contradicted(&address.home))?;
-    served_object(state, object, &address.home)?;
-    let declared = state.declared_types_shared();
-    let moved = moved_address_in(state, address)?;
-    // A folded thing can hold an unmapped claim with the same local label as a
-    // survivor's own claim. Its listed address names that history, not the survivor's.
-    if moved.is_none()
-        && state
-            .stored_object_named(&address.home)
-            .is_some_and(|home| home != object)
-    {
-        if let Some(chain) = state.unmapped_chains_of(object).remove(address) {
-            return Ok(chain);
+    Ok(state.chain_of(&record_in(state, address)?))
+}
+
+/// Locate a claim without rendering histories or copying the merge ledger.
+fn record_in(state: &State, address: &FactAddress) -> Result<crate::log::RecordId, MemoryError> {
+    Reads::served_from(state, &address.home, |state, object, declared| {
+        // A folded thing can hold an unmapped claim with the same local label as a
+        // survivor's own claim. Its listed address names that history, not the survivor's.
+        let record = state
+            .claim_at_before_merges(&address.to_string())
+            .map(|at| at.record)
+            .or_else(|| match state.stored_object_named(&address.home) {
+                Some(home) if home != object => state
+                    .records_homed_on(object)
+                    .into_iter()
+                    .find(|id| {
+                        state.records.get(*id).is_some_and(|held| {
+                            held.claim.home == *home && held.claim.label == address.local.0
+                        })
+                    })
+                    .cloned(),
+                _ => state
+                    .claim_at(&address.to_string())
+                    .map(|at| at.record)
+                    .filter(|id| state.records[id].claim.home == *object),
+            });
+        if let Some(record) = record.filter(|id| !state.claim_history(id).is_empty()) {
+            return Ok(record);
         }
-        // A merge no event maps places no claim: the survivor's claim of the same local label
-        // is another claim, so the address says where the thing went.
+        // A thing folded into another has its claims served by the survivor: an address
+        // that names none there says where the thing went, as an edit of it does.
         if let Some(merged) = state.already_merged(address.home.as_str()) {
             return Err(merged);
         }
-    }
-    let local = moved.as_ref().map_or(&address.local, |moved| &moved.local);
-    match state.claim_chain_of(object, local) {
-        Some(chain) if !chain.is_empty() => Ok(chain),
-        _ => {
-            // A thing folded into another has its claims served by the survivor: an address
-            // that names none there says where the thing went, as an edit of it does.
-            if let Some(merged) = state.already_merged(address.home.as_str()) {
-                return Err(merged);
-            }
-            let scan = state
-                .document_scan(object, &declared)
-                .ok_or_else(|| contradicted(&address.home))?;
-            Err(MemoryError::UnknownFact {
-                attempted: address.to_string(),
-                nearest: scan.facts.iter().map(|f| f.address().to_string()).collect(),
-            })
-        }
-    }
+        let scan = state
+            .document_scan(object, declared)
+            .ok_or_else(|| contradicted(&address.home))?;
+        Err(MemoryError::UnknownFact {
+            attempted: address.to_string(),
+            nearest: scan.facts.iter().map(|f| f.address().to_string()).collect(),
+        })
+    })
 }
 
 fn moved_address_in(
