@@ -1719,6 +1719,16 @@ fn a1_past_the_end_differs_from_an_empty_population() {
 }
 
 #[test]
+fn a1_an_offset_inside_the_total_is_not_past_the_end() {
+    let items = (4..=5).map(|n| PageItem::new(json!({"id": n}))).collect();
+    let inside = paged(page_layer(items, 3, 2, 5), 500);
+    assert_eq!(inside.served["entities"].as_array().map(Vec::len), Some(2));
+    assert!(inside.served.get("past_the_end").is_none());
+    let past = paged(page_layer(vec![], 5, 2, 5), 500);
+    assert!(past.served["past_the_end"].is_string());
+}
+
+#[test]
 fn a1_layer_budget_does_not_charge_the_core_but_the_ceiling_does() {
     let core = json!({"id": "thing:kettle", "body": "x".repeat(1000)});
     let layer = sized("a", Kind::Detail, Tier::High, 160);

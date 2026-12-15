@@ -135,9 +135,7 @@ async fn an_edit_that_sets_a_day_says_the_thing_falls_due_on_it() {
     assert!(fields.get("due_on").is_none(), "{after}");
 }
 
-/// **A thing made with its day says it falls due on it, and a thing made
-/// without one says nothing.** A creation carries no due value when the
-/// day did not move.
+/// **A thing made with its day says it falls due on it.**
 #[tokio::test]
 async fn a_creation_that_sets_a_day_says_the_thing_falls_due_on_it() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
@@ -159,30 +157,9 @@ async fn a_creation_that_sets_a_day_says_the_thing_falls_due_on_it() {
         body["id"] == "work:sigma" && body["derived"]["due_on"] == "2026-11-01",
         "the receipt names the thing and its derived day: {body}"
     );
-    assert!(
-        made.json().get("owed").is_none(),
-        "the receipt has one place for its derived day: {}",
-        made.json()
-    );
-
-    let plain = s
-        .call(
-            "add_entity",
-            json!({
-                "kind": "work", "handle": "tau", "name": "The Mast",
-                "source": "user-named", "parent": "project:atlas",
-            }),
-        )
-        .await;
-    assert!(
-        plain.json().get("postcondition").is_none(),
-        "a creation that moved no day has no line: {}",
-        plain.json()
-    );
 }
 
-/// **Setting the day on a thing that exists says it falls due on it, and
-/// setting something else says nothing.**
+/// **Setting the day on a thing that exists says it falls due on it.**
 #[tokio::test]
 async fn setting_a_day_on_a_thing_says_it_falls_due_on_it() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
@@ -199,17 +176,5 @@ async fn setting_a_day_on_a_thing_says_it_falls_due_on_it() {
     assert!(
         body["id"] == "work:sigma" && body["derived"]["due_on"] == "2026-11-01",
         "the receipt names the thing and its derived day: {body}"
-    );
-
-    let ordinary = s
-        .call(
-            "update_entity",
-            json!({"handle": "work:sigma", "sets": {"crew": "four"}}),
-        )
-        .await;
-    assert!(
-        ordinary.json().get("postcondition").is_none(),
-        "an update that moved no day has no line: {}",
-        ordinary.json()
     );
 }

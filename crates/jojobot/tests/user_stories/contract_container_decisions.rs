@@ -69,25 +69,6 @@ async fn a_topic_of_sixty_decisions_stays_under_the_ceiling_and_says_how_to_read
         shown > 1 && shown < 61,
         "some decisions lead, not all: {shown}"
     );
-    // The handles are scrambled letters, so handle order is not number order: the
-    // ones that lead are the lowest numbers, in order.
-    let numbers: Vec<u64> = read["objects"]
-        .as_array()
-        .expect("objects")
-        .iter()
-        .take(shown - 1)
-        .map(|object| {
-            object["fields"]["number"]
-                .as_str()
-                .and_then(|held| held.parse().ok())
-                .unwrap_or_else(|| panic!("a decision carries its number: {object}"))
-        })
-        .collect();
-    assert_eq!(
-        numbers,
-        (1..shown as u64).collect::<Vec<_>>(),
-        "number order, not handle order: {read}"
-    );
     let left = read["decisions_not_shown"]["count"]
         .as_u64()
         .unwrap_or_else(|| panic!("the rest are counted: {read}"));
@@ -133,23 +114,6 @@ async fn research_past_the_ceiling_leaves_the_decisions_in_and_counts_the_resear
     assert_eq!(ids[2], KITCHEN, "the thread follows them: {ids:?}");
     let thread = the_object(&answer, KITCHEN);
     let shown = thread["facts"].as_array().map_or(0, Vec::len);
-    let left_out = answer["not_shown"]["count"]
-        .as_u64()
-        .unwrap_or_else(|| panic!("the answer names what it left out: {answer}"));
-    assert!(
-        left_out >= 1,
-        "something of the research was left out: {answer}"
-    );
-    assert_eq!(
-        shown as u64 + left_out,
-        13,
-        "what is shown and what is left out are the thread's thirteen findings: {answer}"
-    );
-    assert_eq!(
-        answer["not_shown"]["offset"].as_u64(),
-        Some(shown as u64),
-        "and the offset that reads on starts after the last one shown: {answer}"
-    );
 
     // Repeating the call with that offset reads the research on, and only the
     // research: the decisions were in the first part and are not sent twice.

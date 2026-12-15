@@ -1479,6 +1479,54 @@ mod tests {
         );
     }
 
+    /// **The groups a boot counts the left-out rules under are bounded in number
+    /// and in the length of each name, and what the cap leaves out is counted.**
+    #[tokio::test]
+    async fn a_boot_bounds_the_purpose_groups_it_counts_and_the_length_of_each_name() {
+        let jojobot = handler();
+        make_bot(&jojobot, "sigma").await;
+        let enormous = "an enormously long purpose ".repeat(200);
+        let mut purposes = vec![None; text::UNSEATED_LISTED];
+        purposes.extend((0..3).map(|_| Some("habit".to_string())));
+        purposes.push(Some(enormous));
+        purposes.extend((0..30).map(|n| Some(format!("one-off purpose {n:02}"))));
+        for (n, purpose) in purposes.iter().enumerate() {
+            capture_ok(
+                &jojobot,
+                CaptureArgs {
+                    fields: purpose.as_ref().map(|purpose| {
+                        [("purpose".to_string(), purpose.clone())]
+                            .into_iter()
+                            .collect()
+                    }),
+                    ..capture_args("bot:sigma", &format!("rule number {n} binds this bot"))
+                },
+            )
+            .await;
+        }
+
+        let booted = boot(&jojobot, "sigma").await;
+        let left_out = &booted["identity"]["unseated_rules"]["left_out"];
+        assert_eq!(left_out["count"], 34, "{booted}");
+        let by_purpose = left_out["by_purpose"]
+            .as_object()
+            .expect("grouped by purpose");
+        assert!(by_purpose.len() <= text::UNSEATED_GROUPS, "{left_out}");
+        assert!(
+            by_purpose.keys().all(|name| name.chars().count() <= 80),
+            "{left_out}"
+        );
+        assert_eq!(by_purpose["habit"], 3, "{left_out}");
+        let shown: u64 = by_purpose.values().map(|n| n.as_u64().unwrap()).sum();
+        let beyond = &left_out["other_groups"];
+        assert_eq!(
+            shown + beyond["rules"].as_u64().expect("the rest are counted"),
+            34,
+            "{left_out}"
+        );
+        assert!(beyond["groups"].as_u64().unwrap() > 0, "{left_out}");
+    }
+
     /// **jojobot heals the box it notices is missing, and says so out loud.**
     ///
     /// The operator's ruling: *"the system should auto heal next time when it
