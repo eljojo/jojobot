@@ -64,11 +64,12 @@ pub(crate) const FIELDS_BACKING_TEACHING: &str = "who backs each of these values
 /// **The held block's notes**, each said once a session. The ledger key is the
 /// words, so each different note is told once.
 pub(crate) const HELD_NOTE_DOMAIN: &str = "held-note:";
-pub(crate) const HELD_WALK_TEACHING: &str = "a held block with `count` 0 lists no record that \
-    mentions its thing, because this call follows links of its own: recall that handle on its own \
-    to see the records that mention it";
-pub(crate) const HELD_EMPTY_TEACHING: &str = "a held block with `count` 0 means nothing points at \
-    its thing, so there is nothing anybody holds for it and nothing else naming it";
+pub(crate) const HELD_WALK_TEACHING: &str = "on a recall with `follow`, a held block with `count` \
+    0 lists no record that mentions its thing, because the call follows links of its own: recall \
+    that handle on its own to see the records that mention it";
+pub(crate) const HELD_EMPTY_TEACHING: &str = "on a recall without `follow`, a held block with \
+    `count` 0 means nothing points at its thing, so there is nothing anybody holds for it and \
+    nothing else naming it";
 pub(crate) const HELD_RELATED_TEACHING: &str = "held items marked `related` mention their thing \
     through a key other than `admits`: they link to it and say nothing about who may use it";
 pub(crate) const HELD_CUT_TEACHING: &str = "a held block with `left_out` above 0 lists only part: \

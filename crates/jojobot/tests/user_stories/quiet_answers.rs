@@ -584,3 +584,39 @@ async fn a_caller_with_no_session_is_told_each_held_note_of_the_answer_every_tim
         );
     }
 }
+
+/// "It said a count of 0 means nothing points there, and then a walk showed me a
+/// 0." A session keeps a note after the answer that carried it, so each note for
+/// a `count` of 0 starts with the read it is true of.
+#[tokio::test]
+async fn a_held_note_for_a_count_of_zero_names_the_read_it_is_true_of() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let s = s.asking_whole();
+    s.add("thing:the-couch", "The Couch").await;
+    let plain = json!({"subject": "thing:the-couch"});
+    let walk = json!({"subject": "thing:the-couch",
+                      "follow": {"shape": "attendance", "direction": "in"}});
+    let notes = |answer: &serde_json::Value| -> Vec<String> {
+        answer["held_note"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|note| note.as_str().map(str::to_string))
+            .collect()
+    };
+
+    let told = notes(&s.call("recall", plain).await.json());
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with("on a recall without `follow`"),
+        "{told:?}"
+    );
+
+    let told = notes(&s.call("recall", walk.clone()).await.json());
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("on a recall with `follow`"), "{told:?}");
+
+    let again = s.call("recall", walk).await.json();
+    assert_eq!(again["objects"][0]["held"]["count"], 0, "{again}");
+    assert!(again.get("held_note").is_none(), "{again}");
+}

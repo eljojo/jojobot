@@ -25,13 +25,13 @@ who backs each of these values is not in this answer: recall again with backing:
 ### Teaching `HELD_WALK_TEACHING`
 
 ```text
-a held block with `count` 0 lists no record that mentions its thing, because this call follows links of its own: recall that handle on its own to see the records that mention it
+on a recall with `follow`, a held block with `count` 0 lists no record that mentions its thing, because the call follows links of its own: recall that handle on its own to see the records that mention it
 ```
 
 ### Teaching `HELD_EMPTY_TEACHING`
 
 ```text
-a held block with `count` 0 means nothing points at its thing, so there is nothing anybody holds for it and nothing else naming it
+on a recall without `follow`, a held block with `count` 0 means nothing points at its thing, so there is nothing anybody holds for it and nothing else naming it
 ```
 
 ### Teaching `HELD_RELATED_TEACHING`
