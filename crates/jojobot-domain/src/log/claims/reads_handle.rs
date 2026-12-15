@@ -852,6 +852,21 @@ impl Reads {
         answered
     }
 
+    /// Resolve a spelling to its own row, including a folded row. Keep the
+    /// listing's fault and hold hooks because this replaces that lookup.
+    pub async fn current_handle(&self, id: &EntityId) -> Result<EntityId, MemoryError> {
+        self.named("list_entities")?;
+        self.named_of("list_entities", "")?;
+        let answered = self.at(|state| {
+            state
+                .own_handle_named(id)
+                .filter(|handle| handle.kind().is_some())
+                .unwrap_or_else(|| id.clone())
+        })?;
+        self.followed("list_entities").await;
+        Ok(answered)
+    }
+
     pub fn list_entities_from(
         state: &State,
         kind: Option<memory::EntityKind>,

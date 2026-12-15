@@ -10,6 +10,97 @@ use rmcp::handler::server::wrapper::Parameters;
 
 const WORDS: &str = "first paragraph\n\nsecond paragraph has a typo in it\n\nthird paragraph";
 
+#[tokio::test]
+async fn current_and_former_handle_read_builds_stay_constant_when_the_world_doubles() {
+    use jojobot_domain::log::claims::State;
+
+    let handler = handler();
+    ensure(&handler, "thing:alpha").await;
+    let renamed = json_of(
+        &handler
+            .rename_entity(Parameters(super::rename_entity::RenameEntityArgs {
+                request_id: None,
+                handle: "thing:alpha".into(),
+                to: "thing:beta".into(),
+                parent: None,
+                recorded_at: None,
+                override_token: None,
+                override_reason: None,
+                sid: Some(writing_as(&handler)),
+            }))
+            .await
+            .expect("rename answers"),
+    );
+    assert_ne!(renamed["status"], "blocked", "{renamed}");
+    let neighbours = [
+        "gamma", "delta", "epsilon", "kappa", "lambda", "omicron", "upsilon", "sigma", "theta",
+        "zeta", "iota", "mu", "nu", "xi", "rho",
+    ];
+    let mut measured = Vec::new();
+    for (size, half) in [(8, &neighbours[..7]), (16, &neighbours[7..])] {
+        for name in half {
+            let args = AddEntityArgs {
+                sid: Some(writing_as(&handler)),
+                ..add_args("thing", name, name)
+            };
+            let mut added = json_of(
+                &handler
+                    .add_entity(Parameters(args.clone()))
+                    .await
+                    .expect("fixture creation answers"),
+            );
+            if added["status"] == "blocked" {
+                let advice = added["how_to_proceed"].as_str().expect("override advice");
+                let marker = "override_token: \"";
+                let from = advice.find(marker).expect("the refusal offers a token") + marker.len();
+                let token = advice[from..].split('"').next().unwrap().to_string();
+                added = json_of(
+                    &handler
+                        .add_entity(Parameters(AddEntityArgs {
+                            override_token: Some(token),
+                            override_reason: Some(
+                                "distinct fixture for the read cost population".into(),
+                            ),
+                            ..args
+                        }))
+                        .await
+                        .expect("fixture override answers"),
+                );
+            }
+            assert_ne!(added["status"], "blocked", "{name}: {added}");
+        }
+        let things = handler
+            .reads
+            .list_entities(Some(EntityKind::THING))
+            .await
+            .unwrap();
+        assert_eq!(things.len(), size, "the fixture really doubles");
+        let mut costs = Vec::new();
+        for (sent, expected) in [
+            ("thing:alpha", "thing:beta"),
+            ("thing:beta", "thing:beta"),
+            ("thing:omega", "thing:omega"),
+        ] {
+            State::reset_read_builds();
+            let answer = handler
+                .current_handle(&EntityId(sent.into()))
+                .await
+                .unwrap();
+            assert_eq!(answer.as_str(), expected);
+            costs.push(State::read_builds());
+        }
+        measured.push(costs);
+    }
+    assert_eq!(
+        measured[0], measured[1],
+        "resolving one handle does not scale with the world"
+    );
+    assert!(
+        measured.iter().flatten().all(|cost| *cost <= 2),
+        "{measured:?}"
+    );
+}
+
 fn typo_fix(address: &str) -> UpdateFactArgs {
     UpdateFactArgs {
         provenance: Some("inference".into()),

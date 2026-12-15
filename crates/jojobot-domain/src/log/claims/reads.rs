@@ -23,11 +23,26 @@ use crate::memory::{
 #[cfg(any(test, feature = "testing"))]
 thread_local! {
     pub(super) static STREAMS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static READ_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LISTINGS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(any(test, feature = "testing"))]
 impl State {
+    /// Entity rows and field maps built on this thread, including listing rows.
+    pub fn read_builds() -> usize {
+        READ_BUILDS.with(std::cell::Cell::get)
+    }
+
+    /// Start a new observation of entity and field-map construction.
+    pub fn reset_read_builds() {
+        READ_BUILDS.with(|n| n.set(0));
+    }
+
+    pub(super) fn note_read_build() {
+        READ_BUILDS.with(|n| n.set(n.get() + 1));
+    }
+
     /// Whole-State listings on this thread, including listings inside a scoped read.
     pub fn listings_examined() -> usize {
         LISTINGS_EXAMINED.with(std::cell::Cell::get)
@@ -130,6 +145,8 @@ impl State {
     /// kind.
     fn entity_row(&self, body: &ObjectBody, id: EntityId) -> Option<memory::Entity> {
         let kind = id.kind()?;
+        #[cfg(any(test, feature = "testing"))]
+        State::note_read_build();
         Some(memory::Entity {
             id,
             merged_into: None,

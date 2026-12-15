@@ -172,10 +172,7 @@ impl Jojobot {
     /// A name nothing ever answered to comes back unchanged, so the write's
     /// own refusal for an unknown entity still speaks.
     pub(crate) async fn current_handle(&self, id: &EntityId) -> Result<EntityId, MemoryError> {
-        let known = self.reads.list_entities(None).await?;
-        let former = self.reads.former_handles().await?;
-        Ok(jojobot_domain::memory::resolve_handle(id, &known, &former)
-            .map_or_else(|| id.clone(), |entity| entity.id.clone()))
+        self.reads.current_handle(id).await
     }
 
     /// **The handle of the thing a write or a read of one thing starts from**: a

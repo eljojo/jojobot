@@ -1783,6 +1783,8 @@ impl State {
     ) -> BTreeMap<String, String> {
         #[cfg(test)]
         State::note_build();
+        #[cfg(any(test, feature = "testing"))]
+        State::note_read_build();
         let mut fields = self.supplied_fields(subject);
         let own = if std::ptr::eq(declared.as_ptr(), self.declared_snapshot.as_ptr())
             && declared.len() == self.declared_snapshot.len()
