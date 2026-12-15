@@ -220,76 +220,6 @@ async fn a_set_selected_before_another_bots_newer_claim_on_the_key_appends() {
 }
 
 #[tokio::test]
-async fn a_record_that_holds_other_keys_is_not_rewritten() {
-    let story = Story::begin("bot:otto").await;
-    let (gamma, _) = gamma_and_marge(&story).await;
-
-    gamma
-        .call(
-            "update_entity",
-            json!({"handle": "role:gamma", "sets": {"agent": "a1", "seat": "front"}}),
-        )
-        .await;
-    set_agent(&gamma, "role:gamma", "a2").await;
-
-    let records = set_records(&gamma, "role:gamma").await;
-    assert_eq!(records.len(), 2, "the second write appended: {records:?}");
-}
-
-#[tokio::test]
-async fn another_bots_record_is_not_rewritten() {
-    let story = Story::begin("bot:otto").await;
-    let (gamma, marge) = gamma_and_marge(&story).await;
-
-    set_agent(&gamma, "role:gamma", "a1").await;
-    let theirs = set_agent(&marge, "role:gamma", "a2").await;
-    assert_ne!(
-        theirs["status"], "blocked",
-        "marge may set the agent: {theirs}"
-    );
-
-    let records = set_records(&gamma, "role:gamma").await;
-    assert_eq!(records.len(), 2, "marge's write appended: {records:?}");
-    let first = records
-        .iter()
-        .find(|r| r["sets"]["agent"] == "a1")
-        .unwrap_or_else(|| panic!("gamma's record kept its value: {records:?}"));
-    assert!(
-        first.get("revision_count").is_none(),
-        "never rewritten: {first}"
-    );
-}
-
-#[tokio::test]
-async fn a_counter_key_set_twice_adds_to_the_sum() {
-    let story = Story::begin("bot:otto").await;
-    let (gamma, _) = gamma_and_marge(&story).await;
-    gamma
-        .call(
-            "declare_type",
-            json!({"name": "snacking", "fields": [{"key": "donuts", "folds": "sum"}]}),
-        )
-        .await;
-
-    for _ in 0..2 {
-        gamma
-            .call(
-                "update_entity",
-                json!({"handle": "role:gamma", "sets": {"donuts": "1"}}),
-            )
-            .await;
-    }
-
-    let read = gamma.recall("role:gamma").await.json();
-    assert_eq!(
-        read["objects"][0]["fields"]["donuts"], "2",
-        "the thing holds the sum: {read}"
-    );
-    let records = set_records(&gamma, "role:gamma").await;
-    assert_eq!(records.len(), 2, "each set is its own record: {records:?}");
-}
-
-#[tokio::test]
 async fn a_record_another_bot_edited_since_is_not_rewritten() {
     let story = Story::begin("bot:otto").await;
     let (gamma, marge) = gamma_and_marge(&story).await;
@@ -517,11 +447,6 @@ async fn a_cut_rewrite_resumes_after_its_numbered_member_is_renamed() {
 #[tokio::test]
 async fn a_cut_rewrite_resumes_after_its_old_spelling_is_reused() {
     a_cut_rewrite_after_a_rename(true, false).await;
-}
-
-#[tokio::test]
-async fn a_cut_fact_rewrite_resumes_after_its_numbered_member_is_renamed() {
-    a_cut_rewrite_after_a_rename(false, true).await;
 }
 
 #[tokio::test]

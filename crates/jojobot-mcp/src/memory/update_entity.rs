@@ -935,6 +935,70 @@ mod tests {
     use crate::harness::*;
     use crate::memory::testing::*;
 
+    #[tokio::test]
+    async fn a_set_with_other_keys_another_writer_or_a_counter_appends() {
+        for case in ["own", "other_keys", "other_writer", "counter"] {
+            let jojobot = handler();
+            ensure(&jojobot, "person:alpha").await;
+            ensure(&jojobot, "bot:gamma").await;
+            ensure(&jojobot, "bot:marge").await;
+            let ours = booted(&jojobot, "gamma").await;
+            let theirs = booted(&jojobot, "marge").await;
+            let key = if case == "counter" { "donuts" } else { "agent" };
+            if case == "counter" {
+                jojobot.declare_type(Parameters(serde_json::from_value(serde_json::json!({
+                    "name": "snacking", "fields": [{"key": "donuts", "folds": "sum"}], "sid": ours
+                })).unwrap())).await.unwrap();
+            }
+            let second = if case == "other_writer" {
+                &theirs
+            } else {
+                &ours
+            };
+            for (at, sid) in [&ours, second].into_iter().enumerate() {
+                let mut sets = serde_json::json!({(key): if case == "counter" { "1" } else if at == 0 { "a1" } else { "a2" }});
+                if at == 0 && case == "other_keys" {
+                    sets["seat"] = "front".into();
+                }
+                let answer = json_of(
+                    &jojobot
+                        .update_entity(Parameters(
+                            serde_json::from_value(serde_json::json!({
+                                "handle": "person:alpha", "sets": sets, "sid": sid
+                            }))
+                            .unwrap(),
+                        ))
+                        .await
+                        .unwrap(),
+                );
+                assert_ne!(answer["status"], "blocked", "{answer}");
+            }
+            let held = jojobot
+                .reads
+                .recall(&EntityId("person:alpha".into()))
+                .await
+                .unwrap();
+            let records: Vec<_> = held.iter().filter(|f| f.fields.contains_key(key)).collect();
+            assert_eq!(
+                records.len(),
+                if case == "own" { 1 } else { 2 },
+                "{records:?}"
+            );
+            if case == "counter" {
+                assert_eq!(
+                    jojobot
+                        .reads
+                        .fields(&EntityId("person:alpha".into()))
+                        .await
+                        .unwrap()[key],
+                    "2"
+                );
+            } else if case != "own" {
+                assert!(records.iter().any(|f| f.fields[key] == "a1"));
+            }
+        }
+    }
+
     /// An old cut receipt has no immutable owner. A person must repair it;
     /// a receipt keeping that identity finishes the same remaining clear.
     #[tokio::test]

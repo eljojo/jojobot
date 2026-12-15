@@ -55,3 +55,45 @@ impl Jojobot {
         ]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{harness::*, memory::testing::*};
+
+    #[tokio::test]
+    async fn three_unstars_teach_only_a_record_without_a_summary() {
+        let jojobot = handler();
+        let sid = writing_as(&jojobot);
+        capture_ok(&jojobot, capture_args("bot:gamma", "rule")).await;
+        let mut fact = jojobot
+            .reads
+            .recall(&EntityId("bot:gamma".into()))
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        for count in 0..=3 {
+            if count > 0 {
+                jojobot.registry.note_unstar(&sid, "bot:gamma");
+            }
+            assert_eq!(
+                jojobot
+                    .unstars_without_a_summary_layers(&fact, false, &sid)
+                    .is_empty(),
+                count < 3
+            );
+            assert!(
+                jojobot
+                    .unstars_without_a_summary_layers(&fact, true, &sid)
+                    .is_empty()
+            );
+        }
+        fact.stands_for.push(fact.address());
+        assert!(
+            jojobot
+                .unstars_without_a_summary_layers(&fact, false, &sid)
+                .is_empty()
+        );
+    }
+}

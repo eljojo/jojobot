@@ -2329,6 +2329,56 @@ mod tests {
             .any(|e| e.id.0 == "person:lisa");
         assert!(!made, "nothing was written");
     }
+    #[tokio::test]
+    async fn oversized_aliases_are_refused_with_or_without_settings() {
+        let jojobot = handler();
+        let many: Vec<String> = (0..200)
+            .map(|i| format!("alias {i} {}", "z".repeat(150)))
+            .collect();
+        for kind in ["bot", "thing"] {
+            for sets in [
+                serde_json::json!({}),
+                serde_json::json!({"rule_seats": "3"}),
+            ] {
+                let answer = json_of(&jojobot.add_entity(Parameters(serde_json::from_value(serde_json::json!({
+                    "kind": kind, "handle": "sigma", "name": "Sigma", "source": "user-named",
+                    "sid": TEST_SID, "aliases": many, "sets": sets
+                })).unwrap())).await.unwrap());
+                assert_eq!(answer["status"], "blocked", "{answer}");
+                assert_eq!(answer["wrote"], false, "{answer}");
+                assert_eq!(
+                    answer.get("floor_parts").is_some(),
+                    kind == "bot",
+                    "{answer}"
+                );
+                if kind == "bot" {
+                    assert!(answer.to_string().contains("aliases"), "{answer}");
+                }
+            }
+        }
+        for (slug, aliases, sets) in [
+            ("sigma", serde_json::json!(["Sig"]), serde_json::json!({})),
+            (
+                "omega",
+                serde_json::json!([]),
+                serde_json::json!({"note": "v".repeat(10_000)}),
+            ),
+        ] {
+            let answer = json_of(
+                &jojobot
+                    .add_entity(Parameters(
+                        serde_json::from_value(serde_json::json!({
+                            "kind": "bot", "handle": slug, "name": slug, "source": "user-named",
+                            "sid": TEST_SID, "aliases": aliases, "sets": sets
+                        }))
+                        .unwrap(),
+                    ))
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(answer["id"], format!("bot:{slug}"), "{answer}");
+        }
+    }
 }
 
 #[cfg(test)]

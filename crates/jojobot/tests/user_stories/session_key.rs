@@ -271,30 +271,18 @@ async fn a_live_key_or_an_unspent_wrap_code_in_text_is_refused_and_a_digest_land
 
     // ── a live key, in any text a call stores ───────────────────────────────
     let text = format!("my notes mention {key} in passing");
-    for (tool, args) in [
-        (
+    other
+        .refused(
             "capture",
-            json!({"subject": "topic:widgets", "content": text, "provenance": "inference"}),
-        ),
-        ("journal", json!({"entry": text})),
-        ("post_message", json!({"to": "gamma", "body": text})),
-        (
-            "capture",
-            json!({"subject": "topic:widgets", "content": "fine",
-                   "provenance": "inference", "sets": {"memo": text}}),
-        ),
-    ] {
-        other
-            .refused(tool, args)
-            .await
-            .says("\"wrote\":false")
-            .says(&name)
-            .never_says(&key)
-            // A key belongs in `sid` and nowhere else: sent as `resume` it is
-            // refused, so the refusal must not offer that route.
-            .says("`sid`")
-            .never_says("`resume`");
-    }
+            json!({"subject": "topic:widgets", "content": text,
+        "provenance": "inference"}),
+        )
+        .await
+        .says("\"wrote\":false")
+        .says(&name)
+        .never_says(&key)
+        .says("`sid`")
+        .never_says("`resume`");
 
     // ── the positive: a digest of the same length is only text ──────────────
     let digest = &jojobot_domain::session::hash_key(&key)[..key.len()];

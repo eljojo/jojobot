@@ -252,4 +252,29 @@ mod unfiled_tests {
         assert!(records.iter().all(is_unfiled));
         assert_eq!(unfiled_rules(&rules), 2);
     }
+    #[test]
+    fn the_named_rules_include_enough_unstars_for_a_bot_over_its_seats() {
+        let bot = EntityId("bot:smithers".into());
+        let mut rules: Vec<Fact> = (1..=5)
+            .map(|n| record(&format!("f{n}"), "rule", &[("starred", "true")], &[]))
+            .collect();
+        let Some(MemoryError::SeatsFull { seated, .. }) = refuses_a_star(&bot, &rules, None, 2)
+        else {
+            panic!("full seats");
+        };
+        for (at, named) in seated.iter().enumerate() {
+            rules
+                .iter_mut()
+                .find(|r| r.id == named.id)
+                .unwrap()
+                .fields
+                .remove("starred");
+            if refuses_a_star(&bot, &rules, None, 2).is_none() {
+                assert_eq!(at + 1, 4);
+                assert!(at + 1 < seated.len());
+                return;
+            }
+        }
+        panic!("the named rules never made room");
+    }
 }

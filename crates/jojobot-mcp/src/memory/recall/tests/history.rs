@@ -1133,3 +1133,33 @@ fn a_part_the_ceiling_cuts_orders_two_wordings_in_one_second_by_the_instant() {
     assert_eq!(history["shown"], 1, "{history}");
     assert_eq!(history["not_shown"]["count"], 1, "{history}");
 }
+
+#[tokio::test]
+async fn a_page_of_no_changes_is_refused_and_one_moves_forward() {
+    let jojobot = handler();
+    let sid = writing_as(&jojobot);
+    let mut handle = String::new();
+    for focus in ["reading", "writing", "checking"] {
+        let answer = journal_with_focus(&jojobot, &sid, focus, focus).await;
+        handle = format!("session:{}", answer["session"].as_str().unwrap());
+    }
+    let args = |most, offset| RecallArgs {
+        sid: Some(sid.clone()),
+        history: Some("focus".into()),
+        history_most: Some(most),
+        offset,
+        ..recall_args(&handle)
+    };
+    let zero = recall_json(&jojobot, args(0, None)).await;
+    assert_eq!(zero["status"], "blocked", "{zero}");
+    assert!(zero.to_string().contains("history_most"), "{zero}");
+    let first = recall_json(&jojobot, args(1, None)).await;
+    let history = &first["objects"][0]["history"];
+    assert_eq!(history["writes"][0]["value"], "checking", "{first}");
+    let offset = history["not_shown"]["offset"].as_u64().unwrap() as u32;
+    let second = recall_json(&jojobot, args(1, Some(offset))).await;
+    assert_ne!(
+        second["objects"][0]["history"]["writes"][0]["value"], history["writes"][0]["value"],
+        "{second}"
+    );
+}

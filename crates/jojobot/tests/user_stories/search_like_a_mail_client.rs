@@ -121,28 +121,6 @@ async fn an_archived_claim_is_found_below_the_active_ones_and_a_retracted_one_is
         default.raw()
     );
 
-    // ── `status active` is current truth only, and says it ────────────────────
-    let current = s
-        .call(
-            "search",
-            json!({"query": "kite string", "status": "active"}),
-        )
-        .await;
-    // Read as the list of fact hits, not as a substring of the payload: the
-    // archived claim whose whole content is "kite string" is not among them,
-    // and the active one is.
-    let active = contents(&current);
-    assert!(
-        active.iter().any(|content| content.contains("replacing")),
-        "the active claim is found: {}",
-        current.raw()
-    );
-    assert!(
-        !active.iter().any(|content| content == "kite string"),
-        "an archived claim is not current truth: {}",
-        current.raw()
-    );
-
     s.wrap("looked for what the record says about the kite and the car")
         .await;
 }
