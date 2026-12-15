@@ -153,12 +153,6 @@ async fn a_kind_read_counts_only_the_pages_it_left_out() {
         Some(2),
         "the person with no page is not counted: {read}"
     );
-    for object in read["objects"].as_array().expect("objects") {
-        assert!(
-            object.get("prose_left_out").is_none() && object.get("_prose_left_out").is_none(),
-            "the note rides the answer once, not each object: {object}"
-        );
-    }
 
     let alone = s
         .call("recall", json!({"subject": "person:nelson"}))

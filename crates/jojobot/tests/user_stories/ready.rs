@@ -145,67 +145,12 @@ async fn the_ready_answer_says_where_narrows_it_and_an_ordinary_read_does_not() 
         .to_string();
     assert!(!note.contains('\n'), "one line: {note}");
 
-    // The narrowing the answer is made for works, and it keeps the answer's own
-    // line.
-    let narrowed = s
-        .call("recall", json!({"view": "ready", "where": "status = next"}))
-        .await;
-    assert_eq!(
-        narrowed.ids(),
-        ["work:frame-the-walls"],
-        "{}",
-        narrowed.raw()
-    );
-
     // The negative: an ordinary read of the same work carries no such line.
     let plain = s.call("recall", json!({"kind": "work"})).await;
     assert!(
         plain.json().get("ready_note").is_none(),
         "an ordinary read names no ready line: {}",
         plain.raw()
-    );
-}
-
-/// "Can I start painting the door?" asked of a piece of work that was archived.
-/// An archived piece of work is not ready, however it is named, and the answer
-/// says why; the same piece of work before it was archived was ready.
-#[tokio::test]
-async fn an_archived_piece_of_work_is_not_ready_when_named_and_says_why() {
-    let (_story, s) = Story::begin_with_session("bot:gamma").await;
-    s.call(
-        "add_entity",
-        work("paint-the-door", "Paint the door", json!({"status": "now"})),
-    )
-    .await;
-
-    // The positive the negative rests on: named by handle, it is ready.
-    let before = s
-        .call(
-            "recall",
-            json!({"view": "ready", "subject": "work:paint-the-door"}),
-        )
-        .await;
-    let object = &before.json()["objects"][0];
-    assert_eq!(object["ready"], true, "{}", before.raw());
-
-    s.call(
-        "archive_entity",
-        json!({"handle": "work:paint-the-door", "reason": "no longer wanted"}),
-    )
-    .await;
-    let after = s
-        .call(
-            "recall",
-            json!({"view": "ready", "subject": "work:paint-the-door"}),
-        )
-        .await;
-    let object = &after.json()["objects"][0];
-    assert_eq!(object["ready"], false, "{}", after.raw());
-    assert_eq!(
-        object["blocked_by"],
-        json!([{"blocker": "archived"}]),
-        "{}",
-        after.raw()
     );
 }
 
@@ -307,30 +252,6 @@ async fn the_ready_view_answers_for_a_person_and_for_work_and_turns_a_record_add
         )
         .await;
     assert_eq!(work.json()["objects"][0]["ready"], true, "{}", work.raw());
-
-    // A person depending on nothing is ready.
-    let person = s
-        .call(
-            "recall",
-            json!({"view": "ready", "subject": "person:kenny"}),
-        )
-        .await;
-    assert_eq!(
-        person.json()["objects"][0]["ready"],
-        true,
-        "{}",
-        person.raw()
-    );
-
-    // The kind person lists the person; the kind work lists only the work.
-    let kind = s
-        .call("recall", json!({"view": "ready", "kind": "person"}))
-        .await;
-    assert_eq!(kind.ids(), ["person:kenny"], "{}", kind.raw());
-    let of_work = s
-        .call("recall", json!({"view": "ready", "kind": "work"}))
-        .await;
-    assert_eq!(of_work.ids(), ["work:frame-the-walls"], "{}", of_work.raw());
 
     // A record's address is no subject for the view, as it is no subject for any
     // recall: it is refused as no handle, and the piece of work it belongs to

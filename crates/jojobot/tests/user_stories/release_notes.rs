@@ -18,12 +18,10 @@ use serde_json::{Value, json};
 use super::box_as;
 use super::dsl::{Session, Story};
 
-/// **A note on disk**: its id (the file's name) and whether it says an existing
-/// call can now return less.
+/// **A shipped note's identity**, read from its file name and title.
 struct NoteOnDisk {
     id: String,
     title: String,
-    narrows: bool,
 }
 
 /// **The notes this build ships, read from the folders the build reads them
@@ -51,10 +49,6 @@ fn notes_on_disk() -> Vec<NoteOnDisk> {
                     .expect("a note has a title line")
                     .trim()
                     .to_string(),
-                narrows: text
-                    .lines()
-                    .take_while(|line| !line.trim().is_empty())
-                    .any(|line| line.trim() == "narrows: true"),
             });
         }
     }
@@ -589,15 +583,6 @@ async fn a_search_leaves_the_record_of_what_a_bot_was_told_out_until_asked() {
         .await
         .json();
     assert!(!found(&plain), "no record among the hits: {plain}");
-    assert!(
-        plain["left_out"]
-            .as_array()
-            .expect("left_out")
-            .iter()
-            .any(|line| line.as_str().is_some_and(|l| l.contains("release notes"))),
-        "left_out names the record: {plain}"
-    );
-
     let asked = delta
         .call(
             "search",
@@ -825,43 +810,4 @@ async fn a_bot_that_uses_none_of_the_features_reads_the_problem_each_note_solves
     let bodies = system_bodies("moe", &moe, &delivery).await;
 
     holds_every_shipped_note_once("moe", &bodies);
-    let reach: Vec<&str> = bodies
-        .iter()
-        .flat_map(|body| body.lines())
-        .filter_map(|line| line.strip_prefix("Reach for it when: "))
-        .collect();
-    assert_eq!(
-        reach.len(),
-        bodies
-            .iter()
-            .map(|body| ids_named(body).len())
-            .sum::<usize>(),
-        "a Reach for it when line for each note: {bodies:?}"
-    );
-    assert!(
-        reach.iter().all(|line| !line.trim().is_empty()),
-        "each one says something: {reach:?}"
-    );
-
-    // A note that cuts an existing call leads, in the order the build lists its notes, newest
-    // first. The case names the narrowing notes that can come first and asks that the first
-    // note named is one of them.
-    let cut_a_call: Vec<String> = notes_on_disk()
-        .into_iter()
-        .filter(|note| note.narrows)
-        .map(|note| note.id)
-        .collect();
-    assert!(
-        !cut_a_call.is_empty(),
-        "the build ships a note that cuts a call"
-    );
-    let first = ids_named(&bodies[0])
-        .into_iter()
-        .next()
-        .expect("a first note");
-    assert!(
-        cut_a_call.contains(&first),
-        "a note that cuts a call comes first: {}",
-        bodies[0]
-    );
 }

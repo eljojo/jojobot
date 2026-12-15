@@ -4722,3 +4722,36 @@ async fn two_specs_written_at_the_same_moment_get_two_generations() {
         "each spec has a generation of its own"
     );
 }
+
+#[tokio::test]
+async fn a_capture_with_a_receipt_lands_only_when_it_lands_settled() {
+    let jojobot = handler();
+    ensure(&jojobot, "person:alpha").await;
+    for standing in ["open", "settled"] {
+        let args = serde_json::json!({"subject": "person:alpha", "content": "checked rigging", "provenance": "inference", "sid": TEST_SID});
+        let mut args = args;
+        args["standing"] = standing.into();
+        args["receipt"] = serde_json::json!({"check": "openly-checked"});
+        let answer = json_of(
+            &jojobot
+                .capture(Parameters(serde_json::from_value(args).unwrap()))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(
+            answer["status"] == "blocked",
+            standing == "open",
+            "{answer}"
+        );
+        if standing == "open" {
+            assert!(answer.to_string().contains("standing"), "{answer}");
+        }
+    }
+    let read = json_of(
+        &jojobot
+            .recall(Parameters(recall_args("person:alpha")))
+            .await
+            .unwrap(),
+    );
+    assert!(read.to_string().contains("openly-checked"), "{read}");
+}

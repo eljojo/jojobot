@@ -2166,3 +2166,40 @@ async fn a_rename_landing_while_the_lock_is_being_taken_leaves_one_lock() {
         .expect("the second caller goes on once the first lets go")
         .expect("the lock is taken");
 }
+
+#[tokio::test]
+async fn a_read_with_no_system_names_the_argument_of_the_verb_called() {
+    let jojobot = handler();
+    ensure(&jojobot, "document:homer").await;
+    for source in [None, Some("the planning wiki")] {
+        let mut args = serde_json::json!({"document": "document:homer", "markdown": "# Plan\n\nthe plan\n", "provenance": "observation", "sid": TEST_SID});
+        if let Some(source) = source {
+            args["source"] = source.into();
+        }
+        let answer = json_of(
+            &jojobot
+                .put_document(Parameters(serde_json::from_value(args).unwrap()))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(answer["status"] == "blocked", source.is_none(), "{answer}");
+        if source.is_none() {
+            let text = answer.to_string();
+            assert!(
+                text.contains("`source`") && !text.contains("read_from"),
+                "{text}"
+            );
+        }
+    }
+    let answer = json_of(
+        &jojobot
+            .capture(Parameters(CaptureArgs {
+                provenance: Some("observation".into()),
+                ..capture_args("alpha", "rigging")
+            }))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(answer["status"], "blocked", "{answer}");
+    assert!(answer.to_string().contains("read_from"), "{answer}");
+}

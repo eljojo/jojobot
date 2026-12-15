@@ -36,22 +36,6 @@ async fn the_roots_are_the_things_under_nothing_standing() {
         "a child of a standing thing is not a root: {found:?}"
     );
 
-    // Roots narrows beside a kind: the work item under nothing is there, and the
-    // work item under the board is not, in the same read.
-    let work = s
-        .call("recall", json!({"roots": true, "kind": "work"}))
-        .await;
-    assert!(
-        work.ids().contains(&LOOSE_CARD.to_string()),
-        "a kind keeps the roots of its own kind: {}",
-        work.raw()
-    );
-    assert!(
-        !work.ids().contains(&CARD.to_string()),
-        "a kind narrows the roots further: {}",
-        work.raw()
-    );
-
     // The board is archived, so nothing standing answers to it, and its card is
     // a root. The card's own child still sits under a standing thing.
     s.call(

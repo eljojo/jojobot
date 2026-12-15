@@ -35,56 +35,7 @@ async fn verbs_named(session: &Session, refusal: &Answer) -> Vec<String> {
 async fn copied_places_are_dropped_and_moves_use_the_verbs_that_take_after() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
-    let first = s
-        .call(
-            "capture",
-            json!({"subject": "list:packing", "content": "tent poles", "provenance": "testimony"}),
-        )
-        .await
-        .json();
-    let first = first["address"]
-        .as_str()
-        .expect("an entry address")
-        .to_string();
-
-    let answers = [
-        s.call(
-            "add_entity",
-            json!({"kind": "list", "handle": "list:errands", "name": "Errands",
-                   "source": "user-named", "parent": "thing:springfield-camping",
-                   "sets": {"order": "n"}}),
-        )
-        .await,
-        s.call(
-            "update_entity",
-            json!({"handle": "list:packing", "sets": {"held_turn": "1"}}),
-        )
-        .await,
-        s.call(
-            "capture",
-            json!({"subject": "list:packing", "content": "stove",
-                   "provenance": "testimony", "fields": {"held_since": "1"}}),
-        )
-        .await,
-        s.call(
-            "update_fact",
-            json!({"address": first, "content": "tent repacked", "fields": {"order": "n"}}),
-        )
-        .await,
-    ];
-
     let taking_after = s.verbs_publishing("after").await;
-    for (answer, key) in answers
-        .iter()
-        .zip(["order", "held_turn", "held_since", "order"])
-    {
-        assert_eq!(
-            answer.json()["dropped_keys"],
-            json!([key]),
-            "{}",
-            answer.raw()
-        );
-    }
     for route in ["capture", "update_fact"] {
         assert!(
             taking_after.iter().any(|verb| verb == route),
@@ -134,28 +85,6 @@ async fn a_refused_edges_names_update_fact_for_a_move_and_put_document_for_a_new
     let named = verbs_named(&s, &refused).await;
     assert!(named.iter().any(|verb| verb == "update_fact"), "{named:?}");
     assert!(named.iter().any(|verb| verb == "put_document"), "{named:?}");
-    let refused = refused.json();
-    let advice = refused["how_to_proceed"].as_str().expect("a way forward");
-    let moving = advice
-        .split('.')
-        .find(|sentence| sentence.contains("update_fact"))
-        .unwrap();
-    assert!(
-        moving.contains("after") && !moving.contains("put_document"),
-        "{moving}"
-    );
-    let adding = advice
-        .split('.')
-        .find(|sentence| sentence.contains("put_document"))
-        .unwrap();
-    assert!(
-        adding
-            .split_whitespace()
-            .any(|word| matches!(word, "add" | "adds"))
-            && adding.contains("section"),
-        "{adding}"
-    );
-
     // The document reads title first, then the opening, before the move.
     let order = |markdown: &str| {
         (

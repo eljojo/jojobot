@@ -605,7 +605,6 @@ pub const ORDINARY: &[&str] = &[
     "thing:mobile-phone",
     "thing:phone-charger",
     "thing:piano",
-    "thing:record-crate",
     "thing:red-bike",
     "thing:red-bikee",
     "thing:red-kite",
