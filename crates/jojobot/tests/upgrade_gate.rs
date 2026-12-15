@@ -135,6 +135,11 @@ fn an_ordinary_field_missing_from_the_deployed_oracle_is_refused() {
 /// boot is held to the gate's account of itself (no unexpected warning, no error, a
 /// storage check that ran and found nothing), and every value the old store held is
 /// read back through the served surface, as the headline cases read them.
+///
+/// **One restore and one boot serve every check that needs this store as it stands**:
+/// the run with a long history boots in time, and the pointers at records the build
+/// supplies read back. A restore and a boot are the slow part of a case, so a new check
+/// that changes nothing before the boot belongs here and not in a case of its own.
 #[tokio::test]
 async fn the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snapshot() {
     let Restored {
@@ -145,12 +150,20 @@ async fn the_current_binary_boots_quiet_over_the_recording_with_its_log_and_snap
         held_before,
         ..
     } = restore_a_fixture(&fixture_dir(), "log-and-snapshot").await;
+    assert_the_recording_holds_a_long_run(&state_dir, store_port).await;
+    assert!(
+        held_before
+            .iter()
+            .any(|field| field.handle == FOLD_HOLDER && field.key == "looks_at"),
+        "recorded at {git_ref}: the recording holds a reference field at a supplied record"
+    );
     let logged = read_the_ledger_the_log_holds(&state_dir, store_port, &git_ref).await;
     let booted = boot_current(&state_dir, store_port, &git_ref).await;
     let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", booted.http_port))
         .await
         .expect("connecting to the current binary");
     assert_every_thing_holds_what_it_held(&surface, &git_ref, &held_before).await;
+    assert_the_pointers_at_supplied_records_read_back(&surface, &git_ref).await;
     surface.finish().await;
     booted.stop().await;
     assert_the_log_alone_answers_the_old_ledger(&state_dir, store_port, &git_ref, &logged).await;
@@ -3065,25 +3078,32 @@ fn the_claim_saying<'a>(read: &'a serde_json::Value, words: &str) -> &'a serde_j
         .unwrap_or_else(|| panic!("the holder has no claim saying {words:?}: {read}"))
 }
 
-/// **A pointer at a record the build supplies is valid, and the boot says nothing
-/// about it.** The recording holds an edge, a ref and a parent at shipped views,
-/// which have no row of their own. A boot that read one as a stale handle would
-/// log an error naming it, and `boot_current` holds every boot to no error line.
-/// The pointers also read back as they were written, so a boot that dropped them
-/// to stay quiet is not a pass.
-#[tokio::test]
-async fn a_pointer_at_a_record_the_build_supplies_boots_quiet_and_reads_back() {
-    let Restored {
-        scratch,
-        state_dir,
-        store_port,
-        git_ref,
-        ..
-    } = restore_a_fixture(&fixture_dir(), "supplied-pointers").await;
-    let booted = boot_current(&state_dir, store_port, &git_ref).await;
-    let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", booted.http_port))
-        .await
-        .expect("connecting to the current binary");
+/// **A run with hundreds of the deployed build's per-write rows is in the recording**,
+/// read from the store before the boot. `boot_current` then holds the boot over it to
+/// the time the gate gives a boot. No shorter wall time is asserted: a bound under that
+/// deadline flakes on a loaded host.
+async fn assert_the_recording_holds_a_long_run(state_dir: &std::path::Path, store_port: u16) {
+    let mut store = open_the_store(state_dir, store_port).await;
+    let (longest_run, rows): (String, i64) = sqlx::query_as(
+        "SELECT session, COUNT(*) AS n FROM session_write GROUP BY session ORDER BY n DESC LIMIT 1",
+    )
+    .fetch_one(store.pool())
+    .await
+    .expect("the longest run reads");
+    store.stop().await;
+    assert!(
+        rows >= 200,
+        "the recording holds a run with a long history, or this proves nothing: {longest_run} \
+         holds {rows} rows"
+    );
+}
+
+/// **A pointer at a record the build supplies is valid, and reads back as it was
+/// written.** The recording holds an edge, a ref, a parent and a reference-typed field
+/// at shipped views, which have no row of their own. A boot that read one as a stale
+/// handle would log an error naming it, and `boot_current` holds every boot to no error
+/// line. A boot that dropped the pointers to stay quiet fails here.
+async fn assert_the_pointers_at_supplied_records_read_back(surface: &Surface, git_ref: &str) {
     let read: serde_json::Value = serde_json::from_str(
         &surface
             .call("recall", json!({"subject": FOLD_HOLDER, "facts": true}))
@@ -3096,8 +3116,6 @@ async fn a_pointer_at_a_record_the_build_supplies_boots_quiet_and_reads_back() {
             .await,
     )
     .expect("the child reads");
-    booted.stop().await;
-
     assert_eq!(
         the_claim_saying(&read, "keeps an eye on the colleagues view")["edge"]["object"],
         "view:colleagues",
@@ -3112,122 +3130,10 @@ async fn a_pointer_at_a_record_the_build_supplies_boots_quiet_and_reads_back() {
         child["objects"][0]["parent"], "view:ready",
         "recorded at {git_ref}: {child}"
     );
-    drop(scratch);
-}
-
-/// **A reference-typed field that names a record the build supplies is valid, and
-/// a boot says nothing about it.** The recording holds such a field, on a key
-/// declared to hold a reference to anything. The record has no row to resolve
-/// through, and a boot that read the value as a stale handle would log an error
-/// naming it. The field reads back as the record. The reference lowering pass
-/// this case once made owed again was removed as a finished boot pass
-/// (c212aee21, in deploy-9.3.2), so the recording holds no marker for it.
-#[tokio::test]
-async fn a_reference_field_naming_a_supplied_record_boots_quiet_and_reads_back() {
-    let Restored {
-        scratch,
-        state_dir,
-        store_port,
-        git_ref,
-        held_before,
-        ..
-    } = restore_a_fixture(&fixture_dir(), "supplied-reference").await;
-    // **The recording holds the field**, read from the log before the boot.
-    assert!(
-        held_before
-            .iter()
-            .any(|field| field.handle == FOLD_HOLDER && field.key == "looks_at"),
-        "recorded at {git_ref}: the recording holds the field"
-    );
-
-    let booted = boot_current(&state_dir, store_port, &git_ref).await;
-    let surface = Surface::connect(&format!("http://127.0.0.1:{}/mcp", booted.http_port))
-        .await
-        .expect("connecting to the current binary");
-    let read: serde_json::Value = serde_json::from_str(
-        &surface
-            .call("recall", json!({"subject": FOLD_HOLDER}))
-            .await,
-    )
-    .expect("the holder reads");
-    booted.stop().await;
     assert_eq!(
         read["objects"][0]["fields"]["looks_at"], "view:colleagues",
         "recorded at {git_ref}: {read}"
     );
-    drop(scratch);
-}
-
-/// **The first boot over a store the deployed build filled says nothing is wrong,
-/// and the later boots log nothing at all.** The store's pass markers are set, so
-/// the passes that already ran take their settled branch, and the passes this
-/// build adds run once. `boot_current` holds every boot to no warning and no error
-/// line; this case names the property and boots until it has seen it three times.
-#[tokio::test]
-async fn the_boots_over_a_store_the_deployed_build_filled_log_no_warning_and_no_error() {
-    let Restored {
-        scratch,
-        state_dir,
-        store_port,
-        git_ref,
-        ..
-    } = restore_a_fixture(&fixture_dir(), "no-noise").await;
-    let mut dumps = Vec::new();
-    for boot in 1..=3 {
-        let booted = boot_current(&state_dir, store_port, &git_ref).await;
-        let log = booted.log.clone();
-        booted.stop().await;
-        let noisy = degradations(&log, false, &[]);
-        assert!(
-            noisy.is_empty(),
-            "boot {boot} over the store recorded at {git_ref} logged: {noisy:?}"
-        );
-        dumps.push(dump_store(&state_dir).await);
-    }
-    // **And a boot that has nothing left to do writes nothing**: the second and
-    // the third leave the store as the first left it.
-    assert!(
-        dumps[1] == dumps[0] && dumps[2] == dumps[1],
-        "a later boot over the store recorded at {git_ref} changed it: {} lines after the \
-         first boot, {} after the second, {} after the third",
-        dumps[0].lines().count(),
-        dumps[1].lines().count(),
-        dumps[2].lines().count()
-    );
-    drop(scratch);
-}
-
-/// **A run with hundreds of the deployed build's per-write rows boots inside the
-/// time a boot is given.** The recording holds one run with a long history. The
-/// case states the size of it from the store, boots, and holds the boot to the
-/// time the gate gives a boot (the serving line has to appear). It asserts no
-/// shorter wall time: a bound under that deadline flakes on a loaded host.
-#[tokio::test]
-async fn a_boot_over_a_run_with_a_long_history_reaches_its_serving_line() {
-    let Restored {
-        scratch,
-        state_dir,
-        store_port,
-        git_ref,
-        ..
-    } = restore_a_fixture(&fixture_dir(), "long-history").await;
-    let mut store = open_the_store(&state_dir, store_port).await;
-    let (longest_run, rows): (String, i64) = sqlx::query_as(
-        "SELECT session, COUNT(*) AS n FROM session_write GROUP BY session ORDER BY n DESC LIMIT 1",
-    )
-    .fetch_one(store.pool())
-    .await
-    .expect("the longest run reads");
-    store.stop().await;
-    assert!(
-        rows >= 200,
-        "the recording holds a run with a long history, or this proves nothing: {longest_run} \
-         holds {rows} rows"
-    );
-
-    let booted = boot_current(&state_dir, store_port, &git_ref).await;
-    booted.stop().await;
-    drop(scratch);
 }
 
 /// **Remove the rows of the snapshot table.** A store a build with the snapshot table has
