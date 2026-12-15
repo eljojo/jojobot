@@ -136,6 +136,14 @@ macro_rules! lane_refusal_codes {
             match error { $( $error::$variant $(($($tuple)*))? $({$($fields)*})? => stringify!($variant) ),* }
         }
     };
+    ($function:ident, $catalog:ident, $lane:ident, $error:ident; $( $variant:ident $(($($tuple:tt)*))? $({$($fields:tt)*})? => $word:ident, $side:ident; )*) => {
+        $crate::answer::lane_refusal_codes! {
+            $function, $catalog, $error; $( $variant $(($($tuple)*))? $({$($fields)*})? ),*
+        }
+        pub(crate) fn $lane(error: &$error) -> (Option<$crate::answer::FixBy>, rmcp::model::ErrorCode) {
+            match error { $( $error::$variant $(($($tuple)*))? $({$($fields)*})? => ($word, $side) ),* }
+        }
+    };
 }
 pub(crate) use lane_refusal_codes;
 

@@ -10,7 +10,7 @@
 use super::*;
 
 mod codes;
-pub(crate) use codes::{MEMORY_REFUSAL_CODES, memory_refusal_code};
+pub(crate) use codes::{MEMORY_REFUSAL_CODES, memory_lane, memory_refusal_code};
 
 mod numbers;
 use numbers::{number_freed_advice, number_retired_advice};
@@ -463,9 +463,10 @@ pub(crate) fn is_a_failed_read(e: &MemoryError) -> bool {
     matches!(e, MemoryError::Store(_) | MemoryError::StoredDamage { .. })
 }
 
-/// **The word every memory refusal wears, in one exhaustive match.** There is
-/// no wildcard arm: a kind added to [`MemoryError`] without a word does not
-/// compile, so a refusal cannot ship without one. [`memory_declined`] and
+/// **The word every memory refusal wears**, from its row in the lane table
+/// ([`memory_lane`]), which is exhaustive: a kind added to [`MemoryError`] without
+/// a word does not compile, so a refusal cannot ship without one. The arms here are
+/// the kinds whose word depends on what they carry. [`memory_declined`] and
 /// [`memory_error`] stamp this word on whatever they answer, and the cases below
 /// check what is served against it.
 ///
@@ -477,90 +478,7 @@ pub(crate) fn memory_fix_by(e: &MemoryError) -> Option<FixBy> {
         MemoryError::LookupFailed(error) => memory_fix_by(error),
         MemoryError::MailboxRead(error) => crate::mailboxes::declined::mailbox_fix_by(error),
         MemoryError::HandleDeclined { allowed, .. } if allowed.is_empty() => Some(FixBy::Person),
-        MemoryError::HandleDeclined { .. }
-        | MemoryError::RenameWouldUnseatTheOperator { .. }
-        | MemoryError::MailboxRenameWouldChangeWhoMayRead { .. }
-        | MemoryError::MailboxRenameWouldCollide { .. } => Some(FixBy::Change),
-        MemoryError::InvalidFact { .. }
-        | MemoryError::InvalidSubject { .. }
-        | MemoryError::WeekOfUsageWritten { .. }
-        | MemoryError::InvalidAddress { .. }
-        | MemoryError::InvalidEntity { .. }
-        | MemoryError::InvalidEdge { .. }
-        | MemoryError::InvalidQuery { .. }
-        | MemoryError::InvalidType { .. }
-        | MemoryError::ShippedType { .. }
-        | MemoryError::RefusalForFoldMoves { .. }
-        | MemoryError::RepeatsShipped
-        | MemoryError::BreaksFit { .. }
-        | MemoryError::UnmetNeeds { .. }
-        | MemoryError::BreaksSchedule { .. }
-        | MemoryError::ViewNarrowsNothing { .. }
-        | MemoryError::NumberTaken { .. }
-        | MemoryError::NumberRetired { .. }
-        | MemoryError::NumberFreed { .. }
-        | MemoryError::NotANumber { .. }
-        | MemoryError::MembersBreakNumbering { .. }
-        | MemoryError::BootTooHeavy { .. }
-        | MemoryError::ClaimTooLarge { .. }
-        | MemoryError::ThingTooLarge { .. }
-        | MemoryError::BreaksType { .. }
-        | MemoryError::RemapsShippedWord { .. }
-        | MemoryError::UnknownFact { .. }
-        | MemoryError::NotYours { .. }
-        | MemoryError::RoomFull { .. }
-        | MemoryError::SeatsFull { .. }
-        | MemoryError::OverCapacity { .. }
-        | MemoryError::KeyNotYours { .. }
-        | MemoryError::ChartCycle { .. }
-        | MemoryError::MergeCarriesGuardedKeys { .. }
-        | MemoryError::ThoughtTooLong { .. }
-        | MemoryError::MergeOverfillsRoom { .. }
-        | MemoryError::MergeThoughtTooLong { .. }
-        | MemoryError::RoleFieldGuarded { .. }
-        | MemoryError::VoucherIssued { .. }
-        | MemoryError::ChallengeIssued { .. }
-        | MemoryError::UnknownRight { .. }
-        | MemoryError::RoleNotHeld { .. }
-        | MemoryError::UnknownEntity { .. }
-        | MemoryError::NothingToMerge { .. }
-        | MemoryError::DocumentMergedWithAThing { .. }
-        | MemoryError::MergeIntoDescendant { .. }
-        | MemoryError::AlreadyMerged { .. }
-        | MemoryError::NothingToRename { .. }
-        | MemoryError::HandleMoved { .. }
-        | MemoryError::SuppliedHandle { .. }
-        | MemoryError::AlreadyRetracted { .. }
-        | MemoryError::AlreadyArchived { .. }
-        | MemoryError::NotArchived { .. }
-        | MemoryError::NotRetractable { .. }
-        | MemoryError::UnsourcedObservation
-        | MemoryError::UnstatedProvenance
-        | MemoryError::KeyInOtherBag { .. }
-        | MemoryError::UnreceiptedSettling
-        | MemoryError::ReceiptWithoutSettling
-        | MemoryError::TestimonyRewritten { .. }
-        | MemoryError::AppClaimRewritten { .. } => Some(FixBy::Change),
-        // A store that answered and refused: a constraint the caller's input
-        // broke, which sending the same call again meets again. Not an outage.
-        MemoryError::Refused(_) => Some(FixBy::Change),
-        // A kind set nothing re-reads, and a claim only the operator can bless.
-        MemoryError::KindsNeverLoaded { .. } | MemoryError::UnconfirmedPromotion => {
-            Some(FixBy::Person)
-        }
-        // Stored damage, which sending the call again or changing it cannot help:
-        // only a person repairs it.
-        MemoryError::StoredDamage { .. } => Some(FixBy::Person),
-        // A held role frees when its lease ends; a collision clears on the next try.
-        MemoryError::RoleTaken { .. } | MemoryError::Conflict => Some(FixBy::Retry),
-        // The claim moved on after the caller read it: read it again, then send the
-        // edit against the revision now current.
-        MemoryError::StaleRevision { .. } => Some(FixBy::Retry),
-        MemoryError::TextChangedWhileEditing { .. } => Some(FixBy::Retry),
-        // The words do not occur once in the text: the call has to name them differently.
-        MemoryError::TextEditMatches { .. } => Some(FixBy::Change),
-        MemoryError::Store(_) => Some(FixBy::Retry),
-        MemoryError::FoldBehind { .. } | MemoryError::Indeterminate => None,
+        _ => memory_lane(e).0,
     }
 }
 
@@ -2211,148 +2129,28 @@ fn memory_declined_arms(verb: &'static str, e: MemoryError) -> Result<Answer, Mc
 /// Map a domain [`MemoryError`] to an MCP error, splitting client mistakes
 /// (invalid params) from server-side failures.
 pub(crate) fn memory_error(e: MemoryError) -> McpError {
-    if let MemoryError::MailboxRead(error) = e {
-        return crate::mailboxes::mailbox_error(*error);
-    }
-    let code = memory_refusal_code(&e);
-    let word = memory_fix_by(&e);
-    match e {
-        MemoryError::LookupFailed(error) => memory_error(*error),
-        MemoryError::MailboxRead(error) => crate::mailboxes::mailbox_error(*error),
-        MemoryError::HandleDeclined { .. }
-        | MemoryError::RenameWouldUnseatTheOperator { .. }
-        | MemoryError::MailboxRenameWouldChangeWhoMayRead { .. }
-        | MemoryError::MailboxRenameWouldCollide { .. } => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            e.to_string(),
-            None,
-            code,
-            word,
-        ),
-        // **Backstops, not the intended answer.** Every one of these is a
-        // caller mistake and `memory_declined` answers all of them as blocked
-        // results with a way forward (rule 68). They are reached only by a verb
-        // that surfaces an error without going through that path, and they stay
-        // client errors rather than 500s for that case.
-        MemoryError::InvalidFact(_)
-        | MemoryError::InvalidSubject(_)
-        | MemoryError::WeekOfUsageWritten(_)
-        | MemoryError::KindsNeverLoaded { .. }
-        | MemoryError::InvalidAddress(_)
-        | MemoryError::InvalidEntity(_)
-        | MemoryError::InvalidEdge(_)
-        | MemoryError::InvalidQuery(_)
-        | MemoryError::InvalidType(_)
-        | MemoryError::ShippedType { .. }
-        | MemoryError::RefusalForFoldMoves { .. }
-        | MemoryError::RepeatsShipped
-        | MemoryError::BreaksFit { .. }
-        | MemoryError::UnmetNeeds { .. }
-        | MemoryError::BreaksType { .. }
-        | MemoryError::RemapsShippedWord { .. }
-        | MemoryError::BreaksSchedule { .. }
-        | MemoryError::ViewNarrowsNothing { .. }
-        | MemoryError::NumberTaken { .. }
-        | MemoryError::NumberRetired { .. }
-        | MemoryError::NumberFreed { .. }
-        | MemoryError::NotANumber { .. }
-        | MemoryError::MembersBreakNumbering { .. }
-        | MemoryError::BootTooHeavy { .. }
-        | MemoryError::ClaimTooLarge { .. }
-        | MemoryError::ThingTooLarge { .. }
-        | MemoryError::RoleNotHeld { .. }
-        | MemoryError::UnknownFact { .. }
-        | MemoryError::UnknownEntity { .. }
-        | MemoryError::NotYours { .. }
-        | MemoryError::NotRetractable { .. }
-        | MemoryError::UnsourcedObservation
-        | MemoryError::AlreadyRetracted { .. }
-        | MemoryError::AlreadyArchived { .. }
-        | MemoryError::NotArchived { .. }
-        | MemoryError::NothingToMerge { .. }
-        | MemoryError::DocumentMergedWithAThing { .. }
-        | MemoryError::MergeIntoDescendant { .. }
-        | MemoryError::AlreadyMerged { .. }
-        | MemoryError::NothingToRename { .. }
-        | MemoryError::HandleMoved { .. }
-        | MemoryError::SuppliedHandle { .. }
-        | MemoryError::UnconfirmedPromotion
-        | MemoryError::UnreceiptedSettling
-        | MemoryError::ReceiptWithoutSettling
-        | MemoryError::RoomFull { .. }
-        | MemoryError::SeatsFull { .. }
-        | MemoryError::OverCapacity { .. }
-        | MemoryError::KeyNotYours { .. }
-        | MemoryError::ChartCycle { .. }
-        | MemoryError::MergeCarriesGuardedKeys { .. }
-        | MemoryError::ThoughtTooLong { .. }
-        | MemoryError::MergeOverfillsRoom { .. }
-        | MemoryError::MergeThoughtTooLong { .. }
-        | MemoryError::RoleFieldGuarded { .. }
-        | MemoryError::VoucherIssued { .. }
-        | MemoryError::ChallengeIssued { .. }
-        | MemoryError::UnknownRight { .. }
-        | MemoryError::RoleTaken { .. }
-        | MemoryError::StaleRevision { .. }
-        | MemoryError::TextChangedWhileEditing { .. }
-        | MemoryError::TextEditMatches { .. }
-        | MemoryError::TestimonyRewritten { .. }
-        | MemoryError::AppClaimRewritten { .. }
-        | MemoryError::KeyInOtherBag { .. }
-        | MemoryError::UnstatedProvenance => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            e.to_string(),
-            None,
-            code,
-            word,
-        ),
-        MemoryError::Store(msg) => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::store_failed("this call", &msg),
-            None,
-            code,
-            word,
-        ),
-        MemoryError::Indeterminate => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            e.to_string(),
-            None,
-            code,
-            word,
-        ),
+    let e = match e {
+        MemoryError::LookupFailed(error) => return memory_error(*error),
+        MemoryError::MailboxRead(error) => return crate::mailboxes::mailbox_error(*error),
+        e => e,
+    };
+    let message = match &e {
+        MemoryError::Store(msg) => crate::boundary::store_failed("this call", msg),
         // **Damage is not an outage.** The store answered and what it holds is
         // wrong; the sentence names the damage and says a person must repair it,
         // and never says to try again.
-        MemoryError::StoredDamage { what, .. } => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::damaged("this call", &what),
-            None,
-            code,
-            word,
-        ),
+        MemoryError::StoredDamage { what, .. } => crate::boundary::damaged("this call", what),
         // **A refusal is not an outage** — see the domain's own doc on
         // [`MemoryError::Refused`]. The sentence says the store answered and that
         // sending the same call again meets the same refusal.
-        MemoryError::Refused(rule) => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::refused("this call", &rule),
-            None,
-            code,
-            word,
-        ),
+        MemoryError::Refused(rule) => crate::boundary::refused("this call", rule),
         // **A conflict is not a failure** — see the domain's own doc on
         // [`MemoryError::Conflict`]. It reaches the caller through the same
         // JSON-RPC error shape as `Store` (rated with the same severity,
         // because a payload a client cannot act on is a server fault
         // whatever the underlying cause), but the sentence itself says the
         // opposite of `store_failed`'s: retry, not escalate.
-        MemoryError::Conflict => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            crate::boundary::conflict("this call", &MemoryError::Conflict.to_string()),
-            None,
-            code,
-            word,
-        ),
+        MemoryError::Conflict => crate::boundary::conflict("this call", &e.to_string()),
         // **Reaching this arm is itself the bug.** `FoldBehind` says the write
         // landed — every verb that can raise it (`capture`, `update_fact`,
         // `retract`, `merge`) catches it before its error ever reaches this
@@ -2361,17 +2159,24 @@ pub(crate) fn memory_error(e: MemoryError) -> McpError {
         // failed, which is exactly false; there is no channel through this
         // function that says otherwise, so a call site missing that handling
         // is what needs fixing, not this arm.
-        MemoryError::FoldBehind { .. } => crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INTERNAL_ERROR,
-            format!(
-                "{e}. This is not a failed write — the record landed. The verb that raised this \
-                 is missing its fold-behind handling; that is the defect to fix."
-            ),
-            None,
-            code,
-            word,
+        MemoryError::FoldBehind { .. } => format!(
+            "{e}. This is not a failed write — the record landed. The verb that raised this \
+             is missing its fold-behind handling; that is the defect to fix."
         ),
-    }
+        // **Backstops, not the intended answer.** Nearly every other kind is a
+        // caller mistake and `memory_declined` answers all of them as blocked
+        // results with a way forward (rule 68). They are reached only by a verb
+        // that surfaces an error without going through that path, and the lane
+        // table keeps them client errors rather than 500s for that case.
+        _ => e.to_string(),
+    };
+    crate::answer::protocol_error(
+        memory_lane(&e).1,
+        message,
+        None,
+        memory_refusal_code(&e),
+        memory_fix_by(&e),
+    )
 }
 
 #[cfg(test)]
