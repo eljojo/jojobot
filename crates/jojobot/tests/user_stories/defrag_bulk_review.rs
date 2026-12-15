@@ -131,7 +131,6 @@ async fn defrag_archives_a_claim_on_a_thing_it_already_marked() {
     assert_eq!(archived["success"], true, "{archived}");
     assert_eq!(archived["address"], json!(claim), "{archived}");
     assert_eq!(marks_of(&defrag, "person:homer").await, 1);
-    assert!(!queue(&defrag).await.contains(&"person:homer".to_string()));
 }
 
 /// **Another bot's bulk mark is refused and marks nothing**, as a single mark

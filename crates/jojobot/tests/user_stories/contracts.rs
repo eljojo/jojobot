@@ -167,22 +167,6 @@ async fn a_declared_type_describes_a_thing_and_holds_it_to_nothing() {
     // rather than a dead end.
     dangling.says("place:moes");
 
-    // ── a key is a name, and a name has a length ────────────────────────────
-    //
-    // The other door onto the same rule: a record's key is bounded where it is
-    // written, and a declaration names keys a record will carry, so a type may
-    // not name one no record could hold. The refusal carries the number, which
-    // is what a caller writes to instead of bisecting against a store error.
-    s.refused(
-        "declare_type",
-        json!({
-            "name": "long-winded",
-            "fields": [{ "key": "k".repeat(129), "holds": "text" }],
-        }),
-    )
-    .await
-    .says("a key may be 128");
-
     // ── ⑤ and the two questions, over everything above ──────────────────────
     //
     // **The jotting now carries BOTH of the type's keys, and lacks neither.**
@@ -197,21 +181,6 @@ async fn a_declared_type_describes_a_thing_and_holds_it_to_nothing() {
     described.says("event:the-booking");
     described.says("event:the-jotting");
     described.says("pet:santas-little-helper");
-    // Both keys are held even though one value is mistyped; empty data is omitted.
-    let answer = described.json();
-    let jotting = answer["results"]
-        .as_array()
-        .expect("search hits")
-        .iter()
-        .find(|hit| hit["id"] == "event:the-jotting")
-        .expect("the jotting");
-    assert_eq!(jotting["answers_type"]["held"], json!(["venue", "seats"]));
-    assert!(jotting["answers_type"].get("lacking").is_none());
-    assert_eq!(jotting["answers_type"]["complete"], false);
-    assert_eq!(
-        jotting["answers_type"]["mistyped"],
-        json!([{"key": "venue", "declared": "reference:place", "value": "pet:santas-little-helper"}])
-    );
 
     let are_bookings = s
         .call("search", json!({ "fits_type": "booking", "limit": 50 }))

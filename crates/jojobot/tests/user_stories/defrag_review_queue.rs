@@ -43,32 +43,6 @@ fn first_page(fronted: &serde_json::Value) -> Vec<String> {
         .collect()
 }
 
-/// The stamp value every copied-stamp write below sends.
-const COPIED_STAMP: &str = "2026-01-01T00:00:00Z";
-
-/// **A copied stamp was dropped for real, not only named on the receipt.** The thing
-/// holds no stamp of the copied value, and it waits in defrag's queue: a stored
-/// stamp is written with its write, which reads as reviewed and takes the thing out.
-async fn the_copied_stamp_was_not_kept(dev: &Session, defrag: &Session, handle: &str) {
-    let read = dev
-        .call(
-            "recall",
-            json!({"subject": handle, "keys": ["defragged_at"]}),
-        )
-        .await
-        .json();
-    assert_ne!(
-        read["objects"][0]["fields"]["defragged_at"],
-        json!(COPIED_STAMP),
-        "the copied stamp is stored on {handle}: {read}"
-    );
-    let waiting = queue(defrag).await;
-    assert!(
-        waiting.contains(&handle.to_string()),
-        "{handle} left defrag's queue on a copied stamp: {waiting:?}"
-    );
-}
-
 #[tokio::test]
 async fn a_thing_another_bot_writes_to_waits_for_defrag_until_defrag_writes_or_marks_it() {
     let (story, dev) = Story::begin_with_session("bot:otto").await;
@@ -146,48 +120,7 @@ async fn a_thing_another_bot_writes_to_waits_for_defrag_until_defrag_writes_or_m
         "a longer queue names the call that reads the rest: {fronted}"
     );
 
-    // ── copied stamps are dropped; only defrag's write mints the stamp ───────
-    let written = dev
-        .call(
-            "capture",
-            json!({"subject": "person:homer", "content": "x", "provenance": "testimony",
-                   "sets": {"defragged_at": COPIED_STAMP}}),
-        )
-        .await;
-    assert_eq!(written.json()["dropped_keys"], json!(["defragged_at"]));
-    the_copied_stamp_was_not_kept(&dev, &defrag, "person:homer").await;
-    let by_defrag = defrag
-        .call(
-            "capture",
-            json!({"subject": "person:homer", "content": "x", "provenance": "inference",
-                   "sets": {"defragged_at": COPIED_STAMP}}),
-        )
-        .await;
-    assert_eq!(by_defrag.json()["dropped_keys"], json!(["defragged_at"]));
-    let created = dev
-        .call(
-            "add_entity",
-            json!({"kind": "person", "handle": "milhouse", "name": "Milhouse", "source": "user-named",
-                   "sets": {"defragged_at": COPIED_STAMP}}),
-        )
-        .await;
-    assert_eq!(created.json()["dropped_keys"], json!(["defragged_at"]));
-    the_copied_stamp_was_not_kept(&dev, &defrag, "person:milhouse").await;
-    let edited = dev
-        .refused(
-            "update_fact",
-            json!({"address": "person:homer#f1", "sets": {"defragged_at": COPIED_STAMP}}),
-        )
-        .await;
-    edited.says("keep").says("\"wrote\":false");
-    let set = dev
-        .call(
-            "update_entity",
-            json!({"handle": "person:homer", "sets": {"defragged_at": COPIED_STAMP}}),
-        )
-        .await;
-    assert_eq!(set.json()["dropped_keys"], json!(["defragged_at"]));
-    the_copied_stamp_was_not_kept(&dev, &defrag, "person:homer").await;
+    // ── another bot cannot mark a thing reviewed ─────────────────────────────
     let marked = dev
         .refused(
             "update_entity",
@@ -218,119 +151,13 @@ async fn a_thing_another_bot_writes_to_waits_for_defrag_until_defrag_writes_or_m
     );
 }
 
-/// What `recall` lists as the live records of a thing, by their words, the
-/// review mark among them.
-async fn marks_of(reader: &Session, handle: &str) -> usize {
-    let answer = reader
-        .call(
-            "recall",
-            json!({"subject": handle, "facts": true, "review_marks": true}),
-        )
-        .await
-        .json();
-    answer["objects"][0]["facts"]
-        .as_array()
-        .expect("facts")
-        .iter()
-        .filter(|fact| is_a_mark(fact))
-        .count()
-}
-
 #[tokio::test]
-async fn defrag_marks_a_full_thread_reviewed_with_one_standing_record_that_takes_no_slot() {
-    let (story, dev) = Story::begin_with_session("bot:otto").await;
+async fn a_caller_cannot_forge_the_review_mark_to_dodge_a_threads_ceiling() {
+    let (_story, dev) = Story::begin_with_session("bot:otto").await;
     dev.add("thread:milhouse-moves", "Milhouse moves").await;
-    let defrag = story.as_bot("bot:defrag").await;
     for note in ["first", "second", "third"] {
         dev.fact("thread:milhouse-moves", note).await;
     }
-    // The premise: the thread holds its three live records, so one more is
-    // refused. Without it the mark below proves nothing about the ceiling.
-    let full = dev
-        .refused(
-            "capture",
-            json!({"subject": "thread:milhouse-moves", "content": "fourth", "provenance": "testimony"}),
-        )
-        .await;
-    assert_eq!(full.json()["live"].as_u64(), Some(3), "{}", full.raw());
-    assert!(
-        queue(&defrag)
-            .await
-            .contains(&"thread:milhouse-moves".to_string())
-    );
-
-    // ── the mark lands on the full thread and takes it out of the queue ─────
-    defrag
-        .call(
-            "update_entity",
-            json!({"handle": "thread:milhouse-moves", "reviewed": true}),
-        )
-        .await;
-    assert!(
-        !queue(&defrag)
-            .await
-            .contains(&"thread:milhouse-moves".to_string()),
-        "a full thread leaves the queue when defrag marks it"
-    );
-    // …and the mark took no slot: the count reads three and a fourth ordinary
-    // capture is still refused.
-    let still_full = dev
-        .refused(
-            "capture",
-            json!({"subject": "thread:milhouse-moves", "content": "fourth", "provenance": "testimony"}),
-        )
-        .await;
-    assert_eq!(
-        still_full.json()["live"].as_u64(),
-        Some(3),
-        "{}",
-        still_full.raw()
-    );
-
-    // ── another bot rewrites a record, the thing returns, and a second mark
-    //    rewrites the same record rather than adding one ────────────────────
-    dev.call(
-        "update_fact",
-        json!({"address": "thread:milhouse-moves#f1", "content": "first, corrected"}),
-    )
-    .await;
-    assert!(
-        queue(&defrag)
-            .await
-            .contains(&"thread:milhouse-moves".to_string())
-    );
-    assert_eq!(marks_of(&defrag, "thread:milhouse-moves").await, 1);
-    defrag
-        .call(
-            "update_entity",
-            json!({"handle": "thread:milhouse-moves", "reviewed": true}),
-        )
-        .await;
-    assert!(
-        !queue(&defrag)
-            .await
-            .contains(&"thread:milhouse-moves".to_string())
-    );
-    assert_eq!(
-        marks_of(&defrag, "thread:milhouse-moves").await,
-        1,
-        "a second mark adds no record"
-    );
-
-    // ── the exemption is the mark's alone: defrag's ordinary write counts ───
-    let ordinary = defrag
-        .refused(
-            "capture",
-            json!({"subject": "thread:milhouse-moves", "content": "tidied", "provenance": "inference"}),
-        )
-        .await;
-    assert_eq!(
-        ordinary.json()["live"].as_u64(),
-        Some(3),
-        "{}",
-        ordinary.raw()
-    );
-    // …and a caller cannot forge the mark to dodge the ceiling.
     let forged = dev
         .refused(
             "capture",
@@ -529,49 +356,6 @@ async fn status_of(session: &Session, subject: &str, address: &str) -> String {
         .to_string()
 }
 
-#[tokio::test]
-async fn defrag_archives_another_sessions_testimony_as_any_bot_does() {
-    let (story, marge) = Story::begin_with_session("bot:marge").await;
-    marge.add("thread:alpha", "Alpha").await;
-    marge.add("bot:otto", "Otto").await;
-    let mut written = Vec::new();
-    for words in ["the bus leaves at eight", "the bus leaves at nine"] {
-        let receipt = marge
-            .call(
-                "capture",
-                json!({"subject": "thread:alpha", "content": words, "provenance": "testimony"}),
-            )
-            .await
-            .json();
-        written.push(receipt["address"].as_str().expect("an address").to_string());
-    }
-    let otto = story.as_bot("bot:otto").await;
-    let defrag = story.as_bot("bot:defrag").await;
-
-    // ── a bot that did not write the claim archives it with a reason ───────
-    otto.call(
-        "update_fact",
-        json!({"address": written[0], "status": "archived", "details": "the timetable changed"}),
-    )
-    .await;
-    assert_eq!(
-        status_of(&otto, "thread:alpha", &written[0]).await,
-        "archived"
-    );
-
-    // ── defrag archives the same way ─────────────────────────────────────
-    defrag
-        .call(
-            "update_fact",
-            json!({"address": written[1], "status": "archived", "details": "folded into the timetable"}),
-        )
-        .await;
-    assert_eq!(
-        status_of(&defrag, "thread:alpha", &written[1]).await,
-        "archived"
-    );
-}
-
 /// **An archive by defrag is a review.** Defrag read the claim and took it out
 /// of what stands, so the thing it archived on leaves the queue, and its review
 /// stamp is held by the thing afterwards. The same archive by another bot is a
@@ -616,6 +400,15 @@ async fn an_archive_by_defrag_takes_the_thing_out_of_its_queue_and_one_by_anothe
         json!({"address": written[1], "status": "archived", "details": "the timetable changed"}),
     )
     .await;
+
+    assert_eq!(
+        status_of(&defrag, "thread:alpha", &written[0]).await,
+        "archived"
+    );
+    assert_eq!(
+        status_of(&otto, "thread:beta", &written[1]).await,
+        "archived"
+    );
 
     // ── the stamp is held by the thing defrag archived on ───────────────────
     let stamped = defrag

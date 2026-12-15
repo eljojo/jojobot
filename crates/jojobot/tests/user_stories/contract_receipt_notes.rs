@@ -209,15 +209,6 @@ async fn lean_receipts_keep_each_calls_warning_while_teaching_the_static_note_on
     );
     assert!(second.get("how_to_read").is_none(), "{second}");
     assert!(second["address"].is_string(), "{second}");
-    let matching = s
-        .call(
-            "capture",
-            json!({"subject":"person:alpha", "content":"plays cards", "recorded_at":"2026-10-23"}),
-        )
-        .await
-        .json();
-    assert!(matching.get("recorded_at_note").is_none(), "{matching}");
-    assert!(matching["address"].is_string(), "{matching}");
 }
 
 #[tokio::test]

@@ -3559,6 +3559,28 @@ pub(crate) mod tests {
         assert!(!how.contains("the other document"), "{how}");
     }
 
+    /// **A refusal for a thing that is not there opens as the verb that asked
+    /// does.** A read runs nothing and sends nobody to a creating verb; a write
+    /// says nothing was written.
+    #[test]
+    fn a_missing_thing_is_refused_in_the_opening_of_the_verb_that_asked() {
+        let how = |verb: &'static str| {
+            let missing = MemoryError::UnknownEntity {
+                attempted: "document:homer".into(),
+                nearest: Vec::new(),
+            };
+            let answered = json_of(&memory_declined(verb, missing).expect("a blocked answer"));
+            answered["how_to_proceed"]
+                .as_str()
+                .expect("advice")
+                .to_string()
+        };
+        let read = how("read_document");
+        assert!(read.starts_with("Nothing ran"), "{read}");
+        assert!(!read.contains("add_entity"), "{read}");
+        assert!(how("capture").starts_with("Nothing was written"));
+    }
+
     /// **A number a write would free is answered in the words of the verb that
     /// asked.** An edit is sent back to the number the member holds. A merge has
     /// no number to send, so it is told the two ways that work, each by a verb the

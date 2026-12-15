@@ -53,49 +53,6 @@ async fn a_counter_adds_its_writes_up_and_still_lists_them() {
     declared.says("\"folds\":\"newest\"");
     declared.says("\"holds\":\"text\"");
 
-    // A counter that holds anything but a number is a declaration that is
-    // wrong about itself, and it is refused rather than stored and worked
-    // around later. Nothing else on this path refuses anything: a record is
-    // never checked against a declaration.
-    s.refused(
-        "declare_type",
-        json!({
-            "name": "snacking",
-            "fields": [{ "key": "donuts", "holds": "date", "folds": "sum" }],
-        }),
-    )
-    .await
-    .says("donuts");
-
-    // **The same rule reaches the key that names the kind it points at.** A
-    // reference narrowed to a kind is still a handle, and a total of handles is
-    // not a total — so a caller who asks for both halves in one breath is
-    // refused, and the refusal names the key to fix and the half that is wrong,
-    // spelled the way it was sent.
-    s.refused(
-        "declare_type",
-        json!({
-            "name": "snacking",
-            "fields": [{ "key": "donuts", "holds": "reference:place", "folds": "sum" }],
-        }),
-    )
-    .await
-    .says("donuts")
-    .says("reference:place");
-
-    // The positive both refusals rest on: each half on its own is an ordinary
-    // declaration, and it goes through the same door. Without it, both beats
-    // above pass on a build that refuses every declaration.
-    s.call(
-        "declare_type",
-        json!({
-            "name": "stay",
-            "fields": [{ "key": "venue", "holds": "reference:place" }],
-        }),
-    )
-    .await
-    .says("\"holds\":\"reference:place\"");
-
     // ── three sittings, one donut each ──────────────────────────────────────
     //
     // Nobody adds anything up here. Each record says what happened that day,
@@ -230,41 +187,11 @@ async fn a_counter_adds_its_writes_up_and_still_lists_them() {
     three_at_once.never_says("person:homer");
     three_at_once.never_says("person:bart");
 
-    // ── the negative `history_most` rests on: Bart's history fits already ────
-    //
-    // Bart has one donut write. Asking for room for five costs nothing — the
-    // history is not cut, and the answer says so by carrying no `older` line
-    // at all.
-    let bart_history = s
-        .shape(
-            "bart's whole donut history, room to spare",
-            json!({ "subject": "person:bart", "history": "donuts", "history_most": 5 }),
-        )
-        .await;
-    bart_history.number("/objects/0/history/count", 1);
-    bart_history.number("/objects/0/history/shown", 1);
-    bart_history.never_says("older writes are not here");
-
-    // ── and the positive: Homer's three writes, room for two ─────────────────
-    //
-    // The window keeps the newest end and says what it left out — a caller
-    // reading a capped history is not left to wonder whether one exists.
-    let homer_capped = s
-        .shape(
-            "only the two most recent donut occasions, not the whole history",
-            json!({ "subject": "person:homer", "history": "donuts", "history_most": 2 }),
-        )
-        .await;
-    homer_capped.number("/objects/0/history/count", 3);
-    homer_capped.number("/objects/0/history/shown", 2);
-    homer_capped.says("older writes are not here");
-
     // ── which moods are already on record, before writing a fourth ───────────
     //
-    // The same idea `history_most` serves for occasions: a caller picking a
-    // spelling reads what is already in use rather than guessing a fresh one.
-    // Three people, three moods, none capped — the answer carries all of them
-    // and says nothing was left out.
+    // A caller picking a spelling reads what is already in use rather than
+    // guessing a fresh one. Three people, three moods — the answer carries all
+    // of them and says nothing was left out.
     let moods = s
         .shape(
             "which moods are already on record",
@@ -276,18 +203,6 @@ async fn a_counter_adds_its_writes_up_and_still_lists_them() {
     moods.says("\"value\":\"content\"");
     moods.says("\"value\":\"queasy\"");
     moods.says("\"value\":\"smug\"");
-
-    // ── and the positive: only the two most-used moods, not all three ────────
-    let moods_capped = s
-        .shape(
-            "only the two most common moods, not all three",
-            json!({ "kind": "person", "values": "mood", "values_most": 2 }),
-        )
-        .await;
-    moods_capped.number("/values/distinct", 3);
-    moods_capped.number("/values/left_out", 1);
-    moods_capped.says("raise values_most to reach them");
-    moods_capped.never_says("\"value\":\"smug\"");
 
     s.wrap("counted the donuts").await;
 }

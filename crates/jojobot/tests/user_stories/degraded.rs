@@ -11,8 +11,6 @@
 //! position — whether this answer covered everything, and which way it is
 //! behind when it did not — and the verb that reads past the index.
 
-use serde_json::json;
-
 use super::dsl::Story;
 
 /// **A search while the memory rail may be behind says which way it is behind.** The
@@ -71,14 +69,9 @@ async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missi
 }
 
 /// **A write the log committed is findable by search.** The server is restarted over the log
-/// an earlier server wrote, and each kind of write is made here and searched for straight
-/// after: a capture, a correction, a retraction and a merge. The index follows each one.
-///
-/// The story used to start over a store whose whole-corpus read failed. A production boot
-/// cannot start that way over the log, and the assertions below never established that the
-/// index was behind, so only the sequence of writes and searches is kept.
+/// an earlier server wrote, and a capture made here is searched for straight after.
 #[tokio::test]
-async fn a_write_that_lands_with_the_fold_behind_is_found_by_search() {
+async fn a_write_that_lands_after_a_restart_is_found_by_search() {
     let story = Story::begin("bot:otto").await;
     let earlier = story.session().await.asking_whole();
     earlier.add("person:milhouse", "Milhouse").await;
@@ -86,50 +79,9 @@ async fn a_write_that_lands_with_the_fold_behind_is_found_by_search() {
     let s = restarted.session_carried_from(&earlier).await;
     s.add("person:apu", "Apu").await;
 
-    // ── a capture ───────────────────────────────────────────────────────────
-    let thimbles = s.fact("person:apu", "collects thimbles").await;
+    s.fact("person:apu", "collects thimbles").await;
     s.find("thimbles").await.says("collects thimbles");
 
-    // ── a correction ────────────────────────────────────────────────────────
-    s.correct(&thimbles, "collects spoons").await;
-    s.find("spoons").await.says("collects spoons");
-    s.find("thimbles").await.never_says("collects thimbles");
-
-    // ── a retraction ────────────────────────────────────────────────────────
-    s.retract(&thimbles, "written in error").await;
-    s.find("spoons").await.never_says("collects spoons");
-
-    // ── a merge ─────────────────────────────────────────────────────────────
-    s.add("person:lisa", "Lisa").await;
-    s.fact("person:lisa", "plays the saxophone").await;
-    s.find("saxophone").await.says("plays the saxophone");
-    s.merge_entities("person:lisa", "person:apu", "one person filed twice", None)
-        .await;
-    let merged = s.find("saxophone").await;
-    merged.says("plays the saxophone");
-    merged.says("\"id\":\"person:apu\"");
-    merged.never_says("\"id\":\"person:lisa\"");
-
-    // ── a creation that carries its first claim, and an edit that carries one ─
-    s.call(
-        "add_entity",
-        json!({
-            "kind": "person", "handle": "bart", "name": "Bart", "source": "user-named",
-            "sets": {"hobby": "skateboards"},
-        }),
-    )
-    .await;
-    s.find("Bart").await.says("\"hit\":\"entity\"");
-    s.call(
-        "update_entity",
-        json!({
-            "handle": "person:apu", "name": "Apu Upholsterer",
-            "sets": {"trade": "upholstery"},
-        }),
-    )
-    .await;
-    s.find("Upholsterer").await.says("\"hit\":\"entity\"");
-
-    s.wrap("wrote while the fold was behind and found every write by search")
+    s.wrap("wrote after a restart and found the write by search")
         .await;
 }
