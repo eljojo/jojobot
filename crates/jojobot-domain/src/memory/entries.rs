@@ -287,45 +287,6 @@ pub fn last_ticked(facts: &[Fact]) -> Option<jiff::civil::Date> {
         .max()
 }
 
-/// **Place a folded list's entries after the survivor's last entry.**
-///
-/// `survivor` and `folded` are the two lists' records. The folded entries that
-/// stand keep their own order among themselves and take keys minted after the
-/// greatest order key the survivor holds, archived entries included, so an entry
-/// restored later cannot land among them. A claim on the folded list that is no
-/// entry is not moved.
-///
-/// **Records are picked by the order key they carry, not by the kind of the
-/// thing that holds them.** A store runs this while it holds a record's home as
-/// the thing's permanent id, which names no kind, and it has already judged that
-/// both sides are lists; [`is_entry`] reads the kind and would pick nothing there.
-///
-/// The keys are the server's to mint, with the spread a document's merge uses;
-/// this is the one place a list merge mints them, called by every store, and
-/// [`mint`] is the one place a single entry is placed.
-pub fn append_after(
-    survivor: &[Fact],
-    folded: &[Fact],
-) -> Result<Vec<document::Relocated>, super::order::OrderError> {
-    let last = document::placed_in_order(survivor)
-        .last()
-        .map(|fact| fact.fields[document::ORDER].as_str());
-    let standing: Vec<&Fact> = document::placed_in_order(folded)
-        .into_iter()
-        .filter(|fact| fact.status == FactStatus::Active)
-        .collect();
-    let orders = super::order::spread(last, None, standing.len())?;
-    Ok(standing
-        .into_iter()
-        .zip(orders)
-        .map(|(fact, order)| document::Relocated {
-            fact: fact.id.clone(),
-            order,
-            continues: None,
-        })
-        .collect())
-}
-
 /// The record field of a tick that names the entry it acts on: the entry's local
 /// id on the list. Stored by local id so a rename of the list moves nothing.
 pub const TICK_ENTRY: &str = "tick_entry";
@@ -351,7 +312,7 @@ pub struct TickMoved {
 /// left as it is.
 ///
 /// **Ticks are picked by the fields they carry, not by the kind of the thing that
-/// holds them**, for the reason [`append_after`] picks entries so: a store runs
+/// holds them**, for the reason [`document::append_after`] picks entries so: a store runs
 /// this while it holds a record's home as an id that names no kind. A tick taken
 /// back is moved too, so one that is restored later still names its entry.
 pub fn ticks_following(
@@ -1181,7 +1142,7 @@ mod tests {
             entry("f6", "5", FactStatus::Archived),
             remark,
         ];
-        let placed = append_after(&survivor, &folded).expect("room");
+        let placed = document::append_after(&survivor, &folded, &[]).expect("room");
         let ids: Vec<&str> = placed.iter().map(|place| place.fact.0.as_str()).collect();
         assert_eq!(ids, ["f4", "f5"], "own order, no archived entry, no remark");
         let keys: Vec<&str> = placed.iter().map(|place| place.order.as_str()).collect();

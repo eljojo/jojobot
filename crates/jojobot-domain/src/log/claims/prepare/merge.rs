@@ -235,12 +235,12 @@ fn place_the_folded_records(
     };
     let (survivor_records, folded_records) = (claims_of(&plan.survivor), claims_of(&plan.folded));
     let is_list = folded_handle.kind() == Some(memory::EntityKind::LIST);
-    let placed = if is_list {
-        memory::entries::append_after(&survivor_records, &folded_records)
-    } else {
-        memory::document::append_after(&survivor_records, &folded_records, &plan.moves)
-    }
-    .map_err(|e| MemoryError::InvalidFact(format!("the folded sections cannot be placed: {e}")))?;
+    // An entry of a list carries nothing on, so a list hands over no map.
+    let moves: &[_] = if is_list { &[] } else { &plan.moves };
+    let placed = memory::document::append_after(&survivor_records, &folded_records, moves)
+        .map_err(|e| {
+            MemoryError::InvalidFact(format!("the folded sections cannot be placed: {e}"))
+        })?;
     let ticks = if is_list {
         memory::entries::ticks_following(&folded_records, &plan.moves)
     } else {

@@ -729,6 +729,12 @@ pub struct Relocated {
 /// chunk's `continues` is rewritten to its heading's new id, so a reader that
 /// finds a section by that link finds it on the survivor.
 ///
+/// **A list's entries are placed the same way**: an entry carries nothing on, so
+/// the map changes nothing for one, and a claim that holds no order key is no
+/// entry and is not moved. **Records are picked by the order key they carry, not
+/// by the kind of the thing that holds them**: a store runs this while it holds a
+/// record's home as the thing's permanent id, which names no kind.
+///
 /// The order keys are the server's to mint (rule 449); this is the one place a
 /// merge mints them, called by every store.
 pub fn append_after(
