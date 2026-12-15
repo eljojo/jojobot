@@ -150,13 +150,10 @@ async fn a_graph_with_mentions() -> (Store, Reads, Vec<EntityId>, FactAddress) {
 #[tokio::test]
 async fn every_read_the_handle_offers_answers_what_the_port_answers() {
     let (port, reads, things, claim) = a_graph_with_mentions().await;
+    // One replay serves every read up to the next write: the log does not change between them.
+    let cold = port.cold().await;
     for thing in &things {
-        let by_port = port
-            .cold()
-            .await
-            .field_ages(thing)
-            .await
-            .expect("the port reads ages");
+        let by_port = cold.field_ages(thing).await.expect("the port reads ages");
         let by_reads = reads
             .field_ages(thing)
             .await
@@ -169,21 +166,14 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             "field_ages of {thing} holds no moment: {by_reads:?}"
         );
 
-        let by_port = port
-            .cold()
-            .await
-            .key_trails(thing)
-            .await
-            .expect("the port reads trails");
+        let by_port = cold.key_trails(thing).await.expect("the port reads trails");
         let by_reads = reads
             .key_trails(thing)
             .await
             .expect("the handle reads trails");
         assert_eq!(by_reads, by_port, "key_trails of {thing}");
 
-        let by_port = port
-            .cold()
-            .await
+        let by_port = cold
             .history(thing, "name")
             .await
             .expect("the port reads a key");
@@ -193,9 +183,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             .expect("the handle reads a key");
         assert_eq!(by_reads, by_port, "history of {thing}");
 
-        let mut by_port = port
-            .cold()
-            .await
+        let mut by_port = cold
             .claim_histories(thing)
             .await
             .expect("the port reads chains");
@@ -215,9 +203,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         }
         assert_eq!(by_reads, by_port, "claim_histories of {thing}");
 
-        let by_port = port
-            .cold()
-            .await
+        let by_port = cold
             .entity_history(thing)
             .await
             .expect("the port reads versions");
@@ -227,48 +213,23 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
             .expect("the handle reads versions");
         assert_eq!(by_reads, by_port, "entity_history of {thing}");
 
-        let by_port = port
-            .cold()
-            .await
-            .recall(thing)
-            .await
-            .expect("the port recalls");
+        let by_port = cold.recall(thing).await.expect("the port recalls");
         let by_reads = reads.recall(thing).await.expect("the handle recalls");
         assert_eq!(by_reads, by_port, "recall of {thing}");
 
-        let by_port = port
-            .cold()
-            .await
-            .scan_entity(thing)
-            .await
-            .expect("the port scans");
+        let by_port = cold.scan_entity(thing).await.expect("the port scans");
         let by_reads = reads.scan_entity(thing).await.expect("the handle scans");
         assert_eq!(by_reads, by_port, "scan_entity of {thing}");
 
-        let by_port = port
-            .cold()
-            .await
-            .fields(thing)
-            .await
-            .expect("the port reads fields");
+        let by_port = cold.fields(thing).await.expect("the port reads fields");
         let by_reads = reads.fields(thing).await.expect("the handle reads fields");
         assert_eq!(by_reads, by_port, "fields of {thing}");
     }
-    let by_port = port
-        .cold()
-        .await
-        .list_entities(None)
-        .await
-        .expect("the port lists");
+    let by_port = cold.list_entities(None).await.expect("the port lists");
     let by_reads = reads.list_entities(None).await.expect("the handle lists");
     assert_eq!(by_reads, by_port, "list_entities");
 
-    let by_port = port
-        .cold()
-        .await
-        .declared_types()
-        .await
-        .expect("the port lists types");
+    let by_port = cold.declared_types().await.expect("the port lists types");
     let by_reads = reads
         .declared_types()
         .await
@@ -298,12 +259,8 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         .expect("renames")
         .written()
         .expect("lands");
-    let by_port = port
-        .cold()
-        .await
-        .former_handles()
-        .await
-        .expect("the port lists handles");
+    let cold = port.cold().await;
+    let by_port = cold.former_handles().await.expect("the port lists handles");
     assert!(!by_port.is_empty());
     let by_reads = reads
         .former_handles()
@@ -311,9 +268,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         .expect("the handle lists handles");
     assert_eq!(by_reads, by_port, "former_handles");
 
-    let by_port = port
-        .cold()
-        .await
+    let by_port = cold
         .keys_kept_off_the_thing(&claim)
         .await
         .expect("the port reads kept keys");
@@ -335,12 +290,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
     let mut wanted = jojobot_domain::memory::Wanted::default();
     wanted.handles.insert(things[0].clone());
     wanted.badges.insert("no-such-badge".to_string());
-    let by_port = port
-        .cold()
-        .await
-        .names(&wanted)
-        .await
-        .expect("the port names things");
+    let by_port = cold.names(&wanted).await.expect("the port names things");
     let by_reads = reads.names(&wanted).await.expect("the handle names things");
     assert_eq!(
         format!("{by_reads:?}"),
@@ -354,9 +304,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
         "the wanted thing is known: {by_reads:?}"
     );
 
-    let mut by_port = port
-        .cold()
-        .await
+    let mut by_port = cold
         .claim_history(&claim)
         .await
         .expect("the port reads a chain");
@@ -396,7 +344,7 @@ async fn every_read_the_handle_offers_answers_what_the_port_answers() {
 
     // The mention is rendered as the handle, on both roads: the answers above are
     // not two empty ones.
-    let homer = port.cold().await.recall(&things[0]).await.expect("recalls");
+    let homer = cold.recall(&things[0]).await.expect("recalls");
     assert!(
         homer
             .iter()
@@ -738,39 +686,56 @@ async fn reads_merge_metadata_and_moved_dependencies_match_the_port() {
     );
 }
 
+/// **What a missing page, a held key and a declaration read as, on both roads.** Two readers
+/// that invent the same page still agree, so each road is held to the value itself.
 #[tokio::test]
 async fn reads_missing_pages_match_the_port() {
     let (port, reads, things, _) = a_graph_with_mentions().await;
     let missing = EntityId("person:nelson".into());
-    assert_eq!(
-        reads
-            .scan_entity(&missing)
-            .await
-            .expect("Reads missing scan"),
-        port.cold()
-            .await
-            .scan_entity(&missing)
-            .await
-            .expect("port missing scan")
-    );
-    assert_eq!(
-        reads.image_field(&things[0], "name"),
-        port.cold().await.image_field(&things[0], "name")
-    );
-    assert!(reads.claims_lender().is_some());
-    let expected = port
-        .cold()
+    let badge = reads
+        .list_entities(None)
         .await
-        .declared_types_shared()
-        .await
-        .expect("port shared declarations");
-    assert_eq!(
-        reads
+        .expect("the things list")
+        .into_iter()
+        .find(|entity| entity.id == things[2])
+        .and_then(|entity| entity.badge)
+        .expect("the dog has a badge");
+    for (road, reads) in [("live", reads), ("replayed", port.cold().await)] {
+        assert_eq!(
+            reads.scan_entity(&missing).await.expect("the scan reads"),
+            None,
+            "{road}: a thing nobody added has no page"
+        );
+        assert_eq!(
+            reads.image_field(&missing, "selector"),
+            None,
+            "{road}: a thing nobody added has no image"
+        );
+        assert_eq!(
+            reads.image_field(&things[0], "selector"),
+            Some(Some(format!("owner = @#{badge}"))),
+            "{road}: the key the thing holds, as it is stored"
+        );
+        assert_eq!(
+            reads.image_field(&things[0], "name"),
+            Some(None),
+            "{road}: a key the thing does not hold"
+        );
+        assert!(reads.claims_lender().is_some(), "{road}");
+        let declared = reads
             .declared_types_shared()
             .await
-            .expect("Reads shared declarations"),
-        expected
-    );
+            .expect("the declarations read");
+        let alpha = declared
+            .iter()
+            .find(|declared| declared.name == "alpha")
+            .unwrap_or_else(|| panic!("{road}: the declared type is not served: {declared:?}"));
+        assert_eq!(
+            alpha.fields.len(),
+            2,
+            "{road}: both declared keys are served: {alpha:?}"
+        );
+    }
 }
 
 #[tokio::test]
