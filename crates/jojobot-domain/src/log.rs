@@ -12,6 +12,7 @@ pub mod command;
 pub mod mail;
 pub mod projection;
 pub mod sessions;
+pub mod watch;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

@@ -4,9 +4,11 @@ use super::events::{Commit, LedgerEvent, Request as Filed, State};
 use super::{KEPT_FOR, PartRow, Receipt, RequestError, RequestId, Stored};
 use crate::clock::Clock;
 use crate::log::claims::{Serial, WritePort};
+use crate::log::watch::{End, Operation, Rail, Watched};
 use crate::memory::{EntityId, MemoryError};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// A cheap handle on the ledger shared by the write families.
 #[derive(Clone)]
@@ -14,6 +16,7 @@ pub struct Ledger {
     port: Arc<dyn WritePort>,
     clock: Clock,
     serial: Option<Serial>,
+    watched: Watched,
     #[cfg(any(test, feature = "testing"))]
     last_fill: Arc<Mutex<Option<Receipt>>>,
     #[cfg(any(test, feature = "testing"))]
@@ -26,6 +29,7 @@ impl Ledger {
             port,
             clock,
             serial: None,
+            watched: Watched::default(),
             #[cfg(any(test, feature = "testing"))]
             last_fill: Arc::new(Mutex::new(None)),
             #[cfg(any(test, feature = "testing"))]
@@ -34,6 +38,11 @@ impl Ledger {
     }
     pub fn serialised_by(mut self, serial: Serial) -> Self {
         self.serial = Some(serial);
+        self
+    }
+    /// Tell `watched` of each lookup, parts read, fill and finish.
+    pub fn watched_by(mut self, watched: Watched) -> Self {
+        self.watched = watched;
         self
     }
     pub fn on_clock(mut self, clock: Clock) -> Self {
@@ -65,6 +74,24 @@ impl Ledger {
             .expect("the ledger answer")
             .take()
             .expect("the writer ran the ledger call")
+    }
+
+    /// [`Ledger::run`], told to the watcher as `operation`.
+    async fn watch<T: Send + 'static>(
+        &self,
+        operation: Operation,
+        work: impl Future<Output = Result<T, RequestError>> + Send + 'static,
+    ) -> Result<T, RequestError> {
+        let started = Instant::now();
+        let answer = self.run(work).await;
+        let end = match &answer {
+            Ok(_) => End::Ok,
+            Err(RequestError::Store(_) | RequestError::Indeterminate) => End::StoreError,
+            Err(RequestError::Invalid(_)) => End::Refused,
+        };
+        self.watched
+            .ended(Some(Rail::Requests), operation, end, started);
+        answer
     }
 
     fn read<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, RequestError> {
@@ -102,7 +129,7 @@ impl Ledger {
         id: &RequestId,
     ) -> Result<Option<Stored>, RequestError> {
         let (me, bot, id) = (self.clone(), bot.clone(), id.clone());
-        self.run(async move {
+        self.watch(Operation::Lookup, async move {
             me.port.settle().await.map_err(failed)?;
             let Some(actor) = me.actor(&bot)? else {
                 return Ok(None);
@@ -131,7 +158,7 @@ impl Ledger {
         id: &RequestId,
     ) -> Result<Vec<PartRow>, RequestError> {
         let (me, bot, id) = (self.clone(), bot.clone(), id.clone());
-        self.run(async move {
+        self.watch(Operation::Parts, async move {
             me.port.settle().await.map_err(failed)?;
             let Some(actor) = me.actor(&bot)? else {
                 return Ok(Vec::new());
@@ -163,7 +190,7 @@ impl Ledger {
             *self.last_fill.lock().expect("the ledger receipt") = Some(request.clone());
         }
         let (me, request, receipt) = (self.clone(), request.clone(), receipt.to_owned());
-        self.run(async move {
+        self.watch(Operation::Fill, async move {
             me.port.settle().await.map_err(failed)?;
             let Some(key) = request.key else {
                 return Ok(());
@@ -183,7 +210,7 @@ impl Ledger {
 
     pub async fn finish(&self, request: &Receipt, receipt: &str) -> Result<(), RequestError> {
         let (me, request, receipt) = (self.clone(), request.clone(), receipt.to_owned());
-        self.run(async move {
+        self.watch(Operation::Finish, async move {
             me.port.settle().await.map_err(failed)?;
             let Some(key) = request.key else {
                 return Ok(());

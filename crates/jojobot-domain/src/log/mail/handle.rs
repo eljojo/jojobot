@@ -58,6 +58,12 @@ impl Mail {
         self
     }
 
+    /// Tell `watched` of each read and write of this handle and of every door it opens.
+    pub fn watched_by(mut self, watched: crate::log::watch::Watched) -> Self {
+        self.log = self.log.watched_by(watched);
+        self
+    }
+
     pub fn on_clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
         self
@@ -92,7 +98,7 @@ impl Mail {
 
     /// The log position, rather than a second count of mail writes.
     pub fn changes(&self) -> Option<u64> {
-        self.read(|view| Ok(view.position.0)).ok()
+        self.log.ask(|view| view.position.0)
     }
 
     pub async fn list_mailboxes(&self) -> Result<Vec<Mailbox>, MailboxError> {
@@ -438,14 +444,14 @@ impl Mail {
         taker: TakenBy,
         acting: Acting<'_>,
     ) -> Result<Guarded<Delivery>, MailboxError> {
-        if let Ok(Some(answer)) = self.read(|view| {
+        if let Some(answer) = self.log.read_or_write(|view| {
             if !view.mail.import_completed() {
-                return Ok(None);
+                return None;
             }
             let mut prepared =
-                super::prepare_read_box(view.mail, view.claims, name, taker, acting.at)?;
+                super::prepare_read_box(view.mail, view.claims, name, taker, acting.at).ok()?;
             if !prepared.events.is_empty() {
-                return Ok(None);
+                return None;
             }
             if let Guarded::Written(delivery) = &mut prepared.answer {
                 render_messages(
@@ -453,7 +459,7 @@ impl Mail {
                     delivery.messages.iter_mut().map(|taken| &mut taken.message),
                 );
             }
-            Ok(Some(prepared.answer))
+            Some(prepared.answer)
         }) {
             return Ok(answer);
         }

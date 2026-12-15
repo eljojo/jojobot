@@ -6,6 +6,8 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use jojobot_domain::log::watch;
+use jojobot_domain::teaching::TeachingError;
 use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
 
@@ -43,18 +45,22 @@ operations!(TeachingOperation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
     Teachings(TeachingOperation),
+    /// An operation over the writer's State: mail, sessions or the request ledger.
+    State(watch::Rail, watch::Operation),
 }
 
 impl Operation {
     pub fn rail(self) -> &'static str {
         match self {
             Self::Teachings(_) => "teachings",
+            Self::State(rail, _) => rail.as_str(),
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Teachings(operation) => operation.as_str(),
+            Self::State(_, operation) => operation.as_str(),
         }
     }
 }
@@ -90,6 +96,15 @@ impl Observation {
         Self(Some(observer))
     }
 
+    /// The watcher for the handles that serve from the writer's State.
+    pub fn watched(&self) -> watch::Watched {
+        self.0
+            .as_ref()
+            .map_or_else(watch::Watched::default, |observer| {
+                watch::Watched::by(Arc::new(Told(observer.clone())))
+            })
+    }
+
     pub fn teachings(
         &self,
         inner: Arc<dyn jojobot_domain::teaching::Teachings>,
@@ -104,6 +119,27 @@ impl Observation {
     }
 }
 
+/// The State's watcher, told on as a store operation.
+struct Told(Arc<dyn Observer>);
+
+impl watch::Watch for Told {
+    fn ended(
+        &self,
+        rail: watch::Rail,
+        operation: watch::Operation,
+        end: watch::End,
+        elapsed: Duration,
+    ) {
+        let outcome = match end {
+            watch::End::Ok => Outcome::Ok,
+            watch::End::Refused => Outcome::Refused,
+            watch::End::StoreError => Outcome::StoreError,
+        };
+        self.0
+            .finished(Operation::State(rail, operation), outcome, elapsed);
+    }
+}
+
 mod teachings;
 
 struct Observed<T: ?Sized> {
@@ -111,42 +147,43 @@ struct Observed<T: ?Sized> {
     observer: Arc<dyn Observer>,
 }
 
-trait StoreFailure {
-    fn is_store_error(&self) -> bool;
+/// Whether an error of the teachings is the store's, as [`watch::End`] tells it for the State.
+fn is_store_error(error: &TeachingError) -> bool {
+    !matches!(error, TeachingError::Refused(_))
 }
-
-macro_rules! store_failures {
-    ($($error:ty),* $(,)?) => {
-        $(impl StoreFailure for $error {
-            fn is_store_error(&self) -> bool {
-                matches!(self, Self::Store(_))
-            }
-        })*
-    };
-}
-
-store_failures!(
-    jojobot_domain::mailbox::MailboxError,
-    jojobot_domain::session::SessionError,
-    jojobot_domain::teaching::TeachingError,
-    jojobot_domain::request::RequestError,
-);
 
 impl<T: ?Sized> Observed<T> {
-    async fn result<R, E: StoreFailure>(
+    async fn result<R>(
         &self,
         operation: Operation,
-        future: impl std::future::Future<Output = Result<R, E>>,
-    ) -> Result<R, E> {
+        future: impl std::future::Future<Output = Result<R, TeachingError>>,
+    ) -> Result<R, TeachingError> {
         let started = std::time::Instant::now();
         let result = future.await;
         let outcome = match &result {
             Ok(_) => Outcome::Ok,
-            Err(error) if error.is_store_error() => Outcome::StoreError,
+            Err(error) if is_store_error(error) => Outcome::StoreError,
             Err(_) => Outcome::Refused,
         };
         self.observer
             .finished(operation, outcome, started.elapsed());
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TeachingError, is_store_error};
+
+    /// An outcome nobody can tell and a write that collided are store errors on the
+    /// teachings rail, as on the others.
+    #[test]
+    fn an_unknown_outcome_and_a_conflict_are_store_errors_and_a_refusal_is_not() {
+        assert!(is_store_error(&TeachingError::Indeterminate));
+        assert!(is_store_error(&TeachingError::Conflict));
+        assert!(is_store_error(&TeachingError::Store(
+            "the pool is closed".into()
+        )));
+        assert!(!is_store_error(&TeachingError::Refused("check".into())));
     }
 }

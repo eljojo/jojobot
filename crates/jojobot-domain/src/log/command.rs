@@ -3,11 +3,13 @@
 
 use std::future::Future;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use jiff::Timestamp;
 
 use super::claims::{Serial, job};
 use super::projection::{FamilyPort, FamilyView, Member};
+use super::watch::{End, Operation, Rail, Watched};
 use super::{Event, LogError, RequestId, RunId};
 use crate::actor::Actor;
 use crate::request::{self, Reservation};
@@ -107,6 +109,7 @@ pub struct Log {
     port: Arc<dyn FamilyPort>,
     serial: Option<Serial>,
     family: &'static str,
+    watched: Watched,
 }
 
 impl Log {
@@ -115,6 +118,7 @@ impl Log {
             port,
             serial: None,
             family,
+            watched: Watched::default(),
         }
     }
 
@@ -123,7 +127,13 @@ impl Log {
         self
     }
 
-    /// The same port and queue, answering for another family.
+    /// Tell `watched` of each read and write, in this door and in every door taken from it.
+    pub fn watched_by(mut self, watched: Watched) -> Self {
+        self.watched = watched;
+        self
+    }
+
+    /// The same port, queue and watcher, answering for another family.
     pub fn for_family(&self, family: &'static str) -> Self {
         Log {
             family,
@@ -133,6 +143,36 @@ impl Log {
 
     /// Ask the State once; `None` when the writer cannot lend it.
     pub fn read<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Option<T> {
+        let started = Instant::now();
+        let answer = self.ask(read);
+        let end = match &answer {
+            Some(_) => End::Ok,
+            None => End::StoreError,
+        };
+        self.watched
+            .ended(Rail::of_family(self.family), Operation::Read, end, started);
+        answer
+    }
+
+    /// [`Log::read`] for a caller that writes when the State alone does not answer. The read
+    /// is told to the watcher when it answers; when it does not, the write is told for both.
+    pub fn read_or_write<T>(&self, read: impl FnOnce(FamilyView<'_>) -> Option<T>) -> Option<T> {
+        let started = Instant::now();
+        let answer = self.ask(read).flatten();
+        if answer.is_some() {
+            self.watched.ended(
+                Rail::of_family(self.family),
+                Operation::Read,
+                End::Ok,
+                started,
+            );
+        }
+        answer
+    }
+
+    /// [`Log::read`], told to no watcher: the read a write decides over is part of the write,
+    /// and the log position is no read of a family.
+    pub(super) fn ask<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Option<T> {
         let mut read = Some(read);
         let mut answer = None;
         self.port.lend(&mut |view| {
@@ -142,7 +182,8 @@ impl Log {
     }
 
     /// Decide over the State and append what was decided. `prepare` answers with the events
-    /// and, besides the call's answer, the receipt text the request ledger keeps.
+    /// and, besides the call's answer, the receipt text the request ledger keeps. The watcher
+    /// is told the whole time the caller waited, the wait for the writer's queue included.
     pub async fn execute<E, T, Er>(
         &self,
         run: Option<String>,
@@ -155,26 +196,64 @@ impl Log {
         T: Send + 'static,
         Er: From<LogError> + Send + 'static,
     {
+        let started = Instant::now();
+        // Boxed, so the caller's future does not hold `prepare` a second time.
+        let (end, answer) = Box::pin(self.decide_and_submit(run, at, member, prepare)).await;
+        self.watched
+            .ended(Rail::of_family(self.family), Operation::Write, end, started);
+        answer
+    }
+
+    /// [`Log::execute`]'s work, and how it ended for the watcher.
+    async fn decide_and_submit<E, T, Er>(
+        &self,
+        run: Option<String>,
+        at: Timestamp,
+        member: fn(Event<E>) -> Member,
+        prepare: impl FnOnce(FamilyView<'_>) -> Result<Prepared<E, (T, String)>, Er> + Send + 'static,
+    ) -> (End, Result<T, Er>)
+    where
+        E: Send + 'static,
+        T: Send + 'static,
+        Er: From<LogError> + Send + 'static,
+    {
+        fn failed<T, Er: From<LogError>>(error: LogError) -> (End, Result<T, Er>) {
+            (End::of_log_error(&error), Err(error.into()))
+        }
         let family = self.family;
         if self.serial.is_none() && self.port.needs_the_writer() {
-            return Err(LogError::Store(format!("the {family} handle has no writer")).into());
+            return failed(LogError::Store(format!(
+                "the {family} handle has no writer"
+            )));
         }
         let me = self.clone();
         let work = async move {
-            me.port.settle().await?;
-            let prepared = me
-                .read(prepare)
-                .ok_or_else(|| LogError::Store(format!("the {family} State is not available")))??;
+            if let Err(error) = me.port.settle().await {
+                return failed(error);
+            }
+            let prepared = match me.ask(prepare) {
+                Some(Ok(prepared)) => prepared,
+                Some(Err(refused)) => return (End::Refused, Err(refused)),
+                None => {
+                    return failed(LogError::Store(format!(
+                        "the {family} State is not available"
+                    )));
+                }
+            };
             let (answer, landed) = prepared.answer;
             if prepared.events.is_empty() {
-                return Ok(answer);
+                return (End::Ok, Ok(answer));
             }
             let (events, reservation) = enveloped(prepared.events, run, at);
             let members = events.into_iter().map(member).collect();
-            me.port
+            match me
+                .port
                 .submit(reservation.map(|held| (held, landed)), members, at)
-                .await?;
-            Ok(answer)
+                .await
+            {
+                Ok(()) => (End::Ok, Ok(answer)),
+                Err(error) => failed(error),
+            }
         };
         serially(self.serial.as_ref(), work).await
     }

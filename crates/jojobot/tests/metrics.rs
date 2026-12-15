@@ -152,6 +152,9 @@ const SEAM_SITES: [&str; 33] = [
     "staged_unknown",
 ];
 
+/// The values the `rail` label of the store operation series can take.
+const STORE_RAILS: [&str; 4] = ["teachings", "mailboxes", "sessions", "requests"];
+
 #[tokio::test]
 async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_no_metrics() {
     let metrics_port = free_port();
@@ -216,7 +219,7 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                 "capture",
                 json!({
                     "subject": "person:milhouse", "content": "lends Bart a quartzite marble",
-                    "provenance": "testimony", "sid": sid,
+                    "provenance": "testimony", "sid": sid, "request_id": "marble-one",
                 }),
             )
             .await,
@@ -320,11 +323,13 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
                     matches!(value.as_str(), "ok" | "refused" | "store_error")
                 }
                 "outcome" => ends.contains(value.as_str()),
-                "rail" => matches!(value.as_str(), "teachings"),
+                "rail" => STORE_RAILS.contains(&value.as_str()),
                 "site" => SEAM_SITES.contains(&value.as_str()),
                 "operation" => {
                     use jojobot_adapters::observe::TeachingOperation;
+                    use jojobot_domain::log::watch::Operation;
                     TeachingOperation::ALL.iter().any(|op| op.as_str() == value)
+                        || Operation::ALL.iter().any(|op| op.as_str() == value)
                 }
                 "kind" => {
                     jojobot_domain::memory::kinds::SHIPPED.contains(&value.as_str())
@@ -381,13 +386,19 @@ async fn a_scrape_reads_the_numbers_of_the_calls_made_and_the_main_listener_has_
         }
     }
     assert!(has(&all, "jojobot_build", &[]), "{text}");
+    let silent: Vec<_> = STORE_RAILS
+        .into_iter()
+        .filter(|rail| {
+            !has(
+                &all,
+                "jojobot_store_operation_duration_seconds",
+                &[("rail", rail), ("outcome", "ok")],
+            )
+        })
+        .collect();
     assert!(
-        has(
-            &all,
-            "jojobot_store_operation_duration_seconds",
-            &[("rail", "teachings"), ("outcome", "ok")]
-        ),
-        "the production assembly installed the observer: {text}"
+        silent.is_empty(),
+        "the production assembly times no operation on {silent:?}: {text}"
     );
     assert!(has(&all, "jojobot_uptime_seconds", &[]), "{text}");
     assert!(

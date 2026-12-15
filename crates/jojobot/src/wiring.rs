@@ -386,7 +386,7 @@ pub async fn boot_store_pushing(
     .await
 }
 
-/// The production boot with observations below the store's in-memory images.
+/// The production boot with each operation on the store rails observed.
 pub async fn boot_store_observed(
     dir: &Path,
     port: u16,
@@ -597,7 +597,8 @@ pub async fn boot_store_observed(
     .await
     .map_err(|error| anyhow::anyhow!("SESSIONS IMPORT UNAVAILABLE — {error}"))?;
     let mail = Mail::over_log(served.writer().family_port(), clock)
-        .serialised_by(served.writer().serial());
+        .serialised_by(served.writer().serial())
+        .watched_by(observation.watched());
     let bare_mail_store = Arc::new(if pushing { mail.pushing() } else { mail });
     // **Teaching is served from the event log.** The log's connection holds the
     // one-writer lock, so a second process cannot start beside this one.
@@ -694,7 +695,12 @@ pub async fn boot_store_observed(
         counting: wired.counting.clone(),
         teachings,
         registry,
-        requests: Arc::new(served.writer().requests(clock)),
+        requests: Arc::new(
+            served
+                .writer()
+                .requests(clock)
+                .watched_by(observation.watched()),
+        ),
         clock,
         writer: served.writer(),
         snapshots,
