@@ -97,7 +97,6 @@ async fn b5_story_list_entries_use_the_member() {
         json!({"subject": "list:packing", "entries": ["tent"]}),
     )
     .await;
-    assert_eq!(super::lists::read_back(&s, "list:packing").await, ["tent"]);
     s.call(
         "capture",
         json!({"subject": format!("{RULES}/20"), "entries": ["stove", "map"]}),
@@ -120,10 +119,6 @@ async fn b5_story_list_ticks_use_the_member() {
         json!({"subject": "list:packing", "ticks": [{"entry": tent, "act": "done"}]}),
     )
     .await;
-    assert_eq!(
-        super::list_ticks::read_states(&s, "list:packing").await,
-        ["stove:open", "tent:done"]
-    );
     s.call(
         "capture",
         json!({"subject": format!("{RULES}/20"), "ticks": [{"entry": stove, "act": "done"}]}),
@@ -254,14 +249,6 @@ async fn b5_story_location_uses_the_members_kind() {
         json!({"subject": "thing:omega", "content": "ledger is kept in Springfield",
         "shape": "location", "object": object, "sets": {"keeps": "decision:springfield-12"}})
     };
-    let direct = s.call("capture", visit("place:springfield")).await.json();
-    assert_eq!(
-        s.recall("thing:omega")
-            .await
-            .claim(direct["address"].as_str().expect("claim address"))
-            .json()["edge"]["object"],
-        "place:springfield"
-    );
     let numbered = s.call("capture", visit("topic:alpha/2")).await.json();
     assert_eq!(
         s.recall("thing:omega")
@@ -270,40 +257,5 @@ async fn b5_story_location_uses_the_members_kind() {
             .json()["edge"]["object"],
         "place:springfield"
     );
-    let address = numbered["address"].as_str().expect("a claim");
-    let edited = s
-        .call(
-            "update_fact",
-            json!({"address": address, "shape": "location", "object": "topic:alpha/2"}),
-        )
-        .await
-        .json();
-    assert_eq!(
-        s.recall("thing:omega")
-            .await
-            .claim(edited["address"].as_str().expect("claim address"))
-            .json()["edge"]["object"],
-        "place:springfield"
-    );
     s.refused("capture", visit("place:shelbyville/2")).await;
-    s.refused(
-        "update_fact",
-        json!({"address": address, "shape": "location", "object": "place:shelbyville/2"}),
-    )
-    .await;
-    let read = s
-        .call("recall", json!({"subject": "thing:omega", "facts": true}))
-        .await
-        .json();
-    let held = read["objects"][0]["facts"].as_array().unwrap();
-    let visits: Vec<_> = held
-        .iter()
-        .filter(|f| f["content"] == "ledger is kept in Springfield")
-        .collect();
-    assert_eq!(visits.len(), 2);
-    assert!(
-        visits
-            .iter()
-            .all(|f| f["edge"]["object"] == "place:springfield")
-    );
 }

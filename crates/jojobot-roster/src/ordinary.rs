@@ -1179,7 +1179,6 @@ pub const ORDINANCES: &[&str] = &[
     "decision:contract-ordinance-old-twenty",
     "topic:rules-old",
     "topic:rules-new",
-    "view:old-minutes-ledger",
     "person:contract-old-writer",
     "thing:contract-series-",
     "person:contract-mention-numberer",

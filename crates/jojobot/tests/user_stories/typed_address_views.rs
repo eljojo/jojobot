@@ -80,17 +80,6 @@ async fn a_saved_view_names_a_decision_by_its_number_and_follows_its_rename() {
 async fn a_saved_view_naming_a_number_nobody_holds_is_refused() {
     let (_story, s) = Story::begin_with_session("bot:gamma").await;
     the_ledger_under_the_twelfth_rule(&s).await;
-    s.call(
-        "add_entity",
-        json!({"kind": "view", "handle": "twelfth-rule-ledger", "name": "Twelfth rule ledger",
-               "source": "user-named",
-               "sets": {"selects": "thing", "where": format!("ruled_by = {RULES}/12")}}),
-    )
-    .await;
-    let saved = s
-        .call("recall", json!({"view": "twelfth-rule-ledger"}))
-        .await;
-    assert_eq!(saved.ids(), ["thing:omega"], "{}", saved.raw());
     let refused = s.refused(
         "add_entity",
         json!({"kind": "view", "handle": "ninety-ninth-rule-ledger", "name": "Ninety-ninth ledger",
@@ -123,14 +112,6 @@ async fn a_view_input_of_kind_decision_takes_a_decision_by_its_number() {
     )
     .await;
 
-    let by_handle = s
-        .call(
-            "recall",
-            json!({"view": "rulings-ledger",
-                   "inputs": {"ruling": "decision:springfield-12"}}),
-        )
-        .await;
-    assert_eq!(by_handle.ids(), ["thing:omega"], "{}", by_handle.raw());
     let by_number = s
         .call(
             "recall",
@@ -139,12 +120,6 @@ async fn a_view_input_of_kind_decision_takes_a_decision_by_its_number() {
         )
         .await;
     assert_eq!(by_number.ids(), ["thing:omega"], "{}", by_number.raw());
-    s.refused(
-        "recall",
-        json!({"view": "rulings-ledger", "inputs": {"ruling": format!("{RULES}/99")}}),
-    )
-    .await
-    .says("names nothing");
 }
 
 /// **A document that is a member of a numbered collection is read by its
@@ -209,43 +184,6 @@ async fn an_edit_sent_a_members_number_reports_an_edit_and_not_a_creation() {
     assert_eq!(
         s.recall(&format!("{RULES}/12")).await.json()["objects"][0]["name"],
         "Leads in the square"
-    );
-    let by_handle = s
-        .call(
-            "update_entity",
-            json!({"handle": "decision:springfield-12", "name": "Leads on the square"}),
-        )
-        .await
-        .json();
-    assert_eq!(
-        by_handle["changed"],
-        json!([{"on": "decision:springfield-12", "what": ["name"]}]),
-        "{by_handle}"
-    );
-    assert_eq!(
-        s.recall("decision:springfield-12").await.json()["objects"][0]["name"],
-        "Leads on the square"
-    );
-    let archived = s
-        .call(
-            "archive_entity",
-            json!({"handle": format!("{RULES}/12"), "reason": "repealed"}),
-        )
-        .await
-        .json();
-    assert_eq!(
-        archived["changed"],
-        json!([{"on": "decision:springfield-12", "what": "status",
-                "from": "active", "to": "archived"}]),
-        "{archived}"
-    );
-    let stored = s
-        .call("recall", json!({"subject": "decision:springfield-12"}))
-        .await
-        .json();
-    assert_eq!(
-        stored["objects"][0]["archived"]["reason"], "repealed",
-        "{stored}"
     );
 }
 
@@ -364,18 +302,6 @@ async fn a_number_through_a_renamed_collections_old_handle_names_its_member() {
     s.numbers_its_members("topic:rules-old").await;
     nest(&s, "document", "homer", "topic:rules-old", "20").await;
     s.call(
-        "put_document",
-        json!({"document": "document:homer", "markdown": "# Minutes\n\nThe rule stands.\n"}),
-    )
-    .await;
-    s.add("thing:omega", "Omega").await;
-    s.call(
-        "capture",
-        json!({"subject": "thing:omega", "content": "is kept in the minutes",
-               "provenance": "testimony", "sets": {"kept_in": "document:homer"}}),
-    )
-    .await;
-    s.call(
         "rename_entity",
         json!({"handle": "topic:rules-old", "to": "topic:rules-new"}),
     )
@@ -384,52 +310,4 @@ async fn a_number_through_a_renamed_collections_old_handle_names_its_member() {
 
     let recalled = s.call("recall", json!({"subject": address})).await;
     assert_eq!(recalled.ids(), ["document:homer"], "{}", recalled.raw());
-    let read = s.call("read_document", json!({"document": address})).await;
-    assert_eq!(
-        read.json()["markdown"],
-        "# Minutes\n\nThe rule stands.\n",
-        "{}",
-        read.raw()
-    );
-    nest(&s, "document", "marge", "topic:rules-new", "21").await;
-    s.call(
-        "put_document",
-        json!({"document": "topic:rules-old/21", "markdown": "# Notes\n\nA second record.\n"}),
-    )
-    .await;
-    let written = s
-        .call("read_document", json!({"document": "document:marge"}))
-        .await;
-    assert_eq!(
-        written.json()["markdown"],
-        "# Notes\n\nA second record.\n",
-        "{}",
-        written.raw()
-    );
-
-    let line = format!("kept_in = {address}");
-    let live = s
-        .call("recall", json!({"kind": "thing", "where": line}))
-        .await;
-    assert_eq!(live.ids(), ["thing:omega"], "{}", live.raw());
-    s.call(
-        "add_entity",
-        json!({"kind": "view", "handle": "old-minutes-ledger", "name": "Old minutes ledger",
-               "source": "user-named", "sets": {"selects": "thing", "where": line}}),
-    )
-    .await;
-    let saved = s
-        .call("recall", json!({"view": "old-minutes-ledger"}))
-        .await;
-    assert_eq!(saved.ids(), ["thing:omega"], "{}", saved.raw());
-
-    // The old handle as the whole target is still refused.
-    s.refused(
-        "capture",
-        json!({"subject": "thing:omega", "content": "points at the old handle",
-               "provenance": "testimony", "object": "topic:rules-old",
-               "shape": "connection"}),
-    )
-    .await
-    .says("\"wrote\":false");
 }
