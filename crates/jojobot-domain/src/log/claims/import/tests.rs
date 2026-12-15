@@ -2493,6 +2493,35 @@ fn a_changed_shipped_declaration_is_declared_again_and_an_unchanged_one_is_not()
     );
 }
 
+/// **A key the build stopped shipping goes from the State.** The log holds the declaration
+/// with the key; the build now ships the kind without it, so the reconcile declares the
+/// build's keys alone and the State's newest declaration lacks the key.
+#[test]
+fn a_key_the_build_stopped_shipping_goes_from_the_state() {
+    let held = imported(&Rows {
+        type_writes: vec![TypeWriteRow {
+            ordinal: 1,
+            session: None,
+            written_at: None,
+            declaration: shipped_declaration("person", &["mood", "retired_key"]),
+        }],
+        ..Default::default()
+    });
+    let mut state = State::replay(&held);
+    let build = [shipped_declaration("person", &["mood"])];
+    for event in reconcile_shipped_declarations(&state, &build, Timestamp::UNIX_EPOCH) {
+        state.apply(&event);
+    }
+    let keys: Vec<String> = state
+        .declared(&object("person"))
+        .expect("the kind is declared")
+        .fields
+        .iter()
+        .map(|field| field.key.clone())
+        .collect();
+    assert_eq!(keys, ["mood"]);
+}
+
 /// **Only a declaration the software shipped, and the build no longer ships, is
 /// withdrawn.** A shipped type is withdrawn as a shipped kind is (the rule reads
 /// declarations, not kinds). A declaration with a key a caller added goes whole
