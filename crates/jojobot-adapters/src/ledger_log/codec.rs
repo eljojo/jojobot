@@ -94,12 +94,14 @@ struct ExpiredWire {
 
 #[derive(Serialize, Deserialize)]
 struct ImportedWire {
-    row: RowWire,
+    #[serde(with = "RowWire")]
+    row: LegacyRow,
     generation: u64,
 }
 
+/// The stored shape of a [`LegacyRow`], which serde writes and reads in its place.
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "shape")]
+#[serde(remote = "LegacyRow", tag = "shape")]
 enum RowWire {
     RequestReceipt {
         bot_key: ObjectId,
@@ -193,118 +195,6 @@ impl From<CommitWire> for Commit {
     }
 }
 
-impl From<&LegacyRow> for RowWire {
-    fn from(row: &LegacyRow) -> Self {
-        match row.clone() {
-            LegacyRow::RequestReceipt {
-                bot_key,
-                request_id,
-                verb,
-                args_digest,
-                landed,
-                receipt,
-                written_at,
-            } => Self::RequestReceipt {
-                bot_key,
-                request_id,
-                verb,
-                args_digest,
-                landed,
-                receipt,
-                written_at,
-            },
-            LegacyRow::RequestPart {
-                bot_key,
-                request_id,
-                part,
-                verb,
-                args_digest,
-                landed,
-                note,
-                written_at,
-            } => Self::RequestPart {
-                bot_key,
-                request_id,
-                part,
-                verb,
-                args_digest,
-                landed,
-                note,
-                written_at,
-            },
-            LegacyRow::AppWrite {
-                app_id,
-                event_key,
-                digest,
-                landed,
-                written_at,
-            } => Self::AppWrite {
-                app_id,
-                event_key,
-                digest,
-                landed,
-                written_at,
-            },
-        }
-    }
-}
-
-impl From<RowWire> for LegacyRow {
-    fn from(row: RowWire) -> Self {
-        match row {
-            RowWire::RequestReceipt {
-                bot_key,
-                request_id,
-                verb,
-                args_digest,
-                landed,
-                receipt,
-                written_at,
-            } => Self::RequestReceipt {
-                bot_key,
-                request_id,
-                verb,
-                args_digest,
-                landed,
-                receipt,
-                written_at,
-            },
-            RowWire::RequestPart {
-                bot_key,
-                request_id,
-                part,
-                verb,
-                args_digest,
-                landed,
-                note,
-                written_at,
-            } => Self::RequestPart {
-                bot_key,
-                request_id,
-                part,
-                verb,
-                args_digest,
-                landed,
-                note,
-                written_at,
-            },
-            RowWire::AppWrite {
-                app_id,
-                event_key,
-                digest,
-                landed,
-                written_at,
-            } => Self::AppWrite {
-                app_id,
-                event_key,
-                digest,
-                landed,
-                written_at,
-            },
-        }
-    }
-}
-
 fn to_value<T: Serialize>(wire: &T) -> Value {
     serde_json::to_value(wire).expect("a ledger event is plain data")
 }
@@ -383,7 +273,7 @@ pub fn encode(event: &LedgerEvent) -> Vec<u8> {
             None,
             Some(imported_time(row)),
             to_value(&ImportedWire {
-                row: row.into(),
+                row: row.clone(),
                 generation: *generation,
             }),
         ),
@@ -491,7 +381,7 @@ pub fn decode(bytes: &[u8]) -> Result<LedgerEvent, DecodeError> {
         IMPORTED => {
             let wire: ImportedWire = payload(value)?;
             LedgerEvent::Imported {
-                row: wire.row.into(),
+                row: wire.row,
                 generation: wire.generation,
             }
         }
