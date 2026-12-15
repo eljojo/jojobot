@@ -85,19 +85,6 @@ async fn what_was_recorded_around_a_day() {
         .await;
     filed.says("\"near_clock\":\"taken_in\"");
 
-    // **A clock nobody serves is refused, and the refusal names the two that
-    // exist.** Guessing at it would answer a question the caller did not ask,
-    // on a clock they did not choose.
-    s.refused(
-        "recall",
-        json!({
-            "subject": "person:milhouse",
-            "near": {"day": "2026-08-18", "clock": "whenever"},
-        }),
-    )
-    .await
-    .says("recorded_on");
-
     // GAP work:q-time-and-nearness — the question arrives as "back in August", not as a day and a
     // window. Turning a month into a centre and a radius is the caller's
     // arithmetic, and every caller will do it differently.

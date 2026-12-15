@@ -121,3 +121,11 @@ async fn a_capability_arrives_as_an_argument_and_the_document_verbs_are_served_v
         );
     }
 }
+
+/// **The `reviewed` argument names the resend route for a list a store failure cut.**
+#[tokio::test]
+async fn the_reviewed_argument_names_the_route_for_a_cut_list() {
+    let (_story, s) = Story::begin_with_session("bot:otto").await;
+    let described = s.argument_description("update_entity", "reviewed").await;
+    assert!(described.contains("request_id"), "{described}");
+}

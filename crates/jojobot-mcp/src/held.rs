@@ -1657,6 +1657,99 @@ mod tests {
         );
     }
 
+    /// Put the card number 2742 on a work item, as a claim's field.
+    async fn holding_card_2742(jojobot: &Jojobot, handle: &str) {
+        ensure(jojobot, handle).await;
+        let sets = Some([("card".into(), "2742".into())].into());
+        capture_ok(
+            jojobot,
+            CaptureArgs {
+                sets,
+                ..capture_args(handle, "numbered card")
+            },
+        )
+        .await;
+    }
+
+    /// What a recall of `subject` answers, found or refused.
+    async fn recalled_body(jojobot: &Jojobot, subject: &str) -> serde_json::Value {
+        use rmcp::handler::server::wrapper::Parameters;
+        let args = RecallArgs {
+            subject: Some(subject.into()),
+            ..Default::default()
+        };
+        crate::harness::json_of(&jojobot.recall(Parameters(args)).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn one_position_an_existing_card_number_handle_reads_itself() {
+        let jojobot = handler();
+        holding_card_2742(&jojobot, "work:alpha").await;
+        ensure(&jojobot, "work:q-2742").await;
+        let exact = recalled_body(&jojobot, "work:q-2742").await;
+        assert_eq!(exact["objects"][0]["id"], "work:q-2742", "{exact}");
+    }
+
+    #[tokio::test]
+    async fn one_position_an_archived_card_number_holder_is_not_suggested() {
+        use crate::memory::archive_entity::ArchiveEntityArgs;
+        use rmcp::handler::server::wrapper::Parameters;
+        let jojobot = handler();
+        let sid = writing_as(&jojobot);
+        holding_card_2742(&jojobot, "work:alpha").await;
+        let before = recalled_body(&jojobot, "work:q-2742").await;
+        assert_eq!(before["candidates"][0]["handle"], "work:alpha", "{before}");
+        jojobot
+            .archive_entity(Parameters(ArchiveEntityArgs {
+                request_id: None,
+                handle: "work:alpha".into(),
+                reason: "the item is retired".into(),
+                restore: None,
+                sid: Some(sid),
+            }))
+            .await
+            .expect("archive ok");
+        let held = recalled_body(&jojobot, "work:alpha").await;
+        assert!(held["objects"][0]["archived"].is_object(), "{held}");
+        assert_eq!(held["objects"][0]["fields"]["card"], "2742", "{held}");
+        let after = recalled_body(&jojobot, "work:q-2742").await;
+        assert!(
+            after["candidates"]
+                .as_array()
+                .expect("candidates")
+                .iter()
+                .all(|candidate| candidate["handle"] != "work:alpha"
+                    && candidate["reason"] != "card-number"),
+            "{after}"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_position_live_card_number_holders_precede_ordinary_candidates() {
+        let jojobot = handler();
+        holding_card_2742(&jojobot, "work:alpha").await;
+        holding_card_2742(&jojobot, "work:beta").await;
+        ensure(&jojobot, "work:q-2743").await;
+        let answer = recalled_body(&jojobot, "work:q-2742").await;
+        let candidates = answer["candidates"].as_array().expect("candidates");
+        let handles: Vec<_> = candidates
+            .iter()
+            .map(|candidate| candidate["handle"].as_str().expect("handle"))
+            .collect();
+        assert_eq!(
+            handles,
+            ["work:alpha", "work:beta", "work:q-2743"],
+            "{answer}"
+        );
+        assert!(
+            candidates[..2]
+                .iter()
+                .all(|candidate| candidate["reason"] == "card-number"),
+            "{answer}"
+        );
+        assert_ne!(candidates[2]["reason"], "card-number", "{answer}");
+    }
+
     /// A field rendered before another session's write cannot acknowledge the
     /// version of that write: the next read still owes the new value.
     #[tokio::test]

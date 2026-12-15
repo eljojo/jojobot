@@ -921,21 +921,23 @@ mod tests {
         let jojobot = handler();
         ensure(&jojobot, "thing:kettle").await;
 
-        let refused = json_of(
-            &jojobot
-                .add_entity(Parameters(add_args("rhythm", "descale", "Descale")))
-                .await
-                .expect("a refusal is an answer, not a failure"),
-        );
-        assert_eq!(refused["status"], "blocked");
-        assert_eq!(refused["wrote"], false);
-        assert!(
-            refused["how_to_proceed"]
-                .as_str()
-                .expect("a blocked answer says how to proceed")
-                .contains("parent"),
-            "the way forward names the argument that repairs it: {refused}",
-        );
+        for kind in ["rhythm", "promise"] {
+            let refused = json_of(
+                &jojobot
+                    .add_entity(Parameters(add_args(kind, "descale", "Descale")))
+                    .await
+                    .expect("a refusal is an answer, not a failure"),
+            );
+            assert_eq!(refused["status"], "blocked");
+            assert_eq!(refused["wrote"], false);
+            assert!(
+                refused["how_to_proceed"]
+                    .as_str()
+                    .expect("a blocked answer says how to proceed")
+                    .contains("parent"),
+                "the way forward names the argument that repairs it: {refused}",
+            );
+        }
 
         let added = json_of(
             &jojobot
@@ -951,6 +953,64 @@ mod tests {
             added["parent"], "thing:kettle",
             "the parent survives the door and comes back on the entity: {added}",
         );
+    }
+
+    /// **A bot is the home of what it creates.** A parent the caller named is
+    /// kept and not reported as defaulted, `root: true` asks for none, a loop
+    /// and a promise are never placed for the caller, and the assistant creates
+    /// at the root.
+    #[test]
+    fn a_creation_with_no_parent_sits_under_the_calling_bot_except_where_it_must_not() {
+        let place = |args: AddEntityArgs, kind: EntityKind, caller: &str| {
+            let placed = effective_parent(&args, Some(kind), &EntityId(caller.into()), true);
+            (placed.parent.map(|parent| parent.0), placed.defaulted)
+        };
+        let bell = || add_args("thing", "brass-bell", "Brass Bell");
+        let under_marge = (Some("bot:marge".to_string()), true);
+        assert_eq!(place(bell(), EntityKind::THING, "bot:marge"), under_marge);
+        let named = AddEntityArgs {
+            parent: Some("thing:kettle".into()),
+            ..bell()
+        };
+        assert_eq!(
+            place(named, EntityKind::THING, "bot:marge"),
+            (Some("thing:kettle".to_string()), false)
+        );
+        let root = AddEntityArgs {
+            root: Some(true),
+            ..bell()
+        };
+        assert_eq!(place(root, EntityKind::THING, "bot:marge"), (None, false));
+        for kind in [EntityKind::RHYTHM, EntityKind::PROMISE] {
+            assert_eq!(place(bell(), kind, "bot:marge"), (None, false));
+        }
+        assert_eq!(
+            place(bell(), EntityKind::THING, "bot:assistant"),
+            (None, false)
+        );
+    }
+
+    /// `root: true` beside a `parent` is refused before anything is written.
+    #[tokio::test]
+    async fn root_true_beside_a_parent_is_refused_and_writes_nothing() {
+        let jojobot = handler();
+        let sid = writing_as(&jojobot);
+        ensure(&jojobot, "thing:kettle").await;
+        let refused = json_of(
+            &jojobot
+                .add_entity(Parameters(AddEntityArgs {
+                    root: Some(true),
+                    parent: Some("thing:kettle".into()),
+                    sid: Some(sid),
+                    ..add_args("thing", "red-bike", "Red Bike")
+                }))
+                .await
+                .expect("a refusal is an answer, not a failure"),
+        );
+        assert_eq!(refused["status"], "blocked", "{refused}");
+        assert_eq!(refused["wrote"], false, "{refused}");
+        let how = refused["how_to_proceed"].as_str().unwrap_or_default();
+        assert!(how.contains("root") && how.contains("parent"), "{refused}");
     }
 
     /// How a refusal HANDS OVER a token, which is the thing a caller can act

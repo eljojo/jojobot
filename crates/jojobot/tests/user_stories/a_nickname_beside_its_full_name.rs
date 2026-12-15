@@ -4,7 +4,7 @@
 //! is refused with the existing thing named and the reason `nickname`. The
 //! caller may insist, and insisting means saying why: the token alone is
 //! refused again asking for `override_reason`, and the reason is kept on the
-//! new thing. The same words under another kind are not a nickname of anything.
+//! new thing.
 
 use super::dsl::Story;
 use serde_json::json;
@@ -94,38 +94,5 @@ async fn a_short_form_beside_its_full_name_lands_only_with_a_reason_and_keeps_it
         .says("cousin");
 
     s.wrap("made the short name beside the long one, with the why")
-        .await;
-}
-
-#[tokio::test]
-async fn the_same_words_under_another_kind_or_beside_another_surname_are_not_refused() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    s.add("person:bartholomew-simpson", "Bartholomew Simpson")
-        .await;
-
-    // The positive that the negatives below are the negatives of.
-    s.refused(
-        "add_entity",
-        creation("person", "bart-simpson", "Bart Simpson"),
-    )
-    .await
-    .says("nickname");
-
-    // Another kind: a short form is a nickname of a person, not of a place.
-    s.call(
-        "add_entity",
-        creation("place", "contract-bart-simpson", "Bart Simpson"),
-    )
-    .await
-    .says("place:contract-bart-simpson");
-    // Another surname: not the same person written short.
-    s.call(
-        "add_entity",
-        creation("person", "contract-bart-flanders", "Bart Flanders"),
-    )
-    .await
-    .says("person:contract-bart-flanders");
-
-    s.wrap("only the short form of the same name was asked about")
         .await;
 }

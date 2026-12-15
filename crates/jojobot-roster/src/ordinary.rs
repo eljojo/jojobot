@@ -91,9 +91,7 @@ pub const ORDINARY: &[&str] = &[
     // The card-number lookup prefix and its served placeholder name nobody.
     "work:q-",
     "work:q-2742",
-    "work:q-2742x",
     "work:q-2743",
-    "thing:q-2742",
     "work:q-boot-composes-now",
     "work:q-decisions-carry-tradeoffs",
     "work:q-derivation-and-trust",
@@ -483,7 +481,6 @@ pub const ORDINARY: &[&str] = &[
     "place:contract-plant-tours",         // made up: a fixture of the shared-word reason
     "place:contract-bart-simpson", // made up: the short form of a person's name, under another kind
     "person:contract-bart-smithers", // made up: a short form beside a different surname
-    "person:contract-bart-flanders", // made up: a short form beside a different surname
     "place:contract-moes-tavern-annex", // made up: contains two names at once, for a refusal that lists both
     "place:contract-atlas",
     "place:bet",
@@ -1137,8 +1134,6 @@ pub const ORDINARY: &[&str] = &[
     "decision:contract-tie-",
     "decision:contract-reach-",
     "decision:contract-span-",
-    "work:shift-1",
-    "work:shift-2",
     "bot:contract-nested-author",
     "bot:contract-nested-direct",
     "bot:contract-nested-middle",

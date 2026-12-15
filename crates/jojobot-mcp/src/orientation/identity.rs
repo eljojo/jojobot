@@ -2259,4 +2259,33 @@ mod tests {
             "an unknown bot answers with the nearest names"
         );
     }
+
+    /// A roster under the cap is listed whole to a caller choosing a bot and
+    /// carries no count; a named boot lists itself and counts the others.
+    #[test]
+    fn a_small_roster_lists_every_bot_and_a_named_boot_counts_the_rest() {
+        let handles = vec![
+            "bot:epsilon",
+            "bot:alpha",
+            "bot:delta",
+            "bot:beta",
+            "bot:gamma",
+        ];
+        assert!(handles.len() < text::BOTS_LISTED);
+        let (listed, left_out) = capped_roster(handles.clone(), None);
+        assert_eq!(
+            listed,
+            [
+                "bot:alpha",
+                "bot:beta",
+                "bot:delta",
+                "bot:epsilon",
+                "bot:gamma"
+            ]
+        );
+        assert!(bots_left_out(left_out).is_none());
+        let (listed, left_out) = roster_of_one(handles.clone(), "bot:gamma");
+        assert_eq!(listed, ["bot:gamma"]);
+        assert_eq!(left_out, handles.len() - 1);
+    }
 }

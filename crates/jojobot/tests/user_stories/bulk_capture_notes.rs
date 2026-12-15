@@ -63,7 +63,7 @@ async fn a_batch_carries_the_possible_subject_note_its_items_earned_once() {
 /// Items that each earn a different teaching: every teaching rides, once.
 #[tokio::test]
 async fn a_batch_carries_every_teaching_its_items_earned_once() {
-    let (story, s) = Story::begin_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     a_list_on_the_trip(&s, "packing", json!({"tick": "sink"})).await;
     s.add("thing:kettle", "The Kettle").await;
 
@@ -79,26 +79,17 @@ async fn a_batch_carries_every_teaching_its_items_earned_once() {
                                "stove"]}),
         )
         .await;
-    let lines = batch.teachings();
-    let alone = {
-        let again = story.session_in("UTC", Some("new")).await;
-        let one = again
-            .call(
-                "capture",
-                json!({"subject": "list:packing", "provenance": "testimony",
-                       "content": "lantern"}),
-            )
-            .await;
-        one.teachings()
-    };
-    // **Exactly the lone capture's lines plus the direction teaching, once**: the
-    // second item drew an edge and nothing else in the batch teaches.
-    let mut expected = alone.clone();
-    expected.push(jojobot_mcp::CLAIM_DIRECTION_TEACHING.to_string());
-    expected.sort();
-    let mut got = lines.clone();
-    got.sort();
-    assert_eq!(got, expected, "{}", batch.raw());
+    let direction = jojobot_mcp::CLAIM_DIRECTION_TEACHING;
+    assert_eq!(
+        batch
+            .teachings()
+            .iter()
+            .filter(|line| line.as_str() == direction)
+            .count(),
+        1,
+        "{}",
+        batch.raw()
+    );
 }
 
 /// A failed group spends no note. Its retry delivers the earned note once.

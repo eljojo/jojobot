@@ -310,8 +310,7 @@ async fn a_roster_of(story: &Story, count: usize, caller: &str) -> Vec<String> {
 /// box is ever counted, so it is the one bot a named boot can name as having mail
 /// waiting; the others are a count and the two calls that list them. An
 /// anonymous boot is choosing an identity, so it names up to the cap, in handle
-/// order. Paired with a small roster below, which an anonymous boot lists whole
-/// and carries no count for.
+/// order.
 #[tokio::test]
 async fn a_named_boot_lists_the_caller_and_counts_the_rest_while_an_anonymous_one_lists_twenty() {
     let story = Story::begin("bot:upsilon").await;
@@ -364,41 +363,6 @@ async fn a_named_boot_lists_the_caller_and_counts_the_rest_while_an_anonymous_on
     );
 }
 
-/// The other half of the pair: an anonymous boot of a roster under the cap lists
-/// every bot, and says nothing about leaving any out, so the note means something
-/// when it appears. A named boot of the same roster lists itself and counts the
-/// others.
-#[tokio::test]
-async fn a_boot_of_a_small_roster_lists_every_bot_to_a_caller_choosing_one() {
-    let story = Story::begin("bot:upsilon").await;
-    let roster = a_roster_of(&story, 5, "bot:upsilon").await;
-    assert!(roster.len() < BOTS_LISTED);
-
-    let anonymous = story.call("start_here", json!({})).await.0;
-    let entities = &anonymous.json()["snapshot"]["entities"];
-    let listed: Vec<&str> = entities["bots"]
-        .as_array()
-        .expect("a list of bots")
-        .iter()
-        .map(|bot| bot["handle"].as_str().expect("a handle"))
-        .collect();
-    assert_eq!(listed, roster, "{entities}");
-    assert!(entities.get("bots_left_out").is_none(), "{entities}");
-
-    let named = story.call("start_here", json!({"bot": "upsilon"})).await.0;
-    let entities = &named.json()["snapshot"]["entities"];
-    assert_eq!(
-        entities["bots"].as_array().map(Vec::len),
-        Some(1),
-        "{entities}"
-    );
-    assert_eq!(
-        entities["bots_left_out"]["count"],
-        roster.len() - 1,
-        "{entities}"
-    );
-}
-
 /// **The refusal for a bot that does not exist lists the roster the same way**:
 /// twenty handles in order, the count of the rest and the calls that list them.
 /// The caller named no bot that exists, so no handle is kept for it.
@@ -437,22 +401,6 @@ async fn the_refusal_for_an_unknown_bot_lists_twenty_bots_and_counts_the_rest() 
             .contains(past_the_cap.as_str()),
         "{refusal}"
     );
-
-    // Paired: a small roster is named whole and carries no count.
-    let small = Story::begin("bot:upsilon").await;
-    let few = a_roster_of(&small, 5, "bot:upsilon").await;
-    let refusal = small
-        .refused_at_the_door("start_here", json!({"bot": "nobody-by-this-name"}))
-        .await
-        .json();
-    let listed: Vec<&str> = refusal["bots"]
-        .as_array()
-        .expect("a list of bots")
-        .iter()
-        .map(|bot| bot.as_str().expect("a handle"))
-        .collect();
-    assert_eq!(listed, few, "{refusal}");
-    assert!(refusal.get("bots_left_out").is_none(), "{refusal}");
 }
 
 /// **A compaction report beside a skill is refused**, as `bot` beside `skill`

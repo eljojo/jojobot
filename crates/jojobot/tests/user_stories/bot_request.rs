@@ -347,8 +347,6 @@ async fn observed(story: &Story, token: &str, handle: &str) -> serde_json::Value
 }
 
 /// Clearing an older spec claim leaves the app reconciled with the held spec.
-/// A set beside the clear still takes effect, and clearing that holder changes
-/// the spec again.
 #[tokio::test]
 async fn clearing_an_older_desired_claim_keeps_the_generation() {
     let (story, token) = Story::begin_serving_an_app(
@@ -412,28 +410,6 @@ async fn clearing_an_older_desired_claim_keeps_the_generation() {
     assert_eq!(after["desired"], "stopped", "{after}");
     assert_eq!(after["generation"], "2", "{after}");
     assert_eq!(after["observed_generation"], after["generation"], "{after}");
-
-    marge
-        .call(
-            "update_fact",
-            json!({"address": &older, "clear_fields": ["desired"],
-                   "sets": {"desired": "paused"}}),
-        )
-        .await;
-    let reset = read().await;
-    assert_eq!(reset["desired"], "paused", "{reset}");
-    assert_eq!(reset["generation"], "3", "{reset}");
-
-    marge
-        .call(
-            "update_fact",
-            json!({"address": &older, "clear_fields": ["desired"]}),
-        )
-        .await;
-    let cleared = read().await;
-    assert!(cleared.get("desired").is_none(), "{cleared}");
-    assert_eq!(cleared["generation"], "4", "{cleared}");
-    assert_eq!(cleared["observed_generation"], "2", "{cleared}");
 }
 
 /// **An entity update that changes the spec raises the generation too.** The

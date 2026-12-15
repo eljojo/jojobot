@@ -82,18 +82,6 @@ async fn a_list_with_a_refused_handle_marks_none_and_a_list_that_passes_marks_al
     }
 }
 
-/// **The `reviewed` argument names the route for a list a store failure cut**:
-/// the same call again under the same `request_id` marks the rest and none twice.
-#[tokio::test]
-async fn the_reviewed_argument_names_the_route_for_a_cut_list() {
-    let (_story, s) = Story::begin_with_session("bot:otto").await;
-    let described = s.argument_description("update_entity", "reviewed").await;
-    assert!(
-        described.contains("request_id"),
-        "the reviewed argument does not name the resend route: {described}"
-    );
-}
-
 /// **A list cut partway is finished by sending it again under its `request_id`**,
 /// and no thing is marked twice. The second mark fails to commit once; the first
 /// stands, and the resend marks the rest and says how many it found marked.

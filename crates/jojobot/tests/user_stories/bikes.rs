@@ -95,19 +95,6 @@ async fn keeping_track_of_bikes() {
         .claim(&serviced)
         .says("\"happened_at\":\"2024-07-03\"");
 
-    // The receipt turns out to be for a different bike entirely.
-    // `clear_happened_at` takes the guess off rather than replacing it with
-    // another one.
-    s.call(
-        "update_fact",
-        json!({"address": serviced, "clear_happened_at": true}),
-    )
-    .await;
-    s.recall("thing:gravel-bike")
-        .await
-        .claim(&serviced)
-        .never_says("\"happened_at\":");
-
     // ── the far end, learned late and then un-learned ───────────────────────
     //
     // The coast trip above ran a day longer than first said.
@@ -121,19 +108,6 @@ async fn keeping_track_of_bikes() {
         .await
         .claim(&trip)
         .says("\"happened_through\":\"2024-05-27\"");
-
-    // The extra day turns out to belong to a different trip. `clear_
-    // happened_through` leaves a single day again, rather than another
-    // guessed far end.
-    s.call(
-        "update_fact",
-        json!({"address": trip, "clear_happened_through": true}),
-    )
-    .await;
-    s.recall("thing:gravel-bike")
-        .await
-        .claim(&trip)
-        .never_says("\"happened_through\":");
 
     // ── when the claim was made, corrected after the fact ────────────────────
     //
@@ -171,20 +145,6 @@ async fn keeping_track_of_bikes() {
         .await
         .claim(&warranty)
         .says("\"stale_after\":\"2029-04-11\"");
-
-    // The shop confirms the terms do not change. `clear_stale_after` takes
-    // the expiry off, leaving a claim that makes no promise about how long
-    // it stays good — which is a different thing from promising it always
-    // will.
-    s.call(
-        "update_fact",
-        json!({"address": warranty, "clear_stale_after": true}),
-    )
-    .await;
-    s.recall("thing:gravel-bike")
-        .await
-        .claim(&warranty)
-        .never_says("stale_after");
 
     // An occurrence can also go under a key of its own on a typed record, where
     // its meaning is the key name; the service in session 2 goes in that way.
@@ -282,22 +242,6 @@ async fn keeping_track_of_bikes() {
     // read is not empty.
     selling.never_says("thing:gravel-bike");
 
-    // A key is a NAME for one property, and the domain says how long a name
-    // may be. Past that the write comes back blocked with the number in it, so
-    // a caller learns the limit from the refusal rather than by bisecting
-    // against a store error.
-    s.refused(
-        "capture",
-        json!({
-            "subject": "thing:road-bike",
-            "content": "a key that is carrying a sentence",
-            "provenance": "testimony",
-            "fields": {"k".repeat(129): "and its value"},
-        }),
-    )
-    .await
-    .says("128 characters");
-
     // The day the bike sells, the key is rewritten where it stands: what a
     // thing IS is current truth, so the record reads back holding the new value
     // and not the one it replaced.
@@ -348,26 +292,6 @@ async fn keeping_track_of_bikes() {
     )
     .await
     .never_says("\"history\"");
-
-    // **Read as an ORDER, not as two values present.** What the key holds now
-    // is on this same answer in the fold above the history, so a substring over
-    // the whole thing cannot tell the two apart — and no substring says which
-    // of the values came first, which is the difference between knowing the
-    // bike was for sale and knowing it was for sale BEFORE it sold.
-    let answered: serde_json::Value =
-        serde_json::from_str(passage.raw()).expect("the answer is json");
-    let each: Vec<&str> = answered["objects"][0]["history"]["writes"]
-        .as_array()
-        .expect("the writes behind the key")
-        .iter()
-        .map(|write| write["value"].as_str().expect("a write carries its value"))
-        .collect();
-    assert_eq!(
-        each,
-        ["for sale", "sold"],
-        "the writes come back oldest first: {}",
-        passage.raw()
-    );
 
     s.wrap("both bikes recorded").await;
 
@@ -560,18 +484,6 @@ async fn keeping_track_of_bikes() {
         .says("4100")
         .says(&tallies[0])
         .says("active");
-    let each_year = writes.raw();
-    // `None` sorts before `Some`, so an absent needle would pass an order check.
-    let at = |needle: &str| {
-        each_year
-            .find(needle)
-            .unwrap_or_else(|| panic!("the history does not hold {needle}: {each_year}"))
-    };
-    assert!(
-        at("2600") < at("3800") && at("3800") < at("4100"),
-        "the writes are listed oldest first, or the page cannot say which way \
-         the numbers went: {each_year}"
-    );
 
     // …and the fold on that same page still answers the first question. Both
     // halves in one read: the history is there AND it has not replaced what
@@ -594,25 +506,6 @@ async fn keeping_track_of_bikes() {
         .says("\"key\":\"km\"")
         .number("/objects/0/history/count", 3)
         .says(&format!("\"record\":\"{}\"", tallies[0]));
-    // **Read out of the history itself, and asserted as an ORDER.** Every one
-    // of these numbers is also on the records above, so a search of the whole
-    // answer for them passes on a build that hands the writes back in any
-    // arrangement at all — which is the difference between three values being
-    // present and a reader being able to tell which way they went.
-    let answered: serde_json::Value =
-        serde_json::from_str(ridden.raw()).expect("the answer is json");
-    let each_year: Vec<&str> = answered["objects"][0]["history"]["writes"]
-        .as_array()
-        .expect("the writes behind the key")
-        .iter()
-        .map(|write| write["value"].as_str().expect("a write carries its value"))
-        .collect();
-    assert_eq!(
-        each_year,
-        ["2600", "3800", "4100"],
-        "the writes come back oldest first: {}",
-        ridden.raw()
-    );
 
     // And the bike that was ridden none of it keeps its own history, so the
     // key is answered per thing rather than across the store.

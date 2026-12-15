@@ -2297,6 +2297,27 @@ mod tests {
             !taught(&again),
             "the second read does not repeat it: {again}"
         );
+        // A first read of the earlier claim teaches what a first read of today's does.
+        make_bot(&jojobot, "delta").await;
+        let other = boot_on(&jojobot, "delta", "2026-11-08").await["session"]["sid"]
+            .as_str()
+            .expect("a sid")
+            .to_string();
+        let first_of_earlier = recalled(
+            &jojobot,
+            RecallArgs {
+                sid: Some(other),
+                ..recall_args("person:alpha")
+            },
+        )
+        .await;
+        let count = |answer: &serde_json::Value| answer["teaching"].as_array().map_or(0, Vec::len);
+        assert!(count(&today_only) > 0, "a first read teaches: {today_only}");
+        assert_eq!(
+            count(&first_of_earlier),
+            count(&today_only),
+            "the January claim carries no extra teaching"
+        );
         // **The spelling is stored in the session's ledger and nothing outside this
         // process declares it**, so the literal is pinned: a rename would leave
         // every earlier session's row naming a domain nothing reads.
@@ -2477,6 +2498,16 @@ mod tests {
         assert!(
             !taught(&after_the_write),
             "fields written before the session's day carry the teaching: {after_the_write}"
+        );
+        let count = |answer: &serde_json::Value| answer["teaching"].as_array().map_or(0, Vec::len);
+        assert!(
+            count(&after_the_write) > 0,
+            "a first read teaches: {after_the_write}"
+        );
+        assert_eq!(
+            count(&after_the_write),
+            count(&before_the_write),
+            "fields older than the session's day carry no extra teaching"
         );
         let again = read(&later).await;
         assert!(
