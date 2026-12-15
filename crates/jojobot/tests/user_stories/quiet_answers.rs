@@ -383,7 +383,7 @@ async fn a_session_is_told_each_held_note_once() {
     s.add("place:moes", "Moe's").await;
     s.event_with(
         "person:bart",
-        "goes back for his slingshot",
+        "goes back for a slingshot",
         json!({"departs_from": "place:moes"}),
         &[],
     )
