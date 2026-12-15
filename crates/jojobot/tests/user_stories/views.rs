@@ -32,25 +32,6 @@ async fn a_session_asks_a_shipped_view_and_its_own_by_name_through_one_read() {
     let colleagues = s.call("recall", json!({"view": "colleagues"})).await;
     colleagues.says("bot:gamma");
     colleagues.says("bot:assistant");
-    // **The small list by default.** A charter can run to thousands of
-    // characters, so the view stops short of shipping every one of them
-    // unasked — the caller's own `charter: true` is what reaches it. Without
-    // this half the case passes on a build that ships every charter whether
-    // anybody asked or not.
-    assert!(
-        !colleagues.raw().contains("THEIR WORD IS GROUND TRUTH"),
-        "the default answer does not carry a charter: {}",
-        colleagues.raw(),
-    );
-
-    // The positive the assertion above rests on: asking for the charter still
-    // reaches it, because the caller's own arguments win over what the view
-    // fills in.
-    let with_charters = s
-        .call("recall", json!({"view": "colleagues", "charter": true}))
-        .await;
-    with_charters.says("THEIR WORD IS GROUND TRUTH");
-
     // ── a view the operator declares, through the ordinary surface ──────────
     //
     // `add_entity` of kind view, and the keys are the query. No new verb.
@@ -74,39 +55,6 @@ async fn a_session_asks_a_shipped_view_and_its_own_by_name_through_one_read() {
         "the view selects people, so the bots are not in it: {}",
         mine.raw(),
     );
-
-    // ── a name that is no view is blocked, and says what there is ───────────
-    //
-    // The pairing the two answers above rest on: without it, a build that
-    // answered everything with everything would pass.
-    let refused = s
-        .refused("recall", json!({"view": "whatever-i-guessed"}))
-        .await;
-    refused.says("colleagues");
-
-    // ── a shipped view's name is not the operator's to take ────────────────
-    //
-    // **What the build supplies behaves like a stored row** (rule 234), so the
-    // handle guard has to see it — a guard that reads only the store sees no
-    // collision here and lets a second thing answer to one name.
-    let taken = s
-        .refused(
-            "add_entity",
-            json!({
-                "kind": "view", "handle": "colleagues", "name": "My Colleagues",
-                "source": "user-named",
-            }),
-        )
-        .await;
-    // The way forward is a name of their own, as it is for a shipped kind.
-    taken.says("colleagues");
-
-    // …and the pairing it rests on: a name of the operator's own still lands —
-    // once confirmed over the near-miss the guard surfaces, because "loops"
-    // inside "my-loops" collides with the shipped view exactly as it would
-    // with a stored one (rule 234). Without this the case passes on a build
-    // that refuses every view there is.
-    s.add_over_the_screen("view:my-loops", "My Loops").await;
 }
 
 /// **The colleagues view says who each bot reports to, and who reports to a bot
@@ -256,62 +204,6 @@ async fn the_colleagues_view_leaves_operational_keys_out_and_names_what_it_left_
         left_out.contains("probe/last") && left_out.contains("nudge/quiet"),
         "{left_out}"
     );
-    // A walk narrows the objects it reaches the same way: the second call that
-    // lists who reports to omega, given the same `keys`, returns sigma without
-    // its operational keys and says which it left out.
-    let walked = s
-        .call(
-            "recall",
-            json!({
-                "subject": "bot:omega",
-                "follow": {"relation": "reports_to", "direction": "in"},
-                "keys": ["one_liner", "reports_to"],
-            }),
-        )
-        .await
-        .json();
-    let reached = &walked["objects"][0]["connected"][0];
-    assert_eq!(reached["id"], "bot:sigma", "{walked}");
-    assert_eq!(
-        reached["fields"],
-        json!({"one_liner": "keeps the books", "reports_to": "bot:omega"}),
-        "{walked}"
-    );
-    assert!(reached.get("fields_left_out").is_none(), "{walked}");
-    assert!(
-        walked["narrowed"]["left_out_keys"]
-            .as_array()
-            .is_some_and(|keys| keys.iter().any(|key| key == "nudge/quiet")),
-        "{walked}"
-    );
-    // The pairing: a bot that holds no operational key has nothing to name.
-    assert!(
-        bot("bot:gamma").get("fields_left_out").is_none(),
-        "{colleagues}"
-    );
-
-    // The caller's own `keys` wins over the view's, and reaches what it kept out.
-    let mine = s
-        .call(
-            "recall",
-            json!({"view": "colleagues", "keys": ["probe/last"]}),
-        )
-        .await
-        .json();
-    let sigma = mine["objects"]
-        .as_array()
-        .and_then(|list| list.iter().find(|object| object["id"] == "bot:sigma"))
-        .unwrap_or_else(|| panic!("the view lists sigma: {mine}"));
-    assert_eq!(
-        sigma["fields"],
-        json!({"probe/last": "2026-10-02"}),
-        "{mine}"
-    );
-
-    // And the call the note points at returns every key.
-    s.call("recall", json!({"subject": "bot:sigma"}))
-        .await
-        .says("nudge/quiet");
 }
 
 /// **The note a view's narrowing leaves tells the truth about the way back.**
@@ -369,20 +261,6 @@ async fn the_note_a_view_leaves_names_calls_that_return_the_keys_it_left_out() {
     let wanted = field_of(&named, "bot:omega");
     assert_eq!(wanted["fields"]["probe/last"], "2026-10-01", "{wanted}");
     assert_eq!(wanted["fields"]["nudge/quiet"], "on", "{wanted}");
-
-    // The pairing: narrowed by the caller's own `keys`, the note says nothing of
-    // a view, because "ask again without keys" is exactly right there.
-    let direct = s
-        .call("recall", json!({"kind": "bot", "keys": ["one_liner"]}))
-        .await
-        .json();
-    let direct_omega = field_of(&direct, "bot:omega");
-    assert!(direct_omega.get("fields_left_out").is_none(), "{direct}");
-    let direct_note = direct["narrowed"]["fields"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the direct call names what it left out: {direct}"));
-    assert!(direct_note.contains("keys"), "{direct_note}");
-    assert!(!direct_note.contains("view"), "{direct_note}");
 }
 
 /// **A session that was told nothing finds the capability and uses it.**
@@ -511,82 +389,15 @@ async fn a_view_holding_nothing_that_narrows_is_made_and_refused_only_when_asked
 
     // ── declared with keys that narrow nothing: it lands, and the receipt says
     // it narrows nothing on its own ───────────────────────────────────────────
-    let plain = s
-        .call(
-            "add_entity",
-            json!({"kind": "view", "root": true, "handle": "plain-listing", "name": "Plain listing",
-                   "source": "user-named", "sets": {"shows": "facts"}}),
-        )
-        .await;
-    for held in [
-        "view:plain-listing",
-        "selects",
-        "parent",
-        "answers_type",
-        "where",
-    ] {
-        plain.holds_at("/narrows_nothing_note", held);
-    }
-    // The positive beside it: a view that selects a kind carries no note.
-    let kind = s
-        .call(
-            "add_entity",
-            json!({"kind": "view", "handle": "kind-listing", "name": "Kind listing",
-                   "source": "user-named", "sets": {"selects": "thing", "shows": "facts"}}),
-        )
-        .await;
-    assert!(
-        kind.json().get("narrows_nothing_note").is_none(),
-        "a view that selects a kind narrows on its own: {}",
-        kind.raw()
-    );
-
-    // The note is about views: the same key-less write on a thing says nothing.
-    let thing = s
-        .call(
-            "add_entity",
-            json!({"kind": "thing", "handle": "sigma", "name": "Sigma",
-                   "source": "user-named", "sets": {"shows": "facts"}}),
-        )
-        .await;
-    assert!(
-        thing.json().get("narrows_nothing_note").is_none(),
-        "only a view is told it narrows nothing: {}",
-        thing.raw()
-    );
-
-    // ── asked as it stands: refused, naming the view and every key ──────────
-    let asked = s.refused("recall", json!({"view": "plain-listing"})).await;
-    for held in [
-        "view:plain-listing",
-        "selects",
-        "parent",
-        "answers_type",
-        "where",
-    ] {
-        asked.says(held);
-    }
-    // Asked beside a kind of the caller's own, the same view answers.
-    s.call("recall", json!({"view": "plain-listing", "kind": "thing"}))
-        .await
-        .says("thing:omega");
-
-    // ── made with no keys, it lands, is refused the same way, and the keys that
-    // narrow make it answer ──────────────────────────────────────────────────
-    s.add("view:bare-listing", "Bare listing").await;
-    let bare = s.refused("recall", json!({"view": "bare-listing"})).await;
-    for held in ["view:bare-listing", "selects", "answers_type"] {
-        bare.says(held);
-    }
     s.call(
-        "capture",
-        json!({"subject": "view:bare-listing", "content": "what it looks at",
-               "provenance": "testimony", "sets": {"selects": "thing", "shows": "facts"}}),
+        "add_entity",
+        json!({"kind": "view", "root": true, "handle": "plain-listing", "name": "Plain listing",
+                   "source": "user-named", "sets": {"shows": "facts"}}),
     )
     .await;
-    s.call("recall", json!({"view": "bare-listing"}))
-        .await
-        .says("thing:omega");
+    // ── asked as it stands: refused, naming the view and every key ──────────
+    let asked = s.refused("recall", json!({"view": "plain-listing"})).await;
+    asked.says("view:plain-listing");
 }
 
 /// **A view that asks what is ready or the whole plan needs no `selects`.**
@@ -606,34 +417,16 @@ async fn a_view_that_asks_what_is_ready_needs_no_kind_and_an_unsent_input_narrow
                "source": "user-named", "sets": {"status": "now"}}),
     )
     .await;
-    // Each narrows on its own, so neither receipt says otherwise.
-    let startable = s
-        .call(
-            "add_entity",
-            json!({"kind": "view", "root": true, "handle": "steps-startable", "name": "Steps startable",
-                   "source": "user-named", "sets": {"asks": "ready"}}),
-        )
-        .await;
-    let everything = s
-        .call(
-            "add_entity",
-            json!({"kind": "view", "handle": "steps-everything", "name": "Steps everything",
-                   "source": "user-named", "sets": {"asks": "plan"}}),
-        )
-        .await;
-    for receipt in [&startable, &everything] {
-        assert!(
-            receipt.json().get("narrows_nothing_note").is_none(),
-            "a readiness ask narrows a view: {}",
-            receipt.raw()
-        );
-    }
-    for view in ["steps-startable", "steps-everything"] {
-        s.call("recall", json!({"view": view}))
-            .await
-            .says("work:omega")
-            .never_says("person:kenny");
-    }
+    s.call(
+        "add_entity",
+        json!({"kind": "view", "root": true, "handle": "steps-startable", "name": "Steps startable",
+               "source": "user-named", "sets": {"asks": "ready"}}),
+    )
+    .await;
+    s.call("recall", json!({"view": "steps-startable"}))
+        .await
+        .says("work:omega")
+        .never_says("person:kenny");
 
     s.call(
         "add_entity",

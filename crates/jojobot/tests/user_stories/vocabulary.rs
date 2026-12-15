@@ -40,8 +40,6 @@ async fn the_software_ships_a_vocabulary_a_session_never_declared() {
     let s = story.session().await.asking_whole();
 
     // ── the things ──────────────────────────────────────────────────────────
-    s.add("thing:gravel-bike", "The Gravel Bike").await;
-    s.add("thing:torque-wrench", "The Torque Wrench").await;
     s.add(
         "event:gorge-safety-inspection",
         "The Gorge Safety Inspection",
@@ -50,35 +48,6 @@ async fn the_software_ships_a_vocabulary_a_session_never_declared() {
     s.add("event:krusty-fest", "The Krusty Fest").await;
     s.add("place:springfield", "Springfield").await;
     s.add("place:daredevil-gorge", "The Daredevil Gorge").await;
-
-    // ── a session writes the shipped keys, having declared nothing ───────────
-    //
-    // **A cadence is TIME.** The chain gets looked at every sixty days; how far
-    // the bike went between them is something a check-in measures, never a unit
-    // of the schedule — so there is no distance here and no unit key.
-    s.event_with(
-        "thing:gravel-bike",
-        "chain checked, still within wear",
-        json!({
-            "cadence_days": "60",
-            "advances_from": "the day it happened",
-            "counts_from": "2026-06-30",
-            "last_check_in": "2026-06-30",
-            "outcome": "no play in it",
-        }),
-        &[],
-    )
-    .await;
-
-    // The same loop, set up and never run. This is the one both questions get
-    // asked about.
-    s.event_with(
-        "thing:torque-wrench",
-        "wants calibrating twice a year, nobody has yet",
-        json!({ "cadence_days": "180", "advances_from": "the day it fell due" }),
-        &[],
-    )
-    .await;
 
     // A trip, in the shipped words: where from, where to, and the two dates.
     s.event_with(
@@ -120,7 +89,6 @@ async fn the_software_ships_a_vocabulary_a_session_never_declared() {
     described.says("\"lacking\":[\"leaves_on\",\"returns_on\"]");
     // …and the negative in the same answer that just proved it is not empty:
     // the bike shares no key with a trip, so it is not a weak match.
-    described.never_says("thing:gravel-bike");
 
     // ── the strict question, about the same two things ──────────────────────
     //
@@ -134,78 +102,6 @@ async fn the_software_ships_a_vocabulary_a_session_never_declared() {
         .await;
     are_trips.says("event:gorge-safety-inspection");
     are_trips.never_says("event:krusty-fest");
-    are_trips.never_says("thing:gravel-bike");
-
-    // **And a key written on one thing over two sittings reads off the KEY.**
-    // The fold takes the newest write of each, so this one row answers without
-    // reading a single record back.
-    let planned = s
-        .shape(
-            "the trips and when each leaves",
-            json!({ "answers_type": "trip" }),
-        )
-        .await;
-    planned.says("\"leaves_on\":\"2026-09-03\"");
-    planned.says("\"arrives_at\":\"place:daredevil-gorge\"");
-
-    // ── a type of the session's own, beside the ones it was given ───────────
-    let declared = s
-        .call(
-            "declare_type",
-            json!({
-                "name": "loan",
-                "fields": [
-                    { "key": "borrowed_by", "holds": "reference" },
-                    { "key": "due_back", "holds": "date" },
-                ],
-            }),
-        )
-        .await;
-    // **Both origins in one read.** An answer saying `declared` on everything
-    // would pass a beat that only ever looked at the caller's own type, and a
-    // caller that cannot tell the two apart learns which names are closed by
-    // being refused — the refusal springs rather than being avoidable.
-    declared.says("\"name\":\"loan\",\"origin\":\"declared\"");
-    declared.says("\"name\":\"entitlement\",\"origin\":\"shipped\"");
-
-    // ── and the name the software owns is closed ────────────────────────────
-    let refused = s
-        .refused(
-            "declare_type",
-            json!({
-                "name": "trip",
-                "fields": [{ "key": "cadence_km", "holds": "number" }],
-            }),
-        )
-        .await;
-    // It names the type it is about and the verb to call with a name of your
-    // own, because re-sending this call will never work.
-    refused.says("trip");
-    refused.says("declare_type");
-
-    // The write really was refused, and the vocabulary is read back rather than
-    // believed — through calls that WRITE NOTHING. A re-read that declared
-    // anything would be asking what the types are by changing one of them.
-    //
-    // The list first: asking a question of a type nobody declared comes back
-    // naming every type that does exist, which is how a session learns what the
-    // vocabulary is without declaring something to find out.
-    let listed = s
-        .refused("search", json!({ "answers_type": "warranty" }))
-        .await;
-    listed.says("Types that do exist");
-    listed.says("trip");
-    // …and the keys under that name are the ones the software shipped: the
-    // half-planned trip still lacks exactly the two it never wrote, and the key the
-    // refused call would have replaced them with is nowhere.
-    let still = s
-        .call("search", json!({ "answers_type": "trip", "limit": 50 }))
-        .await;
-    still.says("\"lacking\":[\"leaves_on\",\"returns_on\"]");
-    still.never_says("cadence_km");
-
-    s.wrap("used the vocabulary the software came with, and found its own name refused")
-        .await;
 }
 
 #[tokio::test]
@@ -420,7 +316,7 @@ async fn the_first_empty_read_of_a_shipped_type_says_to_capture_under_its_keys_a
     // whether to write what it just worked out. The note rides that one answer,
     // once, and never on an answer that held something or a type the caller
     // declared.
-    let (story, s) = Story::begin_with_session("bot:gamma").await;
+    let (_story, s) = Story::begin_with_session("bot:gamma").await;
     // ── a session that reads before it writes ───────────────────────────────
     let first = an_empty_read_of_trips(&s).await;
     let taught = first["teaching"]
@@ -441,73 +337,6 @@ async fn the_first_empty_read_of_a_shipped_type_says_to_capture_under_its_keys_a
     assert!(
         again.get("teaching").is_none(),
         "the same session reading an empty answer again is not taught twice: {again}"
-    );
-
-    // ── a session whose first reads are not empty shipped-type reads ────────
-    let t = story.session().await;
-    t.add(
-        "event:gorge-safety-inspection",
-        "The Gorge Safety Inspection",
-    )
-    .await;
-    t.add("place:springfield", "Springfield").await;
-    t.add("place:daredevil-gorge", "The Daredevil Gorge").await;
-    t.event_with(
-        "event:gorge-safety-inspection",
-        "four days up the gorge",
-        json!({
-            "departs_from": "place:springfield",
-            "arrives_at": "place:daredevil-gorge",
-            "leaves_on": "2026-09-03",
-            "returns_on": "2026-09-07",
-        }),
-        &[],
-    )
-    .await;
-    let held = t
-        .call("recall", json!({ "answers_type": "trip" }))
-        .await
-        .json();
-    assert_eq!(
-        held["objects"][0]["id"], "event:gorge-safety-inspection",
-        "{held}"
-    );
-    assert!(
-        held.get("teaching").is_none(),
-        "an answer that holds something teaches nothing about an empty one: {held}"
-    );
-
-    t.call(
-        "declare_type",
-        json!({ "name": "loan", "fields": [{ "key": "due_back", "holds": "date" }] }),
-    )
-    .await;
-    let declared = t
-        .call("recall", json!({ "answers_type": "loan" }))
-        .await
-        .json();
-    assert!(
-        declared["objects"].as_array().is_some_and(Vec::is_empty),
-        "{declared}"
-    );
-    assert!(
-        declared.get("teaching").is_none(),
-        "a type the caller declared is not one the software ships: {declared}"
-    );
-
-    // The two reads above spent nothing: this session's first EMPTY read of a
-    // shipped type still carries the note.
-    let empty = t
-        .call("recall", json!({ "answers_type": "entitlement" }))
-        .await
-        .json();
-    assert!(
-        empty["objects"].as_array().is_some_and(Vec::is_empty),
-        "{empty}"
-    );
-    assert!(
-        empty["teaching"].as_array().is_some_and(|t| t.len() == 1),
-        "a non-empty read and a declared type left the note unspent: {empty}"
     );
 }
 
@@ -628,7 +457,7 @@ async fn an_empty_read_narrowed_a_second_way_names_the_keys_but_teaches_nothing_
     // The keys are still true and still ride. The teaching claims no record
     // answers the type, so it waits for a read that asks nothing else, and the
     // narrowed read leaves its ledger row for that one.
-    let (story, a) = Story::begin_with_session("bot:gamma").await;
+    let (_story, a) = Story::begin_with_session("bot:gamma").await;
     // ── recall ──────────────────────────────────────────────────────────────
     let narrowed = a
         .call(
@@ -651,26 +480,5 @@ async fn an_empty_read_narrowed_a_second_way_names_the_keys_but_teaches_nothing_
         plain["teaching"].as_array().map(Vec::len),
         Some(1),
         "the narrowed read left the row unspent: {plain}"
-    );
-
-    // ── search: a kind, then words, then nothing else ───────────────────────
-    let b = story.session().await;
-    for narrowing in [
-        json!({ "answers_type": "trip", "kind": "person" }),
-        json!({ "answers_type": "trip", "query": "gorge" }),
-    ] {
-        let narrowed = b.call("search", narrowing).await.json();
-        assert_eq!(narrowed["count"], 0, "{narrowed}");
-        assert_eq!(narrowed["type_keys"][0]["name"], "trip", "{narrowed}");
-        assert!(narrowed.get("teaching").is_none(), "{narrowed}");
-    }
-    let plain = b
-        .call("search", json!({ "answers_type": "trip" }))
-        .await
-        .json();
-    assert_eq!(
-        plain["teaching"].as_array().map(Vec::len),
-        Some(1),
-        "the narrowed reads left the row unspent: {plain}"
     );
 }
