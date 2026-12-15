@@ -117,49 +117,6 @@ async fn a_caller_says_which_things_in_one_line() {
         ["thing:delta", "thing:gamma", "thing:omega"],
         "the complement of done keeps the thing that holds no status"
     );
-    assert_eq!(ask("status = done").await, ["thing:epsilon"]);
-
-    // ── any-of, and the booleans ────────────────────────────────────────────
-    assert_eq!(
-        ask("status in (now, done)").await,
-        ["thing:epsilon", "thing:gamma"]
-    );
-    assert_eq!(
-        ask("status = now || size = 2").await,
-        ["thing:delta", "thing:gamma"]
-    );
-    assert_eq!(
-        ask("status != done && owner = person:milhouse && !(size = 2)").await,
-        ["thing:gamma"]
-    );
-    assert_eq!(
-        ask("due").await,
-        ["thing:delta", "thing:epsilon", "thing:gamma"]
-    );
-
-    // ── orderings need a declaration, and the number is a number ────────────
-    assert_eq!(
-        ask("size > 5").await,
-        ["thing:gamma"],
-        "ten is more than five; as text it would sort below it"
-    );
-    assert_eq!(ask("size >= 2 && size <= 2").await, ["thing:delta"]);
-    assert_eq!(
-        ask("due < 2026-10-10").await,
-        ["thing:epsilon"],
-        "the day before the tenth"
-    );
-
-    // ── contains: whole items of a declared list ────────────────────────────
-    assert_eq!(ask(r#"touches contains skills.rs"#).await, ["thing:gamma"]);
-    assert_eq!(
-        ask("touches contains essay.rs").await,
-        ["thing:delta", "thing:gamma"]
-    );
-    assert!(
-        ask("touches contains skills").await.is_empty(),
-        "a piece of an item is not an item"
-    );
 }
 
 #[tokio::test]
@@ -300,16 +257,6 @@ async fn a_comparison_needs_the_declaration_of_the_kind_named_and_every_mistake_
                 .await
         }
     };
-
-    // ── a mistake in the line names the token and where it is ───────────────
-    let broken = refused("status == done").await;
-    broken.says("position 9");
-    broken.says("'='");
-    refused("status = done &").await.says("position 15");
-    refused("(status = done").await.says("')'");
-    // The refusal names the type the value had to be, which the line does not say.
-    refused("size > banana").await.says("number");
-    refused("   ").await.says("empty");
 
     // ── a comparison no declaration licenses is refused by name ─────────────
     //

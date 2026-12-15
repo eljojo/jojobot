@@ -2662,6 +2662,27 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_wrap_code_opens_at_119_minutes_and_is_refused_at_121() {
+        for (minutes, opens) in [(119, true), (121, false)] {
+            let jojobot = with_sessions();
+            make_bot(&jojobot, "gamma").await;
+            let at = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(minutes);
+            let run = seed_run(&jojobot, "gamma", "bcd345", "the run that wrapped", at).await;
+            close_seeded(&jojobot, &run, jojobot_domain::session::SessionState::Wrapped, at).await;
+            let code = jojobot_domain::session::mint_wrap_code();
+            seed_window(&jojobot, &run, &code, false, at).await;
+            rebuild_into(&jojobot, &jojobot.registry);
+            let answer = boot_answering(&jojobot, "gamma", &code).await;
+            if opens {
+                assert!(answer["session"]["sid"].is_string(), "{answer}");
+            } else {
+                assert_eq!(answer["status"], "blocked", "{answer}");
+            }
+            assert_eq!(run_named(&jojobot, &run.0).state, jojobot_domain::session::SessionState::Wrapped);
+        }
+    }
+
     /// **A key that cannot be issued leaves the code unspent.** The store
     /// refuses the new key, so the code is refused with its window as it was and
     /// no key handed out, and the holder of the code can try again once the
