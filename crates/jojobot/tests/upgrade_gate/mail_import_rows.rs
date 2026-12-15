@@ -257,7 +257,7 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
         !before.messages.is_empty(),
         "the deployed recording has mail"
     );
-    for outcome in ["sent", "abandoned"] {
+    for outcome in ["sent", "pending"] {
         assert!(
             before
                 .pushes
@@ -638,6 +638,30 @@ async fn mail_import_matches_the_last_deployed_store_copy_without_rewriting_rows
         events,
         "the second import appends nothing"
     );
+    let failed = before
+        .messages
+        .iter()
+        .find(|row| row["subject"].as_deref() == Some("alpha push expires"))
+        .unwrap();
+    let id = jojobot_domain::mailbox::MessageId(failed["id"].clone().unwrap());
+    let pending = state
+        .push_of(&id)
+        .expect("the failed control survives import");
+    assert!(pending.ended.is_none() && pending.attempts > 0);
+    let policy = jojobot_domain::push::Policy {
+        window: Duration::from_secs(120),
+        ..Default::default()
+    };
+    let at = pending
+        .first_due
+        .checked_add(Duration::from_secs(121))
+        .unwrap();
+    assert!(matches!(
+        mail.push_start(&id, at, &policy).await.unwrap(),
+        Some(jojobot_domain::log::mail::PushStart::Over(
+            PushEnd::Abandoned
+        ))
+    ));
     drop(writer);
     store.stop().await;
     drop(scratch);

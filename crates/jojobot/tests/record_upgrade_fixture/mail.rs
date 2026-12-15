@@ -1,4 +1,4 @@
-//! The deployed runner, with a sink that refuses one notification until it expires.
+//! The deployed runner, with a sink that leaves one notification in retry.
 use std::time::Duration;
 
 use super::RecordingSurface;
@@ -44,7 +44,7 @@ fn notification_status(body: &Value) -> StatusCode {
     }
 }
 
-pub(super) async fn post_terminal_controls(surface: &RecordingSurface, sid: &str) {
+pub(super) async fn post_recorded_controls(surface: &RecordingSurface, sid: &str) {
     surface
         .must(
             "add_entity",
@@ -75,57 +75,59 @@ pub(super) async fn post_terminal_controls(surface: &RecordingSurface, sid: &str
     }
 }
 
-pub(super) async fn wait_for_terminal_pushes(port: u16) {
+pub(super) async fn wait_for_recorded_pushes(port: u16) {
     let pool = sqlx::mysql::MySqlPoolOptions::new()
         .max_connections(1)
         .connect(&format!("mysql://root@127.0.0.1:{port}/jojobot"))
         .await
         .expect("the deployed store can be observed");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3900);
-    loop {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT m.subject, p.state FROM push_outbox p JOIN message m ON m.id = p.message_id \
+    tokio::time::timeout(Duration::from_secs(300), async {
+        loop {
+            let rows: Vec<(String, String, i32)> = sqlx::query_as(
+                "SELECT m.subject, p.state, p.attempts FROM push_outbox p \
+             JOIN message m ON m.id = p.message_id \
              WHERE m.subject IN (?, ?) ORDER BY m.subject",
-        )
-        .bind(FAILED)
-        .bind(SENT)
-        .fetch_all(&pool)
-        .await
-        .expect("terminal controls are read without changing the store");
-        if terminal_controls(&rows) {
-            break;
+            )
+            .bind(FAILED)
+            .bind(SENT)
+            .fetch_all(&pool)
+            .await
+            .expect("push controls are read without changing the store");
+            if recorded_controls(&rows) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the deployed runner did not finish both push controls within 65 minutes: {rows:?}"
-        );
-        tokio::time::sleep(Duration::from_secs(5)).await;
-    }
+    })
+    .await
+    .expect("the deployed runner records both push controls within five minutes");
     pool.close().await;
 }
 
-fn terminal_controls(rows: &[(String, String)]) -> bool {
+fn recorded_controls(rows: &[(String, String, i32)]) -> bool {
     rows.iter()
-        .any(|(subject, state)| subject == FAILED && state == "abandoned")
+        .any(|(subject, state, attempts)| subject == FAILED && state == "pending" && *attempts > 0)
         && rows
             .iter()
-            .any(|(subject, state)| subject == SENT && state == "sent")
+            .any(|(subject, state, _)| subject == SENT && state == "sent")
 }
 
 #[test]
-fn terminal_recording_requires_both_named_outcomes() {
-    let failed = (FAILED.into(), "abandoned".into());
-    let sent = (SENT.into(), "sent".into());
-    assert!(terminal_controls(&[failed.clone(), sent.clone()]));
-    assert!(!terminal_controls(&[failed]));
-    assert!(!terminal_controls(&[sent]));
-    assert!(!terminal_controls(&[
-        (FAILED.into(), "sent".into()),
-        (SENT.into(), "abandoned".into())
+fn recording_keeps_the_first_failed_attempt_and_the_sent_control() {
+    // The deployed push_outbox records a failed attempt as pending with
+    // attempts incremented and next_attempt_at set to the next retry.
+    let failed = (FAILED.into(), "pending".into(), 1);
+    let sent = (SENT.into(), "sent".into(), 0);
+    assert!(recorded_controls(&[failed.clone(), sent.clone()]));
+    assert!(!recorded_controls(&[failed]));
+    assert!(!recorded_controls(std::slice::from_ref(&sent)));
+    assert!(!recorded_controls(&[
+        (FAILED.into(), "pending".into(), 0),
+        sent
     ]));
-    assert!(!terminal_controls(&[
-        (FAILED.into(), "pending".into()),
-        (SENT.into(), "sent".into())
+    assert!(!recorded_controls(&[
+        (FAILED.into(), "sent".into(), 1),
+        (SENT.into(), "pending".into(), 1)
     ]));
     assert_eq!(
         notification_status(&json!({"title": FAILED})),

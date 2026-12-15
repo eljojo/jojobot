@@ -223,7 +223,7 @@ async fn record_the_upgrade_fixture() {
     };
     let (role_holder, recorder_sid) = seed_representative_records(&surface).await;
     let (mail_controls, mail_sessions) = mail_behavior::seed(&surface, &recorder_sid).await;
-    mail::wait_for_terminal_pushes(store_port).await;
+    mail::wait_for_recorded_pushes(store_port).await;
     let mail_behavior =
         mail_behavior::record(&surface, store_port, &mail_sessions, &mail_controls).await;
 
@@ -353,7 +353,7 @@ async fn seed_representative_records(surface: &RecordingSurface) -> (String, Str
         .as_str()
         .expect("a fresh boot carries a session id")
         .to_string();
-    mail::post_terminal_controls(surface, &sid).await;
+    mail::post_recorded_controls(surface, &sid).await;
 
     // Entities of several kinds.
     for (kind, slug, name) in [
