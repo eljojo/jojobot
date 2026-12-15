@@ -361,7 +361,7 @@ fn screen_with(
         likeness,
     };
 
-    let mut matches: Vec<EntityMatch> = index
+    let matches = index
         .iter()
         .filter_map(|e| {
             reason_for(
@@ -372,22 +372,10 @@ fn screen_with(
                 e,
                 &words,
             )
-            .map(|reason| EntityMatch {
-                handle: e.id.clone(),
-                kind: e.kind,
-                name: e.name.clone(),
-                source: e.source.clone(),
-                reason,
-                told_apart_by: None,
-            })
+            .map(|reason| candidate(e, reason))
         })
         .collect();
-    matches.sort_by(|a, b| {
-        a.reason
-            .cmp(&b.reason)
-            .then_with(|| a.handle.cmp(&b.handle))
-    });
-    matches
+    strongest_first(matches)
 }
 
 /// Every existing entity an incoming set of **labels** might already be — the
@@ -419,7 +407,7 @@ pub fn screen_labels(
         likeness: false,
     };
 
-    let mut matches: Vec<EntityMatch> = index
+    let matches = index
         .iter()
         .filter(|e| Some(&e.id) != except)
         .filter_map(|e| {
@@ -441,16 +429,26 @@ pub fn screen_labels(
             } else {
                 reason
             };
-            reason.map(|reason| EntityMatch {
-                handle: e.id.clone(),
-                kind: e.kind,
-                name: e.name.clone(),
-                source: e.source.clone(),
-                reason,
-                told_apart_by: None,
-            })
+            reason.map(|reason| candidate(e, reason))
         })
         .collect();
+    strongest_first(matches)
+}
+
+/// One existing entity as a screen's answer names it.
+fn candidate(existing: &Entity, reason: MatchReason) -> EntityMatch {
+    EntityMatch {
+        handle: existing.id.clone(),
+        kind: existing.kind,
+        name: existing.name.clone(),
+        source: existing.source.clone(),
+        reason,
+        told_apart_by: None,
+    }
+}
+
+/// The order both screens answer in: the strongest reason first, then by handle.
+fn strongest_first(mut matches: Vec<EntityMatch>) -> Vec<EntityMatch> {
     matches.sort_by(|a, b| {
         a.reason
             .cmp(&b.reason)
