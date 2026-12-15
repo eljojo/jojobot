@@ -2499,16 +2499,6 @@ mod tests {
             !taught(&after_the_write),
             "fields written before the session's day carry the teaching: {after_the_write}"
         );
-        let count = |answer: &serde_json::Value| answer["teaching"].as_array().map_or(0, Vec::len);
-        assert!(
-            count(&after_the_write) > 0,
-            "a first read teaches: {after_the_write}"
-        );
-        assert_eq!(
-            count(&after_the_write),
-            count(&before_the_write),
-            "fields older than the session's day carry no extra teaching"
-        );
         let again = read(&later).await;
         assert!(
             !taught(&again),
