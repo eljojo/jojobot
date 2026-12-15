@@ -823,12 +823,7 @@ fn run_rooms(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     } else {
         let (ok, text) = room_server::build(&log_path, &cargo)?;
         if !ok {
-            let verdict = summarize_test_output(&text);
-            if verdict.compiled {
-                summary.phase_failed("build", "see log");
-            } else {
-                summary.phase_failed("build", "DID NOT COMPILE — see log");
-            }
+            summary.phase_failed("build", build_failure(&text));
             summary.phase_skipped("test");
             summary.verdict_of(&lane, &text, false, 0);
             finish(&mut summary, &log_path);
@@ -1322,12 +1317,7 @@ fn run_dev(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     };
     let took = started.elapsed();
     if !ok {
-        let verdict = summarize_test_output(&text);
-        if verdict.compiled {
-            summary.phase_failed_in("build", "see log", took);
-        } else {
-            summary.phase_failed_in("build", "DID NOT COMPILE — see log", took);
-        }
+        summary.phase_failed_in("build", build_failure(&text), took);
         summary.phase_skipped("test");
         summary.phase_skipped("lint");
         finish(&mut summary, &log_path);
@@ -1506,6 +1496,15 @@ fn fresh_log(path: &Path) -> std::io::Result<()> {
     }
     File::create(path)?;
     Ok(())
+}
+
+/// **What a failed build phase says**: whether the code compiled at all.
+fn build_failure(text: &str) -> &'static str {
+    if summarize_test_output(text).compiled {
+        "see log"
+    } else {
+        "DID NOT COMPILE — see log"
+    }
 }
 
 fn finish(summary: &mut Summary, log_path: &Path) {
@@ -1748,12 +1747,7 @@ fn run_check_phases(known: &KnownReds, level: Level) -> std::io::Result<ExitCode
         let (ok, text) = room_server::for_tests(&log_path, &cargo, true)?;
         let took = started.elapsed();
         if !ok {
-            let verdict = summarize_test_output(&text);
-            if verdict.compiled {
-                summary.phase_failed_in("build", "see log", took);
-            } else {
-                summary.phase_failed_in("build", "DID NOT COMPILE — see log", took);
-            }
+            summary.phase_failed_in("build", build_failure(&text), took);
             summary.phase_skipped("test");
             summary.phase_skipped("lint");
             // The fast phase began the run's history; a run that ends here ends it.
@@ -1986,12 +1980,7 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
 
     let (ok, text) = room_server::for_tests(&log_path, &cargo, krate == "jojobot-exercise")?;
     if !ok {
-        let verdict = summarize_test_output(&text);
-        if verdict.compiled {
-            summary.phase_failed("build", "see log");
-        } else {
-            summary.phase_failed("build", "DID NOT COMPILE — see log");
-        }
+        summary.phase_failed("build", build_failure(&text));
         summary.phase_skipped("test");
         summary.phase_skipped("lint");
         finish(&mut summary, &log_path);
