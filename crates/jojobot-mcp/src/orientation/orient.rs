@@ -39,7 +39,7 @@ fn serialized_len(text: &str) -> usize {
 /// caller reaches for it: a ranked cut, or the floor measurement below that
 /// has to know the answer's size with every rule's reasoning already gone.
 pub(super) fn elide_rule_details(rule: &mut serde_json::Value) {
-    let Some(details) = rule["details"].as_str().map(str::to_string) else {
+    let Some(details_bytes) = rule["details"].as_str().map(str::len) else {
         return;
     };
     let Some(fields) = rule.as_object_mut() else {
@@ -47,7 +47,7 @@ pub(super) fn elide_rule_details(rule: &mut serde_json::Value) {
     };
     fields.insert("details".into(), serde_json::Value::Null);
     fields.insert("details_elided".into(), true.into());
-    fields.insert("details_bytes".into(), details.len().into());
+    fields.insert("details_bytes".into(), details_bytes.into());
     let subject = fields
         .get("subject")
         .and_then(|s| s.as_str())
@@ -99,16 +99,9 @@ fn rank_rule_details(identity: &mut serde_json::Value, budget: usize) {
         .map(|(i, _)| *i)
         .collect();
 
-    // **An anonymous boot's `identity` is `Value::Null`, and it stays that
-    // way.** Indexing a `Value` with `IndexMut` (to reach `rules` for the
-    // elision) auto-vivifies `Null` into an empty object on the first write
-    // — so this is read-only above and this guard is what keeps it that way
-    // when there is nothing to rank.
-    if identity.is_null() {
-        return;
-    }
     // **`get_mut`, not an index.** An identity with no `rules` key is the answer
-    // to the offer, and indexing it mutably would add the key back as `null`.
+    // to the offer, and an anonymous boot's identity is `null`. Indexing either one
+    // mutably would add the key.
     if let Some(rules) = identity.get_mut("rules").and_then(|r| r.as_array_mut()) {
         for (i, rule) in rules.iter_mut().enumerate() {
             if !kept_rules.contains(&i) {
