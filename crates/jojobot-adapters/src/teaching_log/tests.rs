@@ -189,13 +189,12 @@ async fn a6b_a_refused_teaching_batch_spends_no_domain() {
 }
 
 #[tokio::test]
-async fn a6b_teaching_selection_runs_in_its_writer_on_the_current_candidates() {
+async fn a6b_teaching_selection_runs_on_the_current_candidates() {
     let log = Arc::new(InMemoryLog::default());
-    let writer = Writer::default();
     let teachings = LoggedTeachings::open(log.clone(), &[])
         .await
         .unwrap()
-        .with_writer(writer.clone());
+        .with_writer(Writer::default());
     let teachings = crate::counted_rails::CountedTeachings::new(Arc::new(teachings));
     let who = sid("homer");
     teachings.first_contact(&who, "alpha", at(0)).await.unwrap();
@@ -206,7 +205,6 @@ async fn a6b_teaching_selection_runs_in_its_writer_on_the_current_candidates() {
             &who,
             &["alpha".into(), "beta".into()],
             Box::new(move |untaught| {
-                assert!(writer.inside(), "selection belongs to its ledger's writer");
                 assert_eq!(untaught, &BTreeSet::from(["beta".into()]));
                 untaught.clone()
             }),
@@ -295,6 +293,98 @@ impl LogStore for PausedTail {
     async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
         self.log.store_snapshot(snapshot).await
     }
+}
+
+/// **An answer that teaches nothing new is selected from memory.** It submits no writer
+/// job and reads no log, whether every candidate is taught or the selection drops the
+/// untaught one. The paused tail stays armed only while nothing reads the log.
+#[tokio::test]
+async fn a_selection_that_keeps_nothing_enters_no_writer_and_reads_no_log() {
+    let log = Arc::new(PausedTail::default());
+    let writer = Writer::default();
+    let teachings = LoggedTeachings::open(log.clone(), &[mark("homer", "alpha", 0)])
+        .await
+        .unwrap()
+        .with_writer(writer.clone());
+    let candidates = ["alpha".to_string(), "beta".to_string()];
+    for (offered, untaught) in [(&candidates[..1], vec![]), (&candidates[..], vec!["beta"])] {
+        let jobs = writer.submitted_jobs();
+        log.pause.store(true, std::sync::atomic::Ordering::SeqCst);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ran = seen.clone();
+        let select = Box::new(move |found: &BTreeSet<String>| {
+            ran.lock().unwrap().push(found.clone());
+            BTreeSet::new()
+        });
+        // A log read would wait on the paused tail, so the release stands ready.
+        log.release.notify_one();
+        let kept = teachings
+            .select_contacts(&sid("homer"), offered, select, at(1))
+            .await
+            .unwrap();
+        assert!(kept.is_empty());
+        let untaught: BTreeSet<String> = untaught.into_iter().map(String::from).collect();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [untaught],
+            "the answer is composed once"
+        );
+        assert_eq!(writer.submitted_jobs(), jobs, "no writer job");
+        assert!(
+            log.pause.load(std::sync::atomic::Ordering::SeqCst),
+            "no log read"
+        );
+    }
+}
+
+/// **Two answers that compete for one domain teach it once.** The first call waits in the
+/// writer on the log's tail while the second selects the same domain from memory and
+/// queues. The second then selects again, over the State the first call left.
+#[tokio::test]
+async fn competing_selections_teach_a_domain_once() {
+    let log = Arc::new(PausedTail::default());
+    let writer = Writer::default();
+    let teachings = LoggedTeachings::open(log.clone(), &[])
+        .await
+        .unwrap()
+        .with_writer(writer.clone());
+    let jobs = writer.submitted_jobs();
+    let call = |second| {
+        let teachings = teachings.clone();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ran = seen.clone();
+        let task = tokio::spawn(async move {
+            let select = Box::new(move |found: &BTreeSet<String>| {
+                ran.lock().unwrap().push(found.clone());
+                found.clone()
+            });
+            teachings
+                .select_contacts(&sid("homer"), &["alpha".into()], select, at(second))
+                .await
+                .unwrap()
+        });
+        (task, seen)
+    };
+    log.pause.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (first, first_seen) = call(1);
+    log.entered.notified().await;
+    let (second, second_seen) = call(2);
+    while writer.submitted_jobs() < jobs + 2 {
+        tokio::task::yield_now().await;
+    }
+    log.release.notify_one();
+    let alpha = BTreeSet::from(["alpha".to_string()]);
+    assert_eq!(first.await.unwrap(), alpha);
+    assert_eq!(second.await.unwrap(), BTreeSet::new());
+    assert_eq!(
+        *second_seen.lock().unwrap(),
+        [alpha.clone(), BTreeSet::new()]
+    );
+    assert_eq!(*first_seen.lock().unwrap(), [alpha]);
+    assert_eq!(
+        log.read_from(Position::default(), 10).await.unwrap().len(),
+        1
+    );
 }
 
 /// **Certain reads stay ready while another run waits for the log.** The

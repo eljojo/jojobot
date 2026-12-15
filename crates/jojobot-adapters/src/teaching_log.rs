@@ -394,20 +394,8 @@ impl Teachings for LoggedTeachings {
         domain: &str,
         at: Timestamp,
     ) -> Result<bool, TeachingError> {
-        // **A pair already held writes nothing**, so it neither waits behind an
-        // unrelated write on the shared writer nor reads the log's tail.
-        let pair = (sid.as_str().to_string(), domain.to_string());
-        {
-            let known = self.known.read().expect("the known pairs are not poisoned");
-            if known.log.contains(&pair) {
-                return Ok(false);
-            }
-        }
-        let this = self.clone();
-        let (sid, domain) = (sid.clone(), domain.to_string());
-        self.writer
-            .run(async move { this.contact(&sid, &domain, at).await })
-            .await
+        let first = self.first_contacts(sid, &[domain.to_string()], at).await?;
+        Ok(!first.is_empty())
     }
 
     async fn select_contacts(
@@ -417,6 +405,26 @@ impl Teachings for LoggedTeachings {
         select: jojobot_domain::teaching::ContactSelection,
         at: Timestamp,
     ) -> Result<BTreeSet<String>, TeachingError> {
+        let mut untaught: BTreeSet<String> = domains.iter().cloned().collect();
+        {
+            let known = self.known.read().expect("the known pairs are not poisoned");
+            untaught.retain(|domain| !known.log.contains(&(sid.0.clone(), domain.clone())));
+        }
+        // **A selection that keeps nothing writes nothing**, so it neither waits behind an
+        // unrelated write on the shared writer nor reads the log's tail.
+        let kept = select(&untaught);
+        if kept.is_empty() {
+            return Ok(kept);
+        }
+        // Another call may teach a kept domain before the writer admits this one, so the
+        // choice stands only over the same candidates.
+        let select = Box::new(move |current: &BTreeSet<String>| {
+            if *current == untaught {
+                kept.clone()
+            } else {
+                select(current)
+            }
+        });
         let this = self.clone();
         let (sid, domains) = (sid.clone(), domains.to_vec());
         self.writer
@@ -467,19 +475,6 @@ impl Teachings for LoggedTeachings {
 }
 
 impl LoggedTeachings {
-    async fn contact(&self, sid: &Sid, domain: &str, at: Timestamp) -> Result<bool, TeachingError> {
-        let mut held = self.held.lock().await;
-        self.catch_up(&mut held).await?;
-        let prepared = held
-            .state
-            .first_contact(&run(sid), domain, at)
-            .map_err(|refusal| TeachingError::Refused(refusal.to_string()))?;
-        if !prepared.events.is_empty() {
-            self.commit(&mut held, prepared.events, at).await?;
-        }
-        Ok(prepared.answer)
-    }
-
     async fn clear(&self, sid: &Sid) -> Result<(), TeachingError> {
         let mut held = self.held.lock().await;
         self.catch_up(&mut held).await?;

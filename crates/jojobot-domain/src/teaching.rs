@@ -43,11 +43,10 @@ pub mod testing;
 /// refuses.
 pub const DOMAIN_WIDTH: usize = 64;
 
-/// The pure last selection of an answer's teaching domains. The ledger runs it
-/// inside its writer over the candidates still untaught at that position.
-pub type ContactSelection = Box<
-    dyn FnOnce(&std::collections::BTreeSet<String>) -> std::collections::BTreeSet<String> + Send,
->;
+/// The pure last selection of an answer's teaching domains, over the candidates
+/// still untaught. A ledger runs it again when another call teaches one of them first.
+pub type ContactSelection =
+    Box<dyn Fn(&std::collections::BTreeSet<String>) -> std::collections::BTreeSet<String> + Send>;
 
 /// A port onto the per-session teaching ledger.
 ///
@@ -87,8 +86,8 @@ pub trait Teachings: Send + Sync {
             .await
     }
 
-    /// Select against the writer's current teaching State, then commit only
-    /// the kept domains once. Selection must not keep an absent candidate.
+    /// Select against the current teaching State, then commit only the kept
+    /// domains once. Selection must not keep an absent candidate.
     async fn select_contacts(
         &self,
         sid: &Sid,
