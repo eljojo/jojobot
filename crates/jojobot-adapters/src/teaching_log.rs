@@ -233,7 +233,7 @@ impl LoggedTeachings {
                     let booted = crate::log_snapshot::boot(this.log.as_ref())
                         .await
                         .map_err(refused)?;
-                    (booted.state.teaching, booted.position)
+                    (Arc::unwrap_or_clone(booted.state.teaching), booted.position)
                 }
             };
             held.state = state;

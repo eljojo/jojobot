@@ -708,3 +708,34 @@ async fn an_address_the_state_cannot_follow_is_refused() {
         .await
         .expect_err("a State that lends nothing answers no read");
 }
+
+/// **A write lands while a snapshot is encoded**, and the snapshot is the State before it.
+#[tokio::test]
+async fn a_write_lands_while_a_snapshot_is_encoded_and_the_snapshot_does_not_hold_it() {
+    use super::fixtures::{actor, at, request_id, spent};
+    use jojobot_domain::log::Position;
+    let log = jojobot_domain::log::testing::InMemoryLog::default();
+    let seam = super::Seam::over(std::sync::Arc::new(log)).await.unwrap();
+    let held = |seam: &super::Seam| {
+        seam.read(|ledger| ledger.lookup(&actor(), &request_id(), at(1)).is_some())
+    };
+    let set = seam.while_encoding.set(Box::new(|seam| {
+        assert!(
+            seam.held.try_write().is_ok(),
+            "the encode holds the State's lock"
+        );
+        seam.applied_commit(&[spent()], &[], &[], 2, false, Position(1));
+    }));
+    assert!(set.is_ok());
+
+    let (blob, covered) = seam.encoded().unwrap();
+
+    assert!(held(&seam), "the write did not reach the served State");
+    assert_eq!(
+        covered,
+        Position(0),
+        "the snapshot covers the State it took"
+    );
+    let taken: super::Projection = serde_json::from_slice(&blob).unwrap();
+    assert!(!taken.ledger_seen, "the snapshot holds the later write");
+}

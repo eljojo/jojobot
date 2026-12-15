@@ -1,23 +1,27 @@
 //! The log's one projection. Its members are the manifest of log-owned families;
 //! a family still served from old rows is never included in a snapshot.
 
+use std::sync::Arc;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::request::events::LedgerEvent;
 use crate::teaching::events::TeachingEvent;
 
+/// **Each family is shared, so a copy of the State copies pointers.** A change to a family
+/// another copy still holds copies that one family first.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct State {
-    pub teaching: crate::teaching::events::State,
-    pub ledger: crate::request::events::State,
+    pub teaching: Arc<crate::teaching::events::State>,
+    pub ledger: Arc<crate::request::events::State>,
     /// **The claims family's State.** Claim, field and identity events apply to it through
     /// the claims interpreter, which the adapter wraps to warn on a repaired duplicate handle,
     /// so it is not a member of [`State::apply`].
-    pub claims: crate::log::claims::State,
-    pub mail: crate::log::mail::State,
+    pub claims: Arc<crate::log::claims::State>,
+    pub mail: Arc<crate::log::mail::State>,
     #[serde(default)]
-    pub sessions: crate::log::sessions::State,
+    pub sessions: Arc<crate::log::sessions::State>,
     /// **The log holds a ledger event.** The ledger State evicts, so it cannot say. A State
     /// read back from a snapshot carries it. Nothing reads it now that no import follows a
     /// boot; it stays because the snapshot shape holds it.
@@ -55,18 +59,18 @@ pub enum CheckError {
 /// The shared families and the claims they name, borrowed at one applied position.
 #[derive(Clone, Copy)]
 pub struct FamilyView<'a> {
-    pub claims: &'a crate::log::claims::State,
-    pub mail: &'a crate::log::mail::State,
-    pub sessions: &'a crate::log::sessions::State,
+    pub claims: &'a Arc<crate::log::claims::State>,
+    pub mail: &'a Arc<crate::log::mail::State>,
+    pub sessions: &'a Arc<crate::log::sessions::State>,
     pub position: super::Position,
 }
 
 /// The families retained by a batch while its earlier claims are applied.
 #[derive(Clone)]
 pub struct FamilyImage {
-    pub claims: crate::log::claims::State,
-    pub mail: crate::log::mail::State,
-    pub sessions: crate::log::sessions::State,
+    pub claims: Arc<crate::log::claims::State>,
+    pub mail: Arc<crate::log::mail::State>,
+    pub sessions: Arc<crate::log::sessions::State>,
     pub position: super::Position,
 }
 
@@ -151,14 +155,14 @@ impl State {
     /// Boot and live writes use the same family interpreters.
     pub fn apply(&mut self, member: &Member, position: super::Position) -> Result<(), ApplyError> {
         match member {
-            Member::Teaching(event) => self.teaching.apply(event),
+            Member::Teaching(event) => Arc::make_mut(&mut self.teaching).apply(event),
             Member::Ledger(event) => self.apply_ledger(event)?,
-            Member::Mail(event) => self.mail.apply_in_run(
+            Member::Mail(event) => Arc::make_mut(&mut self.mail).apply_in_run(
                 &event.payload,
                 event.run.as_ref().map(|run| run.0.as_str()),
                 position,
             )?,
-            Member::Sessions(event) => self.sessions.apply(&event.payload)?,
+            Member::Sessions(event) => Arc::make_mut(&mut self.sessions).apply(&event.payload)?,
         }
         Ok(())
     }
@@ -168,7 +172,7 @@ impl State {
         &mut self,
         event: &LedgerEvent,
     ) -> Result<(), crate::request::events::MissingPart> {
-        self.ledger.apply(event)?;
+        Arc::make_mut(&mut self.ledger).apply(event)?;
         self.ledger_seen = true;
         Ok(())
     }
@@ -176,7 +180,7 @@ impl State {
     /// **A State read back from a snapshot, finished.** The one door a loaded State comes
     /// through: what each family leaves out of its serialized form is made again here.
     pub fn restored(mut self) -> Result<Self, String> {
-        self.claims = self.claims.restored()?;
+        self.claims = Arc::new(Arc::unwrap_or_clone(self.claims).restored()?);
         Ok(self)
     }
 }
@@ -184,6 +188,24 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A batch changes its own claims and copies no other family: its mail and sessions stay
+    /// the State's own, and the State's claims do not move.
+    #[test]
+    fn a_batch_that_changes_claims_shares_every_other_family_with_the_state() {
+        let state = State::default();
+        let mut image = state.family_view(super::super::Position(0)).to_owned();
+        assert!(Arc::ptr_eq(&image.claims, &state.claims));
+        Arc::make_mut(&mut image.claims).apply(&crate::log::claims::import::live(
+            crate::log::claims::ClaimEvent::ImportCompleted { events: 0 },
+            jiff::Timestamp::UNIX_EPOCH,
+            None,
+        ));
+        assert!(image.claims.import_completed());
+        assert!(!state.claims.import_completed());
+        assert!(Arc::ptr_eq(&image.mail, &state.mail));
+        assert!(Arc::ptr_eq(&image.sessions, &state.sessions));
+    }
 
     #[test]
     fn admission_ledger_reuses_the_check_that_refuses_an_already_spent_slot() {

@@ -194,7 +194,11 @@ impl Held {
         match claims {
             Ok(events) => {
                 for (position, event) in &events {
-                    crate::claims_log::apply(&mut self.projection.claims, event, *position);
+                    crate::claims_log::apply(
+                        Arc::make_mut(&mut self.projection.claims),
+                        event,
+                        *position,
+                    );
                 }
                 self.claims_applied = last;
             }
@@ -202,6 +206,9 @@ impl Held {
         }
     }
 }
+
+#[cfg(test)]
+type WhileEncoding = Box<dyn Fn(&Seam) + Send + Sync>;
 
 pub(crate) struct Seam {
     /// **The log, as the port every store of it answers**: the boot, the catch-up and a
@@ -231,6 +238,9 @@ pub(crate) struct Seam {
     /// reads none at its open, and a cursor that restarted at zero would read the whole prefix.
     #[cfg(test)]
     reread: std::sync::atomic::AtomicU64,
+    /// What a case does while a snapshot is encoded.
+    #[cfg(test)]
+    while_encoding: std::sync::OnceLock<WhileEncoding>,
 }
 
 /// **The log as the boot reads it from inside the seam's own open.** The open already runs as a
@@ -441,7 +451,11 @@ impl Seam {
         if held.claims_unreadable.is_none() {
             for (index, claim) in claims.iter().enumerate() {
                 let position = Position(claims_from + index as u64);
-                crate::claims_log::apply(&mut held.projection.claims, claim, position);
+                crate::claims_log::apply(
+                    Arc::make_mut(&mut held.projection.claims),
+                    claim,
+                    position,
+                );
             }
             held.claims_applied = last;
         }
@@ -764,7 +778,7 @@ impl Seam {
             .map_err(refused)?;
         // The teaching ledger takes a copy and follows its own cursor. The seam keeps the
         // family too, because a snapshot is taken from this State and holds every family.
-        let teaching = booted.teaching.clone();
+        let teaching = (*booted.teaching).clone();
         // **The import is known from its event**: a State restored from a snapshot that covers
         // it holds the completed import, and a replay reads the event.
         let claims_import = claims_import_batch || booted.claims.import_completed();
@@ -788,6 +802,8 @@ impl Seam {
             boot: report,
             #[cfg(test)]
             reread: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            while_encoding: std::sync::OnceLock::new(),
         }))
     }
 
@@ -810,38 +826,45 @@ impl Seam {
         !held.behind && held.applied >= head
     }
 
-    /// **The State as a snapshot stores it**, and the position it is whole at. It is encoded
-    /// where it stands, so no second State is made.
+    /// **The State as a snapshot stores it**, and the position it is whole at.
     ///
     /// A State that may have missed a batch, or whose claims stopped at a member this build
     /// cannot read, is refused: a boot that restored it would serve claims the log has moved
     /// past.
     ///
-    /// ⚠️ It holds the lock while it encodes, and every write waits for that time.
+    /// **The lock is held only to take the State's pointers**, so neither a read nor a write
+    /// waits for the encode. A write that lands meanwhile copies the one family it changes.
     pub(crate) fn encoded(&self) -> Result<(Vec<u8>, Position), jojobot_domain::log::LogError> {
         let refuse = |why: String| Err(jojobot_domain::log::LogError::Store(why));
-        let (held, _hold) = self.lock("snapshot");
-        if held.behind {
-            return refuse("no snapshot is taken while the State is behind the log".into());
-        }
-        if let Some(why) = &held.claims_unreadable {
-            tracing::warn!(
-                reason = %why,
-                "NO SNAPSHOT TAKEN — a claims member of the log cannot be read by this build"
-            );
-            return refuse(format!(
-                "no snapshot is taken while a claims member is unreadable: {why}"
-            ));
+        let (state, applied) = {
+            let (held, _hold) = self.lock("snapshot");
+            if held.behind {
+                return refuse("no snapshot is taken while the State is behind the log".into());
+            }
+            if let Some(why) = &held.claims_unreadable {
+                tracing::warn!(
+                    reason = %why,
+                    "NO SNAPSHOT TAKEN — a claims member of the log cannot be read by this build"
+                );
+                return refuse(format!(
+                    "no snapshot is taken while a claims member is unreadable: {why}"
+                ));
+            }
+            (held.projection.clone(), held.applied)
+        };
+        #[cfg(test)]
+        if let Some(during) = self.while_encoding.get() {
+            during(self);
         }
         let began = Instant::now();
-        match serde_json::to_vec(&held.projection) {
+        match serde_json::to_vec(&state) {
             Ok(blob) => {
                 tracing::info!(
                     encoded_bytes = blob.len(),
-                    held_ms = began.elapsed().as_millis() as u64,
+                    encode_ms = began.elapsed().as_millis() as u64,
                     "served State encoded"
                 );
-                Ok((blob, held.applied))
+                Ok((blob, applied))
             }
             Err(error) => refuse(error.to_string()),
         }
@@ -944,7 +967,7 @@ impl Seam {
                 }
                 // Not counted below: no write is decided over the teaching family.
                 for event in &teachings {
-                    held.projection.teaching.apply(event);
+                    Arc::make_mut(&mut held.projection.teaching).apply(event);
                 }
                 held.caught_up_members += (claims.len() + families.len()) as u64;
                 // A claims member that could not be read moved the head with no
@@ -1315,7 +1338,11 @@ impl Seam {
                     }
                 }
                 for (position, claim) in &claims {
-                    crate::claims_log::apply(&mut held.projection.claims, claim, *position);
+                    crate::claims_log::apply(
+                        Arc::make_mut(&mut held.projection.claims),
+                        claim,
+                        *position,
+                    );
                 }
                 held.claims_applied = batch.range().last;
             }

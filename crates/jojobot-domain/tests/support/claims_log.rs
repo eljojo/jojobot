@@ -25,7 +25,7 @@ impl jojobot_domain::log::projection::FamilyLender for Port {
         let claims = self.state.lock().unwrap();
         // This fixture appends claims alone, so its other families stay empty.
         read(jojobot_domain::log::projection::FamilyView {
-            claims: &claims,
+            claims: &claims.clone().into(),
             mail: &Default::default(),
             sessions: &Default::default(),
             position: jojobot_domain::log::Position(0),

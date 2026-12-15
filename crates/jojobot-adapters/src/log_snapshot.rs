@@ -323,7 +323,11 @@ fn apply(boot: &mut Boot, batch: &SealedBatch) -> Result<(), LogError> {
         match unreadable_claim {
             None => {
                 for (position, claim) in &claims {
-                    crate::claims_log::apply(&mut boot.state.claims, claim, *position);
+                    crate::claims_log::apply(
+                        Arc::make_mut(&mut boot.state.claims),
+                        claim,
+                        *position,
+                    );
                 }
                 boot.claims_applied = batch.range().last;
             }

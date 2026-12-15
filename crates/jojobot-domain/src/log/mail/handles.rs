@@ -15,6 +15,18 @@ pub trait Handles {
     fn id_of(&self, handle: &str) -> Option<ObjectId>;
 }
 
+impl<T: Handles> Handles for std::sync::Arc<T> {
+    fn handle_of(&self, id: &ObjectId) -> Option<EntityId> {
+        (**self).handle_of(id)
+    }
+    fn own_handle_of(&self, id: &ObjectId) -> Option<EntityId> {
+        (**self).own_handle_of(id)
+    }
+    fn id_of(&self, handle: &str) -> Option<ObjectId> {
+        (**self).id_of(handle)
+    }
+}
+
 /// An object as a command needs it: the id the event keeps and the handle its guards judge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Party {

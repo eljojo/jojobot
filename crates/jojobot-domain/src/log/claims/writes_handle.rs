@@ -413,7 +413,7 @@ impl Batch {
         match admit_fact(&self.working, claim, job, self.at).await? {
             Ok(admitted) => {
                 for event in &admitted.events {
-                    let _ = self.working.claims.apply(event);
+                    let _ = Arc::make_mut(&mut self.working.claims).apply(event);
                 }
                 self.events.extend(admitted.events);
                 Ok(Ok(admitted.record))
@@ -446,7 +446,7 @@ impl LogPath {
             .map(|payload| live(payload, at, session.map(str::to_string)))
             .collect();
         for event in &events {
-            let _ = working.claims.apply(event);
+            let _ = Arc::make_mut(&mut working.claims).apply(event);
         }
         Ok(Batch {
             working,
@@ -1841,7 +1841,7 @@ impl Writes {
                 .await?;
             }
             for event in &admitted.events {
-                let _ = working.claims.apply(event);
+                let _ = Arc::make_mut(&mut working.claims).apply(event);
             }
             let stored = working
                 .claims
