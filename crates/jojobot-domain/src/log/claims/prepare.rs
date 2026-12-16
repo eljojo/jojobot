@@ -36,8 +36,7 @@ mod request;
 mod withdraw;
 
 use super::{
-    ClaimBody, ClaimEvent, FieldValue, HeldRecord, KeyId, ObjectId, RecordId, RunId, StarredRule,
-    State,
+    ClaimBody, ClaimEvent, FieldValue, HeldRecord, KeyId, ObjectId, RecordId, RunId, State,
 };
 use crate::actor::Actor;
 use crate::app::AppStamp;
@@ -180,7 +179,7 @@ pub enum Refusal {
         subject: String,
         seats: usize,
         starred: usize,
-        seated: Vec<StarredRule>,
+        seated: Vec<RecordId>,
     },
     /// The room of thoughts is full and the write names no thought it may drop.
     RoomFull {

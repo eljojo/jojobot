@@ -1999,7 +1999,7 @@ fn a_star_into_full_seats_is_refused() {
         }) => {
             assert_eq!((seats, starred), (1, 1));
             assert_eq!(seated.len(), 1);
-            assert_eq!(seated[0].label, "f2");
+            assert_eq!(seated[0].0, "r1");
         }
         other => panic!("expected full seats, got {other:?}"),
     }
@@ -2044,7 +2044,7 @@ fn the_named_rules_include_enough_unstars_for_a_bot_over_its_seats() {
         panic!("expected full seats");
     };
     for (at, named) in seated.iter().enumerate() {
-        starred.retain(|label| *label != named.label);
+        starred.retain(|label| *label != named.0);
         if prepare(&world(&starred), &[], &starring("bot:alpha")).is_ok() {
             assert_eq!(at + 1, 4);
             assert!(at + 1 < seated.len());

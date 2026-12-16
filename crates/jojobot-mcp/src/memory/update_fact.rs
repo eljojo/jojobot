@@ -4,6 +4,7 @@
 //! and an entrypoint that chains the systems below it.
 
 use jojobot_domain::attention;
+use jojobot_domain::memory::seats;
 use jojobot_domain::memory::text_edit::{TextEdit, TextField};
 
 use super::clauses::{happened_at_clause, stale_after_clause};
@@ -915,7 +916,7 @@ impl Jojobot {
                 Ok(held) => held
                     .iter()
                     .find(|fact| fact.id == address.local)
-                    .is_some_and(|fact| fact.fields.get("starred").is_some_and(|v| v == "true")),
+                    .is_some_and(|fact| seats::is_starred(&fact.fields)),
                 // A teaching, not a guard: the write is not held up, and the receipt
                 // says the check was not made.
                 Err(e) => {
@@ -1222,8 +1223,7 @@ impl Jojobot {
                 };
                 reads.note(&mut body);
                 let unstarred_this_write =
-                    was_starred && fact.fields.get("starred").is_none_or(|v| v != "true");
-                self.note_unstarred(&fact, was_starred, caller.sid.as_str());
+                    self.note_unstarred(&fact, was_starred, caller.sid.as_str());
                 layers.extend(self.unstars_without_a_summary_layers(
                     &fact,
                     unstarred_this_write,

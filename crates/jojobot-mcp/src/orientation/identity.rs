@@ -606,10 +606,7 @@ impl Jojobot {
         let seats = jojobot_domain::memory::carried_seats_status(in_force, seat_count);
         if carried_count < total_in_force {
             layers.push(identity_layer("rules_elided", true.into()));
-            let starred = in_force
-                .iter()
-                .filter(|rule| rule.fields.get("starred").is_some_and(|v| v == "true"))
-                .count();
+            let starred = jojobot_domain::memory::seats::starred_by_age(in_force).len();
             let mut note = format!(
                 "{carried_count} of {total_in_force} rules in force are carried here — the \
                      ones marked to carry. The rest are at home, not lost, and some of them may \

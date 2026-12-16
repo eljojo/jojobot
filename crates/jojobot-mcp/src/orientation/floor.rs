@@ -15,7 +15,7 @@ use super::*;
 use crate::memory::reads_left::{BOOT_FLOOR, ReadsLeft};
 use crate::orientation::instance_zone::{ZoneFrom, zone_layers};
 use crate::orientation::orient::{InstanceLines, elide_rule_details, entity_summary, floor_len};
-use jojobot_domain::memory::seats::seat_count_written;
+use jojobot_domain::memory::seats::{is_starred, seat_count_written};
 use jojobot_domain::memory::{FactStatus, RULE_SEATS, rule_seats_of, rules_in_force};
 
 pub(crate) struct BootMeasure<'a> {
@@ -664,7 +664,7 @@ impl BootMeasure<'_> {
         if new.subject.kind() != Some(EntityKind::BOT) {
             return None;
         }
-        let starred = new.fields.get("starred").is_some_and(|v| v == "true");
+        let starred = is_starred(&new.fields);
         let seats = new.fields.get(RULE_SEATS);
         if !starred && seats.is_none() {
             return None;
@@ -746,7 +746,7 @@ impl Jojobot {
         if new.subject.kind() != Some(EntityKind::BOT) {
             return None;
         }
-        let starred = new.fields.get("starred").is_some_and(|v| v == "true");
+        let starred = is_starred(&new.fields);
         let seats = new.fields.get(RULE_SEATS);
         // **A claim on a bot that already exists grows its floor only by a star or
         // a seat count**, so any other claim is none of this check's business. A
@@ -818,7 +818,7 @@ impl Jojobot {
         let at = held.iter().position(|fact| fact.id == address.local)?;
         let mut edited = held[at].clone();
         jojobot_domain::memory::apply_fact_patch(&mut edited, patch).ok()?;
-        let starred = edited.fields.get("starred").is_some_and(|v| v == "true");
+        let starred = is_starred(&edited.fields);
         if !starred && seats.is_none() {
             return None;
         }

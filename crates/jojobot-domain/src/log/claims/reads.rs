@@ -458,7 +458,7 @@ impl State {
     /// on the folded object has none: its old label can be another claim's label
     /// under the survivor, so a read that serves it there names the wrong claim.
     /// It stays in the scan's unmapped list.
-    fn has_served_address(&self, record: &RecordId) -> bool {
+    pub(super) fn has_served_address(&self, record: &RecordId) -> bool {
         self.records
             .get(record)
             .is_some_and(|held| self.survivor(&held.claim.home) == &held.claim.home)

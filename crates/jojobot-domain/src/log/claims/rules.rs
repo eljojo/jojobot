@@ -5,24 +5,12 @@
 //! use and which rules hold them. This is that one question: a narrow read of
 //! the records, not a second representation of a claim.
 //!
-//! A record is a rule that can hold a seat when it is active, draws no
-//! `connection` edge (that is a thought), carries `starred: true`, and is no
-//! bookkeeping record of jojobot's own (a review mark, an engine record, a
-//! settings record). The shapes the store recognised by the words of a record
-//! written before those labels existed are not read here: the import (e) labels
-//! them.
+//! Which record is a rule ([`review::is_rule`]), which is starred and which is
+//! older ([`seats`]) are asked of the claim as a read serves it, so the admission
+//! and the boot give one answer.
 
-use super::{FieldValue, ObjectId, RecordId, State};
-use crate::memory::{self, EdgeShape, FactStatus, review};
-
-/// A rule that holds a seat, as the refusal of a full set of seats names it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StarredRule {
-    pub record: RecordId,
-    /// The claim's address on the bot, `f` and its number.
-    pub label: String,
-    pub content: String,
-}
+use super::{ObjectId, RecordId, State};
+use crate::memory::{self, FactStatus, review, seats};
 
 /// A record a thing holds, as a refusal of a full thing names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,62 +70,17 @@ impl State {
         })
     }
 
-    /// **The starred rules of a bot, oldest first**: the order a boot seats them
-    /// in. A record kept without a moment is older than every stamped one, and the
-    /// number of the label breaks a tie.
-    pub fn starred_rules(&self, bot: &ObjectId) -> Vec<StarredRule> {
-        let bot = self.survivor(bot);
-        let mut starred: Vec<(&RecordId, &super::Record)> = self
-            .records
-            .iter()
-            .filter(|(_, held)| {
-                held.claim.status == FactStatus::Active
-                    && self.survivor(&held.claim.home) == bot
-                    && held
-                        .claim
-                        .edge
-                        .as_ref()
-                        .is_none_or(|(shape, _)| *shape != EdgeShape::Connection.to_string())
-            })
-            .filter(|(record, _)| self.is_starred_and_plain(bot, record))
-            .collect();
-        starred.sort_by(|(_, a), (_, b)| {
-            a.claim
-                .inserted_at
-                .cmp(&b.claim.inserted_at)
-                .then_with(|| memory::claim_label_order(&a.claim.label, &b.claim.label))
-        });
-        starred
+    /// **The starred rules of a bot, oldest first**: the order a boot seats them in.
+    pub fn starred_rules(&self, bot: &ObjectId) -> Vec<RecordId> {
+        let mut starred: Vec<(&RecordId, memory::Fact)> = self
+            .records_homed_on(bot)
             .into_iter()
-            .map(|(record, held)| StarredRule {
-                record: record.clone(),
-                label: held.claim.label.clone(),
-                content: held.claim.content.clone(),
-            })
-            .collect()
-    }
-
-    /// Whether the record's own writes on the bot say `starred: true` and say
-    /// nothing a bookkeeping record says.
-    fn is_starred_and_plain(&self, bot: &ObjectId, record: &RecordId) -> bool {
-        let mut starred = false;
-        for ((subject, key), stream) in &self.streams {
-            if subject != bot {
-                continue;
-            }
-            for write in stream.iter().filter(|write| &write.record == record) {
-                if matches!(
-                    key.0.as_str(),
-                    review::REVIEW_MARK | review::SETTINGS_RECORD | memory::capacity::ENGINE_RECORD
-                ) {
-                    return false;
-                }
-                if key.0 == "starred" {
-                    starred = matches!(&write.write, FieldValue::Set(value) if value == "true");
-                }
-            }
-        }
-        starred
+            .filter(|record| self.has_served_address(record))
+            .filter_map(|record| Some((record, self.fact(record)?)))
+            .filter(|(_, rule)| review::is_rule(rule) && seats::is_starred(&rule.fields))
+            .collect();
+        starred.sort_by(|(_, a), (_, b)| seats::by_age(a, b));
+        starred.into_iter().map(|(id, _)| id.clone()).collect()
     }
 }
 

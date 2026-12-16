@@ -8,7 +8,7 @@
 //! is refused**, as a failure the same call can be sent again after, because
 //! admitting a write whose size nobody read admits a claim no answer may carry.
 
-use super::super::{ClaimEvent, HeldRecord, ObjectId, RecordId, StarredRule, State};
+use super::super::{ClaimEvent, HeldRecord, ObjectId, RecordId, State};
 use super::{CaptureRequest, Refusal};
 use crate::actor::Actor;
 use crate::memory::{
@@ -49,10 +49,6 @@ fn is_a_bot(state: &State, home: &ObjectId) -> bool {
     state.object(home).is_some_and(|body| body.kind.0 == "bot")
 }
 
-fn is_starred(request: &CaptureRequest) -> bool {
-    request.fields.get("starred").is_some_and(|v| v == "true")
-}
-
 /// **A star into full seats is refused.** A thought is no rule and takes no
 /// seat, and a bot is never refused for a star it does not write.
 pub(super) fn refuses_a_star(
@@ -65,10 +61,10 @@ pub(super) fn refuses_a_star(
         .edge
         .as_ref()
         .is_some_and(|(shape, _)| *shape == memory::EdgeShape::Connection);
-    if !is_a_bot(state, home) || !is_starred(request) || connection {
+    if !is_a_bot(state, home) || !seats::is_starred(&request.fields) || connection {
         return None;
     }
-    let held: Vec<StarredRule> = state.starred_rules(home);
+    let held = state.starred_rules(home);
     let seats = memory::rule_seats_of(&state.fields(home, declared));
     seats::star_has_no_seat(seats, held.len()).then(|| Refusal::SeatsFull {
         subject: subject_of(state, home, request),
@@ -87,13 +83,13 @@ pub(super) fn refuses_an_edited_star(
     edited: &memory::Fact,
 ) -> Option<Refusal> {
     if !is_a_bot(state, home)
-        || !memory::seats::is_starred(edited)
+        || !seats::is_starred(&edited.fields)
         || memory::authorship::is_connection(edited.edge.as_ref())
     {
         return None;
     }
     let held = state.starred_rules(home);
-    if held.iter().any(|rule| &rule.record == record) {
+    if held.contains(record) {
         return None;
     }
     let seats = memory::rule_seats_of(&state.fields(home, declared));
@@ -116,7 +112,7 @@ pub(super) fn refuses_a_boot_floor(
     if !is_a_bot(state, home) {
         return None;
     }
-    let starred = is_starred(request);
+    let starred = seats::is_starred(&request.fields);
     let seats = request.fields.get(RULE_SEATS);
     if !starred && seats.is_none() {
         return None;

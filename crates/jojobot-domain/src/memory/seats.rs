@@ -15,6 +15,8 @@
 //! store serves records in, because a store may serve them by local id as text,
 //! and as text `f9` comes after `f118`.
 
+use std::collections::BTreeMap;
+
 use super::capacity::{Fits, fits};
 use super::{Fact, MemoryError, STAR_ROUTE};
 
@@ -27,9 +29,9 @@ pub struct CarriedSeats {
     pub sentence: String,
 }
 
-/// Whether a rule is marked to ride the boot.
-pub fn is_starred(rule: &Fact) -> bool {
-    rule.fields.get("starred").is_some_and(|v| v == "true")
+/// **Whether a claim's own fields mark it to ride the boot.**
+pub fn is_starred(fields: &BTreeMap<String, String>) -> bool {
+    fields.get("starred").is_some_and(|v| v == "true")
 }
 
 /// Whether a rule names no purpose, so no branch of the charter loads it. A
@@ -51,7 +53,7 @@ pub fn unfiled_rules(in_force: &[Fact]) -> usize {
 /// **A record's age, oldest first.** A record kept before jojobot stamped one
 /// is older than every stamped one. The number in the local id breaks a tie,
 /// and the id as text only orders two ids that hold no number.
-pub fn by_age(a: &&Fact, b: &&Fact) -> std::cmp::Ordering {
+pub fn by_age(a: &Fact, b: &Fact) -> std::cmp::Ordering {
     (a.inserted_at, a.id.ordinal(), a.id.as_str()).cmp(&(
         b.inserted_at,
         b.id.ordinal(),
@@ -62,8 +64,11 @@ pub fn by_age(a: &&Fact, b: &&Fact) -> std::cmp::Ordering {
 /// **Every starred rule**, oldest first. `in_force` is
 /// [`super::rules_in_force`]'s answer, in any order.
 pub fn starred_by_age(in_force: &[Fact]) -> Vec<&Fact> {
-    let mut starred: Vec<&Fact> = in_force.iter().filter(|rule| is_starred(rule)).collect();
-    starred.sort_by(by_age);
+    let mut starred: Vec<&Fact> = in_force
+        .iter()
+        .filter(|rule| is_starred(&rule.fields))
+        .collect();
+    starred.sort_by(|a, b| by_age(a, b));
     starred
 }
 
@@ -78,11 +83,7 @@ pub fn seated(in_force: &[Fact], seats: usize) -> Vec<&Fact> {
 /// **How many rules a bot over its seats has to unstar to fit**, 0 for a bot
 /// within them.
 pub fn unstar_to_fit(in_force: &[Fact], seats: usize) -> usize {
-    in_force
-        .iter()
-        .filter(|rule| is_starred(rule))
-        .count()
-        .saturating_sub(seats)
+    starred_by_age(in_force).len().saturating_sub(seats)
 }
 
 /// **Whether one more star finds no seat**, given how many are in use. The
@@ -133,7 +134,7 @@ pub fn seats_full_how_to_proceed(
 /// `None` short of `seats` starred rules: there is
 /// nothing to say yet, and a caller under the cap gets no sentence at all.
 pub fn carried_seats_status(in_force: &[Fact], seats: usize) -> Option<CarriedSeats> {
-    let count = in_force.iter().filter(|rule| is_starred(rule)).count();
+    let count = starred_by_age(in_force).len();
     if count < seats {
         return None;
     }
@@ -229,8 +230,8 @@ mod unfiled_tests {
     #[test]
     fn the_count_is_the_rules_in_force_that_name_no_purpose() {
         let (_, rules) = the_rules_in_force();
-        let seated = rules.iter().find(|rule| is_starred(rule)).unwrap();
-        let unseated = rules.iter().find(|rule| !is_starred(rule)).unwrap();
+        let seated = rules.iter().find(|rule| is_starred(&rule.fields)).unwrap();
+        let unseated = rules.iter().find(|rule| !is_starred(&rule.fields)).unwrap();
         assert_eq!(unfiled_rules(&[]), 0);
         let on_the_tree = [filed(seated, Some("boot")), filed(unseated, Some("mail"))];
         assert_eq!(unfiled_rules(&on_the_tree), 0);

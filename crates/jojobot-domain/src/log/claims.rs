@@ -2143,7 +2143,7 @@ pub use prepare::{
     prepare_patch_sized, prepare_rename, retraction_account, server_written_error,
     server_written_key,
 };
-pub use rules::{HeldRecord, StarredRule};
+pub use rules::HeldRecord;
 
 #[cfg(test)]
 mod restore_tests;

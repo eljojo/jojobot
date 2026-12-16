@@ -32,10 +32,11 @@ fn starred(id: &str, label: &str) -> Vec<ClaimEvent> {
 }
 
 fn labels(events: &[ClaimEvent]) -> Vec<String> {
-    replay(events)
+    let state = replay(events);
+    state
         .starred_rules(&object("bot:alpha"))
-        .into_iter()
-        .map(|rule| rule.label)
+        .iter()
+        .map(|rule| state.fact(rule).expect("a held rule").id.0)
         .collect()
 }
 

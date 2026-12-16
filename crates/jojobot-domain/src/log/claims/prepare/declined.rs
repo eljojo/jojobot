@@ -80,15 +80,12 @@ impl Refusal {
                 seats,
                 starred,
                 seated,
-            } => {
-                let records: Vec<RecordId> = seated.into_iter().map(|rule| rule.record).collect();
-                MemoryError::SeatsFull {
-                    subject,
-                    seats,
-                    starred,
-                    seated: facts(&records),
-                }
-            }
+            } => MemoryError::SeatsFull {
+                subject,
+                seats,
+                starred,
+                seated: facts(&seated),
+            },
             Refusal::RoomFull {
                 subject,
                 live,

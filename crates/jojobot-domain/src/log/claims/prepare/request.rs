@@ -20,7 +20,7 @@ impl CaptureRequest {
     }
 
     pub fn could_grow_the_boot_floor(&self) -> bool {
-        self.fields.get("starred").is_some_and(|v| v == "true")
+        crate::memory::seats::is_starred(&self.fields)
             || self.fields.contains_key(crate::memory::RULE_SEATS)
     }
 
