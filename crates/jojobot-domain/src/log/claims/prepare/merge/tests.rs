@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use jiff::civil::date;
 
-use super::super::{CaptureRequest, Declined, Refusal, prepare};
+use super::super::{CaptureRequest, Refusal, prepare};
 use super::{MergeRequest, prepare_merge};
 use crate::actor::Actor;
 use crate::log::claims::tests::{
@@ -322,7 +322,7 @@ fn world(
     replay(&events)
 }
 
-fn merging(state: &State) -> Result<super::MergePlan, Declined> {
+fn merging(state: &State) -> Result<super::MergePlan, MemoryError> {
     prepare_merge(
         state,
         &[],
@@ -337,9 +337,9 @@ fn merging(state: &State) -> Result<super::MergePlan, Declined> {
     )
 }
 
-fn refused(result: Result<super::MergePlan, Declined>) -> MemoryError {
+fn refused(result: Result<super::MergePlan, MemoryError>) -> MemoryError {
     match result {
-        Err(Declined::Refused(error)) => error,
+        Err(error) => error,
         other => panic!("expected a refusal, got {other:?}"),
     }
 }
@@ -1369,7 +1369,7 @@ fn of_kind(kind: &str, slug: &str) -> Vec<ClaimEvent> {
     ]
 }
 
-fn folding(state: &State, folded: &str, survivor: &str) -> Result<super::MergePlan, Declined> {
+fn folding(state: &State, folded: &str, survivor: &str) -> Result<super::MergePlan, MemoryError> {
     prepare_merge(
         state,
         &[],

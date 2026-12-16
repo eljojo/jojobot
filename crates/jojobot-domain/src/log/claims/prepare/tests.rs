@@ -5,9 +5,7 @@ use super::super::tests::{
     replay as replay_bare, under, write,
 };
 use super::super::{ClaimBody, ClaimEvent, ObjectBody, State};
-use super::{
-    BootFloor, CaptureRequest, ClaimSize, Declined, Door, Draft, Measures, Refusal, Route, prepare,
-};
+use super::{BootFloor, CaptureRequest, ClaimSize, Door, Draft, Measures, Refusal, Route, prepare};
 use crate::actor::Actor;
 use crate::app::AppId;
 use crate::memory::numbered::NUMBERS_BY;
@@ -1529,8 +1527,8 @@ fn a_capture_naming_nothing_under_an_undeclared_key_is_refused_with_candidates()
 
     let refused = prepare(&state, &[], &waiting_on("work:sigmo"))
         .expect_err("a handle naming nothing is refused");
-    match refused.declined(&state) {
-        Declined::Blocked {
+    match refused.error(&state) {
+        MemoryError::Blocked {
             attempted,
             candidates,
         } => {
@@ -2987,13 +2985,13 @@ fn a_room_binds_any_thing_that_carries_a_capacity_and_names_it_by_handle() {
 
     let full = world(Some("1"), 1);
     let refusal = prepare(&full, &[], &joining).expect_err("a full room on a pet");
-    let Declined::Refused(MemoryError::RoomFull {
+    let MemoryError::RoomFull {
         subject,
         live,
         capacity,
         room,
         ..
-    }) = refusal.declined(&full)
+    } = refusal.error(&full)
     else {
         panic!("expected a full room");
     };
@@ -3207,7 +3205,7 @@ fn a_stored_thoughts_first_run_identifies_its_writer() {
     let Err(refusal) = prepare(&state, &[], &sent) else {
         panic!("a full room refuses");
     };
-    let Declined::Refused(MemoryError::RoomFull { room, .. }) = refusal.declined(&state) else {
+    let MemoryError::RoomFull { room, .. } = refusal.error(&state) else {
         panic!("a full room is answered as a full room");
     };
     assert_eq!(
@@ -3226,8 +3224,8 @@ fn a_refusal_is_answered_from_the_state_that_refused() {
     assert_eq!(
         prepare(&state, &declared, &request("nobody"))
             .unwrap_err()
-            .declined(&state),
-        Declined::Blocked {
+            .error(&state),
+        MemoryError::Blocked {
             attempted: crate::memory::EntityId("nobody".into()),
             candidates: Vec::new(),
         }
@@ -3239,21 +3237,21 @@ fn a_refusal_is_answered_from_the_state_that_refused() {
     assert!(matches!(
         prepare(&state, &declared, &malformed)
             .unwrap_err()
-            .declined(&state),
-        Declined::Refused(MemoryError::InvalidFact(_))
+            .error(&state),
+        MemoryError::InvalidFact(_)
     ));
     let (state, declared) = numbered_world();
     assert_eq!(
         prepare(&state, &declared, &numbering("m3", "1"))
             .unwrap_err()
-            .declined(&state),
-        Declined::Refused(MemoryError::NumberTaken {
+            .error(&state),
+        MemoryError::NumberTaken {
             collection: "coll".into(),
             key: "num".into(),
             number: 1,
             holder: "m1".into(),
             next: 3,
-        })
+        }
     );
 }
 
@@ -3547,7 +3545,7 @@ fn a_loop_through_a_merged_thing_is_refused() {
 /// gets past the kind check.
 #[test]
 fn a_new_thing_is_refused_with_the_kinds_the_state_holds() {
-    use super::super::entity_write::{EntityRefusal, prepare_add_entity};
+    use super::super::entity_write::prepare_add_entity;
     use crate::log::ObjectId;
     use crate::memory::{EntityId, NewEntity};
 
@@ -3561,7 +3559,7 @@ fn a_new_thing_is_refused_with_the_kinds_the_state_holds() {
     }
     let new = |handle: &str| NewEntity::new(EntityId(handle.into()), "Tusky", "fixture");
     let said = match prepare_add_entity(&state, &new("walrus:tusky"), &ObjectId("k1".into())) {
-        Err(EntityRefusal::Invalid(refused)) => refused.to_string(),
+        Err(refused) => refused.to_string(),
         other => panic!("a new thing of an undeclared kind is refused as invalid: {other:?}"),
     };
     assert!(
@@ -3578,7 +3576,7 @@ fn a_new_thing_is_refused_with_the_kinds_the_state_holds() {
 /// `person:homer` is not admitted as if the shipped kinds were there.
 #[test]
 fn a_new_thing_over_a_state_with_no_kind_is_refused_as_unseeded() {
-    use super::super::entity_write::{EntityRefusal, prepare_add_entity};
+    use super::super::entity_write::prepare_add_entity;
     use crate::log::ObjectId;
     use crate::memory::{EntityId, NewEntity};
 
@@ -3587,7 +3585,7 @@ fn a_new_thing_over_a_state_with_no_kind_is_refused_as_unseeded() {
         &NewEntity::new(EntityId("person:homer".into()), "Homer", "fixture"),
         &ObjectId("k1".into()),
     ) {
-        Err(EntityRefusal::Invalid(refused)) => refused.to_string(),
+        Err(refused) => refused.to_string(),
         other => panic!("a new thing over a State with no kind is refused: {other:?}"),
     };
     assert!(

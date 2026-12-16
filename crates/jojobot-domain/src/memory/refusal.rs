@@ -9,6 +9,13 @@ pub enum MemoryError {
     /// A failed lookup cannot be rendered as a partially readable selection.
     #[error(transparent)]
     LookupFailed(Box<MemoryError>),
+    /// **The guard stopped the write on a name.** A verb that can be blocked answers it as
+    /// [`Guarded::Blocked`], so no caller of one meets it as an error.
+    #[error("'{attempted}' was blocked by the write guard")]
+    Blocked {
+        attempted: EntityId,
+        candidates: Vec<guard::EntityMatch>,
+    },
     /// A declaration changes how keys already held are folded (rule 472).
     #[error("the declaration of '{incoming_name}' changes how held keys fold", incoming_name = .incoming.name)]
     RefusalForFoldMoves {

@@ -43,81 +43,6 @@ pub struct ArchiveRequest {
     pub actor: Actor,
 }
 
-/// **The one answer a refused entity write gets.**
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EntityRefusal {
-    /// The spelling or the reason is no place or no words to write.
-    Invalid(MemoryError),
-    /// The record is built, not stored: it has no row to change.
-    Supplied(String),
-    /// A name nothing holds, and the names it resembles.
-    Unknown(String, Vec<EntityMatch>),
-    /// The thing was folded into another, which is the one to write.
-    AlreadyMerged {
-        attempted: String,
-        into: String,
-    },
-    AlreadyArchived(String),
-    NotArchived(String),
-    /// The thing is bound to an app, and the writer is not that app.
-    AppOwned {
-        attempted: String,
-        app: String,
-    },
-    /// A new label resembles one a thing already wears, and the write goes on
-    /// with the token and a reason that tells them apart.
-    Blocked {
-        attempted: String,
-        candidates: Vec<EntityMatch>,
-    },
-}
-
-impl EntityRefusal {
-    /// This refusal as the error the caller reads.
-    pub fn error(self) -> MemoryError {
-        match self {
-            EntityRefusal::Invalid(error) => error,
-            EntityRefusal::Supplied(attempted) => MemoryError::SuppliedHandle { attempted },
-            EntityRefusal::Unknown(attempted, nearest) => {
-                MemoryError::UnknownEntity { attempted, nearest }
-            }
-            EntityRefusal::AlreadyMerged { attempted, into } => {
-                MemoryError::AlreadyMerged { attempted, into }
-            }
-            EntityRefusal::AlreadyArchived(attempted) => MemoryError::AlreadyArchived { attempted },
-            EntityRefusal::NotArchived(attempted) => MemoryError::NotArchived { attempted },
-            EntityRefusal::AppOwned { attempted, app } => MemoryError::InvalidEntity(format!(
-                "{attempted} is bound to the app {app}, and only that app changes it"
-            )),
-            // A block is an answer, not an error: the caller reads it first.
-            EntityRefusal::Blocked { attempted, .. } => {
-                MemoryError::InvalidEntity(format!("'{attempted}' was blocked by the write guard"))
-            }
-        }
-    }
-}
-
-impl From<EntityRefusal> for MemoryError {
-    fn from(refusal: EntityRefusal) -> Self {
-        refusal.error()
-    }
-}
-
-impl From<EntityRefusal> for super::Declined {
-    fn from(refusal: EntityRefusal) -> Self {
-        match refusal {
-            EntityRefusal::Blocked {
-                attempted,
-                candidates,
-            } => super::Declined::Blocked {
-                attempted: EntityId(attempted),
-                candidates,
-            },
-            refused => super::Declined::Refused(refused.error()),
-        }
-    }
-}
-
 /// **What a miss on a spelling offers**, by the State's own answer: the numbers a
 /// collection holds for a number nobody holds, and the near names of the listing
 /// for any other.
@@ -150,25 +75,23 @@ fn named<'a>(state: &'a State, spelling: &str, by_number: bool) -> Option<&'a Ob
 
 /// **Find the thing a write names.** A stored thing only: a record the build
 /// supplies has no row, and a thing folded into another is not written.
-fn locate<'a>(
-    state: &'a State,
-    spelling: &str,
-    by_number: bool,
-) -> Result<Found<'a>, EntityRefusal> {
+fn locate<'a>(state: &'a State, spelling: &str, by_number: bool) -> Result<Found<'a>, MemoryError> {
     let Some(object) = named(state, spelling, by_number) else {
-        return Err(EntityRefusal::Unknown(
-            spelling.to_string(),
-            nearest(state, spelling),
-        ));
+        return Err(MemoryError::UnknownEntity {
+            attempted: spelling.to_string(),
+            nearest: nearest(state, spelling),
+        });
     };
     let handle = state
         .own_handle_of(object)
         .unwrap_or_else(|| EntityId(spelling.to_string()));
     if state.is_supplied(object) {
-        return Err(EntityRefusal::Supplied(handle.to_string()));
+        return Err(MemoryError::SuppliedHandle {
+            attempted: handle.to_string(),
+        });
     }
     if let Some(survivor) = state.redirects.get(object) {
-        return Err(EntityRefusal::AlreadyMerged {
+        return Err(MemoryError::AlreadyMerged {
             attempted: handle.to_string(),
             into: state
                 .handle_of(survivor)
@@ -187,24 +110,28 @@ fn locate<'a>(
 /// write.** A spelling with no known kind is left to the lookup: the store that
 /// declares the kind judged it before the decision, and a kind only the store
 /// holds is not the process's to refuse.
-fn unwritable(state: &State, spelling: &str) -> Result<(), EntityRefusal> {
+fn unwritable(state: &State, spelling: &str) -> Result<(), MemoryError> {
     let id = EntityId(spelling.to_string());
     let kinds = state.kind_set();
     match kinds.standing(id.kind_token()) {
-        Ok(()) => memory::validate_write_subject_in(&kinds, &id).map_err(EntityRefusal::Invalid),
+        Ok(()) => memory::validate_write_subject_in(&kinds, &id),
         Err(_) => Ok(()),
     }
+}
+
+/// What a writer that is not `app` is told of a thing bound to it.
+fn app_owned(handle: &EntityId, app: &crate::app::AppId) -> MemoryError {
+    MemoryError::InvalidEntity(format!(
+        "{handle} is bound to the app {app}, and only that app changes it"
+    ))
 }
 
 /// **A thing bound to an app is changed by that app alone.** The binding is the
 /// object's own, so it survives every write that keeps the object (an archive, a
 /// restore, an edit, a page); who may make the write is the one question here.
-fn held_by_another_app(found: &Found<'_>, actor: &Actor) -> Result<(), EntityRefusal> {
+fn held_by_another_app(found: &Found<'_>, actor: &Actor) -> Result<(), MemoryError> {
     match &found.body.bound_to {
-        Some(owner) if *actor != Actor::App(owner.clone()) => Err(EntityRefusal::AppOwned {
-            attempted: found.handle.to_string(),
-            app: owner.to_string(),
-        }),
+        Some(owner) if *actor != Actor::App(owner.clone()) => Err(app_owned(&found.handle, owner)),
         _ => Ok(()),
     }
 }
@@ -215,9 +142,9 @@ pub fn prepare_archive(
     state: &State,
     request: &ArchiveRequest,
     at: Timestamp,
-) -> Result<Vec<ClaimEvent>, EntityRefusal> {
+) -> Result<Vec<ClaimEvent>, MemoryError> {
     unwritable(state, &request.handle)?;
-    memory::validate_field("reason", &request.reason).map_err(EntityRefusal::Invalid)?;
+    memory::validate_field("reason", &request.reason)?;
     let found = locate(state, &request.handle, true)?;
     held_by_another_app(&found, &request.actor)?;
     if let Some(caller) = request.actor.bot()
@@ -225,10 +152,12 @@ pub fn prepare_archive(
             super::prepare::chart::Chart::new(state, &state.declared_types(), &Default::default())
                 .refuses_role_change(&found.handle, caller, "archive or restore it", true)
     {
-        return Err(EntityRefusal::Invalid(refused));
+        return Err(refused);
     }
     if found.body.archived {
-        return Err(EntityRefusal::AlreadyArchived(found.handle.to_string()));
+        return Err(MemoryError::AlreadyArchived {
+            attempted: found.handle.to_string(),
+        });
     }
     let mut body = found.body.clone();
     body.archived = true;
@@ -248,12 +177,14 @@ pub fn prepare_restore(
     state: &State,
     handle: &str,
     actor: &Actor,
-) -> Result<(Vec<ClaimEvent>, Archived), EntityRefusal> {
+) -> Result<(Vec<ClaimEvent>, Archived), MemoryError> {
     unwritable(state, handle)?;
     let found = locate(state, handle, true)?;
     held_by_another_app(&found, actor)?;
     if !found.body.archived {
-        return Err(EntityRefusal::NotArchived(found.handle.to_string()));
+        return Err(MemoryError::NotArchived {
+            attempted: found.handle.to_string(),
+        });
     }
     let mut body = found.body.clone();
     body.archived = false;
@@ -282,33 +213,38 @@ pub fn prepare_update_entity(
     handle: &str,
     patch: &memory::EntityPatch,
     actor: &Actor,
-) -> Result<(Vec<ClaimEvent>, memory::Entity), EntityRefusal> {
+) -> Result<(Vec<ClaimEvent>, memory::Entity), MemoryError> {
     unwritable(state, handle)?;
     let found = match locate(state, handle, true) {
-        Err(EntityRefusal::Supplied(supplied)) => {
+        Err(MemoryError::SuppliedHandle {
+            attempted: supplied,
+        }) => {
             // A record the build supplies is no stored thing, and it offers no near
             // name: the name it was asked by is the one it answers to.
-            return Err(EntityRefusal::Unknown(supplied, Vec::new()));
+            return Err(MemoryError::UnknownEntity {
+                attempted: supplied,
+                nearest: Vec::new(),
+            });
         }
         found => found?,
     };
     held_by_another_app(&found, actor)?;
     let known = screened(state);
     let Some(mut entity) = known.iter().find(|row| row.id == found.handle).cloned() else {
-        return Err(EntityRefusal::Unknown(
-            handle.to_string(),
-            nearest(state, handle),
-        ));
+        return Err(MemoryError::UnknownEntity {
+            attempted: handle.to_string(),
+            nearest: nearest(state, handle),
+        });
     };
     if let memory::guard::Decision::Block(candidates) =
         memory::screen_entity_patch(&entity, patch, &known)
     {
-        return Err(EntityRefusal::Blocked {
-            attempted: found.handle.to_string(),
+        return Err(MemoryError::Blocked {
+            attempted: found.handle.clone(),
             candidates,
         });
     }
-    memory::apply_entity_patch(&mut entity, patch).map_err(EntityRefusal::Invalid)?;
+    memory::apply_entity_patch(&mut entity, patch)?;
     let mut body = found.body.clone();
     body.name = entity.name.clone();
     body.aliases = entity.aliases.clone();
@@ -356,15 +292,15 @@ pub fn prepare_overlay_edit(
     state: &State,
     handle: &str,
     patch: &memory::EntityPatch,
-) -> Result<Option<OverlayEdit>, EntityRefusal> {
+) -> Result<Option<OverlayEdit>, MemoryError> {
     let Some(object) = named(state, handle, false).filter(|o| state.is_supplied(o)) else {
         return Ok(None);
     };
     let Some((bare, held)) = state.supplied_row(object) else {
         return Ok(None);
     };
-    let blocked = |attempted: &str| EntityRefusal::Blocked {
-        attempted: attempted.to_string(),
+    let blocked = |attempted: &str| MemoryError::Blocked {
+        attempted: EntityId(attempted.to_string()),
         candidates: vec![EntityMatch {
             handle: bare.id.clone(),
             kind: bare.kind,
@@ -381,17 +317,17 @@ pub fn prepare_overlay_edit(
         return Err(blocked(handle));
     }
     if let Some(name) = &patch.name {
-        memory::validate_field("name", name).map_err(EntityRefusal::Invalid)?;
+        memory::validate_field("name", name)?;
     }
     if let Some(aliases) = &patch.aliases {
-        memory::validate_aliases(aliases).map_err(EntityRefusal::Invalid)?;
+        memory::validate_aliases(aliases)?;
     }
     let current = memory::owned::overlaid(&bare, &held);
     if let memory::guard::Decision::Block(candidates) =
         memory::screen_entity_patch(&current, patch, &screened(state))
     {
-        return Err(EntityRefusal::Blocked {
-            attempted: handle.to_string(),
+        return Err(MemoryError::Blocked {
+            attempted: EntityId(handle.to_string()),
             candidates,
         });
     }
@@ -429,12 +365,15 @@ fn screened(state: &State) -> Vec<memory::Entity> {
 
 /// **The thing an edit that changes nothing names**: the stored thing wearing
 /// exactly this handle, or the name nothing holds and the names it resembles.
-pub fn entity_named(state: &State, handle: &str) -> Result<memory::Entity, EntityRefusal> {
+pub fn entity_named(state: &State, handle: &str) -> Result<memory::Entity, MemoryError> {
     state
         .listing()
         .into_iter()
         .find(|row| row.id.as_str() == handle)
-        .ok_or_else(|| EntityRefusal::Unknown(handle.to_string(), nearest(state, handle)))
+        .ok_or_else(|| MemoryError::UnknownEntity {
+            attempted: handle.to_string(),
+            nearest: nearest(state, handle),
+        })
 }
 
 /// **A creation**, decided as the store decides it: the new thing's own fields are
@@ -447,8 +386,8 @@ pub fn prepare_add_entity(
     state: &State,
     new: &memory::NewEntity,
     key: &ObjectId,
-) -> Result<(Vec<ClaimEvent>, memory::Entity), EntityRefusal> {
-    memory::validate_minted_slug(&new.id).map_err(EntityRefusal::Invalid)?;
+) -> Result<(Vec<ClaimEvent>, memory::Entity), MemoryError> {
+    memory::validate_minted_slug(&new.id)?;
     memory::validate_entity(
         &state.kind_set(),
         &new.id,
@@ -457,8 +396,7 @@ pub fn prepare_add_entity(
         &new.source,
         new.crm.as_deref(),
         new.parent.as_ref(),
-    )
-    .map_err(EntityRefusal::Invalid)?;
+    )?;
     let known = screened(state);
     // The parent is the thing a number a member holds names, else as it was sent.
     let parent_object = new
@@ -478,8 +416,8 @@ pub fn prepare_add_entity(
         new.override_token.as_deref(),
         new.override_reason.as_deref(),
     ) {
-        return Err(EntityRefusal::Blocked {
-            attempted: new.id.to_string(),
+        return Err(MemoryError::Blocked {
+            attempted: new.id.clone(),
             candidates,
         });
     }
@@ -505,8 +443,8 @@ pub fn prepare_add_entity(
         && let memory::guard::Decision::Block(candidates) =
             memory::guard::decide_parent(&entity, parent, &known)
     {
-        return Err(EntityRefusal::Blocked {
-            attempted: parent.to_string(),
+        return Err(MemoryError::Blocked {
+            attempted: parent.clone(),
             candidates,
         });
     }
@@ -556,14 +494,17 @@ pub struct ProseRequest {
 pub fn prepare_set_prose(
     state: &State,
     request: &ProseRequest,
-) -> Result<(Vec<ClaimEvent>, String), EntityRefusal> {
+) -> Result<(Vec<ClaimEvent>, String), MemoryError> {
     unwritable(state, &request.handle)?;
-    memory::validate_prose(&request.prose).map_err(EntityRefusal::Invalid)?;
+    memory::validate_prose(&request.prose)?;
     let found = match locate(state, &request.handle, false) {
         // A record the build supplies holds the operator's page on its supply
         // identity, below the build's own (rule 508).
-        Err(EntityRefusal::Supplied(handle)) => {
-            let unknown = || EntityRefusal::Unknown(handle.clone(), Vec::new());
+        Err(MemoryError::SuppliedHandle { attempted: handle }) => {
+            let unknown = || MemoryError::UnknownEntity {
+                attempted: handle.clone(),
+                nearest: Vec::new(),
+            };
             let object = named(state, &request.handle, false)
                 .filter(|object| state.is_supplied(object))
                 .ok_or_else(unknown)?;
@@ -577,8 +518,7 @@ pub fn prepare_set_prose(
         found => found?,
     };
     held_by_another_app(&found, &request.actor)?;
-    memory::owned::guard_extension(state.supplied_prose(&found.object), &request.prose)
-        .map_err(EntityRefusal::Invalid)?;
+    memory::owned::guard_extension(state.supplied_prose(&found.object), &request.prose)?;
     let stored = memory::normalize_prose(&request.prose);
     let mut body = found.body.clone();
     body.metadata.insert(PROSE.into(), stored.clone());

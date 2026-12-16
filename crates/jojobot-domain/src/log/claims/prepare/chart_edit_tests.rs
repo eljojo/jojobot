@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::tests::{apply, body, claim, created, object, write};
 use super::super::{ClaimBody, ClaimEvent, State};
 use super::merge::{MergeRequest, prepare_merge};
-use super::{Declined, Door, PatchRequest, Refusal, prepare_patch};
+use super::{Door, PatchRequest, Refusal, prepare_patch};
 use crate::actor::Actor;
 use crate::memory::{
     ASSISTANT, EntityId, FactPatch, FactStatus, MemoryError, Provenance, REPORTS_TO, Standing,
@@ -192,7 +192,7 @@ fn merge(
     folded: &str,
     survivor: &str,
     caller: &str,
-) -> Result<super::merge::MergePlan, Declined> {
+) -> Result<super::merge::MergePlan, MemoryError> {
     prepare_merge(
         state,
         &[],
@@ -254,14 +254,12 @@ fn a_merge_is_judged_against_the_chart() {
     );
     assert!(matches!(
         merge(&state, "kappa", "sigma", "bot:sigma"),
-        Err(Declined::Refused(MemoryError::ChartCycle { .. }))
+        Err(MemoryError::ChartCycle { .. })
     ));
     merge(&state, "omega", "rho", "bot:rho").expect("two bots on no chain merge");
     assert!(matches!(
         merge(&state, "tau", "rho", "bot:delta"),
-        Err(Declined::Refused(
-            MemoryError::MergeCarriesGuardedKeys { .. }
-        ))
+        Err(MemoryError::MergeCarriesGuardedKeys { .. })
     ));
     merge(&state, "tau", "rho", ASSISTANT).expect("the assistant adopts by merging");
 }

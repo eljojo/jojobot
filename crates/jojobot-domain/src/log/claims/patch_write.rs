@@ -12,8 +12,8 @@ use jiff::civil::Date;
 use super::capture_write::{Staged, StateView, request_of_fact, stage};
 use super::job::{self, CaptureJob};
 use super::{
-    ClaimEvent, Declined, Door, PatchRequest, Refusal, Route, prepare_account_after_edit,
-    prepare_after_edit, prepare_patch_sized, retraction_account,
+    ClaimEvent, Door, PatchRequest, Refusal, Route, prepare_account_after_edit, prepare_after_edit,
+    prepare_patch_sized, retraction_account,
 };
 use crate::actor::Actor;
 use crate::log::{RecordId, RunId};
@@ -103,7 +103,7 @@ pub fn admit_patch(
     view: &impl StateView,
     request: PatchRequest,
     at: Timestamp,
-) -> Result<Result<Patched, Declined>, MemoryError> {
+) -> Result<Patched, MemoryError> {
     let (actor, run) = (request.door.actor.clone(), request.door.run.clone());
     let mut edited = None;
     let size = job::current().map(|job| job.size);
@@ -116,10 +116,10 @@ pub fn admit_patch(
         edited = record;
         Ok((admitted, day))
     })?;
-    Ok(staged.map(|staged| Patched {
+    Ok(Patched {
         staged,
         edited: edited.expect("an admitted edit revises its claim"),
-    }))
+    })
 }
 
 /// **What an act admitted**: the records it wrote, beside the staged events.
@@ -145,7 +145,7 @@ pub async fn admit_act(
     claim: Option<&NewFact>,
     job: &CaptureJob,
     at: Timestamp,
-) -> Result<Result<Landed, Declined>, MemoryError> {
+) -> Result<Landed, MemoryError> {
     request.retraction = retraction.is_some();
     let (actor, run) = (request.door.actor.clone(), request.door.run.clone());
     // Each claim written beside the edit, what it is called in a refusal, and for the
@@ -153,13 +153,9 @@ pub async fn admit_act(
     let mut beside = Vec::new();
     if let Some((reason, day)) = retraction {
         let address = request.address.clone();
-        let mut account = match view.view(|state| {
-            retraction_account(state, &address, reason, day)
-                .map_err(|refusal| refusal.declined(state))
-        })? {
-            Ok(account) => account,
-            Err(declined) => return Ok(Err(declined)),
-        };
+        let mut account = view.view(|state| {
+            retraction_account(state, &address, reason, day).map_err(|refusal| refusal.error(state))
+        })??;
         // A capture refuses the key that names the claim taken back: it is written
         // beside the claim, after the capture is decided.
         let taken_back = account.fields.remove(RETRACTS);
@@ -238,10 +234,10 @@ pub async fn admit_act(
         (true, false) => (written.next(), None),
         (false, _) => (None, written.next()),
     };
-    Ok(staged.map(|staged| Landed {
+    Ok(Landed {
         staged,
         edited: edited.expect("an admitted edit revises its claim"),
         account,
         claimed,
-    }))
+    })
 }

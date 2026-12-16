@@ -16,7 +16,7 @@
 use jiff::civil::Date;
 
 use super::super::{ClaimEvent, ObjectId, State};
-use super::{Declined, candidates, numbering};
+use super::{candidates, numbering};
 use crate::memory::guard::{self, Decision};
 use crate::memory::numbered::{Change, Reach};
 use crate::memory::types::DeclaredType;
@@ -172,21 +172,19 @@ pub fn prepare_rename(
     state: &State,
     declared: &[DeclaredType],
     request: &RenameRequest,
-) -> Result<Vec<ClaimEvent>, Declined> {
+) -> Result<Vec<ClaimEvent>, MemoryError> {
     let numbered = request.numbered_source(state).map(|from| RenameRequest {
         from,
         ..request.clone()
     });
     let request = numbered.as_ref().unwrap_or(request);
     let (from, to) = (&request.from, &request.to);
-    request
-        .check_context(state, declared)
-        .map_err(Declined::Refused)?;
-    memory::validate_write_subject_in(&state.kind_set(), from).map_err(Declined::Refused)?;
+    request.check_context(state, declared)?;
+    memory::validate_write_subject_in(&state.kind_set(), from)?;
     let Some(object) = state.address_object(&from.0).cloned() else {
         // A spelling a thing gave up is told where the thing went; any other is
         // a name nothing holds.
-        return Err(Declined::Refused(match state.canonical_handle(&from.0) {
+        return Err(match state.canonical_handle(&from.0) {
             Some(now) => MemoryError::HandleMoved {
                 attempted: from.to_string(),
                 now: now.to_string(),
@@ -195,30 +193,30 @@ pub fn prepare_rename(
                 attempted: from.to_string(),
                 nearest: candidates::of(state, &from.0),
             },
-        }));
+        });
     };
     // A record the build supplies is real and has no row of its own to move.
     if state.is_supplied(&object) {
-        return Err(Declined::Refused(MemoryError::SuppliedHandle {
+        return Err(MemoryError::SuppliedHandle {
             attempted: from.to_string(),
-        }));
+        });
     }
     if state.survivor(&object) != &object {
         let into = state
             .canonical_handle(&from.0)
             .unwrap_or_else(|| from.clone());
-        return Err(Declined::Refused(MemoryError::AlreadyMerged {
+        return Err(MemoryError::AlreadyMerged {
             attempted: from.to_string(),
             into: into.to_string(),
-        }));
+        });
     }
     let Some(entity) = state.entity(from) else {
-        return Err(Declined::Refused(MemoryError::HandleMoved {
+        return Err(MemoryError::HandleMoved {
             attempted: from.to_string(),
             now: state
                 .canonical_handle(&from.0)
                 .map_or_else(String::new, |now| now.to_string()),
-        }));
+        });
     };
     // An object bound to an app stays in its kind: the app declared it as one.
     if let Some(owner) = state
@@ -226,9 +224,9 @@ pub fn prepare_rename(
         .and_then(|held| held.bound_to.as_ref())
         && from.kind() != to.kind()
     {
-        return Err(Declined::Refused(MemoryError::InvalidEntity(format!(
+        return Err(MemoryError::InvalidEntity(format!(
             "{from} is bound to the app {owner}, and stays the kind it is"
-        ))));
+        )));
     }
     let parent = request.parent.as_ref().map(|spelled| {
         state
@@ -238,13 +236,13 @@ pub fn prepare_rename(
             .unwrap_or_else(|| spelled.clone())
     });
     if from == to && unchanged(state, &entity, parent.as_ref()) {
-        return Err(Declined::Refused(MemoryError::NothingToRename {
+        return Err(MemoryError::NothingToRename {
             attempted: from.to_string(),
-        }));
+        });
     }
     let effective_parent = parent.clone().or_else(|| entity.parent.clone());
     if from != to {
-        memory::validate_minted_slug(to).map_err(Declined::Refused)?;
+        memory::validate_minted_slug(to)?;
     }
     memory::validate_entity(
         &state.kind_set(),
@@ -254,8 +252,7 @@ pub fn prepare_rename(
         &entity.source,
         entity.crm.as_deref(),
         effective_parent.as_ref(),
-    )
-    .map_err(Declined::Refused)?;
+    )?;
     let renamed = Entity {
         id: to.clone(),
         kind: to.kind().expect("validated above"),
@@ -265,11 +262,11 @@ pub fn prepare_rename(
     screens(state, request, &renamed, parent.as_ref())?;
     // The row projection cannot leave a former-handle row without its badge.
     if entity.badge.is_none() {
-        return Err(Declined::Refused(MemoryError::Store(format!(
+        return Err(MemoryError::Store(format!(
             "{} carries no badge, so its document has no id — every stored \
              row holds one",
             entity.id
-        ))));
+        )));
     }
     if renamed.kind != entity.kind {
         retype_fits(state, declared, &object, to, &renamed)?;
@@ -297,7 +294,7 @@ fn screens(
     request: &RenameRequest,
     renamed: &Entity,
     parent: Option<&EntityId>,
-) -> Result<(), Declined> {
+) -> Result<(), MemoryError> {
     let known = state.listing();
     let earlier_selves = memory::folded_into(&request.from, &known).unwrap_or_default();
     let others: Vec<Entity> = known
@@ -315,7 +312,7 @@ fn screens(
             request.reason.as_deref(),
         )
     {
-        return Err(Declined::Blocked {
+        return Err(MemoryError::Blocked {
             attempted: request.to.clone(),
             candidates,
         });
@@ -323,7 +320,7 @@ fn screens(
     if let Some(parent) = parent
         && let Decision::Block(candidates) = guard::decide_parent(renamed, parent, &others)
     {
-        return Err(Declined::Blocked {
+        return Err(MemoryError::Blocked {
             attempted: parent.clone(),
             candidates,
         });
@@ -338,7 +335,7 @@ fn retype_fits(
     object: &ObjectId,
     to: &EntityId,
     renamed: &Entity,
-) -> Result<(), Declined> {
+) -> Result<(), MemoryError> {
     let held = state.fields(object, declared);
     let filed: Vec<memory::Fact> = state
         .active_records(object)
@@ -356,7 +353,7 @@ fn retype_fits(
         0,
         false,
     ) {
-        capacity::Admission::Refused(refused) => Err(Declined::Refused(refused)),
+        capacity::Admission::Refused(refused) => Err(refused),
         _ => Ok(()),
     }
 }
@@ -369,7 +366,7 @@ fn reparent_numbers(
     declared: &[DeclaredType],
     object: &ObjectId,
     parent: &EntityId,
-) -> Result<(), Declined> {
+) -> Result<(), MemoryError> {
     let mut subtree = vec![object.clone()];
     subtree.extend(state.members_below(object));
     let handle = |at: &ObjectId| {
@@ -414,7 +411,7 @@ fn reparent_numbers(
         }
     }
     match reach.refuses(&change) {
-        Some(refusal) => Err(Declined::Refused(refusal)),
+        Some(refusal) => Err(refusal),
         None => Ok(()),
     }
 }

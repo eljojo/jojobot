@@ -1,7 +1,7 @@
 use super::super::tests::{
     apply, archived, body, claim, created, declare_shipped_kinds, object, record, replay,
 };
-use super::{CaptureRequest, Declined, PatchRequest, State, prepare, prepare_patch};
+use super::{CaptureRequest, PatchRequest, State, prepare, prepare_patch};
 use crate::log::claims::ClaimEvent;
 use crate::memory::{FactAddress, FactPatch, MemoryError};
 
@@ -87,12 +87,12 @@ fn citation_table(edit: bool) {
             }
             None => {
                 let refused = answered.expect_err("a missing source writes no events");
-                match refused.declined(&state) {
-                    Declined::Refused(MemoryError::UnknownFact { attempted, nearest }) => {
+                match refused.error(&state) {
+                    MemoryError::UnknownFact { attempted, nearest } => {
                         assert_eq!(attempted, "thing:alpha#f99");
                         assert!(nearest.contains(&"thing:alpha#f1".to_string()));
                     }
-                    Declined::Refused(MemoryError::UnknownEntity { attempted, .. }) => {
+                    MemoryError::UnknownEntity { attempted, .. } => {
                         assert_eq!(attempted, "thing:gamma");
                     }
                     other => panic!("edit={edit}, source={source}: {other:?}"),

@@ -23,6 +23,8 @@ const SERVER: ErrorCode = ErrorCode::INTERNAL_ERROR;
 crate::answer::lane_refusal_codes! {
 memory_refusal_code, MEMORY_REFUSAL_CODES, memory_lane, MemoryError;
     LookupFailed(..) => CARRIED, SERVER;
+    // A verb that can be blocked answers a block, so no caller meets this as an error.
+    Blocked { .. } => CHANGE, CLIENT;
     HandleDeclined { .. } => CHANGE, CLIENT;
     RenameWouldUnseatTheOperator { .. } => CHANGE, CLIENT;
     MailboxRenameWouldChangeWhoMayRead { .. } => CHANGE, CLIENT;

@@ -8,7 +8,7 @@ use super::super::tests::{
 };
 use super::super::{ClaimEvent, ObjectBody, State};
 use super::{
-    ArchiveRequest, EntityRefusal, ProseRequest, entity_named, prepare_add_entity, prepare_archive,
+    ArchiveRequest, ProseRequest, entity_named, prepare_add_entity, prepare_archive,
     prepare_restore, prepare_set_prose, prepare_update_entity,
 };
 use crate::actor::Actor;
@@ -110,32 +110,34 @@ fn an_archive_is_refused_by_the_first_guard_it_meets() {
     // 1. The spelling is judged before the reason (both are at fault here).
     assert!(matches!(
         told("session:alpha", ""),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+        Err(MemoryError::InvalidSubject(_))
     ));
     // 1. The reason is judged before the thing is looked up (both are at fault here).
     assert!(matches!(
         told("person:maggie", ""),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+        Err(MemoryError::InvalidEntity(_))
     ));
     // A spelling that names no kind this process knows is left to the lookup.
     assert!(matches!(
         told("not a handle", "why"),
-        Err(EntityRefusal::Unknown(..))
+        Err(MemoryError::UnknownEntity { .. })
     ));
     // 2. A name nothing holds.
     assert!(matches!(
         told("person:maggie", "why"),
-        Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
+        Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "person:maggie"
     ));
     // 2. A record the build supplies has no row to archive.
     assert_eq!(
         told("view:loops", "why"),
-        Err(EntityRefusal::Supplied("view:loops".into()))
+        Err(MemoryError::SuppliedHandle {
+            attempted: "view:loops".into()
+        })
     );
     // 2. A thing folded into another names where it went.
     assert_eq!(
         told("person:lisa", "why"),
-        Err(EntityRefusal::AlreadyMerged {
+        Err(MemoryError::AlreadyMerged {
             attempted: "person:lisa".into(),
             into: "person:homer".into(),
         })
@@ -144,7 +146,9 @@ fn an_archive_is_refused_by_the_first_guard_it_meets() {
     let again = prepare_archive(&archived_world(), &archive("person:marge", "why"), at());
     assert_eq!(
         again,
-        Err(EntityRefusal::AlreadyArchived("person:marge".into()))
+        Err(MemoryError::AlreadyArchived {
+            attempted: "person:marge".into()
+        })
     );
 }
 
@@ -153,23 +157,27 @@ fn a_restore_is_refused_by_the_first_guard_it_meets() {
     let state = world();
     assert!(matches!(
         prepare_restore(&state, "session:alpha", &bot()),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+        Err(MemoryError::InvalidSubject(_))
     ));
     assert_eq!(
         prepare_restore(&state, "view:loops", &bot()),
-        Err(EntityRefusal::Supplied("view:loops".into()))
+        Err(MemoryError::SuppliedHandle {
+            attempted: "view:loops".into()
+        })
     );
     assert!(matches!(
         prepare_restore(&state, "person:maggie", &bot()),
-        Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
+        Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "person:maggie"
     ));
     assert!(matches!(
         prepare_restore(&state, "person:lisa", &bot()),
-        Err(EntityRefusal::AlreadyMerged { into, .. }) if into == "person:homer"
+        Err(MemoryError::AlreadyMerged { into, .. }) if into == "person:homer"
     ));
     assert_eq!(
         prepare_restore(&state, "person:marge", &bot()),
-        Err(EntityRefusal::NotArchived("person:marge".into()))
+        Err(MemoryError::NotArchived {
+            attempted: "person:marge".into()
+        })
     );
 }
 
@@ -181,7 +189,7 @@ fn a_restore_at_a_supplied_handle_is_refused_and_writes_nothing() {
         .map(|(events, _)| events)
         .expect_err("a supplied record has no row to restore");
     assert!(matches!(
-        refusal.error(),
+        refusal,
         MemoryError::SuppliedHandle { attempted } if attempted == "view:loops"
     ));
 }
@@ -276,7 +284,7 @@ fn numbered_world() -> State {
 fn a_former_handle_is_refused_and_a_held_number_names_its_member() {
     assert!(matches!(
         prepare_archive(&world(), &archive("person:milhouse", "why"), at()),
-        Err(EntityRefusal::Unknown(name, _)) if name == "person:milhouse"
+        Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "person:milhouse"
     ));
     // The control: the handle the same thing wears now is written, so the refusal above is
     // about the spelling and not about the thing.
@@ -296,7 +304,7 @@ fn a_former_handle_is_refused_and_a_held_number_names_its_member() {
     ));
     assert!(matches!(
         prepare_archive(&numbered, &archive("person:marge/8", "why"), at()),
-        Err(EntityRefusal::Unknown(name, _)) if name == "person:marge/8"
+        Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "person:marge/8"
     ));
 }
 
@@ -315,16 +323,16 @@ fn a_replacement_of_prose_is_refused_by_the_first_guard_it_meets() {
     let state = world();
     assert!(matches!(
         prepare_set_prose(&state, &prose("session:alpha", "words")),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+        Err(MemoryError::InvalidSubject(_))
     ));
     // The words are judged before the thing is looked up.
     assert!(matches!(
         prepare_set_prose(&state, &prose("person:maggie", "   ")),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+        Err(MemoryError::InvalidEntity(_))
     ));
     assert!(matches!(
         prepare_set_prose(&state, &prose("person:maggie", "words")),
-        Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
+        Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "person:maggie"
     ));
     // A record the build supplies holds the operator's page on its supply identity
     // (rule 508), where the build's own page sits above it.
@@ -336,7 +344,7 @@ fn a_replacement_of_prose_is_refused_by_the_first_guard_it_meets() {
     ));
     assert!(matches!(
         prepare_set_prose(&state, &prose("person:lisa", "words")),
-        Err(EntityRefusal::AlreadyMerged { into, .. }) if into == "person:homer"
+        Err(MemoryError::AlreadyMerged { into, .. }) if into == "person:homer"
     ));
 }
 
@@ -377,19 +385,19 @@ fn an_edit_of_labels_is_refused_by_the_first_guard_it_meets() {
     };
     assert!(matches!(
         edit("session:alpha", &rename_to("Alpha")),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+        Err(MemoryError::InvalidSubject(_))
     ));
     assert!(matches!(
         edit("person:maggie", &rename_to("Maggie")),
-        Err(EntityRefusal::Unknown(name, _)) if name == "person:maggie"
+        Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "person:maggie"
     ));
     assert!(matches!(
         edit("view:loops", &rename_to("Loops")),
-        Err(EntityRefusal::Unknown(name, _)) if name == "view:loops"
+        Err(MemoryError::UnknownEntity { attempted: name, nearest: _ }) if name == "view:loops"
     ));
     assert!(matches!(
         edit("person:lisa", &rename_to("Lisa")),
-        Err(EntityRefusal::AlreadyMerged { into, .. }) if into == "person:homer"
+        Err(MemoryError::AlreadyMerged { into, .. }) if into == "person:homer"
     ));
     // The write guard is asked before the patch is validated: a name that collides
     // with another thing's is blocked even though the same patch carries a crm
@@ -401,12 +409,12 @@ fn an_edit_of_labels_is_refused_by_the_first_guard_it_meets() {
     };
     assert!(matches!(
         edit("person:marge", &colliding_and_malformed),
-        Err(EntityRefusal::Blocked { attempted, .. }) if attempted == "person:marge"
+        Err(MemoryError::Blocked { attempted, .. }) if attempted.as_str() == "person:marge"
     ));
     // A label that collides with nothing and is too long is the patch's fault.
     assert!(matches!(
         edit("person:marge", &rename_to(&"Q".repeat(201))),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+        Err(MemoryError::InvalidEntity(_))
     ));
 }
 
@@ -434,7 +442,7 @@ fn an_edit_of_labels_rewrites_only_what_it_names() {
     assert!(entity_named(&state, "person:marge").is_ok());
     assert!(matches!(
         entity_named(&state, "person:maggie"),
-        Err(EntityRefusal::Unknown(..))
+        Err(MemoryError::UnknownEntity { .. })
     ));
 }
 
@@ -443,8 +451,10 @@ fn an_edit_of_labels_rewrites_only_what_it_names() {
 #[test]
 fn a_miss_on_a_held_number_offers_the_numbers_the_collection_holds() {
     let numbered = numbered_world();
-    let Err(EntityRefusal::Unknown(asked, offered)) =
-        prepare_archive(&numbered, &archive("person:marge/8", "why"), at())
+    let Err(MemoryError::UnknownEntity {
+        attempted: asked,
+        nearest: offered,
+    }) = prepare_archive(&numbered, &archive("person:marge/8", "why"), at())
     else {
         panic!("a number nobody holds is a miss");
     };
@@ -474,16 +484,16 @@ fn a_creation_is_refused_by_the_first_guard_it_meets() {
     // and also collides with nothing, and a rhythm names no parent.
     assert!(matches!(
         told(&new_entity("person:nelson", "")),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+        Err(MemoryError::InvalidEntity(_))
     ));
     assert!(matches!(
         told(&new_entity("rhythm:beta", "Chores")),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+        Err(MemoryError::InvalidEntity(_))
     ));
     // 1. A handle no verb may write.
     assert!(matches!(
         told(&new_entity("session:alpha", "Alpha")),
-        Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
+        Err(MemoryError::InvalidSubject(_))
     ));
     // 2. An exact handle is a block that nothing lifts, even with a parent that
     // does not exist (the labels are screened before the parent is asked).
@@ -491,19 +501,19 @@ fn a_creation_is_refused_by_the_first_guard_it_meets() {
     taken.parent = Some(crate::memory::EntityId("person:maggie".into()));
     assert!(matches!(
         told(&taken),
-        Err(EntityRefusal::Blocked { attempted, .. }) if attempted == "person:marge"
+        Err(MemoryError::Blocked { attempted, .. }) if attempted.as_str() == "person:marge"
     ));
     // 2. A name another thing wears is a block naming it.
     assert!(matches!(
         told(&new_entity("person:nelson", "Homer")),
-        Err(EntityRefusal::Blocked { attempted, .. }) if attempted == "person:nelson"
+        Err(MemoryError::Blocked { attempted, .. }) if attempted.as_str() == "person:nelson"
     ));
     // 3. A parent nothing holds is a block naming the parent.
     let mut orphan = new_entity("person:nelson", "Nelson");
     orphan.parent = Some(crate::memory::EntityId("person:maggie".into()));
     assert!(matches!(
         told(&orphan),
-        Err(EntityRefusal::Blocked { attempted, .. }) if attempted == "person:maggie"
+        Err(MemoryError::Blocked { attempted, .. }) if attempted.as_str() == "person:maggie"
     ));
 }
 
@@ -542,15 +552,15 @@ fn a_creation_writes_the_object_and_binds_its_handle() {
 }
 
 /// The token a block would hand back.
-fn token_of(refusal: EntityRefusal) -> String {
-    let EntityRefusal::Blocked {
+fn token_of(refusal: MemoryError) -> String {
+    let MemoryError::Blocked {
         attempted,
         candidates,
     } = refusal
     else {
         panic!("a block: {refusal:?}");
     };
-    crate::memory::guard::override_token(&EntityId(attempted), &candidates)
+    crate::memory::guard::override_token(&attempted, &candidates)
 }
 
 /// **A refusal on the name alone is lifted by its token with a reason, and by
@@ -585,7 +595,7 @@ fn a_name_alone_block_needs_its_token_and_a_reason_at_both_writes() {
         prepare_update_entity(&state, "place:leftorium", &patch, &bot())
             .map(|(events, _)| events.len())
     };
-    type Write<'a> = &'a dyn Fn(Option<String>, Option<&str>) -> Result<usize, EntityRefusal>;
+    type Write<'a> = &'a dyn Fn(Option<String>, Option<&str>) -> Result<usize, MemoryError>;
     for write in [&create as Write, &relabel as Write] {
         let token = token_of(write(None, None).expect_err("the name is another kind's"));
         for (sent, reason) in [
@@ -595,7 +605,7 @@ fn a_name_alone_block_needs_its_token_and_a_reason_at_both_writes() {
             (None, Some("not that person")),
         ] {
             assert!(
-                matches!(write(sent, reason), Err(EntityRefusal::Blocked { .. })),
+                matches!(write(sent, reason), Err(MemoryError::Blocked { .. })),
                 "the reason {reason:?} beside that token does not lift the block"
             );
         }
@@ -623,7 +633,7 @@ fn a_colliding_label_is_lifted_by_its_own_token_alone() {
         let token = token_of(edit(None).expect_err("Homer is worn"));
         assert!(matches!(
             edit(Some("0000000000000000".into())),
-            Err(EntityRefusal::Blocked { .. })
+            Err(MemoryError::Blocked { .. })
         ));
         let entity = edit(Some(token)).expect("its own token lifts it");
         assert!(entity.name == "Homer" || entity.aliases == ["Homer"]);
@@ -646,8 +656,10 @@ fn a_source_patch_keeps_the_name_and_a_near_miss_is_named() {
         (entity.source.as_str(), entity.name.as_str()),
         ("crm-card", "Marge")
     );
-    let Err(EntityRefusal::Unknown(_, nearest)) =
-        prepare_update_entity(&state, "bot:marge", &patch, &bot())
+    let Err(MemoryError::UnknownEntity {
+        attempted: _,
+        nearest,
+    }) = prepare_update_entity(&state, "bot:marge", &patch, &bot())
     else {
         panic!("an unknown handle is a miss");
     };
@@ -673,10 +685,7 @@ fn a_creation_is_refused_for_a_parent_that_is_no_handle_or_is_itself() {
     };
     for parent in ["Some Project", "person:", "notakind:atlas", "person:Alpha"] {
         assert!(
-            matches!(
-                create(parent, None),
-                Err(EntityRefusal::Invalid(MemoryError::InvalidSubject(_)))
-            ),
+            matches!(create(parent, None), Err(MemoryError::InvalidSubject(_))),
             "{parent}"
         );
     }
@@ -684,7 +693,7 @@ fn a_creation_is_refused_for_a_parent_that_is_no_handle_or_is_itself() {
     assert!(
         matches!(
             &refused,
-            EntityRefusal::Blocked { candidates, .. }
+            MemoryError::Blocked { candidates, .. }
                 if candidates
                     .iter()
                     .any(|c| c.reason == crate::memory::guard::MatchReason::SelfParent)
@@ -693,7 +702,7 @@ fn a_creation_is_refused_for_a_parent_that_is_no_handle_or_is_itself() {
     );
     assert!(matches!(
         create("person:nelson", Some(token_of(refused))),
-        Err(EntityRefusal::Blocked { .. })
+        Err(MemoryError::Blocked { .. })
     ));
 }
 
@@ -740,7 +749,7 @@ fn a_page_with_the_facts_header_is_refused_and_a_mention_of_facts_is_not() {
         assert!(
             matches!(
                 prepare_set_prose(&state, &prose("person:marge", &forged)),
-                Err(EntityRefusal::Invalid(MemoryError::InvalidEntity(_)))
+                Err(MemoryError::InvalidEntity(_))
             ),
             "{forged:?}"
         );
@@ -767,11 +776,8 @@ fn bound_world(archived: bool) -> State {
     state
 }
 
-fn owned_by_alpha() -> EntityRefusal {
-    EntityRefusal::AppOwned {
-        attempted: "person:marge".into(),
-        app: "alpha".into(),
-    }
+fn owned_by_alpha() -> MemoryError {
+    super::app_owned(&EntityId("person:marge".into()), &app("alpha"))
 }
 
 /// **A bound object is written by its app alone, on every path that changes the
@@ -873,6 +879,8 @@ fn a_bound_object_tells_whose_it_is_before_what_state_it_is_in() {
             &Actor::App(app("alpha"))
         )
         .map(|(events, _)| events),
-        Err(EntityRefusal::NotArchived("person:marge".into()))
+        Err(MemoryError::NotArchived {
+            attempted: "person:marge".into()
+        })
     );
 }

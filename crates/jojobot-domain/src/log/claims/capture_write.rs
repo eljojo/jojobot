@@ -18,7 +18,7 @@ use jiff::Timestamp;
 
 use super::import::live;
 use super::job::{self, CaptureJob};
-use super::{CaptureRequest, ClaimEvent, Declined, Measures, Refusal, Route, State, prepare};
+use super::{CaptureRequest, ClaimEvent, Measures, Refusal, Route, State, prepare};
 use crate::log::projection::{FamilyImage, FamilyPort, FamilyView};
 use crate::log::{Event, RecordId, RunId};
 use crate::memory::{MemoryError, NewFact, types::DeclaredType};
@@ -134,8 +134,8 @@ pub fn stage(
         &State,
         &[DeclaredType],
     ) -> Result<(Vec<ClaimEvent>, jiff::civil::Date), Box<Refusal>>,
-) -> Result<Result<Staged, Declined>, MemoryError> {
-    let decided = view.view(|state| {
+) -> Result<Staged, MemoryError> {
+    let admitted = view.view(|state| {
         let declared = state.declared_types();
         match decide(state, &declared) {
             // **A write that changes the spec of a bot request carries its number
@@ -147,13 +147,9 @@ pub fn stage(
                 admitted.extend(numbers);
                 Ok(admitted)
             }
-            Err(refusal) => Err((*refusal).declined(state)),
+            Err(refusal) => Err((*refusal).error(state)),
         }
-    })?;
-    let admitted = match decided {
-        Ok(admitted) => admitted,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
+    })??;
     let events = admitted
         .into_iter()
         .map(|mut payload| {
@@ -172,7 +168,7 @@ pub fn stage(
             ..live(payload, at, None)
         })
         .collect();
-    Ok(Ok(Staged { events }))
+    Ok(Staged { events })
 }
 
 /// **The actor a decision files a write under.**
@@ -215,9 +211,9 @@ pub fn decide(
     view: &impl StateView,
     request: CaptureRequest,
     at: Timestamp,
-) -> Result<Result<Admission, Declined>, MemoryError> {
+) -> Result<Admission, MemoryError> {
     let actor = view.view(|state| actor_of(state, &request))?;
-    let staged = match stage(
+    let staged = stage(
         view,
         &actor,
         request.door.run.clone(),
@@ -228,15 +224,12 @@ pub fn decide(
                 request.draft.recorded_at,
             ))
         },
-    )? {
-        Ok(staged) => staged,
-        Err(declined) => return Ok(Err(declined)),
-    };
-    Ok(Ok(Admission {
+    )?;
+    Ok(Admission {
         record: request.record.clone(),
         request,
         events: staged.events,
-    }))
+    })
 }
 
 /// **The request to capture `fact` with the job its call carries**: the door is
@@ -286,7 +279,7 @@ pub async fn admit_fact(
     fact: &NewFact,
     job: &CaptureJob,
     at: Timestamp,
-) -> Result<Result<Admission, Declined>, MemoryError> {
+) -> Result<Admission, MemoryError> {
     let request = request_of_fact(view, fact, job, at).await?;
     decide(view, request, at)
 }

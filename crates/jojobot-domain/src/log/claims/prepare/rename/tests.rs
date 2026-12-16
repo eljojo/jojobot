@@ -3,7 +3,6 @@ use super::super::super::tests::{
 };
 use super::super::super::{ClaimEvent, KindId, State};
 use super::{RenameRequest, prepare_rename};
-use crate::log::claims::Declined;
 use crate::memory::types::DeclaredType;
 use crate::memory::{EntityId, MemoryError, marked_stored_handle};
 
@@ -287,7 +286,7 @@ fn a_bound_object_is_renamed_within_its_kind_and_never_out_of_it() {
 
 fn refused(state: &State, request: &RenameRequest) -> MemoryError {
     match prepare_rename(state, &[], request) {
-        Err(Declined::Refused(error)) => error,
+        Err(error) => error,
         other => panic!("expected a refusal, got {other:?}"),
     }
 }
@@ -500,7 +499,7 @@ fn a_rename_is_refused_for_each_fault_it_meets() {
     ));
     assert!(matches!(
         prepare_rename(&state, &[], &rename("person:homer", "person:lisa")),
-        Err(Declined::Blocked { attempted, .. }) if attempted == id("person:lisa")
+        Err(MemoryError::Blocked { attempted, .. }) if attempted == id("person:lisa")
     ));
     assert!(matches!(
         prepare_rename(
@@ -511,7 +510,7 @@ fn a_rename_is_refused_for_each_fault_it_meets() {
                 ..rename("person:homer", "person:bart")
             }
         ),
-        Err(Declined::Blocked { attempted, .. }) if attempted == id("project:alpha")
+        Err(MemoryError::Blocked { attempted, .. }) if attempted == id("project:alpha")
     ));
 }
 
@@ -575,7 +574,7 @@ fn a_same_handle_call_is_a_move_only_to_another_parent() {
                 ..rename("person:homer", "person:homer")
             }
         ),
-        Err(Declined::Blocked { attempted, .. }) if attempted == id("person:maggie")
+        Err(MemoryError::Blocked { attempted, .. }) if attempted == id("person:maggie")
     ));
 }
 
@@ -593,7 +592,7 @@ fn a_rename_refused_on_the_name_alone_needs_its_token_and_a_reason() {
         request.reason = reason.map(str::to_string);
         prepare_rename(&state, &[], &request)
     };
-    let Err(Declined::Blocked {
+    let Err(MemoryError::Blocked {
         attempted,
         candidates,
     }) = send(None, None)
@@ -607,7 +606,7 @@ fn a_rename_refused_on_the_name_alone_needs_its_token_and_a_reason() {
         (None, Some("not that person")),
     ] {
         assert!(
-            matches!(send(sent, reason), Err(Declined::Blocked { .. })),
+            matches!(send(sent, reason), Err(MemoryError::Blocked { .. })),
             "the reason {reason:?} beside that token does not lift the block"
         );
     }
@@ -738,7 +737,7 @@ fn a_survivor_is_renamed_without_an_override_and_never_near_misses_its_folded_si
         &[],
         &rename(heir, "person:contract-survives-other-later"),
     ) {
-        Err(Declined::Blocked { candidates, .. }) => {
+        Err(MemoryError::Blocked { candidates, .. }) => {
             assert!(
                 candidates
                     .iter()

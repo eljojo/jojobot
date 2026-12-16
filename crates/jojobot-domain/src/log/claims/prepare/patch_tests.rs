@@ -668,13 +668,13 @@ fn an_edit_into_a_room_is_weighed_when_a_thought_joins_or_comes_back() {
             continue;
         };
         let refused = answer.expect_err("a full room");
-        let super::Declined::Refused(MemoryError::RoomFull {
+        let MemoryError::RoomFull {
             live,
             capacity,
             aged_out,
             room,
             ..
-        }) = refused.declined(&state)
+        } = refused.error(&state)
         else {
             panic!("{held:?}: expected a full room");
         };
@@ -706,8 +706,8 @@ fn an_edit_whose_edge_object_nobody_holds_is_blocked_and_names_it() {
     };
     let refused = drawn("thing:sigma").expect_err("nothing holds the name");
     assert_eq!(
-        refused.declined(&state),
-        super::Declined::Blocked {
+        refused.error(&state),
+        MemoryError::Blocked {
             attempted: EntityId("thing:sigma".to_string()),
             candidates: Vec::new(),
         }
@@ -1638,7 +1638,6 @@ fn an_edit_naming_a_revision_is_taken_only_at_that_revision() {
 #[test]
 fn an_edit_of_an_address_that_names_nothing_says_which_half_is_missing() {
     use super::super::tests::apply;
-    use crate::log::claims::prepare::Declined;
 
     let mut state = world();
     for event in thing("thing:omega") {
@@ -1647,11 +1646,10 @@ fn an_edit_of_an_address_that_names_nothing_says_which_half_is_missing() {
     let declined = |address: &str| {
         prepare_patch(&state, &[], &request(address, reworded("x")))
             .expect_err("an address that names nothing is refused")
-            .declined(&state)
+            .error(&state)
     };
 
-    let Declined::Refused(MemoryError::UnknownFact { nearest, .. }) = declined("thing:alpha#f999")
-    else {
+    let MemoryError::UnknownFact { nearest, .. } = declined("thing:alpha#f999") else {
         panic!("a real thing with no such claim is a claim miss");
     };
     assert!(
@@ -1659,8 +1657,7 @@ fn an_edit_of_an_address_that_names_nothing_says_which_half_is_missing() {
         "{nearest:?}"
     );
 
-    let Declined::Refused(error @ MemoryError::UnknownFact { .. }) = declined("thing:omega#f1")
-    else {
+    let error @ MemoryError::UnknownFact { .. } = declined("thing:omega#f1") else {
         panic!("a real thing with no claims is a claim miss");
     };
     assert!(
@@ -1669,9 +1666,7 @@ fn an_edit_of_an_address_that_names_nothing_says_which_half_is_missing() {
     );
     assert!(!error.to_string().trim_end().ends_with(':'), "{error}");
 
-    let Declined::Refused(MemoryError::UnknownEntity { nearest, .. }) =
-        declined("thing:alpha-beta#f1")
-    else {
+    let MemoryError::UnknownEntity { nearest, .. } = declined("thing:alpha-beta#f1") else {
         panic!("a handle that names nothing is a thing miss");
     };
     assert!(
@@ -1811,10 +1806,7 @@ fn an_address_on_a_folded_thing_that_names_no_claim_says_where_it_went() {
             "a live thing with no such claim is a claim miss, retraction {retraction}"
         );
         assert!(
-            matches!(
-                refused.declined(&state),
-                crate::log::claims::Declined::Refused(MemoryError::UnknownFact { .. })
-            ),
+            matches!(refused.error(&state), MemoryError::UnknownFact { .. }),
             "and it reaches the caller as an unknown fact, retraction {retraction}"
         );
     }

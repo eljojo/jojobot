@@ -47,7 +47,6 @@ use crate::memory::{
     self, Edge, EdgeShape, EntityId, FactStatus, MemoryError, Provenance, Standing, WriteClass,
     receipt::Receipt, types::DeclaredType,
 };
-pub use declined::Declined;
 pub use limits::{BootFloor, ClaimSize, Measures};
 pub use merge::{MergePlan, MergeRequest, merge_staged_events, prepare_merge};
 pub use patch::{PatchRequest, prepare_after_edit, prepare_patch, prepare_patch_sized};

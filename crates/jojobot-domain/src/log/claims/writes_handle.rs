@@ -6,7 +6,7 @@
 //!
 //! **A verb has one body.** [`Writes::run`] enters it through the writer's queue and tells
 //! the layers that follow the log how it ended. A refusal leaves a body by `?` as a
-//! [`Declined`]; a block is an answer, so [`Writes::guarded`] makes it one.
+//! [`MemoryError`]; a block is an answer, so [`Writes::guarded`] makes it one.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -26,7 +26,7 @@ use super::lease_home::{LeaseHome, after_append, check_claim, renew_in_place, re
 use super::patch_write;
 use super::type_change::{self, FoldOverride, TypeDeclaration};
 use super::{
-    ClaimEvent, Declined, MergeRequest, RenameInputs, RenameRequest, State, job, prepare_merge,
+    ClaimEvent, MergeRequest, RenameInputs, RenameRequest, State, job, prepare_merge,
     prepare_rename,
 };
 use crate::clock::Clock;
@@ -77,31 +77,39 @@ const KEY_LEN: usize = 6;
 const KEY_ATTEMPTS: usize = 64;
 
 /// What a verb answers: a block is an answer, and any other refusal is an error.
-fn answered<T>(decided: Result<T, Declined>) -> Result<Guarded<T>, MemoryError> {
+fn answered<T>(decided: Result<T, MemoryError>) -> Result<Guarded<T>, MemoryError> {
     match decided {
         Ok(written) => Ok(Guarded::Written(written)),
-        Err(Declined::Blocked {
+        Err(MemoryError::Blocked {
             attempted,
             candidates,
         }) => Ok(Guarded::Blocked {
             attempted,
             candidates,
         }),
-        Err(Declined::Refused(error)) => Err(error),
+        Err(error) => Err(error),
     }
 }
 
 /// [`answered`] the other way, so a body leaves by `?` at a step that blocks.
-fn unblocked<T>(guarded: Guarded<T>) -> Result<T, Declined> {
+fn unblocked<T>(guarded: Guarded<T>) -> Result<T, MemoryError> {
     match guarded {
         Guarded::Written(written) => Ok(written),
         Guarded::Blocked {
             attempted,
             candidates,
-        } => Err(Declined::Blocked {
+        } => Err(MemoryError::Blocked {
             attempted,
             candidates,
         }),
+    }
+}
+
+/// What a step that no name may block is refused with, when a name blocks it.
+fn if_blocked(error: MemoryError, refused: impl FnOnce(EntityId) -> MemoryError) -> MemoryError {
+    match error {
+        MemoryError::Blocked { attempted, .. } => refused(attempted),
+        error => error,
     }
 }
 
@@ -188,8 +196,8 @@ impl Batch {
         &mut self,
         claim: &NewFact,
         job: &job::CaptureJob,
-    ) -> Result<super::RecordId, Declined> {
-        let admitted = admit_fact(&self.working, claim, job, self.at).await??;
+    ) -> Result<super::RecordId, MemoryError> {
+        let admitted = admit_fact(&self.working, claim, job, self.at).await?;
         self.stage(admitted.events);
         Ok(admitted.record)
     }
@@ -249,7 +257,7 @@ impl Writes {
     /// [`Self::run`], for a verb that a name the guard does not know can block.
     fn guarded<T: Send + 'static>(
         &self,
-        work: impl Future<Output = Result<T, Declined>> + Send + 'static,
+        work: impl Future<Output = Result<T, MemoryError>> + Send + 'static,
     ) -> impl Future<Output = Result<Guarded<T>, MemoryError>> + Send {
         let work = Box::pin(work);
         self.run(async move { answered(work.await) })
@@ -382,11 +390,11 @@ impl Writes {
         kinds: &memory::kinds::KindSet,
         fact: NewFact,
         at: jiff::Timestamp,
-    ) -> Result<Admission, Declined> {
+    ) -> Result<Admission, MemoryError> {
         memory::validate_new_fact_in(kinds, &fact)?;
         let (fact, _) = unblocked(Box::pin(mention::prepare_fact(self, fact)).await?)?;
         let job = job::current().unwrap_or_else(|| jobless_job(&jobless_actor(&fact)));
-        let admitted = Box::pin(admit_fact(view, &fact, &job, at)).await??;
+        let admitted = Box::pin(admit_fact(view, &fact, &job, at)).await?;
         if let Some(home) = &self.lease_home {
             check_claim(home.as_ref(), view, &fact.subject, &fact.fields).await?;
         }
@@ -395,7 +403,7 @@ impl Writes {
 
     /// **A claim captured as one append.** The keys that carry the operator's name are
     /// refused to a caller before this; the edit of a supplied record writes them.
-    async fn captured(&self, fact: NewFact) -> Result<Fact, Declined> {
+    async fn captured(&self, fact: NewFact) -> Result<Fact, MemoryError> {
         self.settled().await?;
         let at = self.clock().now();
         let kinds = self.kinds()?;
@@ -431,7 +439,7 @@ impl Writes {
         handle: &EntityId,
         patch: &EntityPatch,
         claim: Option<NewFact>,
-    ) -> Result<Option<(Entity, Option<Fact>)>, Declined> {
+    ) -> Result<Option<(Entity, Option<Fact>)>, MemoryError> {
         if !patch.edits_a_label()
             && let Some(claim) = claim.clone()
             && self.read(|state| is_supplied_handle(state, handle.as_str()))?
@@ -623,8 +631,7 @@ impl Writes {
                 return Err(MemoryError::InvalidFact(format!(
                     "the claim is about {}, and the thing being edited is {handle}",
                     claim.subject
-                ))
-                .into());
+                )));
             }
             memory::validate_new_fact_in(&kinds, &claim)?;
             let overlay = me.overlay_write(&handle, &patch, Some(claim.clone()));
@@ -705,19 +712,18 @@ impl Writes {
                 let held = held.as_deref();
                 let claim = memory::rename_reason::claim(&to, &name, held, reason, date, session);
                 let job = jobless_job(&jobless_actor(&claim));
-                match Box::pin(batch.admit(&claim, &job)).await {
-                    Err(Declined::Blocked { .. }) => {
-                        return Err(MemoryError::InvalidFact(
+                let kept = Box::pin(batch.admit(&claim, &job)).await;
+                kept.map_err(|error| {
+                    if_blocked(error, |_| {
+                        MemoryError::InvalidFact(
                             "the claim that keeps the reason was blocked".into(),
                         )
-                        .into());
-                    }
-                    kept => kept?,
-                };
+                    })
+                })?;
             }
             me.commit(&batch.events, at, handle_landed(&to), None)
                 .await?;
-            Ok(me.read(|state| entity_named(state, to.as_str()))??)
+            me.read(|state| entity_named(state, to.as_str()))?
         })
         .await
     }
@@ -791,15 +797,14 @@ impl Writes {
             let mut fact = None;
             if let Some(claim) = &claim {
                 let job = jobless_job(&jobless_actor(claim));
-                let record = match Box::pin(batch.admit(claim, &job)).await {
-                    Ok(record) => record,
-                    Err(Declined::Blocked { attempted, .. }) => {
-                        return Err(MemoryError::InvalidFact(format!(
+                let record = Box::pin(batch.admit(claim, &job)).await;
+                let record = record.map_err(|error| {
+                    if_blocked(error, |attempted| {
+                        MemoryError::InvalidFact(format!(
                             "the claim that records the restore of {attempted} was blocked"
-                        )));
-                    }
-                    Err(Declined::Refused(error)) => return Err(error),
-                };
+                        ))
+                    })
+                })?;
                 let made = batch.fact(&record)?;
                 let address = json_text(&made.address().to_string());
                 landed.push_str(&format!(",\"address\":{address}"));
@@ -942,15 +947,7 @@ fn merge_decided(
     session: Option<String>,
     at: jiff::Timestamp,
 ) -> Result<(super::MergePlan, Vec<Event<ClaimEvent>>), MemoryError> {
-    let plan =
-        prepare_merge(state, &state.declared_types(), request).map_err(
-            |declined| match declined {
-                Declined::Refused(refused) => refused,
-                blocked => MemoryError::Store(format!(
-                    "a merge was blocked, which no merge is: {blocked:?}"
-                )),
-            },
-        )?;
+    let plan = prepare_merge(state, &state.declared_types(), request)?;
     let staged = super::merge_staged_events(state, &plan, request, at)?;
     let caller = state.resolve(request.caller.as_str());
     let actor = caller.map_or_else(
@@ -1015,9 +1012,9 @@ impl Writes {
                 memory::owned::refuse_overlay_keys(fact.fields.keys())?;
             }
             if job::current().is_none() {
-                return Err(
-                    MemoryError::Store("a capture group has no admission job".into()).into(),
-                );
+                return Err(MemoryError::Store(
+                    "a capture group has no admission job".into(),
+                ));
             }
             me.settled().await?;
             let (kinds, at) = (me.kinds()?, me.clock().now());
@@ -1090,7 +1087,7 @@ impl Writes {
                 && memory::role_named_by(&address.home).is_some())
             .then(|| patch.fields.clone());
             let request = patch_write::request_of(&address, patch, &caller, runs);
-            let patched = patch_write::admit_patch(&me.lent(), request, at)??;
+            let patched = patch_write::admit_patch(&me.lent(), request, at)?;
             if let (Some(home), Some(fields)) = (&me.lease_home, &heartbeat_fields) {
                 check_claim(home.as_ref(), &me.lent(), &address.home, fields).await?;
             }
@@ -1120,15 +1117,15 @@ impl Writes {
         let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
         let (reason, session) = (reason.map(str::to_string), session.map(str::to_string));
         self.run(async move {
-            match answered(
-                me.retracted(address, reason, date, caller, session, None)
-                    .await,
-            )? {
-                Guarded::Written((taken_back, _)) => Ok(taken_back),
-                Guarded::Blocked { .. } => Err(MemoryError::Store(
-                    "a retraction with no companion claim was blocked".to_string(),
-                )),
-            }
+            let retracted = me.retracted(address, reason, date, caller, session, None);
+            let (taken_back, _) = retracted.await.map_err(|error| {
+                if_blocked(error, |_| {
+                    MemoryError::Store(
+                        "a retraction with no companion claim was blocked".to_string(),
+                    )
+                })
+            })?;
+            Ok(taken_back)
         })
         .await
     }
@@ -1169,7 +1166,7 @@ impl Writes {
         caller: EntityId,
         session: Option<String>,
         claim: Option<NewFact>,
-    ) -> Result<(Retraction, Option<Fact>), Declined> {
+    ) -> Result<(Retraction, Option<Fact>), MemoryError> {
         let archive = FactPatch {
             status: Some(memory::FactStatus::Archived),
             session,
@@ -1198,7 +1195,7 @@ impl Writes {
         let retraction = Some((reason.as_deref(), date));
         let (lent, claim) = (self.lent(), claim.as_ref());
         let decided = patch_write::admit_act(&lent, request, retraction, claim, &job, at);
-        let landed = Box::pin(decided).await??;
+        let landed = Box::pin(decided).await?;
         let taken_back = format!("{{\"address\":{}}}", json_text(&address.to_string()));
         self.commit(&landed.staged.events, at, taken_back, None)
             .await?;
@@ -1243,17 +1240,12 @@ impl Writes {
             me.settled().await?;
             memory::validate_new_fact_in(&me.kinds()?, &event.first)?;
             for _ in 0..APP_ATTEMPTS {
-                return match answered(Box::pin(me.app_event_once(&event)).await) {
+                return match Box::pin(me.app_event_once(&event)).await {
                     Err(MemoryError::Conflict) => continue,
-                    Err(refused) => Err(refused),
-                    Ok(Guarded::Written(outcome)) => Ok(outcome),
-                    Ok(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    }) => Ok(AppOutcome::Landed(Box::new(Guarded::Blocked {
-                        attempted,
-                        candidates,
-                    }))),
+                    Err(blocked @ MemoryError::Blocked { .. }) => {
+                        Ok(AppOutcome::Landed(Box::new(answered(Err(blocked))?)))
+                    }
+                    outcome => outcome,
                 };
             }
             Err(MemoryError::Conflict)
@@ -1266,7 +1258,7 @@ impl Writes {
     async fn app_event_once(
         &self,
         event: &crate::app::AppEvent,
-    ) -> Result<crate::app::AppOutcome, Declined> {
+    ) -> Result<crate::app::AppOutcome, MemoryError> {
         use crate::app::AppOutcome;
         use crate::request::events::{AppAttempt, AppKey, LedgerEvent};
         self.settled().await?;

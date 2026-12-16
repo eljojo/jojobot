@@ -13,8 +13,8 @@ use jojobot_domain::actor::Actor;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::job::{CaptureJob, within};
 use jojobot_domain::log::claims::{
-    BootFloor, CaptureRequest, ClaimBody, ClaimEvent, ClaimSize, Declined, Door, Draft, KindId,
-    Measures, ObjectBody, Route,
+    BootFloor, CaptureRequest, ClaimBody, ClaimEvent, ClaimSize, Door, Draft, KindId, Measures,
+    ObjectBody, Route,
 };
 use jojobot_domain::log::{Event, ObjectId, Position, RecordId, RunId};
 use jojobot_domain::memory::{
@@ -36,7 +36,7 @@ async fn admit(
     build: Build<'_>,
     measure: ClaimsMeasure<'_>,
     at: Timestamp,
-) -> Result<Result<Admission, Declined>, MemoryError> {
+) -> Result<Admission, MemoryError> {
     let port = SeamPort(seam.clone());
     port.settle().await?;
     let request = capture_write::request_of(
@@ -47,12 +47,10 @@ async fn admit(
         at,
     )
     .await?;
-    let decided = capture_write::decide(&Lent(&port), request, at)?;
-    if let Ok(admitted) = &decided {
-        port.submit(None, Seam::members(Vec::new(), admitted.events.clone()), at)
-            .await?;
-    }
-    Ok(decided)
+    let admitted = capture_write::decide(&Lent(&port), request, at)?;
+    port.submit(None, Seam::members(Vec::new(), admitted.events.clone()), at)
+        .await?;
+    Ok(admitted)
 }
 
 fn at() -> Timestamp {
@@ -266,7 +264,7 @@ async fn capture_once(
     subject: &'static str,
     record: &'static str,
     saw: Arc<Mutex<Vec<bool>>>,
-) -> Result<Admission, Declined> {
+) -> Result<Admission, MemoryError> {
     let pool = pool.clone();
     writer
         .run(async move {
@@ -284,7 +282,6 @@ async fn capture_once(
                 at(),
             )
             .await
-            .unwrap()
         })
         .await
 }
@@ -617,7 +614,6 @@ async fn the_request_a_measure_sees_carries_the_moment_of_the_write() {
                 at(),
             )
             .await
-            .unwrap()
             .expect("the capture is admitted");
         })
         .await;
@@ -961,16 +957,14 @@ async fn a_write_that_could_be_a_thought_carries_the_bots_of_the_runs_behind_it(
                     Box::new(|_, _| fits()),
                     at(),
                 )
-                .await
-                .unwrap();
+                .await;
                 let thought = admit(
                     &seam,
                     Box::new(move |_, _| Ok(thought)),
                     Box::new(|_, _| fits()),
                     at(),
                 )
-                .await
-                .unwrap();
+                .await;
                 (plain, thought)
             })
             .await

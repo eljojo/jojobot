@@ -639,8 +639,8 @@ mod tests {
     /// handle nothing supplies each take their own answer.
     #[test]
     fn an_edit_of_a_supplied_record_decides_the_overlay() {
-        use crate::log::claims::entity_write::{EntityRefusal, prepare_overlay_edit};
-        use crate::memory::EntityPatch;
+        use crate::log::claims::entity_write::prepare_overlay_edit;
+        use crate::memory::{EntityPatch, MemoryError};
         let (handle, supplied) = loops();
         let state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
         let patch = EntityPatch {
@@ -666,11 +666,11 @@ mod tests {
         };
         assert!(matches!(
             prepare_overlay_edit(&state, handle.as_str(), &source),
-            Err(EntityRefusal::Blocked { ref candidates, .. }) if candidates[0].handle == handle
+            Err(MemoryError::Blocked { ref candidates, .. }) if candidates[0].handle == handle
         ));
         assert!(matches!(
             prepare_overlay_edit(&state, handle.as_str(), &EntityPatch::default()),
-            Err(EntityRefusal::Blocked { .. })
+            Err(MemoryError::Blocked { .. })
         ));
         assert!(matches!(
             prepare_overlay_edit(&state, "person:milhouse", &patch),
@@ -766,7 +766,7 @@ mod tests {
     /// refused** wherever the build supplies a page.
     #[test]
     fn a_page_repeating_the_shipped_page_is_refused() {
-        use crate::log::claims::entity_write::{EntityRefusal, ProseRequest, prepare_set_prose};
+        use crate::log::claims::entity_write::{ProseRequest, prepare_set_prose};
         use crate::log::claims::tests::{body, object};
         let (handle, _) = loops();
         let shipped = "Cadence of every loop.\n\nRead the board first.";
@@ -794,12 +794,7 @@ mod tests {
         };
         let repeated = prepare_set_prose(&state, &request(shipped));
         assert!(
-            matches!(
-                repeated,
-                Err(EntityRefusal::Invalid(
-                    crate::memory::MemoryError::RepeatsShipped
-                ))
-            ),
+            matches!(repeated, Err(crate::memory::MemoryError::RepeatsShipped)),
             "{repeated:?}"
         );
         assert!(prepare_set_prose(&state, &request("Mine, and different.")).is_ok());
@@ -1136,7 +1131,7 @@ mod tests {
     #[test]
     fn a_page_set_on_a_supplied_record_lands_on_its_supply_identity() {
         use crate::actor::Actor;
-        use crate::log::claims::entity_write::{EntityRefusal, ProseRequest, prepare_set_prose};
+        use crate::log::claims::entity_write::{ProseRequest, prepare_set_prose};
         let (handle, mut supplied) = loops();
         supplied.extend(vec![Provision::prose(handle.clone(), "Cadence.")]);
         let mut state = State::replay(&reconcile(&State::default(), &supplied, the_day()));
@@ -1165,9 +1160,7 @@ mod tests {
         assert!(
             matches!(
                 prepare_set_prose(&state, &request(&doc.prose)),
-                Err(EntityRefusal::Invalid(
-                    crate::memory::MemoryError::RepeatsShipped
-                ))
+                Err(crate::memory::MemoryError::RepeatsShipped)
             ),
             "writing back the whole served page is refused"
         );

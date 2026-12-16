@@ -18,7 +18,7 @@ use super::super::{
     ClaimBody, ClaimEvent, FieldValue, KeyId, MovedRecord, MovedWrite, ObjectId, State, emit,
 };
 use super::chart::Chart;
-use super::{Declined, candidates, limits};
+use super::{candidates, limits};
 use crate::log::RecordId;
 use crate::memory::merge::{self, MergeReads, ServedWrite, SideRefusal, SurvivorRoom};
 use crate::memory::numbered::{Change, Reach};
@@ -254,21 +254,21 @@ pub fn prepare_merge(
     state: &State,
     declared: &[DeclaredType],
     request: &MergeRequest,
-) -> Result<MergePlan, Declined> {
+) -> Result<MergePlan, MemoryError> {
     let (folded, survivor) = (&request.folded, &request.survivor);
     let kinds = state.kind_set();
-    memory::validate_write_subject_in(&kinds, folded).map_err(Declined::Refused)?;
-    memory::validate_write_subject_in(&kinds, survivor).map_err(Declined::Refused)?;
+    memory::validate_write_subject_in(&kinds, folded)?;
+    memory::validate_write_subject_in(&kinds, survivor)?;
     let chart = Chart::new(state, declared, &request.runs);
     for side in [folded, survivor] {
         if let Some(refused) = chart.refuses_role_change(side, &request.caller, "merge it", true) {
-            return Err(Declined::Refused(refused));
+            return Err(refused);
         }
     }
     if folded == survivor {
-        return Err(Declined::Refused(MemoryError::NothingToMerge {
+        return Err(MemoryError::NothingToMerge {
             attempted: folded.to_string(),
-        }));
+        });
     }
     // **Rows only**: a fold marks a stored row, and a record the build supplies
     // has none to mark.
@@ -285,28 +285,25 @@ pub fn prepare_merge(
             } else {
                 candidates::of(state, &side.0)
             };
-            return Err(Declined::Refused(merge::missing_side(
-                &side, supplied, nearest,
-            )));
+            return Err(merge::missing_side(&side, supplied, nearest));
         }
-        Some(SideRefusal::Refused(refused)) => return Err(Declined::Refused(refused)),
+        Some(SideRefusal::Refused(refused)) => return Err(refused),
         None => {}
     }
     if let Some(refused) =
         memory::document::refuses_a_merge_of_a_document_and_a_thing(folded, survivor)
     {
-        return Err(Declined::Refused(refused));
+        return Err(refused);
     }
-    memory::merge_account(folded, survivor, request.reason.as_deref(), request.day)
-        .map_err(Declined::Refused)?;
+    memory::merge_account(folded, survivor, request.reason.as_deref(), request.day)?;
     let (Some(folded_object), Some(survivor_object)) = (
         state.address_object(&folded.0).cloned(),
         state.address_object(&survivor.0).cloned(),
     ) else {
-        return Err(Declined::Refused(MemoryError::UnknownEntity {
+        return Err(MemoryError::UnknownEntity {
             attempted: folded.to_string(),
             nearest: Vec::new(),
-        }));
+        });
     };
     merge::refuses_merge_guards(
         &merge::Fold {
@@ -323,8 +320,7 @@ pub fn prepare_merge(
             folded_object: &folded_object,
             survivor_object: &survivor_object,
         },
-    )
-    .map_err(Declined::Refused)?;
+    )?;
     // **The place of the folded records is decided before the writes are placed**, and
     // refused only after the merge has been judged: a merge that breaks a rule is
     // told that rule and not the place of a section.
@@ -332,8 +328,8 @@ pub fn prepare_merge(
     let placement = place_the_folded_records(state, declared, &first, folded);
     // The merge is judged over the State its event leaves, and the writes the
     // placement appends are not in that State yet.
-    refuses_what_the_merge_leaves(state, declared, &first).map_err(Declined::Refused)?;
-    let (placed, ticks) = placement.map_err(Declined::Refused)?;
+    refuses_what_the_merge_leaves(state, declared, &first)?;
+    let (placed, ticks) = placement?;
     let mut plan = plan_of(
         state,
         &folded_object,

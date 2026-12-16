@@ -10,32 +10,14 @@ use crate::log::RecordId;
 use crate::memory::guard::EntityMatch;
 use crate::memory::{EntityId, Fact, MemoryError};
 
-/// What a refused capture is answered.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Declined {
-    /// A name nothing holds, and the names it resembles: no write happened.
-    Blocked {
-        attempted: EntityId,
-        candidates: Vec<EntityMatch>,
-    },
-    /// Any other refusal, as the error the caller reads.
-    Refused(MemoryError),
-}
-
-impl From<MemoryError> for Declined {
-    fn from(error: MemoryError) -> Self {
-        Declined::Refused(error)
-    }
-}
-
 impl Refusal {
     /// This refusal as the caller is answered, with the facts and names it
     /// carries read from `state`.
-    pub fn declined(self, state: &State) -> Declined {
+    pub fn error(self, state: &State) -> MemoryError {
         let facts = |records: &[RecordId]| -> Vec<Fact> {
             records.iter().filter_map(|id| state.fact(id)).collect()
         };
-        let blocked = |name: String, candidates: Vec<EntityMatch>| Declined::Blocked {
+        let blocked = |name: String, candidates: Vec<EntityMatch>| MemoryError::Blocked {
             attempted: EntityId(name),
             candidates,
         };
@@ -55,10 +37,10 @@ impl Refusal {
             Refusal::UnknownSourceHome(address) => {
                 let home = address.split('#').next().unwrap_or(&address).to_string();
                 let nearest = candidates::of(state, &home);
-                Declined::Refused(MemoryError::UnknownEntity {
+                MemoryError::UnknownEntity {
                     attempted: home,
                     nearest,
-                })
+                }
             }
             Refusal::UnknownSourceClaim(address) => {
                 let home = address.split('#').next().unwrap_or(&address);
@@ -73,32 +55,26 @@ impl Refusal {
                             .collect()
                     })
                     .unwrap_or_default();
-                Declined::Refused(MemoryError::UnknownFact {
+                MemoryError::UnknownFact {
                     attempted: address,
                     nearest,
-                })
+                }
             }
-            Refusal::OwnedKeyWritten { subject, key } => {
-                Declined::Refused(MemoryError::InvalidFact(format!(
-                    "'{key}' on {subject} belongs to the app the thing is bound to, and only \
+            Refusal::OwnedKeyWritten { subject, key } => MemoryError::InvalidFact(format!(
+                "'{key}' on {subject} belongs to the app the thing is bound to, and only \
                      that app writes it"
-                )))
-            }
-            Refusal::OwnerRevoked { subject, key } => {
-                Declined::Refused(MemoryError::InvalidFact(format!(
-                    "'{key}' on {subject} belongs to an app whose grant is revoked, so nobody \
+            )),
+            Refusal::OwnerRevoked { subject, key } => MemoryError::InvalidFact(format!(
+                "'{key}' on {subject} belongs to an app whose grant is revoked, so nobody \
                      writes it"
-                )))
-            }
-            Refusal::RoleFieldGuarded { role, key } => {
-                Declined::Refused(MemoryError::RoleFieldGuarded { role, key })
-            }
-            Refusal::ServerWritten { key } => Declined::Refused(super::server_written_error(&key)),
+            )),
+            Refusal::RoleFieldGuarded { role, key } => MemoryError::RoleFieldGuarded { role, key },
+            Refusal::ServerWritten { key } => super::server_written_error(&key),
             Refusal::Unlicensed(error)
             | Refusal::Numbering(error)
             | Refusal::BreaksKind(error)
-            | Refusal::Invalid(error) => Declined::Refused(error),
-            Refusal::Malformed(words) => Declined::Refused(MemoryError::InvalidFact(words)),
+            | Refusal::Invalid(error) => error,
+            Refusal::Malformed(words) => MemoryError::InvalidFact(words),
             Refusal::SeatsFull {
                 subject,
                 seats,
@@ -106,12 +82,12 @@ impl Refusal {
                 seated,
             } => {
                 let records: Vec<RecordId> = seated.into_iter().map(|rule| rule.record).collect();
-                Declined::Refused(MemoryError::SeatsFull {
+                MemoryError::SeatsFull {
                     subject,
                     seats,
                     starred,
                     seated: facts(&records),
-                })
+                }
             }
             Refusal::RoomFull {
                 subject,
@@ -121,13 +97,13 @@ impl Refusal {
                 room,
             } => {
                 let records: Vec<RecordId> = room.into_iter().map(|held| held.record).collect();
-                Declined::Refused(MemoryError::RoomFull {
+                MemoryError::RoomFull {
                     subject,
                     live,
                     capacity,
                     room: facts(&records),
                     aged_out,
-                })
+                }
             }
             Refusal::OverCapacity {
                 subject,
@@ -137,14 +113,14 @@ impl Refusal {
                 records,
             } => {
                 let records: Vec<RecordId> = records.into_iter().map(|held| held.record).collect();
-                Declined::Refused(MemoryError::OverCapacity {
+                MemoryError::OverCapacity {
                     subject,
                     live: records.len(),
                     limit,
                     adding,
                     from_setting,
                     records: facts(&records),
-                })
+                }
             }
             Refusal::NumberHeld {
                 container,
@@ -152,24 +128,24 @@ impl Refusal {
                 number,
                 holder,
                 next,
-            } => Declined::Refused(MemoryError::NumberTaken {
+            } => MemoryError::NumberTaken {
                 collection: handle(&container),
                 key,
                 number,
                 holder: handle(&holder),
                 next,
-            }),
+            },
             Refusal::NumberRetired {
                 container,
                 key,
                 number,
                 next,
-            } => Declined::Refused(MemoryError::NumberRetired {
+            } => MemoryError::NumberRetired {
                 collection: handle(&container),
                 key,
                 number,
                 next,
-            }),
+            },
         }
     }
 }
