@@ -11,17 +11,29 @@ mod support;
 
 /// **A fake `cargo` whose two listings come from the environment.** A plain
 /// `--list` prints `STUB_ALL`; `--list --ignored` prints `STUB_IGNORED`, the
-/// way libtest prints only the ignored subset. Every other phase succeeds.
+/// way libtest prints only the ignored subset. A `::` filter has its own pair
+/// of listings. Every other phase succeeds.
 fn write_listing_cargo(dir: &std::path::Path) -> std::path::PathBuf {
     let path = dir.join("cargo");
     let script = r#"#!/bin/sh
 case " $* " in
   *" --list "*)
     case " $* " in
+      *" --list :: "*|*" --list --ignored :: "*)
+        case " $* " in
+          *" --ignored "*) printf '%s\n' "$STUB_FILTERED_IGNORED" ;;
+          *) printf '%s\n' "$STUB_FILTERED" ;;
+        esac
+        exit 0 ;;
+    esac
+    case " $* " in
       *" --ignored "*)
+        [ "$STUB_INVENTORY_FAILS" = ignored ] && { printf '%s\n' "$STUB_IGNORED"; echo 'error: inventory unavailable'; exit 101; }
         [ -n "$STUB_IGNORED_FAILS" ] && { echo 'error: the listing could not run'; exit 101; }
         printf '%s\n' "$STUB_IGNORED" ;;
-      *) printf '%s\n' "$STUB_ALL" ;;
+      *)
+        [ "$STUB_INVENTORY_FAILS" = all ] && { printf '%s\n' "$STUB_ALL"; echo 'error: inventory unavailable'; exit 101; }
+        printf '%s\n' "$STUB_ALL" ;;
     esac
     exit 0 ;;
 esac
@@ -95,16 +107,39 @@ fn run_narrow(
     filter: Option<&str>,
     extra_env: &[(&str, &str)],
 ) -> (Option<i32>, String) {
+    run_narrow_in_crate(
+        "jojobot-bar",
+        tag,
+        all,
+        ignored,
+        ignored_fails,
+        filter,
+        extra_env,
+    )
+}
+
+fn run_narrow_in_crate(
+    krate: &str,
+    tag: &str,
+    all: &str,
+    ignored: &str,
+    ignored_fails: bool,
+    filter: Option<&str>,
+    extra_env: &[(&str, &str)],
+) -> (Option<i32>, String) {
     let dir = scratch_dir(tag);
     let fake_cargo = write_listing_cargo(&dir);
     let mut command = Command::new(env!("CARGO_BIN_EXE_jojobot-bar"));
     command
-        .args(["narrow", "--crate", "jojobot-bar"])
+        .args(["narrow", "--crate", krate])
         .current_dir(&dir)
         .env("TMPDIR", &dir)
         .env("CARGO", &fake_cargo)
         .env("STUB_ALL", all)
         .env("STUB_IGNORED", ignored)
+        .env("STUB_FILTERED", "alpha::first: test\nbeta::slow: test")
+        .env("STUB_FILTERED_IGNORED", "beta::slow: test")
+        .env_remove("UPGRADE_FIXTURE_DIR")
         .envs(extra_env.iter().copied());
     if let Some(filter) = filter {
         command.args(["--filter", filter]);
@@ -264,4 +299,73 @@ fn a_failing_binary_does_not_hide_the_failure_in_the_next_one() {
     assert!(stdout.contains("verdict: RED"), "{stdout}");
     assert!(stdout.contains("one_fails"), "{stdout}");
     assert!(stdout.contains("two_fails"), "{stdout}");
+}
+
+#[test]
+fn filter_inventory_counts_root_tests_and_omits_ignored_tests() {
+    let (code, stdout) = narrow_filtered(
+        "of-total",
+        "alpha::first: test\nroot_level: test\nbeta::slow: test",
+        "beta::slow: test",
+        false,
+        Some("::"),
+    );
+    assert_eq!(code, Some(0), "{stdout}");
+    assert!(
+        stdout.contains("selected 1 of 2; 1 filtered out"),
+        "{stdout}"
+    );
+    for filter in [None, Some("--nocapture")] {
+        let (code, stdout) =
+            narrow_filtered("no-filter-total", "alpha::first: test", "", false, filter);
+        assert_eq!(code, Some(0), "{stdout}");
+        assert!(!stdout.contains("filtered out"), "{stdout}");
+    }
+}
+
+#[test]
+fn filter_inventory_failure_stops_before_a_green_verdict() {
+    for listing in ["all", "ignored"] {
+        let (code, stdout) = run_narrow(
+            "inventory-fails",
+            "alpha::first: test\nroot_level: test\nbeta::slow: test",
+            "beta::slow: test",
+            false,
+            Some("::"),
+            &[("STUB_INVENTORY_FAILS", listing)],
+        );
+        assert_eq!(code, Some(1), "{listing}: {stdout}");
+        assert!(stdout.contains("verdict: RED"), "{listing}: {stdout}");
+        assert!(stdout.contains("lint: not run"), "{listing}: {stdout}");
+        assert!(!stdout.contains("filtered out"), "{listing}: {stdout}");
+        assert!(!stdout.contains("verdict: GREEN"), "{listing}: {stdout}");
+    }
+}
+
+#[test]
+fn filter_inventory_does_not_count_ci_only_skips_as_filtered_out() {
+    let upgrade = "deaths::alpha: test";
+    let (code, stdout) = run_narrow_in_crate(
+        "jojobot",
+        "inventory-ci-only",
+        &format!(
+            "alpha::first: test\nroot_level: test\nbeta::slow: test\n{upgrade}\nthe_current_binary_boots_on_the_last_deployed_store: test"
+        ),
+        "beta::slow: test",
+        false,
+        Some("::"),
+        &[(
+            "STUB_FILTERED",
+            "alpha::first: test\nbeta::slow: test\ndeaths::alpha: test",
+        )],
+    );
+    assert_eq!(code, Some(0), "{stdout}");
+    assert!(
+        stdout.contains("selected 1 of 2; 1 filtered out"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("skipped by design: deaths::alpha"),
+        "{stdout}"
+    );
 }

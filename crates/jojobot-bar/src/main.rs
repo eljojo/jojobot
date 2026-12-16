@@ -2059,8 +2059,8 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
         })
         .map(|name| name.trim_end_matches(": test"))
         .collect();
-    let skipped: Vec<_> = if krate == "jojobot" && std::env::var_os("UPGRADE_FIXTURE_DIR").is_none()
-    {
+    let skips_upgrade = krate == "jojobot" && std::env::var_os("UPGRADE_FIXTURE_DIR").is_none();
+    let skipped: Vec<_> = if skips_upgrade {
         runnable
             .iter()
             .copied()
@@ -2142,6 +2142,44 @@ fn run_narrow(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     );
     for name in runnable.iter().filter(|name| !skipped.contains(name)) {
         println!("selected: {name}");
+    }
+    // A root-level test has no path separator, so even FILTER=:: can omit it.
+    // Compare the same local eligibility on both sides; CI-only skips are not
+    // tests that FILTER left out.
+    if !filters.is_empty() {
+        let every_args = &list_args[..list_args.len() - filters.len()];
+        let mut every_ignored = every_args.to_vec();
+        every_ignored.push("--ignored");
+        let (every_ran, every_text) = run_phase(
+            &log_path,
+            "cargo test -p <crate> -- --list",
+            &cargo,
+            every_args,
+        )?;
+        let (every_ignored_ran, every_ignored_text) = run_phase(
+            &log_path,
+            "cargo test -p <crate> -- --list --ignored",
+            &cargo,
+            &every_ignored,
+        )?;
+        if !every_ran || !every_ignored_ran {
+            summary.phase_failed("test", "unfiltered test inventory failed — see log");
+            summary.phase_skipped("lint");
+            finish(&mut summary, &log_path);
+            return Ok(ExitCode::FAILURE);
+        }
+        let eligible = |listing: &str| {
+            listing
+                .lines()
+                .filter_map(|line| line.trim_end().strip_suffix(": test"))
+                .filter(|name| !skips_upgrade || !local_upgrade::requires_fixture(name))
+                .count()
+        };
+        let total = eligible(&every_text) - eligible(&every_ignored_text);
+        println!(
+            "selected {selected} of {total}; {} filtered out",
+            total.saturating_sub(selected)
+        );
     }
     // **An ignored case is left out of the run, and a run that says nothing of
     // it reads as covering it.** Real-store cases are ignored cases.
