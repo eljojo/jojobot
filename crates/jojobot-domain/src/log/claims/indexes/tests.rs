@@ -31,6 +31,66 @@ fn moved_to(id: &str, parent: Option<&str>, archived: bool) -> ClaimEvent {
     }
 }
 
+/// **A thing applied before its kind is declared is offered once the kind is.** An import
+/// writes things before the boot declares their kinds, and a replay from no snapshot
+/// never lists a thing again, so the kind is asked when the index is read.
+#[test]
+fn a_thing_applied_before_its_kind_is_declared_is_offered_when_the_kind_is() {
+    let token = "pending-heron";
+    let mut state = State::default();
+    for event in [
+        ClaimEvent::ObjectCreated {
+            object: object("o1"),
+            body: body(token, "morsel"),
+        },
+        ClaimEvent::AddressBound {
+            object: object("o1"),
+            address: format!("{token}:morsel"),
+        },
+    ] {
+        apply(&mut state, &event);
+    }
+    assert_eq!(
+        state.things_of_kind(token).count(),
+        0,
+        "a kind the process has not seen declared offers nothing"
+    );
+    crate::memory::kinds::intern_declared([token]);
+    assert_eq!(
+        state.things_of_kind(token).cloned().collect::<Vec<_>>(),
+        vec![object("o1")],
+        "the thing applied first is offered once its kind is declared"
+    );
+}
+
+/// **A thing folded again, into a second survivor, takes its children there.** The first
+/// merge filed them under the first survivor; the second leads the thing elsewhere.
+#[test]
+fn a_thing_folded_into_a_second_survivor_takes_its_children_with_it() {
+    let mut state = State::default();
+    for event in [
+        thing("o1", None),
+        thing("o2", None),
+        thing("o3", None),
+        thing("o4", Some("o1")),
+        merged("o1", "o2", &[], &[]),
+        merged("o1", "o3", &[], &[]),
+    ] {
+        apply(&mut state, &event);
+    }
+    assert_eq!(
+        state.live_child_count(&object("o3")),
+        1,
+        "the child is counted under the second survivor"
+    );
+    assert_eq!(
+        state.live_child_count(&object("o2")),
+        0,
+        "and no longer under the first"
+    );
+    assert_selecting_indexes_equal_a_recomputation(&state, "a second fold of one thing");
+}
+
 /// A claim homed on `subject` that writes `value` to `k` at ordinal one.
 fn holds(record_id: &str, subject: &str, k: &str, value: &str) -> Vec<ClaimEvent> {
     vec![
@@ -1865,6 +1925,86 @@ fn assert_indexes_equal_a_recomputation(
     }
 }
 
+/// **What a read selects with, recomputed from the State's own maps**: the kind of each
+/// thing a browse offers, what each key folds to on each thing that stands, and the things
+/// that stand and are live under each parent.
+fn assert_selecting_indexes_equal_a_recomputation(state: &State, context: &str) {
+    let mut kinds: BTreeMap<String, BTreeSet<ObjectId>> = BTreeMap::new();
+    for (object, body) in state.objects.iter() {
+        if body.archived || state.redirects.contains_key(object) {
+            continue;
+        }
+        let Some((token, _)) = state
+            .own_handle_str(object)
+            .and_then(|handle| handle.split_once(':'))
+        else {
+            continue;
+        };
+        if crate::memory::EntityKind::from_token(token).is_some() {
+            kinds
+                .entry(token.to_string())
+                .or_default()
+                .insert(object.clone());
+        }
+    }
+    for token in ["work", "person", "topic", "thing"] {
+        let want = kinds.get(token).cloned().unwrap_or_default();
+        let got: BTreeSet<ObjectId> = state.things_of_kind(token).cloned().collect();
+        assert_eq!(got, want, "{context}: the things of kind {token}");
+    }
+    // The fold of each thing that stands, worked out from its streams, and not read from
+    // the fold the State holds.
+    let mut folds: BTreeMap<(String, String), BTreeSet<ObjectId>> = BTreeMap::new();
+    let declared = state.declared_snapshot.clone();
+    // A write may reach a thing no event made, so the subjects are the ones with streams.
+    let subjects: BTreeSet<ObjectId> = state
+        .streams
+        .keys()
+        .map(|(subject, _)| state.survivor(subject).clone())
+        .collect();
+    for object in &subjects {
+        for (key, value) in state.fold_subject(object, &declared) {
+            folds
+                .entry((key, value))
+                .or_default()
+                .insert(object.clone());
+        }
+    }
+    for key in KEYS {
+        for value in ["1", "2", "3", "x", "007", "num", "rank"] {
+            let want = folds
+                .get(&(key.to_string(), value.to_string()))
+                .cloned()
+                .unwrap_or_default();
+            let got: BTreeSet<ObjectId> = state.things_holding(key, value).cloned().collect();
+            assert_eq!(got, want, "{context}: the holders of {key} = {value}");
+        }
+    }
+    for name in OBJECTS {
+        let parent = state.survivor(&object(name)).clone();
+        let want: BTreeSet<ObjectId> = state
+            .objects
+            .iter()
+            .filter(|(child, body)| {
+                !body.archived
+                    && !state.redirects.contains_key(*child)
+                    && body
+                        .parent
+                        .as_ref()
+                        .is_some_and(|held| *state.survivor(held) == parent)
+            })
+            .map(|(child, _)| child.clone())
+            .collect();
+        let got: BTreeSet<ObjectId> = state.live_children_of(&object(name)).cloned().collect();
+        assert_eq!(got, want, "{context}: the live children of {name}");
+        assert_eq!(
+            state.live_child_count(&object(name)),
+            want.len(),
+            "{context}: the count of the live children of {name}"
+        );
+    }
+}
+
 #[test]
 fn the_indexes_equal_a_recomputation_after_any_run_of_events() {
     for seed in 0..60u64 {
@@ -1921,6 +2061,23 @@ fn the_indexes_equal_a_recomputation_after_any_run_of_events() {
                 merges,
                 &format!("seed {seed} step {step} after {event:?}"),
             );
+            assert_selecting_indexes_equal_a_recomputation(
+                &state,
+                &format!("seed {seed} step {step} after {event:?}"),
+            );
         }
+        // A State read back from a snapshot works the maps again, and they come out as the
+        // run made them; the snapshot itself holds none of them.
+        let mut again = state.clone();
+        again.derived = Default::default();
+        again.rebuild_derived();
+        assert_eq!(again.derived, state.derived, "seed {seed}: rebuilt at load");
+        assert!(
+            serde_json::to_value(&state)
+                .expect("the State serializes")
+                .get("derived")
+                .is_none(),
+            "seed {seed}: the selecting maps are never stored"
+        );
     }
 }

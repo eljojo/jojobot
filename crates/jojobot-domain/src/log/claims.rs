@@ -643,6 +643,11 @@ pub struct State {
     /// a reader takes the count without walking the State under its lock.
     payload: Payload,
     indexes: indexes::Indexes,
+    /// **What a read selects with**, kept as events apply and worked out again by
+    /// [`State::restored`]. Never serialized: see [`derived`].
+    #[serde(skip)]
+    #[schemars(skip)]
+    derived: derived::Derived,
     /// **Each role's last renewal**, kept off the log (rule 743) and never
     /// serialized: see [`lease`].
     #[serde(skip)]
@@ -739,6 +744,7 @@ impl State {
             .map(|(object, _)| object.clone())
             .collect();
         self.rebuild_kind_snapshot();
+        self.rebuild_derived();
         Ok(self)
     }
 
@@ -771,6 +777,7 @@ impl State {
                 }
                 let before = held.map(|held| held.parent);
                 self.index_object(object, before, &body.parent);
+                self.relist(object);
             }
             ClaimEvent::ObjectCreated { object, body }
             | ClaimEvent::ObjectRevised { object, body } => {
@@ -787,6 +794,7 @@ impl State {
                 }
                 let before = held.map(|held| held.parent);
                 self.index_object(object, before, &body.parent);
+                self.relist(object);
                 if let Some(at) = event.imported_source_time.or(event.written_at) {
                     self.note_moment(object, at);
                 }
@@ -1389,7 +1397,12 @@ impl State {
         let survivor = &self.survivor(survivor).clone();
         self.index_before_merge(records);
         // Keep the named edge: compressing it to the end hides cycles below that end.
+        let before = self
+            .redirects
+            .get(folded)
+            .map(|previous| self.survivor(previous).clone());
         self.redirects.insert(folded.clone(), named.clone());
+        self.relist_after_merge(folded, survivor, before.as_ref());
         self.merge_positions.insert(folded.clone(), position);
         let mut under = self.folded_under.remove(folded).unwrap_or_default();
         under.insert(folded.clone());
@@ -1502,6 +1515,7 @@ impl State {
         }
         // The folded thing's streams are the survivor's now.
         self.held_fields.things.remove(folded);
+        self.repost(folded);
         self.refold(survivor);
         self.index_after_merge(folded, survivor, records, numbered);
         // After the index: the folded thing's claims join the survivor's only there,
@@ -1932,8 +1946,9 @@ impl State {
         } else {
             self.held_fields
                 .things
-                .insert(subject, HeldThing { keys, newest });
+                .insert(subject.clone(), HeldThing { keys, newest });
         }
+        self.repost(&subject);
     }
 
     /// **Fold again the things that hold a key a declaration names**, after the
@@ -2088,6 +2103,7 @@ impl State {
 
 mod after_append;
 pub mod capture_write;
+mod derived;
 pub mod emit;
 #[cfg(any(test, feature = "testing"))]
 pub mod entity_change;

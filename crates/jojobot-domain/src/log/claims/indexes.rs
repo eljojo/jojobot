@@ -260,6 +260,7 @@ impl State {
     pub(super) fn bind_spelling(&mut self, object: &ObjectId, address: &str) {
         let spellings = self.indexes.spellings.entry(object.clone()).or_default();
         spellings.insert(address.to_string());
+        self.relist(object);
     }
 
     pub(super) fn unbind_spelling(&mut self, object: &ObjectId, address: &str) {
@@ -269,6 +270,7 @@ impl State {
                 self.indexes.spellings.remove(object);
             }
         }
+        self.relist(object);
     }
 
     /// **The ordinal a new write of `key` on `object` takes**: one past the
