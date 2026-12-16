@@ -168,7 +168,7 @@ impl LoggedTeachings {
 
     /// **Decide over the State and append what was decided**, in the writer's queue. The
     /// request id of the call stays with the call: teaching never spends it. A write with no
-    /// time of its own is dated by the newest mark of the State it is decided over.
+    /// time of its own is dated by the last mark applied to the State it is decided over.
     async fn write<T: Send + 'static>(
         &self,
         at: Option<Timestamp>,
@@ -178,13 +178,13 @@ impl LoggedTeachings {
         self.writer
             .run(async move {
                 seam.settle().await.map_err(refused)?;
-                let (newest, prepared) = seam
+                let (last, prepared) = seam
                     .read_teaching(|state| {
-                        let newest = state.history().last().map(|(_, _, at)| *at);
-                        (newest, prepare(state))
+                        let last = state.history().last().map(|(_, _, at)| *at);
+                        (last, prepare(state))
                     })
                     .ok_or(TeachingError::Indeterminate)?;
-                let at = at.or(newest).unwrap_or_default();
+                let at = at.or(last).unwrap_or_default();
                 let prepared =
                     prepared.map_err(|refusal| TeachingError::Refused(refusal.to_string()))?;
                 if !prepared.events.is_empty() {

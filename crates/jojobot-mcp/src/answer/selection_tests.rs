@@ -1230,8 +1230,8 @@ impl jojobot_domain::log::LogStore for ReadCountingLog {
 /// **An answered call that teaches nothing new runs no writer job and reads no
 /// log.** The first served recall teaches its notes. The same recall again finds
 /// every candidate already taught in memory, so it composes without the writer:
-/// a writer job there queues every answer behind unrelated writes, and its tail
-/// read is a store read on a path that holds the State in memory (decision log 292).
+/// a writer job there queues every answer behind unrelated writes, on a path that
+/// answers from the State in memory (decision log 292).
 #[tokio::test]
 async fn h1_an_answer_that_teaches_nothing_new_runs_no_writer_job_and_reads_no_log() {
     let world = crate::harness::Served::plain();
