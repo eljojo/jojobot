@@ -10,6 +10,12 @@ async fn a_runs_charter_history_names_never_told_and_then_the_reading_time() {
     let sid = writing_as(&jojobot);
     let journal = journal_with_focus(&jojobot, &sid, "before the charter", "reading").await;
     let handle = format!("session:{}", journal["session"].as_str().unwrap());
+    // Delivery persists an acknowledgement only for a handle bound to its run card.
+    let sid = crate::session::testing::as_run(
+        &jojobot,
+        "otto",
+        &jojobot_domain::session::SessionId(journal["session"].as_str().unwrap().into()),
+    );
     let history = |sid: String| RecallArgs {
         sid: Some(sid),
         history: Some("charter_told".into()),
@@ -22,15 +28,16 @@ async fn a_runs_charter_history_names_never_told_and_then_the_reading_time() {
     assert_eq!(writes.len(), 1, "{before}");
     assert_eq!(writes[0]["value"], "never told", "{before}");
 
-    recall_json(
-        &jojobot,
-        RecallArgs {
+    let charter = jojobot
+        .recall(Parameters(RecallArgs {
             sid: Some(sid.clone()),
             charter: Some(true),
             ..recall_args("bot:otto")
-        },
-    )
-    .await;
+        }))
+        .await
+        .expect("the charter read answers");
+    let served = delivered(&jojobot, charter, Some(&sid), "recall").await;
+    assert!(served["objects"][0]["charter"].is_string(), "{served}");
     let after = recall_json(&jojobot, history(sid)).await;
     let writes = after["objects"][0]["history"]["writes"].as_array().unwrap();
     let latest = writes.last().unwrap()["value"].as_str().unwrap();
