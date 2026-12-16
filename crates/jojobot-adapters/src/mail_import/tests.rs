@@ -303,7 +303,10 @@ async fn mail_import_invalid_push_history_keeps_the_whole_unreadable_bundle() {
         let state = State::replay(&map_rows(&rows, &known().await, &[]).unwrap()).unwrap();
         let card = state.unreadable().next().unwrap();
         assert_eq!(card.card.as_str(), "m1");
-        assert_eq!(card.raw, raw_card(&rows, &rows.messages[1], "m1"));
+        assert_eq!(
+            card.raw,
+            raw_card(&children(&rows), &rows.messages[1], "m1")
+        );
         assert!(state.push_of(&MessageId("m1".into())).is_none());
         assert!(state.posted(&MessageId("m2".into())).is_some());
         assert!(state.import_completed());
@@ -408,7 +411,10 @@ async fn mail_import_unresolved_sender_keeps_raw_children_and_unresolved_owner_r
     rows.messages[1].insert("sender".into(), Some("bot:gamma".into()));
     let state = State::replay(&map_rows(&rows, &known, &[]).unwrap()).unwrap();
     let card = state.unreadable().next().unwrap();
-    assert_eq!(card.raw, raw_card(&rows, &rows.messages[1], "m1"));
+    assert_eq!(
+        card.raw,
+        raw_card(&children(&rows), &rows.messages[1], "m1")
+    );
     assert_eq!(state.counts(&BoxId("alpha".into())).unwrap().unreadable, 1);
     assert!(state.push_of(&MessageId("m1".into())).is_none());
     rows.boxes[0].insert("owner".into(), Some("bot:gamma".into()));
@@ -434,7 +440,10 @@ async fn mail_import_keeps_app_identity_and_retains_an_invalid_app_sender_raw() 
         } else {
             assert!(state.posted(&id).is_none());
             let card = state.unreadable().find(|card| card.card == id).unwrap();
-            assert_eq!(card.raw, raw_card(&rows, &rows.messages[0], "m2"));
+            assert_eq!(
+                card.raw,
+                raw_card(&children(&rows), &rows.messages[0], "m2")
+            );
             assert_eq!(state.counts(&BoxId("alpha".into())).unwrap().unreadable, 1);
         }
     }

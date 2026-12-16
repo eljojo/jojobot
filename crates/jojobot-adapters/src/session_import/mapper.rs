@@ -1,6 +1,7 @@
 //! Convert observed legacy rows into decided, lossless family images.
 
 use super::{ImportError, RawRow, Rows};
+use crate::mail_import::{Grouped, cell, grouped, optional, rows_of};
 use jiff::{Timestamp, civil::Date};
 use jojobot_domain::log::sessions::*;
 use jojobot_domain::log::{ObjectId, RunId, SessionCardId};
@@ -9,13 +10,8 @@ use jojobot_domain::session::{EntryId, JournalEntry, RetiredBy, SessionState};
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
-fn cell<'a>(row: &'a RawRow, name: &str) -> Option<&'a str> {
-    row.get(name).and_then(|value| value.as_deref())
-}
 fn text(row: &RawRow, name: &str) -> Result<String, ImportError> {
-    cell(row, name)
-        .map(str::to_owned)
-        .ok_or_else(|| ImportError::Row(format!("missing {name}")))
+    optional(row, name).ok_or_else(|| ImportError::Row(format!("missing {name}")))
 }
 fn parsed<T: FromStr>(row: &RawRow, name: &str) -> Result<T, ImportError> {
     text(row, name)?
@@ -31,17 +27,8 @@ fn maybe<T: FromStr>(row: &RawRow, name: &str) -> Result<Option<T>, ImportError>
         })
         .transpose()
 }
-fn optional(row: &RawRow, name: &str) -> Option<String> {
-    cell(row, name).map(str::to_owned)
-}
-fn rows_for<'a>(rows: &'a [RawRow], column: &str, id: &str) -> Vec<&'a RawRow> {
-    rows.iter()
-        .filter(|row| cell(row, column) == Some(id))
-        .collect()
-}
-fn ordered(rows: Vec<&RawRow>) -> Result<Vec<&RawRow>, ImportError> {
+fn ordered<'a>(rows: impl Iterator<Item = &'a RawRow>) -> Result<Vec<&'a RawRow>, ImportError> {
     let mut ordered = rows
-        .into_iter()
         .map(|row| Ok((parsed::<u64>(row, "ordinal")?, row)))
         .collect::<Result<Vec<_>, ImportError>>()?;
     ordered.sort_by_key(|(ordinal, _)| *ordinal);
@@ -119,7 +106,11 @@ fn key(row: &RawRow) -> Result<Option<ImportedKey>, ImportError> {
     )
 }
 
-fn session(rows: &Rows, row: &RawRow, names: &Names<'_>) -> Result<Imported, ImportError> {
+fn session(
+    [changes, journal, wordings, served]: &[Grouped<'_>; 4],
+    row: &RawRow,
+    names: &Names<'_>,
+) -> Result<Imported, ImportError> {
     let card = text(row, "id")?;
     let run = RunId(
         cell(row, "sid")
@@ -129,7 +120,7 @@ fn session(rows: &Rows, row: &RawRow, names: &Names<'_>) -> Result<Imported, Imp
     );
     let mut history = Vec::new();
     let mut unreadable = Vec::new();
-    for old in ordered(rows_for(&rows.history, "session", &card))? {
+    for old in ordered(rows_of(changes, &card))? {
         let ordinal = parsed(old, "ordinal")?;
         if cell(old, "changed")
             .and_then(jojobot_domain::session::history::ChangeKind::from_token)
@@ -169,13 +160,11 @@ fn session(rows: &Rows, row: &RawRow, names: &Names<'_>) -> Result<Imported, Imp
         }
     }
     let mut entries = Vec::new();
-    for old in ordered(rows_for(&rows.entries, "session", &card))? {
+    for old in ordered(rows_of(journal, &card))? {
         let entry = text(old, "id")?;
         let wordings = ordered(
-            rows_for(&rows.wordings, "session", &card)
-                .into_iter()
-                .filter(|wording| cell(wording, "entry") == Some(entry.as_str()))
-                .collect(),
+            rows_of(wordings, &card)
+                .filter(|wording| cell(wording, "entry") == Some(entry.as_str())),
         )?
         .into_iter()
         .map(|wording| {
@@ -206,8 +195,7 @@ fn session(rows: &Rows, row: &RawRow, names: &Names<'_>) -> Result<Imported, Imp
             wordings,
         });
     }
-    let served_days = rows_for(&rows.served, "session", &card)
-        .into_iter()
+    let served_days = rows_of(served, &card)
         .map(|day| Ok((parsed::<Date>(day, "day")?, parsed::<u64>(day, "chars")?)))
         .collect::<Result<Vec<_>, ImportError>>()?;
     Ok(Imported {
@@ -244,10 +232,12 @@ fn charter_events(rows: &Rows, names: &Names<'_>) -> Result<Vec<SessionEvent>, I
         .chain(&rows.charter_history)
         .map(|row| text(row, "bot"))
         .collect::<Result<_, _>>()?;
+    let [notices, changes] =
+        [&rows.charters, &rows.charter_history].map(|rows| grouped(rows, "bot"));
     let mut events = Vec::new();
     for bot in bots {
         let owner = names.object(&bot)?;
-        let current = rows_for(&rows.charters, "bot", &bot);
+        let current = rows_of(&notices, &bot).collect::<Vec<_>>();
         if current.len() > 1 {
             return Err(ImportError::Row("duplicate charter notice".into()));
         }
@@ -260,7 +250,7 @@ fn charter_events(rows: &Rows, names: &Names<'_>) -> Result<Vec<SessionEvent>, I
                 ))
             })
             .transpose()?;
-        let history = ordered(rows_for(&rows.charter_history, "bot", &bot))?
+        let history = ordered(rows_of(&changes, &bot))?
             .into_iter()
             .map(|row| {
                 Ok(ImportedCharterChange {
@@ -327,12 +317,14 @@ pub fn map_rows(
             return Err(ImportError::Row("a wording has no journal entry".into()));
         }
     }
+    let children = [&rows.history, &rows.entries, &rows.wordings, &rows.served]
+        .map(|rows| grouped(rows, "session"));
     let mut events = Vec::new();
     let mut runs = BTreeSet::new();
     let mut sessions = rows.sessions.iter().collect::<Vec<_>>();
     sessions.sort_by(|a, b| cell(a, "id").cmp(&cell(b, "id")));
     for row in sessions {
-        let image = session(rows, row, &names)?;
+        let image = session(&children, row, &names)?;
         if !runs.insert(image.started.run.0.clone()) {
             return Err(ImportError::Row("duplicate public run name".into()));
         }

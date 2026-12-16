@@ -44,20 +44,18 @@ pub enum ImportError {
 fn failed(error: impl std::fmt::Display) -> ImportError {
     ImportError::Store(error.to_string())
 }
-fn cell<'a>(row: &'a RawRow, key: &str) -> Option<&'a str> {
+pub(crate) fn cell<'a>(row: &'a RawRow, key: &str) -> Option<&'a str> {
     row.get(key).and_then(|v| v.as_deref())
 }
 fn text(row: &RawRow, key: &str) -> Result<String, ImportError> {
-    cell(row, key)
-        .map(str::to_owned)
-        .ok_or_else(|| ImportError::Row(format!("missing {key}")))
+    optional(row, key).ok_or_else(|| ImportError::Row(format!("missing {key}")))
 }
 fn stamp(row: &RawRow, key: &str) -> Result<Timestamp, ImportError> {
     text(row, key)?
         .parse()
         .map_err(|_| ImportError::Row(format!("invalid {key}")))
 }
-fn optional(row: &RawRow, key: &str) -> Option<String> {
+pub(crate) fn optional(row: &RawRow, key: &str) -> Option<String> {
     cell(row, key).map(str::to_owned)
 }
 
@@ -142,10 +140,26 @@ fn repaired_optional(
         .transpose()
 }
 
-fn ordered<'a>(rows: &'a [RawRow], id: &str) -> Result<Vec<&'a RawRow>, ImportError> {
-    let mut rows = rows
-        .iter()
-        .filter(|row| cell(row, "message_id") == Some(id))
+/// The rows of one old table under the value each holds in one column, in the order read.
+pub(crate) type Grouped<'a> = BTreeMap<&'a str, Vec<&'a RawRow>>;
+
+/// An import asks for the children of every row it maps, so each table is read through once.
+pub(crate) fn grouped<'a>(rows: &'a [RawRow], column: &str) -> Grouped<'a> {
+    let mut held = Grouped::new();
+    for row in rows {
+        if let Some(owner) = cell(row, column) {
+            held.entry(owner).or_default().push(row);
+        }
+    }
+    held
+}
+
+pub(crate) fn rows_of<'a>(held: &Grouped<'a>, id: &str) -> impl Iterator<Item = &'a RawRow> {
+    held.get(id).into_iter().flatten().copied()
+}
+
+fn ordered<'a>(held: &Grouped<'a>, id: &str) -> Result<Vec<&'a RawRow>, ImportError> {
+    let mut rows = rows_of(held, id)
         .map(|row| {
             let ordinal = text(row, "ordinal")?
                 .parse::<i64>()
@@ -157,7 +171,16 @@ fn ordered<'a>(rows: &'a [RawRow], id: &str) -> Result<Vec<&'a RawRow>, ImportEr
     Ok(rows.into_iter().map(|(_, row)| row).collect())
 }
 
-fn raw_card(rows: &Rows, message: &RawRow, id: &str) -> Vec<RawCell> {
+fn children(rows: &Rows) -> [(&'static str, Grouped<'_>); 3] {
+    [
+        ("message_event", &rows.history),
+        ("push_outbox", &rows.pushes),
+        ("push_attempt", &rows.attempts),
+    ]
+    .map(|(table, rows)| (table, grouped(rows, "message_id")))
+}
+
+fn raw_card(tables: &[(&str, Grouped<'_>)], message: &RawRow, id: &str) -> Vec<RawCell> {
     let mut raw: Vec<_> = message
         .iter()
         .map(|(column, value)| RawCell {
@@ -167,16 +190,8 @@ fn raw_card(rows: &Rows, message: &RawRow, id: &str) -> Vec<RawCell> {
         .collect();
     // Child ordinals may themselves be unreadable. Keep source row positions
     // apart from their stored ordinals so neither duplicate nor NULL cells vanish.
-    for (table, children) in [
-        ("message_event", &rows.history),
-        ("push_outbox", &rows.pushes),
-        ("push_attempt", &rows.attempts),
-    ] {
-        for (index, child) in children
-            .iter()
-            .filter(|child| cell(child, "message_id") == Some(id))
-            .enumerate()
-        {
+    for (table, children) in tables {
+        for (index, child) in rows_of(children, id).enumerate() {
             raw.extend(child.iter().map(|(column, value)| RawCell {
                 column: format!("{table}[{index}].{column}"),
                 value: value.clone(),
@@ -195,13 +210,13 @@ fn object_id(raw: &str, known: &[Entity], former: &[FormerHandle]) -> Option<Obj
         .map(ObjectId)
 }
 
-fn push_events(rows: &Rows, row: &RawRow) -> Result<Vec<MailEvent>, ImportError> {
+fn push_events(tried: &Grouped<'_>, row: &RawRow) -> Result<Vec<MailEvent>, ImportError> {
     use jojobot_domain::log::mail::{PushEnd, PushOutcome};
     let message = MessageId(text(row, "message_id")?);
     let attempts = text(row, "attempts")?
         .parse::<u32>()
         .map_err(|_| ImportError::Row("invalid push attempts".into()))?;
-    let history = ordered(&rows.attempts, message.as_str())?;
+    let history = ordered(tried, message.as_str())?;
     let failures = history
         .iter()
         .filter(|held| cell(held, "outcome") == Some("failed"))
@@ -366,13 +381,10 @@ pub fn map_rows(
             return Err(ImportError::Row("a mail child row has no message".into()));
         }
     }
-    let pushes: BTreeSet<_> = rows
-        .pushes
-        .iter()
-        .map(|row| text(row, "message_id"))
-        .collect::<Result<_, _>>()?;
+    let children = children(rows);
+    let [(_, steps), (_, outbox), (_, tried)] = &children;
     for row in &rows.attempts {
-        if !pushes.contains(&text(row, "message_id")?) {
+        if !outbox.contains_key(text(row, "message_id")?.as_str()) {
             return Err(ImportError::Row("a push attempt has no outbox row".into()));
         }
     }
@@ -413,7 +425,7 @@ pub fn map_rows(
                 })
                 .or_else(|| (sender == "jojobot").then_some(Sender::Jojobot))
                 .ok_or_else(|| ImportError::Row("unresolved sender".into()))?;
-            let history = ordered(&rows.history, &id)?
+            let history = ordered(steps, &id)?
                 .into_iter()
                 .map(|h| {
                     Ok(ImportedStep {
@@ -442,12 +454,8 @@ pub fn map_rows(
                 })
                 .collect::<Result<Vec<_>, ImportError>>()?;
             let mut push = Vec::new();
-            for held in rows
-                .pushes
-                .iter()
-                .filter(|held| cell(held, "message_id") == Some(id.as_str()))
-            {
-                push.extend(push_events(rows, held)?);
+            for held in rows_of(outbox, &id) {
+                push.extend(push_events(tried, held)?);
             }
             Ok((
                 Imported {
@@ -492,7 +500,7 @@ pub fn map_rows(
                 MailEvent::MessageImported(Box::new(mapped))
             }
             Err(error) => MailEvent::UnreadableImported(Box::new(Unreadable {
-                raw: raw_card(rows, row, &id),
+                raw: raw_card(&children, row, &id),
                 card: MessageId(id),
                 box_id: cell(row, "mailbox")
                     .filter(|name| owners.contains_key(*name))
