@@ -221,9 +221,9 @@ def green_repair(tip):
 
 
 def owed_inventory(trunk, release_file):
-    """Report release work at every landing; an owed patch is not a failed gate."""
+    """Report release work not on the forge's trunk tip; an owed patch is not a failed gate."""
     check = os.path.join(os.path.dirname(os.path.realpath(__file__)), "check-owed-commits")
-    result = subprocess.run([sys.executable, check, trunk, "--release", release_file])
+    result = subprocess.run([sys.executable, check, wr.resolve(trunk)[0], "--release", release_file])
     if result.returncode not in (0, 1):
         raise ValueError("owed-commits inventory could not read its inputs")
 

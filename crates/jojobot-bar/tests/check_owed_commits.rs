@@ -344,9 +344,10 @@ with tempfile.NamedTemporaryFile(mode='w', suffix='.json') as release:
     m.wr.API='fixture'
     m.head_omissions=lambda trunk: set()
     m.newest_verdict=lambda trunk: None
+    m.wr.resolve=lambda trunk: (f'{trunk} at the forge', trunk)
     sys.argv=['check-landing','carry','--release',release.name]
     assert m.main()==0
-    assert calls[0][2:]==['carry','--release',release.name]
+    assert calls[0][2:]==['carry at the forge','--release',release.name], calls
 assert calls[0][1].endswith('/check-owed-commits')
 Result.returncode=4
 try:
