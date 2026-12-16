@@ -7,7 +7,7 @@
 //! merge kept an event or only a forwarding row, so this asks the listing and
 //! decides nothing about where a fold went.
 
-use jojobot_domain::memory::claim_walk::ThingWalk;
+use jojobot_domain::memory::claim_walk::follow_thing;
 use jojobot_domain::memory::{Entity, MemoryError};
 
 use super::*;
@@ -45,12 +45,10 @@ impl Jojobot {
 /// **Follow a bot's folds to their end.** Each hop is the bot's `merged_into`, as
 /// the store serves it. A survivor that is no bot is damage, not an addressee.
 pub(super) fn follow(addressee: &EntityId, bots: &[Entity]) -> Result<Option<Fold>, MemoryError> {
-    let mut walk = ThingWalk::new(addressee.clone());
-    loop {
-        let at = walk.at().clone();
+    let survivor = follow_thing(addressee.clone(), |at| {
         let next = bots
             .iter()
-            .find(|bot| bot.id == at)
+            .find(|bot| &bot.id == at)
             .and_then(|bot| bot.merged_into.clone());
         if let Some(next) = &next
             && !bots.iter().any(|bot| &bot.id == next)
@@ -60,11 +58,8 @@ pub(super) fn follow(addressee: &EntityId, bots: &[Entity]) -> Result<Option<Fol
                 what: format!("{at} was folded into {next}, which is no bot jojobot holds"),
             });
         }
-        if !walk.step(next) {
-            break;
-        }
-    }
-    let survivor = walk.finish()?;
+        Ok(next)
+    })?;
     Ok((&survivor != addressee).then(|| Fold {
         sent_to: addressee.clone(),
         survivor,

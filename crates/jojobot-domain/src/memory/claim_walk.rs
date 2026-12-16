@@ -8,10 +8,10 @@
 //! walk stands, and the walk decides which of them counts, when to stop and what
 //! the answer is. A store that walked on its own would drift from the others.
 //!
-//! **Two questions, two walks.** [`ClaimWalk`] answers where a CLAIM ADDRESS went.
-//! [`ThingWalk`] answers where a THING went: the survivor a handle, a pointer, a
-//! parent or a manager ended at. [`FoldedInto`] asks the other way, for every
-//! thing that was folded into one. No count of merges ends any of them; only a
+//! **Two questions, two walks.** [`follow_claim`] answers where a CLAIM ADDRESS
+//! went. [`follow_thing`] answers where a THING went: the survivor a handle, a
+//! pointer, a parent or a manager ended at. [`folded_into_walk`] asks the other
+//! way, for every thing that was folded into one. No count of merges ends any of them; only a
 //! repeat does, and a repeat is a [`MergeLoop`] every caller turns into the same
 //! error.
 
@@ -54,165 +54,71 @@ pub struct ClaimMove<K> {
     pub survivor_id: FactId,
 }
 
-/// **The walk itself, free of any store.** A caller asks the store for the
-/// events that moved [`at`](Self::at), hands them to [`step`](Self::step), and
-/// asks again while `step` says the address moved on. A synchronous store calls
-/// [`follow_claim`] instead and does not write the loop.
-#[derive(Debug, Clone)]
-pub struct ClaimWalk<K> {
-    at: (K, FactId),
-    moved: bool,
-    passed: HashSet<(K, FactId)>,
-    path: Vec<(K, FactId)>,
-    looped: Option<usize>,
-}
-
-impl<K: Clone + Eq + Hash + std::fmt::Display> ClaimWalk<K> {
-    pub fn new(home: K, local: FactId) -> Self {
-        ClaimWalk {
-            passed: HashSet::from([(home.clone(), local.clone())]),
-            path: vec![(home.clone(), local.clone())],
-            at: (home, local),
-            moved: false,
-            looped: None,
-        }
-    }
-
-    /// The address the walk stands at: the one to ask the store about.
-    pub fn at(&self) -> (&K, &FactId) {
-        (&self.at.0, &self.at.1)
-    }
-
-    /// **Take the events that moved the address the walk stands at.** The newest
-    /// event wins: a thing is merged once, and a store that holds two events for
-    /// one address holds the later merge's account of where it went. Returns
-    /// whether the walk moved and should be asked again.
-    ///
-    /// **No count of merges ends the walk; only an address it has already stood
-    /// at does.** A chain of merges has no length past which a claim is lost. A
-    /// store edited by hand can hold events that lead back to where they began:
-    /// the walk then stops and [`finish`](Self::finish) answers [`MergeLoop`].
-    pub fn step(&mut self, candidates: Vec<ClaimMove<K>>) -> bool {
-        let Some(newest) = candidates.into_iter().max_by_key(|m| m.order) else {
-            return false;
-        };
-        let next = (newest.survivor, newest.survivor_id);
-        if !self.passed.insert(next.clone()) {
-            self.looped = self.path.iter().position(|held| *held == next);
-            return false;
-        }
-        self.path.push(next.clone());
-        self.at = next;
-        self.moved = true;
-        true
-    }
-
-    /// **Where the address ended up**, or `None` when no event moved it, which is
-    /// every address on a thing nobody merged and every address on a thing
-    /// merged before events were kept. [`MergeLoop`] when the events led back to
-    /// an address the walk had already stood at.
-    pub fn finish(self) -> Result<Option<(K, FactId)>, MergeLoop> {
-        if let Some(from) = self.looped {
-            return Err(MergeLoop {
-                things: self.path[from..]
-                    .iter()
-                    .map(|(home, local)| format!("{home}#{local}"))
-                    .collect(),
-            });
-        }
-        Ok(self.moved.then_some(self.at))
-    }
-}
-
-/// [`ClaimWalk`] over a store that answers at once.
+/// **Where a claim address went**, through every merge event that moved it.
+/// `moved_from` answers the events that moved one address. The newest event wins:
+/// a thing is merged once, and a store that holds two events for one address holds
+/// the later merge's account of where it went. `None` when no event moved the
+/// address, which is every address on a thing nobody merged and every address on a
+/// thing merged before events were kept.
+///
+/// **No count of merges ends the walk; only an address it has already stood at
+/// does.** A chain of merges has no length past which a claim is lost. A store
+/// edited by hand can hold events that lead back to where they began: the walk
+/// then answers [`MergeLoop`], naming the addresses on the loop.
 pub fn follow_claim<K: Clone + Eq + Hash + std::fmt::Display, E: From<MergeLoop>>(
     home: K,
     local: FactId,
     mut moved_from: impl FnMut(&K, &FactId) -> Result<Vec<ClaimMove<K>>, E>,
 ) -> Result<Option<(K, FactId)>, E> {
-    let mut walk = ClaimWalk::new(home, local);
+    let mut passed = HashSet::from([(home.clone(), local.clone())]);
+    let mut path = vec![(home, local)];
     loop {
-        let (home, local) = walk.at();
+        let (home, local) = path.last().expect("a walk holds its start");
         let candidates = moved_from(home, local)?;
-        if !walk.step(candidates) {
-            return Ok(walk.finish()?);
-        }
-    }
-}
-
-/// **The walk of a THING to the survivor it ended at**, free of any store. A
-/// handle, a pointer, a parent or a manager that names a folded thing is served
-/// as the survivor, through a survivor that was folded in its turn. The caller
-/// asks the store for the survivor of [`at`](Self::at) and hands it to
-/// [`step`](Self::step).
-#[derive(Debug, Clone)]
-pub struct ThingWalk<K> {
-    at: K,
-    passed: HashSet<K>,
-    path: Vec<K>,
-    looped: Option<usize>,
-}
-
-impl<K: Clone + Eq + Hash + std::fmt::Display> ThingWalk<K> {
-    pub fn new(start: K) -> Self {
-        ThingWalk {
-            passed: HashSet::from([start.clone()]),
-            path: vec![start.clone()],
-            at: start,
-            looped: None,
-        }
-    }
-
-    /// The thing the walk stands at: the one to ask the store about.
-    pub fn at(&self) -> &K {
-        &self.at
-    }
-
-    /// **Take the survivor of the thing the walk stands at**, `None` when nothing
-    /// folded it. Returns whether the walk moved and should be asked again.
-    /// Only a thing it has already stood at ends it early, as a [`MergeLoop`].
-    pub fn step(&mut self, survivor: Option<K>) -> bool {
-        let Some(next) = survivor else {
-            return false;
+        let Some(newest) = candidates.into_iter().max_by_key(|m| m.order) else {
+            return Ok((path.len() > 1).then(|| path.swap_remove(path.len() - 1)));
         };
-        if !self.passed.insert(next.clone()) {
-            self.looped = self.path.iter().position(|held| *held == next);
-            return false;
+        let next = (newest.survivor, newest.survivor_id);
+        if !passed.insert(next.clone()) {
+            return Err(looped(&path, &next, |(home, local)| format!("{home}#{local}")).into());
         }
-        self.path.push(next.clone());
-        self.at = next;
-        true
-    }
-
-    /// The thing the walk ended at: the start when nothing folded it.
-    /// [`MergeLoop`] when the events led back to a thing already passed.
-    pub fn finish(self) -> Result<K, MergeLoop> {
-        if let Some(from) = self.looped {
-            return Err(MergeLoop {
-                things: self.path[from..].iter().map(ToString::to_string).collect(),
-            });
-        }
-        Ok(self.at)
+        path.push(next);
     }
 }
 
-/// [`ThingWalk`] over a store that answers at once.
+/// **The survivor a THING ended at**: a handle, a pointer, a parent or a manager that
+/// names a folded thing is served as the survivor, through a survivor that was folded
+/// in its turn. `survivor_of` answers the survivor of one thing, `None` when nothing
+/// folded it. The start when nothing folded it. Only a thing the walk has already
+/// stood at ends it early, as a [`MergeLoop`].
 pub fn follow_thing<K: Clone + Eq + Hash + std::fmt::Display, E: From<MergeLoop>>(
     start: K,
     mut survivor_of: impl FnMut(&K) -> Result<Option<K>, E>,
 ) -> Result<K, E> {
-    let mut walk = ThingWalk::new(start);
+    let mut passed = HashSet::from([start.clone()]);
+    let mut path = vec![start];
     loop {
-        let survivor = survivor_of(walk.at())?;
-        if !walk.step(survivor) {
-            return Ok(walk.finish()?);
+        let Some(next) = survivor_of(path.last().expect("a walk holds its start"))? else {
+            return Ok(path.swap_remove(path.len() - 1));
+        };
+        if !passed.insert(next.clone()) {
+            return Err(looped(&path, &next, ToString::to_string).into());
         }
+        path.push(next);
+    }
+}
+
+/// The [`MergeLoop`] a walk met: the steps of its path from the one it came back to.
+fn looped<T: PartialEq>(path: &[T], back_to: &T, named: impl Fn(&T) -> String) -> MergeLoop {
+    let from = path.iter().position(|held| held == back_to).unwrap_or(0);
+    MergeLoop {
+        things: path[from..].iter().map(named).collect(),
     }
 }
 
 /// **The events that moved one claim address**, from a store that holds its merge
 /// events whole. The position of an event among all of them is its order, so the
-/// newest wins. This is what a store without a table to ask hands [`follow_claim`].
+/// newest wins. This is what a store that holds its events whole hands [`follow_claim`].
 pub fn moves_in(
     events: &[MergeEvent],
 ) -> impl Fn(&EntityId, &FactId) -> Result<Vec<ClaimMove<EntityId>>, MergeLoop> + '_ {
@@ -237,61 +143,29 @@ pub fn moves_in(
 }
 
 /// **Every thing folded into one thing**, directly or through things folded into
-/// those, found by asking the store what was folded into each in turn. Each thing
+/// those, found by asking `folded_into` what was folded into each in turn. Each thing
 /// counts once and the start never counts. A thing folded into itself through the
-/// things between is a [`MergeLoop`], found when a thing reaches one of the things
-/// it was reached through. The caller asks for [`pending`](Self::pending) things
-/// until none is left, and hands what it found for each to [`reach`](Self::reach).
-#[derive(Debug, Clone)]
-pub struct FoldedInto<K> {
-    reached: HashSet<K>,
-    found: Vec<K>,
-    pending: Vec<K>,
-    came_through: std::collections::HashMap<K, K>,
-    asked: Option<K>,
-    looped: Option<Vec<String>>,
-}
-
-impl<K: Clone + Eq + Hash + std::fmt::Display> FoldedInto<K> {
-    pub fn new(start: K) -> Self {
-        FoldedInto {
-            reached: HashSet::from([start.clone()]),
-            pending: vec![start.clone()],
-            found: Vec::new(),
-            came_through: std::collections::HashMap::new(),
-            asked: None,
-            looped: None,
-        }
-    }
-
-    /// The next thing to ask the store about, or `None` when every one was asked.
-    pub fn pending(&mut self) -> Option<K> {
-        self.asked = self.pending.pop();
-        self.asked.clone()
-    }
-
-    /// **Take what was folded into the thing just asked about**, and answer which
-    /// of it the walk had not reached before. A thing already reached is left out.
-    /// One that is the start, or the thing asked about, or a thing the asked-about
-    /// thing was reached through, closes a loop, which [`finish`](Self::finish)
-    /// reports.
-    pub fn reach(&mut self, folded: impl IntoIterator<Item = K>) -> Vec<K> {
-        let mut new = Vec::new();
-        let Some(asked) = self.asked.clone() else {
-            return new;
-        };
-        for key in folded {
-            if self.reached.insert(key.clone()) {
-                self.came_through.insert(key.clone(), asked.clone());
-                self.found.push(key.clone());
-                self.pending.push(key.clone());
-                new.push(key);
-            } else if self.looped.is_none() {
+/// things between is a [`MergeLoop`], found when a thing reaches one of the things it
+/// was reached through.
+pub fn folded_into_walk<K: Clone + Eq + Hash + std::fmt::Display>(
+    survivor: K,
+    mut folded_into: impl FnMut(&K) -> Vec<K>,
+) -> Result<Vec<K>, MergeLoop> {
+    let mut reached = HashSet::from([survivor.clone()]);
+    let mut came_through: std::collections::HashMap<K, K> = std::collections::HashMap::new();
+    let (mut found, mut pending, mut looped) = (Vec::new(), vec![survivor], None);
+    while let Some(asked) = pending.pop() {
+        for key in folded_into(&asked) {
+            if reached.insert(key.clone()) {
+                came_through.insert(key.clone(), asked.clone());
+                found.push(key.clone());
+                pending.push(key);
+            } else if looped.is_none() {
                 // The thing is reached again: a loop when it is one the asked-about
                 // thing was reached through, itself included.
                 let mut through = vec![asked.clone()];
                 let mut at = asked.clone();
-                while let Some(before) = self.came_through.get(&at) {
+                while let Some(before) = came_through.get(&at) {
                     through.push(before.clone());
                     at = before.clone();
                 }
@@ -302,34 +176,15 @@ impl<K: Clone + Eq + Hash + std::fmt::Display> FoldedInto<K> {
                         .map(ToString::to_string)
                         .collect();
                     around.dedup();
-                    self.looped = Some(around);
+                    looped = Some(around);
                 }
             }
         }
-        new
     }
-
-    /// Everything reached, in the order it was found. [`MergeLoop`] when a thing
-    /// was folded into one of the things it was reached through.
-    pub fn finish(self) -> Result<Vec<K>, MergeLoop> {
-        match self.looped {
-            Some(things) => Err(MergeLoop { things }),
-            None => Ok(self.found),
-        }
+    match looped {
+        Some(things) => Err(MergeLoop { things }),
+        None => Ok(found),
     }
-}
-
-/// [`FoldedInto`] over a store that answers at once.
-pub fn folded_into_walk<K: Clone + Eq + Hash + std::fmt::Display>(
-    survivor: K,
-    mut folded_into: impl FnMut(&K) -> Vec<K>,
-) -> Result<Vec<K>, MergeLoop> {
-    let mut walk = FoldedInto::new(survivor);
-    while let Some(at) = walk.pending() {
-        let folded = folded_into(&at);
-        walk.reach(folded);
-    }
-    walk.finish()
 }
 
 #[cfg(test)]
