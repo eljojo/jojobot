@@ -8,20 +8,16 @@ use jojobot_domain::memory::{EntityId, FactAddress, NewEntity, NewFact, Provenan
 
 use jojobot_adapters::testing::Scratch;
 
-async fn answered(pool: &sqlx::MySqlPool) -> i64 {
-    let (_, count): (String, String) = sqlx::query_as("SHOW GLOBAL STATUS LIKE 'Questions'")
-        .fetch_one(pool)
-        .await
-        .expect("the server counts its statements");
-    count.parse().expect("a count")
-}
-
 /// **The writes of a claim a survivor cannot serve are read from the image over
 /// the real store.** A claim lands under the folded key after the merge, so the
 /// event lists no id for it. The fold reads it again at a start, names it as
-/// unmapped, and holds its chain: asking for the address then makes no call to
-/// the store, and the answer preserves the injected claim. Paired with the claim
-/// the event does map, which reads through the fold as before.
+/// unmapped, and holds its chain: asking for the address needs no store, and the
+/// answer preserves the injected claim. Paired with the claim the event does map,
+/// which reads through the fold as before.
+///
+/// **The store is stopped before both reads**, so a read that reached it fails. A
+/// count of the server's statements cannot say this: the pool can open a connection
+/// at any moment, and the server counts that connection's session setup too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_store() {
     let dir = jojobot_adapters::testing::scratch_path("jojobot-unmapped-image");
@@ -145,17 +141,14 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         "the survivor names the stray claim, so the case reaches the branch"
     );
 
-    let before = answered(&pool).await;
+    // The fold holds clones of this pool, and a closed pool refuses at once.
+    pool.close().await;
+    server.stop().await;
     let from_image = folded
         .reads()
         .claim_history(&stray)
         .await
-        .expect("the address reads");
-    let statements = answered(&pool).await - before - 1;
-    assert_eq!(
-        statements, 0,
-        "the writes of an unmapped claim reached the store: {statements} statements"
-    );
+        .expect("the address reads with the store stopped");
     assert_eq!(
         from_image,
         vec![expected],
@@ -167,5 +160,4 @@ async fn the_writes_of_an_unmapped_claim_are_read_from_the_image_over_the_real_s
         folded.reads().claim_history(&mapped).await.is_ok(),
         "a claim the event maps is unaffected"
     );
-    server.stop().await;
 }
