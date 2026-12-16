@@ -166,12 +166,11 @@ impl Harness {
             }
             if let Some((handle, charter)) = charter {
                 let bot = crate::memory::parse::bot_id(&handle).map_err(err)?;
-                accepted(
-                    self.handler
-                        .set_charter_write(&actor, &bot, &charter, None)
-                        .await
-                        .map_err(err)?,
-                )?;
+                let written = self
+                    .handler
+                    .set_charter_write(&actor, &bot, &charter, None, &Default::default())
+                    .await;
+                accepted(crate::memory::Halt::split(written).map_err(err)?)?;
             }
         }
         Ok(serde_json::json!({"seeded":count}))

@@ -51,38 +51,28 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<SetCharterArgs>,
     ) -> Result<Answer, McpError> {
-        // Refused here, before anything is written — see
-        // [`Jojobot::attributable`].
-        let caller = match self.identified_for_write(args.sid.as_deref()).await {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
+        Halt::settle(self.set_charter_call(args).await)
+    }
+
+    async fn set_charter_call(&self, args: SetCharterArgs) -> Result<Answer, Halt> {
+        let mut call = self.writing("set_charter", args.sid.as_deref()).await?;
         let bot = bot_id(&args.bot)?;
-        let WrittenCharter {
-            stored,
-            before,
-            reads,
-        } = match self
+        call.watch(&bot).await;
+        let stored = self
             .set_charter_write(
-                &Actor::Bot(caller.bot.clone()),
+                &Actor::Bot(call.caller.bot.clone()),
                 &bot,
                 &args.prose,
-                Some(caller.sid.as_str()),
+                Some(call.caller.sid.as_str()),
+                &call.reads,
             )
-            .await?
-        {
-            Ok(written) => written,
-            Err(refused) => return Ok(refused),
-        };
-        self.beat("set_charter", bot.as_str(), args.sid.as_deref())
-            .await;
+            .await?;
         // **A receipt, not the charter.** The caller wrote this prose in the
         // call it is reading the answer to, and a charter is the largest block
         // this surface carries — the boot that ships one calls it that itself.
         // What comes back is what the caller cannot know: which bot it landed
         // on, how many bytes the store kept, and enough of the opening to tell
         // one charter from another.
-        let mut layers = Vec::new();
         let mut body = serde_json::json!({ "bot": bot.as_str() });
         crate::answer::elide_prose(
             &mut body,
@@ -102,52 +92,38 @@ impl Jojobot {
             "you wrote this charter. recall this bot with prose: true returns what you wrote \
              here, in full.",
         );
-        let resumed = crate::request::resumed_layers();
-        let changed = match resumed.is_empty() {
-            true => self.changed_on(&before, &bot).await,
-            false => crate::changed::Changed::not_read(),
-        };
-        layers.extend(resumed);
-        layers.extend(changed.layers());
-        reads.note(&mut body);
-        Ok(super::receipt::composed_receipt(body, layers))
+        let layers = call.landed(bot.as_str(), &[&bot]).await;
+        Ok(call.receipt(body, layers))
     }
 }
 
-pub(crate) struct WrittenCharter {
-    stored: String,
-    before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
-    reads: super::reads_left::ReadsLeft,
-}
-
 impl Jojobot {
+    /// Write the charter, and answer the text the store kept.
     pub(crate) async fn set_charter_write(
         &self,
         actor: &Actor,
         bot: &EntityId,
         prose: &str,
         by_session: Option<&str>,
-    ) -> Result<Result<WrittenCharter, Answer>, McpError> {
+        reads: &super::reads_left::ReadsLeft,
+    ) -> Result<String, Halt> {
         // **A charter is a bot's to rewrite and the operator's.** An app is
         // granted none, and the operator and the system write none here yet.
         let Actor::Bot(author) = actor else {
-            return memory_declined(
+            return Err(Halt::declined(
                 "set_charter",
                 MemoryError::InvalidFact("this actor does not write charters".into()),
-            )
-            .map(Err);
+            ));
         };
         // **A charter is part of what a boot cannot cut**, so it is held to
         // the ceiling where it is written, as a star is — see
         // [`Jojobot::refuses_a_boot_floor_for_charter`].
-        let reads = super::reads_left::ReadsLeft::default();
         if let Some(refused) = self
-            .refuses_a_boot_floor_for_charter(bot, prose, &reads)
+            .refuses_a_boot_floor_for_charter(bot, prose, reads)
             .await
         {
-            return memory_declined("set_charter", refused).map(Err);
+            return Err(Halt::declined("set_charter", refused));
         }
-        let before = self.as_it_stands(bot).await;
         // **Two parts, each written once under a `request_id`**: the charter,
         // then the note that another identity rewrote it. A resend finds the
         // parts that landed, skips them, and writes the rest.
@@ -160,7 +136,7 @@ impl Jojobot {
         .await
         {
             Part::Ran(Ok(stored)) => stored,
-            Part::Ran(Err(e)) => return memory_declined("set_charter", e).map(Err),
+            Part::Ran(Err(e)) => return Err(Halt::declined("set_charter", e)),
             // The store trimmed it the way it always does, so the same text in
             // is the same text stored.
             Part::Recorded(_) => jojobot_domain::memory::normalize_prose(prose),
@@ -181,7 +157,7 @@ impl Jojobot {
         if let Part::Ran(Err(e)) = noted {
             tracing::warn!(error = %e, bot = %bot, "a charter change could not be kept");
             if jojobot_domain::request::carries_an_id() {
-                return Ok(Err(handle_declined(
+                return Err(Halt::Refused(handle_declined(
                     "set_charter",
                     crate::stopped::Stopped::of_session(&e).unfinished(
                         "The charter was written, and the note that tells the bot's running \
@@ -193,11 +169,7 @@ impl Jojobot {
             }
         }
         jojobot_domain::request::finished();
-        Ok(Ok(WrittenCharter {
-            stored,
-            before,
-            reads,
-        }))
+        Ok(stored)
     }
 }
 

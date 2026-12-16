@@ -52,62 +52,58 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<ArchiveEntityArgs>,
     ) -> Result<Answer, McpError> {
-        // Refused here, before anything is written — see
-        // [`Jojobot::attributable`].
-        let caller = match self.identified_for_write(args.sid.as_deref()).await {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
-        let handle = match self.row_handle(&EntityId::person(&args.handle)).await {
-            Ok(handle) => handle,
-            Err(e) => return memory_declined("archive_entity", e),
-        };
+        Halt::settle(self.archive_entity_call(args).await)
+    }
+
+    async fn archive_entity_call(&self, args: ArchiveEntityArgs) -> Result<Answer, Halt> {
+        let mut call = self.writing("archive_entity", args.sid.as_deref()).await?;
+        let handle = self
+            .row_handle(&EntityId::person(&args.handle))
+            .await
+            .map_err(|e| call.declined(e))?;
         // **A voucher is voided by the engine**, never archived or restored by a
         // caller. Judged on the handle's kind, ahead of the restore branch.
         if let Some(refused) = jojobot_domain::voucher::refuses_engine_only_write(&handle) {
-            return memory_declined("archive_entity", refused);
+            return Err(call.declined(refused));
         }
         if args.restore.unwrap_or(false) {
             if let Some(refused) = self
-                .refuse_a_stranger_the_role_object(&caller.bot, &handle, "archive or restore it")
+                .refuse_a_stranger_the_role_object(
+                    &call.caller.bot,
+                    &handle,
+                    "archive or restore it",
+                )
                 .await
             {
-                return Ok(refused);
+                return Err(refused.into());
             }
-            return self.restore(&handle, &args, caller.sid.as_str()).await;
+            return self.restore(call, &handle, args.reason).await;
         }
-        // **The thing as it stands before the write**, for the receipt's account
-        // of what the write changed.
-        let before = self.as_it_stands(&handle).await;
+        call.watch(&handle).await;
         let job = self.capture_job(
-            &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
-            std::sync::Arc::new(super::reads_left::ReadsLeft::default()),
+            &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
+            std::sync::Arc::clone(&call.reads),
         );
-        let entity = match jojobot_domain::log::claims::job::within(
+        let entity = jojobot_domain::log::claims::job::within(
             job,
             jojobot_domain::request::armed(self.writes.archive_entity(
                 &handle,
                 &args.reason,
-                Some(caller.sid.as_str()),
+                Some(call.caller.sid.as_str()),
             )),
         )
         .await
-        {
-            Ok(entity) => entity,
-            Err(e) => return memory_declined("archive_entity", e),
-        };
-        self.beat("archive_entity", entity.id.as_str(), args.sid.as_deref())
-            .await;
-        let mut layers = Vec::new();
-        let body = entity_json(&entity);
+        .map_err(|e| call.declined(e))?;
         // **No reason given, and that is the honest answer.** Reading a bare
         // handle as a person is what the argument means; a sentence
         // restating the comparison would be a manufactured justification.
-        layers.extend(crate::answer::delta_layers(
-            crate::answer::Difference::between("handle", Some(&args.handle), entity.id.as_str()),
+        let mut layers = crate::answer::delta_layers(crate::answer::Difference::between(
+            "handle",
+            Some(&args.handle),
+            entity.id.as_str(),
         ));
-        layers.extend(self.changed_on(&before, &entity.id).await.layers());
-        Ok(super::receipt::composed_receipt(body, layers))
+        layers.extend(call.landed(entity.id.as_str(), &[&entity.id]).await);
+        Ok(call.receipt(entity_json(&entity), layers))
     }
 }
 
@@ -121,27 +117,20 @@ impl Jojobot {
     /// refuses takes the restore back with it, and the entity stays archived.
     async fn restore(
         &self,
+        mut call: super::writing::Writing<'_>,
         handle: &EntityId,
-        args: &ArchiveEntityArgs,
-        session: &str,
-    ) -> Result<Answer, McpError> {
-        // **The thing as it stands before the write**, for the receipt's account
-        // of what the write changed.
-        let before = self.as_it_stands(handle).await;
-        let day = self.dated(None, args.sid.as_deref()).await?;
+        reason: String,
+    ) -> Result<Answer, Halt> {
+        call.watch(handle).await;
+        let day = call.day(None).await?;
         // **The same frame as `day`**: the run's zone, else the instance's. The
         // restore day and the archive day sit in one sentence of one claim.
-        let zone = match self
-            .caller(args.sid.as_deref())
-            .ok()
-            .flatten()
-            .and_then(|caller| caller.zone())
-        {
+        let zone = match call.caller.zone() {
             Some(zone) => zone,
             None => self.unzoned_frame().await,
         };
         let history = jojobot_domain::memory::restore_history::RestoreHistory {
-            reason: args.reason.clone(),
+            reason,
             day,
             zone,
             clock: *self.clock(),
@@ -153,7 +142,7 @@ impl Jojobot {
             "restore",
             None,
             self.writes
-                .restore_entity(handle, Some(&history), Some(session)),
+                .restore_entity(handle, Some(&history), Some(call.caller.sid.as_str())),
         )
         .await
         {
@@ -164,7 +153,7 @@ impl Jojobot {
                     |fact| fact.address().to_string(),
                 ),
             ),
-            Part::Ran(Err(e)) => return memory_declined("archive_entity", e),
+            Part::Ran(Err(e)) => return Err(call.declined(e)),
             // The store wrote both and said what it wrote in `landed`; the thing
             // is read as it stands.
             Part::Recorded(recorded) => {
@@ -175,34 +164,25 @@ impl Jojobot {
                             .unwrap_or_else(|| "the claim recording it".to_string()),
                     ),
                     None => {
-                        return Ok(crate::caller::handle_declined(
+                        return Err(Halt::Refused(crate::caller::handle_declined(
                             "archive_entity",
                             crate::answer::WayForward::person(
                                 "The restore was written under this request_id, but the entity \
                              cannot be read back. Read it with list_entities.",
                             ),
-                        ));
+                        )));
                     }
                 }
             }
         };
         jojobot_domain::request::finished();
-        self.beat("archive_entity", entity.id.as_str(), args.sid.as_deref())
-            .await;
-        let mut layers = Vec::new();
         let mut body = entity_json(&entity);
         if let Some(object) = body.as_object_mut() {
             object.insert("restored".into(), true.into());
             object.insert("recorded_as".into(), recorded_as.into());
         }
-        let resumed = crate::request::resumed_layers();
-        let changed = match resumed.is_empty() {
-            true => self.changed_on(&before, &entity.id).await,
-            false => crate::changed::Changed::not_read(),
-        };
-        layers.extend(resumed);
-        layers.extend(changed.layers());
-        Ok(super::receipt::composed_receipt(body, layers))
+        let layers = call.landed(entity.id.as_str(), &[&entity.id]).await;
+        Ok(call.receipt(body, layers))
     }
 }
 

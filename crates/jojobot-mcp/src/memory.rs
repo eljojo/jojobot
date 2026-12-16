@@ -106,6 +106,7 @@ pub mod wire;
 pub mod working_on;
 #[cfg(test)]
 mod working_on_unread_status_tests;
+pub(crate) mod writing;
 
 // **Re-exported for the verb files, which reach them through `use super::*`.**
 // Named modules, so a reader asking "where does `blocked_result` live" gets an
@@ -129,6 +130,7 @@ pub use update_fact::UpdateFactArgs;
 pub(crate) use declined::*;
 pub(crate) use parse::*;
 pub(crate) use wire::*;
+pub(crate) use writing::Halt;
 
 /// This context's half of the surface — one router per verb file, summed.
 ///
