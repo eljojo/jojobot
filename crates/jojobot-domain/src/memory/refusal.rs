@@ -513,7 +513,7 @@ pub enum MemoryError {
     /// (rule 591).** Never a rule silently pushed off: the writer unstars one of
     /// the seated rules first. The seated rules ride on the refusal, as
     /// [`MemoryError::RoomFull`]'s room does, so the choice costs no second
-    /// read. See [`seats::refuses_a_star`].
+    /// read. See [`seats::star_has_no_seat`].
     #[error(
         "'{subject}' has {starred} rules starred and {seats} seats: a rule has to be unstarred first"
     )]

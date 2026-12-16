@@ -1243,7 +1243,7 @@ pub mod legacy {
                     }
                 }
             } else {
-                jojobot_domain::log::claims::import::kind_object_events(state, token, Some(origin))
+                jojobot_domain::log::testing::kind_object_events(state, token, Some(origin))
             }
         });
         if !events.is_empty() {

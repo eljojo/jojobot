@@ -699,7 +699,7 @@ async fn a_world_before_kind_retirement(name: &str) -> World {
     let world = a_world_with_an_archived_kind(name).await;
     let seam = world.writer.seam().expect("the imported seam");
     let events = seam.read_claims(|state| {
-        jojobot_domain::log::claims::import::kind_object_events(
+        jojobot_domain::log::testing::kind_object_events(
             state,
             ARCHIVED_KIND,
             Some(jojobot_domain::memory::types::Origin::Shipped),
@@ -814,7 +814,7 @@ async fn referring_to_a_thing_of_an_archived_kind_still_reads() {
     let mut world = a_world_with_an_archived_kind("entity-events-referring-archived-kind").await;
     let seam = world.writer.seam().expect("the imported seam");
     let events = seam.read_claims(|state| {
-        jojobot_domain::log::claims::import::kind_object_events(
+        jojobot_domain::log::testing::kind_object_events(
             state,
             ARCHIVED_KIND,
             Some(jojobot_domain::memory::types::Origin::Shipped),

@@ -5,6 +5,8 @@ use super::*;
 mod fake;
 pub use fake::InMemoryLog;
 pub mod contract;
+mod kinds;
+pub use kinds::kind_object_events;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Fault {

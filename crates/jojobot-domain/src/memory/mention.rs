@@ -537,14 +537,6 @@ pub use roster::{
 #[cfg(any(test, feature = "testing"))]
 pub use roster::{render_roster, roster_for_whole};
 
-/// The permanent key of a name resolved by the State's write roster. An
-/// unresolved name or a build-owned record with no badge keeps its spelling.
-pub fn storage_key(name: &str, known: &[Entity]) -> String {
-    super::resolve_handle(&EntityId(name.to_string()), known, &[])
-        .map(|entity| entity.badge.clone().unwrap_or_else(|| entity.id.0.clone()))
-        .unwrap_or_else(|| name.to_string())
-}
-
 /// **Whether a caller's text carries the stored mark.** [`rendered`] reads an
 /// `@` and `#` followed by a badge as a link to whatever wears that badge, so
 /// text a caller wrote in that shape needs its target checked. The question

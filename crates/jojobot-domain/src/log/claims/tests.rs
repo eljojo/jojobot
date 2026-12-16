@@ -424,12 +424,51 @@ fn a_merge_renumbers_the_survivors_writes_it_places_a_folded_write_before() {
     assert_eq!(held(&state, "alpha"), map(&[("mood", "steady")]));
 }
 
+/// **The count taken by walking the whole State**: the oracle the kept count
+/// is held to after every event in the tests, and nothing else's.
+fn payload_by_walk(state: &State) -> Payload {
+    let mut payload = Payload::default();
+    let size = |text: &str| text.len() as u64;
+    // Every object the State serves, whatever its status: an archived or folded
+    // one is still held with the text it had.
+    for body in state.objects.values() {
+        payload.records += 1;
+        payload.bytes += size(&body.name) + size(&body.source);
+        payload.bytes += body.aliases.iter().map(|alias| size(alias)).sum::<u64>();
+        payload.bytes += body.boot.as_deref().map_or(0, size);
+        payload.bytes += body
+            .metadata
+            .iter()
+            .map(|(key, value)| size(key) + size(value))
+            .sum::<u64>();
+    }
+    // Every claim at any status, with the wording it has now.
+    for held in state.records.values() {
+        payload.records += 1;
+        payload.bytes += size(&held.claim.content) + held.claim.details.as_deref().map_or(0, size);
+    }
+    // The current write of each key by each claim: a later write of the same
+    // claim replaces an earlier one, which is history.
+    for ((_, key), writes) in &state.streams {
+        let mut seen = BTreeSet::new();
+        for write in writes.iter().rev() {
+            if !seen.insert(&write.record) {
+                continue;
+            }
+            if let FieldValue::Set(value) = &write.write {
+                payload.bytes += size(&key.0) + size(value);
+            }
+        }
+    }
+    payload
+}
+
 fn apply_checking_payload(state: &mut State, events: &[ClaimEvent]) {
     for (at, event) in events.iter().enumerate() {
         apply(state, event);
         assert_eq!(
             state.payload(),
-            state.payload_by_walk(),
+            payload_by_walk(state),
             "after event {at}: {event:?}"
         );
     }

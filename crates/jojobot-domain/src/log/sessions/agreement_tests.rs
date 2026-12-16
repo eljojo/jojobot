@@ -125,11 +125,12 @@ fn sessions_family_import_activation_baseline_and_unknown_old_values_are_kept() 
             minted_at: at(0),
         })
         .unwrap();
-    let baseline = prepare_baseline_import(&state, &run, 17).unwrap();
-    for e in baseline.events {
-        state.apply(&e).unwrap();
-    }
-    assert!(prepare_baseline_import(&state, &run, 17).is_err());
+    let baseline = |chars| SessionEvent::ServedBaselineImported {
+        run: run.clone(),
+        chars,
+    };
+    state.apply(&baseline(17)).unwrap();
+    assert!(state.apply(&baseline(17)).is_err());
     // These are the three nullable cells added to session_write by migration 0084.
     let observation = Unreadable {
         run: run.clone(),
@@ -152,7 +153,6 @@ fn sessions_family_import_activation_baseline_and_unknown_old_values_are_kept() 
     let decision = prepare_import_complete(&state).unwrap();
     state.apply(&decision.events[0]).unwrap();
     assert!(prepare_import_complete(&state).is_err());
-    assert!(prepare_baseline_import(&state, &run, 18).is_err());
     assert_eq!(session(&state, &run).unwrap().served_chars, 17);
     assert!(served_days(&state).is_empty(), "a baseline invents no day");
     assert_eq!(unreadable_observations(&state), [observation]);

@@ -249,7 +249,7 @@ pub enum Fits {
 /// **The admission every bounded container asks**: whether a write that adds
 /// `adding` members to a container holding `held` of `limit` may land. A
 /// thread's records ([`admit`]) and a bot's rule seats
-/// ([`super::seats::refuses_a_star`]) both ask it, so the two cannot disagree
+/// ([`super::seats::star_has_no_seat`]) both ask it, so the two cannot disagree
 /// about what full means. A container already over its ceiling admits nothing
 /// that adds, and the reserve is one member, once, and only where `borrow` is
 /// offered.
@@ -260,23 +260,6 @@ pub fn fits(limit: usize, held: usize, adding: usize, borrow: bool) -> Fits {
         Fits::OnTheReserve
     } else {
         Fits::No
-    }
-}
-
-/// **The ceiling's answer for a capture.** A record that takes no slot (the
-/// review mark) lands on a thing over its ceiling, because refusing it would
-/// force a decision on a write that adds nothing to decide about. Every other
-/// record faces [`admit`] with the one slot it takes. The one entry point both
-/// stores call at a capture.
-pub fn admit_capture(
-    container: Container<'_>,
-    live: &[Fact],
-    fields: &BTreeMap<String, String>,
-    borrow: bool,
-) -> Admission {
-    match slots_taken(fields) {
-        0 => Admission::Lands,
-        adding => admit(container, live, adding, borrow),
     }
 }
 
@@ -524,28 +507,6 @@ mod tests {
         assert_eq!(live_records(&held).len(), 3);
         assert_eq!(slots_taken(&held[3].fields), 0);
         assert_eq!(slots_taken(&held[0].fields), 1);
-    }
-
-    /// **A capture that takes no slot lands on a thing over its ceiling, and any
-    /// other capture is judged as it was.**
-    #[test]
-    fn a_capture_that_takes_no_slot_lands_on_a_thing_over_its_ceiling() {
-        let id = handle();
-        let over = active(4);
-        let ask = |fields: &BTreeMap<String, String>| {
-            admit_capture(
-                Container {
-                    handle: &id,
-                    kind: thread(),
-                    held: &held(&[]),
-                },
-                &over,
-                fields,
-                false,
-            )
-        };
-        assert!(lands(ask(&held(&[("review_mark", "true")]))));
-        assert!(matches!(ask(&held(&[])), Admission::Refused(_)));
     }
 
     /// **A merge is asked against the lower of the two numbers.** The duplicate's

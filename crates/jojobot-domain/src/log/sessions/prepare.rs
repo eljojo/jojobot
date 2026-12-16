@@ -693,30 +693,6 @@ pub fn prepare_reset_served(
     })
 }
 
-pub fn prepare_baseline_import(
-    state: &State,
-    run: &RunId,
-    chars: u64,
-) -> Result<Prepared<()>, SessionError> {
-    importing(state)?;
-    held(state, run)?;
-    if state.baselines.contains_key(run) {
-        return Err(refused("the served baseline was already imported"));
-    }
-    state
-        .total(run)
-        .map_err(|e| refused(&e.to_string()))?
-        .checked_add(chars)
-        .ok_or_else(|| refused("served baseline overflow"))?;
-    Ok(Prepared {
-        events: vec![SessionEvent::ServedBaselineImported {
-            run: run.clone(),
-            chars,
-        }],
-        answer: (),
-    })
-}
-
 pub fn prepare_import_complete(state: &State) -> Result<Prepared<()>, SessionError> {
     importing(state)?;
     for (run, row) in &state.runs {

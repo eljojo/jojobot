@@ -54,18 +54,6 @@ pub use patch::{PatchRequest, prepare_after_edit, prepare_patch, prepare_patch_s
 pub use rename::{RenameInputs, RenameRequest, prepare_rename};
 pub use withdraw::{prepare_account_after_edit, retraction_account};
 
-#[cfg(feature = "testing")]
-impl State {
-    /// The admission chart read by historical import tests. These calculations
-    /// have no public read verb; the test must observe the chart admission uses.
-    pub fn chart_read_for_testing(&self, subject: &EntityId) -> (Vec<EntityId>, bool) {
-        let declared = self.declared_types();
-        let runs = BTreeMap::new();
-        let chart = chart::Chart::new(self, &declared, &runs);
-        (chart.heads(false), chart.has_reports(subject))
-    }
-}
-
 /// **Which door the request came through.** The verb is the caller-facing
 /// surface; the engine writes its own records, and some of them carry keys the
 /// verb refuses.

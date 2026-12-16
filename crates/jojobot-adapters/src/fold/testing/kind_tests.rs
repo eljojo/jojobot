@@ -8,11 +8,7 @@ use jojobot_domain::memory::{EntityId, MemoryError};
 async fn a_read_decodes_known_kinds_and_refuses_an_unknown_token() {
     let harness = LogHarness::boot(&Provisions::default(), &[]).await;
     let declarations = harness.read_claims(|state| {
-        jojobot_domain::log::claims::import::kind_object_events(
-            state,
-            "sloth",
-            Some(Origin::Declared),
-        )
+        jojobot_domain::log::testing::kind_object_events(state, "sloth", Some(Origin::Declared))
     });
     assert!(!declarations.is_empty(), "the fixture declares a new kind");
     harness.submit_events(declarations).await;
@@ -26,11 +22,7 @@ async fn a_read_decodes_known_kinds_and_refuses_an_unknown_token() {
     );
     let other = LogHarness::boot(&Provisions::default(), &[]).await;
     let other_kind = other.read_claims(|state| {
-        jojobot_domain::log::claims::import::kind_object_events(
-            state,
-            "walrus",
-            Some(Origin::Declared),
-        )
+        jojobot_domain::log::testing::kind_object_events(state, "walrus", Some(Origin::Declared))
     });
     other.submit_events(other_kind).await;
     let decoded = harness

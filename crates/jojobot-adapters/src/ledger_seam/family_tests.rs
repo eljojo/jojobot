@@ -158,7 +158,7 @@ fn message(to: &str, from: &str) -> jojobot_domain::mailbox::NewMessage {
 
 #[tokio::test]
 async fn a_mailbox_owner_of_a_declared_kind_uses_the_states_vocabulary() {
-    use jojobot_domain::log::claims::import::kind_object_events;
+    use jojobot_domain::log::testing::kind_object_events;
     use jojobot_domain::mailbox::{Guarded, MailboxError};
     use jojobot_domain::memory::types::Origin;
     use jojobot_domain::memory::{EntityId, NewEntity};

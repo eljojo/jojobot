@@ -37,16 +37,6 @@ impl State {
     pub fn reset_listings_examined() {
         LISTINGS_EXAMINED.with(|n| n.set(0));
     }
-
-    /// The count of streams the reads looked at on this thread, for a case.
-    pub fn streams_examined() -> usize {
-        STREAMS_EXAMINED.with(std::cell::Cell::get)
-    }
-
-    /// Reset that count.
-    pub fn reset_streams_examined() {
-        STREAMS_EXAMINED.with(|n| n.set(0));
-    }
 }
 
 impl State {
@@ -336,9 +326,8 @@ impl State {
     }
 
     /// **The things a write names, in the order its value names them**, each once
-    /// and as the merge survivor it stands for, as the store serves them
-    /// (`marked_field_links`). The write's own targets are the fallback for a value
-    /// that marks none.
+    /// and as the merge survivor it stands for. The write's own targets are the
+    /// fallback for a value that marks none.
     fn targets_in_value_order(&self, write: &Write) -> Vec<ObjectId> {
         if let FieldValue::Set(value) = &write.write {
             let mut named: Vec<ObjectId> = Vec::new();

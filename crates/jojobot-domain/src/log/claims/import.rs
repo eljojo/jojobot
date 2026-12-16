@@ -159,7 +159,7 @@ pub fn kind_identity(token: &str) -> ObjectId {
     ObjectId(format!("{KIND_PREFIX}{token}"))
 }
 
-fn kind_body(token: &str, origin: Origin, archived: bool) -> ObjectBody {
+pub(crate) fn kind_body(token: &str, origin: Origin, archived: bool) -> ObjectBody {
     ObjectBody {
         kind: KindId(super::KIND_OBJECT.to_string()),
         parent: None,
@@ -228,50 +228,6 @@ pub fn reconcile_kinds(
         }
     }
     events
-}
-
-/// **The events one kind write leaves in the State's kind objects.** `held` is the
-/// origin the kind's row holds after the write, or `None` once the row is gone. A State
-/// that holds no kind object yet gets none: the boot's reconcile reads the table then.
-#[cfg(any(test, feature = "testing"))]
-pub fn kind_object_events(
-    state: &State,
-    token: &str,
-    held: Option<Origin>,
-) -> Vec<Event<ClaimEvent>> {
-    if state.kind_objects().next().is_none() {
-        return Vec::new();
-    }
-    let identity = kind_identity(token);
-    let current = state.object(&identity);
-    match (held, current) {
-        (Some(origin), None) => vec![plain(ClaimEvent::ObjectCreated {
-            object: identity,
-            body: kind_body(token, origin, false),
-        })],
-        (Some(origin), Some(body))
-            if body.archived
-                || body
-                    .metadata
-                    .get(super::KIND_ORIGIN_KEY)
-                    .map(String::as_str)
-                    != Some(origin.as_token()) =>
-        {
-            vec![plain(ClaimEvent::ObjectRevised {
-                object: identity,
-                body: kind_body(token, origin, false),
-            })]
-        }
-        (None, Some(body)) if !body.archived => {
-            let mut archived = body.clone();
-            archived.archived = true;
-            vec![plain(ClaimEvent::ObjectRevised {
-                object: identity,
-                body: archived,
-            })]
-        }
-        _ => Vec::new(),
-    }
 }
 
 /// **The declarations a later boot appends so the State holds what the build ships.**
@@ -370,7 +326,7 @@ fn envelope(
     }
 }
 
-fn plain(payload: ClaimEvent) -> Event<ClaimEvent> {
+pub(crate) fn plain(payload: ClaimEvent) -> Event<ClaimEvent> {
     envelope(None, None, None, payload)
 }
 

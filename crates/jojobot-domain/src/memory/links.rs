@@ -16,33 +16,6 @@ mod claim_order_tests;
 #[cfg(test)]
 mod link_rule_tests;
 
-/// Resolve only marked items from the value owner's stored fields. A grouped
-/// reader can decline an unplaced id and leave that document to the full read.
-pub fn marked_field_links(
-    stored: &BTreeMap<String, String>,
-    mut handle: impl FnMut(&str) -> Option<EntityId>,
-) -> Option<BTreeMap<String, Vec<EntityId>>> {
-    let mut links = BTreeMap::new();
-    for (key, value) in stored {
-        if reserved_key(key) {
-            continue;
-        }
-        let mut named = Vec::new();
-        for item in value.split(',') {
-            if let Some(id) = stored_handle_id(item) {
-                let target = handle(id)?;
-                if !named.contains(&target) {
-                    named.push(target);
-                }
-            }
-        }
-        if !named.is_empty() {
-            links.insert(key.clone(), named);
-        }
-    }
-    Some(links)
-}
-
 fn bare_reference_name(key: &str, item: &str, points_at: Option<&types::Kinds>) -> MemoryError {
     let kind = points_at.map_or("kind", |kinds| kinds.first_token());
     MemoryError::InvalidFact(format!(
@@ -126,11 +99,6 @@ pub fn referring_holder_order(a: &str, b: &str) -> std::cmp::Ordering {
 /// each claim's label, so `f2` comes before `f10`; a label with no number follows
 /// by its text. A claim a merge moved sits among the survivor's own by the label
 /// the merge gave it, and not by when it was made.
-pub fn claims_in_label_order(facts: &mut [super::Fact]) {
-    facts.sort_by(|a, b| claim_label_order(a.id.as_str(), b.id.as_str()));
-}
-
-/// The order of two claim labels: by number, then by text.
 pub fn claim_label_order(a: &str, b: &str) -> std::cmp::Ordering {
     // One leading `f` is part of a label's form; `ff3` holds no number.
     let number =

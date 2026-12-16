@@ -16,7 +16,7 @@
 //! and as text `f9` comes after `f118`.
 
 use super::capacity::{Fits, fits};
-use super::{EntityId, Fact, FactAddress, MemoryError, STAR_ROUTE};
+use super::{Fact, MemoryError, STAR_ROUTE};
 
 /// **How many of a bot's in-force rules are marked to ride the boot, and the
 /// one sentence about it**, shown by the boot once the seats are full.
@@ -83,39 +83,6 @@ pub fn unstar_to_fit(in_force: &[Fact], seats: usize) -> usize {
         .filter(|rule| is_starred(rule))
         .count()
         .saturating_sub(seats)
-}
-
-/// **The refusal for a write that stars one more of `bot`'s rules**, or
-/// `None` when the seats have room. `in_force` is the bot's rules in force
-/// before the write, and `written` the rule the write stars, when it already
-/// exists: a rule that is already starred takes no new seat, so editing it is
-/// never refused here.
-pub fn refuses_a_star(
-    bot: &EntityId,
-    in_force: &[Fact],
-    written: Option<&FactAddress>,
-    seats: usize,
-) -> Option<MemoryError> {
-    if written.is_some_and(|address| {
-        in_force
-            .iter()
-            .any(|rule| &rule.address() == address && is_starred(rule))
-    }) {
-        return None;
-    }
-    let starred = in_force.iter().filter(|rule| is_starred(rule)).count();
-    match star_has_no_seat(seats, starred) {
-        false => None,
-        true => Some(MemoryError::SeatsFull {
-            subject: bot.to_string(),
-            seats,
-            starred,
-            // **Every starred rule, not only the ones that hold a seat.** A bot over its
-            // seats must unstar `starred + 1 - seats` rules, so the refusal shows all of
-            // them and never asks for more choices than it lists.
-            seated: starred_by_age(in_force).into_iter().cloned().collect(),
-        }),
-    }
 }
 
 /// **Whether one more star finds no seat**, given how many are in use. The
@@ -185,7 +152,7 @@ pub fn carried_seats_status(in_force: &[Fact], seats: usize) -> Option<CarriedSe
 #[cfg(test)]
 mod unfiled_tests {
     use super::*;
-    use crate::memory::{FactId, FactStatus, Provenance, Standing};
+    use crate::memory::{EntityId, FactId, FactStatus, Provenance, Standing};
 
     /// One claim on the fixture bot, as a read of it serves the claim.
     fn record(id: &str, words: &str, fields: &[(&str, &str)], sets: &[&str]) -> Fact {

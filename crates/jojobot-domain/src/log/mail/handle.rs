@@ -151,30 +151,6 @@ impl Mail {
         self.read(|view| Ok(super::scan_message_events(view.mail)))
     }
 
-    pub async fn unchanged_delivery(
-        &self,
-        name: &MailboxName,
-        taker: TakenBy,
-    ) -> Result<Option<Delivery>, MailboxError> {
-        self.read(|view| {
-            let prepared =
-                super::prepare_read_box(view.mail, view.claims, name, taker, self.clock.now())?;
-            if !prepared.events.is_empty() {
-                return Ok(None);
-            }
-            match prepared.answer {
-                Guarded::Written(mut delivery) => {
-                    render_messages(
-                        view.claims,
-                        delivery.messages.iter_mut().map(|taken| &mut taken.message),
-                    );
-                    Ok(Some(delivery))
-                }
-                _ => Ok(None),
-            }
-        })
-    }
-
     pub async fn create_mailbox(
         &self,
         name: &MailboxName,

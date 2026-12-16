@@ -2349,37 +2349,6 @@ fn a_bot_over_its_seats_keeps_the_newest_rules_by_age_not_by_the_text_of_their_i
     assert_eq!(seats::unstar_to_fit(&text_order, 3), 0);
 }
 
-/// **A star into full seats is refused, naming the seated rules; a rule already
-/// starred takes no new seat.** Two seats and two starred rules: a new star is
-/// refused, and so is a star on a plain rule, but an edit of a starred one is
-/// not. With a free seat the star lands.
-#[test]
-fn a_star_into_full_seats_is_refused_and_an_edit_of_a_starred_rule_is_not() {
-    let sigma = EntityId("bot:sigma".into());
-    let mut rules: Vec<Fact> = [1, 2].map(|n| starred_rule(n, None)).into();
-    let mut plain = starred_rule(3, None);
-    plain.fields.remove("starred");
-    rules.push(plain);
-    match seats::refuses_a_star(&sigma, &rules, None, 2) {
-        Some(MemoryError::SeatsFull {
-            seats,
-            starred,
-            seated,
-            ..
-        }) => {
-            assert_eq!((seats, starred), (2, 2));
-            assert_eq!(
-                addresses_of(&seated.iter().collect::<Vec<_>>()),
-                ["bot:sigma#f1", "bot:sigma#f2"]
-            );
-        }
-        other => panic!("a new star into full seats is refused: {other:?}"),
-    }
-    assert!(seats::refuses_a_star(&sigma, &rules, Some(&rules[2].address()), 2).is_some());
-    assert!(seats::refuses_a_star(&sigma, &rules, Some(&rules[0].address()), 2).is_none());
-    assert!(seats::refuses_a_star(&sigma, &rules, None, 3).is_none());
-}
-
 /// **A merge refusal for a key a different identity writes does not call every
 /// such key a ceiling.** `claims_role` is a role the bot claims, not a ceiling,
 /// and it is refused for the same relation as `rule_seats`.
