@@ -432,6 +432,18 @@ pub enum Provenance {
 }
 
 impl Provenance {
+    /// Parse a caller's token without the stored-value fallback.
+    pub fn parse_input(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "testimony" => Ok(Self::Testimony),
+            "observation" => Ok(Self::Observation),
+            "inference" => Ok(Self::Inference),
+            other => Err(format!(
+                "provenance must be 'testimony', 'observation' or 'inference', got '{other}'"
+            )),
+        }
+    }
+
     /// The wire token this provenance is written and read back as.
     pub fn as_token(self) -> &'static str {
         match self {
@@ -477,6 +489,17 @@ pub enum Standing {
 }
 
 impl Standing {
+    /// Parse a caller's token without the stored-value fallback.
+    pub fn parse_input(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "settled" => Ok(Self::Settled),
+            "open" => Ok(Self::Open),
+            other => Err(format!(
+                "standing must be 'settled' or 'open', got '{other}'"
+            )),
+        }
+    }
+
     /// The wire token this standing is written and read back as.
     pub fn as_token(self) -> &'static str {
         match self {
@@ -736,6 +759,31 @@ pub enum FactStatus {
 }
 
 impl FactStatus {
+    /// Parse a caller's token without the stored-value fallback.
+    pub fn parse_input(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "active" => Ok(Self::Active),
+            "archived" => Ok(Self::Archived),
+            "negated" => Err(
+                "there is no 'negated' status: to record that something is NOT so, archive the \
+                 claim (status: 'archived', with a note saying why) and capture the replacement. \
+                 A rewrite of the content is for a mistyped or reworded claim. NOT FOR A PAST \
+                 EVENT: turning a claim about one into its negation is never that rewrite — \
+                 archive it, or retract it."
+                    .to_string(),
+            ),
+            "superseded" | "retracted" => Err(format!(
+                "there is no '{}' status: it is 'archived' now, whether the claim changed or \
+                     was never true. A note on the record says which, and a replacement, if there \
+                     is one, is an ordinary new fact naming this one as derived_from.",
+                raw.trim(),
+            )),
+            other => Err(format!(
+                "status must be 'active' or 'archived', got '{other}'"
+            )),
+        }
+    }
+
     /// The wire token this status is written and read back as.
     pub fn as_token(self) -> &'static str {
         match self {

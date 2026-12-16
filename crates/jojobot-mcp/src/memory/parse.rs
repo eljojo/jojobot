@@ -234,6 +234,18 @@ pub(crate) fn parse_edge(shape: Option<&str>, object: Option<&str>) -> ParsedEdg
     }
 }
 
+fn parsed_input<T>(parsed: Result<T, String>) -> Result<T, McpError> {
+    parsed.map_err(|why| {
+        crate::answer::protocol_error(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            why,
+            None,
+            "ProtocolError",
+            None,
+        )
+    })
+}
+
 /// Parse a lifecycle status; unknown values are a client error, never a silent
 /// fallback to active — a mistyped status that quietly became `active` would
 /// hide the state the caller was reaching for.
@@ -244,41 +256,7 @@ pub(crate) fn parse_edge(shape: Option<&str>, object: Option<&str>) -> ParsedEdg
 /// spelling this build retired, and silently aliasing it would teach the old
 /// model back to whoever sent it. The error says what to do instead.
 pub(crate) fn parse_status(raw: &str) -> Result<FactStatus, McpError> {
-    match raw.trim() {
-        "active" => Ok(FactStatus::Active),
-        "archived" => Ok(FactStatus::Archived),
-        "negated" => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            "there is no 'negated' status: to record that something is NOT so, archive the \
-             claim (status: 'archived', with a note saying why) and capture the replacement. \
-             A rewrite of the content is for a mistyped or reworded claim. NOT FOR A PAST \
-             EVENT: turning a claim about one into its negation is never that rewrite — \
-             archive it, or retract it."
-                .to_string(),
-            None,
-            "ProtocolError",
-            None,
-        )),
-        "superseded" | "retracted" => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!(
-                "there is no '{}' status: it is 'archived' now, whether the claim changed or \
-                 was never true. A note on the record says which, and a replacement, if there \
-                 is one, is an ordinary new fact naming this one as derived_from.",
-                raw.trim(),
-            ),
-            None,
-            "ProtocolError",
-            None,
-        )),
-        other => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("status must be 'active' or 'archived', got '{other}'"),
-            None,
-            "ProtocolError",
-            None,
-        )),
-    }
+    parsed_input(FactStatus::parse_input(raw))
 }
 
 /// Parse the `boot` argument; an unknown token is a client error, never a
@@ -294,57 +272,25 @@ pub(crate) fn parse_status(raw: &str) -> Result<FactStatus, McpError> {
 /// A token that is no boot tier is a malformed call, exactly as a token that is
 /// no kind and a token that is no status are.
 pub(crate) fn parse_boot(raw: Option<&str>) -> Result<Boot, McpError> {
-    let Some(token) = raw.map(str::trim).filter(|t| !t.is_empty()) else {
-        return Ok(Boot::default());
-    };
-    match token {
-        "always" => Ok(Boot::Always),
-        "on-demand" => Ok(Boot::OnDemand),
-        other => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!(
-                "boot must be `always` or `on-demand`, got '{other}'. `always` marks this entity \
-                 as part of the core an assistant loads every session; `on-demand` is the \
-                 default. It does not name a mailbox — a bot's box is opened with the bot and is \
-                 named for it."
-            ),
-            None,
-            "ProtocolError",
-            None,
-        )),
-    }
+    parsed_input(Boot::parse_input(
+        raw.map(str::trim)
+            .filter(|token| !token.is_empty())
+            .unwrap_or(Boot::default().as_token()),
+    ))
 }
 
 /// Parse an explicit provenance value (no default — the caller named one).
 pub(crate) fn parse_one_provenance(raw: &str) -> Result<Provenance, McpError> {
-    match raw.trim() {
-        "testimony" => Ok(Provenance::Testimony),
-        "observation" => Ok(Provenance::Observation),
-        "inference" => Ok(Provenance::Inference),
-        other => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("provenance must be 'testimony', 'observation' or 'inference', got '{other}'"),
-            None,
-            "ProtocolError",
-            None,
-        )),
-    }
+    parsed_input(Provenance::parse_input(raw))
 }
 
 /// Parse the provenance argument; unknown values are a client error.
 pub(crate) fn parse_provenance(raw: Option<&str>) -> Result<Provenance, McpError> {
-    match raw.map(str::trim) {
-        None | Some("") | Some("inference") => Ok(Provenance::Inference),
-        Some("testimony") => Ok(Provenance::Testimony),
-        Some("observation") => Ok(Provenance::Observation),
-        Some(other) => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("provenance must be 'testimony', 'observation' or 'inference', got '{other}'"),
-            None,
-            "ProtocolError",
-            None,
-        )),
-    }
+    parse_one_provenance(
+        raw.map(str::trim)
+            .filter(|token| !token.is_empty())
+            .unwrap_or("inference"),
+    )
 }
 
 /// Parse the standing argument. **`None` is not a default here**: it means the
@@ -354,17 +300,7 @@ pub(crate) fn parse_provenance(raw: Option<&str>) -> Result<Provenance, McpError
 /// because a caller who wrote `maybe` meant something and guessing which of two
 /// values they meant is how a hedge becomes a settled fact.
 pub(crate) fn parse_standing(raw: &str) -> Result<Standing, McpError> {
-    match raw.trim() {
-        "settled" => Ok(Standing::Settled),
-        "open" => Ok(Standing::Open),
-        other => Err(crate::answer::protocol_error(
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            format!("standing must be 'settled' or 'open', got '{other}'"),
-            None,
-            "ProtocolError",
-            None,
-        )),
-    }
+    parsed_input(Standing::parse_input(raw))
 }
 
 /// **The zone a run resolves days against when it named none.**

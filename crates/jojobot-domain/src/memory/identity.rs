@@ -406,6 +406,20 @@ pub enum Boot {
 }
 
 impl Boot {
+    /// Parse a caller's token without the stored-value fallback.
+    pub fn parse_input(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "always" => Ok(Self::Always),
+            "on-demand" => Ok(Self::OnDemand),
+            other => Err(format!(
+                "boot must be `always` or `on-demand`, got '{other}'. `always` marks this entity \
+                     as part of the core an assistant loads every session; `on-demand` is the \
+                     default. It does not name a mailbox — a bot's box is opened with the bot and is \
+                     named for it."
+            )),
+        }
+    }
+
     /// The wire token written to the frontmatter's `boot` field.
     pub fn as_token(self) -> &'static str {
         match self {
