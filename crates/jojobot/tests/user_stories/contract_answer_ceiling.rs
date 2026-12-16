@@ -1277,17 +1277,15 @@ async fn a_kind_past_the_ceiling_is_read_in_parts_that_return_each_thing_once() 
     );
 }
 
-/// "How old is what I know about each shed?"
+/// "Can I read all my sheds, though their keys are different ages?"
 ///
 /// **A kind of places whose keys are different ages is read in parts that all
-/// fit, and every place says how old it is.** Ten places are written on two
-/// days: colour and size in August, colour again in October. Every object of
-/// every part carries the October day it was last learned about and the August
-/// day of its size, which is the one key older than the thing, and every part,
-/// those fields included, is under the ceiling. The places walked are exactly
-/// the places written, so the days were not bought by dropping an object.
+/// fit.** Ten places are written on two days: colour and size in August, colour
+/// again in October. The walk takes several parts, the places walked are
+/// exactly the places written, and the walk checks every part against the
+/// ceiling.
 #[tokio::test]
-async fn a_kind_of_places_of_different_ages_says_each_ones_age_under_the_ceiling() {
+async fn a_kind_of_places_of_different_ages_is_walked_whole_in_parts_under_the_ceiling() {
     let world = aged_hostile_world().await;
     let mut seen: Vec<String> = Vec::new();
     let bodies = walk(

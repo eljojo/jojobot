@@ -391,7 +391,7 @@ fn offer_code(door: &Answer) -> String {
 /// nowhere.
 #[tokio::test]
 async fn a_new_run_is_told_of_a_charter_rewritten_between_the_offer_and_the_answer() {
-    for (with_the_code, rewritten_between) in [(true, true), (false, false)] {
+    for (with_the_code, rewritten_between) in [(true, false), (false, true)] {
         let (story, gamma) = Story::begin_with_session("bot:gamma").await;
         gamma.add("bot:delta", "Delta").await;
         // A write makes the run a card, which is what a later boot offers back.

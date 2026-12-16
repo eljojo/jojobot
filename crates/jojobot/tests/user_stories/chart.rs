@@ -164,7 +164,7 @@ async fn the_head_of_a_chart_places_itself() {
 /// refused, naming the bot that may; the manager's own lands, so a build that
 /// refused every merge would not pass.
 #[tokio::test]
-async fn the_chart_is_guarded_the_same_through_an_edit_a_retraction_and_a_merge() {
+async fn the_chart_is_guarded_the_same_through_a_merge() {
     let story = Story::begin("bot:otto").await;
     let s = story.session().await.asking_whole();
     for (handle, name) in [
