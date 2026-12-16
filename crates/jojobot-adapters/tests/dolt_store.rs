@@ -625,8 +625,7 @@ async fn an_entity_keeps_its_badge_through_every_rewrite() {
 /// **Renamed through `rename_entity`, not a hand-written `UPDATE`.** The
 /// row-rewrite-in-place shape this once exercised through a raw SQL
 /// statement is real, but jojobot is the only writer this store ever has
-/// (the operator's own word — see the search refresh's `write_summary`,
-/// which now trusts exactly that to skip a re-read). A write a caller
+/// (decision log 292). A write a caller
 /// cannot reach through the Memory port is not a shape search's refresh
 /// has to survive any more, so the case reaches it the way a caller would.
 ///

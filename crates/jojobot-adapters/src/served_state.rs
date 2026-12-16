@@ -48,7 +48,6 @@ struct Leases {
 pub struct ServedState {
     writer: Writer,
     lender: Arc<dyn FamilyLender>,
-    generation: Arc<AtomicU64>,
     /// The heartbeat home's renewals. With none, no read of a role is held.
     leases: Option<Arc<Leases>>,
 }
@@ -64,7 +63,6 @@ impl ServedState {
         ServedState {
             writer,
             lender,
-            generation: Arc::new(AtomicU64::new(0)),
             leases: None,
         }
     }
@@ -96,11 +94,6 @@ impl ServedState {
             .serialised_by(self.writer.serial())
             .with_lease_home(Arc::new(home.clone()))
             .watched_by(Watched::by(Arc::new(self.clone())))
-    }
-
-    /// **How many writes of the log path have landed through this state.**
-    pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::SeqCst)
     }
 
     /// The writer this state follows.
@@ -153,7 +146,6 @@ impl ServedState {
                 this.writer.publish(Change::Things {
                     touched: Vec::new(),
                     names_changed: true,
-                    generation: None,
                 });
                 Ok(())
             })
@@ -224,12 +216,11 @@ impl ServedState {
 
 #[async_trait]
 impl Watch for ServedState {
-    /// **A landed write is counted and published.** The things it touched go to every
+    /// **A landed write is published.** The things it touched go to every
     /// subscriber of the writer once the write's job has finished; a write that moved a
     /// handle also names the things that hold either name, so a document that mentions one
     /// is read again.
     async fn landed(&self, landed: &Landed) {
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let mut touched = landed.touched.clone();
         if landed.names_changed {
             for id in &landed.touched {
@@ -246,7 +237,6 @@ impl Watch for ServedState {
         self.writer.publish(Change::Things {
             touched,
             names_changed: landed.names_changed,
-            generation: Some(generation),
         });
     }
 }

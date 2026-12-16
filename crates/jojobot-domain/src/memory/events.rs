@@ -359,37 +359,6 @@ pub enum Landed {
     Merge(Box<Merge>),
 }
 
-/// **What [`Memory::write_summary`] answers, when a store can answer it.**
-///
-/// Two counts and two moments — one pair per table a refresh has to read in
-/// full when it cannot trust this instead. Equal to the summary a caller
-/// cached from an earlier call, it means nothing has been written to either
-/// table since; different, in either half, means something has.
-///
-/// **Coarser than the tables it summarises, on purpose.** It says nothing
-/// about which entity or which claim changed, only that the store as a
-/// whole did or did not — a refresh that skips a read skips all of it or
-/// none of it, so a finer answer would buy nothing here.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WriteSummary {
-    /// How many entity writes the store has kept, and the latest one's
-    /// moment — `None` when there have been none yet.
-    pub entities: (i64, Option<jiff::Timestamp>),
-    /// The same pair, for fact writes.
-    pub facts: (i64, Option<jiff::Timestamp>),
-    /// **The entity table's own content, hashed — never derived from
-    /// `entities` above.** `entity_write` is written only on the path THIS
-    /// application takes; a row removed or edited directly against the
-    /// table it mirrors changes neither its count nor its latest moment,
-    /// so a signal built from it alone cannot see rule 60's own supported
-    /// path for a record to leave. `None` from a store with no cheap way
-    /// to ask the table itself, which is what every store answered before
-    /// this field existed.
-    pub entity_hash: Option<String>,
-    /// The same, for the fact table.
-    pub fact_hash: Option<String>,
-}
-
 /// **What a set of texts asks to know about**: the badges of the stored marks they hold
 /// and the handles they name, typed or bare. The one question a mention layer puts to the
 /// store before it renders or resolves, in place of the whole roster.

@@ -1495,7 +1495,7 @@ mod tests {
 
     /// **A rename and a merge publish both things they touch, that a handle moved, and the things
     /// that hold either name.** A subscriber of the writer hears it once the write's job has
-    /// finished, with the count of landed writes moving by one.
+    /// finished.
     #[tokio::test]
     async fn a_rename_and_a_merge_publish_what_they_touched_and_that_a_handle_moved() {
         use crate::writer::publish::{Change, Subscriber};
@@ -1518,8 +1518,7 @@ mod tests {
                     Change::Things {
                         touched,
                         names_changed,
-                        generation,
-                    } => Some((touched.clone(), *names_changed, *generation)),
+                    } => Some((touched.clone(), *names_changed)),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -1564,7 +1563,7 @@ mod tests {
             .expect("not blocked");
         let renamed = things(&records);
         assert_eq!(renamed.len(), before + 1, "one publication for the rename");
-        let (touched, names_changed, generation) = renamed.last().cloned().expect("a change");
+        let (touched, names_changed) = renamed.last().cloned().expect("a change");
         assert!(names_changed, "a rename says a handle moved");
         assert!(
             touched.contains(&EntityId("person:milhouse".into())) && touched.contains(&ralph),
@@ -1589,15 +1588,11 @@ mod tests {
             renamed.len() + 1,
             "one publication for the merge"
         );
-        let (touched, names_changed, later) = merged.last().cloned().expect("a change");
+        let (touched, names_changed) = merged.last().cloned().expect("a change");
         assert!(names_changed, "a merge says a handle moved");
         assert!(
             touched.contains(&EntityId("person:milhouse".into())),
             "the survivor of the merge is published: {touched:?}"
-        );
-        assert!(
-            later > generation,
-            "the count of landed writes moves with each"
         );
     }
 

@@ -449,7 +449,6 @@ async fn coverage_stops_claiming_loaded_when_a_fill_cannot_reach_the_state() {
         &[crate::writer::publish::Change::Things {
             touched: Vec::new(),
             names_changed: true,
-            generation: None,
         }],
     )
     .await;
@@ -561,7 +560,6 @@ async fn a_refresh_marked_failed_still_gets_a_real_read_on_recovery() {
         &[crate::writer::publish::Change::Things {
             touched: Vec::new(),
             names_changed: true,
-            generation: None,
         }],
     )
     .await;

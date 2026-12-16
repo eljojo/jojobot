@@ -202,7 +202,6 @@ async fn a_write_of_the_log_path_publishes_what_it_touched() {
     world
         .writer()
         .subscribe_borrowed(Arc::downgrade(&seen) as _);
-    let before = world.follower.generation();
     world
         .writes
         .capture(NewFact::about(alpha(), "a claim", date(2026, 9, 14)))
@@ -216,6 +215,4 @@ async fn a_write_of_the_log_path_publishes_what_it_touched() {
         vec![(vec![alpha()], false)],
         "one publication naming the thing"
     );
-    let after = world.follower.generation();
-    assert_ne!(before, after, "the generation the summary serves moved");
 }

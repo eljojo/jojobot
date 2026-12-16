@@ -404,9 +404,4 @@ impl LogMemory {
         let _ = only;
         Ok(Vec::new())
     }
-
-    /// The counts of what a store has kept: the log world answers none.
-    pub async fn write_summary(&self) -> Result<Option<m::WriteSummary>, MemoryError> {
-        Ok(None)
-    }
 }

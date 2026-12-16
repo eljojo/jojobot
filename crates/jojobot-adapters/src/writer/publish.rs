@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use futures_util::FutureExt;
-use jojobot_domain::memory::{EntityId, WriteSummary};
+use jojobot_domain::memory::EntityId;
 
 /// One change the State applied.
 #[derive(Clone, Debug)]
@@ -16,17 +16,12 @@ pub enum Change {
     /// them, so a subscriber never reads the store. A family stopped by an unreadable
     /// member stays behind and refuses its reads.
     Appended(Arc<crate::replica::StoredBatch>),
-    /// The store's own change signal from before a write, published when the memory
-    /// State held no image to count the write in.
-    Began(WriteSummary),
     /// These things changed in the memory State, each to be read again from it.
     /// `names_changed` says a handle moved, so dependents re-read under the new
-    /// names. `generation` is the State's change count after this change was
-    /// applied, or `None` when the State held no image to count it in.
+    /// names.
     Things {
         touched: Vec<EntityId>,
         names_changed: bool,
-        generation: Option<u64>,
     },
 }
 

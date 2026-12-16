@@ -627,35 +627,18 @@ async fn a_rename_publishes_both_handles_once_and_a_moved_handle_over_the_log() 
 }
 
 /// Judge report row: fold/testing/landed_tests.rs `a_write_of_the_log_path_publishes_what_it_touched`.
-/// A capture publishes the one thing it touched, says no handle moved, and moves the
-/// generation the write summary serves.
+/// A capture publishes the one thing it touched and says no handle moved.
 #[tokio::test]
 async fn a_capture_publishes_the_one_thing_it_touched_over_the_log() {
     let (harness, port, seen) = a_world_that_is_heard().await;
     let alpha = person("alpha");
     add(&port, &alpha, "Alpha").await;
     let before = things_delivered(&seen).len();
-    let generations = |seen: &Delivered| -> Vec<Option<u64>> {
-        seen.0
-            .lock()
-            .expect("delivered")
-            .iter()
-            .filter_map(|change| match change {
-                crate::writer::publish::Change::Things { generation, .. } => Some(*generation),
-                _ => None,
-            })
-            .collect()
-    };
-    let before_generation = generations(&seen).last().copied().flatten();
     say(&port, &alpha, "a claim", 1, ("due_on", "2026-09-14")).await;
     assert_eq!(
         things_delivered(&seen)[before..],
         [(vec![alpha], false)],
         "one publication naming the thing, no handle moved"
-    );
-    assert!(
-        generations(&seen).last().copied().flatten() > before_generation,
-        "the generation the publication carries moved"
     );
     let _ = harness;
 }
