@@ -299,7 +299,7 @@ impl Jojobot {
                 must_back: sets.keys().cloned().collect(),
                 stale: false,
             };
-            let answered = Box::pin(self.update_fact_checking_revision(
+            let rewritten = Box::pin(self.update_fact_checking_revision(
                 super::update_fact::UpdateFactArgs {
                     receipt_input: args.receipt_input.clone(),
                     address: own.to_string(),
@@ -310,7 +310,8 @@ impl Jojobot {
                 },
                 Some(&mut guard),
             ))
-            .await?;
+            .await;
+            let answered = Halt::settle(rewritten)?;
             if !guard.stale {
                 return Ok(answered);
             }

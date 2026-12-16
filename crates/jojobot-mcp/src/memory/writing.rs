@@ -7,7 +7,7 @@
 
 use super::reads_left::ReadsLeft;
 use super::*;
-use crate::answer::compose::Layer;
+use crate::answer::compose::{Layer, TeachingNote, Tier};
 use crate::changed::Changed;
 use jojobot_domain::memory::search::DocScan;
 
@@ -30,13 +30,17 @@ impl From<McpError> for Halt {
     }
 }
 
+/// The outcome of a function that words a refusal, or fails to.
+impl From<Result<Answer, McpError>> for Halt {
+    fn from(refused: Result<Answer, McpError>) -> Self {
+        refused.map_or_else(Self::Failed, Self::Refused)
+    }
+}
+
 impl Halt {
     /// What `verb` answers when the store or a check refused with `e`.
     pub(crate) fn declined(verb: &'static str, e: MemoryError) -> Self {
-        match memory_declined(verb, e) {
-            Ok(refused) => Self::Refused(refused),
-            Err(failed) => Self::Failed(failed),
-        }
+        memory_declined(verb, e).into()
     }
 
     /// The two channels a verb answers on, for a caller that keeps them apart.
@@ -58,7 +62,8 @@ impl Halt {
 pub(crate) struct Writing<'a> {
     server: &'a Jojobot,
     verb: &'static str,
-    key: Option<&'a str>,
+    /// The key the caller sent, for a call made inside this one.
+    pub(crate) key: Option<&'a str>,
     pub(crate) caller: crate::caller::Caller,
     /// What the answer could not work out because a read failed.
     pub(crate) reads: std::sync::Arc<ReadsLeft>,
@@ -116,17 +121,33 @@ impl Writing<'_> {
     /// that call changed.
     pub(crate) async fn changes(&self, after: &[&EntityId]) -> Vec<Layer> {
         let mut layers = crate::request::resumed_layers();
-        let mut changed = Changed::default();
-        if layers.is_empty() {
-            debug_assert_eq!(self.before.len(), after.len());
-            for (before, after) in self.before.iter().zip(after) {
-                changed = changed.and(self.server.changed_on(before, after).await);
-            }
+        let changed = if layers.is_empty() {
+            self.changed(after).await
         } else {
-            changed = Changed::not_read();
-        }
+            Changed::not_read()
+        };
         layers.extend(changed.layers());
         layers
+    }
+
+    /// The same account, for a receipt that places it itself.
+    pub(crate) async fn changed(&self, after: &[&EntityId]) -> Changed {
+        debug_assert_eq!(self.before.len(), after.len());
+        let mut changed = Changed::default();
+        for (before, after) in self.before.iter().zip(after) {
+            changed = changed.and(self.server.changed_on(before, after).await);
+        }
+        changed
+    }
+
+    /// **One teaching, once a session**: nothing once the caller holds it.
+    pub(crate) async fn taught(
+        &self,
+        domain: &'static str,
+        text: impl Into<String>,
+    ) -> Option<Layer> {
+        let untaught = self.server.untaught(domain, &self.caller).await;
+        untaught.then(|| TeachingNote::new(domain, domain, text, Tier::Medium).into_layer())
     }
 
     /// The teaching on claims, once a session, for a verb that writes one.

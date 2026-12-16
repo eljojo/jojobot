@@ -90,6 +90,27 @@ pub(super) async fn recorded(healthy: &Jojobot) -> (Fact, jojobot_domain::reques
     (fact, recorded)
 }
 
+impl Jojobot {
+    /// **The end of an edit, or of a section's `move`, that an earlier call began**,
+    /// as the verb reaches it: through the call it opened.
+    pub(super) async fn resumed_call(
+        &self,
+        args: &UpdateFactArgs,
+        recorded: jojobot_domain::request::Recorded,
+        moves: bool,
+    ) -> Answer {
+        let opened = self.writing("update_fact", args.sid.as_deref()).await;
+        let call = Halt::split(opened)
+            .unwrap()
+            .unwrap_or_else(|_| panic!("a live key"));
+        let outcome = match moves {
+            true => self.finish_move(args, &call, recorded).await,
+            false => self.finish_the_edit(args, &call, recorded).await,
+        };
+        Halt::settle(outcome).unwrap()
+    }
+}
+
 async fn stored_content(healthy: &Jojobot, receipt: &serde_json::Value, expected: &str) {
     assert!(receipt["content"].is_null(), "{receipt}");
     assert_eq!(receipt["content_elided"], true, "{receipt}");

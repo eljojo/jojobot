@@ -10,6 +10,7 @@ use jojobot_domain::memory::text_edit::{TextEdit, TextField};
 use super::clauses::{happened_at_clause, stale_after_clause};
 mod descriptions;
 
+use super::writing::Writing;
 use super::*;
 use crate::teaching::{
     CLAIM_DIRECTION_DOMAIN, CLAIM_DIRECTION_TEACHING, CLAIM_SUBJECT_DOMAIN, CLAIM_SUBJECT_TEACHING,
@@ -394,7 +395,7 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<UpdateFactArgs>,
     ) -> Result<Answer, McpError> {
-        Box::pin(self.update_fact_checking_revision(args, None)).await
+        Halt::settle(Box::pin(self.update_fact_checking_revision(args, None)).await)
     }
 
     /// An internal rewrite may append when its revision guard refuses it. Keep
@@ -407,13 +408,8 @@ impl Jojobot {
         &self,
         args: UpdateFactArgs,
         rewrite: Option<&mut RewriteGuard>,
-    ) -> Result<Answer, McpError> {
-        // Refused here, before anything is written — see
-        // [`Jojobot::attributable`].
-        let caller = match self.identified_for_write(args.sid.as_deref()).await {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
+    ) -> Result<Answer, Halt> {
+        let mut call = self.writing("update_fact", args.sid.as_deref()).await?;
         let address = FactAddress::parse(&args.address).map_err(memory_error)?;
         let address = self
             .address_a_write_is_judged_under(address)
@@ -424,7 +420,7 @@ impl Jojobot {
         // before the section moved; the plan the first call chose is in the note of
         // its first part, and the rest of the move follows it.
         if let Some(recorded) = jojobot_domain::request::skip("section") {
-            return self.finish_move(&args, &caller, recorded).await;
+            return self.finish_move(&args, &call, recorded).await;
         }
         // **An edit that ended what is owed and whose claim an earlier call wrote
         // is being finished**: the stored due moment comes off, and the checks
@@ -439,7 +435,7 @@ impl Jojobot {
             })
             .flatten()
         {
-            return self.finish_the_edit(&args, &caller, recorded).await;
+            return self.finish_the_edit(&args, &call, recorded).await;
         }
         // **What the call sent to lift an unmet-needs refusal**, taken before the
         // arguments are moved into the patch.
@@ -458,7 +454,7 @@ impl Jojobot {
         let mut placing = match args.after {
             Some(_) => match self.hold_placing(&address.home).await {
                 Ok(guard) => Some(guard),
-                Err(e) => return memory_declined("update_fact", e),
+                Err(e) => return Err(call.declined(e)),
             },
             None => None,
         };
@@ -468,7 +464,7 @@ impl Jojobot {
             Some(after) if self.is_on_a_list(&address).await => {
                 match self.plan_entry_move(&address, after).await {
                     Ok(plan) => Some(plan),
-                    Err(refused) => return memory_declined("update_fact", refused),
+                    Err(refused) => return Err(call.declined(refused)),
                 }
             }
             _ => None,
@@ -476,7 +472,7 @@ impl Jojobot {
         let move_plan = match args.after.as_deref() {
             Some(after) if entry_move.is_none() => match self.plan_move(&address, after).await {
                 Ok(plan) => Some(plan),
-                Err(refused) => return memory_declined("update_fact", refused),
+                Err(refused) => return Err(call.declined(refused)),
             },
             _ => None,
         };
@@ -486,17 +482,15 @@ impl Jojobot {
         // check refuses it if the claim has been written since. The words are
         // never applied to a text the claim has moved past, and no byte outside
         // the span is rewritten.
-        let text_edit = match text_edit_of(&args) {
-            Ok(edit) => edit,
-            Err(refused) => return memory_declined("update_fact", refused),
-        };
+        let text_edit = text_edit_of(&args).map_err(|e| call.declined(e))?;
         let mut edited_words = None;
         let mut revision_read = None;
         if let Some(edit) = &text_edit {
-            let chain = match self.reads.claim_history(&address).await {
-                Ok(chain) => chain,
-                Err(refused) => return memory_declined("update_fact", refused),
-            };
+            let chain = self
+                .reads
+                .claim_history(&address)
+                .await
+                .map_err(|e| call.declined(e))?;
             match jojobot_domain::memory::text_edit::read_text_edit(
                 &chain,
                 &address,
@@ -507,7 +501,7 @@ impl Jojobot {
                     revision_read = Some(read.revision);
                     edited_words = Some(read.edited);
                 }
-                Err(refused) => return memory_declined("update_fact", refused),
+                Err(refused) => return Err(call.declined(refused)),
             }
         }
         let declared = Declared::of(&args);
@@ -522,46 +516,43 @@ impl Jojobot {
         // home, which is not re-entrant, so the two are separate calls.
         let mut list_lock = if Self::changes_a_list_by_item(&args.sets_add, &args.sets_remove) {
             if args.after.is_some() {
-                return memory_declined(
-                    "update_fact",
-                    MemoryError::InvalidFact(
-                        "`after` moves a section and `sets_add` or `sets_remove` change a list \
+                return Err(call.declined(MemoryError::InvalidFact(
+                    "`after` moves a section and `sets_add` or `sets_remove` change a list \
                          on the thing: they are two edits, so send them as two calls"
-                            .into(),
-                    ),
-                );
+                        .into(),
+                )));
             }
             // **The claim is found where the store edit finds it**: past a merge
             // and under the handle its thing wears now. An address from before a
             // merge names a folded thing, which holds nothing, and a list changed
             // against that would drop the items the survivor holds.
-            let served = match self.served_address(&address).await {
-                Ok(served) => served,
-                Err(e) => return memory_declined("update_fact", e),
-            };
+            let served = self
+                .served_address(&address)
+                .await
+                .map_err(|e| call.declined(e))?;
             let subject = match self.reads.recall(&served.home).await {
                 Ok(held) => held
                     .iter()
                     .find(|fact| fact.id == served.local)
                     .map(|fact| fact.subject.clone())
                     .unwrap_or_else(|| served.home.clone()),
-                Err(e) => return memory_declined("update_fact", e),
+                Err(e) => return Err(call.declined(e)),
             };
-            let guard = match self.hold_placing(&subject).await {
-                Ok(guard) => guard,
-                Err(e) => return memory_declined("update_fact", e),
-            };
+            let guard = self
+                .hold_placing(&subject)
+                .await
+                .map_err(|e| call.declined(e))?;
             if let Err(refused) = self
                 .resolve_list_deltas(&subject, args.sets_add, args.sets_remove, &mut sets_sent)
                 .await
             {
-                return memory_declined("update_fact", refused);
+                return Err(call.declined(refused));
             }
             Some(guard)
         } else {
             None
         };
-        let dropped_keys = match self
+        let dropped_keys = self
             .drop_read_keys(
                 &address.home,
                 Some(&address.local),
@@ -569,21 +560,15 @@ impl Jojobot {
                 &mut cleared,
             )
             .await
-        {
-            Ok(dropped) => dropped,
-            Err(e) => return memory_declined("update_fact", e),
-        };
+            .map_err(|e| call.declined(e))?;
         // **What remains of the caller's own fields**, apart from the setting
         // bag for the receipt's hint; copied server keys are not caller fields.
         let own_sent: Vec<String> = fields.keys().cloned().collect();
         if let Some(key) = sets_sent.keys().find(|key| fields.contains_key(*key)) {
-            return memory_declined(
-                "update_fact",
-                MemoryError::InvalidFact(format!(
-                    "'{key}' is named in both `fields` and `sets`. A key is one of the claim's \
+            return Err(call.declined(MemoryError::InvalidFact(format!(
+                "'{key}' is named in both `fields` and `sets`. A key is one of the claim's \
                      own fields or a setting on its thing, never both: send it in one"
-                )),
-            );
+            ))));
         }
         let set_keys: std::collections::BTreeSet<String> = sets_sent.keys().cloned().collect();
         let sets_named: Vec<String> = set_keys.iter().cloned().collect();
@@ -623,23 +608,29 @@ impl Jojobot {
             .refuses_a_hand_written_due_moment(&address.home, &fields, &cleared)
             .await
         {
-            return Ok(refused);
+            return Err(refused.into());
         }
         // **The number a thing's records are held to is raised by someone above
         // the bots that filled it**, never by one of them. Asked here, ahead of the
         // store, because the store knows the thought writers of a thread and not
         // the bots that wrote its records. See `refuses_a_filler_widening`.
         if let Some(refused) = self
-            .refuses_a_filler_widening("update_fact", &address.home, &caller.bot, &fields, &cleared)
+            .refuses_a_filler_widening(
+                "update_fact",
+                &address.home,
+                &call.caller.bot,
+                &fields,
+                &cleared,
+            )
             .await?
         {
-            return Ok(refused);
+            return Err(refused.into());
         }
         // **The review stamp is jojobot's too**, set when the writer is defrag.
         if let Some(refused) =
             self.refuses_a_hand_written_review_stamp(&address.home, &fields, &cleared)
         {
-            return Ok(refused);
+            return Err(refused.into());
         }
         // **Kept current here too.** An edit that moves a cadence, a policy or
         // a basis is a write like any other write that could move the due
@@ -655,18 +646,17 @@ impl Jojobot {
             .collect();
         // **A clear sent to a claim that does not hold the key leaves the thing as
         // it is**, so it moves no due moment either.
-        let leaving = match self.clears_that_leave_the_thing(&address, &cleared).await {
-            Ok(leaving) => leaving,
-            Err(e) => return memory_declined("update_fact", e),
-        };
-        let reads = std::sync::Arc::new(super::reads_left::ReadsLeft::default());
+        let leaving = self
+            .clears_that_leave_the_thing(&address, &cleared)
+            .await
+            .map_err(|e| call.declined(e))?;
         let (due_on_computed, due_on_derived) = self
             .moved_due_moment(
                 &address.home,
                 &reaching,
                 &leaving,
-                self.dated(None, args.sid.as_deref()).await?,
-                &reads,
+                call.day(None).await?,
+                &call.reads,
             )
             .await;
         let due_on_set = matches!(due_on_computed, attention::DueMove::Set(_)) && due_on_derived;
@@ -690,7 +680,7 @@ impl Jojobot {
         }
         // **A write by defrag stamps the thing in the same act**, as a key on the
         // thing riding this record.
-        if let Some((key, moment)) = self.review_stamp(&caller.bot) {
+        if let Some((key, moment)) = self.review_stamp(&call.caller.bot) {
             fields.insert(key.clone(), moment);
             derived.insert(key);
         }
@@ -748,7 +738,7 @@ impl Jojobot {
             clear_edge: args.clear_edge.unwrap_or(false),
             edge: match parse_edge(args.shape.as_deref(), args.object.as_deref())? {
                 Ok(edge) => edge,
-                Err(refused) => return Ok(refused),
+                Err(refused) => return Err(refused.into()),
             },
             aged_before: None,
             role_move: None,
@@ -774,26 +764,20 @@ impl Jojobot {
         let keep = args.keep.unwrap_or(false);
         match (keep, patch_names_no_change) {
             (true, false) => {
-                return memory_declined(
-                    "update_fact",
-                    MemoryError::InvalidQuery(
-                        "keep means keeping this claim exactly as it stands — a call naming a \
+                return Err(call.declined(MemoryError::InvalidQuery(
+                    "keep means keeping this claim exactly as it stands — a call naming a \
                          change is not a keep. Drop keep, or drop the change and send keep: true \
                          alone."
-                            .into(),
-                    ),
-                );
+                        .into(),
+                )));
             }
             (false, true) => {
-                return memory_declined(
-                    "update_fact",
-                    MemoryError::InvalidQuery(
-                        "this call names no change, and one is never made by accident. To \
+                return Err(call.declined(MemoryError::InvalidQuery(
+                    "this call names no change, and one is never made by accident. To \
                          re-assert this claim on purpose — keeping it exactly as it stands and \
                          moving when it was last touched — call again with keep: true."
-                            .into(),
-                    ),
-                );
+                        .into(),
+                )));
             }
             (true, true) | (false, false) => {}
         }
@@ -812,7 +796,7 @@ impl Jojobot {
             let carried = match self.reads.recall(&address.home).await {
                 Ok(carried) => carried,
                 Err(MemoryError::UnknownEntity { .. }) => Vec::new(),
-                Err(e) => return memory_declined("update_fact", e),
+                Err(e) => return Err(call.declined(e)),
             };
             let record = carried.iter().find(|fact| fact.id == address.local);
             // What the thing holds before the record comes off it, for the
@@ -846,7 +830,7 @@ impl Jojobot {
                     .cloned()
                     .collect(),
                 Err(e) => {
-                    reads.left(
+                    call.reads.left(
                         super::reads_left::MOVED_TO_SETS,
                         "keys_kept_off_the_thing",
                         &e,
@@ -859,16 +843,16 @@ impl Jojobot {
         // ceiling is refused here**, before anything lands — see
         // `refuses_a_boot_floor_over`.
         if let Some(refused) = self
-            .refuses_a_boot_floor_for_edit(&address, &patch, &caller.bot, &reads)
+            .refuses_a_boot_floor_for_edit(&address, &patch, &call.caller.bot, &call.reads)
             .await
         {
-            return memory_declined("update_fact", refused);
+            return Err(call.declined(refused));
         }
         // **The ageing cutoff, computed here and never inside `Memory`**, for
         // the reason `capture`'s own copy is. Set after the empty-patch check
         // above, because it names no change.
         let mut patch = patch;
-        patch.session = Some(caller.sid.as_str().to_string());
+        patch.session = Some(call.caller.sid.as_str().to_string());
         patch.expected_revision = args
             .expected_revision
             .map(|revision| revision as usize)
@@ -885,10 +869,11 @@ impl Jojobot {
         // it, so it rejoins the room and the store weighs it as it weighs a new
         // one. Every other edit reads no runs.
         if address.home.kind() == Some(EntityKind::BOT) {
-            let fields = match self.reads.fields(&address.home).await {
-                Ok(fields) => fields,
-                Err(e) => return memory_declined("update_fact", e),
-            };
+            let fields = self
+                .reads
+                .fields(&address.home)
+                .await
+                .map_err(|e| call.declined(e))?;
             if fields
                 .get(jojobot_domain::memory::THOUGHT_CAPACITY)
                 .is_some_and(|v| v.trim().parse::<usize>().is_ok())
@@ -901,7 +886,7 @@ impl Jojobot {
                             jojobot_domain::memory::ages_after_runs_of(&fields),
                         );
                     }
-                    Err(e) => return session_declined(e, caller.sid.as_str()),
+                    Err(e) => return Err(session_declined(e, call.caller.sid.as_str()).into()),
                 }
             }
         }
@@ -920,20 +905,21 @@ impl Jojobot {
                 // A teaching, not a guard: the write is not held up, and the receipt
                 // says the check was not made.
                 Err(e) => {
-                    reads.left(super::reads_left::STAR_TEACHING, "recall", &e);
+                    call.reads
+                        .left(super::reads_left::STAR_TEACHING, "recall", &e);
                     false
                 }
             };
         // **The thing as it stands before the write**, for the receipt's account
         // of what the write changed.
-        let before = self.as_it_stands(&address.home).await;
+        call.watch(&address.home).await;
         let moves_to_now = self.moves_to_now(&patch.fields, &patch.sets).await;
         // **A write that landed is never reported as failed** (rule 130): see
         // `capture`'s own note on the same shape.
         // **A move is made of parts under a `request_id`**: the section, and each
         // chunk that carries it on. The first keeps the plan.
         let defrag_archive =
-            archives_this_write && jojobot_domain::memory::review::is_defrag(&caller.bot);
+            archives_this_write && jojobot_domain::memory::review::is_defrag(&call.caller.bot);
         // **What the thing held before the write**, read only for a clear, so the
         // receipt can tell a clear that took a key off from one asked of a key the
         // thing already lacked.
@@ -944,14 +930,14 @@ impl Jojobot {
         };
         let writing = Box::pin(jojobot_domain::log::claims::job::within(
             self.capture_job(
-                &jojobot_domain::actor::Actor::Bot(caller.bot.clone()),
-                std::sync::Arc::clone(&reads),
+                &jojobot_domain::actor::Actor::Bot(call.caller.bot.clone()),
+                std::sync::Arc::clone(&call.reads),
             ),
             super::needs_override::update_fact_lifting(
                 &self.writes,
                 &address,
                 patch,
-                &caller.bot,
+                &call.caller.bot,
                 override_token.as_deref(),
                 override_reason.as_deref(),
             ),
@@ -993,43 +979,41 @@ impl Jojobot {
             Err(MemoryError::StaleRevision {
                 address, current, ..
             }) if revision_read.is_some() && args.expected_revision.is_none() => {
-                return memory_declined(
-                    "update_fact",
-                    MemoryError::TextChangedWhileEditing {
-                        address,
-                        field: text_edit
-                            .as_ref()
-                            .map_or("text", |edit| edit.field.as_str())
-                            .to_string(),
-                        current,
-                    },
-                );
+                return Err(call.declined(MemoryError::TextChangedWhileEditing {
+                    address,
+                    field: text_edit
+                        .as_ref()
+                        .map_or("text", |edit| edit.field.as_str())
+                        .to_string(),
+                    current,
+                }));
             }
             Err(e @ MemoryError::StaleRevision { .. }) => {
                 if let Some(guard) = rewrite {
                     guard.stale = true;
                 }
-                return memory_declined("update_fact", e);
+                return Err(call.declined(e));
             }
-            Err(e) => return super::needs_override::declined_or_lifted("update_fact", e, &slot),
+            Err(e) => {
+                return Err(
+                    super::needs_override::declined_or_lifted("update_fact", e, &slot).into(),
+                );
+            }
         };
         match written {
             Guarded::Written(fact) => {
                 // **Pointing the bot at its work comes before any step that can end
                 // the call for a resend to finish**: the finishing paths rebuild
                 // the receipt from the claim and do not do it again.
-                self.fill_working_on(&caller, &fact.subject, &moves_to_now, &reads)
+                self.fill_working_on(&call.caller, &fact.subject, &moves_to_now, &call.reads)
                     .await;
                 // **The chunks of a moved section follow it.** One write each, and a
                 // store that stops partway says which moved: the same call again
                 // plans from what is stored and finishes the move.
                 if let Some(plan) = &move_plan {
                     let mut moved = vec![fact.address().to_string()];
-                    if let Err(refused) =
-                        self.move_the_chunks(&plan.rest, &caller, &mut moved).await
-                    {
-                        return refused;
-                    }
+                    self.move_the_chunks(&plan.rest, &call.caller, &mut moved)
+                        .await?;
                 }
                 // **An archive by defrag is a review.** The stamp this write
                 // carried stays on the archived record, and an archived record's keys do
@@ -1047,43 +1031,21 @@ impl Jojobot {
                 // them have been made.
                 drop(placing.take());
                 drop(list_lock.take());
-                let marked = if defrag_archive {
-                    let marked = self
-                        .mark_what_defrag_archived(&fact.subject, args.sid.clone())
-                        .await;
-                    if let super::archive_mark::Marked::NotMade(why, cause) = &marked
-                        && jojobot_domain::request::carries_an_id()
-                    {
-                        return Ok(self.mark_still_owed(why, cause));
-                    }
-                    Some(marked)
-                } else {
-                    None
-                };
                 // **A move and an archive by defrag are finished by the steps after
-                // the section: the mark above, then the clear below.** The id is
-                // spent by the last of them, so a resend finishes whichever is owed.
-                if clears_due_on {
-                    if let Some(unfinished) = self
-                        .end_what_is_owed("update_fact", &fact.subject, &caller)
-                        .await
-                    {
-                        return Ok(unfinished);
-                    }
-                } else if move_plan.is_some() || defrag_archive {
+                // the section: the mark, then the clear.** The id is spent by the last
+                // of them, so a resend finishes whichever is owed.
+                let marked = self
+                    .mark_and_clear(&call, &fact.subject, defrag_archive, clears_due_on)
+                    .await?;
+                if move_plan.is_some() || defrag_archive {
                     jojobot_domain::request::finished();
                 }
-                self.beat(
-                    "update_fact",
-                    &fact.address().to_string(),
-                    args.sid.as_deref(),
-                )
-                .await;
+                call.beat(&fact.address().to_string()).await;
                 let mut layers = Vec::new();
                 let mut body = fact_receipt_json(
-                    &reads.kinds(&self.reads).await,
+                    &call.reads.kinds(&self.reads).await,
                     &fact,
-                    self.dated(None, args.sid.as_deref()).await?,
+                    call.day(None).await?,
                     true,
                     &mut layers,
                 );
@@ -1091,7 +1053,7 @@ impl Jojobot {
                 layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
                 let changed = match fold_behind {
                     Some(_) => crate::changed::Changed::not_read(),
-                    None => self.changed_on(&before, &fact.subject).await,
+                    None => call.changed(&[&fact.subject]).await,
                 };
                 super::receipt_core::changes(
                     &mut body,
@@ -1111,7 +1073,8 @@ impl Jojobot {
                 {
                     Ok(echoed) => echoed,
                     Err(e) => {
-                        reads.left(super::reads_left::ECHOED_DEFAULTS, "echoed_defaults", &e);
+                        call.reads
+                            .left(super::reads_left::ECHOED_DEFAULTS, "echoed_defaults", &e);
                         Vec::new()
                     }
                 };
@@ -1122,7 +1085,7 @@ impl Jojobot {
                 // validated this same string once above, so it cannot fail
                 // differently here.
                 if let Some(explicit) = parse_date(args.recorded_at.as_deref())?
-                    && let Some(stated) = caller.day
+                    && let Some(stated) = call.caller.day
                     && stated != explicit
                 {
                     layers.extend(crate::answer::recorded_at_mismatch_layers(stated, explicit));
@@ -1167,7 +1130,7 @@ impl Jojobot {
                         held_before.as_ref(),
                         keep,
                         &mut body,
-                        &reads,
+                        &call.reads,
                     )
                     .await;
                 if let Some(due) = crate::answer::falls_due_sentence(&fact.subject, due_on_computed)
@@ -1195,22 +1158,22 @@ impl Jojobot {
                     body["moved_to_sets"] = serde_json::json!(moved_to_sets);
                 }
                 layers.extend(
-                    self.reach_and_hint_layers(&fact, &own_sent, &sets_named, &reads)
+                    self.reach_and_hint_layers(&fact, &own_sent, &sets_named, &call.reads)
                         .await,
                 );
                 layers.extend(self.view_narrows_nothing_layers(&fact.subject).await);
                 if let Some((subject, before)) = held_before_archive {
-                    let left = self.what_left_layers(&subject, before, &reads).await;
+                    let left = self.what_left_layers(&subject, before, &call.reads).await;
                     layers.extend(left);
                 }
-                layers.extend(self.status_word_layers(&fact, &reads).await);
-                self.add_depends_on_read(&fact, &caller, &mut body, &mut layers)
+                layers.extend(self.status_word_layers(&fact, &call.reads).await);
+                self.add_depends_on_read(&fact, &call.caller, &mut body, &mut layers)
                     .await;
                 let possible = if content_sent {
-                    match self.possible_subject_candidate(&fact, &caller).await {
+                    match self.possible_subject_candidate(&fact, &call.caller).await {
                         Ok(possible) => possible,
                         Err(error) => {
-                            reads.left(
+                            call.reads.left(
                                 super::reads_left::POSSIBLE_SUBJECT_NOTE,
                                 "list_entities",
                                 &error,
@@ -1221,49 +1184,23 @@ impl Jojobot {
                 } else {
                     None
                 };
-                reads.note(&mut body);
+                call.reads.note(&mut body);
                 let unstarred_this_write =
-                    self.note_unstarred(&fact, was_starred, caller.sid.as_str());
+                    self.note_unstarred(&fact, was_starred, call.caller.sid.as_str());
                 layers.extend(self.unstars_without_a_summary_layers(
                     &fact,
                     unstarred_this_write,
-                    caller.sid.as_str(),
+                    call.caller.sid.as_str(),
                 ));
-                if self.untaught(CLAIMS_DOMAIN, &caller).await {
-                    layers.push(
-                        crate::answer::teaching_layer(
-                            CLAIMS_DOMAIN,
-                            crate::answer::compose::Tier::Medium,
-                            "recall",
-                            CLAIMS_TEACHING,
-                        )
-                        .taught_once(CLAIMS_DOMAIN)
-                        .outside_the_budget(),
-                    );
-                }
-                if self.untaught(CLAIM_SUBJECT_DOMAIN, &caller).await {
-                    layers.push(
-                        crate::answer::teaching_layer(
-                            CLAIM_SUBJECT_DOMAIN,
-                            crate::answer::compose::Tier::Medium,
-                            "recall",
-                            CLAIM_SUBJECT_TEACHING,
-                        )
-                        .taught_once(CLAIM_SUBJECT_DOMAIN)
-                        .outside_the_budget(),
-                    );
-                }
-                if drew_or_replaced_an_edge && self.untaught(CLAIM_DIRECTION_DOMAIN, &caller).await
-                {
-                    layers.push(
-                        crate::answer::teaching_layer(
-                            CLAIM_DIRECTION_DOMAIN,
-                            crate::answer::compose::Tier::Medium,
-                            "recall",
-                            CLAIM_DIRECTION_TEACHING,
-                        )
-                        .taught_once(CLAIM_DIRECTION_DOMAIN)
-                        .outside_the_budget(),
+                layers.extend(call.taught(CLAIMS_DOMAIN, CLAIMS_TEACHING).await);
+                layers.extend(
+                    call.taught(CLAIM_SUBJECT_DOMAIN, CLAIM_SUBJECT_TEACHING)
+                        .await,
+                );
+                if drew_or_replaced_an_edge {
+                    layers.extend(
+                        call.taught(CLAIM_DIRECTION_DOMAIN, CLAIM_DIRECTION_TEACHING)
+                            .await,
                     );
                 }
                 // **The gate is the aftermath, not the act.** Archiving most
@@ -1274,17 +1211,10 @@ impl Jojobot {
                 if archives_this_write
                     && fact.subject.kind() == Some(EntityKind::RHYTHM)
                     && self.still_has_a_due_moment(&fact.subject).await
-                    && self.untaught(RHYTHM_ARCHIVE_DOMAIN, &caller).await
                 {
-                    layers.push(
-                        crate::answer::teaching_layer(
-                            RHYTHM_ARCHIVE_DOMAIN,
-                            crate::answer::compose::Tier::Medium,
-                            "recall",
-                            RHYTHM_ARCHIVE_TEACHING,
-                        )
-                        .taught_once(RHYTHM_ARCHIVE_DOMAIN)
-                        .outside_the_budget(),
+                    layers.extend(
+                        call.taught(RHYTHM_ARCHIVE_DOMAIN, RHYTHM_ARCHIVE_TEACHING)
+                            .await,
                     );
                 }
                 // **Checked before the gate, never after** — see `capture`'s
@@ -1313,20 +1243,16 @@ impl Jojobot {
                         "capture",
                         &capture_properties,
                     )
-                    && self.untaught(FIELD_SHADOWS_ARGUMENT_DOMAIN, &caller).await
                 {
-                    layers.push(
-                        crate::answer::teaching_layer(
+                    layers.extend(
+                        call.taught(
                             FIELD_SHADOWS_ARGUMENT_DOMAIN,
-                            crate::answer::compose::Tier::Medium,
-                            "recall",
-                            &crate::teaching::field_shadows_argument_teaching(
+                            crate::teaching::field_shadows_argument_teaching(
                                 shadowed,
                                 &owning_verb,
                             ),
                         )
-                        .taught_once(FIELD_SHADOWS_ARGUMENT_DOMAIN)
-                        .outside_the_budget(),
+                        .await,
                     );
                 }
                 let answer = super::receipt_core::answer(
@@ -1717,13 +1643,13 @@ impl Jojobot {
     /// **The chunks of a moved section follow it.** One write each, a part of
     /// its own under a `request_id`. A store that stops partway says which moved:
     /// the same call again plans from what is stored, or, with an id, finishes
-    /// the plan the first call chose. `Err` is the answer the call ends with.
+    /// the plan the first call chose.
     async fn move_the_chunks(
         &self,
         rest: &[(FactAddress, &'static str, String)],
         caller: &crate::caller::Caller,
         moved: &mut Vec<String>,
-    ) -> Result<(), Result<Answer, McpError>> {
+    ) -> Result<(), Halt> {
         use jojobot_domain::request::{Part, part};
         for (at, (chunk, key, value)) in rest.iter().enumerate() {
             let patch = FactPatch {
@@ -1751,7 +1677,7 @@ impl Jojobot {
                     );
                     // **With an id the same call finishes the plan it began.**
                     if jojobot_domain::request::carries_an_id() {
-                        return Err(Ok(crate::caller::handle_declined(
+                        return Err(Halt::Refused(crate::caller::handle_declined(
                             "update_fact",
                             crate::stopped::Stopped::of_memory(&e).unfinished(
                                 &format!(
@@ -1772,7 +1698,8 @@ impl Jojobot {
                             "to_finish": to_finish,
                         }),
                         format!("the store stopped partway: {to_finish}"),
-                    ));
+                    )
+                    .into());
                 }
             }
         }
@@ -1782,14 +1709,14 @@ impl Jojobot {
     /// **The end of an edit whose claim an earlier call wrote**: the stored due
     /// moment is taken off the finished thing, as the plan in the claim's note
     /// says, and the receipt is built from the claim as it was written.
-    async fn finish_the_edit(
+    pub(super) async fn finish_the_edit(
         &self,
         args: &UpdateFactArgs,
-        caller: &crate::caller::Caller,
+        call: &Writing<'_>,
         recorded: jojobot_domain::request::Recorded,
-    ) -> Result<Answer, McpError> {
+    ) -> Result<Answer, Halt> {
         let gone = |what: &str| {
-            Ok(crate::caller::handle_declined(
+            Halt::Refused(crate::caller::handle_declined(
                 "update_fact",
                 crate::answer::WayForward::person(format!(
                     "The edit was written under this request_id, but {what}, so the rest \
@@ -1799,11 +1726,11 @@ impl Jojobot {
         };
         let (_, address) = match self.recorded_claim_target(&recorded).await {
             Ok(target) => target,
-            Err(what) => return gone(what),
+            Err(what) => return Err(gone(what)),
         };
         let address = match self.served_address(&address).await {
             Ok(served) => served,
-            Err(_) => return gone("its claim cannot be found"),
+            Err(_) => return Err(gone("its claim cannot be found")),
         };
         let Some(fact) = self
             .reads
@@ -1812,72 +1739,33 @@ impl Jojobot {
             .ok()
             .and_then(|facts| facts.into_iter().find(|fact| fact.id == address.local))
         else {
-            return gone("it cannot be read back");
+            return Err(gone("it cannot be read back"));
         };
         // **The review mark an archive by defrag earns is made first**, so a mark that
         // fails again leaves the call open for the next resend.
-        let marked = if super::archive_mark::note_holds(
-            recorded.note.as_deref(),
-            super::archive_mark::MARKS_REVIEWED,
-        ) {
-            let marked = self
-                .mark_what_defrag_archived(&fact.subject, args.sid.clone())
-                .await;
-            if let super::archive_mark::Marked::NotMade(why, cause) = &marked {
-                return Ok(self.mark_still_owed(why, cause));
-            }
-            Some(marked)
-        } else {
-            None
-        };
-        if super::archive_mark::note_holds(recorded.note.as_deref(), super::due::CLEARS_DUE_ON) {
-            if let Some(unfinished) = self
-                .end_what_is_owed("update_fact", &fact.subject, caller)
-                .await
-            {
-                return Ok(unfinished);
-            }
-        } else {
-            jojobot_domain::request::finished();
-        }
-        self.beat("update_fact", &address.to_string(), args.sid.as_deref())
-            .await;
-        let receipt_reads = super::reads_left::ReadsLeft::default();
-        let mut layers = Vec::new();
-        let mut body = fact_receipt_json(
-            &receipt_reads.kinds(&self.reads).await,
-            &fact,
-            self.dated(None, args.sid.as_deref()).await?,
-            true,
-            &mut layers,
-        );
-        layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
-        receipt_reads.note(&mut body);
-        layers.extend(crate::request::resumed_layers());
-        super::receipt_core::changes(
-            &mut body,
-            &mut layers,
-            crate::changed::Changed::not_read(),
-            args.receipt_input.as_ref(),
-        );
-        Ok(super::receipt_core::answer(
-            "update_fact",
-            args.receipt_input.as_ref(),
-            body,
-            layers,
-        ))
+        let owes = |step| super::archive_mark::note_holds(recorded.note.as_deref(), step);
+        let marked = self
+            .mark_and_clear(
+                call,
+                &fact.subject,
+                owes(super::archive_mark::MARKS_REVIEWED),
+                owes(super::due::CLEARS_DUE_ON),
+            )
+            .await?;
+        self.finished_receipt(args, call, &fact, &address, marked, None)
+            .await
     }
 
     /// **The end of a move whose section an earlier call wrote**: the chunks that
     /// did not move follow it, in the places the plan in the note chose.
-    async fn finish_move(
+    pub(super) async fn finish_move(
         &self,
         args: &UpdateFactArgs,
-        caller: &crate::caller::Caller,
+        call: &Writing<'_>,
         recorded: jojobot_domain::request::Recorded,
-    ) -> Result<Answer, McpError> {
+    ) -> Result<Answer, Halt> {
         let gone = |what: &str| {
-            Ok(crate::caller::handle_declined(
+            Halt::Refused(crate::caller::handle_declined(
                 "update_fact",
                 crate::answer::WayForward::person(format!(
                     "The section was moved under this request_id, but {what}, so the rest of \
@@ -1890,7 +1778,7 @@ impl Jojobot {
             .as_deref()
             .and_then(super::documents::MovePlan::thawed)
         else {
-            return gone("the plan it kept cannot be read");
+            return Err(gone("the plan it kept cannot be read"));
         };
         let address = FactAddress::parse(&args.address).map_err(memory_error)?;
         let Some(fact) = self
@@ -1900,71 +1788,95 @@ impl Jojobot {
             .ok()
             .and_then(|facts| facts.into_iter().find(|fact| fact.id == address.local))
         else {
-            return gone("the section cannot be read back");
+            return Err(gone("the section cannot be read back"));
         };
         let mut moved = vec![address.to_string()];
-        if let Err(ended) = self.move_the_chunks(&rest, caller, &mut moved).await {
-            return ended;
-        }
+        self.move_the_chunks(&rest, &call.caller, &mut moved)
+            .await?;
         // **The review mark an archive by defrag earns follows the move**, as it
         // does in the call that began it; a mark an earlier call made is not made
         // again.
         let archived_by_defrag = args.status.as_deref().map(parse_status).transpose()?
             == Some(FactStatus::Archived)
-            && jojobot_domain::memory::review::is_defrag(&caller.bot);
-        let marked = if archived_by_defrag {
-            let marked = self
-                .mark_what_defrag_archived(&fact.subject, args.sid.clone())
-                .await;
-            if let super::archive_mark::Marked::NotMade(why, cause) = &marked
-                && jojobot_domain::request::carries_an_id()
-            {
-                return Ok(self.mark_still_owed(why, cause));
-            }
-            Some(marked)
-        } else {
-            None
-        };
+            && jojobot_domain::memory::review::is_defrag(&call.caller.bot);
         // **What the edit ended is taken off once the move is whole**, as the plan
         // in the note says.
-        if recorded
+        let clears = recorded
             .note
             .as_deref()
-            .is_some_and(super::documents::MovePlan::thawed_clears_due_on)
-        {
-            if let Some(unfinished) = self
-                .end_what_is_owed("update_fact", &fact.subject, caller)
-                .await
+            .is_some_and(super::documents::MovePlan::thawed_clears_due_on);
+        let marked = self
+            .mark_and_clear(call, &fact.subject, archived_by_defrag, clears)
+            .await?;
+        self.finished_receipt(args, call, &fact, &address, marked, Some(moved))
+            .await
+    }
+
+    /// **The steps an edit owes after its claim landed**: the review mark an archive
+    /// by defrag earns, then the stored due moment taken off. Under an id, a step
+    /// that fails ends the call for a resend to finish.
+    async fn mark_and_clear(
+        &self,
+        call: &Writing<'_>,
+        subject: &EntityId,
+        marks: bool,
+        clears: bool,
+    ) -> Result<Option<super::archive_mark::Marked>, Halt> {
+        let mut marked = None;
+        if marks {
+            let made = self
+                .mark_what_defrag_archived(subject, call.key.map(str::to_string))
+                .await;
+            if let super::archive_mark::Marked::NotMade(why, cause) = &made
+                && jojobot_domain::request::carries_an_id()
             {
-                return Ok(unfinished);
+                return Err(self.mark_still_owed(why, cause).into());
             }
-        } else {
-            jojobot_domain::request::finished();
+            marked = Some(made);
         }
-        self.beat("update_fact", &address.to_string(), args.sid.as_deref())
-            .await;
-        let receipt_reads = super::reads_left::ReadsLeft::default();
+        if clears
+            && let Some(unfinished) = self
+                .end_what_is_owed("update_fact", subject, &call.caller)
+                .await
+        {
+            return Err(unfinished.into());
+        }
+        Ok(marked)
+    }
+
+    /// **The receipt of an edit this call finished for an earlier one**, built from
+    /// the claim as it was written.
+    async fn finished_receipt(
+        &self,
+        args: &UpdateFactArgs,
+        call: &Writing<'_>,
+        fact: &Fact,
+        address: &FactAddress,
+        marked: Option<super::archive_mark::Marked>,
+        moved: Option<Vec<String>>,
+    ) -> Result<Answer, Halt> {
+        jojobot_domain::request::finished();
+        call.beat(&address.to_string()).await;
+        let input = args.receipt_input.as_ref();
         let mut layers = Vec::new();
         let mut body = fact_receipt_json(
-            &receipt_reads.kinds(&self.reads).await,
-            &fact,
-            self.dated(None, args.sid.as_deref()).await?,
+            &call.reads.kinds(&self.reads).await,
+            fact,
+            call.day(None).await?,
             true,
             &mut layers,
         );
-        body["moved"] = moved.into();
+        if let Some(moved) = moved {
+            body["moved"] = moved.into();
+        }
         layers.extend(marked.iter().flat_map(super::archive_mark::marked_layers));
-        receipt_reads.note(&mut body);
+        call.reads.note(&mut body);
         layers.extend(crate::request::resumed_layers());
-        super::receipt_core::changes(
-            &mut body,
-            &mut layers,
-            crate::changed::Changed::not_read(),
-            args.receipt_input.as_ref(),
-        );
+        let unread = crate::changed::Changed::not_read();
+        super::receipt_core::changes(&mut body, &mut layers, unread, input);
         Ok(super::receipt_core::answer(
             "update_fact",
-            args.receipt_input.as_ref(),
+            input,
             body,
             layers,
         ))
@@ -1990,25 +1902,14 @@ mod unread_kinds_finish_the_edit {
         let (fact, recorded) = recorded(&healthy).await;
 
         let args = update_args(&fact.address().to_string());
-        let caller = caller();
-        let well = json_of(
-            &healthy
-                .finish_the_edit(&args, &caller, recorded.clone())
-                .await
-                .unwrap(),
-        );
+        let well = json_of(&healthy.resumed_call(&args, recorded.clone(), false).await);
         assert!(well.get("reads_left").is_none(), "{well}");
         let (blind, faults) = blind_when(
             &healthy,
             |state| has_claim(state, "thing:alpha", "the stored claim"),
             1,
         );
-        let told = json_of(
-            &blind
-                .finish_the_edit(&args, &caller, recorded)
-                .await
-                .unwrap(),
-        );
+        let told = json_of(&blind.resumed_call(&args, recorded, false).await);
         named(&told, &faults);
         same_fields(&told, well);
         assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);
@@ -2034,20 +1935,14 @@ mod unread_kinds_finish_move {
             .frozen_for(false),
         );
         let args = update_args(&fact.address().to_string());
-        let caller = caller();
-        let well = json_of(
-            &healthy
-                .finish_move(&args, &caller, recorded.clone())
-                .await
-                .unwrap(),
-        );
+        let well = json_of(&healthy.resumed_call(&args, recorded.clone(), true).await);
         assert!(well.get("reads_left").is_none(), "{well}");
         let (blind, faults) = blind_when(
             &healthy,
             |state| has_claim(state, "thing:alpha", "the stored claim"),
             1,
         );
-        let told = json_of(&blind.finish_move(&args, &caller, recorded).await.unwrap());
+        let told = json_of(&blind.resumed_call(&args, recorded, true).await);
         named(&told, &faults);
         same_fields(&told, well);
         assert_eq!(healthy.reads.recall(&fact.subject).await.unwrap().len(), 1);

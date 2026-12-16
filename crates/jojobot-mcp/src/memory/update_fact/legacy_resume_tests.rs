@@ -23,26 +23,18 @@ async fn a_cut_fact_rewrite_with_a_legacy_receipt_requires_a_person() {
         sid: Some(sid),
         ..Default::default()
     };
-    let caller = crate::caller::Caller {
-        sid: crate::sid::Sid(TEST_RUN.into()),
-        bot: EntityId("bot:otto".into()),
-        card: None,
-        zone: None,
-        day: None,
-    };
     let note = Some(super::super::due::CLEARS_DUE_ON.to_string());
     let refused = json_of(
         &jojobot
-            .finish_the_edit(
+            .resumed_call(
                 &args,
-                &caller,
                 jojobot_domain::request::Recorded {
                     landed: serde_json::json!({"address": address}).to_string(),
                     note: note.clone(),
                 },
+                false,
             )
-            .await
-            .unwrap(),
+            .await,
     );
     assert_eq!(refused["status"], "blocked", "{refused}");
     assert_eq!(refused["fix_by"], "person", "{refused}");
@@ -63,17 +55,16 @@ async fn a_cut_fact_rewrite_with_a_legacy_receipt_requires_a_person() {
         .unwrap();
     let finished = json_of(
         &jojobot
-            .finish_the_edit(
+            .resumed_call(
                 &args,
-                &caller,
                 jojobot_domain::request::Recorded {
                     landed: serde_json::json!({"address": address, "entity": entity.badge})
                         .to_string(),
                     note,
                 },
+                false,
             )
-            .await
-            .unwrap(),
+            .await,
     );
     assert_eq!(finished["address"], address, "{finished}");
     assert_eq!(finished["subject"], "work:handcart", "{finished}");
@@ -139,23 +130,11 @@ async fn finishing_a_cut_edit_over_a_state_that_cannot_answer_is_refused() {
         sid: Some(sid),
         ..Default::default()
     };
-    let caller = crate::caller::Caller {
-        sid: crate::sid::Sid(TEST_RUN.into()),
-        bot: EntityId("bot:otto".into()),
-        card: None,
-        zone: None,
-        day: None,
-    };
     let recorded = jojobot_domain::request::Recorded {
         landed: serde_json::json!({"address": address, "entity": entity.badge}).to_string(),
         note: Some(super::super::due::CLEARS_DUE_ON.to_string()),
     };
-    let refused = json_of(
-        &healthy
-            .finish_the_edit(&args, &caller, recorded)
-            .await
-            .expect("an answer"),
-    );
+    let refused = json_of(&healthy.resumed_call(&args, recorded, false).await);
     assert_eq!(refused["status"], "blocked", "{refused}");
     assert_eq!(refused["wrote"], false, "{refused}");
     let due = healthy
