@@ -101,14 +101,14 @@ fn unreadable(error: impl std::fmt::Display) -> CodecError {
 /// Why a stored member is not one this build reads, and whether it is a claim: a claims
 /// State may stop behind the log, where every other family fails the read.
 #[derive(Debug)]
-pub enum Undecoded {
+pub(crate) enum Undecoded {
     Claim(String),
     Other(CodecError),
 }
 
 /// **The one reader of every family's events.** The kind is read once and names the family,
 /// and that family's codec reads the event. A kind of no family this build knows is `None`.
-pub fn decode_member(bytes: &[u8]) -> Result<Option<Member>, Undecoded> {
+pub(crate) fn decode_member(bytes: &[u8]) -> Result<Option<Member>, Undecoded> {
     fn other(error: impl std::fmt::Display) -> Undecoded {
         Undecoded::Other(unreadable(error))
     }
