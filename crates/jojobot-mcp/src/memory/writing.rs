@@ -101,19 +101,24 @@ impl Writing<'_> {
         self.before.push(self.server.as_it_stands(id).await);
     }
 
-    /// **The write landed**: beat for it, then say what it changed on each watched
-    /// thing, under the handle that thing has now. A call that finished a write an
-    /// earlier call began cannot say what that call changed.
+    /// **The write landed**: beat for it, then say what it changed.
     pub(crate) async fn landed(&self, example: &str, after: &[&EntityId]) -> Vec<Layer> {
-        debug_assert_eq!(
-            self.before.len(),
-            after.len(),
-            "one handle per watched thing"
-        );
+        self.beat(example).await;
+        self.changes(after).await
+    }
+
+    pub(crate) async fn beat(&self, example: &str) {
         self.server.beat(self.verb, example, self.key).await;
+    }
+
+    /// **What the write changed on each watched thing**, under the handle that thing
+    /// has now. A call that finished a write an earlier call began cannot say what
+    /// that call changed.
+    pub(crate) async fn changes(&self, after: &[&EntityId]) -> Vec<Layer> {
         let mut layers = crate::request::resumed_layers();
         let mut changed = Changed::default();
         if layers.is_empty() {
+            debug_assert_eq!(self.before.len(), after.len());
             for (before, after) in self.before.iter().zip(after) {
                 changed = changed.and(self.server.changed_on(before, after).await);
             }

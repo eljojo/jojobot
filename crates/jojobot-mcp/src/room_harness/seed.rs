@@ -132,12 +132,8 @@ impl Harness {
                     )?;
                 }
                 "declare_type" => {
-                    accepted(
-                        self.handler
-                            .declare_type_write(Some(&author), decode(args)?, None)
-                            .await
-                            .map_err(err)?,
-                    )?;
+                    let written = self.handler.declare_type_write(decode(args)?, None).await;
+                    accepted(crate::memory::Halt::split(written).map_err(err)?)?;
                 }
                 "post_message" => {
                     let args = decode(args)?;

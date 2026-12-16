@@ -244,34 +244,27 @@ impl Jojobot {
         // **A declaration always has a run behind it**, the rule every other
         // memory write keeps: a call with no `sid`, a handle that addresses
         // nothing and a wrapped run are all refused before anything is written.
-        let caller = match self.identified_for_write(args.sid.as_deref()).await {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
         let sid = args.sid.take();
-        match self
-            .declare_type_write(Some(&caller.bot), args, Some(caller.sid.as_str()))
-            .await?
-        {
-            Ok(body) => {
-                // **A declaration is a write, and a write renews the caller's claim.**
-                // It has no beat of its own to do it.
-                self.renew_role_claims_of(sid.as_deref()).await;
-                Ok(body)
-            }
-            Err(refused) => Ok(refused),
-        }
+        let declared = async {
+            let call = self.writing("declare_type", sid.as_deref()).await?;
+            let receipt = self
+                .declare_type_write(args, Some(call.caller.sid.as_str()))
+                .await?;
+            // **A declaration is a write, and a write renews the caller's claim.**
+            // It has no beat of its own to do it.
+            self.renew_role_claims_of(sid.as_deref()).await;
+            Ok(receipt)
+        };
+        Halt::settle(declared.await)
     }
 }
 
 impl Jojobot {
-    /// The current type port records a session stamp, but takes no author.
     pub(crate) async fn declare_type_write(
         &self,
-        _author: Option<&EntityId>,
         args: DeclareTypeArgs,
         by_session: Option<&str>,
-    ) -> Result<Result<Answer, Answer>, McpError> {
+    ) -> Result<Answer, Halt> {
         let kinds = self.reads.kind_set().await.map_err(memory_error)?;
         let mut fields = Vec::with_capacity(args.fields.len());
         // **What each closed set was sent as**, taken before the values are
@@ -327,7 +320,7 @@ impl Jojobot {
         // **Judged against the kinds this store declares**, so a reference to a kind only
         // another store declared is refused here as the adapter refuses it.
         if let Err(invalid) = jojobot_domain::memory::types::validate_type_in(&kinds, &incoming) {
-            return memory_declined("declare_type", invalid).map(Err);
+            return Err(Halt::declined("declare_type", invalid));
         }
         // **The declaration as it stood, read before the write replaces it.**
         let before = self
@@ -335,17 +328,14 @@ impl Jojobot {
             .declared_types()
             .await
             .map(|types| types.into_iter().find(|t| t.name == args.name.trim()));
-        let change = match jojobot_domain::request::armed(self.writes.declare_type_with_override(
+        let change = jojobot_domain::request::armed(self.writes.declare_type_with_override(
             DeclaredType::new(&args.name, fields),
             by_session,
             args.override_token().map(str::to_string),
             args.override_reason().map(str::to_string),
         ))
         .await
-        {
-            Ok(declared) => declared,
-            Err(e) => return memory_declined("declare_type", e).map(Err),
-        };
+        .map_err(|e| Halt::declined("declare_type", e))?;
         let declared = change.declared;
         let moved = change.moved;
         // **The override is logged before anything else is read**, so a read that
@@ -435,7 +425,7 @@ impl Jojobot {
             })
             .layers(),
         );
-        Ok(Ok(super::receipt::composed_receipt(body, layers)))
+        Ok(super::receipt::composed_receipt(body, layers))
     }
 }
 

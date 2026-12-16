@@ -90,22 +90,18 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<RenameEntityArgs>,
     ) -> Result<Answer, McpError> {
-        // Refused here, before anything is written — see
-        // [`Jojobot::attributable`].
-        let caller = match self.identified_for_write(args.sid.as_deref()).await {
-            Ok(caller) => caller,
-            Err(refused) => return Ok(refused),
-        };
+        Halt::settle(self.rename_entity_call(args).await)
+    }
+
+    async fn rename_entity_call(&self, args: RenameEntityArgs) -> Result<Answer, Halt> {
+        let mut call = self.writing("rename_entity", args.sid.as_deref()).await?;
         let resumed = jojobot_domain::request::skip("rename");
         let from = match resumed.as_ref() {
-            Some(recorded) => match resume::source(&args.handle, recorded) {
-                Ok(from) => from,
-                Err(refused) => return Ok(refused),
-            },
-            None => match self.row_handle(&EntityId::person(&args.handle)).await {
-                Ok(from) => from,
-                Err(e) => return memory_declined("rename_entity", e),
-            },
+            Some(recorded) => resume::source(&args.handle, recorded)?,
+            None => self
+                .row_handle(&EntityId::person(&args.handle))
+                .await
+                .map_err(|e| call.declined(e))?,
         };
         // **A call that finds its rename already written under this id is
         // finishing it.** The checks below judge the old handle and the old box,
@@ -128,15 +124,7 @@ impl Jojobot {
                     ),
                 ));
             };
-            return self
-                .renamed(
-                    &args,
-                    &from,
-                    entity,
-                    Err(()),
-                    &super::reads_left::ReadsLeft::default(),
-                )
-                .await;
+            return self.renamed(call, &from, entity).await;
         }
         // **Always fully qualified — no bare-slug convenience here.** A
         // capture's subject reads a bare slug as `person:` because that is
@@ -144,19 +132,14 @@ impl Jojobot {
         // guessing a kind would be guessing the caller's intent about the
         // one thing this call exists to let them state.
         let to = EntityId(args.to.trim().to_string());
-        let floor_reads = super::reads_left::ReadsLeft::default();
         let rename_inputs = jojobot_domain::log::claims::RenameInputs {
-            caller: Some(caller.bot.clone()),
+            caller: Some(call.caller.bot.clone()),
             mailboxes: Some(self.mailboxes.list_mailboxes().await),
-            boot: self.boot_floor_for_rename(&from, &to, &floor_reads).await,
+            boot: self.boot_floor_for_rename(&from, &to, &call.reads).await,
         };
         let parent = args.parent.as_deref().map(EntityId::person);
-        let date = self
-            .dated(args.recorded_at.as_deref(), args.sid.as_deref())
-            .await?;
-        // **The thing as it stands under its old handle**, for the receipt's
-        // account of what the write changed.
-        let before = self.as_it_stands(&from).await;
+        let date = call.day(args.recorded_at.as_deref()).await?;
+        call.watch(&from).await;
         // **The rename is the first of up to two parts**, each written once under a
         // `request_id`: the entity with the reason it was let through, in one act, and
         // the box that follows it.
@@ -172,14 +155,14 @@ impl Jojobot {
                     args.override_token.as_deref(),
                     args.override_reason.as_deref(),
                 ),
-                Some(caller.sid.as_str()),
+                Some(call.caller.sid.as_str()),
             )),
         )
         .await
         {
             jojobot_domain::request::Part::Ran(Ok(renamed)) => renamed,
             jojobot_domain::request::Part::Ran(Err(e)) => {
-                return memory_declined("rename_entity", e);
+                return Err(call.declined(e));
             }
             // The checks above ran with `rename` unwritten, so a call that gets
             // here wrote it in this call.
@@ -194,10 +177,7 @@ impl Jojobot {
             }
         };
         match renamed {
-            Guarded::Written(entity) => {
-                self.renamed(&args, &from, entity, before, &floor_reads)
-                    .await
-            }
+            Guarded::Written(entity) => self.renamed(call, &from, entity).await,
             // **A parent refusal is not a near miss, and saying it is offers
             // a way forward that leads back to the same wall.** Neither of
             // these is overridable: a parent must already exist, because
@@ -258,19 +238,15 @@ impl Jojobot {
 
 impl Jojobot {
     /// **The part of a rename that follows the entity**, written once under a
-    /// `request_id`: the box that follows its owner. `before` is the thing as it stood
-    /// under its old handle, or an error when this call is finishing a rename an earlier
-    /// call wrote and so cannot say what it changed.
+    /// `request_id`: the box that follows its owner. A call that is
+    /// finishing a rename an earlier call wrote watched nothing.
     async fn renamed(
         &self,
-        args: &RenameEntityArgs,
+        call: super::writing::Writing<'_>,
         from: &EntityId,
         entity: Entity,
-        before: Result<Option<jojobot_domain::memory::search::DocScan>, ()>,
-        floor_reads: &super::reads_left::ReadsLeft,
-    ) -> Result<Answer, McpError> {
-        self.beat("rename_entity", entity.id.as_str(), args.sid.as_deref())
-            .await;
+    ) -> Result<Answer, Halt> {
+        call.beat(entity.id.as_str()).await;
         // **The other half of a rename**, beside the mailbox: every
         // handle THIS PROCESS already holds for `from` has to move
         // too, or it keeps attributing everything it does to the
@@ -279,7 +255,6 @@ impl Jojobot {
         // it is not something `Memory::rename_entity` could have
         // done for us.
         self.registry.rebind_bot(from, &entity.id);
-        let mut layers = Vec::new();
         let mut body = entity_json(&entity);
         let (box_answer, box_stopped) = self.repoint_mailbox(&entity.id).await;
         if let Some(cause) = &box_stopped
@@ -317,10 +292,8 @@ impl Jojobot {
                 );
             }
         }
-        layers.extend(crate::request::resumed_layers());
-        floor_reads.note(&mut body);
-        layers.extend(self.changed_on(&before, &entity.id).await.layers());
-        Ok(super::receipt::composed_receipt(body, layers))
+        let layers = call.changes(&[&entity.id]).await;
+        Ok(call.receipt(body, layers))
     }
 }
 

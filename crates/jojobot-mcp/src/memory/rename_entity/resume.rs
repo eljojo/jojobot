@@ -164,6 +164,7 @@ mod tests {
             scope.recorded("box")
         );
         assert!(replay.was_finished(), "{repeated}");
+        assert_eq!(repeated["changed"], "not_read", "{repeated}");
         assert_eq!(
             jojobot.mailboxes.list_mailboxes().await.unwrap(),
             before,
