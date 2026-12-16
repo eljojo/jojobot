@@ -24,8 +24,8 @@ mod relations;
 use super::filter::{Filter, Order, Ordered, Test};
 
 use super::{
-    Edge, EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactId, FactStatus,
-    MemoryError, guard, mention, search::DocScan, types, validate_form,
+    EdgeShape, Entity, EntityId, EntityKind, Fact, FactAddress, FactId, FactStatus, MemoryError,
+    guard, mention, search::DocScan, types, validate_form,
 };
 use crate::log::claims::{Reads, State};
 
@@ -2228,6 +2228,9 @@ impl Ctx<'_> {
     }
 }
 
+/// One step of a walk: the link travelled, and the thing it reaches.
+type Step = (Via, EntityId);
+
 /// The store's documents, indexed the three ways a walk reads them.
 struct Ctx<'a> {
     /// **The kinds of the store the walk reads**, which decide what a claim's words
@@ -2246,8 +2249,6 @@ struct Ctx<'a> {
     /// comparison its `keeping` asked**, by kind: the objects counted (each once,
     /// however many roots reach it) and the refusal that kind earns.
     walk_unlicensed: std::cell::RefCell<BTreeMap<String, (BTreeSet<EntityId>, String)>>,
-    /// Every entity, in handle order — what the near-miss screen reads.
-    index: Vec<Entity>,
     /// Each entity's prose.
     prose: BTreeMap<&'a EntityId, &'a str>,
     /// **What each thing IS**, as the store folded it from its writes. Read
@@ -2264,31 +2265,10 @@ struct Ctx<'a> {
     facts: BTreeMap<&'a EntityId, Vec<&'a Fact>>,
     /// The claims each thing cannot serve, as the store named them.
     unmapped: BTreeMap<&'a EntityId, &'a [super::unmapped::UnmappedClaim]>,
-    /// For each entity, the edges drawn AT it: the shape, and the entity whose
-    /// record draws it. The reverse of the edge cell, built once.
-    inbound: BTreeMap<EntityId, Vec<(EdgeShape, EntityId, bool)>>,
-    /// For each entity, who mentioned it: the subject of every claim whose
-    /// own words name it. The reverse of a mention, built in the same pass
-    /// as `inbound`.
-    ///
-    /// **Needs facts already RENDERED** — a stored mention is a badge, not a
-    /// handle, until something turns it back into one. `Ctx::of` is handed
-    /// whatever `DocScan`s its caller fetched; over a store whose claims were not
-    /// given the mention step a fact's content
-    /// still carries the badge, `mention::named` finds nothing to resolve,
-    /// and this map answers empty for a mention that is genuinely there.
-    /// Production wires `Mentioning` in front of every store (`jojobot/src/
-    /// wiring.rs`) for exactly this reason.
-    mentioned_by: BTreeMap<EntityId, Vec<(EntityId, bool)>>,
-    /// For each entity, who ref'd it: the subject of every claim whose
-    /// `refs` names it. The reverse of `Fact::refs`, built in the same pass
-    /// as `inbound`. Needs no rendering — `refs` is already handle form by
-    /// the time a scan reaches here.
-    ref_by: BTreeMap<EntityId, Vec<(EntityId, bool)>>,
-    /// For each entity, who holds its handle as a whole field value, under
-    /// any key. The reverse of [`Fact::linked`]'s field half, built in the
-    /// same pass as `inbound`.
-    field_by: BTreeMap<EntityId, Vec<(EntityId, bool)>>,
+    /// **For each thing, the links drawn AT it**, each with the thing whose claim draws
+    /// it. The reverse of [`Ctx::drawn`], built
+    /// by the first step of a walk that goes inbound and by no other read.
+    inbound: std::cell::OnceCell<BTreeMap<EntityId, Vec<Step>>>,
     /// Every fact once, whatever page it sits on — what a reverse relation
     /// reads, because it asks who points here and the answer is on their pages
     /// rather than on this one.
@@ -2315,10 +2295,6 @@ impl<'a> Ctx<'a> {
         let mut field_links = BTreeMap::new();
         let mut facts: BTreeMap<&EntityId, Vec<&Fact>> = BTreeMap::new();
         let mut unmapped: BTreeMap<&EntityId, &[super::unmapped::UnmappedClaim]> = BTreeMap::new();
-        let mut inbound: BTreeMap<EntityId, Vec<(EdgeShape, EntityId, bool)>> = BTreeMap::new();
-        let mut mentioned_by: BTreeMap<EntityId, Vec<(EntityId, bool)>> = BTreeMap::new();
-        let mut ref_by: BTreeMap<EntityId, Vec<(EntityId, bool)>> = BTreeMap::new();
-        let mut field_by: BTreeMap<EntityId, Vec<(EntityId, bool)>> = BTreeMap::new();
 
         for doc in scanned {
             if let Some(entity) = doc.entity.as_ref() {
@@ -2338,34 +2314,6 @@ impl<'a> Ctx<'a> {
                 if fact.home != fact.subject {
                     facts.entry(&fact.home).or_default().push(fact);
                 }
-                if let Some(Edge { shape, object }) = fact.edge.as_ref() {
-                    inbound.entry(object.clone()).or_default().push((
-                        *shape,
-                        fact.subject.clone(),
-                        fact.status == FactStatus::Archived,
-                    ));
-                }
-                let retracted = fact.status == FactStatus::Archived;
-                let mentioned =
-                    mention::served_names(kinds, &fact.content, fact.details.as_deref());
-                for target in mentioned {
-                    mentioned_by
-                        .entry(target)
-                        .or_default()
-                        .push((fact.subject.clone(), retracted));
-                }
-                for target in &fact.refs {
-                    ref_by
-                        .entry(target.clone())
-                        .or_default()
-                        .push((fact.subject.clone(), retracted));
-                }
-                for target in fact.field_handles() {
-                    field_by
-                        .entry(target)
-                        .or_default()
-                        .push((fact.subject.clone(), retracted));
-                }
             }
         }
 
@@ -2377,49 +2325,23 @@ impl<'a> Ctx<'a> {
             let mut seen = HashSet::new();
             bucket.retain(|f| seen.insert((f.home.clone(), f.id.clone())));
         }
-        for bucket in inbound.values_mut() {
-            let mut seen = HashSet::new();
-            bucket.retain(|link| seen.insert(link.clone()));
-        }
-        // **A fact can name the same target twice** — `@X` written twice in
-        // one sentence, or in both `content` and `details` — and a `refs`
-        // list is free-form, so the caller could repeat an entry. One claim
-        // draws one link to a reader, whichever route it used.
-        for bucket in mentioned_by.values_mut() {
-            let mut seen = HashSet::new();
-            bucket.retain(|link| seen.insert(link.clone()));
-        }
-        for bucket in ref_by.values_mut() {
-            let mut seen = HashSet::new();
-            bucket.retain(|link| seen.insert(link.clone()));
-        }
-        for bucket in field_by.values_mut() {
-            let mut seen = HashSet::new();
-            bucket.retain(|link| seen.insert(link.clone()));
-        }
 
         let mut all: Vec<&Fact> = scanned.iter().flat_map(|doc| &doc.facts).collect();
         let mut seen = HashSet::new();
         all.retain(|f| seen.insert((f.home.clone(), f.id.clone())));
 
-        let mut index: Vec<Entity> = entities.values().map(|e| (*e).clone()).collect();
-        index.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
         Ctx {
             kinds,
             entities,
             owners,
             hops_withheld: Default::default(),
             walk_unlicensed: Default::default(),
-            index,
             prose,
             fields,
             field_links,
             facts,
             unmapped,
-            inbound,
-            mentioned_by,
-            ref_by,
-            field_by,
+            inbound: Default::default(),
             all,
             declarations,
             standing,
@@ -2440,10 +2362,10 @@ impl<'a> Ctx<'a> {
                 // same-name match, would hand its words to a caller that owns
                 // none of it.
                 let readable: Vec<Entity> = self
-                    .index
-                    .iter()
+                    .entities
+                    .values()
                     .filter(|e| self.readable_by(&e.id, select))
-                    .cloned()
+                    .map(|e| (*e).clone())
                     .collect();
                 return Err(MemoryError::UnknownEntity {
                     attempted: subject.to_string(),
@@ -2981,20 +2903,15 @@ impl<'a> Ctx<'a> {
         let direction = follow.direction();
         let mut found: Vec<(Via, EntityId)> = match &follow.along {
             Along::Relation(name) => self.along_relation(id, from, name, direction),
-            Along::Edge(shape) => self.along_edge(id, from, Some(*shape), direction),
-            // **A mention, a ref and a field value have no shape, so they
-            // answer only an unscoped walk** — the same walk that already
-            // meant "whatever it is connected to" before any of them
-            // existed. A walk scoped to one edge shape or a relation is
-            // unchanged: naming a shape asks for that shape, never for the
-            // weaker admissions beside it.
-            Along::AnyEdge => {
-                let mut found = self.along_edge(id, from, None, direction);
-                found.extend(self.along_mention(id, from, direction));
-                found.extend(self.along_ref(id, from, direction));
-                found.extend(self.along_field(id, from, direction));
-                found
+            Along::Edge(shape) => {
+                let mut drawn = self.along_claims(id, from, direction);
+                drawn.retain(|(via, _)| via.link == Link::Edge(*shape));
+                drawn
             }
+            // **A mention, a ref and a field value have no shape, so they
+            // answer only an unscoped walk**: naming a shape asks for that shape,
+            // never for the weaker admissions beside it.
+            Along::AnyEdge => self.along_claims(id, from, direction),
         };
         found.retain(|(_, reached)| self.entities.contains_key(reached));
         // **A live claim sorts ahead of a taken-back one drawing the same
@@ -3011,189 +2928,50 @@ impl<'a> Ctx<'a> {
         found
     }
 
-    /// The entities an edge reaches from `id`, in the direction asked for —
-    /// `shape` narrows to one, `None` is any.
-    fn along_edge(
-        &self,
-        id: &EntityId,
-        from: &[&Fact],
-        shape: Option<EdgeShape>,
-        direction: Direction,
-    ) -> Vec<(Via, EntityId)> {
-        match direction {
-            Direction::Out => from
-                .iter()
-                .filter_map(|f| f.edge.as_ref().map(|e| (*f, e)))
-                .filter(|(_, e)| shape.is_none_or(|s| e.shape == s))
-                .map(|(f, e)| {
-                    (
-                        Via {
-                            link: Link::Edge(e.shape),
-                            direction,
-                            retracted: f.status == FactStatus::Archived,
-                        },
-                        e.object.clone(),
-                    )
-                })
-                .collect(),
-            Direction::In => self
-                .inbound
-                .get(id)
-                .into_iter()
-                .flatten()
-                .filter(|(shape_at, _, _)| shape.is_none_or(|s| *shape_at == s))
-                .map(|(shape_at, drawn_by, retracted)| {
-                    (
-                        Via {
-                            link: Link::Edge(*shape_at),
-                            direction,
-                            retracted: *retracted,
-                        },
-                        drawn_by.clone(),
-                    )
-                })
-                .collect(),
-        }
+    /// **Every link one claim draws**, each with the thing it points at: its edge, the
+    /// things its words mention (as served, with each mention a handle), its `refs` and
+    /// the handles its fields hold. The write decides and stores each field link.
+    /// [`Ctx::neighbours`] drops a target that names nothing.
+    fn drawn(&self, fact: &Fact, direction: Direction) -> Vec<Step> {
+        let words = mention::served_names(self.kinds, &fact.content, fact.details.as_deref());
+        let edge = fact
+            .edge
+            .iter()
+            .map(|e| (Link::Edge(e.shape), e.object.clone()));
+        edge.chain(words.into_iter().map(|target| (Link::Mention, target)))
+            .chain(fact.refs.iter().map(|target| (Link::Ref, target.clone())))
+            .chain(
+                fact.field_handles()
+                    .into_iter()
+                    .map(|target| (Link::Field, target)),
+            )
+            .map(|(link, target)| {
+                let via = Via {
+                    link,
+                    direction,
+                    retracted: fact.status == FactStatus::Archived,
+                };
+                (via, target)
+            })
+            .collect()
     }
 
-    /// The entities a mention reaches from `id`, in the direction asked for.
-    /// **Out** reads `from`'s own content and details directly — the same
-    /// pass `mention::named` runs over one fact rather than a scan of
-    /// everything. **In** reads [`Ctx::mentioned_by`], the reverse built once
-    /// when this walk began.
-    fn along_mention(
-        &self,
-        id: &EntityId,
-        from: &[&Fact],
-        direction: Direction,
-    ) -> Vec<(Via, EntityId)> {
-        match direction {
-            Direction::Out => from
-                .iter()
-                .flat_map(|f| {
-                    let retracted = f.status == FactStatus::Archived;
-                    mention::served_names(self.kinds, &f.content, f.details.as_deref())
-                        .into_iter()
-                        .map(move |target| {
-                            (
-                                Via {
-                                    link: Link::Mention,
-                                    direction,
-                                    retracted,
-                                },
-                                target,
-                            )
-                        })
-                })
-                .collect(),
-            Direction::In => self
-                .mentioned_by
-                .get(id)
-                .into_iter()
-                .flatten()
-                .map(|(mentioned_by, retracted)| {
-                    (
-                        Via {
-                            link: Link::Mention,
-                            direction,
-                            retracted: *retracted,
-                        },
-                        mentioned_by.clone(),
-                    )
-                })
-                .collect(),
+    /// The things the links of claims reach from `id`: the links `from` draws when the
+    /// walk goes out, and the links drawn at `id` when it goes in.
+    fn along_claims(&self, id: &EntityId, from: &[&Fact], direction: Direction) -> Vec<Step> {
+        if direction == Direction::Out {
+            return from.iter().flat_map(|f| self.drawn(f, direction)).collect();
         }
-    }
-
-    /// The entities a `refs` entry reaches from `id`, in the direction asked
-    /// for — the mirror of [`Ctx::along_mention`], over a structured list
-    /// rather than text.
-    fn along_ref(
-        &self,
-        id: &EntityId,
-        from: &[&Fact],
-        direction: Direction,
-    ) -> Vec<(Via, EntityId)> {
-        match direction {
-            Direction::Out => from
-                .iter()
-                .flat_map(|f| {
-                    let retracted = f.status == FactStatus::Archived;
-                    f.refs.iter().map(move |target| {
-                        (
-                            Via {
-                                link: Link::Ref,
-                                direction,
-                                retracted,
-                            },
-                            target.clone(),
-                        )
-                    })
-                })
-                .collect(),
-            Direction::In => self
-                .ref_by
-                .get(id)
-                .into_iter()
-                .flatten()
-                .map(|(referrer, retracted)| {
-                    (
-                        Via {
-                            link: Link::Ref,
-                            direction,
-                            retracted: *retracted,
-                        },
-                        referrer.clone(),
-                    )
-                })
-                .collect(),
-        }
-    }
-
-    /// The entities a field value reaches from `id`, in the direction asked
-    /// for — the mirror of [`Ctx::along_ref`], over a record's fields rather
-    /// than its `refs`. **The write decides and stores each field link.**
-    /// The existence retain in [`Ctx::neighbours`] drops targets naming nothing.
-    fn along_field(
-        &self,
-        id: &EntityId,
-        from: &[&Fact],
-        direction: Direction,
-    ) -> Vec<(Via, EntityId)> {
-        match direction {
-            Direction::Out => from
-                .iter()
-                .flat_map(|f| {
-                    let retracted = f.status == FactStatus::Archived;
-                    f.field_handles().into_iter().map(move |target| {
-                        (
-                            Via {
-                                link: Link::Field,
-                                direction,
-                                retracted,
-                            },
-                            target,
-                        )
-                    })
-                })
-                .collect(),
-            Direction::In => self
-                .field_by
-                .get(id)
-                .into_iter()
-                .flatten()
-                .map(|(holder, retracted)| {
-                    (
-                        Via {
-                            link: Link::Field,
-                            direction,
-                            retracted: *retracted,
-                        },
-                        holder.clone(),
-                    )
-                })
-                .collect(),
-        }
+        let inbound = self.inbound.get_or_init(|| {
+            let mut at: BTreeMap<EntityId, Vec<Step>> = BTreeMap::new();
+            for f in &self.all {
+                for (via, target) in self.drawn(f, direction) {
+                    at.entry(target).or_default().push((via, f.subject.clone()));
+                }
+            }
+            at
+        });
+        inbound.get(id).cloned().unwrap_or_default()
     }
 }
 
@@ -3593,11 +3371,9 @@ async fn walk_past(
     // identity's), is taken over entities of the kind selected. A subject is
     // resolved and screened against everything that exists, and a walk reaches
     // any kind, so those two ask for the whole listing, and so does a roots
-    // question, which looks each parent up whatever its kind. Native child counts
-    // take their own fresh inventory below; projected counts need this full index.
-    // Sessions are joined
-    // below whatever was listed, and a kind filter drops the ones that are not
-    // wanted.
+    // question, which looks each parent up whatever its kind. A count of what sits
+    // under a projected row needs the whole listing too. Sessions are joined below
+    // whatever was listed, and a kind filter drops the ones that are not wanted.
     let listed = match (&query.select.subject, &query.follow) {
         (None, None)
             if !(query.select.roots

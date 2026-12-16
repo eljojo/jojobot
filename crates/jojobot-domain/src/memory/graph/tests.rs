@@ -1,6 +1,6 @@
 use super::*;
 use crate::log::claims::tests::{Thing, state_of};
-use crate::memory::{Boot, FactId, FactStatus, Provenance, Standing};
+use crate::memory::{Boot, Edge, FactId, FactStatus, Provenance, Standing};
 
 /// [`super::resolve`] against the shipped kinds, the kinds these cases declare.
 fn resolve(
