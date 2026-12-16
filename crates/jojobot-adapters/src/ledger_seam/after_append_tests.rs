@@ -1,13 +1,15 @@
 //! **The layers that follow the log are told once for each write that landed.** A handle
 //! over the seam's port carries a recording hook; each verb of the log path is run and the
-//! hook is read: which verb, which things it touched, whether a handle moved. A write that
-//! was refused, or whose outcome is not known, tells nothing.
+//! hook is read: which things it touched, whether a handle moved. A write that was refused, or
+//! whose outcome is not known, tells nothing. Each call is told once to its end, whatever came
+//! of it.
 
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use jojobot_domain::log::claims::{AfterAppend, CallOutcome, Finished, Landed, Writes};
+use jojobot_domain::log::claims::Writes;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
+use jojobot_domain::log::watch::{End, Landed, Operation, Rail, Watch, Watched};
 use jojobot_domain::memory::{
     EntityId, EntityPatch, Guarded, MemoryError, NewEntity, NewFact, Override,
 };
@@ -25,7 +27,7 @@ impl Recorder {
 }
 
 #[async_trait]
-impl AfterAppend for Recorder {
+impl Watch for Recorder {
     async fn landed(&self, landed: &Landed) {
         self.0.lock().expect("the record").push(landed.clone());
     }
@@ -44,7 +46,7 @@ async fn watched() -> (Writes, Arc<Recorder>, Arc<Seam>, InMemoryLog) {
     let (writes, seam, log, _) = writes_with_a_bot_and_homer().await;
     let recorder = Arc::new(Recorder::default());
     (
-        writes.with_after_append(recorder.clone()),
+        writes.watched_by(Watched::by(recorder.clone())),
         recorder,
         seam,
         log,
@@ -72,7 +74,6 @@ async fn add_entity_tells_the_thing_it_made() {
     let (writes, recorder, ..) = watched().await;
     add(&writes, "person:marge", "Marge").await;
     let landed = only(recorder.taken());
-    assert_eq!(landed.verb, "add_entity");
     assert_eq!(handles(&landed), vec!["person:marge"]);
     assert!(!landed.names_changed);
 }
@@ -100,11 +101,7 @@ async fn update_and_archive_and_restore_tell_the_thing_they_changed() {
         .await
         .expect("the restore commits");
     let told = recorder.taken();
-    let verbs: Vec<&str> = told.iter().map(|landed| landed.verb).collect();
-    assert_eq!(
-        verbs,
-        vec!["update_entity", "archive_entity", "restore_entity"]
-    );
+    assert_eq!(told.len(), 3, "each write tells once: {told:?}");
     for landed in &told {
         assert_eq!(handles(landed), vec!["person:homer"], "{landed:?}");
         assert!(!landed.names_changed);
@@ -126,7 +123,6 @@ async fn rename_tells_both_names_and_that_a_handle_moved() {
         .await
         .expect("the rename commits");
     let landed = only(recorder.taken());
-    assert_eq!(landed.verb, "rename_entity");
     assert!(landed.names_changed);
     let held = handles(&landed);
     assert!(
@@ -143,7 +139,6 @@ async fn set_prose_tells_the_thing_it_wrote_on() {
         .await
         .expect("the page commits");
     let landed = only(recorder.taken());
-    assert_eq!(landed.verb, "set_prose");
     assert_eq!(handles(&landed), vec!["person:homer"]);
 }
 
@@ -158,7 +153,6 @@ async fn a_claim_tells_the_thing_it_is_about() {
         .written()
         .expect("nothing blocks it");
     let landed = only(recorder.taken());
-    assert_eq!(landed.verb, "capture");
     assert_eq!(handles(&landed), vec!["person:homer"]);
 
     writes
@@ -172,13 +166,13 @@ async fn a_claim_tells_the_thing_it_is_about() {
         )
         .await
         .expect("the edit commits");
-    assert_eq!(only(recorder.taken()).verb, "update_fact");
+    assert_eq!(handles(&only(recorder.taken())), vec!["person:homer"]);
 
     writes
         .retract(&fact.address(), None, day(), &id("bot:homer"), None)
         .await
         .expect("the retraction commits");
-    assert_eq!(only(recorder.taken()).verb, "retract");
+    assert_eq!(handles(&only(recorder.taken())), vec!["person:homer"]);
 }
 
 #[tokio::test]
@@ -193,7 +187,6 @@ async fn the_verbs_that_write_a_thing_and_a_claim_tell_once() {
         .await
         .expect("the write commits");
     let landed = only(recorder.taken());
-    assert_eq!(landed.verb, "add_entity_with_first_claim");
     assert_eq!(handles(&landed), vec!["person:marge"]);
 
     writes
@@ -207,7 +200,7 @@ async fn the_verbs_that_write_a_thing_and_a_claim_tell_once() {
         )
         .await
         .expect("the write commits");
-    assert_eq!(only(recorder.taken()).verb, "update_entity_with_claim");
+    assert_eq!(handles(&only(recorder.taken())), vec!["person:marge"]);
 }
 
 #[tokio::test]
@@ -227,7 +220,6 @@ async fn merge_tells_both_things_and_that_a_handle_moved() {
         .await
         .expect("the merge commits");
     let landed = only(recorder.taken());
-    assert_eq!(landed.verb, "merge");
     assert!(landed.names_changed);
     assert!(handles(&landed).contains(&"person:homer"), "{landed:?}");
 }
@@ -273,21 +265,18 @@ async fn a_blocked_write_tells_nothing() {
 }
 
 #[derive(Default)]
-struct Counted(Mutex<Vec<(&'static str, CallOutcome)>>);
+struct Counted(Mutex<Vec<End>>);
 
 impl Counted {
-    fn taken(&self) -> Vec<(&'static str, CallOutcome)> {
+    fn taken(&self) -> Vec<End> {
         std::mem::take(&mut *self.0.lock().expect("the record"))
     }
 }
 
-#[async_trait]
-impl AfterAppend for Counted {
-    async fn finished(&self, finished: &Finished) {
-        self.0
-            .lock()
-            .expect("the record")
-            .push((finished.verb, finished.outcome));
+impl Watch for Counted {
+    fn ended(&self, rail: Rail, operation: Operation, end: End, _: std::time::Duration) {
+        assert_eq!((rail, operation), (Rail::Memory, Operation::Write));
+        self.0.lock().expect("the record").push(end);
     }
 }
 
@@ -295,7 +284,11 @@ async fn counted() -> (Writes, Arc<Counted>, InMemoryLog) {
     let (writes, seam, log, _) = writes_with_a_bot_and_homer().await;
     let _ = seam;
     let counted = Arc::new(Counted::default());
-    (writes.with_after_append(counted.clone()), counted, log)
+    (
+        writes.watched_by(Watched::by(counted.clone())),
+        counted,
+        log,
+    )
 }
 
 /// **A call that answers is counted ok, a block included**, as the observed store counts it.
@@ -311,13 +304,7 @@ async fn an_answered_call_is_counted_ok_and_a_block_is_an_answer() {
         ))
         .await
         .expect("a block is an answer");
-    assert_eq!(
-        counted.taken(),
-        vec![
-            ("add_entity", CallOutcome::Ok),
-            ("add_entity", CallOutcome::Ok)
-        ]
-    );
+    assert_eq!(counted.taken(), vec![End::Ok, End::Ok]);
 }
 
 /// **A call that is refused is counted as a refusal**, though nothing landed.
@@ -328,23 +315,20 @@ async fn a_refused_call_is_counted_as_a_refusal() {
         .archive_entity(&id("person:marge"), "no such thing", None)
         .await;
     assert!(refused.is_err(), "{refused:?}");
-    assert_eq!(
-        counted.taken(),
-        vec![("archive_entity", CallOutcome::Refused)]
-    );
+    assert_eq!(counted.taken(), vec![End::Refused]);
 }
 
-/// **A call whose outcome is not known is counted as the observed store counts it**: a
-/// refusal, since the error is no store failure.
+/// **A call whose outcome is not known is counted as a store error**, as the mail's and the
+/// sessions' doors count it: the caller did nothing wrong.
 #[tokio::test]
-async fn a_call_of_unknown_outcome_is_counted_as_a_refusal() {
+async fn a_call_of_unknown_outcome_is_counted_as_a_store_error() {
     let (writes, counted, log) = counted().await;
     log.inject(Fault::LostAcknowledgement).await;
     let lost = writes
         .add_entity(NewEntity::new(id("person:marge"), "Marge", "fixture"))
         .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert_eq!(counted.taken(), vec![("add_entity", CallOutcome::Refused)]);
+    assert_eq!(counted.taken(), vec![End::StoreError]);
 }
 
 /// A port whose append fails as the store does.
@@ -385,18 +369,15 @@ async fn a_call_that_fails_in_the_store_is_counted_as_a_store_error() {
         Arc::new(FailsToAppend(crate::ledger_seam::SeamPort(seam))),
         jojobot_domain::clock::Clock::Real,
     )
-    .with_after_append(counted.clone())
-    .with_after_append(landed.clone());
+    .watched_by(Watched::by(counted.clone()))
+    .watched_by(Watched::by(landed.clone()));
 
     let failed = writes
         .add_entity(NewEntity::new(id("person:marge"), "Marge", "fixture"))
         .await;
 
     assert!(matches!(failed, Err(MemoryError::Store(_))), "{failed:?}");
-    assert_eq!(
-        counted.taken(),
-        vec![("add_entity", CallOutcome::StoreError)]
-    );
+    assert_eq!(counted.taken(), vec![End::StoreError]);
     assert!(
         landed.taken().is_empty(),
         "nothing landed, so nothing follows"

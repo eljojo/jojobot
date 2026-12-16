@@ -521,7 +521,7 @@ async fn a_failed_holder_scan_still_publishes_the_rename() {
     // Use only this follower: the harness's usual follower would mask a lost publish.
     let writes = Writes::over_log(world.port(), jojobot_domain::clock::Clock::Real)
         .serialised_by(world.writer().serial())
-        .with_after_append(Arc::new(follower));
+        .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(follower)));
     let seen = Arc::new(Delivered::default());
     world
         .writer()

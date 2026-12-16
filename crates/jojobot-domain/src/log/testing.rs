@@ -86,6 +86,16 @@ pub fn unsettled_requests(error: LogError) -> crate::request::Ledger {
     )
 }
 
+/// The memory writes over a log whose settling answers `error`.
+pub fn unsettled_writes(error: LogError) -> claims::Writes {
+    claims::Writes::over_log(
+        std::sync::Arc::new(Unlent {
+            unsettled: Some(error),
+        }),
+        crate::clock::Clock::default(),
+    )
+}
+
 /// The mail handle over a log whose settling answers `error`.
 pub fn unsettled_mail(error: LogError) -> mail::Mail {
     mail::Mail::over_log(

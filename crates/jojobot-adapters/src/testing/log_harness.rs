@@ -325,7 +325,9 @@ impl LogHarness {
         let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), clock)
             .serialised_by(writer.serial())
             .with_lease_home(lease_home.clone())
-            .with_after_append(Arc::new(follower.clone()));
+            .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
+                follower.clone(),
+            )));
         let reads = follower.reads();
         LogHarness {
             seam,
@@ -605,7 +607,9 @@ impl LogHarness {
         Writes::over_log(port, clock)
             .serialised_by(self.writer.serial())
             .with_lease_home(self.lease_home.clone())
-            .with_after_append(Arc::new(self.follower.clone()))
+            .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
+                self.follower.clone(),
+            )))
     }
 
     /// Read the State the seam holds.
@@ -1437,7 +1441,9 @@ mod tests {
             Clock::Real,
         )
         .serialised_by(harness.writer().serial())
-        .with_after_append(Arc::new(harness.follower.clone()));
+        .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
+            harness.follower.clone(),
+        )));
 
         let marge = EntityId("person:marge".into());
         let call = {

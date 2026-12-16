@@ -115,7 +115,9 @@ impl World {
             Clock::Real,
         )
         .serialised_by(writer.serial())
-        .with_after_append(Arc::new(Follower::over(writer)));
+        .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
+            Follower::over(writer),
+        )));
         World {
             pool,
             told,

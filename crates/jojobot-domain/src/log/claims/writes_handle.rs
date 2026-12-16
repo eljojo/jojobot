@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use jiff::civil::Date;
 
-use super::after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by};
+use super::after_append::touched_by;
 use super::capture_write::{Admission, Lent, StateView, admit_fact, jobless_actor, jobless_job};
 use super::entity_write::{
     ArchiveRequest, ProseRequest, entity_named, is_supplied_handle, prepare_add_entity,
@@ -32,6 +32,7 @@ use super::{
 use crate::clock::Clock;
 use crate::log::command::Log;
 use crate::log::projection::{FamilyPort, Member};
+use crate::log::watch::{End, Landed, Operation, Rail, Watched};
 use crate::log::{Event, ObjectId};
 use crate::memory::mention::{self, roster::NameSource};
 use crate::memory::{
@@ -54,8 +55,6 @@ pub struct Writes {
     /// Where a key for a new thing comes from. A value, so a case can supply a draw
     /// that collides and watch the retry.
     draw: Arc<dyn Fn() -> String + Send + Sync>,
-    /// The layers that follow the log, told once for each write that landed.
-    after: Vec<Arc<dyn AfterAppend>>,
 }
 
 /// **What enters the writer's queue with an owned piece of work**: it runs the work in
@@ -68,12 +67,6 @@ pub type Serial = Arc<
         + Send
         + Sync,
 >;
-
-/// **One call of a verb**: which verb, and when it began to decide.
-struct Call {
-    verb: &'static str,
-    began: std::time::Instant,
-}
 
 /// How many passes a race for one app attempt may take before the write gives up.
 const APP_ATTEMPTS: usize = 3;
@@ -109,6 +102,16 @@ fn unblocked<T>(guarded: Guarded<T>) -> Result<T, Declined> {
             attempted,
             candidates,
         }),
+    }
+}
+
+/// How a call that answered `error` ended, as [`End`] tells it of the log's own errors.
+fn end_of(error: &MemoryError) -> End {
+    match error {
+        MemoryError::Store(_) | MemoryError::Indeterminate | MemoryError::Conflict => {
+            End::StoreError
+        }
+        _ => End::Refused,
     }
 }
 
@@ -223,12 +226,11 @@ impl NameSource for Writes {
 
 /// The steps of a write, which each verb takes in this order.
 impl Writes {
-    /// **Run one verb in the writer's queue**, and tell the layers that follow the log how
-    /// long the caller waited and how the call ended. The work is boxed here, so the
-    /// caller's future holds a pointer to it.
+    /// **Run one verb in the writer's queue**, and tell the watchers how long the caller
+    /// waited and how the call ended. The work is boxed here, so the caller's future holds a
+    /// pointer to it.
     fn run<T: Send + 'static>(
         &self,
-        verb: &'static str,
         work: impl Future<Output = Result<T, MemoryError>> + Send + 'static,
     ) -> impl Future<Output = Result<T, MemoryError>> + Send {
         let work = Box::pin(work);
@@ -236,18 +238,10 @@ impl Writes {
             self.log.has_its_writer()?;
             let began = std::time::Instant::now();
             let answer = self.log.serially(work).await;
-            let finished = Finished {
-                verb,
-                outcome: match &answer {
-                    Ok(_) => CallOutcome::Ok,
-                    Err(MemoryError::Store(_)) => CallOutcome::StoreError,
-                    Err(_) => CallOutcome::Refused,
-                },
-                elapsed: began.elapsed(),
-            };
-            for hook in &self.after {
-                hook.finished(&finished).await;
-            }
+            let end = answer.as_ref().map_or_else(end_of, |_| End::Ok);
+            self.log
+                .watched
+                .ended(Some(Rail::Memory), Operation::Write, end, began);
             answer
         }
     }
@@ -255,11 +249,10 @@ impl Writes {
     /// [`Self::run`], for a verb that a name the guard does not know can block.
     fn guarded<T: Send + 'static>(
         &self,
-        verb: &'static str,
         work: impl Future<Output = Result<T, Declined>> + Send + 'static,
     ) -> impl Future<Output = Result<Guarded<T>, MemoryError>> + Send {
         let work = Box::pin(work);
-        self.run(verb, async move { answered(work.await) })
+        self.run(async move { answered(work.await) })
     }
 
     /// The clock this write stamps with: the hand's, when a case holds one.
@@ -303,14 +296,9 @@ impl Writes {
         ))
     }
 
-    /// **Begin a call**: settle the State, and note the moment the verb began, which the
-    /// layers that follow the log are told it took.
-    async fn entered(&self, verb: &'static str) -> Result<Call, MemoryError> {
-        self.log.port.settle().await?;
-        Ok(Call {
-            verb,
-            began: std::time::Instant::now(),
-        })
+    /// **Bring the State level with the log**, which each verb does before it reads.
+    async fn settled(&self) -> Result<(), MemoryError> {
+        Ok(self.log.port.settle().await?)
     }
 
     /// **A key no object holds**, drawn until the State says it is free.
@@ -358,7 +346,6 @@ impl Writes {
     /// caller will. The call has landed at the append, so neither later step fails it.
     async fn commit(
         &self,
-        call: &Call,
         events: &[Event<ClaimEvent>],
         at: jiff::Timestamp,
         landed: String,
@@ -366,7 +353,7 @@ impl Writes {
     ) -> Result<(), MemoryError> {
         self.append(receipt(landed), events, at).await?;
         self.kept(events, renewal).await;
-        self.landed(call, events).await;
+        self.landed(events).await;
         Ok(())
     }
 
@@ -378,28 +365,10 @@ impl Writes {
         }
     }
 
-    /// **Tell the layers that follow the log that a write landed.** It is never called for
-    /// a write that did not land.
-    async fn landed(&self, call: &Call, events: &[Event<ClaimEvent>]) {
-        if self.after.is_empty() {
-            return;
-        }
-        if let Ok((touched, names_changed)) = self.read(|state| touched_by(state, events)) {
-            self.told(call, touched, names_changed).await;
-        }
-    }
-
-    /// **Tell the layers that follow the log which things a write touched.** A write that
-    /// appended nothing, a plain renewal of a role's lease, names what it touched itself.
-    async fn told(&self, call: &Call, touched: Vec<EntityId>, names_changed: bool) {
-        let landed = Landed {
-            verb: call.verb,
-            touched,
-            names_changed,
-            elapsed: call.began.elapsed(),
-        };
-        for hook in &self.after {
-            hook.landed(&landed).await;
+    /// **Tell the watchers which things a landed write touched.**
+    async fn landed(&self, events: &[Event<ClaimEvent>]) {
+        if let Ok(landed) = self.read(|state| touched_by(state, events)) {
+            self.log.watched.landed(&landed).await;
         }
     }
 
@@ -427,7 +396,7 @@ impl Writes {
     /// **A claim captured as one append.** The keys that carry the operator's name are
     /// refused to a caller before this; the edit of a supplied record writes them.
     async fn captured(&self, fact: NewFact) -> Result<Fact, Declined> {
-        let call = self.entered("capture").await?;
+        self.settled().await?;
         let at = self.clock().now();
         let kinds = self.kinds()?;
         let admitted = self.decide_capture(&self.lent(), &kinds, fact, at).await?;
@@ -444,8 +413,7 @@ impl Writes {
         })?;
         let address = address.map_or_else(|| "null".to_string(), |address| json_text(&address));
         let landed = format!("{{\"address\":{address}}}");
-        self.commit(&call, &admitted.events, at, landed, None)
-            .await?;
+        self.commit(&admitted.events, at, landed, None).await?;
         let mut stored = self
             .read(|state| state.fact(&admitted.record))?
             .ok_or_else(|| not_held("an admitted capture"))?;
@@ -502,7 +470,6 @@ impl Writes {
             hand: None,
             lease_home: None,
             draw: Arc::new(|| crate::handle::draw(KEY_LEN)),
-            after: Vec::new(),
         }
     }
 
@@ -520,11 +487,10 @@ impl Writes {
         self
     }
 
-    /// **Tell the handle which layer follows the log**: it is told once for each write
-    /// that landed, after the append, with the things the write touched. A handle may
-    /// carry several.
-    pub fn with_after_append(mut self, hook: Arc<dyn AfterAppend>) -> Writes {
-        self.after.push(hook);
+    /// **Tell `watched` too of each write**: how it ended, and which things it touched when it
+    /// landed.
+    pub fn watched_by(mut self, watched: Watched) -> Writes {
+        self.log = self.log.watched_by(watched);
         self
     }
 
@@ -547,13 +513,13 @@ impl Writes {
     /// **A creation.** The key is drawn free in the State.
     pub async fn add_entity(&self, new: NewEntity) -> Result<Guarded<Entity>, MemoryError> {
         let me = self.clone();
-        self.guarded("add_entity", async move {
-            let call = me.entered("add_entity").await?;
+        self.guarded(async move {
+            me.settled().await?;
             let key = me.free_key()?;
             let (events, entity) = me.read(|state| prepare_add_entity(state, &new, &key))??;
             let at = me.clock().now();
             let events = stamped(events, at, new.session.as_deref());
-            me.commit(&call, &events, at, handle_landed(&entity.id), None)
+            me.commit(&events, at, handle_landed(&entity.id), None)
                 .await?;
             Ok(entity)
         })
@@ -569,7 +535,7 @@ impl Writes {
         mut first: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
         let me = self.clone();
-        self.guarded("add_entity_with_first_claim", async move {
+        self.guarded(async move {
             memory::owned::refuse_overlay_keys(first.fields.keys())?;
             let about = |what: &str, claim: &NewFact| match claim.subject == new.id {
                 true => Ok(()),
@@ -580,7 +546,7 @@ impl Writes {
             };
             about("the first claim", &first)?;
             let also = std::mem::take(&mut first.also_written);
-            let call = me.entered("add_entity_with_first_claim").await?;
+            me.settled().await?;
             let kinds = me.kinds()?;
             for record in &also {
                 about("a record written with the first claim", record)?;
@@ -605,7 +571,7 @@ impl Writes {
             }
             let mut fact = batch.fact(&record)?;
             let landed = made_landed(&entity.id, &fact);
-            me.commit(&call, &batch.events, at, landed, None).await?;
+            me.commit(&batch.events, at, landed, None).await?;
             Box::pin(mention::rendered_fact_after(&me, &mut fact)).await?;
             Ok((entity, fact))
         })
@@ -620,8 +586,8 @@ impl Writes {
         patch: EntityPatch,
     ) -> Result<Guarded<Entity>, MemoryError> {
         let (me, handle) = (self.clone(), handle.clone());
-        self.guarded("update_entity", async move {
-            let call = me.entered("update_entity").await?;
+        self.guarded(async move {
+            me.settled().await?;
             memory::validate_write_subject_in(&me.kinds()?, &handle)?;
             if let Some((entity, _)) = me.overlay_write(&handle, &patch, None).await? {
                 return Ok(entity);
@@ -631,7 +597,7 @@ impl Writes {
                 prepare_update_entity(state, handle.as_str(), &patch, &job::current_actor())
             })??;
             let events = stamped(events, at, patch.session.as_deref());
-            me.commit(&call, &events, at, handle_landed(&entity.id), None)
+            me.commit(&events, at, handle_landed(&entity.id), None)
                 .await?;
             Ok(entity)
         })
@@ -648,9 +614,9 @@ impl Writes {
         claim: NewFact,
     ) -> Result<Guarded<(Entity, Fact)>, MemoryError> {
         let (me, handle) = (self.clone(), handle.clone());
-        self.guarded("update_entity_with_claim", async move {
+        self.guarded(async move {
             memory::owned::refuse_overlay_keys(claim.fields.keys())?;
-            let call = me.entered("update_entity_with_claim").await?;
+            me.settled().await?;
             let kinds = me.kinds()?;
             memory::validate_write_subject_in(&kinds, &handle)?;
             if claim.subject != handle {
@@ -681,7 +647,7 @@ impl Writes {
             let record = Box::pin(batch.admit(&claim, &job)).await?;
             let mut fact = batch.fact(&record)?;
             let landed = crate::request::entity_claim_landed(&entity, &fact);
-            me.commit(&call, &batch.events, at, landed, None).await?;
+            me.commit(&batch.events, at, landed, None).await?;
             Box::pin(mention::rendered_fact_after(&me, &mut fact)).await?;
             Ok((entity, fact))
         })
@@ -711,8 +677,9 @@ impl Writes {
             token: resemblance.token.map(str::to_string),
             reason: resemblance.reason.map(str::to_string),
         };
-        self.guarded("rename_entity", async move {
-            let (call, session) = (me.entered("rename_entity").await?, session.as_deref());
+        self.guarded(async move {
+            me.settled().await?;
+            let session = session.as_deref();
             let events =
                 me.read(|state| prepare_rename(state, &state.declared_types(), &request))??;
             let object = events.iter().find_map(|event| match event {
@@ -748,7 +715,7 @@ impl Writes {
                     kept => kept?,
                 };
             }
-            me.commit(&call, &batch.events, at, handle_landed(&to), None)
+            me.commit(&batch.events, at, handle_landed(&to), None)
                 .await?;
             Ok(me.read(|state| entity_named(state, to.as_str()))??)
         })
@@ -764,8 +731,8 @@ impl Writes {
     ) -> Result<Entity, MemoryError> {
         let (me, id, reason) = (self.clone(), id.clone(), reason.to_string());
         let session = session.map(str::to_string);
-        self.run("archive_entity", async move {
-            let call = me.entered("archive_entity").await?;
+        self.run(async move {
+            me.settled().await?;
             memory::validate_write_subject_in(&me.kinds()?, &id)?;
             let (reason, _) = mention::prepared_reason(&me, Some(&reason), false).await?;
             let at = me.clock().now();
@@ -779,8 +746,7 @@ impl Writes {
                 Ok::<_, MemoryError>((handle_of_revision(state, &events)?, events))
             })??;
             let events = stamped(events, at, session.as_deref());
-            me.commit(&call, &events, at, handle_landed(&handle), None)
-                .await?;
+            me.commit(&events, at, handle_landed(&handle), None).await?;
             let mut archived = me.read(|state| entity_named(state, handle.as_str()))??;
             if let Some(held) = archived.archived.as_mut() {
                 held.reason = mention::rendered_reason_in(&me, &held.reason).await?;
@@ -801,8 +767,9 @@ impl Writes {
     ) -> Result<(Entity, Archived, Option<Fact>), MemoryError> {
         let (me, id, history) = (self.clone(), id.clone(), history.cloned());
         let session = session.map(str::to_string);
-        self.run("restore_entity", async move {
-            let (call, session) = (me.entered("restore_entity").await?, session.as_deref());
+        self.run(async move {
+            me.settled().await?;
+            let session = session.as_deref();
             let kinds = me.kinds()?;
             memory::validate_write_subject_in(&kinds, &id)?;
             let (handle, events, was) = me.read(|state| {
@@ -839,7 +806,7 @@ impl Writes {
                 fact = Some(made);
             }
             landed.push('}');
-            me.commit(&call, &batch.events, at, landed, None).await?;
+            me.commit(&batch.events, at, landed, None).await?;
             let entity = me.read(|state| entity_named(state, handle.as_str()))??;
             let was = Archived {
                 reason: mention::rendered_reason_in(&me, &was.reason).await?,
@@ -866,8 +833,8 @@ impl Writes {
         let me = self.clone();
         let (folded, survivor, caller) = (folded.clone(), survivor.clone(), caller.clone());
         let (reason, session) = (reason.map(str::to_string), session.map(str::to_string));
-        self.run("merge", async move {
-            let call = me.entered("merge").await?;
+        self.run(async move {
+            me.settled().await?;
             // The reason is text a reader meets: a mention in it is stored as a mark and one
             // that names nothing is refused before anything is written, as a claim's words are.
             let reason = reason.as_deref();
@@ -918,7 +885,7 @@ impl Writes {
             if let (Some(key), Some(home)) = (&folded_key, &me.lease_home) {
                 let _ = home.clear(key).await;
             }
-            me.landed(&call, &events).await;
+            me.landed(&events).await;
             // **Best effort from here**: the State as it stands after the commit refines the
             // answer, and the answer staged above stands when the State does not answer.
             if let Ok(Some(held)) = me.read(served) {
@@ -944,8 +911,8 @@ impl Writes {
     ) -> Result<String, MemoryError> {
         let (me, entity, prose) = (self.clone(), entity.clone(), prose.to_string());
         let session = session.map(str::to_string);
-        self.run("set_prose", async move {
-            let call = me.entered("set_prose").await?;
+        self.run(async move {
+            me.settled().await?;
             memory::validate_write_subject_in(&me.kinds()?, &entity)?;
             let (text, known) = Box::pin(mention::resolved_page(&me, &prose)).await?;
             let request = ProseRequest {
@@ -959,8 +926,7 @@ impl Writes {
             })??;
             let at = me.clock().now();
             let events = stamped(events, at, session.as_deref());
-            me.commit(&call, &events, at, handle_landed(&handle), None)
-                .await?;
+            me.commit(&events, at, handle_landed(&handle), None).await?;
             Ok(mention::rendered(&known.kinds, &stored, &known))
         })
         .await
@@ -1019,7 +985,7 @@ impl Writes {
     /// **A claim captured.**
     pub async fn capture(&self, fact: NewFact) -> Result<Guarded<Fact>, MemoryError> {
         let me = self.clone();
-        self.guarded("capture", async move {
+        self.guarded(async move {
             memory::owned::refuse_overlay_keys(fact.fields.keys())?;
             me.captured(fact).await
         })
@@ -1044,7 +1010,7 @@ impl Writes {
         continuation_of: BTreeMap<usize, usize>,
     ) -> Result<Guarded<Vec<Fact>>, MemoryError> {
         let me = self.clone();
-        self.guarded("capture_many", async move {
+        self.guarded(async move {
             for fact in &facts {
                 memory::owned::refuse_overlay_keys(fact.fields.keys())?;
             }
@@ -1053,7 +1019,7 @@ impl Writes {
                     MemoryError::Store("a capture group has no admission job".into()).into(),
                 );
             }
-            let call = me.entered("capture_many").await?;
+            me.settled().await?;
             let (kinds, at) = (me.kinds()?, me.clock().now());
             let mut batch = me.begin(Vec::new(), at, None)?;
             let mut written: Vec<Fact> = Vec::with_capacity(facts.len());
@@ -1078,7 +1044,7 @@ impl Writes {
                     .map(|fact| json_text(&fact.address().to_string()))
                     .collect();
                 let landed = format!("{{\"addresses\":[{}]}}", addresses.join(","));
-                me.commit(&call, &batch.events, at, landed, None).await?;
+                me.commit(&batch.events, at, landed, None).await?;
             }
             Box::pin(mention::rendered_facts_in(&me, &mut written)).await?;
             Ok(written)
@@ -1098,16 +1064,21 @@ impl Writes {
         caller: &EntityId,
     ) -> Result<Guarded<Fact>, MemoryError> {
         let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
-        self.guarded("update_fact", async move {
+        self.guarded(async move {
             memory::owned::refuse_overlay_keys_in_patch(&patch)?;
-            let call = me.entered("update_fact").await?;
+            me.settled().await?;
             if let Some(home) = &me.lease_home
                 && let Some(renewed) =
                     renew_in_place(home.as_ref(), &me.lent(), &address, &patch).await?
             {
                 // The renewal appended nothing: the batch has no events to read the thing
                 // from, so it names the role, which is what the layers re-read.
-                me.told(&call, vec![renewed.home.clone()], false).await;
+                let touched = vec![renewed.home.clone()];
+                let landed = Landed {
+                    touched,
+                    names_changed: false,
+                };
+                me.log.watched.landed(&landed).await;
                 return Ok(renewed);
             }
             let prepared = Box::pin(mention::prepare_edit(&me, &address, patch)).await?;
@@ -1126,8 +1097,7 @@ impl Writes {
             let landed =
                 me.read(|state| patch_write::landed_of(state, &address, &patched.edited))?;
             let events = &patched.staged.events;
-            me.commit(&call, events, at, landed, renewal.as_deref())
-                .await?;
+            me.commit(events, at, landed, renewal.as_deref()).await?;
             let mut stored = me
                 .read(|state| state.fact(&patched.edited))?
                 .ok_or_else(|| not_held("the edit committed and its claim"))?;
@@ -1149,7 +1119,7 @@ impl Writes {
     ) -> Result<Retraction, MemoryError> {
         let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
         let (reason, session) = (reason.map(str::to_string), session.map(str::to_string));
-        self.run("retract", async move {
+        self.run(async move {
             match answered(
                 me.retracted(address, reason, date, caller, session, None)
                     .await,
@@ -1177,7 +1147,7 @@ impl Writes {
     ) -> Result<Guarded<(Retraction, Fact)>, MemoryError> {
         let (me, address, caller) = (self.clone(), address.clone(), caller.clone());
         let (reason, session) = (reason.map(str::to_string), session.map(str::to_string));
-        self.guarded("retract_with_claim", async move {
+        self.guarded(async move {
             let claim = Some(claim);
             let (taken_back, claimed) = me
                 .retracted(address, reason, date, caller, session, claim)
@@ -1209,7 +1179,7 @@ impl Writes {
         if let Some(claim) = &claim {
             memory::owned::refuse_overlay_keys(claim.fields.keys())?;
         }
-        let call = self.entered("retract").await?;
+        self.settled().await?;
         // **The reason is text a reader meets**, so a mention in it is resolved to the
         // mark of what it names and one that names nothing is refused, as the words of a
         // claim are, before anything is written.
@@ -1230,7 +1200,7 @@ impl Writes {
         let decided = patch_write::admit_act(&lent, request, retraction, claim, &job, at);
         let landed = Box::pin(decided).await??;
         let taken_back = format!("{{\"address\":{}}}", json_text(&address.to_string()));
-        self.commit(&call, &landed.staged.events, at, taken_back, None)
+        self.commit(&landed.staged.events, at, taken_back, None)
             .await?;
         let account = landed.account.as_ref();
         let account = account.ok_or_else(|| not_held("the account of a committed retraction"))?;
@@ -1262,7 +1232,7 @@ impl Writes {
     ) -> Result<crate::app::AppOutcome, MemoryError> {
         use crate::app::AppOutcome;
         let me = self.clone();
-        self.run("record_app_event", async move {
+        self.run(async move {
             memory::owned::refuse_overlay_keys(event.first.fields.keys())?;
             if event.first.subject != event.entity.id {
                 return Err(MemoryError::InvalidFact(format!(
@@ -1270,7 +1240,7 @@ impl Writes {
                     event.first.subject, event.entity.id
                 )));
             }
-            me.log.port.settle().await?;
+            me.settled().await?;
             memory::validate_new_fact_in(&me.kinds()?, &event.first)?;
             for _ in 0..APP_ATTEMPTS {
                 return match answered(Box::pin(me.app_event_once(&event)).await) {
@@ -1299,7 +1269,7 @@ impl Writes {
     ) -> Result<crate::app::AppOutcome, Declined> {
         use crate::app::AppOutcome;
         use crate::request::events::{AppAttempt, AppKey, LedgerEvent};
-        let call = self.entered("record_app_event").await?;
+        self.settled().await?;
         let key = AppKey {
             app_id: event.app.clone(),
             event_key: event.attempt.clone(),
@@ -1339,7 +1309,7 @@ impl Writes {
             .collect();
         let submitted = self.log.port.submit(None, members, at).await;
         submitted.map_err(MemoryError::from)?;
-        self.landed(&call, &batch.events).await;
+        self.landed(&batch.events).await;
         Box::pin(mention::rendered_fact_after(self, &mut fact)).await?;
         Ok(AppOutcome::Landed(Box::new(Guarded::Written((
             entity, fact,
@@ -1377,8 +1347,8 @@ impl Writes {
         override_words: Option<FoldOverride>,
     ) -> Result<TypeDeclaration, MemoryError> {
         let (me, session) = (self.clone(), by_session.map(str::to_string));
-        self.run("declare_type", async move {
-            let call = me.entered("declare_type").await?;
+        self.run(async move {
+            me.settled().await?;
             let at = me.clock().now();
             let kinds = me.kinds()?;
             let (mut declared, mut moved) = (declared, Vec::new());
@@ -1410,7 +1380,7 @@ impl Writes {
             // nothing to append, and the call answers as landed.
             if !events.is_empty() || receipt.is_some() {
                 me.append(receipt, &events, at).await?;
-                me.landed(&call, &events).await;
+                me.landed(&events).await;
             }
             Ok(TypeDeclaration { declared, moved })
         })

@@ -77,20 +77,14 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
-        "the-requests-rail-of-the-store-metrics-is-gone",
+        "the-store-metrics-time-each-family-as-reads-and-writes",
         include_str!(
-            "../release-notes/deploy-9.3.6/the-requests-rail-of-the-store-metrics-is-gone.md"
+            "../release-notes/deploy-9.3.6/the-store-metrics-time-each-family-as-reads-and-writes.md"
         ),
     ),
     (
         "a-required-agent-applies-to-every-boot",
         include_str!("../release-notes/deploy-9.3.6/a-required-agent-applies-to-every-boot.md"),
-    ),
-    (
-        "the-sessions-rail-of-the-store-metrics-is-gone",
-        include_str!(
-            "../release-notes/deploy-9.3.6/the-sessions-rail-of-the-store-metrics-is-gone.md"
-        ),
     ),
     (
         "wrap-session-closes-the-run-and-retires-its-key-together",
@@ -118,12 +112,6 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         "a-run-that-never-wrote-is-picked-up-by-its-key-after-a-restart",
         include_str!(
             "../release-notes/deploy-9.3.6/a-run-that-never-wrote-is-picked-up-by-its-key-after-a-restart.md"
-        ),
-    ),
-    (
-        "the-mailboxes-rail-of-the-store-metrics-is-gone",
-        include_str!(
-            "../release-notes/deploy-9.3.6/the-mailboxes-rail-of-the-store-metrics-is-gone.md"
         ),
     ),
     (

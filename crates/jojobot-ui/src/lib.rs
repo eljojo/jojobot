@@ -151,13 +151,12 @@ mod tests {
     #[test]
     fn every_public_domain_trait_is_forbidden_to_a_page_or_named_as_no_store() {
         // A trait that sends or helps and holds no store.
-        const NO_STORE: [&str; 7] = [
+        const NO_STORE: [&str; 6] = [
             "Carrier",
             "Nudge",
             "Notifier",
             "Lookup",
             "ServedWrite",
-            "AfterAppend",
             "Watch",
         ];
         fn traits_in(dir: &std::path::Path, found: &mut Vec<String>) {

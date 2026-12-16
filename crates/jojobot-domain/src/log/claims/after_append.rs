@@ -1,72 +1,14 @@
-//! **What a write that landed tells the layers that follow the log.** A verb that goes
-//! through the log path never passes the store's own wrappers, so the things those
-//! wrappers did after a write (publish what changed so the search index reads it again,
-//! bump the generation a read of the write summary serves, count the call for the
-//! observer) are one hook, called once by every verb after its batch has landed. It is
-//! defined here and implemented where the layers are (rule 498).
-//!
-//! **It runs after the append and never before**, like the heartbeat home
-//! ([`super::lease_home`]): a batch that did not land (indeterminate or refused) calls
-//! nothing, so no layer follows a write the log does not hold. A hook cannot fail the
-//! call: the write has landed.
-
-use std::time::Duration;
-
-use async_trait::async_trait;
+//! **Which things a landed batch touched**, for the layers that follow the log
+//! ([`crate::log::watch`]).
 
 use super::{ClaimEvent, State};
 use crate::log::Event;
+use crate::log::watch::Landed;
 use crate::memory::EntityId;
-
-/// **What one landed write did**, as a layer that follows the log needs it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Landed {
-    /// The verb, named as the port names it (`add_entity`, `capture`, `merge`).
-    pub verb: &'static str,
-    /// The things the batch touched, each under the handle it wears now; a handle a
-    /// rename or a merge retired is named too, so a reader of the old name is told.
-    /// The retired handle comes before its replacement or survivor.
-    pub touched: Vec<EntityId>,
-    /// Whether a handle moved: a rename, or a merge folding one thing into another.
-    pub names_changed: bool,
-    /// How long the verb took from its settle to its append.
-    pub elapsed: Duration,
-}
-
-/// **How a call of the log path ended**, named as the observed store names it: an answer
-/// (a block is an answer) is `Ok`, a store failure is `StoreError`, and any other error is
-/// a refusal. A write whose outcome is not known is a refusal, as it is there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CallOutcome {
-    Ok,
-    Refused,
-    StoreError,
-}
-
-/// **One call of a verb of the log path, whatever came of it.**
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Finished {
-    pub verb: &'static str,
-    pub outcome: CallOutcome,
-    /// From the moment the verb was entered to the moment it answered, so the time it
-    /// waited in the writer's queue is part of it.
-    pub elapsed: Duration,
-}
-
-/// **The layers that follow the log.**
-#[async_trait]
-pub trait AfterAppend: Send + Sync {
-    /// The write has landed: told once, after the append. It never fails the call.
-    async fn landed(&self, _landed: &Landed) {}
-
-    /// The call has ended, as it landed or as it did not: told for every call of a verb that
-    /// held a log, so a layer that counts calls loses none to the log path.
-    async fn finished(&self, _finished: &Finished) {}
-}
 
 /// **The things a batch touched and whether a handle moved**, read over the State the
 /// batch has been applied to.
-pub fn touched_by(state: &State, events: &[Event<ClaimEvent>]) -> (Vec<EntityId>, bool) {
+pub fn touched_by(state: &State, events: &[Event<ClaimEvent>]) -> Landed {
     let mut touched: Vec<EntityId> = Vec::new();
     let mut names_changed = false;
     let mut add = |id: EntityId| {
@@ -139,5 +81,8 @@ pub fn touched_by(state: &State, events: &[Event<ClaimEvent>]) -> (Vec<EntityId>
             _ => {}
         }
     }
-    (touched, names_changed)
+    Landed {
+        touched,
+        names_changed,
+    }
 }

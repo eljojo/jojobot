@@ -593,7 +593,9 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
                 jojobot_domain::clock::Clock::Real,
             )
             .serialised_by(writer.serial())
-            .with_after_append(Arc::new((*folded).clone())),
+            .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
+                (*folded).clone(),
+            ))),
             view.clone(),
         );
         writer
@@ -646,7 +648,9 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.serial())
-    .with_after_append(Arc::new((*folded).clone()));
+    .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
+        (*folded).clone(),
+    )));
     writer
         .run_as_a_job(async move {
             job::within(

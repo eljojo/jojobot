@@ -3624,19 +3624,18 @@ async fn a_handle_that_needs_the_writer_and_has_no_runner_refuses_its_first_verb
 
 /// A layer that follows the log, recording what each landed write told it.
 #[derive(Default)]
-struct Told(std::sync::Mutex<Vec<(String, Vec<String>, bool)>>);
+struct Told(std::sync::Mutex<Vec<(Vec<String>, bool)>>);
 
 impl Told {
-    fn all(&self) -> Vec<(String, Vec<String>, bool)> {
+    fn all(&self) -> Vec<(Vec<String>, bool)> {
         self.0.lock().expect("the list").clone()
     }
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::AfterAppend for Told {
-    async fn landed(&self, landed: &jojobot_domain::log::claims::Landed) {
+impl jojobot_domain::log::watch::Watch for Told {
+    async fn landed(&self, landed: &jojobot_domain::log::watch::Landed) {
         self.0.lock().expect("the list").push((
-            landed.verb.to_string(),
             landed.touched.iter().map(ToString::to_string).collect(),
             landed.names_changed,
         ));
@@ -3653,7 +3652,7 @@ async fn a_plain_renewal_that_appends_nothing_still_tells_the_layers_that_follow
 
     let (writes, _reads, _seam, _log, home) = writes_over_a_role().await;
     let told = Arc::new(Told::default());
-    let writes = writes.with_after_append(told.clone());
+    let writes = writes.watched_by(jojobot_domain::log::watch::Watched::by(told.clone()));
     let first = writes
         .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
         .await
@@ -3691,11 +3690,7 @@ async fn a_plain_renewal_that_appends_nothing_still_tells_the_layers_that_follow
     );
     assert_eq!(
         told.last().expect("a landed write"),
-        &(
-            "update_fact".to_string(),
-            vec!["role:alpha".to_string()],
-            false
-        )
+        &(vec!["role:alpha".to_string()], false)
     );
 }
 

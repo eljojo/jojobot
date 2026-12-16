@@ -30,7 +30,9 @@ async fn stack(follow: bool) -> (Writes, Arc<IndexedMemory>, Follower) {
     let mut writes =
         Writes::over_log(Arc::new(SeamPort(seam)), Clock::Real).serialised_by(writer.serial());
     if follow {
-        writes = writes.with_after_append(Arc::new(follower.clone()));
+        writes = writes.watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
+            follower.clone(),
+        )));
     }
     (writes, indexed, follower)
 }

@@ -125,7 +125,7 @@ pub struct Log {
     pub(super) port: Arc<dyn FamilyPort>,
     serial: Option<Serial>,
     family: &'static str,
-    watched: Watched,
+    pub(super) watched: Watched,
 }
 
 impl Log {
@@ -143,9 +143,9 @@ impl Log {
         self
     }
 
-    /// Tell `watched` of each read and write, in this door and in every door taken from it.
+    /// Tell `watched` too of each read and write, in this door and in every door taken from it.
     pub fn watched_by(mut self, watched: Watched) -> Self {
-        self.watched = watched;
+        self.watched = self.watched.and(watched);
         self
     }
 

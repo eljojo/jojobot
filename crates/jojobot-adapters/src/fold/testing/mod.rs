@@ -326,8 +326,8 @@ impl Folded {
 /// the write touched, which is what makes the search index read them again. A write that
 /// moved a handle also publishes the things that hold either name.
 #[async_trait]
-impl jojobot_domain::log::claims::AfterAppend for Folded {
-    async fn landed(&self, landed: &jojobot_domain::log::claims::Landed) {
+impl jojobot_domain::log::watch::Watch for Folded {
+    async fn landed(&self, landed: &jojobot_domain::log::watch::Landed) {
         if !self.wanted.load(Ordering::SeqCst) {
             self.publish_things(Vec::new(), true);
             return;

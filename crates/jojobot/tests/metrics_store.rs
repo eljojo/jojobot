@@ -7,7 +7,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use jojobot::metrics::{Metrics, Ports, router};
 use jojobot_domain::mailbox::MailboxName;
-use jojobot_domain::memory::{EntityId, NewEntity};
+use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 use jojobot_domain::session::Sid;
 use tower::ServiceExt;
 
@@ -124,6 +124,7 @@ async fn metrics_store_mailbox_labels_use_the_shipped_owner_not_the_stored_name(
 /// over a store that cannot answer.
 const STORE_CALLS: &[(&str, &str)] = &[
     ("teachings", "has_contact"),
+    ("memory", "write"),
     ("mailboxes", "read"),
     ("mailboxes", "write"),
     ("sessions", "read"),
@@ -196,13 +197,21 @@ async fn observed_calls() -> String {
     );
 
     let marge = EntityId("bot:marge".into());
-    memory
-        .writes
-        .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
-        .await
-        .unwrap()
-        .written()
-        .unwrap();
+    for (writes, answers) in [
+        (memory.writes.clone(), true),
+        (
+            jojobot_domain::log::testing::unsettled_writes(jojobot_domain::log::LogError::Store(
+                "the writer is gone".into(),
+            )),
+            false,
+        ),
+    ] {
+        let made = writes
+            .watched_by(observation.watched())
+            .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+            .await;
+        assert_eq!(made.is_ok_and(|made| made.written().is_some()), answers);
+    }
     for (mail, answers) in [
         ((*memory.mail).clone(), true),
         (jojobot_domain::log::testing::unlent_mail(), false),
@@ -341,6 +350,11 @@ async fn metrics_store_observer_times_the_teachings_rail() {
 }
 
 #[tokio::test]
+async fn metrics_store_observer_times_the_memory_rail() {
+    each_operation_is_timed_once("memory").await;
+}
+
+#[tokio::test]
 async fn metrics_store_observer_times_the_mailboxes_rail() {
     each_operation_is_timed_once("mailboxes").await;
 }
@@ -402,7 +416,7 @@ fn timed(text: &str, rail: &str, operation: &str) -> [Option<f64>; 3] {
 #[tokio::test]
 async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_store_errors() {
     use jojobot_domain::log::LogError;
-    use jojobot_domain::log::testing::{unsettled_mail, unsettled_requests};
+    use jojobot_domain::log::testing::{unsettled_mail, unsettled_requests, unsettled_writes};
     use jojobot_domain::mailbox::MailboxError;
     use jojobot_domain::request::{Receipt, Request as Asked, RequestId};
     use jojobot_domain::session::SessionError;
@@ -450,8 +464,21 @@ async fn metrics_store_observer_counts_an_unknown_outcome_and_a_conflict_as_stor
         assert!(ledger.fill(&asked, "marble").await.is_err());
         assert!(ledger.finish(&asked, "marble").await.is_err());
 
+        let writes = unsettled_writes(error.clone()).watched_by(observation.watched());
+        let made = writes
+            .add_entity(NewEntity::new(marge.clone(), "Marge", "fixture"))
+            .await;
+        assert!(
+            match conflict {
+                true => matches!(made, Err(MemoryError::Conflict)),
+                false => matches!(made, Err(MemoryError::Indeterminate)),
+            },
+            "{error:?}: {made:?}"
+        );
+
         let text = scrape(metrics, ports().await).await;
         for (rail, operation) in [
+            ("memory", "write"),
             ("mailboxes", "write"),
             ("sessions", "write"),
             ("requests", "lookup"),

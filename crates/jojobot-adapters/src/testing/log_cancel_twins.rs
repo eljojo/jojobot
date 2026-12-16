@@ -94,7 +94,9 @@ impl Rows {
             Clock::Real,
         )
         .serialised_by(world.writer().serial())
-        .with_after_append(Arc::new(world.follower.clone()));
+        .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
+            world.follower.clone(),
+        )));
         let delivered = Arc::new(Deliveries::default());
         world
             .writer()

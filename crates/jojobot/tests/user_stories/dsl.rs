@@ -119,8 +119,8 @@ impl Blindable {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::AfterAppend for Blindable {
-    async fn landed(&self, _landed: &jojobot_domain::log::claims::Landed) {
+impl jojobot_domain::log::watch::Watch for Blindable {
+    async fn landed(&self, _landed: &jojobot_domain::log::watch::Landed) {
         let gate = self
             .write_gate
             .lock()
@@ -164,7 +164,7 @@ struct Timing {
     hand: Option<Arc<std::sync::Mutex<jojobot_domain::clock::Clock>>>,
     /// **A hook the served writes tell once each write has landed**, which a story arms to hold
     /// a write inside its verb.
-    after: Option<Arc<dyn jojobot_domain::log::claims::AfterAppend>>,
+    after: Option<Arc<dyn jojobot_domain::log::watch::Watch>>,
 }
 
 impl Story {
@@ -959,7 +959,9 @@ impl Story {
                         None => writes,
                     };
                     match after {
-                        Some(after) => writes.with_after_append(after),
+                        Some(after) => {
+                            writes.watched_by(jojobot_domain::log::watch::Watched::by(after))
+                        }
                         None => writes,
                     }
                 },

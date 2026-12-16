@@ -2106,7 +2106,6 @@ mod prepare;
 mod reads;
 mod reads_handle;
 mod writes_handle;
-pub use after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by};
 pub use reads_handle::{EntityHeld, LeaseGate, ReadGate, Reads};
 pub use writes_handle::{Serial, Writes};
 mod rules;

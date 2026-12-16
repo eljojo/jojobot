@@ -639,9 +639,10 @@ pub async fn boot_store_observed(
     // domain reaches no store.
     //
     // **The layer that follows a write follows it here**: the follower publishes what
-    // changed, so the search index reads it again. The verbs of the log path are timed by
-    // the mcp layer, under the verb a caller named.
-    let writes = jojobot_adapters::follower::served_writes(&served.writer(), clock, &heartbeat);
+    // changed, so the search index reads it again. Each write is timed on the memory rail, and
+    // the mcp layer times the verb a caller named.
+    let writes = jojobot_adapters::follower::served_writes(&served.writer(), clock, &heartbeat)
+        .watched_by(observation.watched());
 
     let registry = timed(
         "startup-passes",

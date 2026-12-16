@@ -1,6 +1,6 @@
 //! **What follows the log, with no memory port under it.** A write of the log path commits
 //! to the claims State and tells the layers that follow it once, after the append
-//! ([`AfterAppend`]). The follower is the one that publishes what the write touched, so the
+//! ([`Watch::landed`]). The follower is the one that publishes what the write touched, so the
 //! search index reads those things again, and counts the change in the generation a read of
 //! the write summary serves. It holds a [`Writer`] and a lender of the State and nothing
 //! else: no store and no image of one.
@@ -13,8 +13,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use jojobot_domain::log::claims::{AfterAppend, Landed, LeaseGate, Reads};
+use jojobot_domain::log::claims::{LeaseGate, Reads};
 use jojobot_domain::log::projection::FamilyLender;
+use jojobot_domain::log::watch::{Landed, Watch, Watched};
 
 use crate::ledger_seam::WriterPort;
 use crate::writer::Writer;
@@ -34,7 +35,7 @@ pub fn served_writes(
     jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
         .serialised_by(writer.serial())
         .with_lease_home(Arc::new(home.clone()))
-        .with_after_append(Arc::new(Follower::over(writer.clone())))
+        .watched_by(Watched::by(Arc::new(Follower::over(writer.clone()))))
 }
 
 /// **The follower of one writer's log.** Cheap to clone; clones share one generation.
@@ -98,7 +99,7 @@ impl Follower {
 }
 
 #[async_trait]
-impl AfterAppend for Follower {
+impl Watch for Follower {
     /// **A landed write is counted and published.** The things it touched go to every
     /// subscriber of the writer once the write's job has finished; a write that moved a
     /// handle also names the things that hold either name, so a document that mentions one
