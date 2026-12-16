@@ -284,13 +284,7 @@ async fn a_fold_reaches_its_holders_without_a_scan_of_the_store() {
         .expect("the fold lands");
 
     let by_survivor = retrieval
-        .search(&SearchQuery {
-            holding: vec![jojobot_domain::memory::search::HeldField {
-                key: "companion".to_string(),
-                value: Some(kept.as_str().to_string()),
-            }],
-            ..SearchQuery::default()
-        })
+        .search(&holding_companion(&kept))
         .await
         .expect("search answers");
     assert!(
@@ -329,13 +323,7 @@ async fn a_pet_and_the_person_who_keeps_it(
 }
 
 fn holding_companion(who: &EntityId) -> SearchQuery {
-    SearchQuery {
-        holding: vec![jojobot_domain::memory::search::HeldField {
-            key: "companion".to_string(),
-            value: Some(who.as_str().to_string()),
-        }],
-        ..SearchQuery::default()
-    }
+    contract::holding_the_value("companion", who.as_str())
 }
 
 /// **A rename reaches the things that name the renamed one, and the search after

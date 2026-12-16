@@ -950,9 +950,6 @@ pub(crate) fn prepared_query(
         mail_visibility,
         answers_type,
         fits_type,
-        // The search verb offers no way to ask what a thing holds; only a
-        // recall that filters on a key asks the index that.
-        holding: Vec::new(),
         asked_by,
         text: args.query.clone(),
         kind: args

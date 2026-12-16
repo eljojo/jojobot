@@ -19,7 +19,8 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::testing::{free_port, migrated_database};
 use jojobot_domain::memory::owned::{Provision, Provisions};
-use jojobot_domain::memory::search::{HeldField, Hit, Search, SearchQuery};
+use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
+use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::{Entity, EntityId, EntityKind, EntityPatch, NewEntity, NewFact};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 
@@ -54,13 +55,7 @@ fn names(hits: &[Hit], who: &EntityId) -> bool {
 }
 
 fn holding_companion(who: &EntityId) -> SearchQuery {
-    SearchQuery {
-        holding: vec![HeldField {
-            key: "companion".to_string(),
-            value: Some(who.as_str().to_string()),
-        }],
-        ..SearchQuery::default()
-    }
+    contract::holding_the_value("companion", who.as_str())
 }
 
 fn the_shipped_view() -> Provisions {

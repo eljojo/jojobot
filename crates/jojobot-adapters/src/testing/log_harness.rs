@@ -1602,7 +1602,8 @@ mod tests {
     /// a value the thing no longer holds until the declaration publishes the holders.
     #[tokio::test]
     async fn declaring_a_key_a_counter_refreshes_the_documents_of_its_holders() {
-        use jojobot_domain::memory::search::{HeldField, Search, SearchQuery};
+        use jojobot_domain::memory::search::Search;
+        use jojobot_domain::memory::testing::contract::holding_the_value;
         use jojobot_domain::memory::types::{DeclaredType, Field};
 
         let harness = LogHarness::boot(&Provisions::default(), &[]).await;
@@ -1620,13 +1621,7 @@ mod tests {
         }
         let indexed = harness.indexed().await;
         let retrieval = crate::search::Retrieval::new(indexed.index(), Vec::new());
-        let holding = |value: &str| SearchQuery {
-            holding: vec![HeldField {
-                key: "donuts".to_string(),
-                value: Some(value.to_string()),
-            }],
-            ..SearchQuery::default()
-        };
+        let holding = |value: &str| holding_the_value("donuts", value);
         let found = |hits: &[jojobot_domain::memory::search::Hit]| {
             hits.iter().any(|hit| {
                 matches!(hit, jojobot_domain::memory::search::Hit::Entity { entity, .. } if entity.id == lisa)

@@ -784,13 +784,7 @@ pub async fn a_holder_of_the_folded_thing_is_found_by_the_survivor_after_a_fold<
         .await;
     }
 
-    let holding = |pet: &EntityId| SearchQuery {
-        holding: vec![HeldField {
-            key: "companion".to_string(),
-            value: Some(pet.as_str().to_string()),
-        }],
-        ..SearchQuery::default()
-    };
+    let holding = |pet: &EntityId| holding_the_value("companion", pet.as_str());
     let holders = |hits: &[Hit], who: &EntityId| {
         hits.iter()
             .any(|h| matches!(h, Hit::Entity { entity, .. } if &entity.id == who))
@@ -1269,11 +1263,10 @@ macro_rules! retrieval_cases {
     };
 }
 
-/// **A search holding a key finds exactly the things that hold it, and the value
-/// when one is named.** A stored key makes a lookup, so this is the question a
-/// caller asks to read only the few things that carry a key instead of every
-/// thing. It is asked of what each thing holds now, so a key the store has taken
-/// off a thing selects nothing, though a record still says it.
+/// **A search by a type of some keys finds exactly the things that hold them all**, and
+/// the value when the type narrows a key to one. It is asked of what each thing holds
+/// now, so a key the store has taken off a thing selects nothing, though a record still
+/// says it.
 pub async fn search_finds_the_things_holding_a_key_and_a_value<S: Search>(
     store: &LogMemory,
     search: &S,
@@ -1285,10 +1278,10 @@ pub async fn search_finds_the_things_holding_a_key_and_a_value<S: Search>(
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
     };
-    let first = EntityId::person("person:contract-held-first");
-    let second = EntityId::person("person:contract-held-second");
-    let neither = EntityId::person("person:contract-held-neither");
-    let record_only = EntityId::person("person:contract-held-record-only");
+    let first = EntityId::person("person:moe");
+    let second = EntityId::person("person:nelson");
+    let neither = EntityId::person("person:ralph");
+    let record_only = EntityId::person("person:selma");
     for (thing, fields, said) in [
         (
             &first,
@@ -1332,15 +1325,15 @@ pub async fn search_finds_the_things_holding_a_key_and_a_value<S: Search>(
     .await;
 
     let holding = |held: &[(&str, Option<&str>)]| SearchQuery {
-        holding: held
-            .iter()
-            .map(|(key, value)| HeldField {
-                key: key.to_string(),
-                value: value.map(str::to_string),
-            })
-            .collect(),
         limit: 50,
-        ..Default::default()
+        ..fitting(
+            held.iter()
+                .map(|(key, value)| match value {
+                    Some(value) => Field::one_of(key, [value]),
+                    None => Field::new(key, ValueType::Text),
+                })
+                .collect(),
+        )
     };
     let ids = |hits: &[Hit]| -> Vec<EntityId> {
         let mut ids: Vec<EntityId> = hits
@@ -1376,6 +1369,20 @@ pub async fn search_finds_the_things_holding_a_key_and_a_value<S: Search>(
     assert!(ids(&found(search, holding(&[("never_written_key", None)])).await).is_empty());
     // A key the store has taken off the thing is not held by it.
     assert!(ids(&found(search, holding(&[("temper", None)])).await).is_empty());
+}
+
+/// The things that fit a type of these fields.
+fn fitting(fields: Vec<Field>) -> SearchQuery {
+    SearchQuery {
+        fits_type: Some(DeclaredType::new("holding", fields)),
+        ..SearchQuery::default()
+    }
+}
+
+/// **The things that hold `key` with exactly `value`**, asked of the index: the key comes
+/// from the postings and the value from the document the index holds.
+pub fn holding_the_value(key: &str, value: &str) -> SearchQuery {
+    fitting(vec![Field::one_of(key, [value])])
 }
 
 /// **How many cases the whole contract lists, retrieval included.**
