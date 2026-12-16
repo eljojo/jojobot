@@ -520,7 +520,7 @@ pub struct TestStore {
     /// The database of the store, which a home on another clock opens over.
     pool: sqlx::MySqlPool,
     /// The fold over the claims State; the writes of a case go through it.
-    pub folded: std::sync::Arc<crate::fold::Folded>,
+    pub folded: std::sync::Arc<crate::served_state::ServedState>,
     /// The home the renewals of a role are kept in, over the same store and on the
     /// real clock.
     pub home: crate::dolt::lease_note::HeartbeatHome,
@@ -551,7 +551,7 @@ impl TestStore {
     /// renewal of a role is kept on that clock too, as the boot keeps it.
     pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
         let home = crate::dolt::lease_note::HeartbeatHome::open(self.pool.clone(), clock);
-        crate::served_state::ServedState::over(self.folded.writer()).writes(clock, &home)
+        self.folded.writes(clock, &home)
     }
 
     /// A store that knows no supplied record.
@@ -581,7 +581,10 @@ impl TestStore {
             pool.clone(),
             jojobot_domain::clock::Clock::Real,
         );
-        let folded = std::sync::Arc::new(crate::fold::Folded::new(home.clone()));
+        let folded = std::sync::Arc::new(
+            crate::served_state::ServedState::over(crate::writer::Writer::default())
+                .with_leases(std::sync::Arc::new(home.clone())),
+        );
         open_seam(&folded.writer(), pool).await;
         folded.rebuild().await.expect("the image fills");
         let lender = folded
@@ -592,8 +595,7 @@ impl TestStore {
         // closed and opens when the image is published, so a case here never meets
         // the closed gate; a case about that window builds its own `Reads`.
         let reads = jojobot_domain::log::claims::Reads::new(lender, std::sync::Arc::new(|| Ok(())));
-        let writes = crate::served_state::ServedState::over(folded.writer())
-            .writes(jojobot_domain::clock::Clock::Real, &home);
+        let writes = folded.writes(jojobot_domain::clock::Clock::Real, &home);
         let known = reads
             .list_entities(None)
             .await
@@ -630,15 +632,15 @@ impl TestStore {
 
     /// The fold by value, for a case that hands it on or wraps it itself. The fold
     /// is the only holder of its own `Arc`, so this takes it back out.
-    pub fn into_folded(self) -> crate::fold::Folded {
+    pub fn into_folded(self) -> crate::served_state::ServedState {
         std::sync::Arc::try_unwrap(self.folded)
             .unwrap_or_else(|_| panic!("nothing else holds the fold of a fresh store"))
     }
 }
 
 impl std::ops::Deref for TestStore {
-    type Target = crate::fold::Folded;
-    fn deref(&self) -> &crate::fold::Folded {
+    type Target = crate::served_state::ServedState;
+    fn deref(&self) -> &crate::served_state::ServedState {
         &self.folded
     }
 }

@@ -1,6 +1,6 @@
 //! **How many statements the fold's full read sends the store.**
 //!
-//! The read behind `Folded::rebuild` sends none. The claims State answers what the
+//! The read behind `ServedState::rebuild` sends none. The claims State answers what the
 //! fold holds and the kinds it admits by are kind objects in that State, so neither
 //! the number of things nor the number of claims a thing holds moves the count.
 
@@ -9,7 +9,7 @@ use std::io::Write as _;
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::fold::Folded;
+use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::{Edge, EdgeShape, EntityId, NewEntity, NewFact};
 use std::sync::Arc;
@@ -20,12 +20,12 @@ struct Store {
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<Folded>>) -> Store {
+    fn of(folded: impl Into<Arc<ServedState>>) -> Store {
         Store::at(folded, jojobot_domain::clock::Clock::Real)
     }
 
-    fn at(folded: impl Into<Arc<Folded>>, clock: jojobot_domain::clock::Clock) -> Store {
-        let folded: Arc<Folded> = folded.into();
+    fn at(folded: impl Into<Arc<ServedState>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<ServedState> = folded.into();
         let writer = folded.writer();
         Store {
             writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
@@ -110,13 +110,9 @@ async fn statements_of_a_full_read(store: &Dolt, name: &str, things: usize, clai
     }
     fill_the_pool(&pool).await;
     let before = answered(&pool).await;
-    let held = folded.rebuild().await.expect("the populated image fills");
+    folded.rebuild().await.expect("the populated image fills");
     let documents = folded.reads().scan().await.expect("the full image reads");
     let after = answered(&pool).await;
-    assert!(
-        held >= things,
-        "the rebuild omitted the fixture: {held} < {things}"
-    );
     for id in &ids {
         let document = documents
             .iter()

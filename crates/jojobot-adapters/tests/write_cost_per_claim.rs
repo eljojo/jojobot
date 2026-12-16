@@ -18,8 +18,8 @@ use std::time::Instant;
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::IndexedMemory;
+use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::{
     Edge, EdgeShape, EntityId, Fact, FactPatch, FactStatus, Guarded, NewEntity, NewFact,
@@ -82,7 +82,7 @@ async fn measured(
 }
 
 /// A store with the kinds seeded, behind the pool the counter reads.
-async fn store_of(store: &Dolt, name: &str) -> (Folded, sqlx::MySqlPool) {
+async fn store_of(store: &Dolt, name: &str) -> (ServedState, sqlx::MySqlPool) {
     let pool = migrated_database(store, name)
         .await
         .expect("a database of this case's own");

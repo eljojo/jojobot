@@ -974,13 +974,14 @@ async fn the_adapter_refuses_a_reference_to_a_kind_its_store_does_not_declare() 
 
 /// **The fold over the world, with its image loaded**: the State it reads holds the
 /// archived kind's object, and the fold answers a read from it before the store.
-async fn the_fold_over(world: &World) -> crate::fold::Folded {
+async fn the_fold_over(world: &World) -> crate::served_state::ServedState {
     // The world's own writer holds the seam, so the fold shares it.
-    let folded = crate::fold::Folded::new(crate::dolt::lease_note::HeartbeatHome::open(
-        world.store.clone(),
-        jojobot_domain::clock::Clock::Real,
-    ))
-    .with_writer(world.writer.clone());
+    let folded = crate::served_state::ServedState::over(world.writer.clone()).with_leases(
+        std::sync::Arc::new(crate::dolt::lease_note::HeartbeatHome::open(
+            world.store.clone(),
+            jojobot_domain::clock::Clock::Real,
+        )),
+    );
     folded.rebuild().await.expect("the fold loads");
     folded
 }

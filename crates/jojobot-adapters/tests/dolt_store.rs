@@ -324,8 +324,8 @@ use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::migrate;
 use jojobot_adapters::dolt_log::DoltLog;
-use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
+use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::teaching_log::LoggedTeachings;
 use jojobot_adapters::testing::TestStore;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
@@ -1037,7 +1037,10 @@ async fn logged_value(
 
 /// **The claims State of a fold whose writer is open**, read through the same
 /// handle a served read uses, with the publication gate open.
-async fn reads_over(folded: &Folded, pool: &sqlx::MySqlPool) -> jojobot_domain::log::claims::Reads {
+async fn reads_over(
+    folded: &ServedState,
+    pool: &sqlx::MySqlPool,
+) -> jojobot_domain::log::claims::Reads {
     jojobot_adapters::testing::open_seam(&folded.writer(), pool).await;
     let lender = folded
         .writer()
@@ -4068,10 +4071,10 @@ async fn a_restart_serves_the_lease_of_a_renewed_role(merged: bool) {
     // store, which lays the home over the claim itself, so the lease is read with
     // `image_field`, which answers from the State alone.
     jojobot_adapters::testing::declare_shipped_kinds_in_the_log(&pool).await;
-    let folded = Folded::new(HeartbeatHome::open(
-        pool.clone(),
-        jojobot_domain::clock::Clock::Real,
-    ));
+    let folded =
+        ServedState::over(jojobot_adapters::writer::Writer::default()).with_leases(Arc::new(
+            HeartbeatHome::open(pool.clone(), jojobot_domain::clock::Clock::Real),
+        ));
     jojobot_adapters::testing::open_seam(&folded.writer(), &pool).await;
     folded.rebuild().await.expect("the fold fills");
     folded
@@ -4122,7 +4125,6 @@ impl jojobot_adapters::served_state::LeaseSource for HomeReadFailsOnce {
 /// home again, and what the State serves is the renewed moment.
 #[tokio::test]
 async fn a_fill_after_a_failed_heartbeat_read_serves_the_renewed_lease() {
-    use jojobot_adapters::served_state::ServedState;
     use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
     use jojobot_domain::session::role_write::RoleWrite;
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};

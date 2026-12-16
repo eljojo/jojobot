@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::migrate;
-use jojobot_adapters::fold::Folded;
+use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{booted, shared_database};
 use jojobot_domain::app::{
     AppOutcome, AppPrincipal, AppSpec, DeployEvent, authorize, hash_token, mint_token,
@@ -20,13 +20,13 @@ use jojobot_domain::memory::{EntityId, EntityKind, NewEntity};
 
 #[derive(Clone)]
 struct Store {
-    _folded: Arc<Folded>,
+    _folded: Arc<ServedState>,
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<Folded>>) -> Self {
+    fn of(folded: impl Into<Arc<ServedState>>) -> Self {
         let folded = folded.into();
         let writer = folded.writer();
         Self {

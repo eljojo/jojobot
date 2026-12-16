@@ -20,7 +20,7 @@ struct Store {
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
     /// Held so the writer and the State behind the verbs stay up for the case.
-    _folded: jojobot_adapters::fold::Folded,
+    _folded: jojobot_adapters::served_state::ServedState,
 }
 
 /// A database of its own on the shared store, and the verbs and reads over it.

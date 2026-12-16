@@ -181,7 +181,13 @@ async fn over_the_log_a_store_holding_none_reports_none() {
 }
 
 /// A real store of this case's own, migrated and seeded with the kinds.
-async fn a_real_store(label: &str) -> (Dolt, jojobot_adapters::fold::Folded, std::path::PathBuf) {
+async fn a_real_store(
+    label: &str,
+) -> (
+    Dolt,
+    jojobot_adapters::served_state::ServedState,
+    std::path::PathBuf,
+) {
     let dir = jojobot_adapters::testing::scratch_path(&format!("jojobot-stored-over-{label}"));
     std::fs::create_dir_all(&dir).expect("a scratch directory");
     let store = start_unhurried(&dir, free_port())

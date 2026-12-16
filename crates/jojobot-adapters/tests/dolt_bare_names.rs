@@ -2,7 +2,7 @@
 //! store: no link is made for it, on a capture or on an edit. The links are read
 //! from the claims State.
 
-use jojobot_adapters::fold::Folded;
+use jojobot_adapters::served_state::ServedState;
 use std::sync::Arc;
 
 use jiff::civil::date;
@@ -19,12 +19,12 @@ struct Store {
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<Folded>>) -> Store {
+    fn of(folded: impl Into<Arc<ServedState>>) -> Store {
         Store::at(folded, jojobot_domain::clock::Clock::Real)
     }
 
-    fn at(folded: impl Into<Arc<Folded>>, clock: jojobot_domain::clock::Clock) -> Store {
-        let folded: Arc<Folded> = folded.into();
+    fn at(folded: impl Into<Arc<ServedState>>, clock: jojobot_domain::clock::Clock) -> Store {
+        let folded: Arc<ServedState> = folded.into();
         let writer = folded.writer();
         Store {
             writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)

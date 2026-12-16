@@ -267,7 +267,7 @@ mod reader_contract;
 /// case.
 struct Written {
     verbs: jojobot_domain::log::claims::Writes,
-    _folded: jojobot_adapters::fold::Folded,
+    _folded: jojobot_adapters::served_state::ServedState,
 }
 
 impl std::ops::Deref for Written {

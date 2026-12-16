@@ -59,7 +59,7 @@ async fn world(name: &str) -> (Scratch, Dolt, Writer, sqlx::MySqlPool) {
 
 #[derive(Clone)]
 struct Store {
-    _folded: std::sync::Arc<crate::fold::Folded>,
+    _folded: std::sync::Arc<crate::served_state::ServedState>,
     writes: jojobot_domain::log::claims::Writes,
     reads: jojobot_domain::log::claims::Reads,
 }
@@ -67,8 +67,10 @@ struct Store {
 async fn store_world(name: &str) -> (Scratch, Dolt, Store, Writer, sqlx::MySqlPool) {
     let (scratch, server, writer, pool) = world(name).await;
     let home = HeartbeatHome::open(pool.clone(), jojobot_domain::clock::Clock::Real);
-    let folded =
-        std::sync::Arc::new(crate::fold::Folded::new(home.clone()).with_writer(writer.clone()));
+    let folded = std::sync::Arc::new(
+        crate::served_state::ServedState::over(writer.clone())
+            .with_leases(std::sync::Arc::new(home.clone())),
+    );
     let store = Store {
         writes: jojobot_domain::log::claims::Writes::over_log(
             writer.family_port(),

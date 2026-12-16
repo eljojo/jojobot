@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
-use jojobot_adapters::fold::Folded;
+use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{Scratch, free_port, migrated_database};
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact, Provenance};
 use sqlx::MySqlPool;
@@ -25,8 +25,8 @@ struct Store {
 }
 
 impl Store {
-    fn of(folded: impl Into<Arc<Folded>>) -> Self {
-        let folded: Arc<Folded> = folded.into();
+    fn of(folded: impl Into<Arc<ServedState>>) -> Self {
+        let folded: Arc<ServedState> = folded.into();
         let writer = folded.writer();
         Self {
             writes: jojobot_domain::log::claims::Writes::over_log(
