@@ -222,24 +222,22 @@ async fn a_search_after_a_write_costs_what_a_search_after_none_costs() {
     store.stop().await;
 }
 
-/// **A search made while the memory rail is uncertain says the answer may be behind.** A
-/// commit whose outcome is unknown may have landed what the claims State does not hold,
-/// and the State serves every thing now: a role and a merged thing are no longer sent to
-/// the store. What the answer is missing is then the State's, and the answer says so
-/// (rule 130) beside the hits it found. **Paired**: the same search before the rail was
-/// uncertain, and the same search once the fence recovers it, is whole.
+/// **A search made while the outcome of a write is unknown says the answer may be behind.**
+/// The write may have landed what the State does not hold, and the State answers every read,
+/// so the answer says so (rule 130) beside the hits it found. **Paired**: the same search while
+/// every outcome is known is whole.
 #[tokio::test]
-async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behind() {
+async fn a_search_while_an_outcome_is_unknown_says_the_answer_may_be_behind() {
     use jojobot_domain::memory::search::{Behind, Coverage};
 
     let scratch = Scratch(jojobot_adapters::testing::scratch_path(
-        "jojobot-uncertain-search",
+        "jojobot-unknown-outcome-search",
     ));
     std::fs::create_dir_all(&scratch.0).expect("a scratch directory");
     let mut store = Dolt::start(&scratch.0, free_port())
         .await
         .expect("the store comes up");
-    let pool = migrated_database(&store, "uncertainsearch")
+    let pool = migrated_database(&store, "unknownoutcome")
         .await
         .expect("a database of its own");
     jojobot_adapters::testing::begin_fresh_log(&pool).await;
@@ -253,8 +251,7 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
     let writes = world.writes.clone();
     let retrieval = Retrieval::new(indexed.index(), vec![indexed.clone()]);
 
-    // A role under a bot, and a thing folded into another: the two the fold used to
-    // send to the store.
+    // A role under a bot, and a thing folded into another.
     let (bot, role) = (
         EntityId("bot:contract-lease-holder".into()),
         EntityId("role:contract-lease-version".into()),
@@ -308,10 +305,10 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
     assert_eq!(
         retrieval.memory_coverage(),
         Coverage::Loaded,
-        "the answer is whole while the rail is sure"
+        "the answer is whole while every outcome is known"
     );
 
-    indexed.writer().mark_uncertain("memory");
+    indexed.writer().set_behind(true);
     let found = retrieval
         .search(&SearchQuery::text("lasagna"))
         .await
@@ -323,7 +320,7 @@ async fn a_search_while_the_memory_rail_is_uncertain_says_the_answer_may_be_behi
     assert_eq!(
         retrieval.memory_coverage(),
         Coverage::Partial(Behind::Stale),
-        "the answer says it may be behind while the rail is uncertain"
+        "the answer says it may be behind while an outcome is unknown"
     );
 
     store.stop().await;

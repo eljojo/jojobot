@@ -149,7 +149,7 @@ pub async fn lost_acknowledgement_is_recovered_once(log: &impl FaultLog) {
     let next = batch("alpha", 0, &[b"null", b""]);
     assert_eq!(
         log.append(Position(0), &next).await.unwrap(),
-        Append::Indeterminate
+        Append::Committed(next.range())
     );
     assert_eq!(
         log.read_from(Position(0), 10).await.unwrap().as_slice(),

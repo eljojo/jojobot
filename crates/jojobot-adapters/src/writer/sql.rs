@@ -1,5 +1,5 @@
-//! Native writes use the owner's dedicated connection. A fenced reload uses
-//! only the fresh reader opened after the old connection's terminal boundary.
+//! Native writes use the owner's dedicated connection, and what its errors say is classified
+//! here.
 
 use std::cell::RefCell;
 use std::future::Future;
@@ -9,7 +9,7 @@ use std::pin::Pin;
 use futures_core::stream::BoxStream;
 use futures_util::{StreamExt, TryStreamExt};
 use sqlx::mysql::{MySqlQueryResult, MySqlRow, MySqlStatement, MySqlTypeInfo};
-use sqlx::{Either, Execute, Executor, MySql, MySqlPool, SqlStr, Transaction};
+use sqlx::{Connection, Either, Execute, Executor, MySql, MySqlPool, SqlStr, Transaction};
 
 use super::Writer;
 
@@ -42,7 +42,6 @@ pub(crate) mod emitted;
 tokio::task_local! {
     static NATIVE: RefCell<Native>;
     static READING: ();
-    static READER: MySqlPool;
     /// The writer whose job this is, so a writer inside it can read the State.
     static JOB_WRITER: Writer;
 }
@@ -60,19 +59,18 @@ async fn job_in<F: Future>(writer: &Writer, work: F) -> F::Output {
             let unhandled = NATIVE.with(|native| native.borrow().unhandled);
             // Requests and outbox have no projection to reload. This only closes
             // an ambiguous native connection before the next owned write starts.
-            if unhandled && let Some(session) = writer.0.sql.get() {
-                match session.recover(writer).await {
-                    Ok(read) => read.finish().await,
-                    Err(error) => tracing::warn!(%error, "the native connection remains uncertain"),
+            if unhandled {
+                match writer.fence().await {
+                    Some(Err(error)) => {
+                        tracing::warn!(%error, "the native connection remains uncertain")
+                    }
+                    Some(Ok(fenced)) => drop(fenced.close().await),
+                    None => {}
                 }
             }
             answer
         })
         .await
-}
-
-pub(super) fn reset() {
-    let _ = NATIVE.try_with(|native| *native.borrow_mut() = Native::default());
 }
 
 pub(super) fn phase() -> Phase {
@@ -94,7 +92,17 @@ pub(super) fn handled() {
     let _ = NATIVE.try_with(|native| native.borrow_mut().unhandled = false);
 }
 
-pub(crate) fn store_error<E: super::recovery::StoreError>(error: sqlx::Error) -> E {
+/// What an error of the writer's connection becomes in the error type of its caller.
+pub(crate) trait StoreError: Sized {
+    fn store(why: String) -> Self;
+    fn store_native(why: String) -> Self {
+        Self::store(why)
+    }
+    fn indeterminate() -> Self;
+    fn unknown(&self) -> bool;
+}
+
+pub(crate) fn store_error<E: StoreError>(error: sqlx::Error) -> E {
     let answered = error.as_database_error().is_some();
     if phase() == Phase::Unknown || (phase() == Phase::InFlight && !answered) {
         let _ = NATIVE.try_with(|native| native.borrow_mut().unhandled = true);
@@ -144,16 +152,6 @@ pub(crate) async fn reading<F: Future>(read: F) -> F::Output {
     READING.scope((), read).await
 }
 
-pub(crate) async fn reloading<F: Future>(pool: MySqlPool, read: F) -> F::Output {
-    READER.scope(pool, reading(read)).await
-}
-
-/// **The reader a recovery opened after its fence**, when the read runs inside
-/// one. A read made there must use it and no other connection.
-pub(crate) fn fenced_reader() -> Option<MySqlPool> {
-    READER.try_with(Clone::clone).ok()
-}
-
 #[derive(Clone)]
 pub(crate) struct Pool(MySqlPool);
 
@@ -181,9 +179,7 @@ impl Pool {
         if phase() == Phase::InProcess {
             set_phase(Phase::BeforeCommit);
         }
-        READER
-            .try_with(Clone::clone)
-            .unwrap_or_else(|_| self.0.clone())
+        self.0.clone()
     }
 
     pub(crate) fn writer(&self) -> MySqlPool {

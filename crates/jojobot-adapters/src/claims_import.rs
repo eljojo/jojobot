@@ -54,7 +54,7 @@ impl ClaimsImportError {
     /// the build cannot read, fails the same way on every start until a build that
     /// takes it.
     pub fn heals_on_restart(&self) -> bool {
-        crate::writer::recovery::StoreError::unknown(self)
+        crate::writer::sql::StoreError::unknown(self)
     }
 }
 
@@ -73,7 +73,7 @@ fn staging_failed(error: crate::ledger_log::LedgerError) -> ClaimsImportError {
     }
 }
 
-impl crate::writer::recovery::StoreError for ClaimsImportError {
+impl crate::writer::sql::StoreError for ClaimsImportError {
     fn store(why: String) -> Self {
         Self::Store(why)
     }

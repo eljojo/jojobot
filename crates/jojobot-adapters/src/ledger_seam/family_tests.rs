@@ -97,24 +97,6 @@ async fn a_mail_batch_that_does_not_commit_moves_no_family() {
     assert_eq!(log.read_from(Position(0), 16).await.unwrap().len(), 1);
 }
 
-#[tokio::test]
-async fn a_lost_mail_acknowledgement_settles_every_family_before_answering() {
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-    log.inject(Fault::LostAcknowledgement).await;
-    let answer = seam
-        .submit_members(
-            None,
-            [Seam::members(vec![spent()], claims_events()), mail()].concat(),
-            at(1),
-        )
-        .await;
-    assert_eq!(answer, Err(LedgerError::Indeterminate));
-    assert!(!seam.behind());
-    assert_applied(&seam);
-    assert_eq!(log.read_from(Position(0), 16).await.unwrap().len(), 2);
-}
-
 struct AppliedSubscriber {
     seam: Arc<Seam>,
     ranges: Mutex<Vec<jojobot_domain::log::Range>>,
@@ -621,7 +603,7 @@ async fn the_mail_handle_commits_post_closure_delivery_and_request_as_one_batch(
 
 #[tokio::test]
 async fn the_mail_handle_keeps_every_side_effect_atomic_across_commit_failures() {
-    use jojobot_domain::mailbox::{Acting, Guarded, MailboxError, MessageState};
+    use jojobot_domain::mailbox::{Acting, Guarded, MessageState};
     let log = InMemoryLog::default();
     let (_, handle) = mail_handle(&log).await;
     let Guarded::Written(waiting) = handle
@@ -651,10 +633,9 @@ async fn the_mail_handle_keeps_every_side_effect_atomic_across_commit_failures()
         MessageState::New
     );
     assert_eq!(log.read_from(Position(0), 64).await.unwrap().len(), count);
-    log.inject(Fault::LostAcknowledgement).await;
     assert!(matches!(
         handle.post(reply, Acting::by("run-alpha", at(4))).await,
-        Err(MailboxError::Indeterminate)
+        Ok(Guarded::Written(_))
     ));
     assert_eq!(
         handle
@@ -688,7 +669,7 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
             panic!("a post");
         };
         if lost_acknowledgement {
-            log.inject(Fault::LostAcknowledgement).await;
+            log.inject(Fault::LandedWithNoFence).await;
         }
         let read = handle
             .read_message(&posted.id, Acting::by("run-alpha", at(4)))

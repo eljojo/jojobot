@@ -14,8 +14,9 @@ pub enum Fault {
     LostAcknowledgement,
     DelayedCommit,
     CancelledAcknowledgement,
-    /// A lost acknowledgement whose next `read_from` fails too.
-    LostAcknowledgementUnreadable,
+    /// The batch lands, its acknowledgement is lost and the store gives no fence, so the
+    /// append cannot say what became of it. The next read of the log can.
+    LandedWithNoFence,
 }
 
 /// Fault controls belong to a test harness, not to the durable port. A real

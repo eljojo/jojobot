@@ -93,10 +93,9 @@ async fn many_tasks_submitting_at_once_leave_whole_batches_and_a_true_head() {
 
 /// **A commit whose answer is lost is settled once, by the writer's fence.** The
 /// proxy lets the server commit and drops its answer, so the caller cannot tell.
-/// The append answers `Indeterminate`; the writer fences and settles the head
-/// with one tail read; the batch is read back once, the same batch sent again is
-/// committed and not applied twice, and the next batch lands at the position
-/// after it.
+/// The append fences the old connection, finds the batch behind the fence and answers
+/// `Committed`; the batch is read back once, the same batch sent again is committed and not
+/// applied twice, and the next batch lands at the position after it.
 #[tokio::test]
 async fn a_commit_whose_answer_is_lost_recovers_exactly_once() {
     let scratch = Scratch::new("writer-log-lost-answer");
@@ -111,16 +110,12 @@ async fn a_commit_whose_answer_is_lost_recovers_exactly_once() {
     let lost = batch("lost-answer", 0, &[b"null", b""]);
     assert_eq!(
         log.append(Position(0), &lost).await.unwrap(),
-        Append::Indeterminate
+        Append::Committed(lost.range()),
+        "the fence found the batch the lost answer was about"
     );
     tokio::time::timeout(Duration::from_secs(5), dropped.notified())
         .await
         .unwrap();
-    assert_eq!(
-        writer.recovery_counts().recovered,
-        1,
-        "the writer's fence settled it"
-    );
     assert_eq!(
         log.read_from(Position(0), 10).await.unwrap().as_slice(),
         std::slice::from_ref(&lost)
@@ -143,11 +138,62 @@ async fn a_commit_whose_answer_is_lost_recovers_exactly_once() {
     server.stop().await;
 }
 
+/// **A fence that fails is asked for once more.** The proxy in front loses the answer of the
+/// commit, and the first connection opened after it, the one that takes the fence, is closed.
+/// The second one finds the batch, so the caller is not told of an unknown outcome.
+#[tokio::test]
+async fn a_fence_that_fails_once_is_asked_again_and_finds_the_commit() {
+    let scratch = Scratch::new("writer-log-second-fence");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let pool = migrated_database(&server, "alpha").await.unwrap();
+    let before_the_commit = Arc::new(AtomicBool::new(true));
+    let (lossy, _, proxy) = crate::dolt_log::tests::lost_commit_reply_proxy_when(
+        pool.connect_options().get_port(),
+        before_the_commit.clone(),
+    )
+    .await;
+    let gate = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = gate.local_addr().unwrap().port();
+    let closed = Arc::new(AtomicBool::new(false));
+    let closing = closed.clone();
+    let gate = tokio::spawn(async move {
+        while let Ok((mut client, _)) = gate.accept().await {
+            if !before_the_commit.load(Ordering::SeqCst) && !closing.swap(true, Ordering::SeqCst) {
+                continue;
+            }
+            tokio::spawn(async move {
+                let mut onward = tokio::net::TcpStream::connect(("127.0.0.1", lossy)).await?;
+                tokio::io::copy_bidirectional(&mut client, &mut onward).await
+            });
+        }
+    });
+    let source =
+        MySqlPoolOptions::new().connect_lazy_with((*pool.connect_options()).clone().port(port));
+    let writer = Writer::default();
+    let log = DoltLog::open(source, writer.clone()).await.unwrap();
+    let lost = batch("second-fence", 0, &[b"a"]);
+    assert_eq!(
+        log.append(Position(0), &lost).await.unwrap(),
+        Append::Committed(lost.range())
+    );
+    assert!(
+        closed.load(Ordering::SeqCst),
+        "the first connection for the fence was closed"
+    );
+    drop(log);
+    writer.drain().await;
+    gate.abort();
+    proxy.abort();
+    server.stop().await;
+}
+
 /// **A read of the log whose connection times out is a store error and leaves the
 /// log certain, as seen through the writer.** The store stops answering new
 /// connections, so a read that opens one waits out its time. It answers a store
-/// error, never the indeterminate write; the writer attempts no recovery and marks
-/// nothing uncertain, so the write after the store answers again lands at once.
+/// error, never the indeterminate write, and the log keeps its head, so the write after
+/// the store answers again lands at once.
 /// This is the case that holds the timeout and the read job together: either alone
 /// leaves a served caller told a write may have landed.
 #[tokio::test]
@@ -173,10 +219,9 @@ async fn a_read_that_times_out_through_the_writer_is_a_store_error_and_leaves_th
         "a read that times out is a store error: {read:?}"
     );
     assert!(
-        !writer.rail_uncertain(RAIL),
-        "a read that timed out wrote nothing, so nothing is uncertain"
+        log.head().is_some(),
+        "a read that timed out wrote nothing, so the log keeps its head"
     );
-    assert_eq!(writer.recovery_counts().attempted, 0, "no recovery ran");
     stalled.store(false, Ordering::SeqCst);
     let second = batch("read-times-out-2", 1, &[b"b"]);
     assert_eq!(
@@ -208,13 +253,12 @@ async fn batches(pool: &sqlx::MySqlPool) -> i64 {
 
 /// **A read of the log that fails is a read failure, and leaves the log certain.**
 /// The table is moved away, so every read of the log (its validity, a read from a
-/// position) meets a store that says it has no such table. Each answers a store error, never the indeterminate write; the writer
-/// attempts no recovery and marks nothing uncertain, so the first write after
-/// the table is back lands at once. **A read whose connection is lost in the
-/// middle is the same**: it is told a connection was lost and not what became of
-/// the read, which is the answer a lost commit gets, yet it sent no write, so it is
-/// a store error and the log stays certain. A write whose commit is lost still
-/// marks the log: see `a_commit_whose_answer_is_lost_recovers_exactly_once`.
+/// position) meets a store that says it has no such table. Each answers a store error, never
+/// the indeterminate write, and the log keeps its head, so the first write after the table is
+/// back lands at once. **A read whose connection is lost in the middle is the same**: it is
+/// told a connection was lost and not what became of the read, which is the answer a lost
+/// commit gets, yet it sent no write. The append of a commit that loses its answer asks behind
+/// the fence instead: see `a_commit_whose_answer_is_lost_recovers_exactly_once`.
 #[tokio::test]
 async fn a_failed_read_of_the_log_is_a_store_error_and_leaves_the_log_certain() {
     let scratch = Scratch::new("writer-log-read-fails");
@@ -254,10 +298,9 @@ async fn a_failed_read_of_the_log_is_a_store_error_and_leaves_the_log_certain() 
         );
     }
     assert!(
-        !writer.rail_uncertain(RAIL),
-        "a read that failed wrote nothing, so nothing is uncertain"
+        log.head().is_some(),
+        "a read that failed wrote nothing, so the log keeps its head"
     );
-    assert_eq!(writer.recovery_counts().attempted, 0, "no recovery ran");
     // The same, with a connection lost in the middle of each read of the log.
     for read in ["validity", "read_from", "load_snapshot"] {
         armed.store(true, Ordering::SeqCst);
@@ -274,13 +317,8 @@ async fn a_failed_read_of_the_log_is_a_store_error_and_leaves_the_log_certain() 
             "{read} with a lost connection answers a store error: {lost:?}"
         );
         assert!(
-            !writer.rail_uncertain(RAIL),
-            "{read}: a read that lost its connection wrote nothing, so nothing is uncertain"
-        );
-        assert_eq!(
-            writer.recovery_counts().attempted,
-            0,
-            "{read}: no recovery ran"
+            log.head().is_some(),
+            "{read}: a read that lost its connection wrote nothing, so the log keeps its head"
         );
     }
     let second = batch("read-fails-2", 1, &[b"b"]);

@@ -177,9 +177,9 @@ async fn no_legacy_teaching_read_is_made_after_boot() {
         teachings
             .first_contact(&sid("bart"), "mail", at(3))
             .await
-            .is_err()
+            .unwrap(),
+        "the lost reply is answered from the log as the commit it was"
     );
-    // The next call recovers from the log's tail and finds the lost commit.
     assert!(
         !teachings
             .first_contact(&sid("bart"), "mail", at(4))

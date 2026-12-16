@@ -576,29 +576,6 @@ async fn an_unresolved_append_makes_every_read_refuse_until_it_settles() {
     assert_eq!(teachings.taught().await.unwrap().unwrap().len(), 3);
 }
 
-/// **Recovery runs straight after the unknown answer, not at the next write.**
-/// The commit landed and its acknowledgement was lost; no other call follows.
-#[tokio::test]
-async fn an_unresolved_append_is_recovered_without_another_write() {
-    let log = InMemoryLog::default();
-    let teachings = LoggedTeachings::open(Arc::new(log.clone()), &[])
-        .await
-        .unwrap();
-    log.inject(Fault::LostAcknowledgement).await;
-    assert!(matches!(
-        teachings
-            .first_contact(&sid("homer"), "claims", at(0))
-            .await,
-        Err(TeachingError::Indeterminate)
-    ));
-    assert!(
-        teachings
-            .has_contact(&sid("homer"), "claims")
-            .await
-            .unwrap()
-    );
-}
-
 /// **A head another ledger moved is a conflict, and a batch that was not committed is a store
 /// failure.** Neither teaches the contact, and the same call sent again teaches it.
 #[tokio::test]
@@ -639,7 +616,7 @@ async fn a_clear_after_an_unknown_outcome_is_dated_by_the_mark_that_landed() {
         .await
         .unwrap();
     let homer = sid("homer");
-    log.inject(Fault::LostAcknowledgementUnreadable).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let lost = teachings.first_contact(&homer, "claims", at(5)).await;
     assert!(
         matches!(lost, Err(TeachingError::Indeterminate)),

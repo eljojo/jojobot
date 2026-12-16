@@ -10,7 +10,7 @@ use jojobot_domain::memory::{Entity, FormerHandle};
 pub use crate::import_activation::ImportOutcome;
 use crate::import_activation::{Family, activate, logged};
 
-impl crate::writer::recovery::StoreError for ImportError {
+impl crate::writer::sql::StoreError for ImportError {
     fn store(why: String) -> Self {
         Self::Store(why)
     }

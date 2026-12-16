@@ -137,21 +137,18 @@ async fn a_blocked_event_leaves_the_attempt_unspent() {
     );
 }
 
-/// **A write whose acknowledgement was lost leaves the attempt unspent for that call, and
+/// **A write whose outcome is unknown leaves the attempt unspent for that call, and
 /// the resend settles from the log and finds it spent**: it answers the receipt.
 #[tokio::test]
-async fn a_lost_acknowledgement_is_answered_as_a_repeat_on_the_resend() {
+async fn an_unknown_outcome_is_answered_as_a_repeat_on_the_resend() {
     let (writes, seam, log, _) = writes_with_a_bot_and_homer().await;
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
 
     let lost = writes
         .record_app_event(an_event("event:alpha", "Homer's show", "one", "digest-a"))
         .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(
-        !seam.behind(),
-        "the seam recovered the lost acknowledgement before it answered"
-    );
+    assert!(seam.behind(), "the next write settles from the log first");
     let before = batches(&log).await;
 
     let resent = writes

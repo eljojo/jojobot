@@ -6,7 +6,7 @@ use crate::dolt::Dolt;
 use crate::testing::{Scratch, free_port, migrated_database};
 
 #[tokio::test]
-async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
+async fn writer_recovery_a_capture_whose_receipt_was_lost_is_answered_and_served() {
     use crate::{dolt::lease_note::HeartbeatHome, served_state::ServedState};
     use jojobot_domain::memory::testing::contract::state;
     use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
@@ -103,29 +103,20 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
     let folded = crate::search::IndexedMemory::over_reads(reads.clone(), writer.clone())
         .expect("the production search decorator");
     folded.rebuild().await.expect("published index");
-    let epoch = folded.index().names_epoch();
     counted.reset();
     armed.store(true, Ordering::SeqCst);
-    let error = writes
+    writes
         .capture(state(NewFact::about(
             seeded[0].clone(),
             "Alpha recovered",
             date,
         )))
         .await
-        .expect_err("receipt lost");
+        .expect("the fence finds the capture whose receipt was lost");
     dropped.notified().await;
     assert!(
         counted.calls() > 0,
         "the proxy counts native capture traffic"
-    );
-    assert!(
-        matches!(error, jojobot_domain::memory::MemoryError::Indeterminate),
-        "{error}"
-    );
-    assert!(
-        folded.index().names_epoch() > epoch,
-        "recovery did not invalidate dependent name caches"
     );
     counted.reset();
     // The claims live in the log and the State, so the published image is what
@@ -135,18 +126,8 @@ async fn writer_recovery_memory_reloads_the_whole_rail_and_reports_its_time() {
         assert_eq!(held, if id == &seeded[0] { 11 } else { 10 }, "{id}");
     }
     assert_eq!(counted.calls(), 0, "recovery discarded the image");
-    let counts = writer.recovery_counts();
     assert!(writer.has_native_connection());
-    assert_eq!(
-        (counts.attempted, counts.recovered, counts.failed),
-        (1, 1, 0)
-    );
-    assert!(counts.reload_micros > 0);
-    println!(
-        "memory reload: {} entities, 81 claims, {} microseconds",
-        seeded.len(),
-        counts.reload_micros
-    );
+    assert!(!writer.behind(), "the State holds what the log holds");
     proxy.abort();
     server.stop().await;
 }

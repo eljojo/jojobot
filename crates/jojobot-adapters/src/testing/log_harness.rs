@@ -1060,7 +1060,7 @@ mod tests {
         );
 
         // The log the caller kept is the log under the seam: a fault injected on it is felt.
-        log.inject(Fault::LostAcknowledgement).await;
+        log.inject(Fault::LandedWithNoFence).await;
         let lost = writes
             .add_entity(NewEntity::new(
                 EntityId("person:lisa".into()),

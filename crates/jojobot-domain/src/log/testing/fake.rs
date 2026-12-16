@@ -15,7 +15,6 @@ struct Inner {
     batches: Vec<SealedBatch>,
     snapshot: Option<ValidatedSnapshot>,
     fault: Option<Fault>,
-    unreadable_once: bool,
     pending: Option<SealedBatch>,
     acknowledgement_pending: bool,
     acknowledgement_waiter: Option<std::task::Waker>,
@@ -33,7 +32,6 @@ impl Default for Inner {
             batches: Vec::new(),
             snapshot: None,
             fault: None,
-            unreadable_once: false,
             pending: None,
             acknowledgement_pending: false,
             acknowledgement_waiter: None,
@@ -111,11 +109,8 @@ impl LogStore for InMemoryLog {
             }
             // Publication is one replacement under the fence, after all members.
             inner.batches.push(batch.clone());
-            if matches!(fault, Some(Fault::LostAcknowledgement)) {
-                return Ok(Append::Indeterminate);
-            }
-            if matches!(fault, Some(Fault::LostAcknowledgementUnreadable)) {
-                inner.unreadable_once = true;
+            // A lost acknowledgement alone is answered: the fence finds the batch.
+            if matches!(fault, Some(Fault::LandedWithNoFence)) {
                 return Ok(Append::Indeterminate);
             }
             inner.acknowledgement_pending = matches!(fault, Some(Fault::CancelledAcknowledgement));
@@ -139,8 +134,8 @@ impl LogStore for InMemoryLog {
         self.0
             .reads
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let mut inner = self.0.inner.lock().unwrap();
-        if std::mem::take(&mut inner.unreadable_once) || inner.pending.is_some() {
+        let inner = self.0.inner.lock().unwrap();
+        if inner.pending.is_some() {
             return Err(LogError::Indeterminate);
         }
         Ok(inner

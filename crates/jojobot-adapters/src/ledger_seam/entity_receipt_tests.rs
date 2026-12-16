@@ -77,7 +77,7 @@ async fn spends<'a>(
     );
 }
 
-/// **Lost acknowledgement.** The log took the write and the seam does not know: the id
+/// **Unknown outcome.** The log took the write and the seam does not know: the id
 /// stays unspent for this call, and the next call settles first and finds the id spent.
 async fn resent<'a>(
     seam: &Seam,
@@ -86,15 +86,12 @@ async fn resent<'a>(
     first: Call<'a>,
     resend: Call<'a>,
 ) {
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
     let lost = request::within(scope.clone(), request::armed(first)).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(
-        !seam.behind(),
-        "the seam recovered the lost acknowledgement before it answered"
-    );
+    assert!(seam.behind(), "the next write settles from the log first");
 
     let again = request::within(a_call("alpha"), request::armed(resend)).await;
     assert!(
@@ -105,7 +102,7 @@ async fn resent<'a>(
     assert!(landed.contains(handle), "{landed}");
 }
 
-/// **Lost acknowledgement, for a write that cannot be decided twice.** The request layer
+/// **Unknown outcome, for a write that cannot be decided twice.** The request layer
 /// answers a resend of such a verb from the ledger before the verb runs, so the handle is
 /// asked only for what is its own: the write that was lost landed once with its receipt,
 /// and the resend appends nothing.
@@ -117,15 +114,12 @@ async fn lost_once<'a>(
     resend: Call<'a>,
 ) {
     let before = batches(log).await;
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
     let lost = request::within(scope.clone(), request::armed(first)).await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(
-        !seam.behind(),
-        "the seam recovered the lost acknowledgement before it answered"
-    );
+    assert!(seam.behind(), "the next write settles from the log first");
 
     let _ = request::within(a_call("alpha"), request::armed(resend)).await;
     let landed = landed_under_alpha(seam).expect("the ledger holds the id the lost write spent");
@@ -257,7 +251,7 @@ async fn rename_entity_spends_the_id_of_its_call_in_the_batch_of_the_write() {
 }
 
 #[tokio::test]
-async fn an_update_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat() {
+async fn an_update_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     let (writes, seam, log) = with_homer_and_an_archived_marge().await;
     resent(
         &seam,
@@ -270,7 +264,7 @@ async fn an_update_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat
 }
 
 #[tokio::test]
-async fn an_add_whose_acknowledgement_was_lost_landed_once_with_its_receipt() {
+async fn an_add_whose_outcome_is_unknown_landed_once_with_its_receipt() {
     let (writes, seam, log) = with_homer_and_an_archived_marge().await;
     lost_once(
         &seam,
@@ -283,7 +277,7 @@ async fn an_add_whose_acknowledgement_was_lost_landed_once_with_its_receipt() {
 }
 
 #[tokio::test]
-async fn an_archive_whose_acknowledgement_was_lost_landed_once_with_its_receipt() {
+async fn an_archive_whose_outcome_is_unknown_landed_once_with_its_receipt() {
     let (writes, seam, log) = with_homer_and_an_archived_marge().await;
     lost_once(
         &seam,
@@ -296,7 +290,7 @@ async fn an_archive_whose_acknowledgement_was_lost_landed_once_with_its_receipt(
 }
 
 #[tokio::test]
-async fn a_restore_whose_acknowledgement_was_lost_landed_once_with_its_receipt() {
+async fn a_restore_whose_outcome_is_unknown_landed_once_with_its_receipt() {
     let (writes, seam, log) = with_homer_and_an_archived_marge().await;
     lost_once(
         &seam,
@@ -309,7 +303,7 @@ async fn a_restore_whose_acknowledgement_was_lost_landed_once_with_its_receipt()
 }
 
 #[tokio::test]
-async fn a_rename_whose_acknowledgement_was_lost_landed_once_with_its_receipt() {
+async fn a_rename_whose_outcome_is_unknown_landed_once_with_its_receipt() {
     let (writes, seam, log) = with_homer_and_an_archived_marge().await;
     lost_once(
         &seam,

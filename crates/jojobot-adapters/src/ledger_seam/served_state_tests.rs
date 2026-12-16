@@ -117,6 +117,7 @@ fn every_seam_acquisition_names_its_own_site() {
             ("numbered", "number_claims"),
             ("settle", "settle"),
             ("behind", "behind"),
+            ("set_behind", "set_behind"),
             ("claims_behind", "claims_behind"),
             ("settle_claims", "claims_settle"),
             ("settle_claims", "claims_settle_cursor"),

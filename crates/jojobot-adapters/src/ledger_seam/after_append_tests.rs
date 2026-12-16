@@ -240,7 +240,7 @@ async fn a_refused_write_tells_nothing() {
 #[tokio::test]
 async fn a_write_of_unknown_outcome_tells_nothing() {
     let (writes, recorder, _seam, log) = watched().await;
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let lost = writes
         .add_entity(NewEntity::new(id("person:marge"), "Marge", "fixture"))
         .await;
@@ -323,7 +323,7 @@ async fn a_refused_call_is_counted_as_a_refusal() {
 #[tokio::test]
 async fn a_call_of_unknown_outcome_is_counted_as_a_store_error() {
     let (writes, counted, log) = counted().await;
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let lost = writes
         .add_entity(NewEntity::new(id("person:marge"), "Marge", "fixture"))
         .await;

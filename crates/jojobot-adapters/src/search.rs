@@ -2197,12 +2197,12 @@ impl FullTextIndex {
     /// than the store does, which is the only thing a caller can act on.
     pub fn memory_coverage(&self) -> Coverage {
         use std::sync::atomic::Ordering::Acquire;
-        // **A memory rail whose last commit has an unknown outcome** may hold what the
-        // claims State does not, and the State answers every read: the answer is behind
+        // **A log whose last commit has an unknown outcome** may hold what the claims State
+        // does not, and the State answers every read: the answer is behind
         // by whatever that commit wrote (rule 130).
         let behind_now = self.memory_refresh_failed_at.load(Acquire) != 0
             || !self.behind.read().expect("behind poisoned").is_empty()
-            || self.owner.rail_uncertain("memory");
+            || self.owner.behind();
         match (
             self.memory_loaded.load(Acquire),
             self.memory_touched.load(Acquire),

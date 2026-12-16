@@ -1032,7 +1032,7 @@ fn finds(index: &FullTextIndex, bot: &str, needle: &str) -> bool {
 
 mod derivation_after_rename;
 
-mod indeterminate_declarations;
+mod kind_declarations;
 
 mod read_through_reads;
 

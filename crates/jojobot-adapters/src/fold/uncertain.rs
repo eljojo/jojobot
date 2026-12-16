@@ -1,7 +1,7 @@
-//! Port error classes for the single writer's uncertainty scope.
+//! How each port error says that the store failed, or that the outcome of a write is unknown.
 
 use crate::writer::LOCK_HELD;
-use crate::writer::recovery::StoreError;
+use crate::writer::sql::StoreError;
 use jojobot_domain::mailbox::MailboxError;
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::push::PushError;

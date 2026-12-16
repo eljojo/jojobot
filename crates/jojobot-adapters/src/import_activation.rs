@@ -1,6 +1,6 @@
 //! One replay and transaction path for legacy family imports.
 
-use crate::writer::{Writer, recovery::StoreError, sql};
+use crate::writer::{Writer, sql, sql::StoreError};
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use jojobot_domain::log::{BatchId, Event, Position, SealedBatch};

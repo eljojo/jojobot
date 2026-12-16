@@ -120,13 +120,16 @@ impl Session {
             && self.options.get_database() == other.get_database()
     }
 
-    pub(super) async fn recover(&self, writer: &super::Writer) -> Result<Read, sqlx::Error> {
+    pub(super) async fn recover(
+        &self,
+        writer: &super::Writer,
+    ) -> Result<MySqlConnection, sqlx::Error> {
         tokio::time::timeout(CONNECT_WITHIN, self.take_after_old(writer))
             .await
             .map_err(|_| sqlx::Error::PoolTimedOut)?
     }
 
-    async fn take_after_old(&self, writer: &super::Writer) -> Result<Read, sqlx::Error> {
+    async fn take_after_old(&self, writer: &super::Writer) -> Result<MySqlConnection, sqlx::Error> {
         let old = self.old_id.load(Ordering::SeqCst);
         if old == 0 {
             return Err(sqlx::Error::PoolClosed);
@@ -167,25 +170,8 @@ impl Session {
         if held != Some(1) {
             return Err(sqlx::Error::PoolTimedOut);
         }
-        // This pool opens a NEW reader only after the lock has been acquired.
-        // It is never the connection that may still own an old transaction.
-        let reader = MySqlPoolOptions::new()
-            .max_connections(1)
-            .acquire_timeout(CONNECT_WITHIN)
-            .connect_with((*self.options).clone())
-            .await?;
-        Ok(Read { fence, reader })
-    }
-}
-
-pub(super) struct Read {
-    fence: MySqlConnection,
-    pub(super) reader: MySqlPool,
-}
-
-impl Read {
-    pub(super) async fn finish(self) {
-        self.reader.close().await;
-        let _ = self.fence.close().await;
+        // The fence was opened for this and holds no transaction, so its next read sees
+        // everything the old connection committed.
+        Ok(fence)
     }
 }

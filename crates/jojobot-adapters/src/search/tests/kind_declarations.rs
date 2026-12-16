@@ -1,6 +1,5 @@
-//! A declaration whose answer is unknown, because the write may have landed, is
-//! read at once: the recovery reloads the State, which moves its count, and the
-//! next search folds the fields under the declaration that landed.
+//! A declaration that reuses the name of a kind changes the fold of every thing of that
+//! kind, so the next scan reads the fields under it.
 
 use super::*;
 
@@ -36,15 +35,12 @@ async fn a_log_thing_with_two_laps() -> (
     (harness, indexed, thing)
 }
 
-/// Judge PORT: an_indeterminate_kind_declaration_does_not_leave_a_scan_from_before_it.
-/// Sabotage: make the declaration keep the last value instead of summing laps.
+/// **A kind declared with a counter key sums it**, over the writes made before it.
 #[tokio::test]
-async fn an_indeterminate_kind_declaration_does_not_leave_a_scan_from_before_it() {
-    use jojobot_domain::log::testing::{Fault, FaultLog};
+async fn a_kind_declaration_changes_what_the_next_scan_folds() {
     let (harness, indexed, thing) = a_log_thing_with_two_laps().await;
     assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("1"));
-    harness.log().inject(Fault::LostAcknowledgement).await;
-    let declared = harness
+    harness
         .writes
         .declare_type(
             DeclaredType::shipped(
@@ -53,11 +49,8 @@ async fn an_indeterminate_kind_declaration_does_not_leave_a_scan_from_before_it(
             ),
             None,
         )
-        .await;
-    assert!(matches!(declared, Err(MemoryError::Indeterminate)));
-    // **The seam recovers a lost acknowledgement before it answers**, so the read that
-    // follows is not served from before the write: the declaration landed, and the scan
-    // sums the laps.
+        .await
+        .expect("declare ok");
     assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
 }
 
@@ -68,27 +61,4 @@ async fn laps_served(indexed: &IndexedMemory, thing: &EntityId) -> Option<String
         .iter()
         .find(|d| d.entity.as_ref().is_some_and(|e| &e.id == thing))
         .and_then(|d| d.fields.get("laps").cloned())
-}
-
-/// A declared type that landed under an indeterminate answer is read at once.
-#[tokio::test]
-async fn an_indeterminate_type_declaration_does_not_leave_a_scan_from_before_it() {
-    use jojobot_domain::log::testing::{Fault, FaultLog};
-    let (harness, indexed, thing) = a_log_thing_with_two_laps().await;
-    assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("1"));
-
-    harness.log().inject(Fault::LostAcknowledgement).await;
-    let declared = harness
-        .writes
-        .declare_type(
-            DeclaredType::new(
-                "running",
-                vec![jojobot_domain::memory::types::Field::summing("laps")],
-            ),
-            None,
-        )
-        .await;
-    assert!(matches!(declared, Err(MemoryError::Indeterminate)));
-
-    assert_eq!(laps_served(&indexed, &thing).await.as_deref(), Some("2"));
 }

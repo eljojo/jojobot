@@ -50,7 +50,7 @@ async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missi
     //
     // The index holds what it read and the State answers, but the last commit may have
     // written what neither holds: the answer says it is behind.
-    story.writer.clone().mark_uncertain("memory");
+    story.writer.set_behind(true);
     let stale = s.find("shellfish").await;
     stale.says("\"searched\":true");
     stale.says("\"behind\":\"stale\"");
@@ -60,8 +60,8 @@ async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missi
         .await
         .says("allergic to shellfish");
 
-    // ── the rail is sure again ──────────────────────────────────────────────
-    story.writer.clone().clear_uncertain("memory");
+    // ── the log is settled again ──────────────────────────────────────────────
+    story.writer.set_behind(false);
     let again = s.find("shellfish").await;
     again.says("\"searched\":true").never_says("\"behind\"");
     again.says("allergic to shellfish");

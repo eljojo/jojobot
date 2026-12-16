@@ -163,62 +163,10 @@ async fn a_write_decided_over_the_state_commits_as_one_append_and_reads_back() {
     );
 }
 
-/// **An append whose outcome is not known is recovered before the seam answers.** The log
-/// took the first write and lost its acknowledgement: the seam reads the log again in the
-/// same job, so a read that follows serves the write, and the next submit appends after it.
-#[tokio::test]
-async fn an_indeterminate_append_is_recovered_before_the_seam_answers_and_the_next_write_follows() {
-    let log = InMemoryLog::default();
-    let seam = booted(&log).await;
-    let reads = reads_of(&seam);
-
-    log.inject(Fault::LostAcknowledgement).await;
-    let lost = seam
-        .submit(vec![], creating(&seam, "person:marge", "badge-1"), at(1))
-        .await;
-    assert!(matches!(lost, Err(LedgerError::Indeterminate)), "{lost:?}");
-    assert!(
-        !seam.behind(),
-        "the seam recovered the lost acknowledgement before it answered"
-    );
-    assert!(
-        reads
-            .list_entities(None)
-            .await
-            .expect("the State reads")
-            .iter()
-            .any(|entity| entity.id.as_str() == "person:marge"),
-        "a read answers from the State as the log holds it: the write the log took is applied"
-    );
-
-    seam.submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
-        .await
-        .expect("the next write settles from the log and commits");
-    assert!(!seam.behind());
-    let handles: Vec<String> = reads
-        .list_entities(None)
-        .await
-        .expect("the State reads")
-        .into_iter()
-        .map(|entity| entity.id.to_string())
-        .collect();
-    assert!(
-        handles.contains(&"person:marge".to_string())
-            && handles.contains(&"person:lisa".to_string()),
-        "the settled write and the new one are both held: {handles:?}"
-    );
-    let batches = log.read_from(Position(0), 10).await.expect("the log reads");
-    assert_eq!(
-        batches.len(),
-        3,
-        "the import, the lost write and the next one, in order"
-    );
-}
-
-/// **A lost acknowledgement whose catch-up fails leaves the seam behind.** A read serves
+/// **A write that landed behind no fence leaves the seam behind.** A read serves
 /// the State from before the write, and the next submit settles from the log first.
 #[tokio::test]
-async fn a_lost_acknowledgement_whose_catch_up_fails_is_settled_by_the_next_write() {
+async fn a_write_that_landed_behind_no_fence_is_settled_by_the_next_write() {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let reads = reads_of(&seam);
@@ -228,12 +176,12 @@ async fn a_lost_acknowledgement_whose_catch_up_fails_is_settled_by_the_next_writ
     };
     let before = held().await;
 
-    log.inject(Fault::LostAcknowledgementUnreadable).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let lost = seam
         .submit(vec![], creating(&seam, "person:marge", "badge-1"), at(1))
         .await;
     assert!(matches!(lost, Err(LedgerError::Indeterminate)), "{lost:?}");
-    assert!(seam.behind(), "a failed catch-up leaves the seam behind");
+    assert!(seam.behind(), "an unknown outcome leaves the seam behind");
     assert_eq!(held().await, before, "the read is the State from before");
 
     seam.submit(vec![], creating(&seam, "person:lisa", "badge-2"), at(2))
@@ -575,11 +523,11 @@ async fn set_prose_spends_the_id_of_its_call_in_the_batch_of_the_write() {
     assert_eq!(batches.len(), 4, "the refused write appended nothing");
 }
 
-/// **A commit whose acknowledgement was lost leaves the id unspent for this call, and
+/// **A commit whose outcome is unknown leaves the id unspent for this call, and
 /// a resend finds it spent and answers as a repeat.** The log took the write; the seam
 /// does not know; the next call settles from the log first and the ledger holds the id.
 #[tokio::test]
-async fn a_write_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat() {
+async fn a_write_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     use jojobot_domain::clock::Clock;
     use jojobot_domain::log::claims::Writes;
     use jojobot_domain::request;
@@ -598,7 +546,7 @@ async fn a_write_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
     );
     let homer = EntityId("person:homer".into());
 
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
     let lost = request::within(
         scope.clone(),
@@ -607,10 +555,7 @@ async fn a_write_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(
-        !seam.behind(),
-        "the seam recovered the lost acknowledgement before it answered"
-    );
+    assert!(seam.behind(), "the next write settles from the log first");
 
     // The resend: the next call settles first, and finds the id spent by the write the
     // log took.
@@ -1446,17 +1391,17 @@ async fn capture_many_spends_the_id_of_its_call_in_the_batch_of_the_group() {
     assert_eq!(batches.len(), 4, "the refused group appended nothing");
 }
 
-/// **A capture whose acknowledgement was lost answers its resend as a repeat**: the
+/// **A capture whose outcome is unknown answers its resend as a repeat**: the
 /// log took the write, the id is unspent for the first call and the seam is behind,
 /// and the resend settles first and finds the id spent.
 #[tokio::test]
-async fn a_capture_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat() {
+async fn a_capture_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     use jojobot_domain::request;
 
     let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
     let day = jiff::civil::date(2026, 11, 1);
 
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
     let lost = request::within(
         scope.clone(),
@@ -1469,10 +1414,7 @@ async fn a_capture_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat
     .await;
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
     assert!(!scope.was_spent(), "the id stays unspent for this call");
-    assert!(
-        !seam.behind(),
-        "the seam recovered the lost acknowledgement before it answered"
-    );
+    assert!(seam.behind(), "the next write settles from the log first");
 
     let resent = request::within(
         a_call("alpha"),
@@ -1497,7 +1439,7 @@ async fn a_capture_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat
 
 /// **The same for a group of captures.**
 #[tokio::test]
-async fn a_capture_group_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat() {
+async fn a_capture_group_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     use jojobot_domain::request;
 
     let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
@@ -1509,7 +1451,7 @@ async fn a_capture_group_whose_acknowledgement_was_lost_answers_its_resend_as_a_
         ]
     };
 
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
     let lost = Box::pin(job::within(
         a_job(),
@@ -1542,9 +1484,9 @@ async fn a_capture_group_whose_acknowledgement_was_lost_answers_its_resend_as_a_
     assert_eq!(batches.len(), 4, "the group was written once");
 }
 
-/// **An edit whose acknowledgement was lost answers its resend as a repeat.**
+/// **An edit whose outcome is unknown answers its resend as a repeat.**
 #[tokio::test]
-async fn an_edit_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat() {
+async fn an_edit_whose_outcome_is_unknown_answers_its_resend_as_a_repeat() {
     use jojobot_domain::request;
 
     let (writes, seam, log, homer) = writes_with_a_bot_and_homer().await;
@@ -1564,7 +1506,7 @@ async fn an_edit_whose_acknowledgement_was_lost_answers_its_resend_as_a_repeat()
     };
     let caller = EntityId("bot:homer".into());
 
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let scope = a_call("alpha");
     let lost = Box::pin(request::within(
         scope.clone(),
@@ -1871,16 +1813,13 @@ async fn a_home_that_cannot_be_cleared_after_the_claim_landed_does_not_fail_the_
 async fn an_indeterminate_claim_writes_nothing_to_the_home() {
     let (writes, _reads, seam, log, home) = writes_over_a_role().await;
 
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let lost = writes
         .capture(a_claim_of_the_role("alpha", "2026-11-25T01:00:00Z"))
         .await;
 
     assert!(matches!(lost, Err(MemoryError::Indeterminate)), "{lost:?}");
-    assert!(
-        !seam.behind(),
-        "the seam recovered the lost acknowledgement before it answered"
-    );
+    assert!(seam.behind(), "the next write settles from the log first");
     assert!(
         home.told().is_empty(),
         "the home is not told of a batch that may not have landed: {:?}",
@@ -2864,7 +2803,7 @@ async fn a_row_of_a_folded_role_is_not_served_as_the_survivors_renewal_after_a_r
     // The folded role renewed later than the survivor claimed.
     home.keep_row(&EntityId("badge-2".into()), "2026-11-25T05:00:00Z");
 
-    log.inject(Fault::LostAcknowledgement).await;
+    log.inject(Fault::LandedWithNoFence).await;
     let lost = writes
         .merge(
             &EntityId("role:beta".into()),

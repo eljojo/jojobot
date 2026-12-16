@@ -1,6 +1,5 @@
 //! One owner of prepare, commit and publication across the serving rails.
 
-use std::collections::BTreeSet;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
@@ -15,7 +14,6 @@ use tracing::Instrument;
 mod fence;
 pub(crate) use fence::LOCK_HELD;
 pub mod publish;
-pub(crate) mod recovery;
 // A write that spends a request id in its own SQL transaction is a test's only.
 #[cfg(test)]
 pub(crate) mod requests;
@@ -32,15 +30,6 @@ mod publish_tests;
 
 #[cfg(test)]
 mod serial_tests;
-
-/// Recovery attempts and their publication results.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RecoveryCounts {
-    pub attempted: u64,
-    pub recovered: u64,
-    pub failed: u64,
-    pub reload_micros: u64,
-}
 
 type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -71,14 +60,9 @@ struct Driver {
     log: OnceLock<crate::dolt_log::DoltLog>,
     /// The request and app ledgers, opened on the first write to the store.
     seam: tokio::sync::OnceCell<Arc<crate::ledger_seam::Seam>>,
-    uncertain: Mutex<BTreeSet<&'static str>>,
     publication: publish::Publication,
     /// What the job now running still has to do once its caller has the answer.
     after_answer: Mutex<Vec<Pin<Box<dyn Future<Output = ()> + Send>>>>,
-    attempted: AtomicU64,
-    recovered: AtomicU64,
-    failed: AtomicU64,
-    reload_micros: AtomicU64,
     subscriber_panics: AtomicU64,
     #[cfg(test)]
     contended: tokio::sync::Notify,
@@ -100,13 +84,8 @@ impl Default for Writer {
             sql: OnceLock::new(),
             log: OnceLock::new(),
             seam: tokio::sync::OnceCell::new(),
-            uncertain: Mutex::new(BTreeSet::new()),
             publication: publish::Publication::default(),
             after_answer: Mutex::new(Vec::new()),
-            attempted: AtomicU64::new(0),
-            recovered: AtomicU64::new(0),
-            failed: AtomicU64::new(0),
-            reload_micros: AtomicU64::new(0),
             subscriber_panics: AtomicU64::new(0),
             #[cfg(test)]
             contended: tokio::sync::Notify::new(),
@@ -154,33 +133,27 @@ impl Writer {
         self.0.publication.pending.lock().expect("pending lock")
     }
 
-    /// Put a rail in the state a commit of unknown outcome leaves it in, for a case
-    /// that reads while the recovery has not run.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn mark_uncertain(&self, rail: &'static str) {
-        self.0
-            .uncertain
-            .lock()
-            .expect("uncertainty lock")
-            .insert(rail);
+    /// **End the native connection and hold its lock**, on a connection of its own: what the old
+    /// one sent has committed by then, or never will. None when there is no native connection
+    /// to end. Close the answer to let the next write take the lock.
+    pub(crate) async fn fence(&self) -> Option<Result<sqlx::MySqlConnection, sqlx::Error>> {
+        let fenced = self.0.sql.get()?.recover(self).await;
+        sql::handled();
+        Some(fenced)
     }
 
-    /// Take a rail out of that state, as the recovery does, for a case that stages it.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn clear_uncertain(&self, rail: &'static str) {
-        self.0
-            .uncertain
-            .lock()
-            .expect("uncertainty lock")
-            .remove(rail);
+    /// **Whether a commit of unknown outcome may have left the State behind the log.** A read
+    /// then answers from before that commit, until the next write settles it.
+    pub(crate) fn behind(&self) -> bool {
+        self.seam().is_some_and(|seam| seam.behind())
     }
 
-    pub(crate) fn rail_uncertain(&self, rail: &str) -> bool {
-        self.0
-            .uncertain
-            .lock()
-            .expect("uncertainty lock")
-            .contains(rail)
+    /// Put the State in that condition, or out of it, for a case that reads in between.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_behind(&self, behind: bool) {
+        self.seam()
+            .expect("the ledgers are open")
+            .set_behind(behind);
     }
 
     /// **The event log of this writer's store.** One head serves every family
@@ -268,16 +241,6 @@ impl Writer {
 
     pub(crate) fn current() -> Option<Self> {
         OWNER.try_with(Weak::upgrade).ok().flatten().map(Self)
-    }
-
-    /// Exceptional reloads of serving rails.
-    pub fn recovery_counts(&self) -> RecoveryCounts {
-        RecoveryCounts {
-            attempted: self.0.attempted.load(Ordering::SeqCst),
-            recovered: self.0.recovered.load(Ordering::SeqCst),
-            failed: self.0.failed.load(Ordering::SeqCst),
-            reload_micros: self.0.reload_micros.load(Ordering::SeqCst),
-        }
     }
 
     /// How many times a subscriber panicked while told of a committed write.

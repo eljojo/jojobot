@@ -31,7 +31,7 @@ pub enum LedgerError {
     Conflict,
 }
 
-impl crate::writer::recovery::StoreError for LedgerError {
+impl crate::writer::sql::StoreError for LedgerError {
     fn store(why: String) -> Self {
         Self::Store(why)
     }

@@ -113,9 +113,8 @@ impl Folded {
     }
 
     /// **The reads of memory over the State this fold answers from**: the State of the
-    /// store beneath when it lends one, else the shared writer's ledgers once open,
-    /// behind the gate that holds every read while the rail is uncertain and the fold
-    /// unfilled. The lender looks the ledgers up on each lend, so a handle made before
+    /// store beneath when it lends one, else the shared writer's ledgers once open. The
+    /// lender looks the ledgers up on each lend, so a handle made before
     /// they open answers once they do.
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
         struct Lent(Folded);
@@ -130,47 +129,44 @@ impl Folded {
                 }
             }
         }
-        let gated = self.clone();
         let stale = self.clone();
         let reloaded = self.clone();
-        jojobot_domain::log::claims::Reads::new(
-            Arc::new(Lent(self.clone())),
-            Arc::new(move || gated.readable()),
-        )
-        // **A State without the renewals the heartbeat home holds serves every role at
-        // the moment of its claim**, so only a read of a role is held for it: it
-        // retries the load, answers once the load succeeds and fails while it does
-        // not (rule 130). Every other read answers.
-        .with_leases(jojobot_domain::log::claims::LeaseGate::new(
-            Arc::new(move || stale.leases_stale.load(Ordering::SeqCst)),
-            Arc::new(move || {
-                let fold = reloaded.clone();
-                Box::pin(async move {
-                    // A read inside a writer job joins that job and shares nothing:
-                    // waiting here on a reload queued behind the job would never end.
-                    if fold.writer.inside() {
-                        return fold.load_leases().await;
-                    }
-                    // **One reload at a time, and none right after a failure**: reads
-                    // that arrive while the home is down share the answer of the one
-                    // that asked it, and queue no writer job of their own.
-                    let retry = fold.lease_retry.clone();
-                    let _one = retry.one_at_a_time.lock().await;
-                    if !fold.leases_stale.load(Ordering::SeqCst) {
-                        return Ok(());
-                    }
-                    let backoff =
-                        std::time::Duration::from_millis(retry.backoff_ms.load(Ordering::SeqCst));
-                    let failed_at = *retry.failed_at.lock().expect("never poisoned");
-                    if failed_at.is_some_and(|at| at.elapsed() < backoff) {
-                        return Err(MemoryError::Store(
-                            "the heartbeat home could not be read into the State".into(),
-                        ));
-                    }
-                    fold.load_leases().await
-                })
-            }),
-        ))
+        jojobot_domain::log::claims::Reads::new(Arc::new(Lent(self.clone())), Arc::new(|| Ok(())))
+            // **A State without the renewals the heartbeat home holds serves every role at
+            // the moment of its claim**, so only a read of a role is held for it: it
+            // retries the load, answers once the load succeeds and fails while it does
+            // not (rule 130). Every other read answers.
+            .with_leases(jojobot_domain::log::claims::LeaseGate::new(
+                Arc::new(move || stale.leases_stale.load(Ordering::SeqCst)),
+                Arc::new(move || {
+                    let fold = reloaded.clone();
+                    Box::pin(async move {
+                        // A read inside a writer job joins that job and shares nothing:
+                        // waiting here on a reload queued behind the job would never end.
+                        if fold.writer.inside() {
+                            return fold.load_leases().await;
+                        }
+                        // **One reload at a time, and none right after a failure**: reads
+                        // that arrive while the home is down share the answer of the one
+                        // that asked it, and queue no writer job of their own.
+                        let retry = fold.lease_retry.clone();
+                        let _one = retry.one_at_a_time.lock().await;
+                        if !fold.leases_stale.load(Ordering::SeqCst) {
+                            return Ok(());
+                        }
+                        let backoff = std::time::Duration::from_millis(
+                            retry.backoff_ms.load(Ordering::SeqCst),
+                        );
+                        let failed_at = *retry.failed_at.lock().expect("never poisoned");
+                        if failed_at.is_some_and(|at| at.elapsed() < backoff) {
+                            return Err(MemoryError::Store(
+                                "the heartbeat home could not be read into the State".into(),
+                            ));
+                        }
+                        fold.load_leases().await
+                    })
+                }),
+            ))
     }
 
     /// **Run `read` on the claims State**: the State of the store beneath, which a
@@ -217,11 +213,6 @@ impl Folded {
         let this = self.clone();
         self.writer
             .run(async move {
-                if this.writer.rail_uncertain("memory") {
-                    return Err(MemoryError::Store(
-                        "the rail is uncertain; rebuild requires its fence".into(),
-                    ));
-                }
                 // **Wanted from the first attempt, whether or not it succeeds**: a fill that
                 // failed leaves the fold unfilled, and the next write fills it again.
                 this.wanted.store(true, Ordering::SeqCst);
@@ -301,22 +292,6 @@ impl Folded {
             names_changed,
             generation,
         });
-    }
-
-    fn readable(&self) -> Result<(), MemoryError> {
-        if self.writer.rail_uncertain("memory") && !self.filled.load(Ordering::SeqCst) {
-            self.unheld()?;
-        }
-        Ok(())
-    }
-
-    fn unheld(&self) -> Result<(), MemoryError> {
-        if self.writer.rail_uncertain("memory") {
-            return Err(MemoryError::Store(
-                "the uncertain rail has no published image".into(),
-            ));
-        }
-        Ok(())
     }
 }
 

@@ -269,7 +269,7 @@ async fn a_mark_that_fails_warns_and_the_write_stands() {
 async fn a_lost_acknowledgement_still_marks_the_end_of_the_run() {
     let (told, marks) = wrap_without_an_answer("session-marks-lost-ack", "run-eta", true).await;
 
-    assert!(told.is_err(), "the caller is not told the wrap landed");
+    told.expect("the caller is told the wrap landed");
     assert!(
         marked(&marks, "session run-eta (bot:marge) ended wrapped"),
         "{marks:?}"

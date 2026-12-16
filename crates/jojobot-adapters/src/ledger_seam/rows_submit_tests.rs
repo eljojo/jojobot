@@ -11,7 +11,6 @@ use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
 use sqlx::mysql::MySqlPoolOptions;
 
 use crate::dolt::Dolt;
-use crate::ledger_log::LedgerError;
 use crate::ledger_seam::Seam;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
@@ -104,12 +103,11 @@ async fn a_write_submitted_in_a_job_commits_through_the_rows_log() {
     server.stop().await;
 }
 
-/// **A submitted commit whose answer is lost leaves the seam behind, and the next write
-/// settles it.** The store commits the batch and the answer never reaches the caller: the
-/// write is told it does not know, the State does not hold it, and the next write reads the
-/// tail first, so the lost one and the next are both held, in order.
+/// **A submitted commit whose answer is lost is answered as the commit it was.** The store
+/// commits the batch and the reply never reaches the writer: the append asks behind its
+/// fence, the State holds the write, and the next write commits behind it.
 #[tokio::test]
-async fn a_submitted_commit_whose_answer_is_lost_is_settled_by_the_next_write() {
+async fn a_submitted_commit_whose_answer_is_lost_is_answered_as_a_commit() {
     let scratch = Scratch::new("ledger-seam-submit-lost");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
@@ -123,33 +121,22 @@ async fn a_submitted_commit_whose_answer_is_lost_is_settled_by_the_next_write() 
     writer
         .run(async move {
             let seam = Seam::open(&job_writer, &sql_pool).await.unwrap();
-            let lost = seam
-                .submit(
-                    vec![LedgerEvent::RequestCommitted(commit("one"))],
-                    Vec::new(),
-                    at(1),
-                )
-                .await;
-            assert!(
-                matches!(lost, Err(LedgerError::Indeterminate)),
-                "the caller is not told the commit landed: {lost:?}"
-            );
-            assert!(
-                !seam.behind(),
-                "the seam recovered the lost acknowledgement before it answered"
-            );
-            assert_eq!(
-                held(&seam, &["one"]),
-                [true],
-                "the State holds the write the log took, read again in the same job"
-            );
+            seam.submit(
+                vec![LedgerEvent::RequestCommitted(commit("one"))],
+                Vec::new(),
+                at(1),
+            )
+            .await
+            .expect("the caller is told the commit landed");
+            assert!(!seam.behind());
+            assert_eq!(held(&seam, &["one"]), [true], "the State holds the write");
             seam.submit(
                 vec![LedgerEvent::RequestCommitted(commit("two"))],
                 Vec::new(),
                 at(2),
             )
             .await
-            .expect("the next write settles from the log and commits behind the first");
+            .expect("the next write commits behind the first");
             assert!(!seam.behind());
             assert_eq!(held(&seam, &["one", "two"]), [true, true]);
         })

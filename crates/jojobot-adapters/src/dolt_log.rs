@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Connection, MySqlConnection, MySqlPool, Row};
 use std::{sync::Arc, time::Duration};
 
-use crate::writer::{Writer, recovery, sql};
+use crate::writer::{Writer, sql};
 
-/// The rail the log is uncertain on, in the writer's account of uncertainty.
-const RAIL: &str = "event-log";
+/// How often an append asks for the fence before it answers that the outcome is not known. An
+/// old connection that ends its COMMIT slowly holds the first wait past its time.
+const FENCE_TRIES: usize = 2;
 
 /// **The columns of a stored snapshot**, in the order [`decode_snapshot`] reads them by name.
 /// A macro, because the store takes only SQL that is a literal.
@@ -42,20 +43,6 @@ struct Inner {
     head: std::sync::Mutex<Option<u64>>,
     #[cfg(test)]
     tail_reads: std::sync::atomic::AtomicU64,
-}
-
-enum Reader {
-    Fenced(sqlx::pool::PoolConnection<sqlx::MySql>),
-    Fresh(MySqlConnection),
-}
-
-impl Reader {
-    fn connection(&mut self) -> &mut MySqlConnection {
-        match self {
-            Self::Fenced(connection) => connection,
-            Self::Fresh(connection) => connection,
-        }
-    }
 }
 
 fn failed(error: impl std::fmt::Display) -> LogError {
@@ -300,14 +287,9 @@ impl DoltLog {
         *self.inner.head.lock().expect("the head is not poisoned") = None;
     }
 
-    /// **The connection a read runs on.** Inside a recovery's fence the read uses
-    /// the reader that fence opened, and no other: a read made on any other
-    /// connection could meet a commit the fence has not yet settled.
-    async fn reader(&self) -> Result<Reader, LogError> {
-        if let Some(pool) = crate::writer::sql::fenced_reader() {
-            return Ok(Reader::Fenced(pool.acquire().await.map_err(failed)?));
-        }
-        Ok(Reader::Fresh(Self::fresh(&self.inner.pool).await?))
+    /// The connection a read runs on.
+    async fn reader(&self) -> Result<MySqlConnection, LogError> {
+        Self::fresh(&self.inner.pool).await
     }
 
     async fn fresh(pool: &MySqlPool) -> Result<MySqlConnection, LogError> {
@@ -457,7 +439,7 @@ impl DoltLog {
     ) -> Result<Vec<UndecodedBatch>, LogError> {
         let mut reader = self.reader().await?;
         let rows = sqlx::query("SELECT first_position, last_position, payload FROM event_log WHERE first_position IS NOT NULL AND last_position > ? ORDER BY first_position LIMIT ?")
-            .bind(position.0).bind(bound as u64).fetch_all(reader.connection()).await.map_err(failed)?;
+            .bind(position.0).bind(bound as u64).fetch_all(&mut reader).await.map_err(failed)?;
         rows.into_iter()
             .map(|row| {
                 Ok(UndecodedBatch {
@@ -520,42 +502,88 @@ impl DoltLog {
         self.owner.clone().or_else(Writer::current)
     }
 
-    /// Settle the head on the reader a fence opened. The recovered tail may have changed any
-    /// name, so the change says so. Its delivery waits for the writer's job to end, after the
-    /// seam has replayed that tail.
-    async fn recovered(self, writer: Writer) -> Result<(), LogError> {
-        self.settle(self.reader().await?.connection()).await?;
-        writer.publish(crate::writer::publish::Change::Things {
-            touched: Vec::new(),
-            names_changed: true,
-            generation: None,
-        });
+    /// **Read behind the writer's fence**: the old connection is ended and its lock is held, so
+    /// nothing it sent can still commit. Says whether the log holds `batch`, and holds the tail
+    /// as the head.
+    async fn behind_the_fence(
+        &self,
+        writer: &Writer,
+        batch: Option<&SealedBatch>,
+    ) -> Result<bool, LogError> {
+        let fenced = async {
+            let mut connection = match writer.fence().await {
+                Some(fenced) => fenced.map_err(failed)?,
+                // With no native connection, nothing was sent that could still commit.
+                None => self.reader().await?,
+            };
+            let landed = match batch {
+                Some(batch) => Self::holds(&mut connection, batch).await?,
+                None => false,
+            };
+            self.settle(&mut connection).await?;
+            let _ = connection.close().await;
+            Ok(landed)
+        }
+        .await;
+        match &fenced {
+            Ok(landed) => tracing::info!(landed, "the log is settled behind the writer's fence"),
+            Err(error) => {
+                tracing::warn!(%error, "the log is not settled; the next write tries the fence again")
+            }
+        }
+        fenced
+    }
+
+    /// **Settle a log whose last commit left its head unknown**, before any work that needs it.
+    async fn settled(&self, writer: &Writer) -> Result<(), LogError> {
+        if self.head().is_none() {
+            self.behind_the_fence(writer, None).await?;
+        }
         Ok(())
     }
 
-    /// **Append in the job that is running**, under the log's uncertainty. A job that finds the
-    /// log uncertain fences and settles the head first; one whose commit is not known does the
-    /// same after it, and leaves the log uncertain when that fails.
+    /// **Append in the job that is running, and say what became of it.** A COMMIT whose reply
+    /// was lost is asked about behind the fence, so the answer is that the batch is in the log
+    /// or that it is not. `Indeterminate` is left for a store that gives no fence; the head then
+    /// stays unknown, and the next append or tail read settles it first.
     async fn append_in_job(
         &self,
         writer: &Writer,
         head: Position,
         batch: &SealedBatch,
     ) -> Result<Append, LogError> {
-        let appended = Box::pin(recovery::guarded(
-            writer,
-            RAIL,
-            self.commit_batch(head, batch),
-            || self.clone().recovered(writer.clone()),
-        ))
-        .await;
-        match appended {
-            // The contract answers an unknown commit as a value, not an error. An append that
-            // was refused while the log is uncertain says the same: what the log holds is
-            // still not known.
-            Err(_) if writer.rail_uncertain(RAIL) => Ok(Append::Indeterminate),
-            Err(LogError::Indeterminate) => Ok(Append::Indeterminate),
-            other => other,
+        if self.settled(writer).await.is_err() {
+            return Ok(Append::Indeterminate);
+        }
+        let appended = Box::pin(self.commit_batch(head, batch)).await;
+        if appended != Err(LogError::Indeterminate) {
+            return appended;
+        }
+        for _ in 0..FENCE_TRIES {
+            match self.behind_the_fence(writer, Some(batch)).await {
+                Ok(true) => return Ok(Append::Committed(batch.range())),
+                Ok(false) => return Ok(Append::DefinitelyNotCommitted),
+                Err(_) => {}
+            }
+        }
+        Ok(Append::Indeterminate)
+    }
+
+    /// **Whether the log holds this batch.** The same identity with other bytes is a conflict.
+    async fn holds(
+        connection: &mut MySqlConnection,
+        batch: &SealedBatch,
+    ) -> Result<bool, LogError> {
+        let stored: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT payload FROM event_log WHERE slot = ?")
+                .bind(Self::slot_of(batch))
+                .fetch_optional(connection)
+                .await
+                .map_err(sql::store_error::<LogError>)?;
+        match stored {
+            None => Ok(false),
+            Some(bytes) if Self::decode_stored(&bytes)? == *batch => Ok(true),
+            Some(_) => Err(LogError::Conflict),
         }
     }
 
@@ -566,21 +594,9 @@ impl DoltLog {
             .begin()
             .await
             .map_err(sql::store_error::<LogError>)?;
-        // **A batch already stored answers as it did.** A repeat of the same
-        // batch is committed, not applied twice; the same identity with other
-        // bytes is a conflict.
-        let stored: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT payload FROM event_log WHERE slot = ?")
-                .bind(Self::slot_of(batch))
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(sql::store_error::<LogError>)?;
-        if let Some(bytes) = stored {
-            return if Self::decode_stored(&bytes)? == *batch {
-                Ok(Append::Committed(batch.range()))
-            } else {
-                Err(LogError::Conflict)
-            };
+        // **A batch already stored answers as it did**: a repeat is committed, not applied twice.
+        if Self::holds(&mut tx, batch).await? {
+            return Ok(Append::Committed(batch.range()));
         }
         let staged = self.stage(&mut tx, head, batch).await?;
         match sql::commit(tx).await {
@@ -600,7 +616,7 @@ impl DoltLog {
 impl LogStore for DoltLog {
     async fn validity(&self) -> Result<Validity, LogError> {
         let mut reader = self.reader().await?;
-        Self::read_validity(reader.connection()).await
+        Self::read_validity(&mut reader).await
     }
 
     async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
@@ -617,8 +633,8 @@ impl LogStore for DoltLog {
     }
 
     /// **A read of the tail takes its turn in the writer's queue**, behind an append in flight,
-    /// and a log left uncertain is settled before it is read. A read sends no write, so one
-    /// that fails leaves the log as certain as it was.
+    /// and a log whose head is unknown is settled before it is read. A read sends no write, so
+    /// one that fails leaves the head as it was.
     async fn read_from(
         &self,
         position: Position,
@@ -633,11 +649,9 @@ impl LogStore for DoltLog {
                 .run(async move { this.read_from(position, bound).await })
                 .await;
         }
-        if sql::fenced_reader().is_none() {
-            recovery::certain(&writer, RAIL, || self.clone().recovered(writer.clone()))
-                .await
-                .map_err(|_: LogError| LogError::Indeterminate)?;
-        }
+        self.settled(&writer)
+            .await
+            .map_err(|_| LogError::Indeterminate)?;
         self.batches_from(position, bound).await
     }
 
@@ -650,7 +664,7 @@ impl LogStore for DoltLog {
             "SELECT checksum FROM event_log WHERE first_position IS NOT NULL AND last_position = ?",
         )
         .bind(position.0)
-        .fetch_optional(reader.connection())
+        .fetch_optional(&mut reader)
         .await
         .map_err(failed)?;
         let Some(row) = row else {
@@ -684,7 +698,7 @@ impl LogStore for DoltLog {
             snapshot_columns!(),
             " FROM log_snapshot ORDER BY covered_position DESC, slot DESC LIMIT 1"
         ))
-        .fetch_optional(reader.connection())
+        .fetch_optional(&mut reader)
         .await
         {
             Ok(row) => row,

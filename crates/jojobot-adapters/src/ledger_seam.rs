@@ -281,8 +281,7 @@ impl Seam {
     /// the mark. The next job starts after the mark, so no later write is in it, and a call
     /// that has more to write after the boundary waits for it. A mark that fails only logs.
     /// Only a live write comes here, so the sessions an import brings in mark nothing. A
-    /// commit whose acknowledgement is lost is marked when the catch-up of the same job
-    /// reads it back; if that catch-up fails, nothing marks it.
+    /// commit whose outcome the store could not say is not marked.
     fn mark_sessions<'a>(&self, members: impl IntoIterator<Item = &'a Member>) {
         let (Some(pool), Some(writer)) = (self.marks.clone(), Writer::current()) else {
             return;
@@ -302,15 +301,6 @@ impl Seam {
         #[cfg(test)]
         let pool = self.marks_to.get().cloned().unwrap_or(pool);
         writer.after_answer(async move { crate::dolt::snapshot(&pool.writer(), &boundary).await });
-    }
-
-    /// Whether the log holds `batch` right after `head`. A read that fails says no.
-    async fn landed(&self, head: Position, batch: &SealedBatch) -> bool {
-        self.store.read_from(head, 1).await.is_ok_and(|found| {
-            found
-                .first()
-                .is_some_and(|first| first.header().batch_id == batch.header().batch_id)
-        })
     }
 
     /// **Commit a write as one append through the log port** (the way the teaching
@@ -453,14 +443,6 @@ impl Seam {
             )),
             Ok(Append::Indeterminate) | Err(jojobot_domain::log::LogError::Indeterminate) => {
                 self.lock_mut("commit_unknown").0.behind = true;
-                // **A lost acknowledgement is recovered in this job**, before the
-                // answer: the store fences the connection that sent the write, and the
-                // catch-up reads what the log holds, so a read that follows is not
-                // served from before a write that landed. A catch-up that fails
-                // leaves the seam behind, and the next write settles it as before.
-                if self.catch_up().await.is_ok() && self.landed(head, &batch).await {
-                    self.mark_sessions(&members);
-                }
                 Err(LedgerError::Indeterminate)
             }
             Err(jojobot_domain::log::LogError::Conflict) => {
@@ -874,6 +856,9 @@ impl Seam {
         events: Vec<LedgerEvent>,
         at: Timestamp,
     ) -> Result<(), LedgerError> {
+        // As [`sql::Pool::begin`] does: a settle takes the fence, which ends the connection
+        // that a transaction already open would be on.
+        self.settle().await?;
         let mut tx = pool
             .writer()
             .begin()
@@ -906,6 +891,11 @@ impl Seam {
 
     pub(crate) fn behind(&self) -> bool {
         self.lock("behind").0.behind
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn set_behind(&self, behind: bool) {
+        self.lock_mut("set_behind").0.behind = behind;
     }
 
     /// **Whether the claims state is behind the log** because a claims member could

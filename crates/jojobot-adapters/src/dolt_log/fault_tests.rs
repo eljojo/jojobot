@@ -204,11 +204,19 @@ async fn serve(
                     return Ok(());
                 }
             }
-            let fault =
-                plan.fault.lock().unwrap().take_if(|f| {
-                    matches!(f, Fault::DelayedCommit | Fault::CancelledAcknowledgement)
-                });
+            let fault = plan.fault.lock().unwrap().take_if(|f| {
+                matches!(
+                    f,
+                    Fault::DelayedCommit | Fault::CancelledAcknowledgement | Fault::BetweenMembers
+                )
+            });
             match fault {
+                // The COMMIT never reaches the store, and both ends lose the connection.
+                Some(Fault::BetweenMembers) => {
+                    let _ = to_server.shutdown().await;
+                    let _ = to_client.lock().await.shutdown().await;
+                    return Ok(());
+                }
                 Some(Fault::DelayedCommit) => {
                     let (commands, held) = mpsc::unbounded_channel();
                     *plan.delayed.lock().unwrap() = Some(commands);
@@ -372,6 +380,7 @@ macro_rules! case {
 }
 
 case!(
+    partial_batch_is_invisible,
     absence_without_a_terminal_fence_is_uncertain,
     a_fenced_abort_leaves_the_same_head,
     restart_excludes_a_late_predecessor,
@@ -484,8 +493,7 @@ async fn teaching_native_gate(release_before_receipt: bool) {
         .await
         .unwrap();
     assert_eq!(owner, Some(old), "the old command is executing inside Dolt");
-    assert!(writer.rail_uncertain("event-log"));
-    assert_eq!(writer.recovery_counts().recovered, 0);
+    assert_eq!(log.head(), None, "the outcome is not known yet");
     assert!(teachings.has_contact(&control, "claims").await.unwrap());
     assert!(!teachings.has_contact(&pending, "claims").await.unwrap());
     let during: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM event_log")
@@ -501,24 +509,20 @@ async fn teaching_native_gate(release_before_receipt: bool) {
     }
     let answer = tokio::time::timeout(std::time::Duration::from_secs(15), &mut caller)
         .await
-        .expect("bounded uncertain receipt")
+        .expect("bounded receipt")
         .unwrap();
-    assert!(
-        matches!(answer, Err(TeachingError::Indeterminate)),
-        "{answer:?}"
-    );
     if !release_before_receipt {
-        assert!(writer.rail_uncertain("event-log"));
-        // The native append tries once, and the seam's catch-up retries that same
-        // still-held fence once before the receipt returns.
-        assert_eq!(writer.recovery_counts().failed, 2);
-        assert_eq!(writer.recovery_counts().recovered, 0);
+        assert!(
+            matches!(answer, Err(TeachingError::Indeterminate)),
+            "{answer:?}"
+        );
+        assert_eq!(log.head(), None, "no fence, so no head");
         let commits = native.commits.load(Ordering::SeqCst);
         assert!(teachings.first_contact(&next, "claims", at).await.is_err());
         assert_eq!(
             native.commits.load(Ordering::SeqCst),
             commits,
-            "an uncertain rail accepted a write"
+            "a log whose head is unknown accepted a write"
         );
         for run in [&control, &pending] {
             assert!(matches!(
@@ -541,8 +545,7 @@ async fn teaching_native_gate(release_before_receipt: bool) {
         assert!(teachings.first_contact(&next, "claims", at).await.unwrap());
         assert!(teachings.has_contact(&next, "claims").await.unwrap());
     }
-    assert!(!writer.rail_uncertain("event-log"));
-    assert_eq!(writer.recovery_counts().recovered, 1);
+    assert!(log.head().is_some(), "the log is settled");
     assert!(
         !native.early_read.load(Ordering::SeqCst),
         "recovery read the log before the old server command ended"
@@ -555,6 +558,13 @@ async fn teaching_native_gate(release_before_receipt: bool) {
     let next_batches = i64::from(!release_before_receipt);
     assert!((before + next_batches..=before + next_batches + 1).contains(&after));
     let pending_committed = after == before + next_batches + 1;
+    if release_before_receipt {
+        assert_eq!(
+            answer.is_ok(),
+            pending_committed,
+            "the answer says what the store kept: {answer:?}"
+        );
+    }
     assert!(replay.has_contact(&control, "claims").await.unwrap());
     assert_eq!(
         replay.has_contact(&next, "claims").await.unwrap(),
@@ -576,12 +586,12 @@ async fn teaching_native_gate(release_before_receipt: bool) {
 }
 
 #[tokio::test]
-async fn teaching_native_fence_precedes_reload_even_when_kill_returns_first() {
+async fn the_answer_waits_for_the_fence_even_when_kill_returns_first() {
     teaching_native_gate(true).await;
 }
 
 #[tokio::test]
-async fn teaching_native_fence_timeout_keeps_the_rail_uncertain_and_published() {
+async fn a_fence_that_times_out_leaves_the_outcome_unknown_and_the_state_served() {
     teaching_native_gate(false).await;
 }
 
@@ -727,11 +737,11 @@ async fn teaching_definite_native_rollback_keeps_the_published_rail() {
         teachings.first_contact(&pending, "claims", at).await,
         Err(TeachingError::Store(_))
     ));
-    assert!(!writer.rail_uncertain("event-log"));
+    assert!(log.head().is_some(), "a definite failure leaves the head");
     assert_eq!(
-        writer.recovery_counts().attempted,
+        plan.kills.load(Ordering::SeqCst),
         0,
-        "a definite failure reloaded the published rail"
+        "a definite failure fenced the connection"
     );
     assert!(teachings.has_contact(&control, "claims").await.unwrap());
     assert!(!teachings.has_contact(&pending, "claims").await.unwrap());
@@ -928,10 +938,9 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
 
 /// Judge PORT: declaration_recovery_precedes_redeclaring_the_old_type. A declaration whose
 /// commit was lost lands in the log; the old declaration of the same type, sent next, is
-/// decided after the seam has read the log again, so the held State, the log and the control
-/// type agree. Sabotage: leave the seam behind after a lost answer (skip the catch-up in the
-/// Indeterminate arm of the seam's submit): the old declaration is then judged against the
-/// State from before the lost one.
+/// decided after the log has said what became of the lost one, so the held State, the log and the control
+/// type agree. Sabotage: do not apply a batch the fence found: the old declaration is then judged
+/// against the State from before the lost one.
 #[tokio::test]
 async fn declaration_recovery_precedes_redeclaring_the_old_type() {
     use jojobot_domain::clock::Clock;
