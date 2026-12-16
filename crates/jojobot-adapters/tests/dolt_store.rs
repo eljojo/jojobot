@@ -4142,7 +4142,7 @@ async fn a_fill_after_a_failed_heartbeat_read_serves_the_renewed_lease() {
         home: memory.home.clone(),
         armed: std::sync::atomic::AtomicBool::new(false),
     });
-    let served = ServedState::new(memory.writer(), flaky.clone());
+    let served = ServedState::over(memory.writer()).with_leases(flaky.clone());
     served.rebuild().await.expect("the fill reads nothing");
 
     let bot = EntityId("bot:contract-lease-holder".into());

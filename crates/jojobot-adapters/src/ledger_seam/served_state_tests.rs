@@ -228,14 +228,11 @@ async fn served() -> (ServedState, Arc<AtomicBool>, Arc<AtomicUsize>) {
     let seam = booted(&log).await;
     let down = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(AtomicUsize::new(0));
-    let state = ServedState::over_lender(
-        Writer::default(),
-        seam as Arc<dyn FamilyLender>,
-        Arc::new(Home {
+    let state = ServedState::over_lender(Writer::default(), seam as Arc<dyn FamilyLender>)
+        .with_leases(Arc::new(Home {
             down: down.clone(),
             calls: calls.clone(),
-        }),
-    );
+        }));
     (state, down, calls)
 }
 
@@ -335,14 +332,11 @@ async fn served_with_a_role() -> (
     let (_writes, _reads, seam, _log, _home) = super::logstore_tests::writes_over_a_role().await;
     let down = Arc::new(AtomicBool::new(false));
     let calls = Arc::new(AtomicUsize::new(0));
-    let state = ServedState::over_lender(
-        Writer::default(),
-        seam as Arc<dyn FamilyLender>,
-        Arc::new(Home {
+    let state = ServedState::over_lender(Writer::default(), seam as Arc<dyn FamilyLender>)
+        .with_leases(Arc::new(Home {
             down: down.clone(),
             calls: calls.clone(),
-        }),
-    );
+        }));
     state.rebuild().await.expect("the fill reads nothing");
     (
         state,
@@ -614,14 +608,11 @@ async fn the_served_state_says_whole_what_a_merge_left() {
         .await
         .expect("the merge lands");
 
-    let state = ServedState::over_lender(
-        Writer::default(),
-        seam as Arc<dyn FamilyLender>,
-        Arc::new(Home {
+    let state = ServedState::over_lender(Writer::default(), seam as Arc<dyn FamilyLender>)
+        .with_leases(Arc::new(Home {
             down: Arc::default(),
             calls: Arc::default(),
-        }),
-    );
+        }));
     state.rebuild().await.expect("the fill reads nothing");
     let reads = state.reads();
 
@@ -668,9 +659,7 @@ async fn an_address_the_state_cannot_follow_is_refused() {
             false
         }
     }
-    let state = ServedState::over_lender(
-        Writer::default(),
-        Arc::new(Untrusted),
+    let state = ServedState::over_lender(Writer::default(), Arc::new(Untrusted)).with_leases(
         Arc::new(Home {
             down: Arc::default(),
             calls: Arc::default(),

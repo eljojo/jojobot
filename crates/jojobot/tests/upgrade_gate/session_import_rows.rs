@@ -285,7 +285,7 @@ async fn session_import_matches_the_last_deployed_store_copy_without_rewriting_r
     jojobot_domain::memory::kinds::intern_declared(jojobot_domain::memory::kinds::SHIPPED);
     let writer = Writer::default();
     jojobot_adapters::testing::open_seam(&writer, pool).await;
-    let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
+    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
     let known = reads.list_entities(None).await.unwrap();
     let kinds = reads.kind_set().await.unwrap();
     let former = reads.at(|state| state.former_handles()).unwrap();

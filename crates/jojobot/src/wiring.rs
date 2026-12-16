@@ -560,7 +560,7 @@ pub async fn boot_store_observed(
     // scan is not fatal: the store is the truth, and refusing to start
     // because a projection couldn't be built is worse than a thin `search`.
     // It says so loudly instead.
-    let served = ServedState::new(writer, Arc::new(heartbeat.clone()));
+    let served = ServedState::over(writer).with_leases(Arc::new(heartbeat.clone()));
     let indexed = assemble_index(&served)?;
     // **The kinds are declared in the log before any pass reads the State for them**: the
     // permanent-id pass parses the mentions of old mail against the kinds the State holds, and
@@ -638,10 +638,11 @@ pub async fn boot_store_observed(
     // findings and the heartbeat home are the store's, given to the handle because the
     // domain reaches no store.
     //
-    // **The layer that follows a write follows it here**: the follower publishes what
+    // **The layer that follows a write follows it here**: the served state publishes what
     // changed, so the search index reads it again. Each write is timed on the memory rail, and
     // the mcp layer times the verb a caller named.
-    let writes = jojobot_adapters::follower::served_writes(&served.writer(), clock, &heartbeat)
+    let writes = served
+        .writes(clock, &heartbeat)
         .watched_by(observation.watched());
 
     let registry = timed(
@@ -1794,7 +1795,7 @@ mod tests {
         }
         let writer = Writer::default();
         jojobot_adapters::testing::open_seam(&writer, store.pool()).await;
-        let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
+        let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
         reconcile_claims_supply(
             &writer,
             &store,

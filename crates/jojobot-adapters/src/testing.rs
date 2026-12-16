@@ -551,7 +551,7 @@ impl TestStore {
     /// renewal of a role is kept on that clock too, as the boot keeps it.
     pub fn at(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::log::claims::Writes {
         let home = crate::dolt::lease_note::HeartbeatHome::open(self.pool.clone(), clock);
-        crate::follower::served_writes(&self.folded.writer(), clock, &home)
+        crate::served_state::ServedState::over(self.folded.writer()).writes(clock, &home)
     }
 
     /// A store that knows no supplied record.
@@ -592,11 +592,8 @@ impl TestStore {
         // closed and opens when the image is published, so a case here never meets
         // the closed gate; a case about that window builds its own `Reads`.
         let reads = jojobot_domain::log::claims::Reads::new(lender, std::sync::Arc::new(|| Ok(())));
-        let writes = crate::follower::served_writes(
-            &folded.writer(),
-            jojobot_domain::clock::Clock::Real,
-            &home,
-        );
+        let writes = crate::served_state::ServedState::over(folded.writer())
+            .writes(jojobot_domain::clock::Clock::Real, &home);
         let known = reads
             .list_entities(None)
             .await

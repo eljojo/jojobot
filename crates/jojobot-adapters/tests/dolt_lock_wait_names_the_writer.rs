@@ -27,8 +27,7 @@ async fn add(writer: &Writer, pool: &sqlx::MySqlPool, handle: &str) -> Result<()
         .open_ledgers(pool)
         .await
         .map_err(|error| MemoryError::Store(error.to_string()))?;
-    let writes = jojobot_adapters::follower::served_writes(
-        writer,
+    let writes = jojobot_adapters::served_state::ServedState::over(writer.clone()).writes(
         jojobot_domain::clock::Clock::Real,
         &jojobot_adapters::dolt::lease_note::HeartbeatHome::open(
             pool.clone(),

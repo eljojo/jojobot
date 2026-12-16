@@ -1756,7 +1756,7 @@ async fn compare_grown_claims() -> Scratch {
     let pool = store.pool().clone();
     let seam_writer = Writer::default();
     jojobot_adapters::testing::open_seam(&seam_writer, &pool).await;
-    let memory = jojobot_adapters::follower::Follower::over(seam_writer.clone()).reads();
+    let memory = jojobot_adapters::served_state::ServedState::over(seam_writer.clone()).reads();
     let entity = EntityId("thing:kettle".into());
     let facts = memory.recall(&entity).await.expect("the claims read");
     let facts: Vec<_> = facts

@@ -12,16 +12,16 @@ use jojobot_domain::memory::search::{Hit, SearchQuery};
 use jojobot_domain::memory::{EntityId, NewEntity};
 
 use super::logstore_tests::booted;
-use crate::follower::Follower;
 use crate::search::{IndexedMemory, SearchViaPort};
+use crate::served_state::ServedState;
 use crate::writer::Writer;
 
 /// A stack over an in-memory log: the writes handle, the index and the follower.
-async fn stack(follow: bool) -> (Writes, Arc<IndexedMemory>, Follower) {
+async fn stack(follow: bool) -> (Writes, Arc<IndexedMemory>, ServedState) {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let writer = Writer::default();
-    let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
+    let follower = ServedState::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
     let indexed = Arc::new(
         IndexedMemory::over_reads(follower.reads(), writer.clone()).expect("the index opens"),
     );

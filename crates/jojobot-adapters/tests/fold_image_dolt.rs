@@ -76,7 +76,7 @@ async fn a_merge_and_a_rename_among_holders_leave_the_image_as_the_real_store_an
 async fn loaded(pool: sqlx::MySqlPool) -> (HeartbeatHome, ServedState) {
     let world = jojobot_adapters::testing::TestStore::open(&pool).await;
     let home = world.home.clone();
-    let folded = ServedState::new(world.writer(), Arc::new(home.clone()));
+    let folded = ServedState::over(world.writer()).with_leases(Arc::new(home.clone()));
     folded
         .load_leases()
         .await
@@ -135,11 +135,8 @@ async fn a_renewals_ages_match_the_native_store_after_fill() {
     let writer = folded.writer();
     // The handle the served process writes through, with the heartbeat home: a plain
     // renewal is kept in place there and appends no write to the claim.
-    let writes = jojobot_adapters::follower::served_writes(
-        &writer,
-        jojobot_domain::clock::Clock::Real,
-        &home,
-    );
+    let writes = jojobot_adapters::served_state::ServedState::over(writer.clone())
+        .writes(jojobot_domain::clock::Clock::Real, &home);
     Box::pin(jojobot_domain::log::claims::job::within(
         job,
         renewal(&writes, &folded.reads()),

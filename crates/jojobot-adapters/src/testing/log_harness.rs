@@ -26,9 +26,9 @@ use jojobot_domain::memory::kinds;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::types::DeclaredType;
 
-use crate::follower::Follower;
 use crate::ledger_log::REPRESENTATION_VERSION;
 use crate::ledger_seam::Seam;
+use crate::served_state::ServedState;
 use crate::writer::Writer;
 
 /// **The heartbeat home of a harness, kept in a map** (rule 743): a renewal of a role's
@@ -133,7 +133,7 @@ pub struct LogHarness {
     /// The heartbeat home the write verbs keep a role's renewals in.
     lease_home: Arc<MapLeaseHome>,
     /// The layer that follows the log: it counts and publishes each landed write.
-    pub follower: Follower,
+    pub follower: ServedState,
     /// The write verbs, serialised as the served stack serialises them.
     pub writes: Writes,
     /// The read verbs, answered from the State the seam holds.
@@ -320,7 +320,8 @@ impl LogHarness {
         );
         // **The layer that follows the log is the follower the served stack uses**: a landed
         // write is counted and published to the writer the index subscribes to.
-        let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
+        let follower =
+            ServedState::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
         let lease_home = Arc::new(MapLeaseHome::default());
         let writes = Writes::over_log(seam.clone(), clock)
             .serialised_by(writer.serial())

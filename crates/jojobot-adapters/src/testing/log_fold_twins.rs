@@ -517,7 +517,7 @@ async fn a_failed_holder_scan_still_publishes_the_rename() {
     let (old, new) = (person("alpha"), person("beta"));
     add(&port, &old, "Alpha").await;
     let declines = Arc::new(Declines(AtomicUsize::new(0)));
-    let follower = crate::follower::Follower::over_lender(world.writer(), declines.clone());
+    let follower = crate::served_state::ServedState::over_lender(world.writer(), declines.clone());
     // Use only this follower: the harness's usual follower would mask a lost publish.
     let writes = Writes::over_log(world.port(), jojobot_domain::clock::Clock::Real)
         .serialised_by(world.writer().serial())

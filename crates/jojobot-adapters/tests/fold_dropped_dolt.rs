@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use jiff::civil::date;
-use jojobot_adapters::follower::Follower;
+use jojobot_adapters::served_state::ServedState;
 use jojobot_adapters::testing::{TestStore, booted, claims_events, shared_database};
 use jojobot_adapters::writer::publish::{Change, Subscriber};
 use jojobot_domain::clock::Clock;
@@ -116,7 +116,7 @@ impl World {
         )
         .serialised_by(writer.serial())
         .watched_by(jojobot_domain::log::watch::Watched::by(Arc::new(
-            Follower::over(writer),
+            ServedState::over(writer),
         )));
         World {
             pool,

@@ -1711,7 +1711,7 @@ struct LoggedLedger {
 async fn the_object_id_of_a_bot(pool: &sqlx::MySqlPool, git_ref: &str) -> String {
     let writer = jojobot_adapters::writer::Writer::default();
     jojobot_adapters::testing::open_seam(&writer, pool).await;
-    let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
+    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
     let scan = reads.scan().await.expect("the recorded State scans");
     let bot = scan
         .iter()
@@ -1806,7 +1806,7 @@ async fn assert_the_log_alone_answers_the_old_ledger(
     );
     let writer = jojobot_adapters::writer::Writer::default();
     jojobot_adapters::testing::open_seam(&writer, &pool).await;
-    let reads = jojobot_adapters::follower::Follower::over(writer.clone()).reads();
+    let reads = jojobot_adapters::served_state::ServedState::over(writer.clone()).reads();
     let ledger = writer.requests(jojobot_domain::clock::Clock::Real);
     // **A receipt names the bot's object id**, and a lookup asks for its handle, which the
     // State of the log answers.
