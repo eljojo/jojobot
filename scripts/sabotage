@@ -913,7 +913,9 @@ def classify(said, returncode):
     for line in said.splitlines():
         if line.strip() == MARKER:
             return DEPENDED_ON
-        child = re.fullmatch(
+        if re.match(r"^\s*(?:\d+\s*)?\|", line):
+            continue
+        child = re.search(
             r'Output \{ status: ExitStatus\([^"\n]+\), stdout: "(?:[^"\\]|\\.)*", stderr: ("(?:[^"\\]|\\.)*") \}',
             line.strip(),
         )

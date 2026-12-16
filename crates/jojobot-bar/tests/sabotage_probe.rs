@@ -237,12 +237,20 @@ fn sabotage_probe_reads_its_named_log_and_keeps_unmeasured_runs_unmeasured() {
     let escaped = r#"Output { status: ExitStatus(unix_wait_status(25856)), stdout: "", stderr: "\nthread 'main' (2523820) panicked at crates/jojobot-bar/src/plan.rs:93:53:\nSABOTAGE-PROBE-REACHED-THIS-SITE\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n" }"#;
     let absent = escaped.replace("SABOTAGE-PROBE-REACHED-THIS-SITE", "no marker");
     let source = format!("123 | {escaped}");
+    let prefixed = std::panic::catch_unwind(|| assert_eq!(escaped, "", "{escaped}"))
+        .unwrap_err()
+        .downcast::<String>()
+        .unwrap();
+    let prefixed_source = format!("123 | {prefixed}");
     for (body, kept, verdict) in [
         ("SABOTAGE-PROBE-REACHED-THIS-SITE\n", true, "DEPENDED ON"),
         ("build stopped\n", true, "NOT MEASURED"),
         ("SABOTAGE-PROBE-REACHED-THIS-SITE\n", false, "DEPENDED ON"),
         (escaped, true, "DEPENDED ON"),
         (escaped, false, "DEPENDED ON"),
+        (prefixed.as_str(), true, "DEPENDED ON"),
+        (prefixed.as_str(), false, "DEPENDED ON"),
+        (prefixed_source.as_str(), true, "NOT MEASURED"),
         (absent.as_str(), true, "NOT MEASURED"),
         (source.as_str(), true, "NOT MEASURED"),
     ] {
