@@ -499,8 +499,8 @@ impl Answerer for NotedQueries {
     }
 }
 
-/// **The homepage reads the document of a thing that is due and of no thing that is
-/// not.** Its due box asks about every thing that stands, so a document for each made
+/// **The homepage reads the document of a thing that is due, and of no thing that is
+/// not but the few named here with their reason.** Its due box asks about every thing that stands, so a document for each made
 /// the page slower with every thing added. The documents are counted and the page is
 /// not timed, because a time also measures what else the host runs.
 #[tokio::test]
@@ -521,16 +521,20 @@ async fn the_homepage_reads_no_document_of_a_thing_that_is_not_due() {
     );
     page_through(&board, queries, "/").await;
     let documents = documents.lock().unwrap();
-    assert!(documents.contains("rhythm:descale"), "{documents:?}");
-    for quiet in [
-        "person:alpha",
-        "place:shelbyville",
-        "topic:all-rules",
-        "topic:stunt-rehearsals",
-        "rhythm:worming",
-    ] {
-        assert!(!documents.contains(quiet), "{quiet}: {documents:?}");
-    }
+    assert_eq!(
+        documents.iter().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "rhythm:abseiling",
+            "rhythm:descale",
+            // The page asks it for the zone its days are read in.
+            "topic:instance",
+            // An archived thing is counted from its document.
+            "topic:upgrade-fixture-ordinances",
+            // Only a document renders the expression each of these holds in `where`.
+            "view:latest-first",
+            "view:nothing-owed",
+        ],
+    );
 }
 
 // The homepage orders its top level by the newest write of any kind on a thing,
