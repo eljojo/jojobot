@@ -2014,6 +2014,46 @@ fn a_star_into_full_seats_is_refused() {
     assert!(prepare(&full, &[], &starring("beta")).is_ok());
 }
 
+/// **The rules a refused star names are enough to make room**, for a bot that
+/// already holds more stars than seats: two seats and five stars need four unstarred.
+#[test]
+fn the_named_rules_include_enough_unstars_for_a_bot_over_its_seats() {
+    let world = |starred: &[String]| {
+        let mut events = vec![
+            ClaimEvent::ObjectCreated {
+                object: object("bot:alpha"),
+                body: body("bot", "Alpha"),
+            },
+            ClaimEvent::AddressBound {
+                object: object("bot:alpha"),
+                address: "bot:alpha".to_string(),
+            },
+            created("r0", claim("f1", "bot:alpha", "settings", 1)),
+            write("r0", "bot:alpha", crate::memory::RULE_SEATS, 1, "2"),
+        ];
+        for label in starred {
+            events.push(created(label, claim(label, "bot:alpha", "a rule", 1)));
+            events.push(write(label, "bot:alpha", "starred", 1, "true"));
+        }
+        replay(&events)
+    };
+    let mut starred: Vec<String> = (2..=6).map(|n| format!("f{n}")).collect();
+    let Err(Refusal::SeatsFull { seated, .. }) =
+        prepare(&world(&starred), &[], &starring("bot:alpha"))
+    else {
+        panic!("expected full seats");
+    };
+    for (at, named) in seated.iter().enumerate() {
+        starred.retain(|label| *label != named.label);
+        if prepare(&world(&starred), &[], &starring("bot:alpha")).is_ok() {
+            assert_eq!(at + 1, 4);
+            assert!(at + 1 < seated.len());
+            return;
+        }
+    }
+    panic!("the named rules never made room");
+}
+
 fn measured(change: impl FnOnce(&mut Measures)) -> Door {
     let mut door = request("alpha").door;
     change(&mut door.measures);
