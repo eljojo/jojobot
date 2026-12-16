@@ -587,3 +587,69 @@ async fn kind_list_plan_reads_require_a_subject_or_explicit_keys() {
         assert!(subject["objects"][0]["plan"][key].is_array(), "{subject}");
     }
 }
+
+async fn list_browse_read_builds_stay_constant(key: Option<&str>) {
+    use jojobot_domain::log::claims::State;
+    let mut costs = Vec::new();
+    // Both worlds keep all 720 entry targets; the added work is unlinked.
+    for size in [1_024, 2_048] {
+        let memory = Served::plain();
+        let jojobot = handler_on_searching(&memory, Arc::new(SpySearch::default()));
+        let sid = writing_as(&jojobot);
+        seed(&memory, size).await;
+        State::reset_read_builds();
+        let answer = jojobot
+            .recall(Parameters(RecallArgs {
+                kind: Some("list".into()),
+                keys: key.map(|key| vec![key.into()]),
+                ticks: (key == Some("ticks")).then_some(true),
+                sid: Some(sid),
+                reship: Some(true),
+                ..RecallArgs::default()
+            }))
+            .await
+            .expect("lists answer");
+        costs.push(State::read_builds());
+        let body = json_of(&answer);
+        let first = &body["objects"][0];
+        assert_eq!(first["id"], numbered("list", "epsilon", 0));
+        if key.is_none() || key == Some("entries") {
+            let entries = first["entries"].as_array().expect("list entries answer");
+            assert_eq!(entries.len(), ENTRIES_PER_LIST);
+            assert_eq!(entries[0]["linked"]["status"], "queued");
+            assert_eq!(entries[0]["linked"]["handle"], numbered("work", "gamma", 0));
+        }
+        if key.is_none() || key == Some("progress") {
+            assert_eq!(first["progress"]["of"], ENTRIES_PER_LIST);
+            assert_eq!(first["progress"]["done"], ENTRIES_PER_LIST / 4);
+        }
+        if key == Some("ticks") {
+            assert_eq!(first["ticks_total"], 0);
+            assert_eq!(first["ticks"], serde_json::json!([]));
+        }
+    }
+    assert_eq!(
+        costs[0], costs[1],
+        "{key:?}: unrelated work must not increase a fixed list browse's builds"
+    );
+}
+
+#[tokio::test]
+async fn kind_list_default_read_builds_stay_constant_when_unrelated_work_doubles() {
+    list_browse_read_builds_stay_constant(None).await;
+}
+
+#[tokio::test]
+async fn kind_list_entries_read_builds_stay_constant_when_unrelated_work_doubles() {
+    list_browse_read_builds_stay_constant(Some("entries")).await;
+}
+
+#[tokio::test]
+async fn kind_list_progress_read_builds_stay_constant_when_unrelated_work_doubles() {
+    list_browse_read_builds_stay_constant(Some("progress")).await;
+}
+
+#[tokio::test]
+async fn kind_list_ticks_read_builds_stay_constant_when_unrelated_work_doubles() {
+    list_browse_read_builds_stay_constant(Some("ticks")).await;
+}
