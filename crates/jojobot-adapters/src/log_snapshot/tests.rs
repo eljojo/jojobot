@@ -1,8 +1,11 @@
 use super::*;
 use std::sync::Mutex;
 
+use crate::{ledger_log::codec as ledger, teaching_log::codec as teaching};
+
+use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::testing::InMemoryLog;
-use jojobot_domain::log::{Append, BatchId, ObjectId, RequestId};
+use jojobot_domain::log::{Append, BatchId, ObjectId, RequestId, SealedBatch};
 use jojobot_domain::request::events::{
     AppAttempt, AppKey, Commit, LedgerEvent, Request, RequestKey,
 };
@@ -107,7 +110,7 @@ async fn mail_survives_full_replay_and_snapshot_boot() {
     }
     append(&log, "mail-alpha", members).await;
     let replayed = boot(&log).await.unwrap();
-    let serialized = serde_json::to_value(&replayed.state).unwrap();
+    let serialized = serde_json::to_value(&replayed.replica.projection).unwrap();
     let mail: jojobot_domain::log::mail::State = serde_json::from_value(
         serialized
             .get("mail")
@@ -129,7 +132,10 @@ async fn mail_survives_full_replay_and_snapshot_boot() {
         .unwrap();
     let restored = boot(&log).await.unwrap();
     assert!(restored.report.from_snapshot);
-    assert_eq!(serde_json::to_value(&restored.state).unwrap(), serialized);
+    assert_eq!(
+        serde_json::to_value(&restored.replica.projection).unwrap(),
+        serialized
+    );
 }
 
 async fn prefix(log: &dyn LogStore, run: &str) {
@@ -249,17 +255,20 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
     );
     assert!(
         !full
-            .state
+            .replica
+            .projection
             .teaching
             .has_contact(&RunId("homer".into()), "claims")
     );
     assert!(
-        full.state
+        full.replica
+            .projection
             .teaching
             .has_contact(&RunId("marge".into()), "mail")
     );
     assert_eq!(
-        full.state
+        full.replica
+            .projection
             .ledger
             .request(&request().key)
             .unwrap()
@@ -270,7 +279,7 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
             .as_deref(),
         Some("beta")
     );
-    let expected = projection(&full.state);
+    let expected = projection(&full.replica.projection);
     let wire: serde_json::Value = serde_json::from_slice(&good.blob).unwrap();
     assert!(
         wire["ledger"].get("history").is_none(),
@@ -283,8 +292,8 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
         ..ReadLog::default()
     };
     let from_snapshot = boot(&read).await.unwrap();
-    assert_eq!(projection(&from_snapshot.state), expected);
-    assert_eq!(from_snapshot.position, full.position);
+    assert_eq!(projection(&from_snapshot.replica.projection), expected);
+    assert_eq!(from_snapshot.replica.applied, full.replica.applied);
     assert_eq!(
         read.positions.lock().unwrap()[..2],
         [Position(good.covered_position.0 - 1), good.covered_position]
@@ -348,7 +357,11 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
             ..ReadLog::default()
         };
         let restored = boot(&read).await.unwrap();
-        assert_eq!(projection(&restored.state), expected, "discard row {row}");
+        assert_eq!(
+            projection(&restored.replica.projection),
+            expected,
+            "discard row {row}"
+        );
         assert!(
             read.positions.lock().unwrap().contains(&Position(0)),
             "discard row {row} must replay"
@@ -365,7 +378,10 @@ async fn snapshot_boot_agrees_with_full_replay_and_discards_each_bad_snapshot() 
         log: log.clone(),
         ..ReadLog::default()
     };
-    assert_eq!(projection(&boot(&read).await.unwrap().state), expected);
+    assert_eq!(
+        projection(&boot(&read).await.unwrap().replica.projection),
+        expected
+    );
     assert!(!read.positions.lock().unwrap().contains(&Position(0)));
     assert_eq!(
         log.store_snapshot(&good).await,
@@ -380,7 +396,7 @@ async fn snapshot_bytes_are_deterministic_and_an_empty_log_round_trips() {
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
         .await
         .unwrap();
-    assert_eq!(boot(&log).await.unwrap().position, Position(0));
+    assert_eq!(boot(&log).await.unwrap().replica.applied, Position(0));
     prefix(&log, "homer").await;
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
         .await
@@ -445,18 +461,25 @@ async fn snapshot_boot_restores_both_families_from_the_real_store() {
     let restored = boot(&reopened).await.unwrap();
     let mut full = Boot::empty();
     for batch in reopened.read_from(Position(0), 256).await.unwrap() {
-        apply(&mut full, &batch).unwrap();
+        full.replica
+            .apply(&StoredBatch::read(&batch).unwrap())
+            .unwrap();
     }
-    assert_eq!(projection(&restored.state), projection(&full.state));
+    assert_eq!(
+        projection(&restored.replica.projection),
+        projection(&full.replica.projection)
+    );
     assert!(
         restored
-            .state
+            .replica
+            .projection
             .teaching
             .has_contact(&RunId("marge".into()), "mail")
     );
     assert_eq!(
         restored
-            .state
+            .replica
+            .projection
             .ledger
             .request(&request().key)
             .unwrap()
@@ -533,7 +556,7 @@ async fn a_snapshot_holding_a_declaration_of_a_retired_kind_is_used() {
         .await
         .unwrap()
         .expect("the snapshot is used");
-    let declarations = restored.state.claims.declared_types();
+    let declarations = restored.replica.projection.claims.declared_types();
     assert_eq!(
         declarations,
         vec![DeclaredType {
@@ -820,7 +843,10 @@ async fn snapshot_publication_failure_keeps_the_replayed_boot() {
     tail(&log).await;
     let mut expected = Boot::empty();
     for batch in log.read_from(Position(0), 256).await.unwrap() {
-        apply(&mut expected, &batch).unwrap();
+        expected
+            .replica
+            .apply(&StoredBatch::read(&batch).unwrap())
+            .unwrap();
     }
     let captured = crate::log_capture::Captured::default();
     let subscriber = tracing_subscriber::fmt()
@@ -829,8 +855,11 @@ async fn snapshot_publication_failure_keeps_the_replayed_boot() {
         .with_max_level(tracing::Level::INFO)
         .finish();
     let boot = boot(&log).with_subscriber(subscriber).await.unwrap();
-    assert_eq!(projection(&boot.state), projection(&expected.state));
-    assert_eq!(boot.position, Position(6));
+    assert_eq!(
+        projection(&boot.replica.projection),
+        projection(&expected.replica.projection)
+    );
+    assert_eq!(boot.replica.applied, Position(6));
     assert_eq!(credited(&boot.report), Position(0));
     assert!(log.load_snapshot().await.unwrap().is_none());
     let said = captured.text();

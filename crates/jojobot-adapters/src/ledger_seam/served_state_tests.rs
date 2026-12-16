@@ -700,7 +700,17 @@ async fn a_write_lands_while_a_snapshot_is_encoded_and_the_snapshot_does_not_hol
             seam.held.try_write().is_ok(),
             "the encode holds the State's lock"
         );
-        seam.applied_commit(&[spent()], &[], &[], 2, false, Position(1));
+        let range = jojobot_domain::log::Range {
+            first: Position(1),
+            last: Position(1),
+        };
+        seam.applied_commit(crate::replica::StoredBatch::committed(
+            range,
+            vec![spent()],
+            Vec::new(),
+            Vec::new(),
+            false,
+        ));
     }));
     assert!(set.is_ok());
 

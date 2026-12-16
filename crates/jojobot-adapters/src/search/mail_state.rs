@@ -248,6 +248,16 @@ async fn a_posted_message_is_findable_at_once_and_its_state_follows_it() {
     board.current().await;
 }
 
+/// **The index takes a write from what the writer published**, and not from the store.
+#[tokio::test]
+async fn a_post_reaches_the_index_with_no_read_of_the_store() {
+    let board = Board::new(true).await;
+    let before = board._world.log().reads();
+    board.post("the damper is hand-cut").await;
+    assert_eq!(board.hits("damper").len(), 1, "the post is in the index");
+    assert_eq!(board._world.log().reads(), before);
+}
+
 /// The State write succeeds even when its projection cannot commit.
 #[tokio::test]
 async fn mail_verbs_that_land_while_the_index_fails_leave_the_index_behind() {

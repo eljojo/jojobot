@@ -758,7 +758,7 @@ fn indexing(e: MemoryError) -> MailboxError {
 }
 
 /// **The mail half of the index reads what the mail State changed.** The writer
-/// publishes appended ranges after a write. The index reads their mail events
+/// publishes each appended batch after a write. The index takes its mail events
 /// and re-reads affected messages through the same render a reader gets, so
 /// search holds what a reader sees.
 ///
@@ -770,65 +770,52 @@ fn indexing(e: MemoryError) -> MailboxError {
 impl crate::writer::publish::Subscriber for IndexedMailboxes {
     async fn changed(&self, changes: &[crate::writer::publish::Change]) {
         use crate::writer::publish::Change;
+        use jojobot_domain::log::mail::MailEvent;
+        use jojobot_domain::log::projection::Member;
         for change in changes {
-            let Change::Appended(range) = change else {
+            let Change::Appended(batch) = change else {
                 continue;
             };
-            let batch = match self.writer.appended(*range).await {
-                Ok(batch) => batch,
-                Err(error) => {
-                    self.index.mail_refresh_failed();
-                    tracing::warn!(%error, "the mail index could not read the published batch");
-                    continue;
-                }
-            };
+            let range = batch.range;
             let mut touched = Vec::new();
             let mut whole_board = false;
-            let mut unreadable = false;
-            for bytes in batch.members() {
-                use jojobot_domain::log::mail::MailEvent;
-                match crate::family_codec::decode_own::<MailEvent>(bytes) {
-                    Ok(Some(event)) => match event.payload {
-                        MailEvent::MessagePosted(row) => {
-                            touched.push(row.message);
-                            touched.extend(row.supersedes);
-                        }
-                        MailEvent::MessageTransitioned(step) => {
-                            // Setting a replacement aside restores its original to the board.
-                            if step.to == jojobot_domain::log::mail::To::Quarantined {
-                                self.writer.family_port().lend(&mut |view| {
-                                    if let Some(original) = view
-                                        .mail
-                                        .posted(&step.message)
-                                        .and_then(|posted| posted.supersedes.as_ref())
-                                    {
-                                        touched.push(original.clone());
-                                    }
-                                });
-                            }
-                            touched.push(step.message);
-                        }
-                        MailEvent::MessageImported(row) => touched.push(row.posted.message),
-                        MailEvent::MailboxRepointed { .. } => whole_board = true,
-                        _ => {}
-                    },
-                    Ok(None) => {}
-                    Err(error) => {
-                        tracing::warn!(%error, "the mail index could not decode the published batch");
-                        unreadable = true;
+            for (_, member) in &batch.members {
+                let Member::Mail(event) = member else {
+                    continue;
+                };
+                match &event.payload {
+                    MailEvent::MessagePosted(row) => {
+                        touched.push(row.message.clone());
+                        touched.extend(row.supersedes.clone());
                     }
+                    MailEvent::MessageTransitioned(step) => {
+                        // Setting a replacement aside restores its original to the board.
+                        if step.to == jojobot_domain::log::mail::To::Quarantined {
+                            self.writer.family_port().lend(&mut |view| {
+                                if let Some(original) = view
+                                    .mail
+                                    .posted(&step.message)
+                                    .and_then(|posted| posted.supersedes.as_ref())
+                                {
+                                    touched.push(original.clone());
+                                }
+                            });
+                        }
+                        touched.push(step.message.clone());
+                    }
+                    MailEvent::MessageImported(row) => touched.push(row.posted.message.clone()),
+                    MailEvent::MailboxRepointed { .. } => whole_board = true,
+                    _ => {}
                 }
             }
-            if unreadable {
-                self.index.mail_refresh_failed();
-            } else if whole_board {
+            if whole_board {
                 if self.rebuild_owned().await.is_err() {
                     self.index.mail_refresh_failed();
                 }
             } else if touched.is_empty() {
                 self.settle(Some(range.first.0 - 1), range.last.0, Ok(()));
             } else {
-                self.absorb(&touched, *range).await;
+                self.absorb(&touched, range).await;
             }
         }
     }

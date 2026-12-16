@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 const MEANING_VERSION: u32 = 1;
 /// What every kind of this family starts with.
-const FAMILY: &str = "Claims";
+pub(crate) const FAMILY: &str = "Claims";
 
 /// Why stored bytes are not a claims event this build understands.
 #[derive(Debug, thiserror::Error)]
@@ -712,12 +712,7 @@ pub fn encode(event: &Event<ClaimEvent>) -> Vec<u8> {
 /// [`FAMILY`] is this family's and must decode (an unknown one is an error, never
 /// skipped); any other kind belongs to another family's reader and gives `None`.
 pub fn decode_own(bytes: &[u8]) -> Result<Option<Event<ClaimEvent>>, DecodeError> {
-    #[derive(Deserialize)]
-    struct Named {
-        event_kind: String,
-    }
-    let named: Named = serde_json::from_slice(bytes).map_err(unreadable)?;
-    if !named.event_kind.starts_with(FAMILY) {
+    if !crate::family_codec::is_of(bytes, FAMILY).map_err(unreadable)? {
         return Ok(None);
     }
     decode(bytes).map(Some)

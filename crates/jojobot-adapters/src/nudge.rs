@@ -4,29 +4,25 @@
 //! operator. A path added later cannot miss it.
 //!
 //! An appended batch with `PushQueued` wakes the push. Posts into a bot's box
-//! queue no push, so they nudge nothing. If the batch cannot be read or decoded,
-//! the push is nudged anyway: a wake with nothing to send costs a look at the
-//! outbox, and a missed wake leaves a code to expire unannounced.
+//! queue no push, so they nudge nothing.
 
 use std::sync::Arc;
 
 use crate::writer::Writer;
 use crate::writer::publish::{Change, Subscriber};
 use async_trait::async_trait;
+use jojobot_domain::log::mail::MailEvent;
+use jojobot_domain::log::projection::Member;
 use jojobot_domain::push::Nudge;
 
 pub struct NudgeOnPost {
-    writer: Writer,
     push: Arc<dyn Nudge>,
 }
 
 impl NudgeOnPost {
     #[must_use = "the nudge reads posts only while its owner is kept"]
     pub fn subscribe(writer: &Writer, push: Arc<dyn Nudge>) -> Arc<Self> {
-        let nudge = Arc::new(Self {
-            writer: writer.clone(),
-            push,
-        });
+        let nudge = Arc::new(Self { push });
         writer.subscribe_borrowed(Arc::downgrade(&nudge) as _);
         nudge
     }
@@ -36,38 +32,13 @@ impl NudgeOnPost {
 impl Subscriber for NudgeOnPost {
     async fn changed(&self, changes: &[Change]) {
         for change in changes {
-            let Change::Appended(range) = change else {
+            let Change::Appended(batch) = change else {
                 continue;
             };
-            let queued = match self.writer.appended(*range).await {
-                Ok(batch) => {
-                    let mut queued = false;
-                    for bytes in batch.members() {
-                        match crate::family_codec::decode_own::<jojobot_domain::log::mail::MailEvent>(
-                            bytes,
-                        ) {
-                            Ok(Some(event))
-                                if matches!(
-                                    event.payload,
-                                    jojobot_domain::log::mail::MailEvent::PushQueued { .. }
-                                ) =>
-                            {
-                                queued = true
-                            }
-                            Ok(_) => {}
-                            Err(error) => {
-                                tracing::warn!(%error, "the push wake could not decode a published batch");
-                                queued = true;
-                            }
-                        }
-                    }
-                    queued
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "the push wake could not read a published batch");
-                    true
-                }
-            };
+            let queued = batch.members.iter().any(|(_, member)| {
+                matches!(member, Member::Mail(event)
+                    if matches!(event.payload, MailEvent::PushQueued { .. }))
+            });
             if queued {
                 self.push.nudge();
             }
@@ -138,6 +109,7 @@ mod tests {
         let nudges = Arc::new(Counted::default());
         let _nudge = NudgeOnPost::subscribe(&writer, nudges.clone());
 
+        let reads = world.log().reads();
         let landed = boxes
             .post_message(new("person-ned-flanders"))
             .await
@@ -147,6 +119,11 @@ mod tests {
             nudges.0.load(Ordering::SeqCst),
             1,
             "a person's box nudges once"
+        );
+        assert_eq!(
+            world.log().reads(),
+            reads,
+            "the push wakes from what the writer published, not from the store"
         );
 
         let to_a_bot = boxes

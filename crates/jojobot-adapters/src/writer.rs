@@ -198,17 +198,6 @@ impl Writer {
         self.0.seam.get().cloned()
     }
 
-    /// Read the committed batch a publication names, after its State has applied.
-    pub(crate) async fn appended(
-        &self,
-        range: jojobot_domain::log::Range,
-    ) -> Result<jojobot_domain::log::SealedBatch, jojobot_domain::log::LogError> {
-        let seam = self.seam().ok_or_else(|| {
-            jojobot_domain::log::LogError::Store("the event log is not open".into())
-        })?;
-        seam.appended(range).await
-    }
-
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn hold_seam(&self, seam: Arc<crate::ledger_seam::Seam>) {
         assert!(self.0.seam.set(seam).is_ok(), "the writer holds one seam");

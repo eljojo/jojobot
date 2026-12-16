@@ -7,6 +7,7 @@ pub struct InMemoryLog(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     inner: Mutex<Inner>,
+    reads: std::sync::atomic::AtomicUsize,
 }
 
 struct Inner {
@@ -41,6 +42,11 @@ impl Default for Inner {
 }
 
 impl InMemoryLog {
+    /// How many times the batches of this log have been read.
+    pub fn reads(&self) -> usize {
+        self.0.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Change a whole generation's facts together for snapshot discard cases.
     pub fn set_validity(&self, validity: Validity) {
         self.0.inner.lock().unwrap().validity = validity;
@@ -130,6 +136,9 @@ impl LogStore for InMemoryLog {
         position: Position,
         bound: usize,
     ) -> Result<Vec<SealedBatch>, LogError> {
+        self.0
+            .reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let mut inner = self.0.inner.lock().unwrap();
         if std::mem::take(&mut inner.unreadable_once) || inner.pending.is_some() {
             return Err(LogError::Indeterminate);

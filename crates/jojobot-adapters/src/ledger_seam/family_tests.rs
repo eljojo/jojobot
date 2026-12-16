@@ -12,6 +12,7 @@ use super::Seam;
 use super::fixtures::{actor, at, claims_events, homer, request_id, spent};
 use super::logstore_tests::booted;
 use crate::ledger_log::LedgerError;
+use crate::replica::StoredBatch;
 use crate::writer::publish::{Change, Subscriber};
 
 fn mail() -> Vec<Member> {
@@ -111,9 +112,9 @@ struct AppliedSubscriber {
 impl Subscriber for AppliedSubscriber {
     async fn changed(&self, changes: &[Change]) {
         for change in changes {
-            if let Change::Appended(range) = change {
+            if let Change::Appended(batch) = change {
                 assert_applied(&self.seam);
-                self.ranges.lock().unwrap().push(*range);
+                self.ranges.lock().unwrap().push(batch.range);
             }
         }
     }
@@ -705,10 +706,8 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
             .iter()
             .flat_map(|batch| batch.members())
             .find_map(
-                |bytes| match crate::family_codec::decode_member(bytes).unwrap() {
-                    Some(Member::Mail(event))
-                        if matches!(event.payload, MailEvent::MessagePosted(_)) =>
-                    {
+                |bytes| match crate::family_codec::decode_own::<MailEvent>(bytes).unwrap() {
+                    Some(event) if matches!(event.payload, MailEvent::MessagePosted(_)) => {
                         Some(event)
                     }
                     _ => None,
@@ -745,9 +744,7 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
         for batch in log.read_from(Position(0), 64).await.unwrap() {
             for (index, bytes) in batch.members().iter().enumerate() {
                 let position = batch.range().first.0 + index as u64;
-                if let Some(Member::Mail(event)) =
-                    crate::family_codec::decode_member(bytes).unwrap()
-                {
+                if let Some(event) = crate::family_codec::decode_own::<MailEvent>(bytes).unwrap() {
                     match event.payload {
                         MailEvent::MessageTransitioned(step) if step.message == posted.id => {
                             expected.push(position);
@@ -1231,7 +1228,7 @@ async fn mail_mentions_use_the_shared_claims_state_before_and_after_a_rename() {
 async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    let before = seam.lock("repair").0.applied;
+    let before = seam.lock("repair").0.replica.applied;
     let members = mail();
     seam.submit_members(None, vec![spent()], claims_events(), members.clone(), at(1))
         .await
@@ -1242,19 +1239,28 @@ async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     // The log itself remains the valid batch the writer emitted.
     {
         let (mut held, _hold) = seam.lock_mut("repair");
-        held.applied = before;
-        held.projection.mail = Default::default();
-        held.projection.apply(&members[0], range.first).unwrap();
+        held.replica.applied = before;
+        held.replica.projection.mail = Default::default();
+        held.replica
+            .projection
+            .apply(&members[0], range.first)
+            .unwrap();
     }
-    seam.applied_commit(&[], &[], &members, range.first.0, false, range.last);
-    assert_eq!(seam.lock("repair").0.applied, before);
+    seam.applied_commit(StoredBatch::committed(
+        range,
+        Vec::new(),
+        Vec::new(),
+        members,
+        false,
+    ));
+    assert_eq!(seam.lock("repair").0.replica.applied, before);
     assert!(seam.behind(), "a failed apply must require recovery");
     assert!(!seam.lend_families(&mut |_, _| panic!("partial image was lent")));
     assert!(!seam.read_claims_served(&mut |_| panic!("partial claims were lent")));
     seam.settle().await.unwrap();
     assert!(!seam.behind());
     assert_applied(&seam);
-    assert_eq!(seam.lock("repair").0.applied, range.last);
+    assert_eq!(seam.lock("repair").0.replica.applied, range.last);
 }
 
 #[tokio::test]

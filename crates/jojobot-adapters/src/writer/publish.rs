@@ -10,11 +10,12 @@ use futures_util::FutureExt;
 use jojobot_domain::memory::{EntityId, WriteSummary};
 
 /// One change the State applied.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum Change {
-    /// The writer reached this range after applying its readable members. A family
-    /// stopped by an unreadable member stays behind and refuses its reads.
-    Appended(jojobot_domain::log::Range),
+    /// **A batch of the log, after the State applied its readable members.** It carries
+    /// them, so a subscriber never reads the store. A family stopped by an unreadable
+    /// member stays behind and refuses its reads.
+    Appended(Arc<crate::replica::StoredBatch>),
     /// The store's own change signal from before a write, published when the memory
     /// State held no image to count the write in.
     Began(WriteSummary),

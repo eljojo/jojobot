@@ -10,8 +10,16 @@
 //! error; it belongs to that family's reader and answers `None`.
 
 use jojobot_domain::log::Event;
+use jojobot_domain::log::claims::ClaimEvent;
+use jojobot_domain::log::mail::MailEvent;
+use jojobot_domain::log::projection::Member;
+use jojobot_domain::log::sessions::SessionEvent;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use crate::claims_log::codec as claims;
+use crate::ledger_log::codec as ledger;
+use crate::teaching_log::codec as teaching;
 
 /// The meaning version every event of a family written today carries.
 pub const MEANING_VERSION: u32 = 1;
@@ -24,17 +32,17 @@ pub trait FamilyEvent: Serialize + DeserializeOwned {
     fn kind(&self) -> &'static str;
 }
 
-impl FamilyEvent for jojobot_domain::log::mail::MailEvent {
+impl FamilyEvent for MailEvent {
     const FAMILY: &'static str = "Mail";
     fn kind(&self) -> &'static str {
-        jojobot_domain::log::mail::MailEvent::kind(self)
+        MailEvent::kind(self)
     }
 }
 
-impl FamilyEvent for jojobot_domain::log::sessions::SessionEvent {
+impl FamilyEvent for SessionEvent {
     const FAMILY: &'static str = "Sessions";
     fn kind(&self) -> &'static str {
-        jojobot_domain::log::sessions::SessionEvent::kind(self)
+        SessionEvent::kind(self)
     }
 }
 
@@ -63,51 +71,84 @@ pub fn encode<P: FamilyEvent>(event: &Event<P>) -> Result<Vec<u8>, CodecError> {
         imported_source_time: event.imported_source_time,
         payload: &event.payload,
     })
-    .map_err(|e| CodecError::Unreadable(e.to_string()))
+    .map_err(unreadable)
+}
+
+/// Whether the event in `bytes` is one of `family`'s, by the kind its envelope names.
+pub(crate) fn is_of(bytes: &[u8], family: &str) -> serde_json::Result<bool> {
+    Ok(kind_of(bytes)?.starts_with(family))
+}
+
+fn kind_of(bytes: &[u8]) -> serde_json::Result<String> {
+    #[derive(serde::Deserialize)]
+    struct Named {
+        event_kind: String,
+    }
+    Ok(serde_json::from_slice::<Named>(bytes)?.event_kind)
 }
 
 /// **This family's events, out of a log that holds every family's.** A kind that starts
 /// with the family prefix is this family's and must decode; any other kind belongs to
 /// another reader and gives `None`.
 pub fn decode_own<P: FamilyEvent>(bytes: &[u8]) -> Result<Option<Event<P>>, CodecError> {
-    #[derive(serde::Deserialize)]
-    struct Named {
-        event_kind: String,
-    }
-    let named: Named =
-        serde_json::from_slice(bytes).map_err(|e| CodecError::Unreadable(e.to_string()))?;
-    if !named.event_kind.starts_with(P::FAMILY) {
+    if !is_of(bytes, P::FAMILY).map_err(unreadable)? {
         return Ok(None);
     }
-    let event: Event<P> =
-        serde_json::from_slice(bytes).map_err(|e| CodecError::Unreadable(e.to_string()))?;
+    decode(bytes).map(Some)
+}
+
+fn decode<P: FamilyEvent>(bytes: &[u8]) -> Result<Event<P>, CodecError> {
+    let event: Event<P> = serde_json::from_slice(bytes).map_err(unreadable)?;
     if event.meaning_version != MEANING_VERSION
         || event.event_kind != format!("{}{}", P::FAMILY, event.payload.kind())
     {
         return Err(CodecError::Unknown(event.event_kind, event.meaning_version));
     }
-    Ok(Some(event))
+    Ok(event)
 }
 
-/// The projection member carried by a family on the shared codec.
-pub fn decode_member(
-    bytes: &[u8],
-) -> Result<Option<jojobot_domain::log::projection::Member>, CodecError> {
-    use jojobot_domain::log::projection::Member;
-    if let Some(event) = decode_own::<jojobot_domain::log::mail::MailEvent>(bytes)? {
-        return Ok(Some(Member::Mail(event)));
-    }
-    Ok(decode_own::<jojobot_domain::log::sessions::SessionEvent>(bytes)?.map(Member::Sessions))
+fn unreadable(error: impl std::fmt::Display) -> CodecError {
+    CodecError::Unreadable(error.to_string())
+}
+
+/// **One member of a stored batch, read.**
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it is taken apart as soon as it is read, and none is kept"
+)]
+pub(crate) enum Stored {
+    Member(Member),
+    /// A claims event, or why it could not be read: its reader decides what that stops.
+    Claim(Result<Event<ClaimEvent>, String>),
+}
+
+/// **The one reader of every family's events.** The kind is read once and names the family,
+/// and that family's codec reads the event. A kind of no family this build knows is `None`.
+pub(crate) fn decode_stored(bytes: &[u8]) -> Result<Option<Stored>, CodecError> {
+    let kind = kind_of(bytes).map_err(unreadable)?;
+    let of = |family: &str| kind.starts_with(family);
+    Ok(Some(if of(teaching::FAMILY) {
+        Stored::Member(Member::Teaching(
+            teaching::decode(bytes).map_err(unreadable)?,
+        ))
+    } else if of(ledger::FAMILY) {
+        Stored::Member(Member::Ledger(ledger::decode(bytes).map_err(unreadable)?))
+    } else if of(MailEvent::FAMILY) {
+        Stored::Member(Member::Mail(decode(bytes)?))
+    } else if of(SessionEvent::FAMILY) {
+        Stored::Member(Member::Sessions(decode(bytes)?))
+    } else if of(claims::FAMILY) {
+        Stored::Claim(claims::decode(bytes).map_err(|e| e.to_string()))
+    } else {
+        return Ok(None);
+    }))
 }
 
 /// The member's own codec. The established families keep their existing wire forms.
-pub fn encode_member(
-    member: &jojobot_domain::log::projection::Member,
-) -> Result<Vec<u8>, CodecError> {
-    use jojobot_domain::log::projection::Member;
+pub fn encode_member(member: &Member) -> Result<Vec<u8>, CodecError> {
     match member {
-        Member::Teaching(event) => Ok(crate::teaching_log::codec::encode(event)),
-        Member::Ledger(event) => Ok(crate::ledger_log::codec::encode(event)),
+        Member::Teaching(event) => Ok(teaching::encode(event)),
+        Member::Ledger(event) => Ok(ledger::encode(event)),
         Member::Mail(event) => encode(event),
         Member::Sessions(event) => encode(event),
     }

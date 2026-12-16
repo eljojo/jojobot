@@ -13,7 +13,7 @@ use jojobot_domain::memory::types::DeclaredType;
 use sqlx::MySqlPool;
 
 use crate::claims_log::codec;
-use crate::ledger_log::READ_BOUND;
+use crate::replica::READ_BOUND;
 use crate::writer::{Writer, sql};
 
 /// What one call did.

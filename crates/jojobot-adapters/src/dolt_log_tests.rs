@@ -833,7 +833,7 @@ async fn one_slot_upgrade_boot() {
             .with_subscriber(subscriber)
             .await
             .unwrap();
-        assert_eq!(restored.position, expected_head);
+        assert_eq!(restored.replica.applied, expected_head);
         assert!(
             captured.text().contains("from_snapshot=true"),
             "{}",

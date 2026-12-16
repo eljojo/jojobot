@@ -29,7 +29,7 @@ fn agreement(prefix: &[MailEvent], batch: &[MailEvent], expected: Result<(), App
     };
     let before = live.mail.clone();
     let members: Vec<_> = batch.iter().cloned().map(member).collect();
-    let checked = match live.check_members(&members) {
+    let checked = match live.check_members(members.iter()) {
         Ok(()) => Ok(()),
         Err(projection::CheckError::Mail(error)) => Err(error),
         Err(other) => panic!("mail admission returned another family's error: {other}"),

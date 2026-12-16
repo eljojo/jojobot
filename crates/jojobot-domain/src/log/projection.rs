@@ -127,22 +127,25 @@ impl State {
     }
 
     /// Admission borrows each fallible family. Teaching interpretation is infallible.
-    pub fn check_members(&self, members: &[Member]) -> Result<(), CheckError> {
-        self.ledger.check(members.iter().filter_map(|member| {
+    pub fn check_members<'a>(
+        &self,
+        members: impl Iterator<Item = &'a Member> + Clone,
+    ) -> Result<(), CheckError> {
+        self.ledger.check(members.clone().filter_map(|member| {
             if let Member::Ledger(event) = member {
                 Some(event)
             } else {
                 None
             }
         }))?;
-        self.mail.check(members.iter().filter_map(|member| {
+        self.mail.check(members.clone().filter_map(|member| {
             if let Member::Mail(event) = member {
                 Some(&event.payload)
             } else {
                 None
             }
         }))?;
-        self.sessions.check(members.iter().filter_map(|member| {
+        self.sessions.check(members.filter_map(|member| {
             if let Member::Sessions(event) = member {
                 Some(&event.payload)
             } else {
@@ -218,7 +221,7 @@ mod tests {
         );
         assert!(
             matches!(
-                state.check_members(&[Member::Ledger(event)]),
+                state.check_members([Member::Ledger(event)].iter()),
                 Err(CheckError::Ledger(
                     crate::request::events::Unsealable::Spent
                 ))

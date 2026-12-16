@@ -39,11 +39,30 @@ fn a_post(to: &str) -> NewMessage {
     }
 }
 
+/// Where each batch of each delivery ends in the log.
+fn ends(deliveries: &[Vec<Change>]) -> Vec<Vec<u64>> {
+    let end = |change: &Change| match change {
+        Change::Appended(batch) => batch.range.last.0,
+        other => panic!("not an appended batch: {other:?}"),
+    };
+    deliveries
+        .iter()
+        .map(|changes| changes.iter().map(end).collect())
+        .collect()
+}
+
 fn change(position: u64) -> Change {
-    Change::Appended(jojobot_domain::log::Range {
+    let range = jojobot_domain::log::Range {
         first: jojobot_domain::log::Position(position),
         last: jojobot_domain::log::Position(position),
-    })
+    };
+    Change::Appended(Arc::new(crate::replica::StoredBatch::committed(
+        range,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        false,
+    )))
 }
 
 /// Each committed mail command publishes its applied range once. A command
@@ -93,7 +112,7 @@ async fn a_mail_write_is_delivered_once_as_its_applied_range() {
                 .iter()
                 .all(|batch| matches!(batch.as_slice(), [Change::Appended(_)]))
         );
-        assert_ne!(batches[0], batches[1]);
+        assert_ne!(ends(&batches[..1]), ends(&batches[1..2]));
     }
     world
         .mail
@@ -144,8 +163,8 @@ async fn a_write_whose_caller_stopped_waiting_is_still_published() {
     writer.drain().await;
 
     assert_eq!(
-        *seen.0.lock().expect("batches"),
-        vec![vec![change(7)]],
+        ends(&seen.0.lock().expect("batches")),
+        vec![vec![7]],
         "the write finished and was published without its caller"
     );
 }
@@ -204,8 +223,8 @@ async fn a_subscriber_panic_leaves_the_committed_write_answered_and_is_counted()
     let inner = writer.clone();
     writer.run(async move { inner.publish(change(2)) }).await;
     assert_eq!(
-        *seen.0.lock().expect("batches"),
-        vec![vec![change(1)], vec![change(2)]],
+        ends(&seen.0.lock().expect("batches")),
+        vec![vec![1], vec![2]],
         "a subscriber after the panicking one was told both writes, and the writer served the next write"
     );
 }
@@ -239,10 +258,7 @@ async fn a_change_recorded_by_a_job_that_panicked_rides_out_with_the_next_delive
 
     let inner = writer.clone();
     writer.run(async move { inner.publish(change(2)) }).await;
-    assert_eq!(
-        *seen.0.lock().expect("batches"),
-        vec![vec![change(1), change(2)]]
-    );
+    assert_eq!(ends(&seen.0.lock().expect("batches")), vec![vec![1, 2]]);
 }
 
 /// **The writer runs one job at a time.** The index counts changes as a run
@@ -304,10 +320,10 @@ struct Suspending(Arc<Mutex<Vec<String>>>);
 #[async_trait]
 impl Subscriber for Suspending {
     async fn changed(&self, changes: &[Change]) {
-        let Some(Change::Appended(range)) = changes.first() else {
+        let Some(Change::Appended(batch)) = changes.first() else {
             return;
         };
-        let n = range.last.0;
+        let n = batch.range.last.0;
         self.0.lock().expect("log").push(format!("start {n}"));
         for _ in 0..5 {
             tokio::task::yield_now().await;

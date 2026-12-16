@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 const MEANING_VERSION: u32 = 1;
 /// What every kind of this family starts with.
-const FAMILY: &str = "Teaching";
+pub(crate) const FAMILY: &str = "Teaching";
 const RECORDED: &str = "TeachingRecorded";
 const CLEARED: &str = "TeachingCleared";
 
@@ -64,13 +64,9 @@ pub fn encode(event: &TeachingEvent) -> Vec<u8> {
 /// [`FAMILY`] is teaching's and must decode (an unknown one is an error, never
 /// skipped); any other kind belongs to another family's reader and gives `None`.
 pub fn decode_own(bytes: &[u8]) -> Result<Option<TeachingEvent>, DecodeError> {
-    #[derive(Deserialize)]
-    struct Named {
-        event_kind: String,
-    }
-    let named: Named =
-        serde_json::from_slice(bytes).map_err(|e| DecodeError::Unreadable(e.to_string()))?;
-    if !named.event_kind.starts_with(FAMILY) {
+    if !crate::family_codec::is_of(bytes, FAMILY)
+        .map_err(|e| DecodeError::Unreadable(e.to_string()))?
+    {
         return Ok(None);
     }
     decode(bytes).map(Some)

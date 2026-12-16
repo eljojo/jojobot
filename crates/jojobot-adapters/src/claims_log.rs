@@ -8,14 +8,12 @@
 use jojobot_domain::log::claims::{ClaimEvent, State};
 use jojobot_domain::log::{Event, Position};
 
+use crate::replica::{Replica, StoredBatch};
+
 pub mod codec;
 
 #[cfg(test)]
 mod codec_tests;
-
-/// The batches one tail read returns, in the independent replay a test builds.
-#[cfg(test)]
-const READ_BOUND: usize = 256;
 
 /// **Apply an event that sits at `position` in the log.**
 pub(crate) fn apply(state: &mut State, event: &Event<ClaimEvent>, position: Position) {
@@ -45,7 +43,7 @@ pub(crate) async fn replayed_from(log: &dyn jojobot_domain::log::LogStore) -> St
     let mut head = Position(0);
     loop {
         let batches = log
-            .read_from(head, READ_BOUND)
+            .read_from(head, crate::replica::READ_BOUND)
             .await
             .expect("the durable batches read");
         if batches.is_empty() {
@@ -82,15 +80,11 @@ pub async fn stored_state(pool: &sqlx::MySqlPool) -> Result<State, String> {
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())?;
-    let mut state = State::default();
+    let mut replica = Replica::empty();
     for payload in payloads {
         let batch = crate::dolt_log::DoltLog::decode_stored(&payload).map_err(|e| e.to_string())?;
-        for (index, member) in batch.members().iter().enumerate() {
-            if let Some(event) = codec::decode_own(member).map_err(|e| e.to_string())? {
-                state.apply_at(&event, Position(batch.range().first.0 + index as u64));
-                state.intern_every_kind();
-            }
-        }
+        let batch = StoredBatch::read(&batch).map_err(|e| e.to_string())?;
+        replica.apply_claims(&batch)?;
     }
-    Ok(state)
+    Ok(replica.projection.claims)
 }

@@ -19,6 +19,7 @@ use jojobot_domain::teaching::{TeachingError, Teachings};
 use std::collections::BTreeSet;
 use tokio::sync::Mutex;
 
+use crate::replica::READ_BOUND;
 use crate::writer::Writer;
 
 use crate::writer_log::WriterLog;
@@ -90,7 +91,6 @@ mod witness_tests;
 mod writer_log_tests;
 
 const REPRESENTATION_VERSION: u32 = 1;
-const READ_BOUND: usize = 256;
 /// Eager recovery after an unknown append: this many tail reads, waiting twice
 /// as long before each as before the one ahead of it.
 const RECOVERY_ATTEMPTS: u32 = 4;
@@ -231,7 +231,10 @@ impl LoggedTeachings {
                     let booted = crate::log_snapshot::boot(this.log.as_ref())
                         .await
                         .map_err(refused)?;
-                    (Arc::unwrap_or_clone(booted.state.teaching), booted.position)
+                    (
+                        Arc::unwrap_or_clone(booted.replica.projection.teaching),
+                        booted.replica.applied,
+                    )
                 }
             };
             held.state = state;

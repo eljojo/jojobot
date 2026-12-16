@@ -1,39 +1,25 @@
 //! One snapshot of every log-owned projection, followed by complete tail batches.
 //! The family interpreters and codecs are the same ones ordinary writes use.
 
-use jojobot_domain::log::projection::{Member, State};
-use jojobot_domain::log::{LogError, LogStore, Position, SealedBatch, ValidatedSnapshot, Validity};
+use jojobot_domain::log::projection::State;
+use jojobot_domain::log::{LogError, LogStore, Position, ValidatedSnapshot, Validity};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 use crate::ledger_seam::Seam;
-use crate::{ledger_log::codec as ledger, teaching_log::codec as teaching};
+use crate::replica::{READ_BOUND, Replica, StoredBatch};
 
 include!(concat!(env!("OUT_DIR"), "/snapshot_shape.rs"));
 
 const FORMAT: u32 = 1;
-const READ_BOUND: usize = 256;
 
 /// The process-wide count tests and foreign-shape boot tests share this lock.
 #[cfg(test)]
 pub(crate) static FINGERPRINT_SKIPS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub struct Boot {
-    pub state: State,
-    pub position: Position,
+    pub replica: Replica,
     batch_checksum: [u8; 32],
-    /// **The position of the last batch whose claims members `state.claims` applied.** It
-    /// follows `position` while every claims member reads. A claims member this build cannot
-    /// read (a declaration naming a kind the set does not hold yet) stops it, and
-    /// `claims_unreadable` says why: the ledgers and the teaching go on, the claims State
-    /// stays at the last batch it could read whole.
-    pub claims_applied: Position,
-    /// Why the claims State stopped behind the log, while it is behind.
-    pub claims_unreadable: Option<String>,
-    /// **The replay met the batch of the claims import**, by the id its batch carries. A State
-    /// restored from a snapshot says the same through its `ImportCompleted` event, so the seam
-    /// reads both.
-    pub claims_import_batch: bool,
     /// What the boot did, for its line and for a case that reads it.
     pub report: BootReport,
 }
@@ -42,12 +28,8 @@ impl Boot {
     /// The boot of a log with no history: an empty State at position zero.
     fn empty() -> Self {
         Boot {
-            state: State::default(),
-            position: Position(0),
+            replica: Replica::empty(),
             batch_checksum: [0; 32],
-            claims_applied: Position(0),
-            claims_unreadable: None,
-            claims_import_batch: false,
             report: BootReport::default(),
         }
     }
@@ -260,12 +242,8 @@ async fn restored(log: &dyn LogStore, validity: &Validity) -> Result<Result<Boot
         return Ok(Err(Skip::Unreadable));
     };
     Ok(Ok(Boot {
-        state,
-        position: snapshot.covered_position,
+        replica: Replica::at(state, snapshot.covered_position),
         batch_checksum: snapshot.batch_checksum,
-        claims_applied: snapshot.covered_position,
-        claims_unreadable: None,
-        claims_import_batch: false,
         report: BootReport {
             from_snapshot: true,
             restored_at: snapshot.covered_position.0,
@@ -275,67 +253,6 @@ async fn restored(log: &dyn LogStore, validity: &Validity) -> Result<Result<Boot
             tail_batches: 0,
         },
     }))
-}
-
-/// **Apply one batch to the boot's State.** A teaching or ledger member that cannot be read
-/// fails the boot. A claims member that cannot be read does not: the claims are applied from
-/// the batch whole or not at all, and the first batch with one the build cannot read stops them
-/// there and says why, as the ledger seam always has, so the ledgers and the teaching go on.
-fn apply(boot: &mut Boot, batch: &SealedBatch) -> Result<(), LogError> {
-    if batch
-        .header()
-        .batch_id
-        .0
-        .starts_with(crate::ledger_seam::CLAIMS_IMPORT_PREFIX)
-    {
-        boot.claims_import_batch = true;
-    }
-    let mut claims = Vec::new();
-    let mut unreadable_claim = None;
-    for (index, bytes) in batch.members().iter().enumerate() {
-        let member = if let Some(event) = teaching::decode_own(bytes).map_err(unreadable)? {
-            Member::Teaching(event)
-        } else if let Some(event) = ledger::decode_own(bytes).map_err(unreadable)? {
-            Member::Ledger(event)
-        } else if let Some(member) =
-            crate::family_codec::decode_member(bytes).map_err(unreadable)?
-        {
-            member
-        } else {
-            match crate::claims_log::codec::decode_own(bytes) {
-                // **A claims event sits at its batch's first position plus its place in the
-                // batch**, the position every entry of the State that keeps one is given.
-                Ok(Some(claim)) => {
-                    claims.push((Position(batch.range().first.0 + index as u64), claim))
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    unreadable_claim.get_or_insert_with(|| error.to_string());
-                }
-            }
-            continue;
-        };
-        boot.state
-            .apply(&member, Position(batch.range().first.0 + index as u64))
-            .map_err(unreadable)?;
-    }
-    if boot.claims_unreadable.is_none() {
-        match unreadable_claim {
-            None => {
-                for (position, claim) in &claims {
-                    crate::claims_log::apply(&mut boot.state.claims, claim, *position);
-                }
-                boot.claims_applied = batch.range().last;
-            }
-            Some(why) => {
-                boot.claims_unreadable = Some(format!(
-                    "the batch ending at {}: {why}",
-                    batch.range().last.0
-                ));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Restore a compatible whole State, or replay from zero when it is disposable.
@@ -353,13 +270,13 @@ pub async fn boot(log: &dyn LogStore) -> Result<Boot, LogError> {
             (Boot::empty(), false)
         }
     };
-    let (restored_at, loaded_ms) = (boot.position, began.elapsed().as_millis() as u64);
+    let (restored_at, loaded_ms) = (boot.replica.applied, began.elapsed().as_millis() as u64);
     let mut tail_batches = 0u64;
     loop {
-        let batches = log.read_from(boot.position, READ_BOUND).await?;
+        let batches = log.read_from(boot.replica.applied, READ_BOUND).await?;
         if batches.is_empty() {
             if let Some(skip) = skip_to_report {
-                skipped(skip, boot.position == Position(0));
+                skipped(skip, boot.replica.applied == Position(0));
             }
             boot.report.tail_batches = tail_batches;
             tracing::info!(
@@ -369,16 +286,19 @@ pub async fn boot(log: &dyn LogStore) -> Result<Boot, LogError> {
                 snapshot_bytes = boot.report.snapshot_bytes,
                 snapshot_decode_ms = boot.report.decode_ms,
                 tail_batches,
-                head = boot.position.0,
+                head = boot.replica.applied.0,
                 total_ms = began.elapsed().as_millis() as u64,
                 "event log boot"
             );
             // A State whose claims stopped at a member this build cannot read is not
             // published as the State of the whole log.
-            if !from_snapshot && boot.position != Position(0) && boot.claims_unreadable.is_none() {
-                let (position, checksum) = (boot.position, boot.batch_checksum);
+            if !from_snapshot
+                && boot.replica.applied != Position(0)
+                && boot.replica.claims_unreadable.is_none()
+            {
+                let (position, checksum) = (boot.replica.applied, boot.batch_checksum);
                 let now = jiff::Timestamp::now();
-                let published = match serde_json::to_vec(&boot.state) {
+                let published = match serde_json::to_vec(&boot.replica.projection) {
                     Ok(blob) => publish(log, validity, blob, position, checksum, now).await,
                     Err(error) => Err(unreadable(error)),
                 };
@@ -392,8 +312,8 @@ pub async fn boot(log: &dyn LogStore) -> Result<Boot, LogError> {
             return Ok(boot);
         }
         for batch in batches {
-            apply(&mut boot, &batch)?;
-            boot.position = batch.range().last;
+            let read = StoredBatch::read(&batch).map_err(unreadable)?;
+            boot.replica.apply(&read).map_err(unreadable)?;
             boot.batch_checksum = batch.header().checksum;
             tail_batches += 1;
         }

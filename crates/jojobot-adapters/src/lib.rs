@@ -23,6 +23,7 @@ pub mod log_snapshot;
 pub mod mail_import;
 pub mod nudge;
 pub mod observe;
+pub mod replica;
 pub mod search;
 pub mod served_state;
 pub mod session_import;

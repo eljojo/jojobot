@@ -379,7 +379,7 @@ async fn the_seam_lends_a_served_read_the_state_while_it_is_behind() {
         (false, false),
         "no import is in the log"
     );
-    opened.seam.lock_mut("repair").0.claims_import = true;
+    opened.seam.lock_mut("repair").0.replica.claims_import = true;
     opened.seam.lock_mut("repair").0.behind = true;
     assert_eq!(
         lend(&opened.seam),

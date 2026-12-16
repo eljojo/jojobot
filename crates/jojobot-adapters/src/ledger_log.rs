@@ -12,7 +12,6 @@ pub mod codec;
 mod tests;
 
 pub(crate) const REPRESENTATION_VERSION: u32 = 1;
-pub(crate) const READ_BOUND: usize = 256;
 
 /// Why the ledger could not take or serve a batch.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -51,10 +50,6 @@ pub(crate) fn refused(error: LogError) -> LedgerError {
         LogError::Refused(reason) => LedgerError::Refused(reason),
         other => LedgerError::Store(other.to_string()),
     }
-}
-
-pub(crate) fn unreadable(error: codec::DecodeError) -> LedgerError {
-    LedgerError::Store(error.to_string())
 }
 
 /// **Every ledger event the log holds, oldest first**, read from the stored batches

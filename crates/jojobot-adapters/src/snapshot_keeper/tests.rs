@@ -333,8 +333,8 @@ async fn the_shutdown_snapshot_is_the_writers_last_act() {
             .is_empty()
     );
     let boot = crate::log_snapshot::boot(&log).await.unwrap();
-    assert_eq!(boot.position, head);
-    assert_eq!(boot.state.teaching.history().len(), 3);
+    assert_eq!(boot.replica.applied, head);
+    assert_eq!(boot.replica.projection.teaching.history().len(), 3);
 }
 
 /// **Admission closes when the final operation is queued, not when it starts.**
@@ -472,7 +472,7 @@ async fn publications_cover_a_full_replay_and_the_writers_orderly_stop() {
     let log = Publications::default();
     let head = append(&log.log, "alpha", 2).await;
     let boot = crate::log_snapshot::boot(&log).await.unwrap();
-    assert_eq!(boot.position, head);
+    assert_eq!(boot.replica.applied, head);
     assert_eq!(log.count(), 1, "the full replay publishes once");
     let restored = crate::log_snapshot::boot(&log).await.unwrap();
     assert_eq!(log.count(), 1, "a restored boot does not publish");
@@ -547,13 +547,14 @@ async fn a_snapshot_of_the_served_state_reads_no_batch_and_holds_every_family() 
     assert!(boot.report.from_snapshot);
     assert_eq!(boot.report.tail_batches, 0);
     assert!(
-        boot.state
+        boot.replica
+            .projection
             .teaching
             .has_contact(&RunId("homer-0".into()), "claims"),
         "the snapshot lost the teaching family"
     );
     assert!(
-        boot.state.ledger_seen,
+        boot.replica.projection.ledger_seen,
         "the snapshot does not say the log holds a ledger event"
     );
 }
@@ -608,9 +609,9 @@ async fn the_served_state_is_the_state_a_replay_of_the_log_builds() {
         !replayed.report.from_snapshot,
         "the control is a full replay"
     );
-    assert_eq!(covered, replayed.position);
+    assert_eq!(covered, replayed.replica.applied);
     let served: serde_json::Value = serde_json::from_slice(&blob).unwrap();
-    let replayed = serde_json::to_value(&replayed.state).unwrap();
+    let replayed = serde_json::to_value(&replayed.replica.projection).unwrap();
     let differing: Vec<_> = [
         "teaching",
         "ledger",
