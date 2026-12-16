@@ -979,8 +979,10 @@ impl State {
 
     /// **How many things sit under `parent`**: its direct children that stand, those
     /// archived, and every thing that stands anywhere below it. An archived child hides
-    /// what sits under it, and parents that loop are walked once. `projected` is how
-    /// many live rows the State does not hold sit directly under each thing.
+    /// what sits under it, and parents that loop are walked once. Nothing sits under a
+    /// handle whose thing was folded away: the fold moved its children to the survivor.
+    /// `projected` is how many live rows the State does not hold sit directly under each
+    /// thing.
     pub(crate) fn child_counts(
         &self,
         parent: &EntityId,
@@ -992,7 +994,10 @@ impl State {
             archived: 0,
             subtree: 0,
         };
-        let Some(root) = self.resolve(parent.as_str()) else {
+        let Some(root) = self
+            .resolve(parent.as_str())
+            .filter(|root| self.own_handle_str(root) == Some(parent.as_str()))
+        else {
             return counts;
         };
         let mut seen = BTreeSet::from([root]);

@@ -103,6 +103,7 @@ fn what_sits_under_a_thing_is_counted_live_archived_and_whole() {
         ("work:sigma", Some("project:atlas"), false),
         ("work:delta", Some("work:sigma"), false),
         ("work:kappa", Some("work:delta"), false),
+        ("work:lambda", Some("work:kappa"), false),
         ("work:omega", Some("work:sigma"), true),
         ("work:rho", Some("work:omega"), false),
         ("work:tau", Some("work:sigma"), false),
@@ -125,10 +126,11 @@ fn what_sits_under_a_thing_is_counted_live_archived_and_whole() {
     };
     let none = HashMap::new();
     for (handle, want) in [
-        ("project:atlas", (1, 0, 3)),
-        ("work:sigma", (1, 1, 2)),
-        ("work:delta", (1, 0, 1)),
-        ("work:kappa", (0, 0, 0)),
+        ("project:atlas", (1, 0, 4)),
+        ("work:sigma", (1, 1, 3)),
+        ("work:delta", (1, 0, 2)),
+        ("work:kappa", (1, 0, 1)),
+        ("work:tau", (0, 0, 0)),
         ("work:eta", (1, 0, 2)),
         ("work:theta", (2, 0, 2)),
         ("work:zeta", (0, 0, 0)),
@@ -136,10 +138,10 @@ fn what_sits_under_a_thing_is_counted_live_archived_and_whole() {
         assert_eq!(counts(handle, &none), want, "{handle}");
     }
     let joined = HashMap::from([(&delta, 2)]);
-    assert_eq!(counts("work:delta", &joined), (3, 0, 3), "its own rows");
+    assert_eq!(counts("work:delta", &joined), (3, 0, 4), "its own rows");
     assert_eq!(
         counts("project:atlas", &joined),
-        (1, 0, 5),
+        (1, 0, 6),
         "and from above"
     );
 }

@@ -163,8 +163,39 @@ async fn a_number_through_a_merged_collection_is_the_member_the_survivor_holds()
     }
 }
 
+/// **A handle folded away counts no children**: they sit under the survivor now, and the
+/// answer about the folded handle says it merged. The control is the survivor's own read,
+/// which counts the child.
+#[tokio::test]
+async fn a_handle_folded_away_counts_none_of_its_survivors_children() {
+    let handler = handler();
+    for handle in ["project:sigma", "project:tau"] {
+        ensure(&handler, handle).await;
+    }
+    let child = json!({"kind": "work", "handle": "kappa", "name": "kappa",
+        "source": "test-fixture", "parent": "project:sigma"});
+    let Parameters(child) = args(&handler, child);
+    add_fixture(&handler, child).await;
+    let merged = args(
+        &handler,
+        json!({"duplicate": "project:tau", "survivor": "project:sigma"}),
+    );
+    let merged = json_of(&handler.merge_entities(merged).await.expect("merge answers"));
+    assert_ne!(merged["status"], "blocked", "{merged}");
+    let mut read = Vec::new();
+    for handle in ["project:sigma", "project:tau"] {
+        let asked = args(&handler, json!({"subject": handle}));
+        let answer = json_of(&handler.recall(asked).await.expect("recall answers"));
+        read.push(answer["objects"][0].clone());
+    }
+    assert_eq!(read[0]["children"]["count"], 1, "{}", read[0]);
+    assert_eq!(read[1]["status"], "merged", "{}", read[1]);
+    assert!(read[1].get("children").is_none(), "{}", read[1]);
+}
+
 /// **Finding the thing or the parent a read names lists nothing**, here by a name it
-/// wore. A read of one thing lists every thing once, for its answer. A read of one kind lists that kind alone.
+/// wore. A read of one thing lists every thing once, for its answer. A read of one kind
+/// lists that kind alone.
 #[tokio::test]
 async fn a_read_of_a_named_thing_lists_no_second_time_to_find_it() {
     use jojobot_domain::memory::graph::{GraphQuery, Selection, walk_in_window};
