@@ -827,6 +827,12 @@ impl FullTextIndex {
             != 0
     }
 
+    /// Whether the mail half has had a whole board read: until it has, a refresh
+    /// makes the attempt again.
+    pub(crate) fn mail_is_loaded(&self) -> bool {
+        self.mail_loaded.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Whether the memory half has had its whole-corpus fill: until it has, a
     /// refresh makes the attempt again.
     pub(crate) fn memory_is_loaded(&self) -> bool {

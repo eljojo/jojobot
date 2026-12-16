@@ -10,6 +10,7 @@ async fn room() -> Jojobot {
     let index = memory.index();
     let boxes = served.mail.clone();
     let mail = Arc::new(IndexedMailboxes::new(boxes.clone(), index.clone()));
+    mail.subscribe();
     let handler = Jojobot::new(
         served.ports(),
         Arc::new(Retrieval::new(index, vec![memory, mail])),

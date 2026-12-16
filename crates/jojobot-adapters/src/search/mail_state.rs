@@ -174,11 +174,7 @@ impl Board {
     async fn current(&self) {
         let before = self.reads();
         self.projection.refresh().await;
-        assert_eq!(
-            self.reads() - before,
-            1,
-            "only the position is read; the board is already held"
-        );
+        assert_eq!(self.reads() - before, 0, "the board is already held");
     }
     async fn person_box(&self) {
         self.mail
@@ -227,6 +223,7 @@ async fn a_board_read_that_began_after_a_failure_clears_it() {
     board.post("the damper is hand-cut").await;
     board.loaded();
     board.reads.down.store(true, Ordering::SeqCst);
+    board.index.mail_refresh_failed();
     board.projection.refresh().await;
     board.stale();
     board.reads.down.store(false, Ordering::SeqCst);
@@ -335,36 +332,11 @@ async fn a_delivery_reads_the_boxes_once_however_many_messages_it_carries() {
         .written()
         .unwrap();
     assert_eq!(delivered.messages.len(), 5);
-    assert_eq!(
-        board.reads() - before,
-        3,
-        "one box read, one batch read and the final position"
-    );
+    assert_eq!(board.reads() - before, 2, "one box read and one batch read");
     for word in ["kiln", "glaze", "anvil", "ledger", "orchard"] {
         assert_eq!(board.hits(word)[0].state, MessageState::Read);
     }
     board.current().await;
-}
-#[tokio::test]
-async fn a_refresh_with_no_write_reads_only_the_position_and_a_write_makes_it_read() {
-    let board = Board::new(false).await;
-    board.current().await;
-    board.post("the glaze is mixed").await;
-    let before = board.reads();
-    board.projection.refresh().await;
-    assert!(
-        board.reads() - before > 1,
-        "the missed publication requires a board read"
-    );
-    assert_eq!(board.hits("glaze").len(), 1);
-    board.current().await;
-    board.index.names_changed();
-    let before = board.reads();
-    board.projection.refresh().await;
-    assert!(
-        board.reads() - before > 1,
-        "a name change requires rendering the board again"
-    );
 }
 #[tokio::test]
 async fn a_delivery_a_read_and_a_retirement_leave_the_next_refresh_only_the_position() {
@@ -653,7 +625,7 @@ async fn a_message_indexed_by_a_publication_is_evicted_when_quarantined() {
 }
 #[tokio::test]
 async fn a_search_leaves_every_message_state_as_it_found_it() {
-    let board = Board::new(false).await;
+    let board = Board::new(true).await;
     board.post("the kiln is relined").await;
     board.post("the damper is hand-cut").await;
     let before = board.mail.list_mailboxes().await.unwrap();
@@ -667,33 +639,6 @@ async fn a_search_leaves_every_message_state_as_it_found_it() {
         1
     );
     assert_eq!(board.mail.list_mailboxes().await.unwrap(), before);
-}
-#[tokio::test]
-async fn mail_coverage_stops_claiming_loaded_when_the_read_cannot_reach_the_state() {
-    let board = Board::new(false).await;
-    board.post("the kiln is relined").await;
-    board.projection.rebuild().await.unwrap();
-    let search = Retrieval::new(board.index.clone(), vec![board.projection.clone()]);
-    board.reads.down.store(true, Ordering::SeqCst);
-    assert_eq!(
-        search
-            .search(&mail_fixtures::asking_everywhere("kiln"))
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-    board.stale();
-    board.reads.down.store(false, Ordering::SeqCst);
-    assert_eq!(
-        search
-            .search(&mail_fixtures::asking_everywhere("kiln"))
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
-    board.loaded();
 }
 #[tokio::test]
 async fn a_rebuild_loads_the_board_and_a_blocked_post_indexes_nothing() {
@@ -714,4 +659,40 @@ async fn a_rebuild_loads_the_board_and_a_blocked_post_indexes_nothing() {
     ));
     assert!(board.hits("blockedneedle").is_empty());
     assert_eq!(board.hits("started").len(), 1);
+}
+
+/// **A rename re-reads only the messages that mention the renamed thing.** The hit
+/// serves the handle the thing wears now, and the next search reads no board.
+#[tokio::test]
+async fn a_rename_then_a_search_reads_no_whole_board_and_serves_the_new_handle() {
+    let board = Board::new(true).await;
+    board.post("the kiln is for @person:milhouse").await;
+    board.post("the glaze is mixed").await;
+    board
+        ._world
+        .writes
+        .rename_entity(
+            &EntityId("person:milhouse".into()),
+            &EntityId("person:nelson".into()),
+            None,
+            jiff::civil::date(2026, 7, 2),
+            jojobot_domain::memory::Override::none(),
+            None,
+        )
+        .await
+        .unwrap()
+        .written()
+        .unwrap();
+    let kiln = board.hits("kiln");
+    assert_eq!(kiln.len(), 1);
+    assert!(kiln[0].body.contains("@person:nelson"), "{}", kiln[0].body);
+    assert_eq!(board.hits("glaze").len(), 1);
+    let before = board.reads();
+    board.projection.refresh().await;
+    assert_eq!(
+        board.reads() - before,
+        0,
+        "a search after a rename read the board"
+    );
+    board.loaded();
 }

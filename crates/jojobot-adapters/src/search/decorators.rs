@@ -381,49 +381,36 @@ pub struct IndexedMailboxes {
     writer: crate::writer::Writer,
     inner: Arc<jojobot_domain::log::mail::Mail>,
     index: Arc<FullTextIndex>,
-    /// **The port's change count when the index last held the whole board**,
-    /// or `NOT_SEEN`. A refresh that finds the same count and no failure on
-    /// record has nothing to read: every change to mail goes through the port.
-    /// [`IndexedMailboxes::publish`] is the only writer of it.
-    board_seen_at: Arc<std::sync::atomic::AtomicU64>,
-    /// **The naming epoch at that read.** A mention in a message is served as the
-    /// handle a thing wears now, so a rename changes the text the index should
-    /// hold without a single write to mail.
-    board_seen_epoch: Arc<std::sync::atomic::AtomicU64>,
     /// **The one strong owner of the subscriber** that the writer's publication
     /// holds weakly, shared by every clone. Empty until `subscribe`.
     delivery: Arc<std::sync::OnceLock<Arc<IndexedMailboxes>>>,
 }
 
-/// The value of [`IndexedMailboxes::board_seen_at`] before a board read landed.
-const NOT_SEEN: u64 = u64::MAX;
-
 impl IndexedMailboxes {
     /// Wrap a store, writing into the index the Memory half already uses. **One
     /// index, not two** — that is what makes one ranked list possible at all.
     ///
-    /// **A published change holds the index's mail order from its first re-read
-    /// to the count it publishes; a board read holds it from the count it
-    /// captures to its publication.** So no index write is older than a count
-    /// published after it, and no board copy is older than a change that a later
-    /// count covers. The order is the index's, so two decorators over one index
-    /// share it. A search that finds the count current takes no part in it.
+    /// **A published change holds the index's mail order through its re-read and
+    /// ingest; a board read holds it through its read and ingest.** So a board copy
+    /// never lands over a change re-read after it. The order is the index's, so two
+    /// decorators over one index share it. A search that finds the half loaded
+    /// takes no part in it.
     pub fn new(inner: Arc<jojobot_domain::log::mail::Mail>, index: Arc<FullTextIndex>) -> Self {
         IndexedMailboxes {
             writer: index.owner(),
             inner,
             index,
-            board_seen_at: Arc::new(std::sync::atomic::AtomicU64::new(NOT_SEEN)),
-            board_seen_epoch: Arc::new(std::sync::atomic::AtomicU64::new(NOT_SEEN)),
             delivery: Arc::new(std::sync::OnceLock::new()),
         }
     }
 
-    /// Read every change the writer publishes, from now on. **The subscriber
-    /// holds the writer, so the writer must not hold it:** the publication gets
-    /// a weak handle and every clone of this index shares the one owner, which
-    /// lives exactly as long as they do. The subscriber's own `delivery` is
-    /// empty: it owns nothing of itself. A second call changes nothing.
+    /// Read every change the writer publishes, from now on. **A search reads no
+    /// board to catch up a change this missed**, as the memory half reads none, so
+    /// a server subscribes before its first write. **The subscriber holds the
+    /// writer, so the writer must not hold it:** the publication gets a weak handle
+    /// and every clone of this index shares the one owner, which lives exactly as
+    /// long as they do. The subscriber's own `delivery` is empty: it owns nothing
+    /// of itself. A second call changes nothing.
     pub fn subscribe(&self) {
         if self.delivery.get().is_some() {
             return;
@@ -448,13 +435,10 @@ impl IndexedMailboxes {
         // Before the read, never after — the point has to predate the board
         // read it will be handed back with.
         let began = self.index.reading_begins();
-        let changes = self.inner.changes();
-        let epoch = self.index.names_epoch();
         let messages = self.indexable_board().await?;
         self.index
             .ingest_mail_changes(&messages, began)
             .map_err(indexing)?;
-        self.publish(changes, Some(epoch));
         Ok(messages.len())
     }
 
@@ -498,11 +482,7 @@ impl IndexedMailboxes {
             .collect())
     }
 
-    async fn absorb(
-        &self,
-        ids: &[jojobot_domain::mailbox::MessageId],
-        range: jojobot_domain::log::Range,
-    ) {
+    async fn absorb(&self, ids: &[jojobot_domain::mailbox::MessageId]) {
         let indexed = async {
             let public = self.public_boxes().await?;
             let changed = self.inner.messages_by_id(ids).await?;
@@ -516,52 +496,56 @@ impl IndexedMailboxes {
             Ok(())
         }
         .await;
-        self.settle(Some(range.first.0 - 1), range.last.0, indexed);
+        self.settle(indexed);
     }
 
-    /// **The one place the count of the board the index holds is published.**
-    /// The refresh, the rebuild and the re-read of a published change
-    /// all end here, and each holds the index's mail order when it does. `epoch` is
-    /// given by the readers of the whole board, which are the only ones that
-    /// know the names they read under.
-    fn publish(&self, count: Option<u64>, epoch: Option<u64>) {
-        if let Some(epoch) = epoch {
-            self.board_seen_epoch
-                .store(epoch, std::sync::atomic::Ordering::SeqCst);
-        }
-        self.board_seen_at.store(
-            count.unwrap_or(NOT_SEEN),
-            std::sync::atomic::Ordering::SeqCst,
-        );
+    /// **The messages the index holds that mention one of `touched`**, read from what
+    /// the index holds: each mention there is the handle its thing wore when the
+    /// message was last read, so a handle the thing gave up still names it. `None`
+    /// when the State cannot be read.
+    fn mentioning(&self, touched: &[EntityId]) -> Option<Vec<jojobot_domain::mailbox::MessageId>> {
+        let held = self
+            .index
+            .messages
+            .read()
+            .expect("mail mirror poisoned")
+            .clone();
+        let mut found = Vec::new();
+        let lent = self.writer.family_port().lend(&mut |view| {
+            let claims = view.claims;
+            let kinds = claims.kind_set();
+            let wanted: std::collections::BTreeSet<_> = touched
+                .iter()
+                .filter_map(|handle| claims.resolve(&handle.0))
+                .collect();
+            let names = |text: &str| {
+                jojobot_domain::memory::mention::followable(&kinds, text)
+                    .into_iter()
+                    .filter_map(|(_, handle)| claims.wearer_of(&handle.0))
+                    .any(|object| wanted.contains(claims.survivor(object)))
+            };
+            found = held
+                .iter()
+                .filter(|message| {
+                    names(&message.body)
+                        || message.subject.as_deref().is_some_and(names)
+                        || message.notes.as_deref().is_some_and(names)
+                })
+                .map(|message| message.id.clone())
+                .collect();
+        });
+        lent.then_some(found)
     }
 
-    /// **Whether the index holds the board as of the port's count now**, with no
-    /// failure on record and under the names it was read in.
-    fn board_held(&self) -> bool {
-        let Some(changes) = self.inner.changes() else {
-            return false;
-        };
-        !self.index.mail_refresh_pending()
-            && self.board_seen_at.load(std::sync::atomic::Ordering::SeqCst) == changes
-            && self
-                .board_seen_epoch
-                .load(std::sync::atomic::Ordering::SeqCst)
-                == self.index.names_epoch()
-    }
-
-    /// **End the re-read of a published change.** Called with
-    /// the index's mail order held. The count moves to the State's only when the index
-    /// held the whole board before the write and the write is the only change the
-    /// State has counted since (`before` was read under the same hold). Any other
-    /// state leaves the count where it is, and the next refresh reads the board.
+    /// **End the re-read of a published change.**
     ///
     /// **A failure of the index is not the write failing.** The State took the
     /// change; what could not be done is putting it in a projection. A subscriber
     /// that failed its caller would tell it nothing was written, and a caller who
     /// obeys posts the message twice or never marks a delivery it already holds.
-    /// So the write stands, and the index is marked behind, which makes mail search say so on every answer until a board
-    /// read lands. The count stays where it is.
-    fn settle(&self, before: Option<u64>, position: u64, indexed: Result<(), MailboxError>) {
+    /// So the write stands, and the index is marked behind, which makes mail search
+    /// say so on every answer until a board read lands.
+    fn settle(&self, indexed: Result<(), MailboxError>) {
         if let Err(e) = indexed {
             self.index.mail_refresh_failed();
             tracing::warn!(
@@ -571,13 +555,6 @@ impl IndexedMailboxes {
                  itself stale until a board read lands. The verb itself landed; the mailbox \
                  verbs are unaffected."
             );
-            return;
-        }
-        if let (Some(before), Some(now)) = (before, self.inner.changes())
-            && now == position
-            && self.board_seen_at.load(std::sync::atomic::Ordering::SeqCst) == before
-        {
-            self.publish(Some(now), None);
         }
     }
 }
@@ -674,9 +651,10 @@ impl Refresh for IndexedRuns {
     }
 }
 
-/// TEMPORARY(9.4) `q-94-search-mail-refresh-like-memory` the mail refresh. A read-path catch-up, not
-/// a write reaction: it reads the whole board before every search, until the mail half fills only when
-/// it is not loaded or a fill is owed, as the memory half does.
+/// **The mail half is kept current by its subscriber, so a search has nothing to
+/// catch up on**, as the memory half is. What a refresh still does is read the
+/// whole board when the half has not been filled, or when a re-read failed and
+/// left a fill owed: only a whole board read clears either.
 #[async_trait]
 impl Refresh for IndexedMailboxes {
     /// **`scan_messages`, never a delivering read.** Reading IS delivery on the
@@ -720,34 +698,25 @@ impl Refresh for IndexedMailboxes {
     /// touched vanished from search after an unrelated commit), green with
     /// it.
     async fn refresh(&self) {
-        if self.board_held() {
+        if !self.owes_a_fill() {
             return;
         }
-        // **Held from the count to the publication.** A verb that finished while
-        // this waited has published, so the check is made again.
-        // No case pins this lock: removing it leaves every case green, because the
-        // publication checks in `settle` already refuse the interleavings a case can
-        // pause. It closes the window no case can pause in: a board ingest that lands
-        // between a verb's last index write and its publication.
+        // **Held from the read to the ingest.** A verb that finished while this
+        // waited has re-read its messages, so the check is made again.
         owned!(self, this, [], this.refresh().await);
-        if self.board_held() {
+        if !self.owes_a_fill() {
             return;
         }
-        // **Read before the board, never after**: a write that lands while the
-        // board is read leaves the next refresh to read again.
-        let changes = self.inner.changes();
-        let epoch = self.index.names_epoch();
-        let began = self.index.reading_begins();
-        match self.indexable_board().await {
-            Ok(messages) => {
-                if self.index.ingest_mail_changes(&messages, began).is_err() {
-                    self.index.mail_refresh_failed();
-                } else {
-                    self.publish(changes, Some(epoch));
-                }
-            }
-            Err(_) => self.index.mail_refresh_failed(),
+        if self.rebuild_owned().await.is_err() {
+            self.index.mail_refresh_failed();
         }
+    }
+}
+
+impl IndexedMailboxes {
+    /// Whether the half was never filled, or a re-read failed since the last fill.
+    fn owes_a_fill(&self) -> bool {
+        !self.index.mail_is_loaded() || self.index.mail_refresh_pending()
     }
 }
 
@@ -763,9 +732,7 @@ fn indexing(e: MemoryError) -> MailboxError {
 /// search holds what a reader sees.
 ///
 /// A box repoint can change which messages the index holds, so its event
-/// rebuilds the board immediately. Other batches with no affected messages
-/// advance the index's position without reading the board only when the index
-/// held the preceding position and the State's current position is the range's end.
+/// rebuilds the board immediately. A batch with no affected messages reads nothing.
 #[async_trait]
 impl crate::writer::publish::Subscriber for IndexedMailboxes {
     async fn changed(&self, changes: &[crate::writer::publish::Change]) {
@@ -773,10 +740,39 @@ impl crate::writer::publish::Subscriber for IndexedMailboxes {
         use jojobot_domain::log::mail::MailEvent;
         use jojobot_domain::log::projection::Member;
         for change in changes {
-            let Change::Appended(batch) = change else {
-                continue;
+            let batch = match change {
+                Change::Appended(batch) => batch,
+                // **A rename changes what a mention in a message is served as**, with
+                // no write to mail: the messages that mention a touched thing are read
+                // again. A change that names nothing has an unknown reach, so a filled
+                // half reads the whole board. A half not filled yet reads current names
+                // at its fill.
+                Change::Things {
+                    touched,
+                    names_changed: true,
+                    ..
+                } if self.index.mail_is_loaded() => {
+                    let reread = if touched.is_empty() {
+                        self.rebuild_owned().await.map(|_| ())
+                    } else {
+                        match self.mentioning(touched) {
+                            Some(ids) if ids.is_empty() => Ok(()),
+                            Some(ids) => {
+                                self.absorb(&ids).await;
+                                Ok(())
+                            }
+                            None => Err(MailboxError::Store(
+                                "the State could not be read for a rename".into(),
+                            )),
+                        }
+                    };
+                    if reread.is_err() {
+                        self.index.mail_refresh_failed();
+                    }
+                    continue;
+                }
+                _ => continue,
             };
-            let range = batch.range;
             let mut touched = Vec::new();
             let mut whole_board = false;
             for (_, member) in &batch.members {
@@ -812,10 +808,8 @@ impl crate::writer::publish::Subscriber for IndexedMailboxes {
                 if self.rebuild_owned().await.is_err() {
                     self.index.mail_refresh_failed();
                 }
-            } else if touched.is_empty() {
-                self.settle(Some(range.first.0 - 1), range.last.0, Ok(()));
-            } else {
-                self.absorb(&touched, range).await;
+            } else if !touched.is_empty() {
+                self.absorb(&touched).await;
             }
         }
     }
