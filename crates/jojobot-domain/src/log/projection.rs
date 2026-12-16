@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::request::events::LedgerEvent;
 use crate::teaching::events::TeachingEvent;
 
-/// **A copy of the State copies no entry**: the maps of the claims, the mail and the sessions
-/// share theirs between copies, and the two families that hold no such map are shared whole.
+/// **A copy of the State copies no entry**: the maps of the claims, the mail, the sessions and
+/// the ledger share theirs between copies, and the teaching State, which holds none, is shared
+/// whole.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct State {
     pub teaching: Arc<crate::teaching::events::State>,
@@ -160,30 +161,33 @@ impl State {
         }
     }
 
-    /// Admission borrows each fallible family. Teaching interpretation is infallible.
+    /// **Refuse a batch that this State cannot apply**, by applying it to a copy. The State
+    /// itself is left alone. A family the batch does not touch is not copied, and a copy
+    /// shares its entries with the State, so the cost is that of the entries that change.
     pub fn check_members<'a>(
         &self,
         members: impl IntoIterator<Item = &'a Member, IntoIter: Clone>,
     ) -> Result<(), CheckError> {
         let members = members.into_iter();
-        self.ledger
-            .check(members.clone().filter_map(|member| match member {
-                Member::Ledger(event) => Some(event),
-                _ => None,
-            }))?;
+        let (mut ledger, mut mail, mut sessions) = (None, None, None);
+        for member in members.clone() {
+            match member {
+                Member::Ledger(event) => ledger
+                    .get_or_insert_with(|| crate::request::events::State::clone(&self.ledger))
+                    .admit(event)?,
+                Member::Mail(event) => mail
+                    .get_or_insert_with(|| self.mail.clone())
+                    .apply(&event.payload)?,
+                Member::Sessions(event) => sessions
+                    .get_or_insert_with(|| self.sessions.clone())
+                    .apply(&event.payload)?,
+                Member::Claims(_) | Member::Teaching(_) => {}
+            }
+        }
+        // The claims interpreter repairs what it meets, so a malformed binding is asked for.
         self.claims
-            .check(members.clone().filter_map(|member| match member {
-                Member::Claims(event) => Some(event),
-                _ => None,
-            }))?;
-        self.mail
-            .check(members.clone().filter_map(|member| match member {
-                Member::Mail(event) => Some(&event.payload),
-                _ => None,
-            }))?;
-        self.sessions
             .check(members.filter_map(|member| match member {
-                Member::Sessions(event) => Some(&event.payload),
+                Member::Claims(event) => Some(event),
                 _ => None,
             }))?;
         Ok(())
@@ -233,7 +237,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn admission_ledger_reuses_the_check_that_refuses_an_already_spent_slot() {
+    fn admission_refuses_an_already_spent_slot() {
         use crate::request::events::{Commit, Request, RequestKey};
         let at = jiff::Timestamp::from_second(1_700_000_000).unwrap();
         let event = LedgerEvent::RequestCommitted(Commit {
@@ -256,7 +260,7 @@ mod tests {
             .apply(&Member::Ledger(event.clone()), super::super::Position(0))
             .unwrap();
         assert_eq!(
-            state.ledger.check(std::slice::from_ref(&event)),
+            Arc::make_mut(&mut state.ledger.clone()).admit(&event),
             Err(crate::request::events::Unsealable::Spent)
         );
         assert!(
@@ -266,7 +270,7 @@ mod tests {
                     crate::request::events::Unsealable::Spent
                 ))
             ),
-            "admission must use the ledger's existing refusal"
+            "admission must answer the ledger's own refusal"
         );
     }
 

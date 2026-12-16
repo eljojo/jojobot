@@ -42,8 +42,45 @@ fn issued(letter: char) -> SessionEvent {
     }
 }
 
-/// **A batch is admitted exactly when applying it would succeed**, whatever the batch does to
-/// itself on the way: the same answer from the check and from the interpreter.
+/// Whether the admission every write passes lets a batch of these events through.
+fn admitted(state: &State, events: &[SessionEvent]) -> bool {
+    use crate::log::projection::{self, Member};
+    let live = projection::State {
+        sessions: state.clone(),
+        ..Default::default()
+    };
+    let members: Vec<_> = events
+        .iter()
+        .map(|payload| {
+            Member::Sessions(crate::log::Event {
+                event_kind: String::new(),
+                meaning_version: 0,
+                actor: None,
+                run: None,
+                session_card: None,
+                request: None,
+                part: None,
+                occurred_at: None,
+                written_at: Some(at(1)),
+                imported_source_time: None,
+                payload: payload.clone(),
+            })
+        })
+        .collect();
+    let answer = live.check_members(&members).is_ok();
+    assert_eq!(live.sessions, *state, "admission changed the State");
+    answer
+}
+
+fn judged(state: &State, cases: Vec<(&str, bool, Vec<SessionEvent>)>) {
+    for (name, fine, events) in cases {
+        assert_eq!(admitted(state, &events), fine, "{name}");
+    }
+}
+
+/// **A batch is judged as a whole**, whatever it does to itself on the way: an event that only
+/// an earlier event of the batch makes good is admitted, and one that an earlier event spoils is
+/// refused.
 #[test]
 fn a_batch_is_admitted_when_and_only_when_it_applies() {
     let (mut state, mut log) = ready();
@@ -52,16 +89,29 @@ fn a_batch_is_admitted_when_and_only_when_it_applies() {
         state.apply(&event).unwrap();
         log.push(event);
     }
-    let cases: Vec<(&str, Vec<SessionEvent>)> = vec![
-        ("a first entry", vec![entry("e1", 1)]),
-        ("two entries in order", vec![entry("e1", 1), entry("e2", 2)]),
-        ("one ordinal twice", vec![entry("e1", 1), entry("e2", 1)]),
-        ("one entry twice", vec![entry("e1", 1), entry("e1", 2)]),
-        ("an ordinal skipped", vec![entry("e1", 2)]),
-        ("a key", vec![issued('a')]),
-        ("one verifier twice", vec![issued('a'), issued('a')]),
+    let cases: Vec<(&str, bool, Vec<SessionEvent>)> = vec![
+        ("a first entry", true, vec![entry("e1", 1)]),
+        (
+            "two entries in order",
+            true,
+            vec![entry("e1", 1), entry("e2", 2)],
+        ),
+        (
+            "one ordinal twice",
+            false,
+            vec![entry("e1", 1), entry("e2", 1)],
+        ),
+        (
+            "one entry twice",
+            false,
+            vec![entry("e1", 1), entry("e1", 2)],
+        ),
+        ("an ordinal skipped", false, vec![entry("e1", 2)]),
+        ("a key", true, vec![issued('a')]),
+        ("one verifier twice", false, vec![issued('a'), issued('a')]),
         (
             "a key replaced",
+            true,
             vec![
                 issued('a'),
                 SessionEvent::SessionKeyRetired {
@@ -73,10 +123,15 @@ fn a_batch_is_admitted_when_and_only_when_it_applies() {
                 },
             ],
         ),
-        ("a day's count", vec![served(5)]),
-        ("a count over the range", vec![served(u64::MAX), served(1)]),
+        ("a day's count", true, vec![served(5)]),
+        (
+            "a count over the range",
+            false,
+            vec![served(u64::MAX), served(1)],
+        ),
         (
             "a reset beyond the total",
+            false,
             vec![
                 served(5),
                 SessionEvent::ServedReset {
@@ -88,6 +143,7 @@ fn a_batch_is_admitted_when_and_only_when_it_applies() {
         ),
         (
             "an imported run after the import completed",
+            false,
             vec![SessionEvent::SessionImported(Box::new(Imported {
                 started: started(),
                 stored_sid: None,
@@ -107,6 +163,7 @@ fn a_batch_is_admitted_when_and_only_when_it_applies() {
         ),
         (
             "an unknown run",
+            false,
             vec![SessionEvent::ServedCounted {
                 run: RunId("zzz999".into()),
                 day: day(),
@@ -114,16 +171,7 @@ fn a_batch_is_admitted_when_and_only_when_it_applies() {
             }],
         ),
     ];
-    for (name, events) in cases {
-        let mut applied = state.clone();
-        let applies = events.iter().try_for_each(|event| applied.apply(event));
-        assert_eq!(
-            state.check(events.iter()).is_ok(),
-            applies.is_ok(),
-            "{name}: check says {:?}, apply says {applies:?}",
-            state.check(events.iter())
-        );
-    }
+    judged(&state, cases);
 }
 
 fn imported(run: &str, card: &str) -> SessionEvent {
@@ -257,34 +305,41 @@ fn charter(source: &str) -> SessionEvent {
 fn an_import_batch_is_admitted_when_and_only_when_it_applies() {
     let state = State::default();
     let completed = SessionEvent::SessionsImportCompleted;
-    let cases: Vec<(&str, Vec<SessionEvent>)> = vec![
-        ("one imported run", vec![imported("abc123", "alpha")]),
+    let cases: Vec<(&str, bool, Vec<SessionEvent>)> = vec![
+        ("one imported run", true, vec![imported("abc123", "alpha")]),
         (
             "two runs on one card",
+            false,
             vec![imported("abc123", "alpha"), imported("def456", "alpha")],
         ),
         (
             "a run after the import completed in the batch",
+            false,
             vec![completed.clone(), imported("abc123", "alpha")],
         ),
         (
             "two runs on one verifier",
+            false,
             vec![keyed("abc123", "alpha", 'a'), keyed("def456", "beta", 'a')],
         ),
         (
             "a history whose ordinals go back",
+            false,
             vec![with_history("abc123", "alpha", &[2, 1])],
         ),
         (
             "a run's usage",
+            true,
             vec![imported("abc123", "alpha"), usage("recall", "landed")],
         ),
         (
             "a usage with an outcome no call makes",
+            false,
             vec![imported("abc123", "alpha"), usage("recall", "lost")],
         ),
         (
             "one usage twice",
+            false,
             vec![
                 imported("abc123", "alpha"),
                 usage("recall", "landed"),
@@ -293,6 +348,7 @@ fn an_import_batch_is_admitted_when_and_only_when_it_applies() {
         ),
         (
             "a usage after the import completed",
+            false,
             vec![
                 imported("abc123", "alpha"),
                 completed.clone(),
@@ -301,6 +357,7 @@ fn an_import_batch_is_admitted_when_and_only_when_it_applies() {
         ),
         (
             "an entry after an imported entry of the same ordinal",
+            false,
             vec![
                 with_entry("abc123", "alpha", &[1]),
                 written("abc123", "e2", 1),
@@ -308,6 +365,7 @@ fn an_import_batch_is_admitted_when_and_only_when_it_applies() {
         ),
         (
             "an entry after an imported entry",
+            true,
             vec![
                 with_entry("abc123", "alpha", &[1]),
                 written("abc123", "e2", 2),
@@ -315,6 +373,7 @@ fn an_import_batch_is_admitted_when_and_only_when_it_applies() {
         ),
         (
             "an imported entry written again",
+            false,
             vec![
                 with_entry("abc123", "alpha", &[1]),
                 written("abc123", "e1", 2),
@@ -322,33 +381,32 @@ fn an_import_batch_is_admitted_when_and_only_when_it_applies() {
         ),
         (
             "a wording after an imported wording",
+            true,
             vec![with_entry("abc123", "alpha", &[1]), revised("abc123", 2)],
         ),
         (
             "a wording that repeats an imported wording",
+            false,
             vec![with_entry("abc123", "alpha", &[1]), revised("abc123", 1)],
         ),
         (
             "a first wording of an imported entry that kept none",
+            true,
             vec![with_entry("abc123", "alpha", &[]), revised("abc123", 1)],
         ),
-        ("a charter", vec![charter("one")]),
-        ("one charter twice", vec![charter("one"), charter("one")]),
+        ("a charter", true, vec![charter("one")]),
+        (
+            "one charter twice",
+            false,
+            vec![charter("one"), charter("one")],
+        ),
         (
             "a charter after the import completed",
+            false,
             vec![completed.clone(), charter("one")],
         ),
     ];
-    for (name, events) in cases {
-        let mut applied = state.clone();
-        let applies = events.iter().try_for_each(|event| applied.apply(event));
-        assert_eq!(
-            state.check(events.iter()).is_ok(),
-            applies.is_ok(),
-            "{name}: check says {:?}, apply says {applies:?}",
-            state.check(events.iter())
-        );
-    }
+    judged(&state, cases);
 }
 
 /// **A held imported entry that kept no wording takes its first wording**, as apply admits it.
@@ -358,7 +416,7 @@ fn a_held_entry_with_no_wording_admits_its_first_wording() {
     state.apply(&with_entry("abc123", "alpha", &[])).unwrap();
     let mut applied = state.clone();
     assert!(applied.apply(&revised("abc123", 1)).is_ok());
-    assert!(state.check([&revised("abc123", 1)]).is_ok());
+    assert!(admitted(&state, &[revised("abc123", 1)]));
 }
 
 fn wrapped_by(run: &str, card: &str, agent: &str, closed_at: i64) -> SessionEvent {

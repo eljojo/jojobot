@@ -185,7 +185,8 @@ impl State {
         }
     }
 
-    /// Structural checks only. Policy and admission belong to prepare.
+    /// Structural checks only, at a replay and at the admission of a batch alike. Policy
+    /// belongs to prepare.
     pub fn apply(&mut self, event: &SessionEvent) -> Result<(), ApplyError> {
         match event {
             SessionEvent::SessionKeyIssued {

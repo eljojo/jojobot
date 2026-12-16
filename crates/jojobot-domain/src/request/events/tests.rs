@@ -754,7 +754,9 @@ fn a_batch_check_agrees_with_applying_the_batch_to_a_copy() {
         let mut copy = state.clone();
         let applied = batch.iter().try_for_each(|event| copy.apply(event));
         assert_eq!(applied.is_ok(), fine, "{name}: the oracle");
-        assert_eq!(state.check(&batch).is_ok(), fine, "{name}: the check");
+        let mut copy = state.clone();
+        let admitted = batch.iter().try_for_each(|event| copy.admit(event));
+        assert_eq!(admitted.is_ok(), fine, "{name}: the admission");
     }
 }
 
@@ -865,11 +867,13 @@ fn a_batch_that_commits_a_held_slot_is_refused_at_seal_time() {
         .expect("the commit applies");
 
     assert_eq!(
-        ledger.check(&[LedgerEvent::RequestCommitted(first.clone())]),
+        ledger
+            .clone()
+            .admit(&LedgerEvent::RequestCommitted(first.clone())),
         Err(Unsealable::Spent)
     );
     assert_eq!(
-        ledger.check(&[LedgerEvent::RequestCommitted(commit(2))]),
+        ledger.admit(&LedgerEvent::RequestCommitted(commit(2))),
         Ok(()),
         "another generation is another slot"
     );

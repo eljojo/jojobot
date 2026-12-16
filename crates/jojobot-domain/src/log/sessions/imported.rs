@@ -93,8 +93,8 @@ fn ordinals(values: impl IntoIterator<Item = u64>) -> Result<(), ApplyError> {
 
 /// **What an imported run must hold whatever the State holds**: ordinals that only rise, one
 /// wording of an entry per ordinal, no history ordinal twice, unreadable rows of its own run and
-/// one count a day. Admission and apply refuse the same images by asking this.
-pub(super) fn image_is_whole(image: &Imported) -> Result<(), ApplyError> {
+/// one count a day.
+fn image_is_whole(image: &Imported) -> Result<(), ApplyError> {
     use std::collections::{BTreeMap, BTreeSet};
     let run = &image.started.run;
     ordinals(image.entries.iter().map(|entry| entry.ordinal))?;
@@ -132,7 +132,7 @@ pub(super) fn image_is_whole(image: &Imported) -> Result<(), ApplyError> {
 
 /// **Whether a run's imported usage would apply**: an outcome a call makes, before the import
 /// completes, once per run, verb and outcome, and within the range of the run's count.
-pub(super) fn usage_admits(state: &State, usage: &ImportedRunUsage) -> Result<(), ApplyError> {
+fn usage_admits(state: &State, usage: &ImportedRunUsage) -> Result<(), ApplyError> {
     let outcome = crate::usage::CallOutcome::from_tokens(
         &usage.outcome,
         usage.fix_by.as_deref().unwrap_or(""),
@@ -160,7 +160,7 @@ pub(super) fn usage_admits(state: &State, usage: &ImportedRunUsage) -> Result<()
 }
 
 /// One run's usage of one verb with one outcome.
-pub(super) fn same_usage(held: &ImportedRunUsage, usage: &ImportedRunUsage) -> bool {
+fn same_usage(held: &ImportedRunUsage, usage: &ImportedRunUsage) -> bool {
     held.run == usage.run
         && held.verb == usage.verb
         && held.outcome == usage.outcome
@@ -170,7 +170,7 @@ pub(super) fn same_usage(held: &ImportedRunUsage, usage: &ImportedRunUsage) -> b
 
 /// **Whether an imported charter would apply**: before the import completes, once per bot and
 /// source, with its history's ordinals rising.
-pub(super) fn charter_admits(state: &State, charter: &ImportedCharter) -> Result<(), ApplyError> {
+fn charter_admits(state: &State, charter: &ImportedCharter) -> Result<(), ApplyError> {
     if state.import_completed()
         || state
             .imported_charters
@@ -203,13 +203,7 @@ pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), 
     let mut entry_ordinals = BTreeMap::new();
     let mut wordings = BTreeMap::new();
     for item in &image.entries {
-        if entry_ordinals
-            .insert(item.entry.id.clone(), item.ordinal)
-            .is_some()
-        {
-            return Err(ApplyError::IdentityHeld);
-        }
-        ordinals(item.wordings.iter().map(|wording| wording.ordinal))?;
+        entry_ordinals.insert(item.entry.id.clone(), item.ordinal);
         entries.push(item.entry.clone());
         wordings.insert(
             item.entry.id.clone(),
@@ -226,26 +220,6 @@ pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), 
                 })
                 .collect(),
         );
-    }
-    let mut all_history = BTreeSet::new();
-    for ordinal in image
-        .history
-        .iter()
-        .map(|h| h.ordinal)
-        .chain(image.unreadable.iter().map(|h| h.ordinal))
-    {
-        if !all_history.insert(ordinal) {
-            return Err(ApplyError::Ordinal);
-        }
-    }
-    if image.unreadable.iter().any(|h| &h.run != run) {
-        return Err(ApplyError::UnknownRun(run.clone()));
-    }
-    let mut days = BTreeMap::new();
-    for (day, chars) in &image.served_days {
-        if days.insert(*day, *chars).is_some() {
-            return Err(ApplyError::Ordinal);
-        }
     }
     let hosts: BTreeSet<_> = image
         .history
@@ -332,7 +306,9 @@ pub(super) fn apply_imported(state: &mut State, image: &Imported) -> Result<(), 
     state.cards.insert(image.started.card.clone(), run.clone());
     state.runs.insert(run.clone(), row);
     state.baselines.insert(run.clone(), image.served_total);
-    state.imported_days.insert(run.clone(), days);
+    state
+        .imported_days
+        .insert(run.clone(), image.served_days.iter().copied().collect());
     state.unreadable.extend(image.unreadable.iter().cloned());
     Ok(())
 }

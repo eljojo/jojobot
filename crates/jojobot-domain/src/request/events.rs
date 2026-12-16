@@ -376,73 +376,23 @@ impl State {
         Ok(())
     }
 
-    /// **Whether a batch would apply, answered without copying the state.** The
-    /// one thing that fails an apply is a completion that names a part nobody
-    /// committed, so the check holds the parts the batch itself commits before it
-    /// and looks the rest up. Every batch a writer makes is stamped by one write,
-    /// so the check does not model one event evicting the generation another
-    /// completes; the apply that follows a commit still reports such a case.
-    pub fn check<'a>(
-        &self,
-        events: impl IntoIterator<Item = &'a LedgerEvent>,
-    ) -> Result<(), Unsealable> {
-        let mut added: std::collections::HashSet<(ObjectId, RequestId, u64, String)> =
-            std::collections::HashSet::new();
-        let slot = |key: &RequestKey, name: &str| {
-            (
-                key.actor.clone(),
-                key.id.clone(),
-                key.generation,
-                name.to_string(),
-            )
+    /// **Apply an event a write is about to commit.** It refuses what [`State::apply`]
+    /// refuses, and a commit or a part whose slot already holds one, which a replay of a log
+    /// that holds both takes.
+    pub fn admit(&mut self, event: &LedgerEvent) -> Result<(), Unsealable> {
+        let spent = match event {
+            LedgerEvent::RequestPartCommitted(part) => self
+                .request(&part.request.key)
+                .is_some_and(|held| held.parts.contains_key(&part.name)),
+            LedgerEvent::RequestCommitted(commit) => self
+                .request(&commit.request.key)
+                .is_some_and(|held| held.committed.is_some()),
+            _ => false,
         };
-        for event in events {
-            let projected;
-            // An imported row is a retained row, read once: its slot is not a spend.
-            let imported = matches!(event, LedgerEvent::Imported { .. });
-            let event = match event {
-                LedgerEvent::Imported { row, generation } => {
-                    projected = row.projection(*generation);
-                    &projected
-                }
-                other => other,
-            };
-            match event {
-                LedgerEvent::RequestPartCommitted(part) => {
-                    if !imported
-                        && self
-                            .request(&part.request.key)
-                            .is_some_and(|held| held.parts.contains_key(&part.name))
-                    {
-                        return Err(Unsealable::Spent);
-                    }
-                    added.insert(slot(&part.request.key, &part.name));
-                }
-                LedgerEvent::RequestCommitted(commit)
-                    if !imported
-                        && self
-                            .request(&commit.request.key)
-                            .is_some_and(|held| held.committed.is_some()) =>
-                {
-                    return Err(Unsealable::Spent);
-                }
-                LedgerEvent::RequestCompleted {
-                    commit,
-                    required_parts,
-                } => {
-                    for name in required_parts {
-                        let held = self
-                            .request(&commit.request.key)
-                            .is_some_and(|held| held.parts.contains_key(name));
-                        if !held && !added.contains(&slot(&commit.request.key, name)) {
-                            return Err(Unsealable::MissingPart);
-                        }
-                    }
-                }
-                _ => {}
-            }
+        if spent {
+            return Err(Unsealable::Spent);
         }
-        Ok(())
+        Ok(self.apply(event)?)
     }
 
     /// Change one generation, keeping the horizon index in step with it.

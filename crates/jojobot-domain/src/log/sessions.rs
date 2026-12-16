@@ -2,7 +2,6 @@
 //! Projection and ledger membership belong to integration, not this family module.
 
 mod board;
-mod check;
 mod events;
 mod imported;
 mod prepare;

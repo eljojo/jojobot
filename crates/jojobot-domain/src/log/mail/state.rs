@@ -8,7 +8,7 @@
 //! while it is still `new` and a replacement that has not been set aside names it, so a
 //! change to the replacement moves the original between counts too.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,6 @@ use crate::log::{ObjectId, Position};
 use crate::mailbox::{MailboxName, MessageId, MessageState, TakenBy};
 
 mod admit;
-mod check;
 
 /// Why an event cannot apply: it names something the State does not hold. Prepare never
 /// makes such an event; a log that holds one is damaged.
@@ -183,7 +182,7 @@ impl State {
         run: Option<&str>,
         position: Position,
     ) -> Result<(), ApplyError> {
-        admit::admit(self, event)?;
+        self.admit(event)?;
         match event {
             MailEvent::MailboxCreated {
                 box_id,
