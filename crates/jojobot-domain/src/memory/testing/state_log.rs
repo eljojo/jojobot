@@ -19,7 +19,7 @@ impl crate::log::projection::FamilyLender for StateLog {
     fn lend(&self, read: &mut dyn FnMut(crate::log::projection::FamilyView<'_>)) -> bool {
         let state = self.0.lock().expect("the State lock");
         read(crate::log::projection::FamilyView {
-            claims: &state.clone().into(),
+            claims: &state,
             mail: &Default::default(),
             sessions: &Default::default(),
             position: crate::log::Position(0),

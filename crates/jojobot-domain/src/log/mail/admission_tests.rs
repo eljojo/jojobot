@@ -24,10 +24,10 @@ fn member(payload: MailEvent) -> Member {
 
 fn agreement(prefix: &[MailEvent], batch: &[MailEvent], expected: Result<(), ApplyError>) {
     let live = projection::State {
-        mail: state_after(prefix).into(),
+        mail: state_after(prefix),
         ..Default::default()
     };
-    let before = (*live.mail).clone();
+    let before = live.mail.clone();
     let members: Vec<_> = batch.iter().cloned().map(member).collect();
     let checked = match live.check_members(&members) {
         Ok(()) => Ok(()),
@@ -44,7 +44,7 @@ fn agreement(prefix: &[MailEvent], batch: &[MailEvent], expected: Result<(), App
     assert_eq!(interpreted, expected, "prefix={prefix:?}, batch={batch:?}");
     assert_eq!(checked, interpreted, "prefix={prefix:?}, batch={batch:?}");
     assert_eq!(
-        *live.mail, before,
+        live.mail, before,
         "admission must leave the borrowed State alone"
     );
 }

@@ -194,11 +194,7 @@ impl Held {
         match claims {
             Ok(events) => {
                 for (position, event) in &events {
-                    crate::claims_log::apply(
-                        Arc::make_mut(&mut self.projection.claims),
-                        event,
-                        *position,
-                    );
+                    crate::claims_log::apply(&mut self.projection.claims, event, *position);
                 }
                 self.claims_applied = last;
             }
@@ -451,11 +447,7 @@ impl Seam {
         if held.claims_unreadable.is_none() {
             for (index, claim) in claims.iter().enumerate() {
                 let position = Position(claims_from + index as u64);
-                crate::claims_log::apply(
-                    Arc::make_mut(&mut held.projection.claims),
-                    claim,
-                    position,
-                );
+                crate::claims_log::apply(&mut held.projection.claims, claim, position);
             }
             held.claims_applied = last;
         }
@@ -833,7 +825,7 @@ impl Seam {
     /// past.
     ///
     /// **The lock is held only to take the State's pointers**, so neither a read nor a write
-    /// waits for the encode. A write that lands meanwhile copies the one family it changes.
+    /// waits for the encode. A write that lands meanwhile copies the entries it changes.
     pub(crate) fn encoded(&self) -> Result<(Vec<u8>, Position), jojobot_domain::log::LogError> {
         let refuse = |why: String| Err(jojobot_domain::log::LogError::Store(why));
         let (state, applied) = {
@@ -1338,11 +1330,7 @@ impl Seam {
                     }
                 }
                 for (position, claim) in &claims {
-                    crate::claims_log::apply(
-                        Arc::make_mut(&mut held.projection.claims),
-                        claim,
-                        *position,
-                    );
+                    crate::claims_log::apply(&mut held.projection.claims, claim, *position);
                 }
                 held.claims_applied = batch.range().last;
             }

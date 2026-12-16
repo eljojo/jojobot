@@ -208,7 +208,7 @@ mod tests {
         request: &CaptureRequest,
     ) -> Measures {
         let image = crate::log::projection::State {
-            claims: Arc::new(state.clone()),
+            claims: state.clone(),
             ..Default::default()
         };
         (job.measure)(image.family_view(crate::log::Position(0)), new, request)
