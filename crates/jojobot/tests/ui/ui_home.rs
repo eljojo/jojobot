@@ -500,16 +500,17 @@ impl Answerer for NotedQueries {
 }
 
 /// **The homepage reads the document of a thing that is due, and of no thing that is
-/// not but the few named here with their reason.** Its due box asks about every thing that stands, so a document for each made
-/// the page slower with every thing added. The documents are counted and the page is
-/// not timed, because a time also measures what else the host runs.
+/// not but the few named here with their reason.** Its due box asks about every thing
+/// that stands, so a document for each made the page slower with every thing added. The
+/// documents are counted and the page is not timed, because a time also measures what
+/// else the host runs. `recall` builds the document as `scan_entity` does, so both count.
 #[tokio::test]
 async fn the_homepage_reads_no_document_of_a_thing_that_is_not_due() {
     let board = memory_for_the_homepage().await;
     let documents = Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
     let noted = documents.clone();
     let reads = board.reads().with_subject_fault(move |read, subject| {
-        if read == "scan_entity" {
+        if matches!(read, "recall" | "scan_entity") {
             noted.lock().unwrap().insert(subject.to_string());
         }
         Ok(())
@@ -530,6 +531,8 @@ async fn the_homepage_reads_no_document_of_a_thing_that_is_not_due() {
             "topic:instance",
             // An archived thing is counted from its document.
             "topic:upgrade-fixture-ordinances",
+            // The due box asks by this view, which is recalled for what it selects.
+            "view:due",
             // Only a document renders the expression each of these holds in `where`.
             "view:latest-first",
             "view:nothing-owed",
