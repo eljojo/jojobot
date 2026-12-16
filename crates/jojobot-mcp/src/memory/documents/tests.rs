@@ -2131,7 +2131,7 @@ async fn a_rename_landing_while_the_lock_is_being_taken_leaves_one_lock() {
     let reads = a.reads.clone().with_after_read(move |read| {
         let stopping = stopping.clone();
         async move {
-            if read == "list_entities" {
+            if read == "resolve" {
                 stopping.hold().await;
             }
         }
@@ -2147,7 +2147,7 @@ async fn a_rename_landing_while_the_lock_is_being_taken_leaves_one_lock() {
     let renaming = async {
         tokio::time::timeout(std::time::Duration::from_secs(5), pause.reached())
             .await
-            .expect("the first caller never listed the entities before taking its lock");
+            .expect("the first caller never resolved its name before taking its lock");
         rename_document(&b, former, current).await;
         pause.release();
     };

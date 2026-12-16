@@ -26,6 +26,8 @@ pub mod claim_room;
 pub(crate) mod clauses;
 #[cfg(test)]
 mod clear_holder_tests;
+#[cfg(test)]
+mod current_handle_tests;
 pub mod declare_type;
 #[cfg(test)]
 mod declare_type_describing_keys;
@@ -176,7 +178,11 @@ impl Jojobot {
     /// A name nothing ever answered to comes back unchanged, so the write's
     /// own refusal for an unknown entity still speaks.
     pub(crate) async fn current_handle(&self, id: &EntityId) -> Result<EntityId, MemoryError> {
-        self.reads.current_handle(id).await
+        Ok(self
+            .reads
+            .resolve(id)
+            .await?
+            .map_or_else(|| id.clone(), |(_, handle)| handle))
     }
 
     /// **The handle of the thing a write or a read of one thing starts from**: a
@@ -194,26 +200,17 @@ impl Jojobot {
 
     /// **The kind the store holds for the thing a caller named**, for a gate that
     /// judges kind. A caller's spelling can carry the kind the thing had before a
-    /// retype. A handle no rename ever left behind is its own current handle, so
-    /// its kind is its prefix and the store is not listed; only a former handle is
-    /// read through [`Self::current_handle`], and a number is already resolved by
-    /// [`Self::row_handle`].
+    /// retype, so the kind is that of the handle the thing wears now.
     pub(crate) async fn kind_now(&self, id: &EntityId) -> Result<Option<EntityKind>, MemoryError> {
-        let sent = self.row_handle(id).await?;
-        let former = self.reads.former_handles().await?;
-        if former.iter().any(|left| left.former == sent) {
-            return Ok(self.current_handle(&sent).await?.kind());
-        }
-        Ok(sent.kind())
+        Ok(self.current_handle(id).await?.kind())
     }
 
     /// **Wait for the right to place sections on `thing`**, and hold it until the
     /// guard drops. **The lock is on the thing and not on any name for it**: the
     /// key is the permanent id the handle resolves to, so a handle the thing used
     /// to wear, the one it wears now and the one it will wear after a rename that
-    /// lands while a caller is on its way to the lock all take one lock. A thing
-    /// that wears no permanent id is keyed by its current handle, as the store
-    /// keys its rows, and a name that answers to nothing by the name as sent.
+    /// lands while a caller is on its way to the lock all take one lock. A name that
+    /// answers to nothing is keyed by the name as sent.
     ///
     /// This is the one place that decides the key; every caller that places
     /// sections passes the name it has and takes what this returns.
@@ -267,17 +264,10 @@ impl Jojobot {
 
     /// The key a thing's placement lock is held under.
     pub(crate) async fn placing_key(&self, thing: &EntityId) -> Result<String, MemoryError> {
-        let known = self.reads.list_entities(None).await?;
-        let former = self.reads.former_handles().await?;
-        Ok(
-            match jojobot_domain::memory::resolve_handle(thing, &known, &former) {
-                Some(entity) => match &entity.badge {
-                    Some(badge) => format!("badge:{badge}"),
-                    None => format!("handle:{}", entity.id.as_str()),
-                },
-                None => format!("handle:{}", thing.as_str()),
-            },
-        )
+        Ok(match self.reads.resolve(thing).await? {
+            Some((object, _)) => format!("thing:{}", object.0),
+            None => format!("handle:{}", thing.as_str()),
+        })
     }
 
     /// **A type name, resolved to the declaration it stands for — once, here.**

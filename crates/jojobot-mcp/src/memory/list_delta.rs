@@ -66,10 +66,6 @@ impl Jojobot {
             }
         }
         let held = self.reads.fields(thing).await?;
-        let (known, former) = (
-            self.reads.list_entities(None).await?,
-            self.reads.former_handles().await?,
-        );
         for key in keys {
             let items = |from: &BTreeMap<String, String>| -> Vec<String> {
                 from.get(key)
@@ -91,13 +87,7 @@ impl Jojobot {
                 &kinds, &declared, kind, key,
             ) {
                 for item in removing.iter_mut() {
-                    if let Some(now) = jojobot_domain::memory::resolve_handle(
-                        &EntityId(item.trim().to_string()),
-                        &known,
-                        &former,
-                    ) {
-                        *item = now.id.as_str().to_string();
-                    }
+                    *item = self.current_handle(&EntityId(item.clone())).await?.0;
                 }
             }
             let whole = jojobot_domain::memory::types::apply_list_delta(

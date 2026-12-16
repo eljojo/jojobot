@@ -56,7 +56,10 @@ pub async fn working_on_of(
     let Some(value) = reads.fields(bot).await?.remove(WORKING_ON) else {
         return Ok(WorkingOn::Unset);
     };
-    let current = reads.current_handle(bot).await?;
+    let current = reads
+        .resolve(bot)
+        .await?
+        .map_or_else(|| bot.clone(), |(_, handle)| handle);
     match sessions.read(|view| view.stale_working_on.contains(&current)) {
         Some(false) => Ok(WorkingOn::Live(value)),
         Some(true) => Ok(WorkingOn::Stale),

@@ -1,0 +1,164 @@
+//! **The handle a thing answers to now, read without listing every thing.**
+//!
+//! Nearly every write and many reads resolve the handle their caller typed. The
+//! State answers it from its addresses and its held numbers, so the call costs the
+//! same however many things the store holds.
+
+use crate::harness::*;
+use crate::memory::testing::*;
+use crate::*;
+use jojobot_domain::log::claims::State;
+use jojobot_domain::memory::resolve_handle;
+use rmcp::handler::server::wrapper::Parameters;
+use serde_json::{Value, json};
+
+fn args<T: serde::de::DeserializeOwned>(handler: &Jojobot, mut sent: Value) -> Parameters<T> {
+    sent["sid"] = writing_as(handler).into();
+    Parameters(serde_json::from_value(sent).expect("the arguments parse"))
+}
+
+/// Rename a thing. A destination the screen finds near another fixture is sent again
+/// with the token the refusal names.
+async fn rename(handler: &Jojobot, from: &str, to: &str) {
+    let mut sent = json!({"handle": from, "to": to});
+    for _ in 0..2 {
+        let answer = handler.rename_entity(args(handler, sent.clone())).await;
+        let answer = json_of(&answer.expect("rename answers"));
+        if answer["status"] != "blocked" {
+            return;
+        }
+        let advice = answer["how_to_proceed"].as_str().expect("advice");
+        let (_, token) = advice
+            .split_once("override_token: \"")
+            .unwrap_or_else(|| panic!("no token lifts this: {answer}"));
+        sent["override_token"] = token.split('"').next().into();
+        sent["override_reason"] = "a distinct fixture".into();
+    }
+    panic!("{from} was not renamed to {to}");
+}
+
+async fn set(handler: &Jojobot, subject: &str, key: &str, value: &str) {
+    let sent = json!({"subject": subject, "content": "kept by number", "sets": {key: value}});
+    let answer = json_of(
+        &handler
+            .capture(args(handler, sent))
+            .await
+            .expect("capture answers"),
+    );
+    assert_ne!(answer["status"], "blocked", "{answer}");
+}
+
+async fn member(handler: &Jojobot, parent: &str, handle: &str, number: &str) {
+    let (kind, slug) = handle.split_once(':').expect("a typed handle");
+    let sent = json!({"kind": kind, "handle": slug, "name": slug, "source": "test-fixture",
+        "parent": parent});
+    let Parameters(sent) = args(handler, sent);
+    add_fixture(handler, sent).await;
+    set(handler, handle, "number", number).await;
+}
+
+/// **One world with every way a name can answer**: worn, given up, given up and
+/// worn by another thing, folded away, folded after a rename, a number, a number
+/// under a renamed collection, a number under a member, and no answer at all. The
+/// handle a folded thing wore is its own answer, so a write about it is refused as
+/// merged instead of landing on the survivor.
+#[tokio::test]
+async fn every_way_a_name_can_answer_resolves_without_listing_every_thing() {
+    let handler = handler();
+    for handle in [
+        "thing:alpha",
+        "thing:gamma",
+        "thing:delta",
+        "thing:epsilon",
+        "thing:rho",
+    ] {
+        ensure(&handler, handle).await;
+    }
+    rename(&handler, "thing:alpha", "thing:beta").await;
+    rename(&handler, "thing:gamma", "thing:omega").await;
+    rename(&handler, "thing:rho", "thing:gamma").await;
+    rename(&handler, "thing:delta", "thing:kappa").await;
+    let merged = args(
+        &handler,
+        json!({"duplicate": "thing:kappa", "survivor": "thing:epsilon"}),
+    );
+    let merged = json_of(&handler.merge_entities(merged).await.expect("merge answers"));
+    assert_ne!(merged["status"], "blocked", "{merged}");
+
+    ensure(&handler, "topic:lambda").await;
+    set(&handler, "topic:lambda", "numbers_by", "number").await;
+    member(&handler, "topic:lambda", "topic:sigma", "2").await;
+    set(&handler, "topic:sigma", "numbers_by", "part").await;
+    member(&handler, "topic:sigma", "topic:phi", "9").await;
+    set(&handler, "topic:phi", "part", "5").await;
+    rename(&handler, "topic:lambda", "topic:omicron").await;
+
+    let known = handler.reads.list_entities(None).await.expect("a listing");
+    let former = handler.reads.former_handles().await.expect("the handles");
+    State::reset_listings_examined();
+    for (sent, now) in [
+        ("thing:beta", "thing:beta"),
+        ("thing:alpha", "thing:beta"),
+        ("thing:gamma", "thing:gamma"),
+        ("thing:rho", "thing:gamma"),
+        ("thing:kappa", "thing:kappa"),
+        ("thing:delta", "thing:kappa"),
+        ("topic:omicron/2", "topic:sigma"),
+        ("topic:lambda/2", "topic:sigma"),
+        ("topic:sigma/5", "topic:phi"),
+        ("topic:lambda/2/5", "topic:phi"),
+        ("topic:omicron/7", "topic:omicron/7"),
+        ("thing:beta/2", "thing:beta/2"),
+        ("thing:zeta", "thing:zeta"),
+    ] {
+        let sent = EntityId(sent.into());
+        let resolved = handler.current_handle(&sent).await.expect("it resolves");
+        assert_eq!(resolved.as_str(), now, "{sent}");
+        let listed = resolve_handle(&sent, &known, &former).map_or(sent.clone(), |e| e.id.clone());
+        assert_eq!(resolved, listed, "{sent}: the listing answers the same");
+        let kind = handler.kind_now(&sent).await.expect("a kind");
+        assert_eq!(kind, resolved.kind(), "{sent}");
+    }
+    assert_eq!(
+        handler
+            .placing_key(&EntityId("thing:alpha".into()))
+            .await
+            .expect("a key"),
+        handler
+            .placing_key(&EntityId("thing:beta".into()))
+            .await
+            .expect("a key"),
+        "both names of one thing take one lock"
+    );
+    assert_eq!(
+        State::listings_examined(),
+        0,
+        "a name is answered from the State's addresses, with no listing"
+    );
+}
+
+/// **A number asked through a collection that was merged away finds the member**,
+/// which the merge moved under the survivor with its number. A read of the same
+/// address finds it, so a write resolves it to the same thing.
+#[tokio::test]
+async fn a_number_through_a_merged_collection_is_the_member_the_survivor_holds() {
+    let handler = handler();
+    for collection in ["topic:lambda", "topic:omicron"] {
+        ensure(&handler, collection).await;
+        set(&handler, collection, "numbers_by", "number").await;
+    }
+    member(&handler, "topic:lambda", "thing:gamma", "5").await;
+    let merged = args(
+        &handler,
+        json!({"duplicate": "topic:lambda", "survivor": "topic:omicron"}),
+    );
+    let merged = json_of(&handler.merge_entities(merged).await.expect("merge answers"));
+    assert_ne!(merged["status"], "blocked", "{merged}");
+    for sent in ["topic:lambda/5", "topic:omicron/5"] {
+        let sent = EntityId(sent.into());
+        let now = handler.current_handle(&sent).await.expect("it resolves");
+        assert_eq!(now.as_str(), "thing:gamma", "{sent}");
+        let read = handler.reads.fields(&sent).await.expect("the read answers");
+        assert_eq!(read.get("number").map(String::as_str), Some("5"), "{sent}");
+    }
+}

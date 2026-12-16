@@ -57,11 +57,20 @@ impl State {
     /// the handle of a thing merged away is found where the merge moves claims from.
     /// `None` for a spelling nothing answers to.
     pub fn own_handle_named(&self, spelling: &EntityId) -> Option<EntityId> {
-        self.addresses
-            .get(&spelling.0)
-            .or_else(|| self.retired_addresses.get(&spelling.0))
-            .and_then(|object| self.own_handle_of(object))
-            .or_else(|| self.resolved_entity(spelling).map(|found| found.id))
+        self.thing_named(spelling).map(|(_, handle)| handle)
+    }
+
+    /// **The object a spelling names and the handle it wears itself**, by the walk
+    /// [`Self::own_handle_named`] describes. The object is the permanent id, so it
+    /// stays the same when the thing is renamed.
+    pub fn thing_named(&self, spelling: &EntityId) -> Option<(ObjectId, EntityId)> {
+        let object = self
+            .wearer_of(&spelling.0)
+            .or_else(|| self.member_numbered(spelling))?;
+        let handle = self
+            .own_handle_of(object)
+            .or_else(|| self.handle_of(object))?;
+        Some((object.clone(), handle))
     }
 
     /// The stored row named by a spelling, before following a merge. A rename

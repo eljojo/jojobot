@@ -806,6 +806,23 @@ impl Reads {
         })
     }
 
+    /// **The thing a name answers to, folded or not**: its permanent id and the
+    /// handle it wears now, for a handle it wears, one it wore or a member's number.
+    /// Read from the State's addresses, so it lists nothing.
+    pub async fn resolve(
+        &self,
+        name: &EntityId,
+    ) -> Result<Option<(ObjectId, EntityId)>, MemoryError> {
+        self.named("resolve")?;
+        let answered = self.at(|state| {
+            state
+                .thing_named(name)
+                .filter(|(_, handle)| handle.kind().is_some())
+        })?;
+        self.followed("resolve").await;
+        Ok(answered)
+    }
+
     /// **Every stored thing, optionally of one kind.** The reason an archived thing
     /// was archived for is served rendered.
     pub async fn list_entities(
@@ -818,21 +835,6 @@ impl Reads {
         let answered = self.at(|state| Self::list_entities_from(state, kind))?;
         self.followed("list_entities").await;
         answered
-    }
-
-    /// Resolve a spelling to its own row, including a folded row. Keep the
-    /// listing's fault and hold hooks because this replaces that lookup.
-    pub async fn current_handle(&self, id: &EntityId) -> Result<EntityId, MemoryError> {
-        self.named("list_entities")?;
-        self.named_of("list_entities", "")?;
-        let answered = self.at(|state| {
-            state
-                .own_handle_named(id)
-                .filter(|handle| handle.kind().is_some())
-                .unwrap_or_else(|| id.clone())
-        })?;
-        self.followed("list_entities").await;
-        Ok(answered)
     }
 
     pub fn list_entities_from(

@@ -276,7 +276,7 @@ pub(crate) async fn ensure_as(jojobot: &Jojobot, sid: &str, handle: &str) {
 /// so the refusal is lifted with the token it minted and a reason. Any other
 /// refusal is left as it came: an add that comes back blocked means the thing
 /// is already there.
-async fn add_fixture(jojobot: &Jojobot, args: AddEntityArgs) {
+pub(crate) async fn add_fixture(jojobot: &Jojobot, args: AddEntityArgs) {
     let result = jojobot
         .add_entity(Parameters(AddEntityArgs {
             receipt_input: None,
