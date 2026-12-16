@@ -11,6 +11,9 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+#[cfg(any(test, feature = "testing"))]
+mod testing;
+
 /// A cheap handle on the ledger shared by the write families.
 #[derive(Clone)]
 pub struct Ledger {
@@ -19,9 +22,7 @@ pub struct Ledger {
     serial: Option<Serial>,
     watched: Watched,
     #[cfg(any(test, feature = "testing"))]
-    last_fill: Arc<Mutex<Option<Receipt>>>,
-    #[cfg(any(test, feature = "testing"))]
-    refusal: Arc<Mutex<Option<String>>>,
+    seen: testing::Seen,
 }
 
 impl Ledger {
@@ -32,9 +33,7 @@ impl Ledger {
             serial: None,
             watched: Watched::default(),
             #[cfg(any(test, feature = "testing"))]
-            last_fill: Arc::new(Mutex::new(None)),
-            #[cfg(any(test, feature = "testing"))]
-            refusal: Arc::new(Mutex::new(None)),
+            seen: Default::default(),
         }
     }
     pub fn serialised_by(mut self, serial: Serial) -> Self {
@@ -192,9 +191,7 @@ impl Ledger {
 
     pub async fn fill(&self, request: &Receipt, receipt: &str) -> Result<(), RequestError> {
         #[cfg(any(test, feature = "testing"))]
-        {
-            *self.last_fill.lock().expect("the ledger receipt") = Some(request.clone());
-        }
+        self.seen.filled(request);
         let (me, request, receipt) = (self.clone(), request.clone(), receipt.to_owned());
         self.watch(Operation::Fill, async move {
             me.port.settle().await.map_err(failed)?;
@@ -271,60 +268,6 @@ impl Ledger {
             .await
         })
         .await
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub fn last_fill(&self) -> Option<Receipt> {
-        self.last_fill.lock().expect("the ledger receipt").clone()
-    }
-
-    #[cfg(any(test, feature = "testing"))]
-    pub async fn expire_for_test(&self, receipt: &Receipt) {
-        let me = self.clone();
-        let key = receipt
-            .key
-            .clone()
-            .expect("a log receipt has its generation");
-        self.run(async move {
-            me.port.settle().await.map_err(failed)?;
-            me.append(vec![LedgerEvent::RequestExpired { key }]).await
-        })
-        .await
-        .expect("the request expires through the log");
-    }
-}
-
-#[cfg(any(test, feature = "testing"))]
-#[async_trait::async_trait]
-impl crate::request::testing::SpendRequests for Ledger {
-    async fn spend(
-        &self,
-        reservation: crate::request::Reservation,
-        landed: String,
-    ) -> Result<(), MemoryError> {
-        let me = self.clone();
-        // The fake mail and session rails use the same log submission as claims.
-        let result = self
-            .run(async move {
-                if let Err(error) = me.port.settle().await {
-                    reservation.failed();
-                    return Err(error.into());
-                }
-                me.port
-                    .submit(Some((reservation, landed)), Vec::new(), me.clock.now())
-                    .await
-                    .map_err(MemoryError::from)
-            })
-            .await;
-        *self.refusal.lock().expect("the ledger refusal") = match &result {
-            Err(MemoryError::Refused(words)) => Some(words.clone()),
-            _ => None,
-        };
-        result
-    }
-
-    fn take_refusal(&self) -> Option<String> {
-        self.refusal.lock().expect("the ledger refusal").take()
     }
 }
 

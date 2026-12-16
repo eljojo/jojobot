@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// **The shape half of [`validate_subject`]**, which needs no loaded kinds: the
+/// **The shape half of [`validate_subject_in`]**, which needs no loaded kinds: the
 /// slug grammar and the length. A configuration checked before the kinds load
 /// asks this, so it holds a handle to the same grammar a write does.
 pub fn validate_shape(subject: &EntityId) -> Result<(), MemoryError> {
@@ -167,7 +167,7 @@ pub const FACTS_HEADER: &str = "### ⚙ facts";
 /// refuse.
 ///
 /// A `parent` is an entity handle, so it is held to the handle grammar — the
-/// same defence [`validate_subject`] gives every other id that reaches the
+/// same defence [`validate_subject_in`] gives every other id that reaches the
 /// store. Whether that handle *resolves*, and whether it is this entity's own,
 /// are the guard's questions ([`guard::decide_parent`]), not this one's: those
 /// come back blocked-with-candidates, and this comes back malformed.
@@ -217,7 +217,7 @@ pub fn validate_entity(
     Ok(())
 }
 
-/// **A subject a WRITE may name.** Every check [`validate_subject`] makes, and
+/// **A subject a WRITE may name.** Every check [`validate_subject_in`] makes, and
 /// one more: a session is not written through the memory verbs.
 ///
 /// ⚠️ **Separate from the read check on purpose.** A session is readable — that
@@ -235,19 +235,6 @@ pub fn validate_entity(
 pub fn validate_read_subject(subject: &EntityId) -> Result<(), MemoryError> {
     validate_shape(subject)?;
     kind_refusal(subject, kinds::parse(subject.kind_token()).map(drop))
-}
-
-/// **A case's subject check, over the kinds this build ships.** A store asks its own
-/// kinds through [`validate_subject_in`]; a case with no store asks the shipped ones.
-#[cfg(test)]
-pub(crate) fn validate_subject(subject: &EntityId) -> Result<(), MemoryError> {
-    validate_subject_in(&kinds::KindSet::shipped(), subject)
-}
-
-/// [`validate_subject`], for a write.
-#[cfg(test)]
-pub(crate) fn validate_write_subject(subject: &EntityId) -> Result<(), MemoryError> {
-    validate_write_subject_in(&kinds::KindSet::shipped(), subject)
 }
 
 /// **A subject a WRITE may name.** Every check [`validate_subject_in`] makes, and one
@@ -312,7 +299,7 @@ pub const MERGED_FROM: &str = "merged_from";
 ///
 /// **128 is the number the other half of that key already gets.** A write is
 /// addressed by the thing and the key together, and an entity id is bounded at
-/// 128 by [`validate_subject`]. One rule for both halves beats two numbers
+/// 128 by [`validate_subject_in`]. One rule for both halves beats two numbers
 /// nobody can derive from each other, and it leaves 63 characters of headroom
 /// under the column, so a key that passes here cannot reach the wall even if a
 /// store lengthens it on the way in.

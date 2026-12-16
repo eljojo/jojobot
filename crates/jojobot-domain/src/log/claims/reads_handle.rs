@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 use super::State;
 use crate::log::projection::FamilyLender;
+#[cfg(feature = "testing")]
+mod faults;
 mod held;
 use crate::log::ObjectId;
 pub use held::EntityHeld;
@@ -36,20 +38,6 @@ pub(crate) struct GraphDocument {
 
 /// What a read asks first: whether the rail the State follows can be read now.
 pub type ReadGate = Arc<dyn Fn() -> Result<(), MemoryError> + Send + Sync>;
-
-/// What a case injects by the name of a read, asked before that read runs.
-#[cfg(feature = "testing")]
-type ReadFault = Arc<dyn Fn(&'static str) -> Result<(), MemoryError> + Send + Sync>;
-#[cfg(feature = "testing")]
-type SubjectFault = Arc<dyn Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync>;
-
-/// What a case runs once a read of that name has answered, before the caller sees the answer.
-#[cfg(feature = "testing")]
-type AfterRead = Arc<
-    dyn Fn(&'static str) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
-        + Send
-        + Sync,
->;
 
 /// **What a read of a role asks beside the gate**: whether the State still lacks the
 /// renewals the heartbeat home holds, and the load that lays them over it. Only a
@@ -79,23 +67,10 @@ pub struct Reads {
     lender: Arc<dyn FamilyLender>,
     gate: ReadGate,
     leases: Option<LeaseGate>,
-    /// **A fault a case injects by the name of the read**, asked before the read of
-    /// that name: the only way to fail the listing and leave the fields reads, or the
-    /// reverse. Compiled with the `testing` feature alone, so a served build has
-    /// neither the field nor the check.
+    /// What a case puts into a read. Compiled with the `testing` feature alone, so a
+    /// served build has neither the field nor the check.
     #[cfg(feature = "testing")]
-    fault: Option<ReadFault>,
-    /// **A fault a case injects by the name of the read and the thing it asks about**, asked
-    /// before the read of that name: the way to fail the fields of one handle and answer the
-    /// fields of every other. Compiled with the `testing` feature alone.
-    #[cfg(feature = "testing")]
-    subject_fault: Option<SubjectFault>,
-    /// **Work a case runs between a read and what follows it**, asked once a read of
-    /// that name has answered. A write made there lands after the State the answer was
-    /// read from, which is how a second session moves a claim between a verb's read of
-    /// it and the write that carries the edit. Compiled with the `testing` feature alone.
-    #[cfg(feature = "testing")]
-    after_read: Option<AfterRead>,
+    faults: faults::Faults,
 }
 
 impl Reads {
@@ -105,67 +80,22 @@ impl Reads {
             gate,
             leases: None,
             #[cfg(feature = "testing")]
-            fault: None,
-            #[cfg(feature = "testing")]
-            subject_fault: None,
-            #[cfg(feature = "testing")]
-            after_read: None,
+            faults: Default::default(),
         }
-    }
-
-    /// **Fail or count a read by its name**: `fault` is asked the name of the read
-    /// (`fields`, `list_entities`) before it runs, and its error is the read's.
-    #[cfg(feature = "testing")]
-    pub fn with_read_fault(
-        mut self,
-        fault: impl Fn(&'static str) -> Result<(), MemoryError> + Send + Sync + 'static,
-    ) -> Reads {
-        self.fault = Some(Arc::new(fault));
-        self
-    }
-
-    /// **Fail or count a read by its name and the thing it asks about**: `fault` is asked the
-    /// name of the read (`fields`, `recall`, `built_on`) and the handle it reads, before it
-    /// runs, and its error is the read's.
-    #[cfg(feature = "testing")]
-    pub fn with_subject_fault(
-        mut self,
-        fault: impl Fn(&'static str, &str) -> Result<(), MemoryError> + Send + Sync + 'static,
-    ) -> Reads {
-        self.subject_fault = Some(Arc::new(fault));
-        self
-    }
-
-    /// **Run work after a read answers**: `after` is handed the name of the read
-    /// (`recall` or `claim_history`) once its answer is read from
-    /// the State, and awaited before the answer is returned. The answer is the one the
-    /// State held when it was read, whatever `after` writes.
-    #[cfg(feature = "testing")]
-    pub fn with_after_read<F, Fut>(mut self, after: F) -> Reads
-    where
-        F: Fn(&'static str) -> Fut + Send + Sync + 'static,
-        Fut: std::future::Future<Output = ()> + Send + 'static,
-    {
-        self.after_read = Some(Arc::new(move |read| Box::pin(after(read))));
-        self
     }
 
     /// Run the work a case set after a read of this name, when it set any.
     #[inline]
     async fn followed(&self, _read: &'static str) {
         #[cfg(feature = "testing")]
-        if let Some(after) = &self.after_read {
-            after(_read).await;
-        }
+        self.faults.followed(_read).await;
     }
 
     /// The injected fault of a read of this name about this thing, when a case set one.
     #[inline]
     fn named_of(&self, _read: &'static str, _subject: &str) -> Result<(), MemoryError> {
         #[cfg(feature = "testing")]
-        if let Some(fault) = &self.subject_fault {
-            fault(_read, _subject)?;
-        }
+        self.faults.named_of(_read, _subject)?;
         Ok(())
     }
 
@@ -173,9 +103,7 @@ impl Reads {
     #[inline]
     fn named(&self, _read: &'static str) -> Result<(), MemoryError> {
         #[cfg(feature = "testing")]
-        if let Some(fault) = &self.fault {
-            fault(_read)?;
-        }
+        self.faults.named(_read)?;
         Ok(())
     }
 
@@ -375,14 +303,6 @@ impl Reads {
                 .as_ref()
                 .map(memory::numbered::Numbering::from))
         })?
-    }
-
-    pub async fn numbered_scope(
-        &self,
-        collection: &EntityId,
-        all: &[Entity],
-    ) -> Result<Option<memory::numbered::Numbered>, MemoryError> {
-        self.at(|state| numbered_scope_in(state, collection, all))?
     }
 
     pub async fn scan(&self) -> Result<Vec<DocScan>, MemoryError> {
@@ -1471,23 +1391,6 @@ fn read_subject(state: &State, subject: &EntityId) -> Result<(), MemoryError> {
     memory::validate_read_subject(subject)
 }
 
-/// **A State that finds a thing and cannot place it is stored damage, not a failure to try
-/// again.** The same call meets the same answer, and a person repairs it, so the answer is
-/// the damage kind that the surface words as one a person must repair, naming the thing.
-/// Sabotage: answer it as a store error again.
-#[cfg(test)]
-#[test]
-fn a_thing_found_and_not_placed_is_damage_naming_it() {
-    let thing = EntityId("work:gamma".into());
-    match contradicted(&thing) {
-        MemoryError::StoredDamage { what, things } => {
-            assert_eq!(things, [thing]);
-            assert!(what.contains("work:gamma"), "{what}");
-        }
-        other => panic!("answered as {other:?}, which a caller is told to retry"),
-    }
-}
-
 impl State {
     /// Compute the mask while a batch applies, using the same field, backing,
     /// history and session rules the served read used.
@@ -1526,5 +1429,26 @@ impl State {
             }
         }
         stale
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A State that finds a thing and cannot place it is stored damage, not a failure to try
+    /// again.** The same call meets the same answer, and a person repairs it, so the answer is
+    /// the damage kind that the surface words as one a person must repair, naming the thing.
+    /// Sabotage: answer it as a store error again.
+    #[test]
+    fn a_thing_found_and_not_placed_is_damage_naming_it() {
+        let thing = EntityId("work:gamma".into());
+        match contradicted(&thing) {
+            MemoryError::StoredDamage { what, things } => {
+                assert_eq!(things, [thing]);
+                assert!(what.contains("work:gamma"), "{what}");
+            }
+            other => panic!("answered as {other:?}, which a caller is told to retry"),
+        }
     }
 }

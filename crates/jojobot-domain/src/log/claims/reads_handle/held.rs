@@ -11,19 +11,7 @@ pub struct EntityHeld {
     pub all_descendants: usize,
 }
 
-#[cfg(any(test, feature = "testing"))]
-thread_local! { static HELD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-
 impl State {
-    #[cfg(any(test, feature = "testing"))]
-    pub fn reset_held_reads() {
-        HELD_READS.with(|n| n.set(0));
-    }
-    #[cfg(any(test, feature = "testing"))]
-    pub fn held_reads() -> usize {
-        HELD_READS.with(std::cell::Cell::get)
-    }
-
     /// Dependencies need identities, not a second projection of the claims.
     /// List links are watched at every status, as the list's rendered records are.
     fn held_sources(&self, object: &ObjectId) -> BTreeSet<EntityId> {
@@ -106,7 +94,7 @@ impl State {
     /// The dependencies of an entity actually served or already held.
     pub fn entity_held(&self, handle: &EntityId) -> Result<EntityHeld, MemoryError> {
         #[cfg(any(test, feature = "testing"))]
-        HELD_READS.with(|n| n.set(n.get() + 1));
+        State::note_held_read();
         let entity = self
             .resolved_entity(handle)
             .ok_or_else(|| self.unknown_entity(handle))?;

@@ -160,3 +160,14 @@ pub(super) fn numbered_addresses(
     }
     found
 }
+
+#[cfg(test)]
+impl<const N: usize> From<[Entity; N]> for Roster {
+    fn from(known: [Entity; N]) -> Self {
+        Roster {
+            known: known.into(),
+            offers: Offers::new(),
+            kinds: crate::memory::kinds::KindSet::shipped(),
+        }
+    }
+}

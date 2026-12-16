@@ -55,7 +55,7 @@ pub enum MemoryError {
     /// The claim is malformed for storage (empty, or spans multiple lines).
     #[error("bad claim: {0}")]
     InvalidFact(String),
-    /// The subject id is not a well-formed entity id (see [`validate_subject`]).
+    /// The subject id is not a well-formed entity id (see [`validate_subject_in`]).
     /// Treated as adversarial: it never reaches the store.
     /// **The refusal carries its own reason**, because there are three and they
     /// have three repairs: the handle is not shaped like one, the kind set was

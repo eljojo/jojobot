@@ -531,19 +531,6 @@ impl PartialEq for HeldFields {
 
 impl Eq for HeldFields {}
 
-// **How many things the folds have folded on this thread**, so a case can say a
-// read folds nothing and a write folds one thing.
-#[cfg(test)]
-thread_local! {
-    static FOLDS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static FACTS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static SCANS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static VISITS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static BUILDS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static CHAINS_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static TRAIL_WRITES_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// **What a shipped declaration took from a caller's**: the keys the caller's type named
 /// and the day the shipped one landed.
 #[derive(
@@ -1706,7 +1693,7 @@ impl State {
             // a scan of the whole map cannot hide from the case that counts.
             .inspect(|_| {
                 #[cfg(any(test, feature = "testing"))]
-                reads::STREAMS_EXAMINED.with(|n| n.set(n.get() + 1));
+                State::note_stream();
             })
             .take_while(move |((held, _), _)| held == subject)
             .map(|((_, key), stream)| (key, stream))
@@ -1921,7 +1908,7 @@ impl State {
         declared: &[DeclaredType],
     ) -> BTreeMap<String, String> {
         #[cfg(test)]
-        FOLDS_COUNTED.with(|n| n.set(n.get() + 1));
+        State::note_fold();
         memory::folded_fields(&self.key_writes(subject), declared)
     }
 
@@ -1930,7 +1917,7 @@ impl State {
     fn refold(&mut self, subject: &ObjectId) {
         let subject = self.survivor(subject).clone();
         #[cfg(test)]
-        FOLDS_COUNTED.with(|n| n.set(n.get() + 1));
+        State::note_fold();
         let (values, ages) = memory::folded_fields_with_ages(
             &self.key_writes(&subject),
             &self.declared_snapshot.clone(),
@@ -1970,127 +1957,6 @@ impl State {
             self.refold(&subject);
         }
     }
-
-    /// The count of things folded on this thread, for a case.
-    #[cfg(test)]
-    pub(crate) fn folds_counted() -> usize {
-        FOLDS_COUNTED.with(std::cell::Cell::get)
-    }
-
-    /// Reset that count.
-    #[cfg(test)]
-    pub(crate) fn reset_folds_counted() {
-        FOLDS_COUNTED.with(|n| n.set(0));
-        FACTS_COUNTED.with(|n| n.set(0));
-        SCANS_COUNTED.with(|n| n.set(0));
-        VISITS_COUNTED.with(|n| n.set(0));
-        BUILDS_COUNTED.with(|n| n.set(0));
-        CHAINS_COUNTED.with(|n| n.set(0));
-        TRAIL_WRITES_COUNTED.with(|n| n.set(0));
-    }
-
-    /// The count of entities, field maps and scans a read built on this thread,
-    /// for a case: what a read returns is built, and nothing else should be.
-    #[cfg(test)]
-    pub(crate) fn builds_counted() -> usize {
-        BUILDS_COUNTED.with(std::cell::Cell::get)
-    }
-
-    /// Note one thing built.
-    #[cfg(test)]
-    pub(super) fn note_build() {
-        BUILDS_COUNTED.with(|n| n.set(n.get() + 1));
-    }
-
-    /// The count of claim chains a read built on this thread, for a case.
-    #[cfg(test)]
-    pub(crate) fn chains_counted() -> usize {
-        CHAINS_COUNTED.with(std::cell::Cell::get)
-    }
-
-    /// The count of key writes a read built on this thread, for a case.
-    #[cfg(test)]
-    pub(crate) fn trail_writes_counted() -> usize {
-        TRAIL_WRITES_COUNTED.with(std::cell::Cell::get)
-    }
-
-    /// Note the build of one claim's chain.
-    #[cfg(test)]
-    pub(super) fn note_chain() {
-        CHAINS_COUNTED.with(|n| n.set(n.get() + 1));
-    }
-
-    /// Note the build of one key write.
-    #[cfg(test)]
-    pub(super) fn note_trail_write() {
-        TRAIL_WRITES_COUNTED.with(|n| n.set(n.get() + 1));
-    }
-
-    #[cfg(test)]
-    pub(crate) fn facts_counted() -> usize {
-        FACTS_COUNTED.with(std::cell::Cell::get)
-    }
-
-    /// The count of things a read built a scan of on this thread, for a case.
-    #[cfg(test)]
-    pub(crate) fn scans_counted() -> usize {
-        SCANS_COUNTED.with(std::cell::Cell::get)
-    }
-
-    /// The count of things a browse looked at on this thread, for a case.
-    #[cfg(test)]
-    pub(crate) fn visits_counted() -> usize {
-        VISITS_COUNTED.with(std::cell::Cell::get)
-    }
-
-    /// Note a scan of one thing.
-    #[cfg(test)]
-    pub(super) fn note_scan() {
-        SCANS_COUNTED.with(|n| n.set(n.get() + 1));
-    }
-
-    /// Note one thing looked at by a browse.
-    #[cfg(test)]
-    pub(super) fn note_visit() {
-        VISITS_COUNTED.with(|n| n.set(n.get() + 1));
-    }
-
-    /// **Whether what is held is what a fold of the streams makes**, for the case
-    /// that holds the upkeep to a full fold.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn held_fields_are_what_a_fold_makes(&self) -> Result<(), String> {
-        let declared = self.declared_snapshot.clone();
-        let mut subjects: BTreeSet<ObjectId> = self
-            .streams
-            .keys()
-            .map(|(subject, _)| self.survivor(subject).clone())
-            .collect();
-        subjects.extend(self.held_fields.things.keys().cloned());
-        for subject in subjects {
-            let made = self.fold_subject(&subject, &declared);
-            let held = self.fields(&subject, &declared);
-            if made != held {
-                return Err(format!(
-                    "{subject:?} holds {held:?} and a fold makes {made:?}"
-                ));
-            }
-            let ages = memory::folded_ages(&self.key_writes(&subject), &declared);
-            let held_ages = self.held_since(&subject, &declared);
-            if ages != held_ages {
-                return Err(format!(
-                    "{subject:?} holds ages {held_ages:?} and a fold makes {ages:?}"
-                ));
-            }
-            let newest = self.computed_newest_change(&subject);
-            if newest != self.newest_change(&subject) {
-                return Err(format!(
-                    "{subject:?} holds newest {:?} and the writes make {newest:?}",
-                    self.newest_change(&subject)
-                ));
-            }
-        }
-        Ok(())
-    }
 }
 
 impl State {
@@ -2109,6 +1975,8 @@ impl State {
 
 mod after_append;
 pub mod capture_write;
+#[cfg(any(test, feature = "testing"))]
+mod counters;
 mod derived;
 pub mod emit;
 #[cfg(any(test, feature = "testing"))]

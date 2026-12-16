@@ -1879,7 +1879,7 @@ async fn a_memory_with_gamma() -> (TestStore, jojobot_domain::log::claims::Reads
 #[tokio::test]
 async fn a_renewed_role_merged_into_a_thing_does_not_carry_its_renewal() {
     use jojobot_domain::memory::filter::Test;
-    use jojobot_domain::memory::holders::holding_by_reading;
+    use jojobot_domain::memory::testing::holding_by_reading;
     use jojobot_domain::memory::{Guarded, NewEntity, NewFact};
     use jojobot_domain::session::role_write::RoleWrite;
     use jojobot_domain::session::{ROLE_CLAIMED_AT, ROLE_HOLDER};

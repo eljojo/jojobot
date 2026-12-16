@@ -187,14 +187,17 @@ fn a_read_of_the_ages_looks_at_no_stream() {
     let mut state = two_things();
     apply_at(&mut state, 2, created("k1/r1", claim("f1", "k1", "a", 1)));
     apply_at(&mut state, 3, write("k1/r1", "k1", "mood", 1, "glad"));
-    super::STREAMS_EXAMINED.with(|n| n.set(0));
+    super::super::counters::STREAMS_EXAMINED.with(|n| n.set(0));
 
     let held = state.held_since(&object("k1"), &state.declared_types_shared());
     let newest = state.newest_change(&object("k1"));
 
     assert_eq!(held["mood"], at(3));
     assert_eq!(newest, Some(at(3)));
-    assert_eq!(super::STREAMS_EXAMINED.with(|n| n.get()), 0);
+    assert_eq!(
+        super::super::counters::STREAMS_EXAMINED.with(|n| n.get()),
+        0
+    );
 }
 
 /// **A State built again from the same events holds the same ages and newest

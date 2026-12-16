@@ -31,6 +31,8 @@ use crate::text;
 
 pub mod guard;
 pub mod quote;
+#[cfg(any(test, feature = "testing"))]
+mod testing;
 pub mod visibility;
 
 /// The name of a mailbox — the box a message is left in.
@@ -1010,13 +1012,6 @@ impl<'a> Acting<'a> {
             session: Some(session),
             at,
         }
-    }
-
-    /// **A change by nobody in particular, at the start of time.** For a case
-    /// that is about something other than who moved a message or when.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn anyone_anytime() -> Self {
-        Acting::unnamed(Timestamp::UNIX_EPOCH)
     }
 }
 

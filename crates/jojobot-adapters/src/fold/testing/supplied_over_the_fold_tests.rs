@@ -822,7 +822,7 @@ async fn a_search_by_the_operators_alias_finds_a_supplied_record_through_the_sta
 #[tokio::test]
 async fn who_holds_a_key_through_the_supply_layer_is_who_the_full_read_finds() {
     use jojobot_domain::memory::filter::Test;
-    use jojobot_domain::memory::holders::holding_by_reading;
+    use jojobot_domain::memory::testing::holding_by_reading;
     use jojobot_domain::memory::{NewEntity, NewFact};
 
     let (without_default, with_own, with_default, bare) = (

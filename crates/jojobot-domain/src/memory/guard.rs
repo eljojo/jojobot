@@ -257,13 +257,8 @@ pub fn slugify(name: &str) -> String {
     out.trim_matches('-').to_string()
 }
 
-/// Levenshtein edit distance, iterative two-row — no allocation per cell, no
-/// recursion. Compares by `char`, so a multi-byte name doesn't score by bytes.
-pub fn edit_distance(a: &str, b: &str) -> usize {
-    edit_distance_within(a, b, usize::MAX).expect("no distance is over usize::MAX")
-}
-
-/// The edit distance of [`edit_distance`] when it is at most `max`, else `None`.
+/// Levenshtein edit distance when it is at most `max`, else `None`. It keeps two rows
+/// and compares by `char`, so a multi-byte name does not score by bytes.
 ///
 /// **The one comparison every name check makes, with the bound inside it.** Two
 /// strings whose lengths differ by more than `max` are further apart than that
@@ -894,6 +889,12 @@ pub fn override_token(handle: &EntityId, matches: &[EntityMatch]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Levenshtein edit distance, iterative two-row — no allocation per cell, no
+    /// recursion. Compares by `char`, so a multi-byte name doesn't score by bytes.
+    fn edit_distance(a: &str, b: &str) -> usize {
+        edit_distance_within(a, b, usize::MAX).expect("no distance is over usize::MAX")
+    }
 
     fn entity(id: &str, name: &str, source: &str) -> Entity {
         // **The fixture stands a store up, because the set is setup here.**

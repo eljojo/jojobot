@@ -246,17 +246,6 @@ pub struct Roster {
     pub kinds: crate::memory::kinds::KindSet,
 }
 
-#[cfg(test)]
-impl<const N: usize> From<[Entity; N]> for Roster {
-    fn from(known: [Entity; N]) -> Self {
-        Roster {
-            known: known.into(),
-            offers: Offers::new(),
-            kinds: crate::memory::kinds::KindSet::shipped(),
-        }
-    }
-}
-
 impl std::ops::Deref for Roster {
     type Target = Vec<Entity>;
     fn deref(&self) -> &Vec<Entity> {

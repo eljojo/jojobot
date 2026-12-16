@@ -1,5 +1,26 @@
 use super::*;
+use crate::memory::filter::Quantifier;
 use std::collections::BTreeMap;
+
+/// **The tree for "can be started"**, the cases' independent statement of the rule.
+fn tree() -> Filter {
+    Filter::All(vec![
+        Filter::negated(Filter::Finished),
+        Filter::Refs {
+            key: DEPENDS_ON.into(),
+            quantifier: Quantifier::All,
+            then: Box::new(Filter::Finished),
+        },
+        Filter::negated(Filter::exists(WAITING_ON)),
+    ])
+}
+
+/// **Whether this work can be started**, asked of the tree. Archived work is
+/// not ready: the tree's `Finished` leaf is false for it, so the tree alone would
+/// read it as unfinished and startable.
+pub(in crate::memory) fn is_ready(subject: &Subject<'_>, lookup: &dyn Lookup) -> bool {
+    !subject.archived && tree().holds_in(subject, lookup)
+}
 
 /// The things a work item can name, by handle: kind, fields, archived.
 struct World {

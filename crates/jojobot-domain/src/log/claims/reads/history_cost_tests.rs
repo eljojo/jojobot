@@ -199,14 +199,14 @@ fn the_ages_and_versions_of_a_thing_build_no_scan() {
     State::reset_folds_counted();
 
     let declared = state.declared_types_shared();
-    super::STREAMS_EXAMINED.with(|n| n.set(0));
+    super::super::counters::STREAMS_EXAMINED.with(|n| n.set(0));
     let ages = state.field_ages_of(&object("work:alpha"), &declared);
     let versions = state.entity_versions_of(&object("work:alpha"));
 
     assert_eq!(State::scans_counted(), 0);
     assert_eq!(State::chains_counted(), 0);
     assert_eq!(
-        super::STREAMS_EXAMINED.with(|n| n.get()),
+        super::super::counters::STREAMS_EXAMINED.with(|n| n.get()),
         0,
         "the ages are looked up, and no write is visited"
     );

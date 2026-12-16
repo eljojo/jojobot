@@ -89,7 +89,7 @@ fn readiness_reads_the_same_predicate_on_any_kind() {
         fields,
         archived: false,
     };
-    assert!(readiness::is_ready(&subject(&ready), &world));
+    assert!(readiness::tests::is_ready(&subject(&ready), &world));
     let odd = bag(&[("depends_on", "project:atlas-two")]);
     assert_eq!(
         readiness::blocked_by(&subject(&odd), &world),
@@ -149,7 +149,10 @@ fn work_holding_an_ending_word_is_finished_by_its_status_alone() {
     assert!(!filter::Filter::Finished.holds_in(&subject(&parked), &world));
     assert!(filter::Filter::Finished.holds_in(&subject(&done), &world));
     for needs in &waiting {
-        assert!(!readiness::is_ready(&subject(needs), &world), "{needs:?}");
+        assert!(
+            !readiness::tests::is_ready(&subject(needs), &world),
+            "{needs:?}"
+        );
     }
     let shipped = crate::attention::shipped();
     let carriers: Vec<&dyn crate::attention::Carrier> = shipped.iter().map(AsRef::as_ref).collect();

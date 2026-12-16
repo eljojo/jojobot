@@ -103,13 +103,3 @@ pub fn claim_label_order(a: &str, b: &str) -> std::cmp::Ordering {
         |label: &str| super::numbered::whole_number(label.strip_prefix('f').unwrap_or(label));
     (number(a).is_none(), number(a), a).cmp(&(number(b).is_none(), number(b), b))
 }
-
-/// The names in a record's stored field-link metadata.
-#[cfg(any(test, feature = "testing"))]
-pub fn names_in_fact(fact: &Fact) -> Vec<String> {
-    fact.field_links
-        .values()
-        .flatten()
-        .map(|id| id.to_string())
-        .collect()
-}

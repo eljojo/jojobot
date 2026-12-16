@@ -18,61 +18,6 @@ use crate::memory::{
     WriteClass, types::DeclaredType,
 };
 
-// **How many streams the reads have looked at on this thread**, so a case can
-// say a read costs the streams of its own thing and not the size of the State.
-#[cfg(any(test, feature = "testing"))]
-thread_local! {
-    pub(super) static STREAMS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static READ_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static READ_WALKS: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
-    static LISTINGS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(any(test, feature = "testing"))]
-impl State {
-    /// Key-stream reads, backing folds and claim-history reads on this thread.
-    pub fn read_walks() -> [usize; 3] {
-        READ_WALKS.with(std::cell::Cell::get)
-    }
-
-    /// Start a new observation after the fixture's writes have applied.
-    pub fn reset_read_walks() {
-        READ_WALKS.with(|n| n.set([0; 3]));
-    }
-
-    pub(super) fn note_read_walk(slot: usize) {
-        READ_WALKS.with(|n| {
-            let mut counts = n.get();
-            counts[slot] += 1;
-            n.set(counts);
-        });
-    }
-
-    /// Entity rows and field maps built on this thread, including listing rows.
-    pub fn read_builds() -> usize {
-        READ_BUILDS.with(std::cell::Cell::get)
-    }
-
-    /// Start a new observation of entity and field-map construction.
-    pub fn reset_read_builds() {
-        READ_BUILDS.with(|n| n.set(0));
-    }
-
-    pub(super) fn note_read_build() {
-        READ_BUILDS.with(|n| n.set(n.get() + 1));
-    }
-
-    /// Whole-State listings on this thread, including listings inside a scoped read.
-    pub fn listings_examined() -> usize {
-        LISTINGS_EXAMINED.with(std::cell::Cell::get)
-    }
-
-    /// Start a new observation on this thread.
-    pub fn reset_listings_examined() {
-        LISTINGS_EXAMINED.with(|n| n.set(0));
-    }
-}
-
 impl State {
     /// **The address a claim is served at when the State does not hold its record.** A
     /// claim the import carried as written points at a record nothing holds, by the
@@ -239,7 +184,7 @@ impl State {
 
     fn listing_where(&self) -> Vec<memory::Entity> {
         #[cfg(any(test, feature = "testing"))]
-        LISTINGS_EXAMINED.with(|n| n.set(n.get() + 1));
+        State::note_listing();
         self.named_rows(self.objects.iter())
     }
 
@@ -476,7 +421,7 @@ impl State {
     /// here, which is "not known to be another bot's".
     pub fn fact(&self, record: &RecordId) -> Option<memory::Fact> {
         #[cfg(test)]
-        super::FACTS_COUNTED.with(|n| n.set(n.get() + 1));
+        State::note_fact();
         let held = self.records.get(record)?;
         let claim = &held.claim;
         let home = self.handle_of(&claim.home)?;

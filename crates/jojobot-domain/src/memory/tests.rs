@@ -2893,3 +2893,14 @@ async fn an_entity_history_dates_each_version_and_misses_a_ghost() {
         "{ghost:?}"
     );
 }
+
+/// **A case's subject check, over the kinds this build ships.** A store asks its own
+/// kinds through [`validate_subject_in`]; a case with no store asks the shipped ones.
+pub(crate) fn validate_subject(subject: &EntityId) -> Result<(), MemoryError> {
+    validate_subject_in(&kinds::KindSet::shipped(), subject)
+}
+
+/// [`validate_subject`], for a write.
+pub(crate) fn validate_write_subject(subject: &EntityId) -> Result<(), MemoryError> {
+    validate_write_subject_in(&kinds::KindSet::shipped(), subject)
+}

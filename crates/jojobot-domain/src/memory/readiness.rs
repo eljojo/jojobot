@@ -11,8 +11,6 @@
 //! sides and no walk can loop.
 
 use super::completion::{Completion, completion};
-#[cfg(test)]
-use super::filter::Quantifier;
 use super::filter::{Filter, Lookup, Subject};
 use super::types::list_items;
 
@@ -67,20 +65,6 @@ impl Ask {
                 .any(|blocker| matches!(blocker, Blocker::Finished | Blocker::Archived)),
         }
     }
-}
-
-/// **The tree for "can be started"**, the cases' independent statement of the rule.
-#[cfg(test)]
-pub fn tree() -> Filter {
-    Filter::All(vec![
-        Filter::negated(Filter::Finished),
-        Filter::Refs {
-            key: DEPENDS_ON.into(),
-            quantifier: Quantifier::All,
-            then: Box::new(Filter::Finished),
-        },
-        Filter::negated(Filter::exists(WAITING_ON)),
-    ])
 }
 
 /// **Why one dependency does not let the work start.**
@@ -151,14 +135,6 @@ pub fn blocked_by(subject: &Subject<'_>, lookup: &dyn Lookup) -> Vec<Blocker> {
     blockers
 }
 
-/// **Whether this work can be started**, asked of the tree. Archived work is
-/// not ready: the tree's `Finished` leaf is false for it, so the tree alone would
-/// read it as unfinished and startable.
-#[cfg(test)]
-pub fn is_ready(subject: &Subject<'_>, lookup: &dyn Lookup) -> bool {
-    !subject.archived && tree().holds_in(subject, lookup)
-}
-
 /// **The loop a write of needs would close**, or none. `forward` answers what
 /// a thing needs under a key now; the write adds `subject` needing each of
 /// `targets`. The answer is the shortest loop, from `subject` through the
@@ -208,4 +184,4 @@ pub fn closes_a_loop<N: Clone + Ord>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

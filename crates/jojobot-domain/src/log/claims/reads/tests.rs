@@ -231,12 +231,12 @@ fn a_read_looks_only_at_the_streams_of_its_own_thing() {
     for (name, own_streams) in [("work:alpha", 2), ("work:lambda", 1)] {
         let home = object(name);
         for read in 0..2 {
-            super::STREAMS_EXAMINED.with(|n| n.set(0));
+            super::super::counters::STREAMS_EXAMINED.with(|n| n.set(0));
             match read {
                 0 => drop(state.backing(&home, &[])),
                 _ => drop(state.held_since(&home, &[])),
             };
-            let examined = super::STREAMS_EXAMINED.with(|n| n.get());
+            let examined = super::super::counters::STREAMS_EXAMINED.with(|n| n.get());
             // The ages are held with the thing and looked up: no stream is read.
             let allowed = if read == 0 {
                 own_streams..=own_streams + 1

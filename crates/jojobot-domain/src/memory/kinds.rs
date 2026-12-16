@@ -696,15 +696,6 @@ where
     }
 }
 
-/// Has this token been interned? For a case that pins which tokens may be.
-#[cfg(test)]
-fn is_interned(token: &str) -> bool {
-    interner()
-        .read()
-        .expect("the tokens are not poisoned")
-        .contains(token)
-}
-
 /// **The declaration of every kind this build ships**, as `seed` writes them: the
 /// kind's name and the keys it carries. The claims reconcile compares these with
 /// what the log holds.
@@ -728,6 +719,14 @@ pub fn all() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Has this token been interned? For a case that pins which tokens may be.
+    fn is_interned(token: &str) -> bool {
+        interner()
+            .read()
+            .expect("the tokens are not poisoned")
+            .contains(token)
+    }
     use crate::attention::Outcome;
 
     /// **A kind's name is checked for shape and for nothing else.** Every shipped
