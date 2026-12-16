@@ -352,9 +352,6 @@ impl Jojobot {
         };
         let saving = self.call_budget(asking.as_ref());
         let mut teaching_notes = Vec::new();
-        if let Err(refused) = self.attributable(args.sid.as_deref()) {
-            return Ok(refused);
-        }
         // **The name is resolved to its declaration here, once.** Everything
         // below takes the keys rather than the name, so nothing deeper needs a
         // store to answer a type question — and a name nobody declared is
@@ -3401,7 +3398,7 @@ mod tests {
             .await
             .expect("search ok");
         let answer = handler
-            .finish_answer(answer, None, "search", false, false)
+            .finish_answer(answer, &handler.call_context(None, "search", false))
             .await;
         let crate::CallToolResponse::Complete(answer) = answer else {
             panic!("a complete search answer")

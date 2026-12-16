@@ -180,11 +180,9 @@ impl Jojobot {
     /// the listing this read walks — fetching the name here and the counts
     /// again a moment later would be two reads of one world that can
     /// disagree with each other.
-    pub(crate) async fn my_box(&self, sid: Option<&str>) -> Result<Mailbox, Answer> {
-        let caller = match self.caller(sid) {
-            Ok(Some(caller)) => caller,
-            Ok(None) => return Err(no_box_for("", NoBox::Anonymous)),
-            Err(refused) => return Err(refused),
+    pub(crate) async fn my_box(&self, caller: Option<&Caller>) -> Result<Mailbox, Answer> {
+        let Some(caller) = caller else {
+            return Err(no_box_for("", NoBox::Anonymous));
         };
         // One read, of one world: which box is mine is a lookup by owner
         // over the boxes themselves, not a claim read off this bot's entity
@@ -232,7 +230,12 @@ impl Jojobot {
         &self,
         Parameters(args): Parameters<ReadMailboxArgs>,
     ) -> Result<Answer, McpError> {
-        let mine = match self.my_box(args.sid.as_deref()).await {
+        let caller = match self.caller(args.sid.as_deref()) {
+            Ok(caller) => caller,
+            Err(refused) => return Ok(refused),
+        };
+        let caller = caller.as_ref();
+        let mine = match self.my_box(caller).await {
             Ok(mine) => mine,
             Err(refused) => return Ok(refused),
         };
@@ -245,7 +248,7 @@ impl Jojobot {
         // `read_message` on one's own box renews too, and no other read does.
         // The store applies it only while this sid still holds the role, so a
         // wrapped session's poll leases nothing.
-        self.renew_role_claims_after_answer(args.sid.as_deref());
+        self.renew_role_claims_after_answer(caller);
         // **Counting returns before the delivery path is entered at all.** Not
         // "deliver, then render less" — that would move every message out of
         // `new` and hand the caller work it only wanted to weigh, which is
@@ -263,17 +266,13 @@ impl Jojobot {
         // on the conservative one. Nothing goes silent either way — a leftover
         // is still delivered, counted, flagged and owed.
         let new_only = args.new_only.unwrap_or(true);
-        let run = match self.acting_run(args.sid.as_deref()) {
-            Ok(run) => run,
-            Err(refused) => return Ok(refused),
-        };
         let acting = jojobot_domain::mailbox::Acting {
-            session: run.as_deref(),
+            session: caller.map(|caller| caller.sid.as_str()),
             at: self.clock().now(),
         };
         // Somebody opened their box: they were looking.
         match jojobot_domain::log::claims::job::within(
-            self.mail_job(args.sid.as_deref()),
+            self.mail_job(caller),
             self.mailboxes
                 .read_mailbox(&name, mailbox::TakenBy::Reading, acting),
         )
@@ -302,13 +301,8 @@ impl Jojobot {
                     )
                     .into();
                 }
-                let viewer = self
-                    .caller(args.sid.as_deref())
-                    .ok()
-                    .flatten()
-                    .and_then(|caller| caller.card);
-                self.mark_other_runs(&mut rendered, &delivery, viewer.as_ref())
-                    .await;
+                let viewer = caller.and_then(|caller| caller.card.as_ref());
+                self.mark_other_runs(&mut rendered, &delivery, viewer).await;
                 self.mark_replaces_seen(&mut rendered, &delivery).await;
                 let page = delivery_layer(&mut rendered);
                 let mut layers = leftovers_layers(&leftovers);
@@ -584,7 +578,10 @@ mod tests {
             .await
             .expect("read ok");
         let answered = jojobot
-            .answer_call(native, Some(&reader), "read_mailbox", false)
+            .answer_call(
+                native,
+                &jojobot.call_context(Some(&reader), "read_mailbox", false),
+            )
             .await;
         let rmcp::model::CallToolResponse::Complete(result) = answered else {
             panic!("a completed call");

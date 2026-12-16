@@ -18,7 +18,13 @@ async fn capture_under_id(jojobot: &Jojobot, mut args: CaptureArgs) -> serde_jso
         .expect("arguments")
         .clone(),
     );
-    let (scope, _flight) = match jojobot.begin_request(&params, Some(&sid)).await {
+    let (scope, _flight) = match jojobot
+        .begin_request(
+            &params,
+            &jojobot.call_context(Some(&sid), &params.name, false),
+        )
+        .await
+    {
         crate::request::Begun::Fresh(scope, flight) => (scope, flight),
         crate::request::Begun::Repeat(receipt) => return json_of(&receipt),
         _ => panic!("the request can run or repeat"),
@@ -27,7 +33,7 @@ async fn capture_under_id(jojobot: &Jojobot, mut args: CaptureArgs) -> serde_jso
         .await
         .expect("capture answers");
     let complete = jojobot
-        .answer_call(answer, Some(&sid), "capture", false)
+        .answer_call(answer, &jojobot.call_context(Some(&sid), "capture", false))
         .await;
     let _ = jojobot.end_request(&scope, &complete).await;
     let rmcp::model::CallToolResponse::Complete(result) = complete else {

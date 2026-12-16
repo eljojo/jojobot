@@ -23,7 +23,10 @@ async fn capture_delivered(jojobot: &Jojobot, args: CaptureArgs) -> serde_json::
         .await
         .expect("capture answers");
     let crate::CallToolResponse::Complete(answer) = jojobot
-        .answer_call(answer, sid.as_deref(), "capture", false)
+        .answer_call(
+            answer,
+            &jojobot.call_context(sid.as_deref(), "capture", false),
+        )
         .await
     else {
         panic!("the capture completes");

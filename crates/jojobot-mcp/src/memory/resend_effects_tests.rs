@@ -36,14 +36,20 @@ where
             .expect("an object")
             .clone(),
     );
-    let (scope, _flight) = match jojobot.begin_request(&params, Some(TEST_SID)).await {
+    let (scope, _flight) = match jojobot
+        .begin_request(
+            &params,
+            &jojobot.call_context(Some(TEST_SID), &params.name, false),
+        )
+        .await
+    {
         crate::request::Begun::Fresh(scope, flight) => (scope, flight),
         crate::request::Begun::Repeat(receipt) => return Ok(receipt),
         _ => panic!("the id is new, only partly written, or spent"),
     };
     let answer = jojobot_domain::request::within(scope.clone(), call()).await?;
     let complete = jojobot
-        .answer_call(answer, Some(TEST_SID), verb, false)
+        .answer_call(answer, &jojobot.call_context(Some(TEST_SID), verb, false))
         .await;
     let _ = jojobot.end_request(&scope, &complete).await;
     let rmcp::model::CallToolResponse::Complete(result) = complete else {

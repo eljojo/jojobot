@@ -80,23 +80,22 @@ impl Jojobot {
     ) -> Result<Answer, McpError> {
         // Refused here, before anything is written — see
         // [`Jojobot::attributable`].
-        if let Err(refused) = self.attributable_for_write(args.sid.as_deref()).await {
-            return Ok(refused);
-        }
-        // **The run this change is recorded under**, by its public name, and the
-        // moment on the server's own clock.
-        let run = match self.acting_run(args.sid.as_deref()) {
-            Ok(run) => run,
+        let caller = match self.attributable_for_write(args.sid.as_deref()).await {
+            Ok(caller) => caller,
             Err(refused) => return Ok(refused),
         };
+        // **The run this change is recorded under**, by its public name, and the
+        // moment on the server's own clock.
         let acting = jojobot_domain::mailbox::Acting {
-            session: run.as_deref(),
+            session: caller.as_ref().map(|caller| caller.sid.as_str()),
             at: self.clock().now(),
         };
         let one = args.message_id.trim();
         let id = match (one.is_empty(), args.message_ids.as_deref()) {
             (false, None) => MessageId(one.to_string()),
-            (true, Some(many)) => return self.close_many(&args, many, acting).await,
+            (true, Some(many)) => {
+                return self.close_many(&args, many, caller.as_ref(), acting).await;
+            }
             _ => {
                 return Ok(misused(
                     "Nothing was written: send `message_id` for one message or `message_ids` \
@@ -153,12 +152,12 @@ impl Jojobot {
                      with the outcome.",
                 ));
             }
-            let mine = match self.my_box(args.sid.as_deref()).await {
+            let mine = match self.my_box(caller.as_ref()).await {
                 Ok(mine) => mine,
                 Err(refused) => return Ok(refused),
             };
             return match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
-                self.mail_job(args.sid.as_deref()),
+                self.mail_job(caller.as_ref()),
                 self.mailboxes.quarantine(&id, &mine.name, reason, acting),
             ))
             .await
@@ -191,12 +190,12 @@ impl Jojobot {
             .filter(|n| !n.is_empty());
         // **The same box the quarantine above resolves**: mail is finished by
         // the bot whose box it is in, and by nobody else.
-        let mine = match self.my_box(args.sid.as_deref()).await {
+        let mine = match self.my_box(caller.as_ref()).await {
             Ok(mine) => mine,
             Err(refused) => return Ok(refused),
         };
         match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
-            self.mail_job(args.sid.as_deref()),
+            self.mail_job(caller.as_ref()),
             self.mailboxes
                 .mark_processed(&id, &mine.name, args.notes.as_deref(), acting),
         ))

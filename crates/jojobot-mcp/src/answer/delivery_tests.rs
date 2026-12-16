@@ -21,7 +21,10 @@ pub(super) async fn finished(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     handler
-        .finish_answer(answer, sid, request.name.as_ref(), reship, false)
+        .finish_answer(
+            answer,
+            &handler.call_context(sid, request.name.as_ref(), reship),
+        )
         .await
 }
 
@@ -62,6 +65,26 @@ pub(super) async fn served(handler: &crate::Jojobot, verb: &str, mut args: Value
     .expect("an answer body");
     assert_ne!(body["status"], "blocked", "{body}");
     body
+}
+
+/// **The answer to a run's first write is charged to the run.** The write opens
+/// the run's card, so the caller that was resolved before the verb has none.
+#[tokio::test]
+async fn the_answer_to_the_write_that_opens_a_run_is_charged_to_it() {
+    let jojobot = crate::harness::handler();
+    let sid = crate::harness::writing_as(&jojobot);
+    crate::session::testing::stand_up_the_bot_of(&jojobot, &sid).await;
+    let before = jojobot.caller(Some(&sid)).unwrap().unwrap();
+    assert!(before.card.is_none(), "the run has written nothing yet");
+    let body = served(
+        &jojobot,
+        "journal",
+        json!({"entry": "first beat", "sid": sid}),
+    )
+    .await;
+    jojobot.counting.settle().await;
+    let run = crate::session::testing::run_named(&jojobot, before.sid.as_str());
+    assert_eq!(run.served_chars, body.to_string().chars().count() as u64);
 }
 
 #[tokio::test]
@@ -1056,7 +1079,9 @@ async fn s6_status_widest_covers_all_entrants_at_the_slug_limit() {
         .unwrap();
     assert_eq!(json_of(&delivered)["count"], 20);
     send(&handler, &caller, &author, "beta").await;
-    let bar = handler.status_bar_candidate(Some(&reader)).await;
+    let bar = handler
+        .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())
+        .await;
     let mut layers = bar.layers(&std::collections::BTreeSet::from([
         crate::status_bar::MAIL_PILE_DOMAIN.to_string(),
     ]));
@@ -1817,7 +1842,10 @@ async fn charter_selection(keep: bool) {
     let answer = CALL_BUDGET
         .scope(
             setting,
-            handler.finish_answer(native, Some(&reader), "recall", false, false),
+            handler.finish_answer(
+                native,
+                &handler.call_context(Some(&reader), "recall", false),
+            ),
         )
         .await;
     let crate::CallToolResponse::Complete(answer) = answer else {

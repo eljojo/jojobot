@@ -61,6 +61,36 @@ impl Caller {
     }
 }
 
+/// **What every step of one call is told about it**, read once from the request
+/// when it arrives and passed down from there. No step reads the arguments or
+/// looks the handle up again.
+///
+/// **The caller is resolved twice and no more**: before the verb, and once after
+/// it by [`Jojobot::after_the_verb`], because a verb may end the key it was
+/// called with or open the run's card.
+#[derive(Debug, Clone)]
+pub(crate) struct CallContext {
+    /// The key as it was sent, kept for a refusal that must ask what a dead key
+    /// used to open.
+    pub(crate) sid: Option<String>,
+    /// The name the call is counted under.
+    pub(crate) verb: String,
+    /// Every answer passes the held pass, which must not have to know which verb
+    /// declared this argument.
+    pub(crate) reship: bool,
+    /// Whether the agreed revision carries the body as structured content.
+    pub(crate) structured: bool,
+    /// Who is calling, or the refusal their key earns.
+    pub(crate) resolved: Result<Option<Caller>, Answer>,
+}
+
+impl CallContext {
+    /// The caller, when the key opens a run.
+    pub(crate) fn caller(&self) -> Option<&Caller> {
+        self.resolved.as_ref().ok()?.as_ref()
+    }
+}
+
 /// A session verb reached on a connection that never booted. Not an error: the
 /// caller did nothing malformed, they just have no identity yet.
 pub(crate) fn session_unbound() -> Answer {
@@ -280,13 +310,23 @@ impl Jojobot {
         }
     }
 
-    /// **The run to record a change under**, by its public name, or `None` for a
-    /// caller with no run yet. A read is attributed too, so a run that has only
-    /// read is named here as long as the handle opens a session.
-    pub(crate) fn acting_run(&self, sid: Option<&str>) -> Result<Option<String>, Answer> {
-        Ok(self
-            .caller(sid)?
-            .map(|caller| caller.sid.as_str().to_string()))
+    /// The context of a call that carries this key, whose body rides as text.
+    pub(crate) fn call_context(&self, sid: Option<&str>, verb: &str, reship: bool) -> CallContext {
+        CallContext {
+            sid: sid.map(str::to_string),
+            verb: verb.to_string(),
+            reship,
+            structured: false,
+            resolved: self.caller(sid),
+        }
+    }
+
+    /// The same call once its verb ran: who its key opens now.
+    pub(crate) fn after_the_verb(&self, context: &CallContext) -> CallContext {
+        CallContext {
+            resolved: self.caller(context.sid.as_deref()),
+            ..context.clone()
+        }
     }
 
     /// **Who is calling.** `None` is an anonymous caller, which is a legitimate
@@ -493,13 +533,16 @@ impl Jojobot {
     /// verbs that take an optional `sid` and write anyway: a carried handle
     /// must still be good, and a carried WRAPPED handle is no better than a
     /// dead one for a write, even though carrying none at all remains fine.
-    pub(crate) async fn attributable_for_write(&self, sid: Option<&str>) -> Result<(), Answer> {
+    pub(crate) async fn attributable_for_write(
+        &self,
+        sid: Option<&str>,
+    ) -> Result<Option<Caller>, Answer> {
         let Some(caller) = self.caller(sid)? else {
-            return Ok(());
+            return Ok(None);
         };
         match self.write_refused_if_wrapped(&caller).await {
             Some(refused) => Err(refused),
-            None => Ok(()),
+            None => Ok(Some(caller)),
         }
     }
 

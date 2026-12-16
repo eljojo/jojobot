@@ -131,19 +131,23 @@ pub(crate) fn widest_status_bar() -> usize {
 }
 
 impl Jojobot {
-    pub(crate) async fn status_bar_candidate(&self, sid: Option<&str>) -> StatusBar {
+    pub(crate) async fn status_bar_candidate(&self, caller: Option<&Caller>) -> StatusBar {
         let mut bar = serde_json::Map::new();
+        let Some(asking) = caller else {
+            return StatusBar(bar);
+        };
         // One board read supplies both waiting and owed counts.
-        let counts = self.own_mail_counts(sid).await;
+        let counts = self.own_mail_counts(asking).await;
         if let Some((waiting, _)) = counts.filter(|(waiting, _)| *waiting > 0) {
             bar.insert("mail_waiting".into(), waiting.into());
         }
-        if let Some((_, owed)) = counts.filter(|(_, owed)| *owed >= MAIL_PILE_AT)
-            && let Some(pile) = self.mail_pile_candidate(sid, owed).await
-        {
-            bar.insert("mail_pile".into(), pile);
+        if let Some((_, owed)) = counts.filter(|(_, owed)| *owed >= MAIL_PILE_AT) {
+            bar.insert(
+                "mail_pile".into(),
+                self.mail_pile_candidate(asking, owed).await,
+            );
         }
-        if let Some(changed) = self.charter_changed(sid).await {
+        if let Some(changed) = self.charter_changed(asking).await {
             bar.insert("charter_changed".into(), changed);
         }
         StatusBar(bar)
@@ -156,8 +160,7 @@ impl Jojobot {
     /// read, and a store this could not read.
     ///
     /// Reading the charter is what ends it and nothing else does.
-    async fn charter_changed(&self, sid: Option<&str>) -> Option<serde_json::Value> {
-        let asking = self.caller(sid).ok()??;
+    async fn charter_changed(&self, asking: &Caller) -> Option<serde_json::Value> {
         let (by, at) = self.session_log.read(|view| {
             let own = view.claims.resolve(asking.bot.as_str())?;
             let notice = jojobot_domain::log::sessions::charter_change(view.sessions, own)?;
@@ -221,14 +224,14 @@ impl Jojobot {
     /// somebody who asked about something else.
     #[cfg(test)]
     async fn mail_waiting(&self, sid: Option<&str>) -> Option<usize> {
-        let (waiting, _) = self.own_mail_counts(sid).await?;
+        let asking = self.caller(sid).ok()??;
+        let (waiting, _) = self.own_mail_counts(&asking).await?;
         (waiting > 0).then_some(waiting)
     }
 
     /// **How many messages in the caller's own box are new, and how many are read
     /// and not closed.** `None` is every case [`Jojobot::mail_waiting`] names.
-    async fn own_mail_counts(&self, sid: Option<&str>) -> Option<(usize, usize)> {
-        let asking = self.caller(sid).ok()??;
+    async fn own_mail_counts(&self, asking: &Caller) -> Option<(usize, usize)> {
         // **Which box is theirs and what is in it are one question of the
         // board.** The listing carries both, and this block runs on every
         // answer the surface gives — so a second read here is a second read of
@@ -249,19 +252,14 @@ impl Jojobot {
     /// one call fixes, or has more work than it can get through, which its manager
     /// should know. Said on the first answer past the threshold and again after a
     /// compaction, which forgets what a run was taught.
-    async fn mail_pile_candidate(
-        &self,
-        sid: Option<&str>,
-        owed: usize,
-    ) -> Option<serde_json::Value> {
-        let asking = self.caller(sid).ok()??;
+    async fn mail_pile_candidate(&self, asking: &Caller, owed: usize) -> serde_json::Value {
         let manager = self
             .reads
             .fields(&asking.bot)
             .await
             .ok()
             .and_then(|fields| fields.get(jojobot_domain::memory::REPORTS_TO).cloned());
-        Some(pile_notice(owed, manager.as_deref()))
+        pile_notice(owed, manager.as_deref())
     }
 
     /// **What is genuinely waiting for a bot in its own box, right now** — the
@@ -308,7 +306,9 @@ mod tests {
         send(&jojobot, "otto", "gamma", "your turn on the damper").await;
 
         let before = board.reads();
-        let StatusBar(bar) = jojobot.status_bar_candidate(Some(&asking)).await;
+        let StatusBar(bar) = jojobot
+            .status_bar_candidate(jojobot.caller(Some(&asking)).unwrap().as_ref())
+            .await;
         assert_eq!(
             bar["mail_waiting"], 1,
             "the block reports the one message waiting: {bar:?}"

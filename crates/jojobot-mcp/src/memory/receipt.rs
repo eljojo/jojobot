@@ -220,7 +220,9 @@ mod tests {
             Layer::core("alpha_note", "a".into()),
             Layer::core("beta_note", "b".into()),
         ];
-        let bar = handler.status_bar_candidate(Some(&reader)).await;
+        let bar = handler
+            .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())
+            .await;
         let render = |mut body| {
             let mut parts = layers.clone();
             parts.extend(alias_layer(&mut body));

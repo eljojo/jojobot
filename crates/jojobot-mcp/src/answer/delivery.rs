@@ -9,35 +9,37 @@ use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
 use serde_json::{Map, Value};
 
 use super::compose::{self, Answer};
-use crate::{Jojobot, caller::Caller};
+use crate::{
+    Jojobot,
+    caller::{CallContext, Caller},
+};
 
 impl Jojobot {
     pub(crate) async fn finish_answer(
         &self,
         answer: Answer,
-        sid: Option<&str>,
-        verb: &str,
-        reship: bool,
-        structured: bool,
+        call: &CallContext,
     ) -> CallToolResponse {
-        let mut answered = self.answer_call(answer, sid, verb, reship).await;
-        self.finish_unshaped(&mut answered, sid).await;
-        self.shape(&mut answered, structured);
+        let mut answered = self.answer_call(answer, call).await;
+        self.finish_unshaped(&mut answered, call.caller()).await;
+        super::shape(&mut answered, call.structured);
         answered
     }
 
     pub(crate) async fn answer_call(
         &self,
         mut answer: Answer,
-        sid: Option<&str>,
-        verb: &str,
-        reship: bool,
+        call: &CallContext,
     ) -> CallToolResponse {
-        if let Some(flight) = self.in_flight_candidate(&mut answer, sid).await {
+        let caller = call.caller();
+        if let Some(flight) = self
+            .in_flight_candidate(&mut answer, call.sid.as_deref())
+            .await
+        {
             let layers = answer.take_layers();
             answer = flight.answer(answer.core()).with_layers(&layers);
         }
-        let bar = self.status_bar_candidate(sid).await;
+        let bar = self.status_bar_candidate(caller).await;
         let domains = if bar.has_pile() {
             vec![crate::status_bar::MAIL_PILE_DOMAIN.to_string()]
         } else {
@@ -60,9 +62,8 @@ impl Jojobot {
                 })
                 .collect()
         });
-        let marks = crate::held::native_call_marks(&mut answer, verb, reship);
-        let caller = self.caller(sid).ok().flatten();
-        let receipt = if let Some(caller) = &caller {
+        let marks = crate::held::native_call_marks(&mut answer, &call.verb, call.reship);
+        let receipt = if let Some(caller) = caller {
             let (finish, receipt) = self
                 .sample_held_changed(&answer.candidates(), caller.sid.as_str(), marks)
                 .await
@@ -94,12 +95,12 @@ impl Jojobot {
         let charter_read_at = answer.charter_read_at;
         let mut result = CallToolResult::success(Vec::new());
         result.meta = answer.meta.take();
-        let body = if let Some(caller) = &caller {
+        let body = if let Some(caller) = caller {
             self.select_native_answer(answer, caller).await
         } else {
             compose::compose(&answer, crate::settings::budget(), &BTreeSet::new()).served
         };
-        if let Some(caller) = &caller {
+        if let Some(caller) = caller {
             if let Some(at) = charter_read_at
                 && body
                     .as_object()
@@ -115,7 +116,7 @@ impl Jojobot {
                     .expect("the final finish retains its delivery")
                     .acknowledge(self, caller.sid.as_str());
             }
-            if matches!(verb, "recall" | "list_entities" | "search") {
+            if matches!(call.verb.as_str(), "recall" | "list_entities" | "search") {
                 self.registry.note_shown(caller.sid.as_str(), &body);
             }
         }

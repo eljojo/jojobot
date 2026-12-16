@@ -267,7 +267,13 @@ async fn sent_under_an_id(
             .expect("an object")
             .clone(),
     );
-    let (scope, _flight) = match jojobot.begin_request(&params, Some(TEST_SID)).await {
+    let (scope, _flight) = match jojobot
+        .begin_request(
+            &params,
+            &jojobot.call_context(Some(TEST_SID), &params.name, false),
+        )
+        .await
+    {
         crate::request::Begun::Fresh(scope, flight) => (scope, flight),
         crate::request::Begun::Repeat(receipt) => return Ok(receipt),
         _ => panic!("the id is new, only partly written, or spent"),
@@ -276,7 +282,10 @@ async fn sent_under_an_id(
         jojobot_domain::request::within(scope.clone(), jojobot.update_fact(Parameters(args)))
             .await?;
     let complete = jojobot
-        .answer_call(answer, Some(TEST_SID), "update_fact", false)
+        .answer_call(
+            answer,
+            &jojobot.call_context(Some(TEST_SID), "update_fact", false),
+        )
         .await;
     let _ = jojobot.end_request(&scope, &complete).await;
     let rmcp::model::CallToolResponse::Complete(result) = complete else {

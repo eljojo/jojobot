@@ -648,29 +648,31 @@ impl ServerHandler for Jojobot {
         // its own name or under none**: a name the router does not serve is
         // text a caller chose, and a counter keyed by it would grow with it.
         let verb = self.counted_verb(&request.name);
-        let sid = request
-            .arguments
-            .as_ref()
-            .and_then(|args| args.get("sid"))
-            .and_then(|sid| sid.as_str())
-            .map(str::to_string);
-        // **Who is calling is resolved before the verb runs**, because a verb may
-        // void the handle it was called with.
-        let caller = self.caller(sid.as_deref()).ok().flatten();
+        let argument = |name| request.arguments.as_ref().and_then(|args| args.get(name));
+        // Every verb on this surface publishes `sid`, so this reaches the caller
+        // without any verb having to hand it over. **Who is calling is resolved
+        // before the verb runs**, because a verb may void the handle it was
+        // called with. Where the body rides is the agreed revision's to decide.
+        let call = CallContext {
+            structured: context
+                .protocol_version()
+                .is_some_and(|revision| revision >= ProtocolVersion::V_2026_07_28),
+            ..self.call_context(
+                argument("sid").and_then(|sid| sid.as_str()),
+                &verb,
+                argument("reship")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
+            )
+        };
         // **The boot is the one verb that names a bot**, and a boot that was
         // offered a choice names no run to count it under.
         let named_bot = (verb == "start_here")
-            .then(|| {
-                request
-                    .arguments
-                    .as_ref()
-                    .and_then(|args| args.get("bot"))
-                    .and_then(|bot| bot.as_str())
-            })
+            .then(|| argument("bot").and_then(|bot| bot.as_str()))
             .flatten()
             .and_then(|bot| crate::memory::parse::named_bot(Some(bot)).ok().flatten());
         let started = std::time::Instant::now();
-        let setting = self.token_saving(caller.as_ref());
+        let setting = self.token_saving(call.caller());
         #[cfg(test)]
         let setting = setting.with_composition_counter(self.compositions);
         let (result, counted) = settings::CALL_BUDGET
@@ -678,11 +680,12 @@ impl ServerHandler for Jojobot {
                 setting,
                 teaching::CALL_TAUGHT.scope(
                     Arc::new(teaching::CallTaught::default()),
-                    self.serve_call(request, context),
+                    self.serve_call(request, context, &call),
                 ),
             )
             .await;
         if counted {
+            let caller = call.resolved.ok().flatten();
             self.count_call(verb, caller, named_bot, &result, started.elapsed())
                 .await;
         }
@@ -856,92 +859,54 @@ impl Jojobot {
         &self,
         mut request: CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        call: &CallContext,
     ) -> (Result<CallToolResponse, McpError>, bool) {
-        // Read before dispatch, because dispatch consumes the request. Every
-        // verb on this surface publishes `sid`, so this reaches the caller
-        // without any verb having to hand it over — and it is read ahead of the
-        // gate, because the gate's refusal is an answer and carries the block
-        // like every other one.
-        let sid = request
-            .arguments
-            .as_ref()
-            .and_then(|args| args.get("sid"))
-            .and_then(|sid| sid.as_str())
-            .map(str::to_string);
-        // **`reship` is read here for the same reason**: the held pass that
-        // collapses what the session holds is the one hook every answer passes,
-        // and it must not have to know which verb declared the argument.
-        let verb = request.name.to_string();
-        let reship = request
-            .arguments
-            .as_ref()
-            .and_then(|args| args.get("reship"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        // Read before dispatch for the same reason `sid` is: dispatch takes the
-        // context. Where the body rides is the agreed revision's to decide, and
-        // deciding it here rather than in each verb is what makes it true of
-        // every verb, including the next one somebody writes.
-        let structured = context
-            .protocol_version()
-            .is_some_and(|revision| revision >= ProtocolVersion::V_2026_07_28);
         // **A live secret written into text is refused before any verb reads
         // it**, so no verb has to remember to, including the next one somebody
         // writes. The arguments are read once, here.
         if let Some(refused) = self.refuse_a_live_secret(request.arguments.as_ref()).await {
-            let answered = self
-                .finish_answer(refused, sid.as_deref(), &verb, reship, structured)
-                .await;
-            return (Ok(answered), true);
+            return (Ok(self.finish_answer(refused, call).await), true);
         }
         let aliases = arguments::aliases::accept_names(&mut request);
         if let Some(refused) = self
             .unimplemented_arguments(&request)
             .or_else(|| self.missing_arguments(&request))
         {
-            let answered = self
-                .finish_answer(refused, sid.as_deref(), &verb, reship, structured)
-                .await;
-            return (Ok(answered), true);
+            return (Ok(self.finish_answer(refused, call).await), true);
         }
         // **A call that carries a `request_id` is looked up before the verb runs**,
         // ahead of its beat, its teaching and its accounting. A spent id answers
         // from the ledger and runs none of them.
-        let scope = match self.begin_request(&request, sid.as_deref()).await {
+        let scope = match self.begin_request(&request, call).await {
             request::Begun::Absent => None,
             request::Begun::Refused(refused) => {
-                let answered = self
-                    .finish_answer(refused, sid.as_deref(), &verb, reship, structured)
-                    .await;
-                return (Ok(answered), true);
+                return (Ok(self.finish_answer(refused, call).await), true);
             }
             request::Begun::Repeat(receipt) => {
-                let mut answered: CallToolResponse = receipt.into();
-                self.finish_replay(&mut answered, sid.as_deref(), structured)
-                    .await;
-                return (Ok(answered), false);
+                return (Ok(answer::finish_replay(receipt, call.structured)), false);
             }
             request::Begun::Fresh(scope, flight) => Some((scope, flight)),
         };
-        if self.caller(sid.as_deref()).ok().flatten().is_some() {
+        if call.caller().is_some() {
             self.read_teaching_snapshot().await;
         }
-        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        let routed = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         // A protocol error from the verb leaves through the `?` below and never
         // reaches `end_request`; see its note for why that is accepted.
         let dispatch = async {
             match &scope {
                 Some((scope, _flight)) => {
-                    jojobot_domain::request::within(scope.clone(), self.call_route(call)).await
+                    jojobot_domain::request::within(scope.clone(), self.call_route(routed)).await
                 }
-                None => self.call_route(call).await,
+                None => self.call_route(routed).await,
             }
         };
-        let mut answered = match dispatch.await {
+        let ran = dispatch.await;
+        let call = &self.after_the_verb(call);
+        let mut answered = match ran {
             Ok(answer) => {
                 let answer = answer.with_layers(&arguments::aliases::teaching_layers(&aliases));
-                self.answer_call(answer, sid.as_deref(), &verb, reship)
-                    .await
+                self.answer_call(answer, call).await
             }
             Err(error)
                 if error.code == ErrorCode::INVALID_PARAMS
@@ -953,7 +918,7 @@ impl Jojobot {
             }
             Err(error) => return (Err(error), true),
         };
-        self.finish_unshaped(&mut answered, sid.as_deref()).await;
+        self.finish_unshaped(&mut answered, call.caller()).await;
         // **What a spent id stores is the answer as the caller was told it**, so a
         // repeat gives back the same words. Taken before the answer is shaped for
         // the wire, which a repeat does again on its way out.
@@ -961,12 +926,9 @@ impl Jojobot {
             && let Some(receipt) = self.end_request(scope, &answered).await
         {
             // Another call spent the id while this one ran, and its receipt stands.
-            let mut answered: CallToolResponse = receipt.into();
-            self.finish_replay(&mut answered, sid.as_deref(), structured)
-                .await;
-            return (Ok(answered), false);
+            return (Ok(answer::finish_replay(receipt, call.structured)), false);
         }
-        self.shape(&mut answered, structured);
+        answer::shape(&mut answered, call.structured);
         (Ok(answered), true)
     }
 }

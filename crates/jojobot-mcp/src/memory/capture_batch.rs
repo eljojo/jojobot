@@ -907,8 +907,12 @@ mod tests {
             "name": "put_document", "arguments": args.clone(),
         }))
         .unwrap();
-        let crate::request::Begun::Fresh(scope, flight) =
-            jojobot.begin_request(&call, Some(TEST_SID)).await
+        let crate::request::Begun::Fresh(scope, flight) = jojobot
+            .begin_request(
+                &call,
+                &jojobot.call_context(Some(TEST_SID), &call.name, false),
+            )
+            .await
         else {
             panic!("a new document request has a scope");
         };

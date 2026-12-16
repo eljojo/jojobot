@@ -306,7 +306,7 @@ impl Jojobot {
                 });
             let posting =
                 match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
-                    self.mail_job(Some(&sid)),
+                    self.mail_job(Some(&caller)),
                     self.mailboxes.finish_post(
                         &id,
                         &caller.bot,

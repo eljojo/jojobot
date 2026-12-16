@@ -1128,10 +1128,13 @@ mod tests {
         )
         .await;
         let _ = jojobot
-            .answer_call(first, Some(&reader), "recall", false)
+            .answer_call(first, &jojobot.call_context(Some(&reader), "recall", false))
             .await;
         let queued = jojobot
-            .answer_call(queued, Some(&reader), "recall", false)
+            .answer_call(
+                queued,
+                &jojobot.call_context(Some(&reader), "recall", false),
+            )
             .await;
         assert_eq!(
             body_in(&queued)["objects"][0]["fields"]["status"],
@@ -1277,7 +1280,7 @@ mod tests {
             .filter(|(what, _)| matches!(what, Held::Entity(_)))
             .count();
         let _ = jojobot
-            .answer_call(result, Some(&sid), "recall", false)
+            .answer_call(result, &jojobot.call_context(Some(&sid), "recall", false))
             .await;
         assert!(
             State::held_reads() <= already_held + 1,
@@ -1786,11 +1789,14 @@ mod tests {
         )
         .await;
         let _ = jojobot
-            .answer_call(first, Some(&reader), "recall", false)
+            .answer_call(first, &jojobot.call_context(Some(&reader), "recall", false))
             .await;
         let second = jojobot.recall(Parameters(read())).await.unwrap();
         let second = jojobot
-            .answer_call(second, Some(&reader), "recall", false)
+            .answer_call(
+                second,
+                &jojobot.call_context(Some(&reader), "recall", false),
+            )
             .await;
         assert_eq!(body_in(&second)["objects"][0]["fields"]["status"], "done");
     }
@@ -1815,7 +1821,7 @@ mod tests {
                 .await
                 .unwrap();
             let _ = jojobot
-                .answer_call(read, Some(&reader), "recall", false)
+                .answer_call(read, &jojobot.call_context(Some(&reader), "recall", false))
                 .await;
         }
         let before = jojobot.registry.held_by(run.as_str());
@@ -1907,7 +1913,10 @@ mod tests {
             .await
             .unwrap();
         let unrelated = jojobot
-            .answer_call(unrelated, Some(&reader), "recall", false)
+            .answer_call(
+                unrelated,
+                &jojobot.call_context(Some(&reader), "recall", false),
+            )
             .await;
         assert!(
             body_in(&unrelated)[HELD_CHANGED]
@@ -1941,7 +1950,10 @@ mod tests {
             .await
             .unwrap();
         let _ = jojobot
-            .answer_call(first, Some(&reader), "list_sent", false)
+            .answer_call(
+                first,
+                &jojobot.call_context(Some(&reader), "list_sent", false),
+            )
             .await;
         let before = jojobot.registry.held_by(run.as_str());
         for id in &old_ids {
@@ -2075,7 +2087,7 @@ mod tests {
             .await
             .unwrap();
         let read = jojobot
-            .answer_call(read, Some(&reader), "recall", false)
+            .answer_call(read, &jojobot.call_context(Some(&reader), "recall", false))
             .await;
         jojobot
             .update_fact(Parameters(UpdateFactArgs {
@@ -2155,7 +2167,7 @@ mod tests {
                 .await
                 .expect("the graph read answers");
             jojobot
-                .answer_call(native, Some(sid), "recall", false)
+                .answer_call(native, &jojobot.call_context(Some(sid), "recall", false))
                 .await
         }
 
@@ -2770,7 +2782,7 @@ mod tests {
         .await;
 
         let first = jojobot
-            .answer_call(first, Some(&reader), "recall", false)
+            .answer_call(first, &jojobot.call_context(Some(&reader), "recall", false))
             .await;
         assert_eq!(body_in(&first)["objects"][0]["progress"][0]["done"], 0);
 
@@ -2783,7 +2795,10 @@ mod tests {
             .await
             .expect("the second recall answers");
         let second = jojobot
-            .answer_call(second, Some(&reader), "recall", false)
+            .answer_call(
+                second,
+                &jojobot.call_context(Some(&reader), "recall", false),
+            )
             .await;
         assert_eq!(body_in(&second)["objects"][0]["progress"][0]["done"], 1);
         assert_eq!(body_in(&second)["objects"][0]["progress"][0]["of"], 1);
@@ -3109,7 +3124,7 @@ mod tests {
         .await;
 
         let first = jojobot
-            .answer_call(first, Some(&reader), "recall", false)
+            .answer_call(first, &jojobot.call_context(Some(&reader), "recall", false))
             .await;
         assert_eq!(list(&body_in(&first))["progress"]["done"], 0);
 
@@ -3118,7 +3133,10 @@ mod tests {
             .await
             .expect("the second recall answers");
         let second = jojobot
-            .answer_call(second, Some(&reader), "recall", false)
+            .answer_call(
+                second,
+                &jojobot.call_context(Some(&reader), "recall", false),
+            )
             .await;
         assert_eq!(list(&body_in(&second))["progress"]["done"], 1, "{second:?}");
         assert_eq!(
@@ -3148,7 +3166,7 @@ mod tests {
             .await
             .expect("the first recall answers");
         let first = jojobot
-            .answer_call(first, Some(&reader), "recall", false)
+            .answer_call(first, &jojobot.call_context(Some(&reader), "recall", false))
             .await;
         assert!(body_in(&first)["held_collapsed"].is_null(), "{first:?}");
         let second = jojobot
@@ -3156,7 +3174,10 @@ mod tests {
             .await
             .expect("the second recall answers");
         let second = jojobot
-            .answer_call(second, Some(&reader), "recall", false)
+            .answer_call(
+                second,
+                &jojobot.call_context(Some(&reader), "recall", false),
+            )
             .await;
         assert_eq!(body_in(&second)["held_collapsed"]["count"], 1, "{second:?}");
     }
@@ -3226,14 +3247,14 @@ mod tests {
         write.await;
 
         let _ = jojobot
-            .answer_call(first, Some(reader), "recall", false)
+            .answer_call(first, &jojobot.call_context(Some(reader), "recall", false))
             .await;
         let second = jojobot
             .recall(Parameters(read()))
             .await
             .expect("the second recall answers");
         let second = jojobot
-            .answer_call(second, Some(reader), "recall", false)
+            .answer_call(second, &jojobot.call_context(Some(reader), "recall", false))
             .await;
         (rendered, body_in(&second)["objects"][0].clone())
     }
@@ -3331,7 +3352,7 @@ mod tests {
         let receipt = crate::settings::CALL_BUDGET
             .scope(
                 crate::settings::TokenSaving::on(),
-                jojobot.finish_answer(answer, None, "capture", false, false),
+                jojobot.finish_answer(answer, &jojobot.call_context(None, "capture", false)),
             )
             .await;
         let CallToolResponse::Complete(result) = &receipt else {

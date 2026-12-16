@@ -525,38 +525,37 @@ fn strip_nulls_from(answered: &mut CallToolResponse) {
     }
 }
 
+/// Shape an answer for the wire.
+pub(crate) fn shape(answered: &mut CallToolResponse, structured: bool) {
+    if structured {
+        structure(answered);
+    }
+}
+
+/// **The answer to a repeated call** is the stored receipt: a retry may be
+/// recovering an answer the caller never received, including its teaching.
+/// The ledger and accounting were spent by the first call, so replay reads
+/// neither.
+pub(crate) fn finish_replay(receipt: CallToolResult, structured: bool) -> CallToolResponse {
+    let mut answered = receipt.into();
+    strip_nulls_from(&mut answered);
+    shape(&mut answered, structured);
+    answered
+}
+
 impl Jojobot {
     /// Account for the delivered text and store it before transport shaping.
-    pub(crate) async fn finish_unshaped(&self, answered: &mut CallToolResponse, sid: Option<&str>) {
+    pub(crate) async fn finish_unshaped(
+        &self,
+        answered: &mut CallToolResponse,
+        caller: Option<&Caller>,
+    ) {
         // Before the answer is counted and before it moves: what is charged to
         // the session and what ships are the same text.
         strip_nulls_from(answered);
-        if let Ok(Some(caller)) = self.caller(sid) {
+        if let Some(caller) = caller {
             self.registry.note_call(caller.sid.as_str());
-        }
-        self.record_served(answered, sid).await;
-    }
-
-    /// Shape an answer for the wire, as [`Jojobot::finish`] ends by doing.
-    pub(crate) fn shape(&self, answered: &mut CallToolResponse, structured: bool) {
-        if structured {
-            structure(answered);
-        }
-    }
-
-    /// **The answer to a repeated call** is the stored receipt: a retry may be
-    /// recovering an answer the caller never received, including its teaching.
-    /// The ledger and accounting were spent by the first call, so replay reads
-    /// neither.
-    pub(crate) async fn finish_replay(
-        &self,
-        answered: &mut CallToolResponse,
-        _sid: Option<&str>,
-        structured: bool,
-    ) {
-        strip_nulls_from(answered);
-        if structured {
-            structure(answered);
+            self.record_served(answered, caller).await;
         }
     }
 
@@ -573,10 +572,7 @@ impl Jojobot {
     /// the write is swallowed here for the same reason a mail count is: an
     /// accounting side-channel must never be why an otherwise-good answer
     /// fails to reach its caller.
-    async fn record_served(&self, answered: &CallToolResponse, sid: Option<&str>) {
-        let Ok(Some(caller)) = self.caller(sid) else {
-            return;
-        };
+    async fn record_served(&self, answered: &CallToolResponse, caller: &Caller) {
         if caller.card.is_none() {
             return;
         }
@@ -594,7 +590,7 @@ impl Jojobot {
         }
         // **The day is the run's own**, read the way every day-grained write reads
         // it, and never the machine's clock.
-        let Ok(day) = self.dated(None, sid).await else {
+        let Ok(day) = self.dated_as(Some(caller), None).await else {
             return;
         };
         self.counting.add_served(caller.sid.as_str(), chars, day);
@@ -1350,8 +1346,12 @@ mod tests {
             CallToolResult::success(vec![ContentBlock::text("a".repeat(120))]).into();
         let second: CallToolResponse =
             CallToolResult::success(vec![ContentBlock::text("b".repeat(340))]).into();
-        jojobot.record_served(&first, Some(&handed_sid)).await;
-        jojobot.record_served(&second, Some(&handed_sid)).await;
+        let handed = jojobot
+            .caller(Some(&handed_sid))
+            .expect("resolved")
+            .expect("bound");
+        jojobot.record_served(&first, &handed).await;
+        jojobot.record_served(&second, &handed).await;
 
         let handed_card = jojobot
             .caller(Some(&handed_sid))

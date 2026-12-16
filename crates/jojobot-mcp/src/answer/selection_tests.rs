@@ -109,7 +109,7 @@ async fn s6_interface_counts_the_joined_status_in_the_final_floor() {
     let caller = handler.caller(Some(&reader)).unwrap().unwrap();
     let selection = crate::Answer::new(core, Vec::new()).with_layers(
         &handler
-            .status_bar_candidate(Some(&reader))
+            .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())
             .await
             .layers(&Default::default()),
     );
@@ -266,7 +266,7 @@ async fn s6_interface_native_page(nested: bool) {
     send(&handler, "otto", "epsilon", "another errand").await;
     let selection = selection.with_layers(
         &handler
-            .status_bar_candidate(Some(&reader))
+            .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())
             .await
             .layers(&Default::default()),
     );
@@ -723,7 +723,7 @@ async fn s6_native_candidates_keep_the_unfitted_requested_page() {
                     assert_eq!(preview["messages"], expected["messages"]);
                     let selection = result.with_layers(
                         &handler
-                            .status_bar_candidate(Some(&reader))
+                            .status_bar_candidate(handler.caller(Some(&reader)).unwrap().as_ref())
                             .await
                             .layers(&Default::default()),
                     );
@@ -952,7 +952,7 @@ async fn s3_fetch_core(key: &str, name: &str) {
                     .expect("the fetch answers");
                 assert!(native.candidates().get("over_budget").is_none());
                 let crate::CallToolResponse::Complete(result) = handler
-                    .finish_answer(native, None, "start_here", false, false)
+                    .finish_answer(native, &handler.call_context(None, "start_here", false))
                     .await
                 else {
                     panic!("the fetch completes");
@@ -1798,7 +1798,7 @@ async fn s3_ping_call_keeps_its_core_and_marks_a_composer_floor() {
                     .expect("the handler answers");
                 assert!(native.candidates().get("over_budget").is_none());
                 let crate::CallToolResponse::Complete(result) = handler
-                    .finish_answer(native, Some(TEST_SID), "ping", false, false)
+                    .finish_answer(native, &handler.call_context(Some(TEST_SID), "ping", false))
                     .await
                 else {
                     panic!("the ping completes");

@@ -1598,7 +1598,9 @@ pub(crate) async fn delivered(
     sid: Option<&str>,
     verb: &str,
 ) -> serde_json::Value {
-    let CallToolResponse::Complete(result) = jojobot.answer_call(answer, sid, verb, false).await
+    let CallToolResponse::Complete(result) = jojobot
+        .answer_call(answer, &jojobot.call_context(sid, verb, false))
+        .await
     else {
         panic!("the native answer completes");
     };

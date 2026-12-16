@@ -146,7 +146,7 @@ impl Jojobot {
     pub(crate) async fn begin_request(
         &self,
         call: &CallToolRequestParams,
-        sid: Option<&str>,
+        context: &crate::caller::CallContext,
     ) -> Begun {
         let Some(arguments) = call.arguments.as_ref() else {
             return Begun::Absent;
@@ -176,7 +176,7 @@ impl Jojobot {
                 ));
             }
         };
-        let caller = match self.caller(sid) {
+        let caller = match context.resolved.clone() {
             Ok(Some(caller)) => caller,
             Ok(None) => {
                 return Begun::Refused(handle_declined(
@@ -909,12 +909,22 @@ mod dispatch_tests {
                 .expect("an object")
                 .clone(),
         );
-        let first = jojobot.begin_request(&params, Some(&sid)).await;
+        let first = jojobot
+            .begin_request(
+                &params,
+                &jojobot.call_context(Some(&sid), &params.name, false),
+            )
+            .await;
         assert!(
             matches!(first, Begun::Fresh(..)),
             "the first call takes its turn"
         );
-        let resend = jojobot.begin_request(&params, Some(&sid)).await;
+        let resend = jojobot
+            .begin_request(
+                &params,
+                &jojobot.call_context(Some(&sid), &params.name, false),
+            )
+            .await;
         let Begun::Refused(refused) = resend else {
             panic!("a resend behind a stuck call must be refused");
         };
@@ -923,7 +933,12 @@ mod dispatch_tests {
         drop(first);
         assert!(
             matches!(
-                jojobot.begin_request(&params, Some(&sid)).await,
+                jojobot
+                    .begin_request(
+                        &params,
+                        &jojobot.call_context(Some(&sid), &params.name, false)
+                    )
+                    .await,
                 Begun::Fresh(..)
             ),
             "once the first call left, the same id runs"

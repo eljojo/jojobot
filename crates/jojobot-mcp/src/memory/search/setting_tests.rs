@@ -268,7 +268,7 @@ async fn searched_under(jojobot: &Jojobot, ceiling: usize) -> serde_json::Value 
                 .await
                 .expect("search ok");
             jojobot
-                .finish_answer(answer, None, "search", false, false)
+                .finish_answer(answer, &jojobot.call_context(None, "search", false))
                 .await
         })
         .await;

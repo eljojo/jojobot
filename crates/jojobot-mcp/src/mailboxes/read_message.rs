@@ -103,12 +103,19 @@ impl Jojobot {
         // **An author reading its own mail in a box above it** is told nothing the
         // recipient wrote on it (rule 139: never up).
         let mut upward = false;
+        // **A key that opens nothing is refused on every path below**, the history
+        // of an archived message exactly as a plain read of it.
+        let caller = match self.caller(args.sid.as_deref()) {
+            Ok(caller) => caller,
+            Err(refused) => return Ok(refused),
+        };
+        let caller = caller.as_ref();
         if let Some(message) = &readable {
             // The same three refusals a read of your own box gets — no handle,
             // a world that cannot say, a bot whose box is missing — because it
             // is the same question, asked by the same caller, about the same
             // thing.
-            let mine = match self.my_box(args.sid.as_deref()).await {
+            let mine = match self.my_box(caller).await {
                 Ok(mine) => mine,
                 Err(refused) => return Ok(refused),
             };
@@ -127,16 +134,10 @@ impl Jojobot {
             // **A read of one's own box renews the claim**, as `read_mailbox`
             // does: a session that only reads its mail writes nothing.
             if !peek {
-                self.renew_role_claims_after_answer(args.sid.as_deref());
+                self.renew_role_claims_after_answer(caller);
             }
         }
-        // **The caller's key is checked before either path**, so a key that
-        // opens nothing is refused the history of an archived message exactly as
-        // it is refused a plain read of it.
-        let run = match self.acting_run(args.sid.as_deref()) {
-            Ok(run) => run,
-            Err(refused) => return Ok(refused),
-        };
+        let viewer = caller.and_then(|caller| caller.card.as_ref());
         // **The history is read where the message is readable, and nowhere
         // else.** Everything above, privacy and ownership included, has already
         // been asked; a message nobody can read falls through to the delivery
@@ -162,33 +163,22 @@ impl Jojobot {
             }
             rendered["seen_before"] = (message.state != mailbox::MessageState::New).into();
             rendered["taken"] = false.into();
-            let viewer = self
-                .caller(args.sid.as_deref())
-                .ok()
-                .flatten()
-                .and_then(|caller| caller.card);
-            self.mark_other_run(&mut rendered, message, viewer.as_ref())
-                .await;
+            self.mark_other_run(&mut rendered, message, viewer).await;
             return Ok(Answer::new(rendered, Vec::new()));
         }
         let acting = jojobot_domain::mailbox::Acting {
-            session: run.as_deref(),
+            session: caller.map(|caller| caller.sid.as_str()),
             at: self.clock().now(),
         };
         match jojobot_domain::log::claims::job::within(
-            self.mail_job(args.sid.as_deref()),
+            self.mail_job(caller),
             self.mailboxes.read_message(&id, acting),
         )
         .await
         {
             Ok(delivered) => {
                 let mut rendered = delivered_json(&delivered);
-                let viewer = self
-                    .caller(args.sid.as_deref())
-                    .ok()
-                    .flatten()
-                    .and_then(|caller| caller.card);
-                self.mark_other_run(&mut rendered, &delivered.message, viewer.as_ref())
+                self.mark_other_run(&mut rendered, &delivered.message, viewer)
                     .await;
                 Ok(Answer::new(rendered, Vec::new()))
             }

@@ -18,6 +18,7 @@ impl Jojobot {
         &self,
         args: &MarkProcessedArgs,
         ids: &[String],
+        caller: Option<&Caller>,
         acting: mailbox::Acting<'_>,
     ) -> Result<Answer, McpError> {
         if args.quarantine.is_some() {
@@ -40,7 +41,7 @@ impl Jojobot {
                 wanted.len()
             )));
         }
-        let mine = match self.my_box(args.sid.as_deref()).await {
+        let mine = match self.my_box(caller).await {
             Ok(mine) => mine,
             Err(refused) => return Ok(refused),
         };
@@ -74,7 +75,7 @@ impl Jojobot {
         }
         let processed =
             match jojobot_domain::request::armed(jojobot_domain::log::claims::job::within(
-                self.mail_job(args.sid.as_deref()),
+                self.mail_job(caller),
                 self.mailboxes
                     .process(&wanted, &mine.name, args.notes.as_deref(), acting),
             ))

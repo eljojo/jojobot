@@ -531,8 +531,8 @@ impl Jojobot {
     /// logged by [`Jojobot::renew_role_claims`] and never reach the answer. A
     /// claimant with a renewal running starts no second one, so polls that arrive
     /// while the gate is busy do not queue renewals behind it.
-    pub(crate) fn renew_role_claims_after_answer(&self, sid: Option<&str>) {
-        let Ok(Some(caller)) = self.caller(sid) else {
+    pub(crate) fn renew_role_claims_after_answer(&self, caller: Option<&Caller>) {
+        let Some(caller) = caller.cloned() else {
             return;
         };
         let claimant = caller.sid.as_str().to_string();

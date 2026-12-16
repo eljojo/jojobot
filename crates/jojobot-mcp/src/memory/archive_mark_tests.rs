@@ -92,7 +92,10 @@ async fn defrag_archives_after(
     let Some(id) = request_id else {
         let answer = jojobot.update_fact(Parameters(args)).await?;
         let rmcp::model::CallToolResponse::Complete(result) = jojobot
-            .answer_call(answer, Some(&sid), "update_fact", false)
+            .answer_call(
+                answer,
+                &jojobot.call_context(Some(&sid), "update_fact", false),
+            )
             .await
         else {
             panic!("the call completes");
@@ -105,7 +108,13 @@ async fn defrag_archives_after(
             .expect("an object")
             .clone(),
     );
-    let (scope, _flight) = match jojobot.begin_request(&params, Some(&sid)).await {
+    let (scope, _flight) = match jojobot
+        .begin_request(
+            &params,
+            &jojobot.call_context(Some(&sid), &params.name, false),
+        )
+        .await
+    {
         crate::request::Begun::Fresh(scope, flight) => (scope, flight),
         // A spent id answers with the receipt it stored.
         crate::request::Begun::Repeat(receipt) => return Ok(receipt),
@@ -115,7 +124,10 @@ async fn defrag_archives_after(
         jojobot_domain::request::within(scope.clone(), jojobot.update_fact(Parameters(args)))
             .await?;
     let complete = jojobot
-        .answer_call(answer, Some(&sid), "update_fact", false)
+        .answer_call(
+            answer,
+            &jojobot.call_context(Some(&sid), "update_fact", false),
+        )
         .await;
     let _ = jojobot.end_request(&scope, &complete).await;
     let rmcp::model::CallToolResponse::Complete(result) = complete else {
