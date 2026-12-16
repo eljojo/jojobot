@@ -12,8 +12,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use super::tests::{at, sid};
 use super::*;
 use crate::dolt::Dolt;
+use crate::dolt_log::DoltLog;
 use crate::testing::{Scratch, free_port, migrated_database};
-use crate::writer_log::WriterLog;
 
 type Seen = Arc<Mutex<Vec<String>>>;
 
@@ -142,7 +142,7 @@ async fn no_legacy_teaching_read_is_made_after_boot() {
 
     let writer = crate::writer::Writer::default();
     let log = Arc::new(
-        WriterLog::open(through.clone(), writer.clone())
+        DoltLog::open(through.clone(), writer.clone())
             .await
             .unwrap(),
     );

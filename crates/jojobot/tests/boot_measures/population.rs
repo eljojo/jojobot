@@ -70,7 +70,7 @@ async fn scale_to_grows_the_retained_log_population() {
         run_calls: 0,
     };
     let prefix = {
-        let log = WriterLog::open(pool.clone(), Writer::default())
+        let log = DoltLog::open(pool.clone(), Writer::default())
             .await
             .expect("the seed log opens");
         log.read_from(Position(0), 100_000)
@@ -88,7 +88,7 @@ async fn scale_to_grows_the_retained_log_population() {
     .expect("the profiling world's table names read");
     assert_eq!(legacy_tables, 0, "the log fixture keeps no legacy tables");
     let writer = Writer::default();
-    let log = WriterLog::open(pool.clone(), writer.clone())
+    let log = DoltLog::open(pool.clone(), writer.clone())
         .await
         .expect("the grown log opens");
     let batches = log
@@ -184,7 +184,7 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
     use jojobot_domain::log::{Append, Event, ObjectId, RecordId};
     use std::collections::BTreeMap;
 
-    async fn events(log: &WriterLog) -> Vec<Event<ClaimEvent>> {
+    async fn events(log: &DoltLog) -> Vec<Event<ClaimEvent>> {
         log.read_from(Position(0), 1_000_000)
             .await
             .expect("the population log reads")
@@ -248,7 +248,7 @@ pub(super) async fn scale_log_to(pool: &sqlx::MySqlPool, target: &Scale) -> [i64
             .collect()
     }
 
-    let log = WriterLog::open(pool.clone(), Writer::default())
+    let log = DoltLog::open(pool.clone(), Writer::default())
         .await
         .expect("the population log opens");
     let original = events(&log).await;

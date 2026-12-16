@@ -3,6 +3,7 @@
 //! role's lease is kept in the heartbeat rows of the real table. `serial_tests` runs
 //! `set_prose` this way; these cases run the verbs the claims and the roles reach.
 
+use jojobot_domain::log::LogStore;
 use std::sync::Arc;
 
 use jiff::civil::date;

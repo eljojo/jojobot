@@ -82,7 +82,7 @@ pub(crate) async fn activate<
 ) -> Result<ImportOutcome, E> {
     let log = writer.shared_log(pool);
     let mut tx = pool.writer().begin().await.map_err(failed)?;
-    log.settle_on(&mut tx).await.map_err(failed)?;
+    log.settle(&mut tx).await.map_err(failed)?;
     let (before, completed) = logged(writer, pool, family.decode_and_apply).await?;
     if completed {
         return Ok(ImportOutcome::AlreadyDone);

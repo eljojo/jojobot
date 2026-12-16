@@ -103,7 +103,7 @@ async fn log_holds_an_import(writer: &Writer, pool: &sql::Pool) -> Result<bool, 
         .begin()
         .await
         .map_err(|e| ClaimsImportError::Store(sql::why(&e)))?;
-    let settled = log.settle_on(&mut tx).await;
+    let settled = log.settle(&mut tx).await;
     let _ = tx.rollback().await;
     settled.map_err(log_failed)?;
 

@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use jojobot_domain::log::LogStore;
     use std::collections::BTreeMap;
 
     use jiff::Timestamp;

@@ -192,7 +192,7 @@ mod over_the_real_store {
             .expect("the store comes up");
         let pool = database(&server, "dropped_teachings").await;
         let writer = crate::writer::Writer::default();
-        let log = crate::writer_log::WriterLog::open(pool, writer.clone())
+        let log = crate::dolt_log::DoltLog::open(pool, writer.clone())
             .await
             .unwrap();
         every_teaching_write_dropped(Arc::new(log), writer).await;

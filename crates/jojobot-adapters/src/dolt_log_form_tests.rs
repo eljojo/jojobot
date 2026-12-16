@@ -98,7 +98,7 @@ async fn the_checksum_ending_at_a_position_is_read_from_its_column_and_from_a_le
         .await
         .unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
-    let log = DoltLog::open(pool.clone()).await.unwrap();
+    let log = DoltLog::standalone(pool.clone()).await.unwrap();
     let legacy = text_batch("batch-legacy", 0);
     let current = text_batch("batch-current", legacy.range().last.0);
     // The legacy row: the old statement, which names no checksum column, and the old payload.
@@ -123,7 +123,9 @@ async fn the_checksum_ending_at_a_position_is_read_from_its_column_and_from_a_le
     .await
     .unwrap();
     // The row went in beneath the log, so the log reads its tail again, as a restart would.
-    log.settle_in_fence().await.unwrap();
+    log.settle(&mut pool.acquire().await.unwrap())
+        .await
+        .unwrap();
     stage_one(&pool, &log, legacy.range().last.0, &current).await;
     let stored: Option<String> =
         sqlx::query_scalar("SELECT checksum FROM event_log WHERE slot = ?")

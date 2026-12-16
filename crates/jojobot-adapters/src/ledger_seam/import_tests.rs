@@ -1,6 +1,7 @@
 //! A claims event is staged only into a log that holds a completed claims
 //! import: before it, the seam refuses the write and the log is unchanged.
 
+use jojobot_domain::log::LogStore;
 use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody};
 use jojobot_domain::log::{Event, ObjectId, Position, RunId};
 use jojobot_domain::request::events::LedgerEvent;
@@ -296,7 +297,7 @@ async fn a_restarted_seam_holds_the_state_the_first_one_held() {
     // field write on commit and on replay alike would hold equal, empty States and pass the
     // comparison with the first seam below.
     let oracle = Writer::default();
-    let reading = crate::writer_log::WriterLog::open(store.clone(), oracle.clone())
+    let reading = crate::dolt_log::DoltLog::open(store.clone(), oracle.clone())
         .await
         .unwrap();
     let independent = crate::claims_log::replayed_from(&reading).await;

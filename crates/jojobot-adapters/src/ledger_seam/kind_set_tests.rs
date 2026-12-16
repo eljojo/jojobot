@@ -21,10 +21,10 @@ use jojobot_domain::request::events::{Commit, LedgerEvent, Request, RequestKey};
 use super::Seam;
 use super::fixtures::{actor, request_id};
 use crate::dolt::Dolt;
+use crate::dolt_log::DoltLog;
 use crate::ledger_log::LedgerError;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
-use crate::writer_log::WriterLog;
 
 /// **One case at a time in this module**: each loads or replaces the process-wide kind
 /// set, which the others read.
@@ -133,11 +133,8 @@ async fn open_over(batches: Vec<Vec<Vec<u8>>>) -> Result<Opened, LedgerError> {
     // below must not have touched the log before the batches are in it.
     let loader = Writer::default();
     {
-        let log: Arc<dyn LogStore> = Arc::new(
-            WriterLog::open(store.clone(), loader.clone())
-                .await
-                .unwrap(),
-        );
+        let log: Arc<dyn LogStore> =
+            Arc::new(DoltLog::open(store.clone(), loader.clone()).await.unwrap());
         let mut head = 0_u64;
         for (n, members) in batches.into_iter().enumerate() {
             let count = members.len() as u64;

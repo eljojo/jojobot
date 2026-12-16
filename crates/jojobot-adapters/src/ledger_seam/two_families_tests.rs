@@ -2,6 +2,7 @@
 //! into one batch, commit or roll back as one, and are applied to the seam's two
 //! states together.
 
+use jojobot_domain::log::LogStore;
 use jojobot_domain::log::Position;
 
 use super::fixtures::{actor, at, claims_events, homer, request_id, spent};

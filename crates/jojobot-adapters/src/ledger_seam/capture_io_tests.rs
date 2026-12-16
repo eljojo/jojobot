@@ -16,12 +16,12 @@ use jojobot_domain::memory::{EntityId, MemoryError, NewEntity, NewFact};
 use super::fixtures::{at, event};
 use super::{Seam, SeamPort};
 use crate::dolt::{Dolt, migrate};
+use crate::dolt_log::DoltLog;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
-use crate::writer_log::WriterLog;
 
 struct AppendOnly {
-    inner: WriterLog,
+    inner: DoltLog,
     armed: AtomicBool,
     appends: AtomicUsize,
     other: AtomicUsize,
@@ -85,7 +85,7 @@ async fn a_capture_after_boot_calls_only_the_real_logs_append() {
     migrate::run(&pool).await.unwrap();
     let writer = Writer::default();
     let log = Arc::new(AppendOnly {
-        inner: WriterLog::open(pool, writer.clone()).await.unwrap(),
+        inner: DoltLog::open(pool, writer.clone()).await.unwrap(),
         armed: AtomicBool::new(false),
         appends: AtomicUsize::new(0),
         other: AtomicUsize::new(0),

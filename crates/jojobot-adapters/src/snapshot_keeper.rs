@@ -144,8 +144,8 @@ impl SnapshotKeeper {
             .writer
             .seam()
             .ok_or_else(|| unavailable("the writer holds no State".into()))?;
-        // The teaching ledger appends to the log itself, and the State reads its batches at
-        // the next write. Only a job of the writer may read them in.
+        // An append whose outcome was learned late can leave the State behind the head. Only a
+        // job of the writer may read the batch in.
         if !seam.holds_through(head) {
             let behind = seam.clone();
             self.writer
@@ -167,12 +167,12 @@ pub const TICK: Duration = Duration::from_secs(30);
 /// writer's log it reads the head of.
 pub struct ServingSnapshots {
     keeper: SnapshotKeeper,
-    log: Arc<crate::writer_log::WriterLog>,
+    log: Arc<crate::dolt_log::DoltLog>,
 }
 
 impl ServingSnapshots {
     pub async fn open(
-        log: Arc<crate::writer_log::WriterLog>,
+        log: Arc<crate::dolt_log::DoltLog>,
         writer: Writer,
         covered: Position,
     ) -> Result<Self, LogError> {

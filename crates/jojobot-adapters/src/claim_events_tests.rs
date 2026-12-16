@@ -2,6 +2,7 @@
 //! the seam holds answers what the store answers for the claim it touched.
 
 use jiff::civil::date;
+use jojobot_domain::log::LogStore;
 use jojobot_domain::log::Position;
 use jojobot_domain::memory::{
     EntityId, FactId, FactPatch, FieldBacking, NewEntity, NewFact, Provenance, Standing,

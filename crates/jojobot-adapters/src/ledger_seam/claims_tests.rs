@@ -5,9 +5,9 @@ use jojobot_domain::log::{BatchId, Event, LogStore, ObjectId, Position, SealedBa
 
 use super::fixtures::{at, claims_events, event, homer};
 use crate::dolt::Dolt;
+use crate::dolt_log::DoltLog;
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::Writer;
-use crate::writer_log::WriterLog;
 
 /// **One replay fills the claims state the seam holds.** The log holds a batch of
 /// claims events with a member of another family on each side of it; the seam
@@ -30,9 +30,7 @@ async fn opening_the_seam_replays_the_claims_members_of_the_log() {
     // Seed the log with a batch of claims events, then put a foreign member in a batch
     // of its own after it: the family test is by the kind of each member.
     {
-        let log = WriterLog::open(store.clone(), seeding.clone())
-            .await
-            .unwrap();
+        let log = DoltLog::open(store.clone(), seeding.clone()).await.unwrap();
         // Opening the log imported the old ledger tables, so the log is not empty: the batch
         // is admitted against the head the log holds.
         let head = log
@@ -69,9 +67,7 @@ async fn opening_the_seam_replays_the_claims_members_of_the_log() {
     // The replay of the durable batches, which holds the import of the old tables the open made as
     // well as the fixture's batch.
     let expected = {
-        let log = WriterLog::open(store.clone(), seeding.clone())
-            .await
-            .unwrap();
+        let log = DoltLog::open(store.clone(), seeding.clone()).await.unwrap();
         crate::claims_log::replayed_from(&log).await
     };
     seeding.drain().await;
@@ -138,9 +134,7 @@ async fn seam_after_seeding(
 ) -> (Writer, std::sync::Arc<super::Seam>) {
     let seeding = Writer::default();
     {
-        let log = WriterLog::open(store.clone(), seeding.clone())
-            .await
-            .unwrap();
+        let log = DoltLog::open(store.clone(), seeding.clone()).await.unwrap();
         for (id, members) in batches {
             let head = log
                 .read_from(Position(0), 256)
@@ -245,9 +239,7 @@ async fn a_warm_boot_loads_the_claims_from_the_snapshot_and_replays_only_the_tai
 
     let seeding = Writer::default();
     let covered = {
-        let log = WriterLog::open(store.clone(), seeding.clone())
-            .await
-            .unwrap();
+        let log = DoltLog::open(store.clone(), seeding.clone()).await.unwrap();
         let seal = |id: &str, head: Position, events: &[Event<ClaimEvent>]| {
             SealedBatch::seal(
                 BatchId(id.into()),
@@ -301,9 +293,7 @@ async fn a_warm_boot_loads_the_claims_from_the_snapshot_and_replays_only_the_tai
     // before the booting writer opens: the log admits one writer at a time.
     let independent = {
         let reading = Writer::default();
-        let log = WriterLog::open(store.clone(), reading.clone())
-            .await
-            .unwrap();
+        let log = DoltLog::open(store.clone(), reading.clone()).await.unwrap();
         let state = crate::claims_log::replayed_from(&log).await;
         drop(log);
         reading.drain().await;
@@ -422,9 +412,7 @@ async fn no_snapshot_is_taken_while_a_claims_member_is_unreadable() {
     crate::testing::begin_fresh_log(&store).await;
     let future = br#"{"event_kind":"ClaimsSomethingNew","meaning_version":1,"actor":null,"run":null,"session_card":null,"request":null,"part":null,"occurred_at":null,"written_at":null,"imported_source_time":null,"payload":{"shape":"SomethingNew"}}"#;
     let writer = Writer::default();
-    let log = WriterLog::open(store.clone(), writer.clone())
-        .await
-        .unwrap();
+    let log = DoltLog::open(store.clone(), writer.clone()).await.unwrap();
     let head = log
         .read_from(Position(0), 256)
         .await

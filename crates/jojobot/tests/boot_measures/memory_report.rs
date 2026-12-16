@@ -1376,7 +1376,7 @@ async fn claims_state_bytes(state: &Scratch) -> Vec<u8> {
         .await
         .expect("the store opens");
     let writer = super::Writer::default();
-    let log = super::WriterLog::open(store.pool().clone(), writer.clone())
+    let log = super::DoltLog::open(store.pool().clone(), writer.clone())
         .await
         .expect("the log opens");
     let held = super::claims_state_from(&writer);
@@ -1407,7 +1407,7 @@ async fn record_snapshot_table_proof(state: &Scratch, at_import: &[u8]) {
     let mut store = Dolt::start(&path, free_port())
         .await
         .expect("the store opens, and the start collects");
-    let log = super::WriterLog::open(store.pool().clone(), super::Writer::default())
+    let log = super::DoltLog::open(store.pool().clone(), super::Writer::default())
         .await
         .expect("the log opens");
     let envelope = log

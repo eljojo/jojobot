@@ -1047,7 +1047,7 @@ pub async fn plant_unknown_ledger_member(pool: &sqlx::MySqlPool, name: &str) -> 
 
 async fn plant_member(pool: &sqlx::MySqlPool, name: &str, member: Vec<u8>) -> u64 {
     use jojobot_domain::log::{BatchId, Position, SealedBatch};
-    let log = crate::dolt_log::DoltLog::open(pool.clone())
+    let log = crate::dolt_log::DoltLog::standalone(pool.clone())
         .await
         .expect("the log opens");
     let mut tx = pool.begin().await.expect("a transaction");

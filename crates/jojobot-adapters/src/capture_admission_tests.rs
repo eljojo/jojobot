@@ -2,6 +2,7 @@
 //! and answered by the claims State, what it refuses leaves nothing, and a
 //! measure is taken on the State the job finds, not on one before it.
 
+use jojobot_domain::log::LogStore;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

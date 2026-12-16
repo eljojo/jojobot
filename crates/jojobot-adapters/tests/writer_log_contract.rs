@@ -3,9 +3,9 @@ mod writer_log_contract {
     // run on the log owned by the one writer.
     use jojobot_adapters::{
         dolt::Dolt,
+        dolt_log::DoltLog,
         testing::{Scratch, free_port, migrated_database},
         writer::Writer,
-        writer_log::WriterLog,
     };
     use jojobot_domain::log::testing::contract;
     macro_rules! case {
@@ -16,7 +16,7 @@ mod writer_log_contract {
             let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
             let pool = migrated_database(&server, "alpha").await.unwrap();
             let writer = Writer::default();
-            let log = WriterLog::open(pool, writer.clone()).await.unwrap();
+            let log = DoltLog::open(pool, writer.clone()).await.unwrap();
             contract::$name(&log).await;
             drop(log);
             writer.drain().await;

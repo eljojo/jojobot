@@ -443,21 +443,21 @@ async fn snapshot_bytes_are_deterministic_and_an_empty_log_round_trips() {
 #[tokio::test]
 async fn snapshot_boot_restores_both_families_from_the_real_store() {
     use crate::dolt::Dolt;
+    use crate::dolt_log::DoltLog;
     use crate::testing::{Scratch, free_port, migrated_database};
     use crate::writer::Writer;
-    use crate::writer_log::WriterLog;
 
     let scratch = Scratch::new("snapshot-boot");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
     let writer = Writer::default();
-    let log = WriterLog::open(pool.clone(), writer.clone()).await.unwrap();
+    let log = DoltLog::open(pool.clone(), writer.clone()).await.unwrap();
     prefix(&log, "homer").await;
     take_snapshot(&log, jiff::Timestamp::UNIX_EPOCH)
         .await
         .unwrap();
     tail(&log).await;
-    let reopened = WriterLog::open(pool, writer.clone()).await.unwrap();
+    let reopened = DoltLog::open(pool, writer.clone()).await.unwrap();
     let restored = boot(&reopened).await.unwrap();
     let mut full = Boot::empty();
     for batch in reopened.read_from(Position(0), 256).await.unwrap() {

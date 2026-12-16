@@ -8,9 +8,9 @@
 //! and a case running beside this one would see it already loaded.
 
 use jojobot_adapters::dolt::{Dolt, migrate};
+use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_adapters::log_snapshot::take_snapshot;
 use jojobot_adapters::testing::{Scratch, free_port};
-use jojobot_adapters::writer_log::WriterLog;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
@@ -72,7 +72,7 @@ async fn a_boot_stands_on_an_unreadable_covered_batch_after_the_markers_in_the_f
             .written()
             .unwrap();
     }
-    let log = WriterLog::open(seeding.pool().clone(), fixture.writer())
+    let log = DoltLog::open(seeding.pool().clone(), fixture.writer())
         .await
         .expect("the log");
     let covered = take_snapshot(&log, jiff::Timestamp::now())

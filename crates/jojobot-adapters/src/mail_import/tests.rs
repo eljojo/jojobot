@@ -1,5 +1,6 @@
 //! The cells have the shape of the message and message_event SELECTs.
 use super::*;
+use jojobot_domain::log::LogStore;
 
 async fn known() -> Vec<Entity> {
     let world = crate::testing::log_harness::LogHarness::boot(&Default::default(), &[]).await;

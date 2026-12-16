@@ -1,4 +1,5 @@
 use super::*;
+use jojobot_domain::log::LogStore;
 use jojobot_domain::log::sessions::SessionEvent;
 use jojobot_domain::log::{Position, SealedBatch};
 

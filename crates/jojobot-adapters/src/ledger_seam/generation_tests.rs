@@ -3,6 +3,7 @@
 //! leaves the spec as it was carries none.
 
 use jiff::civil::date;
+use jojobot_domain::log::LogStore;
 use jojobot_domain::log::claims::{ClaimBody, ClaimEvent, FieldValue, KeyId, KindId, ObjectBody};
 use jojobot_domain::log::{Event, ObjectId, Position, RecordId};
 use jojobot_domain::memory::{FactStatus, Provenance, Standing, WriteClass};

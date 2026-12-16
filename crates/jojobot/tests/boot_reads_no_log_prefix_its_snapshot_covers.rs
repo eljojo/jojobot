@@ -8,9 +8,9 @@
 //! and a case running beside this one would see it already loaded.
 
 use jojobot_adapters::dolt::{Dolt, migrate};
+use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_adapters::log_snapshot::take_snapshot;
 use jojobot_adapters::testing::{Scratch, free_port};
-use jojobot_adapters::writer_log::WriterLog;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::memory::{EntityId, NewEntity, NewFact};
 
@@ -68,7 +68,7 @@ async fn a_full_boot_uses_its_snapshot_without_replaying_the_covered_prefix() {
             .written()
             .unwrap();
     }
-    let log = WriterLog::open(seeding.pool().clone(), fixture.writer())
+    let log = DoltLog::open(seeding.pool().clone(), fixture.writer())
         .await
         .expect("the log");
     let covered = take_snapshot(&log, jiff::Timestamp::now())

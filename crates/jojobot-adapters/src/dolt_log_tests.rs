@@ -12,7 +12,7 @@ async fn fixture() -> (Scratch, Dolt, MySqlPool, DoltLog) {
     let scratch = Scratch::new("log-fence");
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
-    let log = DoltLog::open(pool.clone()).await.unwrap();
+    let log = DoltLog::standalone(pool.clone()).await.unwrap();
     (scratch, server, pool, log)
 }
 
@@ -22,7 +22,7 @@ async fn fixture() -> (Scratch, Dolt, MySqlPool, DoltLog) {
 async fn log_validity_survives_a_reopen_and_belongs_to_one_store() {
     let (_scratch, mut server, pool, log) = fixture().await;
     let before = log.validity().await.unwrap();
-    let reopened = DoltLog::open(pool).await.unwrap();
+    let reopened = DoltLog::standalone(pool).await.unwrap();
     assert_eq!(reopened.validity().await.unwrap(), before);
     assert!(
         reopened
@@ -32,7 +32,7 @@ async fn log_validity_survives_a_reopen_and_belongs_to_one_store() {
             .is_empty()
     );
     let other = migrated_database(&server, "beta").await.unwrap();
-    let other = DoltLog::open(other).await.unwrap();
+    let other = DoltLog::standalone(other).await.unwrap();
     assert_ne!(
         other.validity().await.unwrap().log_identity,
         before.log_identity
@@ -381,7 +381,7 @@ async fn a_staged_batch_rolls_back_when_a_companion_row_is_refused() {
     );
     let kept = batch("after-refused-companion", 0, &[b"kept"]);
     appended(&log, &pool, Position(0), &kept).await;
-    let log = DoltLog::open(pool.clone()).await.unwrap();
+    let log = DoltLog::standalone(pool.clone()).await.unwrap();
     assert_eq!(log.read_from(Position(0), 10).await.unwrap(), [kept]);
     drop(log);
     server.stop().await;
@@ -425,7 +425,11 @@ async fn a_read_inside_a_fence_uses_the_fenced_reader() {
 #[tokio::test]
 async fn the_head_is_read_when_the_log_opens() {
     let (_scratch, mut server, pool, log) = fixture().await;
-    let reads = || log.0.tail_reads.load(std::sync::atomic::Ordering::SeqCst);
+    let reads = || {
+        log.inner
+            .tail_reads
+            .load(std::sync::atomic::Ordering::SeqCst)
+    };
     assert_eq!(reads(), 1, "the open reads the tail");
     let next = batch("first", 0, &[b"a"]);
     appended(&log, &pool, Position(0), &next).await;
@@ -446,9 +450,13 @@ async fn a_commit_with_a_lost_answer_is_settled_by_one_tail_read() {
     let staged = log.stage(&mut tx, Position(0), &first).await.unwrap();
     tx.commit().await.unwrap();
     staged.unknown();
-    log.settle(&pool).await.unwrap();
+    log.settle(&mut pool.acquire().await.unwrap())
+        .await
+        .unwrap();
     assert_eq!(
-        log.0.tail_reads.load(std::sync::atomic::Ordering::SeqCst),
+        log.inner
+            .tail_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
         2,
         "the open and the settlement"
     );
@@ -482,7 +490,9 @@ async fn the_tail_is_read_once_for_any_number_of_writes() {
         appended(&log, &pool, Position(head), &next).await;
     }
     assert_eq!(
-        log.0.tail_reads.load(std::sync::atomic::Ordering::SeqCst),
+        log.inner
+            .tail_reads
+            .load(std::sync::atomic::Ordering::SeqCst),
         1
     );
     drop(log);
@@ -505,7 +515,10 @@ async fn an_older_settle_read_never_moves_the_head_back() {
     // The settle runs the tail read through the proxy, which holds its answer.
     let settling = {
         let (log, reader) = (log.clone(), reader.clone());
-        tokio::spawn(async move { log.settle(&reader).await })
+        tokio::spawn(async move {
+            let mut connection = reader.acquire().await.map_err(failed)?;
+            log.settle(&mut connection).await
+        })
     };
     tokio::time::timeout(Duration::from_secs(10), reached.notified())
         .await
@@ -520,7 +533,7 @@ async fn an_older_settle_read_never_moves_the_head_back() {
     release.notify_one();
     settling.await.unwrap().unwrap();
     assert_eq!(
-        *log.0.head.lock().unwrap(),
+        *log.inner.head.lock().unwrap(),
         Some(moved_to),
         "the older read did not set the head back"
     );
@@ -551,7 +564,7 @@ async fn an_unreadable_taught_at_names_its_run_and_domain() {
 }
 
 /// A snapshot stored for the shape `projection`, covering the one batch.
-fn snapshot_for(
+pub(super) fn snapshot_for(
     projection: u32,
     validity: &Validity,
     covered: Position,
@@ -770,7 +783,7 @@ async fn one_slot_upgrade_boot() {
     let first = batch("alpha", 0, &[&event]);
     appended(&log, &pool, Position(0), &first).await;
     let writer = crate::writer::Writer::default();
-    let serving = crate::writer_log::WriterLog::open(pool.clone(), writer.clone())
+    let serving = crate::dolt_log::DoltLog::open(pool.clone(), writer.clone())
         .await
         .unwrap();
     crate::log_snapshot::take_snapshot(&serving, jiff::Timestamp::UNIX_EPOCH)
@@ -817,7 +830,7 @@ async fn one_slot_upgrade_boot() {
             "{said}"
         );
         assert!(!said.contains("WARN"), "{said}");
-        let serving = crate::writer_log::WriterLog::open(pool.clone(), writer.clone())
+        let serving = crate::dolt_log::DoltLog::open(pool.clone(), writer.clone())
             .await
             .unwrap();
         crate::log_snapshot::take_snapshot(&serving, jiff::Timestamp::UNIX_EPOCH)

@@ -20,10 +20,10 @@ async fn a_second_owner_is_refused_by_the_lock() {
     let scratch = Scratch::new("writer-log-second-owner");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
-    let first = WriterLog::open(pool.clone(), Writer::default())
+    let first = DoltLog::open(pool.clone(), Writer::default())
         .await
         .unwrap();
-    let second = WriterLog::open(pool, Writer::default()).await;
+    let second = DoltLog::open(pool, Writer::default()).await;
     assert!(
         matches!(second, Err(LogError::Store(_))),
         "a second owner must be refused while the first holds the lock"
@@ -42,7 +42,7 @@ async fn many_tasks_submitting_at_once_leave_whole_batches_and_a_true_head() {
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
     let writer = Writer::default();
-    let log = Arc::new(WriterLog::open(pool, writer.clone()).await.unwrap());
+    let log = Arc::new(DoltLog::open(pool, writer.clone()).await.unwrap());
     let tasks = 12usize;
     let mut set = tokio::task::JoinSet::new();
     for n in 0..tasks {
@@ -107,7 +107,7 @@ async fn a_commit_whose_answer_is_lost_recovers_exactly_once() {
     let source =
         MySqlPoolOptions::new().connect_lazy_with((*pool.connect_options()).clone().port(port));
     let writer = Writer::default();
-    let log = WriterLog::open(source, writer.clone()).await.unwrap();
+    let log = DoltLog::open(source, writer.clone()).await.unwrap();
     let lost = batch("lost-answer", 0, &[b"null", b""]);
     assert_eq!(
         log.append(Position(0), &lost).await.unwrap(),
@@ -160,7 +160,7 @@ async fn a_read_that_times_out_through_the_writer_is_a_store_error_and_leaves_th
     let source =
         MySqlPoolOptions::new().connect_lazy_with((*pool.connect_options()).clone().port(port));
     let writer = Writer::default();
-    let log = WriterLog::open(source, writer.clone()).await.unwrap();
+    let log = DoltLog::open(source, writer.clone()).await.unwrap();
     let first = batch("read-times-out-1", 0, &[b"a"]);
     assert_eq!(
         log.append(Position(0), &first).await.unwrap(),
@@ -190,12 +190,12 @@ async fn a_read_that_times_out_through_the_writer_is_a_store_error_and_leaves_th
     server.stop().await;
 }
 
-async fn fixture() -> (Scratch, Dolt, sqlx::MySqlPool, WriterLog, Writer) {
+async fn fixture() -> (Scratch, Dolt, sqlx::MySqlPool, DoltLog, Writer) {
     let scratch = Scratch::new("writer-log-race");
     let server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let pool = migrated_database(&server, "alpha").await.unwrap();
     let writer = Writer::default();
-    let log = WriterLog::open(pool.clone(), writer.clone()).await.unwrap();
+    let log = DoltLog::open(pool.clone(), writer.clone()).await.unwrap();
     (scratch, server, pool, log, writer)
 }
 
@@ -208,8 +208,7 @@ async fn batches(pool: &sqlx::MySqlPool) -> i64 {
 
 /// **A read of the log that fails is a read failure, and leaves the log certain.**
 /// The table is moved away, so every read of the log (its validity, a read from a
-/// position and the load of a snapshot) meets a store that says it has no such
-/// table. Each answers a store error, never the indeterminate write; the writer
+/// position) meets a store that says it has no such table. Each answers a store error, never the indeterminate write; the writer
 /// attempts no recovery and marks nothing uncertain, so the first write after
 /// the table is back lands at once. **A read whose connection is lost in the
 /// middle is the same**: it is told a connection was lost and not what became of
@@ -230,34 +229,24 @@ async fn a_failed_read_of_the_log_is_a_store_error_and_leaves_the_log_certain() 
     let source =
         MySqlPoolOptions::new().connect_lazy_with((*pool.connect_options()).clone().port(port));
     let writer = Writer::default();
-    let log = WriterLog::open(source, writer.clone()).await.unwrap();
+    let log = DoltLog::open(source, writer.clone()).await.unwrap();
     let first = batch("read-fails-1", 0, &[b"a"]);
     assert_eq!(
         log.append(Position(0), &first).await.unwrap(),
         Append::Committed(first.range())
     );
-    // The snapshot is a table of its own, so it is moved away with the log.
-    for table in ["event_log", "log_snapshot"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "RENAME TABLE {table} TO {table}_away"
-        )))
+    sqlx::query("RENAME TABLE event_log TO event_log_away")
         .execute(&pool)
         .await
         .unwrap();
-    }
     let answers = [
         ("validity", log.validity().await.err()),
         ("read_from", log.read_from(Position(0), 10).await.err()),
-        ("load_snapshot", log.load_snapshot().await.err()),
     ];
-    for table in ["event_log", "log_snapshot"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "RENAME TABLE {table}_away TO {table}"
-        )))
+    sqlx::query("RENAME TABLE event_log_away TO event_log")
         .execute(&pool)
         .await
         .unwrap();
-    }
     for (read, error) in answers {
         assert!(
             matches!(error, Some(LogError::Store(_))),
@@ -335,12 +324,18 @@ async fn two_appends_at_one_head_land_once_and_the_other_conflicts() {
     server.stop().await;
 }
 
-/// **A proxy that holds the first append statement it sees at the store's door**
-/// until the test lets it through, and says when it holds it. The statement is
-/// the one every append sends first (its slot is a placeholder: the boot's read of the log's
-/// identity names its slot and is not held), so the append is inside the store, past the
-/// writer's queue and its one connection, and not yet committed.
-async fn append_gate_proxy(
+/// The statement every append sends first. Its slot is a placeholder: the boot's read of the
+/// log's identity names its slot, so it is another statement.
+const APPEND: &str = "SELECT payload FROM event_log WHERE slot = ?";
+
+/// The statement that puts a snapshot's body into the store.
+const SNAPSHOT: &str = "REPLACE INTO log_snapshot";
+
+/// **A proxy that holds the first `statement` it sees at the store's door** until the test
+/// lets it through, and says when it holds it. A held [`APPEND`] is past the writer's queue
+/// and its one connection, and not yet committed.
+async fn statement_gate_proxy(
+    statement: &'static str,
     upstream: u16,
     held: Arc<tokio::sync::Notify>,
     release: Arc<tokio::sync::Notify>,
@@ -361,8 +356,7 @@ async fn append_gate_proxy(
                     loop {
                         let bytes = crate::dolt_log::tests::packet(&mut from_client).await?;
                         if bytes[4] == 0x16
-                            && String::from_utf8_lossy(&bytes[5..])
-                                .contains("SELECT payload FROM event_log WHERE slot = ?")
+                            && String::from_utf8_lossy(&bytes[5..]).contains(statement)
                             && once.swap(false, Ordering::SeqCst)
                         {
                             held.notify_one();
@@ -404,7 +398,8 @@ async fn a_read_waits_in_the_writers_queue_behind_an_append_in_flight() {
     let pool = migrated_database(&server, "alpha").await.unwrap();
     let held = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let (port, proxy) = append_gate_proxy(
+    let (port, proxy) = statement_gate_proxy(
+        APPEND,
         pool.connect_options().get_port(),
         held.clone(),
         release.clone(),
@@ -413,7 +408,7 @@ async fn a_read_waits_in_the_writers_queue_behind_an_append_in_flight() {
     let source =
         MySqlPoolOptions::new().connect_lazy_with((*pool.connect_options()).clone().port(port));
     let writer = Writer::default();
-    let log = WriterLog::open(source, writer.clone()).await.unwrap();
+    let log = DoltLog::open(source, writer.clone()).await.unwrap();
     let before = writer.submitted_jobs();
     let appended = batch("queue-1", 0, &[b"a"]);
     let append = tokio::spawn({
@@ -447,6 +442,64 @@ async fn a_read_waits_in_the_writers_queue_behind_an_append_in_flight() {
     server.stop().await;
 }
 
+/// **An append lands while a snapshot is being stored.** The snapshot's body is held at the
+/// store's door, so its transaction is open. An append sent meanwhile commits: the snapshot
+/// holds neither the writer's queue nor its connection. Released, the snapshot is stored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_append_lands_while_a_snapshot_is_being_stored() {
+    let scratch = Scratch::new("writer-log-snapshot-beside");
+    let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
+    let pool = migrated_database(&server, "alpha").await.unwrap();
+    let held = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (port, proxy) = statement_gate_proxy(
+        SNAPSHOT,
+        pool.connect_options().get_port(),
+        held.clone(),
+        release.clone(),
+    )
+    .await;
+    let source =
+        MySqlPoolOptions::new().connect_lazy_with((*pool.connect_options()).clone().port(port));
+    let writer = Writer::default();
+    let log = DoltLog::open(source, writer.clone()).await.unwrap();
+    let first = batch("beside-1", 0, &[b"a"]);
+    log.append(Position(0), &first).await.unwrap();
+    let snapshot = crate::dolt_log::tests::snapshot_for(
+        1,
+        &log.validity().await.unwrap(),
+        first.range().last,
+        first.header().checksum,
+    );
+    let storing = tokio::spawn({
+        let (log, snapshot) = (log.clone(), snapshot.clone());
+        async move { log.store_snapshot(&snapshot).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), held.notified())
+        .await
+        .expect("the snapshot reached the store");
+    let second = batch("beside-2", 1, &[b"b"]);
+    let appended =
+        tokio::time::timeout(Duration::from_secs(10), log.append(Position(1), &second)).await;
+    release.notify_one();
+    assert_eq!(
+        appended
+            .expect("the append waited for the snapshot")
+            .unwrap(),
+        Append::Committed(second.range())
+    );
+    storing.await.unwrap().unwrap();
+    assert_eq!(log.load_snapshot().await.unwrap(), Some(snapshot));
+    assert_eq!(
+        log.read_from(Position(0), 10).await.unwrap(),
+        [first, second]
+    );
+    drop(log);
+    writer.drain().await;
+    proxy.abort();
+    server.stop().await;
+}
+
 /// **A new owner cannot open while its predecessor has a commit in flight, and
 /// opens on the predecessor's tail once it is gone.** The predecessor's append is
 /// held inside the store, so it holds the lock and has not committed. A second
@@ -460,7 +513,8 @@ async fn a_new_owner_waits_out_a_predecessor_with_a_commit_in_flight() {
     let pool = migrated_database(&server, "alpha").await.unwrap();
     let held = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let (port, proxy) = append_gate_proxy(
+    let (port, proxy) = statement_gate_proxy(
+        APPEND,
         pool.connect_options().get_port(),
         held.clone(),
         release.clone(),
@@ -469,7 +523,7 @@ async fn a_new_owner_waits_out_a_predecessor_with_a_commit_in_flight() {
     let source =
         MySqlPoolOptions::new().connect_lazy_with((*pool.connect_options()).clone().port(port));
     let writer = Writer::default();
-    let predecessor = WriterLog::open(source, writer.clone()).await.unwrap();
+    let predecessor = DoltLog::open(source, writer.clone()).await.unwrap();
     // Members are what another family writes: JSON that names its kind. The ledger
     // replays every member at open and skips a kind that is not its own.
     let appended = batch(
@@ -487,7 +541,7 @@ async fn a_new_owner_waits_out_a_predecessor_with_a_commit_in_flight() {
     tokio::time::timeout(Duration::from_secs(10), held.notified())
         .await
         .expect("the append reached the store");
-    let refused = WriterLog::open(pool.clone(), Writer::default()).await;
+    let refused = DoltLog::open(pool.clone(), Writer::default()).await;
     assert!(
         matches!(refused, Err(LogError::Store(_))),
         "a new owner must be refused while the predecessor's commit is in flight"
@@ -505,7 +559,7 @@ async fn a_new_owner_waits_out_a_predecessor_with_a_commit_in_flight() {
     let successor_writer = Writer::default();
     let successor = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
-            match WriterLog::open(pool.clone(), successor_writer.clone()).await {
+            match DoltLog::open(pool.clone(), successor_writer.clone()).await {
                 Ok(log) => return log,
                 Err(LogError::Store(_)) => tokio::time::sleep(Duration::from_millis(100)).await,
                 Err(other) => panic!("unexpected {other:?}"),

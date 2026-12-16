@@ -161,7 +161,7 @@ type WhileEncoding = Box<dyn Fn(&Seam) + Send + Sync>;
 
 pub(crate) struct Seam {
     /// **The log, as the port every store of it answers**: the boot, the catch-up and a
-    /// write's append go through it. Over the rows it is [`RowsLog`]; over any other
+    /// write's append go through it. Over the rows it is the [`DoltLog`]; over any other
     /// store of the log (the in-memory log of a case) it is that store.
     store: Arc<dyn LogStore>,
     /// **The rows' own log**, for the families that still stage a batch inside a SQL
@@ -184,97 +184,6 @@ pub(crate) struct Seam {
     /// What a case does while a snapshot is encoded.
     #[cfg(test)]
     while_encoding: std::sync::OnceLock<WhileEncoding>,
-}
-
-/// **The log as the boot reads it from inside the seam's own open.** The open already runs as a
-/// job of the writer, so it reads through the log handle and not through the writer's queue,
-/// which it would wait on for ever. A write that commits through the seam ([`Seam::submit`])
-/// appends here too, in a transaction of the job that is running, never through the writer's queue.
-pub(crate) struct RowsLog(DoltLog, sql::Pool);
-
-impl RowsLog {
-    pub(crate) fn new(log: DoltLog, pool: sql::Pool) -> Self {
-        Self(log, pool)
-    }
-}
-
-#[async_trait::async_trait]
-impl jojobot_domain::log::LogStore for RowsLog {
-    async fn validity(
-        &self,
-    ) -> Result<jojobot_domain::log::Validity, jojobot_domain::log::LogError> {
-        self.0.validity().await
-    }
-
-    /// **Append as the log's own writer does, inside the job that is running.** The writer runs
-    /// a nested call in the job it is in (`Writer::run` awaits it where it stands), so the
-    /// append stages and commits in that job's transaction and fence, and a commit whose
-    /// outcome is not known marks the log uncertain and answers the port's `Indeterminate`:
-    /// the seam goes behind and settles before its next write. Outside a job of a writer
-    /// there is nothing to share, and the append is refused.
-    async fn append(
-        &self,
-        expected_head: Position,
-        batch: &SealedBatch,
-    ) -> Result<jojobot_domain::log::Append, jojobot_domain::log::LogError> {
-        let Some(writer) = Writer::current() else {
-            return Err(jojobot_domain::log::LogError::Store(
-                "a write commits through the seam inside a job of the writer".into(),
-            ));
-        };
-        crate::writer_log::WriterLog::over(writer, self.1.clone(), self.0.clone())
-            .append(expected_head, batch)
-            .await
-    }
-
-    async fn read_from(
-        &self,
-        position: Position,
-        bound: usize,
-    ) -> Result<Vec<SealedBatch>, jojobot_domain::log::LogError> {
-        self.0.read_from(position, bound).await
-    }
-
-    async fn load_snapshot(
-        &self,
-    ) -> Result<Option<jojobot_domain::log::ValidatedSnapshot>, jojobot_domain::log::LogError> {
-        match self.0.load_snapshot().await {
-            // **A store opened before its migrations ran holds no snapshot table**: the upgrade
-            // gate and a restore open the log over a recording older than it. There is nothing
-            // to restore there, so the boot replays the log from zero. The serving boot opens
-            // the seam after the migrations, where the table is always held.
-            Err(jojobot_domain::log::LogError::Store(why)) if why.contains("table not found") => {
-                Ok(None)
-            }
-            other => other,
-        }
-    }
-
-    async fn store_snapshot(
-        &self,
-        snapshot: &jojobot_domain::log::ValidatedSnapshot,
-    ) -> Result<(), jojobot_domain::log::LogError> {
-        let mut tx = self
-            .1
-            .writer()
-            .begin()
-            .await
-            .map_err(sql::store_error::<jojobot_domain::log::LogError>)?;
-        match DoltLog::put_snapshot(&mut tx, snapshot).await {
-            // A pre-migration reader has no snapshot table yet, as in load_snapshot.
-            Err(jojobot_domain::log::LogError::Store(why)) if why.contains("table not found") => {
-                let _ = tx.rollback().await;
-                Ok(())
-            }
-            Err(error) => {
-                let _ = tx.rollback().await;
-                Err(error)
-            }
-            Ok(()) => sql::commit(tx)
-                .await
-                .map_err(sql::store_error::<jojobot_domain::log::LogError>),
-        }
-    }
 }
 
 /// The words that mark `member` in the store's history, when it starts or ends a session.
@@ -577,7 +486,7 @@ impl Seam {
             .begin()
             .await
             .map_err(|e| LedgerError::Store(sql::why(&e)))?;
-        let settled = log.settle_on(&mut tx).await;
+        let settled = log.settle(&mut tx).await;
         let _ = tx.rollback().await;
         settled.map_err(refused)?;
         let seam = Box::pin(Self::booted(log, pool)).await?;
@@ -593,7 +502,7 @@ impl Seam {
         // **The boot reads the log's identity**, which a log being opened for the first time
         // does not hold yet: this makes it, as it is made when the log opens, and it is idempotent.
         log.create_validity().await.map_err(refused)?;
-        let store: Arc<dyn LogStore> = Arc::new(RowsLog::new(log.clone(), pool.clone()));
+        let store: Arc<dyn LogStore> = Arc::new(log.clone());
         Self::assembled(store, Some(log), Some(pool.clone())).await
     }
 

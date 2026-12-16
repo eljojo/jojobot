@@ -4,6 +4,7 @@
 
 use jiff::Timestamp;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::LogStore;
 use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody};
 use jojobot_domain::log::{Event, ObjectId, Position, RunId};
 use jojobot_domain::memory::EntityId;

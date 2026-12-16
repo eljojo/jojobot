@@ -2,6 +2,7 @@
 //! The seam the writer holds commits through the store's own log from inside the writer's
 //! job; nothing else has run a verb that way.
 
+use jojobot_domain::log::LogStore;
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;

@@ -1,6 +1,7 @@
 //! Entity writes append events in the writer's transaction and the claims State reads them.
 
 use jiff::civil::date;
+use jojobot_domain::log::LogStore;
 use jojobot_domain::log::ObjectId;
 use jojobot_domain::memory::{EntityId, EntityPatch, MemoryError, NewEntity, Override};
 

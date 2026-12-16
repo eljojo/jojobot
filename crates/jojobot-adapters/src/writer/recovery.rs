@@ -87,21 +87,31 @@ async fn recover<E: StoreError, L, F: Future<Output = Result<L, E>>>(
     recovered
 }
 
-/// A write on an uncertain rail first retries the recovery that left it
-/// uncertain, so one missed fence cannot refuse writes until restart.
+/// **Make the rail certain before the work that needs it.** An uncertain rail retries the
+/// recovery that left it uncertain, so one missed fence cannot refuse work until restart.
+pub(crate) async fn certain<E: StoreError, L, F: Future<Output = Result<L, E>>>(
+    writer: &Writer,
+    rail: &'static str,
+    reload: impl FnOnce() -> F,
+) -> Result<(), E> {
+    if !writer.rail_uncertain(rail) {
+        return Ok(());
+    }
+    sql::reset();
+    recover(writer, rail, reload).await
+}
+
+/// Run a write on a rail that is certain, and recover the rail when its outcome is not known.
 pub(crate) async fn guarded<T, E: StoreError, L, F: Future<Output = Result<L, E>>>(
     writer: &Writer,
     rail: &'static str,
     write: impl Future<Output = Result<T, E>>,
     reload: impl Fn() -> F,
 ) -> Result<T, E> {
-    if writer.rail_uncertain(rail) {
-        sql::reset();
-        if recover(writer, rail, &reload).await.is_err() {
-            return Err(E::store(format!(
-                "the {rail} rail is uncertain; this write was not started"
-            )));
-        }
+    if certain(writer, rail, &reload).await.is_err() {
+        return Err(E::store(format!(
+            "the {rail} rail is uncertain; this write was not started"
+        )));
     }
     sql::reset();
     let mut scope = Scope {

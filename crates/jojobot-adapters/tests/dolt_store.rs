@@ -323,13 +323,13 @@ use jiff::civil::date;
 use jojobot_adapters::dolt::Dolt;
 use jojobot_adapters::dolt::lease_note::HeartbeatHome;
 use jojobot_adapters::dolt::migrate;
+use jojobot_adapters::dolt_log::DoltLog;
 use jojobot_adapters::fold::Folded;
 use jojobot_adapters::search::{IndexedMemory, Retrieval};
 use jojobot_adapters::teaching_log::LoggedTeachings;
 use jojobot_adapters::testing::TestStore;
 use jojobot_adapters::testing::{Scratch, booted, free_port, migrated_database, shared_database};
 use jojobot_adapters::writer::Writer;
-use jojobot_adapters::writer_log::WriterLog;
 use jojobot_domain::memory::owned::{Provision, Provisions};
 use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
 use jojobot_domain::memory::testing::contract as memory;
@@ -1594,7 +1594,7 @@ async fn dolt_satisfies_the_teaching_contract() {
             .await
             .expect("a database of this case's own");
         migrate::run(&pool).await.expect("the schema");
-        let log = WriterLog::open(pool, Writer::default())
+        let log = DoltLog::open(pool, Writer::default())
             .await
             .expect("the writer log opens");
         prepared.push(

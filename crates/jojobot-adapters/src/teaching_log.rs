@@ -16,10 +16,10 @@ use jojobot_domain::session::Sid;
 use jojobot_domain::teaching::events::{Prepared, Refused, RunId, State, TeachingEvent};
 use jojobot_domain::teaching::{TeachingError, Teachings};
 
+use crate::dolt_log::DoltLog;
 use crate::ledger_log::LedgerError;
 use crate::ledger_seam::Seam;
 use crate::writer::Writer;
-use crate::writer_log::WriterLog;
 
 pub mod codec;
 
@@ -52,7 +52,7 @@ pub async fn serving_kept(
         TeachingError::Store(format!("the event log is unavailable: {e}"))
     };
     let log = Arc::new(
-        WriterLog::open(pool.clone(), writer.clone())
+        DoltLog::open(pool.clone(), writer.clone())
             .await
             .map_err(unavailable)?,
     );

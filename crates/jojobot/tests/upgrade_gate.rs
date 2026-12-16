@@ -232,7 +232,7 @@ async fn the_restored_log_holds_a_batch(pool: &sqlx::MySqlPool) -> bool {
 /// **The log as the recorded store has it: before snapshots had a table.** The recording is
 /// older than the head's schema, and the head's boot is what migrates it, so this seeding must
 /// not read or write a snapshot table that the recording does not hold yet.
-struct BeforeSnapshots(jojobot_adapters::writer_log::WriterLog);
+struct BeforeSnapshots(jojobot_adapters::dolt_log::DoltLog);
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::LogStore for BeforeSnapshots {
@@ -278,10 +278,10 @@ async fn seed_the_teaching_marks_through_the_log(
     pool: &sqlx::MySqlPool,
 ) -> jojobot_adapters::teaching_log::LoggedTeachings {
     use jojobot_adapters::teaching_log::LoggedTeachings;
-    use jojobot_adapters::{writer::Writer, writer_log::WriterLog};
+    use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
     use jojobot_domain::teaching::Teachings;
     let log = std::sync::Arc::new(BeforeSnapshots(
-        WriterLog::open(pool.clone(), Writer::default())
+        DoltLog::open(pool.clone(), Writer::default())
             .await
             .expect("the event log opens"),
     ));
@@ -495,7 +495,7 @@ fn aging_a_claims_event_moves_each_moment_it_carries_and_leaves_the_epoch() {
 /// cannot be left un-aged without notice.
 async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
     use jojobot_adapters::teaching_log::codec;
-    use jojobot_adapters::{writer::Writer, writer_log::WriterLog};
+    use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
     use jojobot_domain::log::{Append, LogStore, Position, SealedBatch};
     use jojobot_domain::teaching::events::TeachingEvent;
     let earlier = jiff::SignedDuration::from_hours(hours);
@@ -504,7 +504,7 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
             .checked_sub(earlier)
             .expect("an aged moment is in range")
     };
-    let log = WriterLog::open(pool.clone(), Writer::default())
+    let log = DoltLog::open(pool.clone(), Writer::default())
         .await
         .expect("the event log opens to be aged");
     // **A snapshot is removed, not aged.** It holds the checksum of the batch it was
@@ -583,9 +583,14 @@ async fn age_the_event_log(pool: &sqlx::MySqlPool, hours: i64) {
     // The store changed beneath the log's owner, so the head it holds is the
     // old one: the owner reads the tail again, as it does after a fence, on the
     // connection that made the delete.
-    log.settle(&one)
-        .await
-        .expect("the log's head is read again after the batches were taken out");
+    log.settle(
+        &mut one
+            .acquire()
+            .await
+            .expect("the connection that made the delete"),
+    )
+    .await
+    .expect("the log's head is read again after the batches were taken out");
     one.close().await;
     for batch in &aged {
         let landed = match log
@@ -1451,7 +1456,7 @@ async fn assert_the_ledger_ends_whole(state_dir: &std::path::Path, git_ref: &str
 /// ordered by key as the rows read.
 async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<jojobot_adapters::teaching_log::Mark> {
     use jojobot_adapters::teaching_log::{Mark, codec};
-    use jojobot_adapters::{writer::Writer, writer_log::WriterLog};
+    use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
     use jojobot_domain::log::{LogStore, Position};
     use jojobot_domain::teaching::events::TeachingEvent;
     // The served child loaded its own catalog. This process decodes the whole
@@ -1462,7 +1467,7 @@ async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<jojobot_adapters::teach
     jojobot_domain::memory::kinds::intern_declared(
         declared.kind_objects().map(|(token, _)| token.to_string()),
     );
-    let log = WriterLog::open(pool.clone(), Writer::default())
+    let log = DoltLog::open(pool.clone(), Writer::default())
         .await
         .expect("the event log opens");
     let mut imported: Vec<Mark> = Vec::new();
@@ -1513,7 +1518,7 @@ async fn the_logged_marks(pool: &sqlx::MySqlPool) -> Vec<jojobot_adapters::teach
 #[tokio::test]
 async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
     use jojobot_adapters::teaching_log::codec;
-    use jojobot_adapters::{writer::Writer, writer_log::WriterLog};
+    use jojobot_adapters::{dolt_log::DoltLog, writer::Writer};
     use jojobot_domain::log::{LogStore, Position};
     use jojobot_domain::teaching::{Teachings, events::TeachingEvent};
     let scratch = Scratch::new("gate-ageing-log");
@@ -1535,7 +1540,7 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
             .expect("clear the retired fixture row");
     }
     let before = {
-        let log = WriterLog::open(pool.clone(), Writer::default())
+        let log = DoltLog::open(pool.clone(), Writer::default())
             .await
             .expect("the log opens");
         log.read_from(Position(0), 100_000)
@@ -1551,7 +1556,7 @@ async fn ageing_a_store_moves_its_teaching_log_with_its_rows() {
     ));
     age_the_recording(&pool, 6).await;
     let after = {
-        let log = WriterLog::open(pool.clone(), Writer::default())
+        let log = DoltLog::open(pool.clone(), Writer::default())
             .await
             .expect("the log opens");
         log.read_from(Position(0), 100_000)

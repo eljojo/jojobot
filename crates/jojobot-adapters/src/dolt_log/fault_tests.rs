@@ -258,23 +258,23 @@ impl Drop for ReleaseOnDrop {
     }
 }
 
-/// A [`WriterLog`] behind the fault proxy.
+/// The log behind the fault proxy.
 struct Faulted {
     plan: Arc<Plan>,
     store: sqlx::MySqlPool,
     port: u16,
-    current: Mutex<Option<(WriterLog, Writer)>>,
+    current: Mutex<Option<(DoltLog, Writer)>>,
 }
 
 impl Faulted {
-    async fn open(store: sqlx::MySqlPool, port: u16) -> Result<(WriterLog, Writer), LogError> {
+    async fn open(store: sqlx::MySqlPool, port: u16) -> Result<(DoltLog, Writer), LogError> {
         let source = MySqlPoolOptions::new()
             .connect_lazy_with((*store.connect_options()).clone().port(port));
         let writer = Writer::default();
-        Ok((WriterLog::open(source, writer.clone()).await?, writer))
+        Ok((DoltLog::open(source, writer.clone()).await?, writer))
     }
 
-    fn log(&self) -> WriterLog {
+    fn log(&self) -> DoltLog {
         self.current.lock().unwrap().as_ref().unwrap().0.clone()
     }
 
@@ -343,8 +343,7 @@ impl FaultLog for Faulted {
 }
 
 macro_rules! case {
-    ($($name:ident),+ $(,)?) => { case!(through = Faulted::plain; $($name),+); };
-    (through = $through:path; $($name:ident),+ $(,)?) => {$(
+    ($($name:ident),+ $(,)?) => {$(
         #[tokio::test]
         async fn $name() {
             let scratch = Scratch::new("writer-log-faults");
@@ -363,7 +362,7 @@ macro_rules! case {
                 }
             });
             let current = Faulted::open(store.clone(), port).await.unwrap();
-            let log = $through(Faulted { plan, store, port, current: Mutex::new(Some(current)) });
+            let log = Faulted { plan, store, port, current: Mutex::new(Some(current)) };
             contract::$name(&log).await;
             drop(log);
             proxy.abort();
@@ -378,90 +377,6 @@ case!(
     restart_excludes_a_late_predecessor,
     cancelling_an_acknowledgement_does_not_cancel_the_commit,
 );
-
-impl Faulted {
-    fn plain(self) -> Faulted {
-        self
-    }
-}
-
-/// **The log the ledger seam commits a write through, behind the same fault proxy.** An
-/// append runs as the job of the writer that it is inside of a write, through
-/// `ledger_seam::RowsLog`, which stages and commits in the job's own transaction; every
-/// other call is the writer log's. The contract's fault cases run on it unchanged.
-struct Rows(Faulted);
-
-impl Faulted {
-    fn through_rows(self) -> Rows {
-        Rows(self)
-    }
-}
-
-#[async_trait::async_trait]
-impl LogStore for Rows {
-    async fn validity(&self) -> Result<Validity, LogError> {
-        self.0.validity().await
-    }
-
-    async fn append(&self, head: Position, batch: &SealedBatch) -> Result<Append, LogError> {
-        let fault = *self.0.plan.fault.lock().unwrap();
-        let _release = matches!(fault, Some(Fault::CancelledAcknowledgement))
-            .then(|| ReleaseOnDrop(self.0.plan.clone()));
-        let (log, writer) = self.0.current.lock().unwrap().clone().unwrap();
-        let rows = crate::ledger_seam::RowsLog::new(log.log.clone(), log.pool.clone());
-        let batch = batch.clone();
-        writer
-            .run(async move { jojobot_domain::log::LogStore::append(&rows, head, &batch).await })
-            .await
-    }
-
-    async fn read_from(
-        &self,
-        position: Position,
-        bound: usize,
-    ) -> Result<Vec<SealedBatch>, LogError> {
-        self.0.read_from(position, bound).await
-    }
-
-    async fn load_snapshot(&self) -> Result<Option<ValidatedSnapshot>, LogError> {
-        self.0.load_snapshot().await
-    }
-
-    async fn store_snapshot(&self, snapshot: &ValidatedSnapshot) -> Result<(), LogError> {
-        self.0.store_snapshot(snapshot).await
-    }
-}
-
-#[async_trait::async_trait]
-impl FaultLog for Rows {
-    async fn inject(&self, fault: Fault) {
-        self.0.inject(fault).await;
-    }
-    async fn acknowledgement_pending(&self) {
-        self.0.acknowledgement_pending().await;
-    }
-    async fn finish_delayed(&self, commit: bool) {
-        self.0.finish_delayed(commit).await;
-    }
-    async fn restart(&self) {
-        self.0.restart().await;
-    }
-}
-
-/// **The seam's append over the rows meets the cases the writer log meets**: an absence with
-/// no terminal fence is uncertain, a fenced abort leaves the head, a restart excludes a
-/// late predecessor, and cancelling an acknowledgement does not cancel the commit.
-mod rows {
-    use super::*;
-
-    case!(
-        through = Faulted::through_rows;
-        absence_without_a_terminal_fence_is_uncertain,
-        a_fenced_abort_leaves_the_same_head,
-        restart_excludes_a_late_predecessor,
-        cancelling_an_acknowledgement_does_not_cancel_the_commit,
-    );
-}
 
 fn committed(id: &str) -> jojobot_domain::request::events::LedgerEvent {
     use jojobot_domain::log::{ObjectId, RequestId};
@@ -792,7 +707,7 @@ async fn teaching_definite_native_rollback_keeps_the_published_rail() {
             .statement_cache_capacity(0),
     );
     let writer = Writer::default();
-    let log = Arc::new(WriterLog::open(source, writer.clone()).await.unwrap());
+    let log = Arc::new(DoltLog::open(source, writer.clone()).await.unwrap());
     let teachings = LoggedTeachings::open(log.clone(), &[])
         .await
         .unwrap()
