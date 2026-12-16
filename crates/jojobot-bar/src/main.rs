@@ -1378,7 +1378,7 @@ fn run_dev(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     let lint_args = dev::clippy_args(&selected).expect("a selection that is empty was refused");
     let lint_args: Vec<&str> = lint_args.iter().map(String::as_str).collect();
     let started = std::time::Instant::now();
-    let (lint_ok, _) = run_phase(
+    let (lint_ok, text) = run_phase(
         &log_path,
         "cargo clippy -p <selected> --all-targets --all-features --locked -- -D warnings -D clippy::large_futures",
         &cargo,
@@ -1388,6 +1388,7 @@ fn run_dev(args: &[String], known: &KnownReds) -> std::io::Result<ExitCode> {
     if lint_ok {
         summary.phase_ok_in("lint", "clean", took);
     } else {
+        print!("{}", jojobot_bar::lint_diagnostics(&text));
         summary.phase_failed_in("lint", "see log", took);
     }
 
@@ -1895,7 +1896,7 @@ fn run_check_phases(known: &KnownReds, level: Level) -> std::io::Result<ExitCode
         return Ok(ExitCode::FAILURE);
     }
     let started = std::time::Instant::now();
-    let (ok, _) = run_phase(
+    let (ok, text) = run_phase(
         &log_path,
         "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings -D clippy::large_futures",
         &cargo,
@@ -1919,6 +1920,7 @@ fn run_check_phases(known: &KnownReds, level: Level) -> std::io::Result<ExitCode
     if ok {
         summary.phase_ok_in("lint", "clean", took);
     } else {
+        print!("{}", jojobot_bar::lint_diagnostics(&text));
         summary.phase_failed_in("lint", "see log", took);
     }
 

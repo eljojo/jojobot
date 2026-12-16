@@ -157,6 +157,11 @@ fn a_failing_lint_alone_is_red_and_everything_clean_is_green() {
             lint_only.stdout
         );
         assert!(!lint_only.success, "{args:?}");
+        assert!(
+            lint_only.stdout.lines().any(|line| line == "error: a lint"),
+            "{args:?} the stream does not say which lint: {}",
+            lint_only.stdout
+        );
 
         let clean = bar("clean", args, &[]);
         assert!(

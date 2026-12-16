@@ -32,7 +32,7 @@ case "$1" in
     [ -f "$(dirname "$0")/metadata-fails" ] && exit 1
     cat "{METADATA}"; exit 0 ;;
   clippy)
-    [ -f "$(dirname "$0")/clippy-fails" ] && exit 1
+    [ -f "$(dirname "$0")/clippy-fails" ] && {{ echo 'error: a lint' >&2; exit 1; }}
     exit 0 ;;
   test)
     case " $* " in
@@ -331,6 +331,11 @@ fn a_lint_that_fails_makes_the_run_red_and_names_the_phase() {
     assert!(ran.stdout.contains("lint: FAILED"), "{}", ran.stdout);
     assert!(ran.stdout.contains("test: ok"), "{}", ran.stdout);
     assert!(ran.stdout.contains("verdict: RED"), "{}", ran.stdout);
+    assert!(
+        ran.stdout.lines().any(|line| line == "error: a lint"),
+        "the stream does not say which lint: {}",
+        ran.stdout
+    );
     let _ = fs::remove_dir_all(&repo);
 }
 
