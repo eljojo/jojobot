@@ -1272,42 +1272,6 @@ pub fn moved_due_moment_as(
     }
 }
 
-/// **Whether the unread words could change what this thing owes**: a work item or a project
-/// whose status is a word the shipped five do not name, which the instance may map to `done`.
-/// A shipped word means itself whatever the instance maps.
-pub fn unread_mapping_could_decide(kind: &str, fields: &BTreeMap<String, String>) -> bool {
-    crate::memory::kinds::holds_columns(kind)
-        && fields
-            .get(crate::memory::kinds::STATUS)
-            .is_some_and(|word| crate::memory::kinds::meaning_of(word, &BTreeMap::new()).is_none())
-}
-
-/// **[`moved_due_moment_as`] with the instance's words unread** (rule 130, rule 598). `Some` is
-/// the answer the words could not change, the one the readable path gives. `None` says the
-/// thing's status is a word the instance may have mapped, so whether it is finished is not
-/// known: the caller stores no day and takes none off.
-pub fn moved_due_moment_under_unread_mapping(
-    kind: &str,
-    carriers: &[&dyn Carrier],
-    existing: Option<Date>,
-    held: &BTreeMap<String, String>,
-    projected: &BTreeMap<String, String>,
-    today: Date,
-) -> Option<DueMove> {
-    if unread_mapping_could_decide(kind, projected) {
-        return None;
-    }
-    Some(moved_due_moment_as(
-        kind,
-        carriers,
-        existing,
-        held,
-        projected,
-        &BTreeMap::new(),
-        today,
-    ))
-}
-
 /// **What a write leaves behind when it clears part of a rhythm's
 /// schedule.**
 ///

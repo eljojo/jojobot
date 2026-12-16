@@ -9,6 +9,7 @@
 
 use super::*;
 use jojobot_domain::attention;
+use jojobot_domain::memory::kinds;
 use std::collections::BTreeMap;
 
 fn projected_due_fields(
@@ -264,8 +265,8 @@ impl Jojobot {
             .kind()
             .map(|kind| kind.as_token().to_string())
             .unwrap_or_default();
-        let finishes = jojobot_domain::memory::kinds::holds_columns(&kind);
-        let status = jojobot_domain::memory::kinds::STATUS;
+        let finishes = kinds::holds_columns(&kind);
+        let status = kinds::STATUS;
         let touches_incoming = carriers
             .iter()
             .any(|c| incoming.keys().any(|key| watched(*c, key)))
@@ -299,41 +300,37 @@ impl Jojobot {
                 return (attention::DueMove::Unchanged, false);
             }
         };
-        let instance = self.instance_fields().await;
         let existing_due_on = held
             .get(attention::DUE_ON)
             .and_then(|v| v.trim().parse().ok());
         let projected = projected_due_fields(&held, incoming, cleared);
-        let moved = match instance {
-            Ok(instance) => attention::moved_due_moment_as(
-                &kind,
-                &carriers,
-                existing_due_on,
-                &held,
-                &projected,
-                &instance,
-                today,
-            ),
-            // **A write is never refused for a record it could not read.** A thing the unread
-            // words cannot change (a shipped status word, or no status) is judged as the
-            // readable path judges it; one at a word the instance may have mapped stores no
-            // day and takes none off.
-            Err(error) => match attention::moved_due_moment_under_unread_mapping(
-                &kind,
-                &carriers,
-                existing_due_on,
-                &held,
-                &projected,
-                today,
-            ) {
-                Some(moved) => moved,
-                None => {
-                    reads.left(super::reads_left::DUE_ON, "instance_fields", &error);
-                    attention::DueMove::Unchanged
-                }
-            },
+        let derived = attention::due_is_derived(&carriers, &projected);
+        let instance = match self.instance_fields().await {
+            Ok(instance) => instance,
+            // **A write is never refused for a record it could not read** (rule 130, rule 598). A
+            // word the instance may have mapped to `done` stores no day and takes none off.
+            Err(error)
+                if finishes
+                    && projected.get(status).is_some_and(|word| {
+                        kinds::meaning_of(word, &Default::default()).is_none()
+                    }) =>
+            {
+                reads.left(super::reads_left::DUE_ON, "instance_fields", &error);
+                return (attention::DueMove::Unchanged, derived);
+            }
+            // A shipped word, or no status, means the same whatever the instance maps.
+            Err(_) => Default::default(),
         };
-        (moved, attention::due_is_derived(&carriers, &projected))
+        let moved = attention::moved_due_moment_as(
+            &kind,
+            &carriers,
+            existing_due_on,
+            &held,
+            &projected,
+            &instance,
+            today,
+        );
+        (moved, derived)
     }
 
     /// **The end of a write that finished a thing: the stored due moment comes
