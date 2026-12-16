@@ -441,8 +441,7 @@ impl State {
             else {
                 continue;
             };
-            // A clear takes the key out of both bags, as the fold of a record's
-            // writes does (`fold_field_writes`).
+            // A clear takes the key out of both bags.
             if matches!(write.write, FieldValue::Set(_)) {
                 if memory::reaches_the_thing(write.class) {
                     reaching.insert(key.0.clone());
