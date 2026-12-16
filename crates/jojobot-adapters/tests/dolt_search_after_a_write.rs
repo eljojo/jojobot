@@ -319,7 +319,7 @@ async fn a_search_while_an_outcome_is_unknown_says_the_answer_may_be_behind() {
     );
     assert_eq!(
         retrieval.memory_coverage(),
-        Coverage::Partial(Behind::Stale),
+        Coverage::Partial(Behind::Unsettled),
         "the answer says it may be behind while an outcome is unknown"
     );
 

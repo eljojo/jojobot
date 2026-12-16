@@ -18,9 +18,9 @@ use super::dsl::Story;
 /// **A search while the memory rail may be behind says which way it is behind.** The
 /// claims State answers every read, so a store that goes away leaves an answer whole; what
 /// an answer can miss is a commit whose outcome is unknown, which the State may not hold.
-/// While the rail is in that state the answer says `stale` and not `unscanned`, and says
-/// so beside the hits it found; once the rail is sure again it says nothing.
-/// `recall` of a person is the State's and still answers.
+/// While the rail is in that state the answer says `unsettled`, and says so beside the hits it
+/// found; once the rail is sure again it says nothing. `recall` of a person is the State's and
+/// still answers, and it may miss the same write, so the note does not call it complete.
 /// The `unscanned` half is gone: a boot cannot complete without the store, so no production
 /// server starts with its corpus unread. **Staging, not production**: the story marks the
 /// rail as the fence does after a commit of unknown outcome, because a refused write cannot
@@ -51,10 +51,10 @@ async fn a_session_searching_a_degraded_jojobot_is_told_what_its_answer_is_missi
     // The index holds what it read and the State answers, but the last commit may have
     // written what neither holds: the answer says it is behind.
     story.writer.set_behind(true);
-    let stale = s.find("shellfish").await;
-    stale.says("\"searched\":true");
-    stale.says("\"behind\":\"stale\"");
-    stale.says("allergic to shellfish");
+    let unsettled = s.find("shellfish").await;
+    unsettled.says("\"searched\":true");
+    unsettled.says("\"behind\":\"unsettled\"");
+    unsettled.says("allergic to shellfish");
     // `recall` of a person is the State's: the store is not asked.
     s.recall("person:milhouse")
         .await

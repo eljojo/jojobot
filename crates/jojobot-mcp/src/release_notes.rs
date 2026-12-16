@@ -77,6 +77,12 @@ pub(crate) const SHIPPED: &[(&str, &str)] = &[
         ),
     ),
     (
+        "search-says-when-recall-may-miss-a-write-too",
+        include_str!(
+            "../release-notes/deploy-9.3.6/search-says-when-recall-may-miss-a-write-too.md"
+        ),
+    ),
+    (
         "the-store-metrics-time-each-family-as-reads-and-writes",
         include_str!(
             "../release-notes/deploy-9.3.6/the-store-metrics-time-each-family-as-reads-and-writes.md"

@@ -119,10 +119,11 @@ pub struct SearchArgs {
     /// real but anything older than this server's start is missing. `memory` says
     /// the same for entities, facts and prose, and with a note the index is behind
     /// the store, where `behind` says how much: `unscanned` (the index holds only
-    /// what jojobot has written since this server started) or `stale` (the index
+    /// what jojobot has written since this server started), `stale` (the index
     /// holds an older version of one entity than the store, so a hit may be a
-    /// version the store has moved past). The hits are real either way, and
-    /// `recall` is complete.
+    /// version the store has moved past) or `unsettled` (it is not known yet
+    /// whether an earlier write landed, until the next write settles it). The hits
+    /// are real each way. `recall` is complete, except while `unsettled`.
     #[serde(default)]
     pub(crate) include_mail: Option<bool>,
     /// Include relationships and references on results. Omitted by default.

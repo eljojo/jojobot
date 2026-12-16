@@ -961,7 +961,8 @@ pub(crate) fn hint_layers(
 ///
 /// **Never [`Behind::Unscanned`].** [`jojobot_domain::memory::MemoryError::FoldBehind`]
 /// is raised only after a write already landed, which is the write-path
-/// route into [`Behind::Stale`] alone — that type's own doc names it.
+/// route into [`Behind::Stale`] alone — that type's own doc names it. A write that landed
+/// is not [`Behind::Unsettled`] either.
 pub(crate) fn fold_behind_layers(behind: Behind) -> Vec<compose::Layer> {
     let note = match behind {
         Behind::Stale => {
@@ -971,8 +972,8 @@ pub(crate) fn fold_behind_layers(behind: Behind) -> Vec<compose::Layer> {
                           write until the entity is next touched. recall and history are \
                           complete and already reflect it."
         }
-        Behind::Unscanned => {
-            "unreachable: a write-path fold gap is always reported as stale, never unscanned"
+        Behind::Unscanned | Behind::Unsettled => {
+            "unreachable: a write-path fold gap is always reported as stale"
         }
     };
     vec![compose::Layer::core(

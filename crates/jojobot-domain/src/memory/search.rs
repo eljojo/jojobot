@@ -665,9 +665,8 @@ pub enum Coverage {
 
 /// **Why a half of the index is behind the store it mirrors.**
 ///
-/// The two are ordered by how much they take away, and the wider one wins when
-/// both hold: a store that was never read is missing nearly everything, which
-/// is the state a caller has to hear about first.
+/// When two hold, `Unscanned` is said first: a store that was never read is missing nearly
+/// everything. `Unsettled` is said before `Stale`, because it is missing from `recall` too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Behind {
     /// No read has ever filled this half, so only what this process has written
@@ -686,6 +685,10 @@ pub enum Behind {
     /// only — the mail path indexes the record the store hands back rather than
     /// re-reading it, so it has no write-path route and none is invented.
     Stale,
+    /// The outcome of a write is not known yet, so the State may lack what it wrote. Every
+    /// memory read answers from that State, so no other verb holds the write either. The next
+    /// write settles it.
+    Unsettled,
 }
 
 impl Behind {
@@ -695,6 +698,7 @@ impl Behind {
         match self {
             Behind::Unscanned => "unscanned",
             Behind::Stale => "stale",
+            Behind::Unsettled => "unsettled",
         }
     }
 }

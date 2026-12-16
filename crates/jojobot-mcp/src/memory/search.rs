@@ -205,7 +205,8 @@ fn mail_coverage(query: &SearchQuery, coverage: Coverage) -> serde_json::Value {
 /// the store — a boot scan that failed, or a document jojobot wrote and could
 /// not re-read afterwards. The write landed either way. What a caller loses is
 /// the guarantee that this answer reflects it, and the way back is `recall`,
-/// which is complete.
+/// which is complete. The one exception is a write whose outcome is not known
+/// yet: `recall` answers from the same State, so the note sends nobody there.
 fn memory_coverage(coverage: Coverage) -> serde_json::Value {
     match coverage {
         Coverage::Unread => serde_json::json!({
@@ -213,10 +214,9 @@ fn memory_coverage(coverage: Coverage) -> serde_json::Value {
             "note": "NO entity, fact or prose is searchable right now — this is not 'nothing \
                      matched'. The memory verbs are unaffected: recall is complete.",
         }),
-        // **Two states, two notes.** They differ in how much is missing, which
-        // is the whole of what a caller does with the answer: one says trust an
-        // empty result about anything except the newest write, the other says
-        // trust an empty result about nothing at all.
+        // **Each state has its own note.** They differ in how much is missing and in
+        // where the rest can be read, which is the whole of what a caller does with
+        // the answer.
         Coverage::Partial(behind) => serde_json::json!({
             "searched": true,
             "behind": behind.as_token(),
@@ -230,6 +230,10 @@ fn memory_coverage(coverage: Coverage) -> serde_json::Value {
                      store does. Every hit here is real, but one of them may be a version the \
                      store has moved past, and a fact written since may be missing. recall is \
                      complete — use it when the answer matters.",
+                Behind::Unsettled =>
+                    "PARTIAL: jojobot does not know yet whether an earlier write landed, so what \
+                     it wrote may be missing here. recall may miss it too. Every hit here is \
+                     real. The next write settles it; search again after that write.",
             },
         }),
         Coverage::Loaded => serde_json::json!({ "searched": true }),
@@ -316,7 +320,8 @@ fn next_coverage(coverage: Coverage) -> Option<Coverage> {
     match coverage {
         Coverage::Unread => Some(Coverage::Partial(Behind::Unscanned)),
         Coverage::Partial(Behind::Unscanned) => Some(Coverage::Partial(Behind::Stale)),
-        Coverage::Partial(Behind::Stale) => Some(Coverage::Loaded),
+        Coverage::Partial(Behind::Stale) => Some(Coverage::Partial(Behind::Unsettled)),
+        Coverage::Partial(Behind::Unsettled) => Some(Coverage::Loaded),
         Coverage::Loaded => None,
     }
 }
@@ -2272,7 +2277,7 @@ mod tests {
     /// The cause is pinned by its token rather than by a sentence: the wording
     /// is free to improve, and `behind` is what a client is meant to branch on.
     #[tokio::test]
-    async fn the_two_ways_into_partial_come_back_as_different_answers() {
+    async fn each_way_into_partial_comes_back_as_its_own_answer() {
         let answer = async |behind: Behind| {
             json_of(
                 &handler_with(Arc::new(SpySearch::over_memory(
@@ -2290,8 +2295,13 @@ mod tests {
 
         let unscanned = answer(Behind::Unscanned).await;
         let stale = answer(Behind::Stale).await;
+        let unsettled = answer(Behind::Unsettled).await;
 
-        for (body, token) in [(&unscanned, "unscanned"), (&stale, "stale")] {
+        for (body, token) in [
+            (&unscanned, "unscanned"),
+            (&stale, "stale"),
+            (&unsettled, "unsettled"),
+        ] {
             assert_eq!(
                 body["memory"]["searched"], true,
                 "either way the hits are real and the half was searched: {body}"
@@ -2307,6 +2317,12 @@ mod tests {
         assert_ne!(
             unscanned["memory"]["note"], stale["memory"]["note"],
             "the two states make different claims, so they cannot share a note"
+        );
+        // `recall` answers from the State that may lack the write, so it is not called complete.
+        let note = unsettled["memory"]["note"].as_str().expect("a note");
+        assert!(
+            note.contains("recall") && !note.contains("complete"),
+            "{note}"
         );
     }
 
