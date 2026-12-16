@@ -1,60 +1,39 @@
 //! A log world for the pure domain: a write handle and a reads handle over one State, with
 //! only the append boundary in memory.
 
+use crate::log::projection::FamilyLender;
 use crate::memory::{EntityId, kinds};
 
 /// The write handle decides normally; only the append boundary is in memory.
 /// Reads and stored-binding controls inspect the same applied log State.
 pub(crate) struct StateLog(pub(crate) std::sync::Mutex<crate::log::claims::State>);
 
-impl crate::log::claims::ClaimsLender for StateLog {
-    fn lend(&self, read: &mut dyn FnMut(&crate::log::claims::State)) -> bool {
-        read(&self.0.lock().expect("the State lock"));
-        true
-    }
-}
-
-// This claims-only test log has no mail or session events.
-impl crate::log::projection::FamilyLender for StateLog {
+impl FamilyLender for StateLog {
     fn lend(&self, read: &mut dyn FnMut(crate::log::projection::FamilyView<'_>)) -> bool {
-        let state = self.0.lock().expect("the State lock");
-        read(crate::log::projection::FamilyView {
-            claims: &state,
-            mail: &Default::default(),
-            sessions: &Default::default(),
-            position: crate::log::Position(0),
-        });
-        true
+        self.0.lend(read)
     }
 }
 
 #[async_trait::async_trait]
-impl crate::log::claims::WritePort for StateLog {
-    async fn settle(&self) -> Result<(), crate::memory::MemoryError> {
+impl crate::log::projection::FamilyPort for StateLog {
+    async fn settle(&self) -> Result<(), crate::log::LogError> {
         Ok(())
     }
     async fn submit(
         &self,
         receipt: Option<(crate::request::Reservation, String)>,
-        ledger: Vec<crate::request::events::LedgerEvent>,
-        claims: Vec<crate::log::Event<crate::log::claims::ClaimEvent>>,
+        members: Vec<crate::log::projection::Member>,
         _at: jiff::Timestamp,
-    ) -> Result<(), crate::memory::MemoryError> {
-        assert!(
-            receipt.is_none() && ledger.is_empty(),
-            "these cases append claims alone"
-        );
+    ) -> Result<(), crate::log::LogError> {
+        assert!(receipt.is_none(), "these cases append claims alone");
         let mut state = self.0.lock().expect("the State lock");
-        for event in claims {
+        for member in members {
+            let crate::log::projection::Member::Claims(event) = member else {
+                panic!("these cases append claims alone");
+            };
             state.apply(&event);
         }
         Ok(())
-    }
-    fn app_attempt(
-        &self,
-        _key: &crate::request::events::AppKey,
-    ) -> Result<Option<(String, crate::app::AppReceipt)>, crate::memory::MemoryError> {
-        Ok(None)
     }
 }
 

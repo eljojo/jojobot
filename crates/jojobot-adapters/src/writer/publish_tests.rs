@@ -59,8 +59,6 @@ fn change(position: u64) -> Change {
     Change::Appended(Arc::new(crate::replica::StoredBatch::committed(
         range,
         Vec::new(),
-        Vec::new(),
-        Vec::new(),
         false,
     )))
 }

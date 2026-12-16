@@ -28,6 +28,20 @@ pub trait FaultLog: LogStore {
     async fn restart(&self);
 }
 
+/// A claims State on its own, for a case of the claims alone: the other families are empty.
+impl projection::FamilyLender for std::sync::Mutex<claims::State> {
+    fn lend(&self, read: &mut dyn FnMut(projection::FamilyView<'_>)) -> bool {
+        read(projection::FamilyView {
+            ledger: &Default::default(),
+            claims: &self.lock().expect("the State is not poisoned"),
+            mail: &Default::default(),
+            sessions: &Default::default(),
+            position: Position(0),
+        });
+        true
+    }
+}
+
 /// **A family whose State the writer cannot lend**: every read answers nothing, every write
 /// is refused. What a door over a process that lost its writer reads as.
 #[derive(Default)]
@@ -57,48 +71,9 @@ impl projection::FamilyPort for Unlent {
     }
 }
 
-impl claims::ClaimsLender for Unlent {
-    fn lend(&self, _: &mut dyn FnMut(&claims::State)) -> bool {
-        false
-    }
-}
-
-#[async_trait::async_trait]
-impl claims::WritePort for Unlent {
-    async fn settle(&self) -> Result<(), crate::memory::MemoryError> {
-        Err(match self.unsettled {
-            Some(LogError::Indeterminate) => crate::memory::MemoryError::Indeterminate,
-            Some(LogError::Conflict) => crate::memory::MemoryError::Conflict,
-            _ => crate::memory::MemoryError::Store("the writer is gone".into()),
-        })
-    }
-    async fn submit(
-        &self,
-        _: Option<(crate::request::Reservation, String)>,
-        _: Vec<crate::request::events::LedgerEvent>,
-        _: Vec<Event<claims::ClaimEvent>>,
-        _: jiff::Timestamp,
-    ) -> Result<(), crate::memory::MemoryError> {
-        Err(crate::memory::MemoryError::Store(
-            "the writer is gone".into(),
-        ))
-    }
-    fn app_attempt(
-        &self,
-        _: &crate::request::events::AppKey,
-    ) -> Result<Option<(String, crate::app::AppReceipt)>, crate::memory::MemoryError> {
-        Err(crate::memory::MemoryError::Store(
-            "the writer is gone".into(),
-        ))
-    }
-}
-
 /// The request ledger over a log that cannot be settled: every call is a store error.
 pub fn unlent_requests() -> crate::request::Ledger {
-    crate::request::Ledger::over_log(
-        std::sync::Arc::new(Unlent::default()),
-        crate::clock::Clock::default(),
-    )
+    unsettled_requests(LogError::Store("the writer is gone".into()))
 }
 
 /// The request ledger over a log whose settling answers `error`.

@@ -6,9 +6,8 @@
 use std::sync::Arc;
 
 use jojobot_domain::log::claims::import::{live, reconcile_kinds};
-use jojobot_domain::log::claims::{
-    CaptureRequest, ClaimEvent, ClaimsLender, Reads, Route, job, prepare,
-};
+use jojobot_domain::log::claims::{CaptureRequest, ClaimEvent, Reads, Route, job, prepare};
+use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::log::testing::{Fault, FaultLog, InMemoryLog};
 use jojobot_domain::log::{BatchId, LogStore, ObjectId, Position, SealedBatch};
 use jojobot_domain::memory::kinds::{self, KindSet};
@@ -78,7 +77,7 @@ pub(super) async fn booted_declaring(log: &InMemoryLog, shipped: &[&str]) -> Arc
 
 pub(super) fn reads_of(seam: &Arc<Seam>) -> Reads {
     Reads::new(
-        seam.clone() as Arc<dyn ClaimsLender>,
+        seam.clone() as Arc<dyn FamilyLender>,
         Arc::new(|| Ok::<(), MemoryError>(())),
     )
 }
@@ -2251,7 +2250,7 @@ async fn retract_with_claim_through_the_writes_handle_commits_both_in_one_append
 }
 
 /// **A port that lends no State until a verb has settled it**, as a seam does while its
-/// claims State is behind the log (see `ClaimsLender::lend`): the first `settle` after
+/// claims State is behind the log (see `FamilyLender::lend`): the first `settle` after
 /// the State was withheld brings it back.
 ///
 /// **An invented double, not an observed one.** It follows the documented contract of
@@ -2263,13 +2262,6 @@ struct WithholdsUntilSettled {
     withheld: std::sync::atomic::AtomicBool,
 }
 
-impl jojobot_domain::log::claims::ClaimsLender for WithholdsUntilSettled {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        !self.withheld.load(std::sync::atomic::Ordering::SeqCst)
-            && jojobot_domain::log::claims::ClaimsLender::lend(&self.port, read)
-    }
-}
-
 impl jojobot_domain::log::projection::FamilyLender for WithholdsUntilSettled {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         !self.withheld.load(std::sync::atomic::Ordering::SeqCst)
@@ -2278,8 +2270,8 @@ impl jojobot_domain::log::projection::FamilyLender for WithholdsUntilSettled {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for WithholdsUntilSettled {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for WithholdsUntilSettled {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.withheld
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.port.settle().await
@@ -2288,18 +2280,10 @@ impl jojobot_domain::log::claims::WritePort for WithholdsUntilSettled {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
-        self.port.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
-        self.port.app_attempt(key)
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.port.submit(receipt, members, at).await
     }
 }
 
@@ -3245,12 +3229,6 @@ async fn a_retraction_of_a_role_claim_goes_through_the_log() {
 /// two calls make when a verb waits for the store, made certain.
 struct GivesWay(crate::ledger_seam::SeamPort);
 
-impl jojobot_domain::log::claims::ClaimsLender for GivesWay {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(&self.0, read)
-    }
-}
-
 impl jojobot_domain::log::projection::FamilyLender for GivesWay {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         jojobot_domain::log::projection::FamilyLender::lend(&self.0, read)
@@ -3258,8 +3236,8 @@ impl jojobot_domain::log::projection::FamilyLender for GivesWay {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for GivesWay {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for GivesWay {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         tokio::task::yield_now().await;
         self.0.settle().await
     }
@@ -3267,19 +3245,11 @@ impl jojobot_domain::log::claims::WritePort for GivesWay {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         tokio::task::yield_now().await;
-        self.0.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
-        self.0.app_attempt(key)
+        self.0.submit(receipt, members, at).await
     }
 }
 
@@ -3387,7 +3357,7 @@ async fn rebooted(log: &InMemoryLog, home: &HomeDouble) -> Arc<Seam> {
         .expect("the seam opens over the log again");
     let rows = home.rows();
     assert!(
-        seam.lend(&mut |state| {
+        seam.lend_claims(&mut |state| {
             // The rows are filed under the key of the thing; the State binds a renewal
             // to the spelling the thing answers to, so a row is loaded under its handle.
             state.load_leases(
@@ -3583,13 +3553,6 @@ impl NeedsTheWriter {
     }
 }
 
-impl jojobot_domain::log::claims::ClaimsLender for NeedsTheWriter {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        jojobot_domain::log::claims::ClaimsLender::lend(&self.inner, read)
-    }
-}
-
 impl jojobot_domain::log::projection::FamilyLender for NeedsTheWriter {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -3598,8 +3561,8 @@ impl jojobot_domain::log::projection::FamilyLender for NeedsTheWriter {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for NeedsTheWriter {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for NeedsTheWriter {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.settle().await
     }
@@ -3611,19 +3574,11 @@ impl jojobot_domain::log::claims::WritePort for NeedsTheWriter {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
-        self.inner.app_attempt(key)
+        self.inner.submit(receipt, members, at).await
     }
 }
 

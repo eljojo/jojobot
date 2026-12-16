@@ -499,13 +499,15 @@ fn things_delivered(seen: &Delivered) -> Vec<(Vec<EntityId>, bool)> {
 /// A failed holder scan must not suppress the rename's publication.
 #[tokio::test]
 async fn a_failed_holder_scan_still_publishes_the_rename() {
-    use jojobot_domain::log::claims::{ClaimsLender, State};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Declines(AtomicUsize);
-    impl ClaimsLender for Declines {
-        fn lend(&self, _read: &mut dyn FnMut(&State)) -> bool {
+    impl jojobot_domain::log::projection::FamilyLender for Declines {
+        fn lend(
+            &self,
+            _read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
+        ) -> bool {
             self.0.fetch_add(1, Ordering::SeqCst);
             false
         }
@@ -1236,23 +1238,15 @@ async fn the_account_of_a_merge_names_the_survivor_in_the_receipt_and_in_a_later
 #[tokio::test]
 async fn a_merge_that_landed_answers_when_the_state_cannot_be_read_after_the_commit() {
     use jojobot_domain::clock::Clock;
-    use jojobot_domain::log::Event;
-    use jojobot_domain::log::claims::{ClaimEvent, ClaimsLender, State, WritePort};
+    use jojobot_domain::log::projection::FamilyPort;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     /// A port whose State is unreadable once a batch has landed through it.
     struct BlindAfterTheCommit {
-        inner: Arc<dyn WritePort>,
+        inner: Arc<dyn FamilyPort>,
         landed: AtomicBool,
     }
-    impl ClaimsLender for BlindAfterTheCommit {
-        fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-            !self.landed.load(Ordering::SeqCst)
-                && jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-        }
-    }
-
     impl jojobot_domain::log::projection::FamilyLender for BlindAfterTheCommit {
         fn lend(
             &self,
@@ -1263,8 +1257,8 @@ async fn a_merge_that_landed_answers_when_the_state_cannot_be_read_after_the_com
         }
     }
     #[async_trait::async_trait]
-    impl WritePort for BlindAfterTheCommit {
-        async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+    impl jojobot_domain::log::projection::FamilyPort for BlindAfterTheCommit {
+        async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
             self.inner.settle().await
         }
         fn needs_the_writer(&self) -> bool {
@@ -1273,22 +1267,12 @@ async fn a_merge_that_landed_answers_when_the_state_cannot_be_read_after_the_com
         async fn submit(
             &self,
             receipt: Option<(jojobot_domain::request::Reservation, String)>,
-            ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-            claims: Vec<Event<ClaimEvent>>,
+            members: Vec<jojobot_domain::log::projection::Member>,
             at: jiff::Timestamp,
-        ) -> Result<(), jojobot_domain::memory::MemoryError> {
-            self.inner.submit(receipt, ledger, claims, at).await?;
+        ) -> Result<(), jojobot_domain::log::LogError> {
+            self.inner.submit(receipt, members, at).await?;
             self.landed.store(true, Ordering::SeqCst);
             Ok(())
-        }
-        fn app_attempt(
-            &self,
-            key: &jojobot_domain::request::events::AppKey,
-        ) -> Result<
-            Option<(String, jojobot_domain::app::AppReceipt)>,
-            jojobot_domain::memory::MemoryError,
-        > {
-            self.inner.app_attempt(key)
         }
     }
 

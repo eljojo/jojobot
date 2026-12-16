@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use jojobot_domain::log::claims::ClaimsLender;
+use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::memory::filter::Test;
@@ -31,7 +31,7 @@ async fn seam_readers_overlap_while_apply_waits() {
     let (applied, apply_done) = mpsc::channel();
     let a = seam.clone();
     let reader_a = std::thread::spawn(move || {
-        a.read_claims_served(&mut |_| {
+        a.lend_claims(&mut |_| {
             started.send(Instant::now()).unwrap();
             std::thread::sleep(Duration::from_millis(200));
         })
@@ -41,7 +41,7 @@ async fn seam_readers_overlap_while_apply_waits() {
     let b = seam.clone();
     let reader_b = std::thread::spawn(move || {
         let began = Instant::now();
-        b.read_claims_served(&mut |_| finished.send(began.elapsed()).unwrap())
+        b.lend_claims(&mut |_| finished.send(began.elapsed()).unwrap())
     });
     // Queue apply only after B has had its chance: Linux blocks new readers behind a writer.
     let elapsed = finish.recv_timeout(Duration::from_millis(50));
@@ -114,10 +114,8 @@ fn every_seam_acquisition_names_its_own_site() {
             ("catch_up", "catch_up_apply"),
             ("stage_import", "import_check"),
             ("admit", "admit_behind"),
-            ("admit", "admit_check"),
             ("admit", "admit_import"),
-            ("checked_claims", "claims_check"),
-            ("checked_members", "members_check"),
+            ("checked", "members_check"),
             ("numbered", "number_claims"),
             ("settle", "settle"),
             ("behind", "behind"),
@@ -127,8 +125,7 @@ fn every_seam_acquisition_names_its_own_site() {
             ("settle_claims", "claims_settle_finish"),
             ("settle_claims", "claims_settle_apply"),
             ("read", "ledger_read"),
-            ("lend_families", "family_lend"),
-            ("read_claims_served", "served_read"),
+            ("lend_families", "served_read"),
             ("read_claims", "import_plan"),
         ]
     );
@@ -168,7 +165,7 @@ fn acquisitions(source: &str) -> Vec<(&str, &str)> {
 async fn seam_hold_histogram_measures_the_callback() {
     let seam = booted(&InMemoryLog::default()).await;
     let before = seam_histogram(1, "served_read", "sum");
-    assert!(seam.read_claims_served(&mut |_| {
+    assert!(seam.lend_claims(&mut |_| {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }));
     assert!(seam_histogram(1, "served_read", "sum") - before >= 0.020);
@@ -233,7 +230,7 @@ async fn served() -> (ServedState, Arc<AtomicBool>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let state = ServedState::over_lender(
         Writer::default(),
-        seam as Arc<dyn ClaimsLender>,
+        seam as Arc<dyn FamilyLender>,
         Arc::new(Home {
             down: down.clone(),
             calls: calls.clone(),
@@ -340,7 +337,7 @@ async fn served_with_a_role() -> (
     let calls = Arc::new(AtomicUsize::new(0));
     let state = ServedState::over_lender(
         Writer::default(),
-        seam as Arc<dyn ClaimsLender>,
+        seam as Arc<dyn FamilyLender>,
         Arc::new(Home {
             down: down.clone(),
             calls: calls.clone(),
@@ -619,7 +616,7 @@ async fn the_served_state_says_whole_what_a_merge_left() {
 
     let state = ServedState::over_lender(
         Writer::default(),
-        seam as Arc<dyn ClaimsLender>,
+        seam as Arc<dyn FamilyLender>,
         Arc::new(Home {
             down: Arc::default(),
             calls: Arc::default(),
@@ -663,8 +660,11 @@ async fn an_address_the_state_cannot_follow_is_refused() {
     use jojobot_domain::memory::{EntityId, FactAddress, FactId};
 
     struct Untrusted;
-    impl ClaimsLender for Untrusted {
-        fn lend(&self, _read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+    impl jojobot_domain::log::projection::FamilyLender for Untrusted {
+        fn lend(
+            &self,
+            _read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
+        ) -> bool {
             false
         }
     }
@@ -704,12 +704,9 @@ async fn a_write_lands_while_a_snapshot_is_encoded_and_the_snapshot_does_not_hol
             first: Position(1),
             last: Position(1),
         };
+        let members = vec![jojobot_domain::log::projection::Member::Ledger(spent())];
         seam.applied_commit(crate::replica::StoredBatch::committed(
-            range,
-            vec![spent()],
-            Vec::new(),
-            Vec::new(),
-            false,
+            range, members, false,
         ));
     }));
     assert!(set.is_ok());

@@ -12,7 +12,8 @@
 
 use std::sync::Arc;
 
-use super::{ClaimsLender, State};
+use super::State;
+use crate::log::projection::FamilyLender;
 mod held;
 use crate::log::ObjectId;
 pub use held::EntityHeld;
@@ -75,7 +76,7 @@ impl LeaseGate {
 /// **A cheap handle on the claims State for reads.**
 #[derive(Clone)]
 pub struct Reads {
-    lender: Arc<dyn ClaimsLender>,
+    lender: Arc<dyn FamilyLender>,
     gate: ReadGate,
     leases: Option<LeaseGate>,
     /// **A fault a case injects by the name of the read**, asked before the read of
@@ -98,7 +99,7 @@ pub struct Reads {
 }
 
 impl Reads {
-    pub fn new(lender: Arc<dyn ClaimsLender>, gate: ReadGate) -> Reads {
+    pub fn new(lender: Arc<dyn FamilyLender>, gate: ReadGate) -> Reads {
         Reads {
             lender,
             gate,
@@ -234,7 +235,7 @@ impl Reads {
         (self.gate)()?;
         let mut read = Some(read);
         let mut out = None;
-        let answered = self.lender.lend(&mut |state| {
+        let answered = self.lender.lend_claims(&mut |state| {
             if let Some(read) = read.take() {
                 out = Some(read(state));
             }
@@ -357,7 +358,7 @@ impl Reads {
         .flatten()
     }
 
-    pub fn claims_lender(&self) -> Option<Arc<dyn ClaimsLender>> {
+    pub fn claims_lender(&self) -> Option<Arc<dyn FamilyLender>> {
         Some(self.lender.clone())
     }
 

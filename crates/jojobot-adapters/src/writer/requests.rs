@@ -4,6 +4,7 @@ use crate::ledger_log::LedgerError;
 use crate::ledger_seam::Pending;
 use crate::writer::Writer;
 use jojobot_domain::clock::Clock;
+use jojobot_domain::log::projection::Member;
 use jojobot_domain::request::events::{NotSpent, RequestKey};
 use jojobot_domain::request::{Reservation, take};
 use sqlx::{MySql, Transaction};
@@ -178,11 +179,10 @@ pub(crate) async fn claim(
     if !whole_write {
         claim.landed = spent.landed;
     }
-    claim.pending = Some(
-        seam.stage_with(tx, vec![spent.event], claims, now)
-            .await
-            .map_err(ledger)?,
-    );
+    let members = std::iter::once(Member::Ledger(spent.event))
+        .chain(claims.into_iter().map(Member::Claims))
+        .collect();
+    claim.pending = Some(seam.stage_members(tx, members, now).await.map_err(ledger)?);
     Ok(claim)
 }
 

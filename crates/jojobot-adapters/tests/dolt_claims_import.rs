@@ -589,7 +589,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     {
         let (writes, view) = (
             jojobot_domain::log::claims::Writes::over_log(
-                writer.write_port(),
+                writer.family_port(),
                 jojobot_domain::clock::Clock::Real,
             )
             .serialised_by(writer.serial())
@@ -642,7 +642,7 @@ async fn a_relist_after_an_unrelated_write_keeps_the_operators_name_on_a_supplie
     );
 
     let unrelated = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
+        writer.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.serial())

@@ -81,7 +81,7 @@ async fn stamp_of_a_beat_over(
         .expect("the empty mail import");
         // The mailbox owner predates the stated day; only the push uses wall time.
         let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
-        let writes = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+        let writes = jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
             .serialised_by(writer.serial());
         let mail = jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
             .serialised_by(writer.serial())
@@ -158,7 +158,7 @@ async fn stamp_of_a_beat_over(
         .await
         .expect("the shipped kinds");
         let clock = jojobot_domain::clock::Clock::stating(jiff::civil::date(2026, 5, 31));
-        jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+        jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
             .serialised_by(writer.serial())
             .add_entity(NewEntity::new(
                 EntityId("bot:marge".into()),

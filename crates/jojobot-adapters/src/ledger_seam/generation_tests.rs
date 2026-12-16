@@ -129,7 +129,7 @@ async fn stage(
         .run(async move {
             let mut tx = pool.writer().begin().await.unwrap();
             let pending = seam
-                .stage_with(&mut tx, Vec::new(), claims, at(1))
+                .stage_members(&mut tx, Seam::members(Vec::new(), claims), at(1))
                 .await
                 .unwrap();
             sql::commit(tx).await.unwrap();

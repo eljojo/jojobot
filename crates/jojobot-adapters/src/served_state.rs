@@ -11,11 +11,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use jojobot_domain::log::claims::{ClaimsLender, LeaseGate, Reads};
+use jojobot_domain::log::claims::{LeaseGate, Reads};
+use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::memory::MemoryError;
 use jojobot_domain::session::LeaseRenewal;
 
-use crate::follower::{Follower, WriterState};
+use crate::follower::Follower;
+use crate::ledger_seam::WriterPort;
 use crate::writer::Writer;
 use crate::writer::publish::Change;
 
@@ -50,7 +52,7 @@ impl Default for LeaseRetry {
 #[derive(Clone)]
 pub struct ServedState {
     writer: Writer,
-    lender: Arc<dyn ClaimsLender>,
+    lender: Arc<dyn FamilyLender>,
     source: Arc<dyn LeaseSource>,
     /// Set when a renewal the home holds could not be read into the State.
     stale: Arc<AtomicBool>,
@@ -60,14 +62,14 @@ pub struct ServedState {
 impl ServedState {
     /// The state of `writer`'s own State, whichever ledgers it opens.
     pub fn new(writer: Writer, source: Arc<dyn LeaseSource>) -> ServedState {
-        let lender = Arc::new(WriterState(writer.clone()));
+        let lender = Arc::new(WriterPort(writer.clone()));
         ServedState::over_lender(writer, lender, source)
     }
 
     /// The state over a State `lender` lends, for a case that holds its own seam.
     pub fn over_lender(
         writer: Writer,
-        lender: Arc<dyn ClaimsLender>,
+        lender: Arc<dyn FamilyLender>,
         source: Arc<dyn LeaseSource>,
     ) -> ServedState {
         ServedState {
@@ -142,7 +144,7 @@ impl ServedState {
     async fn load_in_the_job(&self) -> Result<(), MemoryError> {
         match crate::writer::sql::reading(Box::pin(self.source.renewals())).await {
             Ok(renewals) => {
-                self.lender.lend(&mut |state| {
+                self.lender.lend_claims(&mut |state| {
                     state.load_leases(
                         renewals
                             .iter()

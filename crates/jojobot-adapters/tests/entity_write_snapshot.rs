@@ -54,7 +54,7 @@ async fn log_handles(
 ) {
     let folded = jojobot_adapters::testing::TestStore::open(pool).await;
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        folded.writer().write_port(),
+        folded.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(folded.writer().serial());
@@ -234,7 +234,7 @@ async fn a_fold_names_its_survivor_by_the_handle_it_wears_after_the_old_handle_i
     let writer = {
         let port = folded_store.writer();
         jojobot_domain::log::claims::Writes::over_log(
-            port.write_port(),
+            port.family_port(),
             jojobot_domain::clock::Clock::Real,
         )
         .serialised_by(port.serial())

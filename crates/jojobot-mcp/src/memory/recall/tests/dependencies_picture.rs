@@ -127,12 +127,12 @@ async fn a_list_of_ready_work_carries_no_picture() {
 
 /// A claims lender that counts how many times the State is asked.
 struct CountedState {
-    inner: std::sync::Arc<dyn jojobot_domain::log::claims::ClaimsLender>,
+    inner: std::sync::Arc<dyn jojobot_domain::log::projection::FamilyLender>,
     lends: std::sync::atomic::AtomicUsize,
 }
 
-impl jojobot_domain::log::claims::ClaimsLender for CountedState {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+impl jojobot_domain::log::projection::FamilyLender for CountedState {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         self.lends.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.inner.lend(read)
     }

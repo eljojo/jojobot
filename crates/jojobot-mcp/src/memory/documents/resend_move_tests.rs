@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// A handler whose store takes the first edit and refuses every one after it.
 fn stops_after_the_first_edit(world: &jojobot_adapters::testing::TestStore) -> Jojobot {
     let rail = world.folded.writer();
-    let stopped = FailsFromCommit::wrapping(2)(rail.write_port());
+    let stopped = FailsFromCommit::wrapping(2)(rail.family_port());
     Jojobot::new(
         crate::MemoryPorts {
             reads: world.reads.clone(),

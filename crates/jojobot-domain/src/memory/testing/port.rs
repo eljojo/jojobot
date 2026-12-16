@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 
 use jiff::civil::Date;
 
-use crate::log::claims::{ClaimsLender, Reads, Writes};
+use crate::log::claims::{Reads, Writes};
+use crate::log::projection::FamilyLender;
 use crate::memory as m;
 use crate::memory::{EntityId, MemoryError};
 
@@ -362,7 +363,7 @@ impl LogMemory {
         self.reads.names(wanted).await
     }
 
-    pub fn claims_lender(&self) -> Option<std::sync::Arc<dyn ClaimsLender>> {
+    pub fn claims_lender(&self) -> Option<std::sync::Arc<dyn FamilyLender>> {
         self.reads.claims_lender()
     }
 

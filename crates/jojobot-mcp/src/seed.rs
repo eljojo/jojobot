@@ -1251,15 +1251,9 @@ mod tests {
         }
     }
     struct ResemblerBeforeOverride {
-        inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+        inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
         harness: Arc<jojobot_adapters::testing::log_harness::LogHarness>,
         calls: Arc<std::sync::atomic::AtomicUsize>,
-    }
-
-    impl jojobot_domain::log::claims::ClaimsLender for ResemblerBeforeOverride {
-        fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-            jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-        }
     }
 
     impl jojobot_domain::log::projection::FamilyLender for ResemblerBeforeOverride {
@@ -1272,8 +1266,8 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl jojobot_domain::log::claims::WritePort for ResemblerBeforeOverride {
-        async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+    impl jojobot_domain::log::projection::FamilyPort for ResemblerBeforeOverride {
+        async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
             if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2 {
                 use jojobot_domain::log::claims::import::live;
                 use jojobot_domain::log::claims::{ClaimEvent, KindId, ObjectBody};
@@ -1320,21 +1314,10 @@ mod tests {
         async fn submit(
             &self,
             receipt: Option<(jojobot_domain::request::Reservation, String)>,
-            ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-            claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+            members: Vec<jojobot_domain::log::projection::Member>,
             at: jiff::Timestamp,
-        ) -> Result<(), jojobot_domain::memory::MemoryError> {
-            self.inner.submit(receipt, ledger, claims, at).await
-        }
-
-        fn app_attempt(
-            &self,
-            key: &jojobot_domain::request::events::AppKey,
-        ) -> Result<
-            Option<(String, jojobot_domain::app::AppReceipt)>,
-            jojobot_domain::memory::MemoryError,
-        > {
-            self.inner.app_attempt(key)
+        ) -> Result<(), jojobot_domain::log::LogError> {
+            self.inner.submit(receipt, members, at).await
         }
     }
 

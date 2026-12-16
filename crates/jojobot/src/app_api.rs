@@ -27,8 +27,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jojobot_domain::app::{
-    AppError, AppOutcome, AppPrincipal, DeployEvent, RECORD_DEPLOY_EVENT, authorize, hash_token,
-    is_token,
+    AppError, AppOutcome, AppPrincipal, AppReceipt, DeployEvent, RECORD_DEPLOY_EVENT, authorize,
+    hash_token, is_token,
 };
 use jojobot_domain::memory::{Entity, Fact, Guarded, Landed, MemoryError};
 use serde::Deserialize;
@@ -165,6 +165,13 @@ fn recorded(entity: &Entity, fact: &Fact) -> Response {
     )
 }
 
+fn store_down() -> Response {
+    answer(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({ "error": "the store could not be reached; send the same call again" }),
+    )
+}
+
 /// **Record one deploy event under the thread the app's grant names.**
 pub async fn deploy_event(
     State(state): State<AppState>,
@@ -209,7 +216,10 @@ pub async fn deploy_event(
                 )
             }
         },
-        Ok(AppOutcome::Repeat(receipt)) => {
+        Ok(AppOutcome::Repeat(landed)) => {
+            let Ok(receipt) = serde_json::from_str::<AppReceipt>(&landed) else {
+                return store_down();
+            };
             tracing::info!(app = %app.id, outcome = "repeat", "app write repeated");
             answer(
                 StatusCode::OK,
@@ -231,10 +241,7 @@ pub async fn deploy_event(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({ "error": "another write landed at the same moment; send the same call again" }),
         ),
-        Err(MemoryError::Store(_)) => answer(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({ "error": "the store could not be reached; send the same call again" }),
-        ),
+        Err(MemoryError::Store(_)) => store_down(),
         // **A write that landed is never reported as failed** (rule 130): the event
         // is stored and only the fold's refresh failed, so the app is told it
         // landed. Its retry answers the same receipt as a repeat.

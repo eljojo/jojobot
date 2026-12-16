@@ -393,7 +393,7 @@ async fn a_member_of_another_family_on_each_side_leaves_the_seams_claims_equal()
 /// has it wrong, so the seam refuses to lend its claims; the ledgers go on.
 #[tokio::test]
 async fn an_unknown_own_kind_makes_the_seam_refuse_to_lend_its_claims() {
-    use jojobot_domain::log::claims::ClaimsLender;
+    use jojobot_domain::log::projection::FamilyLender;
     let scratch = Scratch::new("seam-claims-unknown-kind");
     let mut server = Dolt::start(&scratch.0, free_port()).await.unwrap();
     let store = migrated_database(&server, "alpha").await.unwrap();

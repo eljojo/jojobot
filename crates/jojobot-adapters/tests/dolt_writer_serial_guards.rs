@@ -78,7 +78,7 @@ impl Store {
         let folded: Arc<Folded> = folded.into();
         let writer = folded.writer();
         Store {
-            writes: jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+            writes: jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
                 .serialised_by(writer.serial()),
             reads: folded.reads(),
             folded,

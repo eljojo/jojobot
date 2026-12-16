@@ -217,18 +217,13 @@ impl Writer {
 
     /// **The port a handle over the log commits through**: this writer's ledgers, found
     /// at the call because they open on the writer's first job.
-    pub fn write_port(&self) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
-        Arc::new(crate::ledger_seam::WriterPort(self.clone()))
-    }
-
-    /// The same writer and projection for every family on the shared codec.
     pub fn family_port(&self) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         Arc::new(crate::ledger_seam::WriterPort(self.clone()))
     }
 
     /// The request ledger shares this writer's State and queue.
     pub fn requests(&self, clock: jojobot_domain::clock::Clock) -> jojobot_domain::request::Ledger {
-        jojobot_domain::request::Ledger::over_log(self.write_port(), clock)
+        jojobot_domain::request::Ledger::over_log(self.family_port(), clock)
             .serialised_by(self.serial())
     }
 
@@ -237,9 +232,9 @@ impl Writer {
     ///
     /// ⚠️ **A lend holds the ledgers' lock for as long as the reader runs**, which is
     /// the time every write waits. A reader must be short.
-    pub fn claims_lender(&self) -> Option<Arc<dyn jojobot_domain::log::claims::ClaimsLender>> {
+    pub fn claims_lender(&self) -> Option<Arc<dyn jojobot_domain::log::projection::FamilyLender>> {
         self.seam()
-            .map(|seam| seam as Arc<dyn jojobot_domain::log::claims::ClaimsLender>)
+            .map(|seam| seam as Arc<dyn jojobot_domain::log::projection::FamilyLender>)
     }
 
     /// **Open the ledgers over the store on the first call and hand them back.**

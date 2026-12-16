@@ -1,6 +1,7 @@
 use super::*;
 use jiff::civil::date;
-use jojobot_domain::log::claims::{ClaimsLender, State, WritePort, Writes};
+use jojobot_domain::log::claims::Writes;
+use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::memory::testing::contract;
 use jojobot_domain::memory::types::{Field, ValueType};
 use jojobot_domain::memory::{EntityPatch, FactId, NewEntity, NewFact};
@@ -290,7 +291,7 @@ async fn the_fold_forwards_the_keys_a_switched_store_holds_off_a_thing() {
 
 /// Holds one append before or after its commit, so each case controls the exact boundary.
 struct HoldsFirstAppend {
-    inner: Arc<dyn WritePort>,
+    inner: Arc<dyn FamilyPort>,
     first: AtomicBool,
     after_commit: bool,
     stalled: tokio::sync::Notify,
@@ -298,7 +299,7 @@ struct HoldsFirstAppend {
 }
 
 impl HoldsFirstAppend {
-    fn new(inner: Arc<dyn WritePort>, after_commit: bool) -> Self {
+    fn new(inner: Arc<dyn FamilyPort>, after_commit: bool) -> Self {
         Self {
             inner,
             first: AtomicBool::new(true),
@@ -314,12 +315,6 @@ impl HoldsFirstAppend {
     }
 }
 
-impl ClaimsLender for HoldsFirstAppend {
-    fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 impl jojobot_domain::log::projection::FamilyLender for HoldsFirstAppend {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
@@ -327,31 +322,24 @@ impl jojobot_domain::log::projection::FamilyLender for HoldsFirstAppend {
 }
 
 #[async_trait::async_trait]
-impl WritePort for HoldsFirstAppend {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for HoldsFirstAppend {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.inner.settle().await
     }
     fn needs_the_writer(&self) -> bool {
         self.inner.needs_the_writer()
     }
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
-        self.inner.app_attempt(key)
-    }
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         let first = self.first.swap(false, Ordering::SeqCst);
         if first && !self.after_commit {
             self.hold().await;
         }
-        self.inner.submit(receipt, ledger, claims, at).await?;
+        self.inner.submit(receipt, members, at).await?;
         if first && self.after_commit {
             self.hold().await;
         }

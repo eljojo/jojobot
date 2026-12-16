@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::claims::{ClaimsLender, Writes};
+use jojobot_domain::log::claims::Writes;
+use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::memory::search::{Hit, SearchQuery};
 use jojobot_domain::memory::{EntityId, NewEntity};
@@ -21,7 +22,7 @@ async fn stack(follow: bool) -> (Writes, Arc<IndexedMemory>, Follower) {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
     let writer = Writer::default();
-    let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn ClaimsLender>);
+    let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
     let indexed = Arc::new(
         IndexedMemory::over_reads(follower.reads(), writer.clone()).expect("the index opens"),
     );

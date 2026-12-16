@@ -31,7 +31,7 @@ impl Store {
         let writer = folded.writer();
         Self {
             writes: jojobot_domain::log::claims::Writes::over_log(
-                writer.write_port(),
+                writer.family_port(),
                 jojobot_domain::clock::Clock::Real,
             )
             .serialised_by(writer.serial()),
@@ -143,9 +143,11 @@ async fn an_attempt_sent_again_after_a_restart_writes_once() {
         .record_app_event(event_for("restart-1"))
         .await
         .expect("answered");
-    let AppOutcome::Repeat(receipt) = again else {
+    let AppOutcome::Repeat(landed) = again else {
         panic!("the attempt sent again must answer as a repeat: {again:?}");
     };
+    let receipt: jojobot_domain::app::AppReceipt =
+        serde_json::from_str(&landed).expect("a receipt");
     assert_eq!((receipt.handle, receipt.address), first_receipt);
     let events = memory
         .reads
@@ -209,7 +211,11 @@ async fn calls_racing_on_one_attempt_land_one_event() {
         let mut receipts = Vec::new();
         for call in calls {
             match call.await.expect("the call ran").expect("answered") {
-                AppOutcome::Repeat(receipt) => receipts.push((receipt.handle, receipt.address)),
+                AppOutcome::Repeat(landed) => {
+                    let receipt: jojobot_domain::app::AppReceipt =
+                        serde_json::from_str(&landed).expect("a receipt");
+                    receipts.push((receipt.handle, receipt.address));
+                }
                 other => {
                     let (entity, fact) = other
                         .landed()
@@ -288,7 +294,7 @@ mod capture_done_gate {
             .into_folded();
         let writer = memory.writer();
         let writes = jojobot_domain::log::claims::Writes::over_log(
-            writer.write_port(),
+            writer.family_port(),
             jojobot_domain::clock::Clock::Real,
         )
         .serialised_by(writer.serial());

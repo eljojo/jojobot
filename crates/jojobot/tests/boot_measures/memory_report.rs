@@ -2133,7 +2133,7 @@ RssShmem:\t       0 kB\nVmData:\t 2900000 kB\nThreads:\t24\n";
             let writer = jojobot_adapters::writer::Writer::default();
             jojobot_adapters::testing::open_seam(&writer, &pool).await;
             let writes = jojobot_domain::log::claims::Writes::over_log(
-                writer.write_port(),
+                writer.family_port(),
                 jojobot_domain::clock::Clock::Real,
             )
             .serialised_by(writer.serial());

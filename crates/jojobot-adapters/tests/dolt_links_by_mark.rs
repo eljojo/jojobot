@@ -296,7 +296,7 @@ async fn written_world(
     let writer = folded.writer();
     let writes = Written {
         verbs: jojobot_domain::log::claims::Writes::over_log(
-            writer.write_port(),
+            writer.family_port(),
             jojobot_domain::clock::Clock::Real,
         )
         .serialised_by(writer.serial()),

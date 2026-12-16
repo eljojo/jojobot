@@ -1378,7 +1378,7 @@ async fn calibration_oracle_rejects_missing_ordinary_revisions() {
         let writer = Writer::default();
         jojobot_adapters::testing::open_seam(&writer, pool).await;
         let writes = jojobot_domain::log::claims::Writes::over_log(
-            writer.write_port(),
+            writer.family_port(),
             jojobot_domain::clock::Clock::Real,
         )
         .serialised_by(writer.serial());
@@ -1676,7 +1676,7 @@ pub(crate) fn claims_state_from(writer: &Writer) -> jojobot_domain::log::claims:
         .claims_lender()
         .expect("opening the log opened the seam");
     let mut taken = None;
-    let answered = lender.lend(&mut |state| taken = Some(state.clone()));
+    let answered = lender.lend_claims(&mut |state| taken = Some(state.clone()));
     assert!(
         answered,
         "the seam's claims State could not answer: the import is not in the log, or a member is unread"

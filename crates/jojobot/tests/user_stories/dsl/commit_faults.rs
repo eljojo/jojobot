@@ -12,11 +12,9 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use jojobot_domain::log::Event;
-use jojobot_domain::log::claims::{ClaimEvent, ClaimsLender, WritePort};
-use jojobot_domain::memory::MemoryError;
+use jojobot_domain::log::LogError;
+use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::request::Reservation;
-use jojobot_domain::request::events::LedgerEvent;
 
 /// What a story has armed. Nothing is armed until the story says so.
 #[derive(Default)]
@@ -79,7 +77,7 @@ impl CommitFaults {
     }
 
     /// The port that holds these faults over `inner`.
-    pub fn over(self: &Arc<Self>, inner: Arc<dyn WritePort>) -> Arc<dyn WritePort> {
+    pub fn over(self: &Arc<Self>, inner: Arc<dyn FamilyPort>) -> Arc<dyn FamilyPort> {
         Arc::new(FaultingPort {
             inner,
             faults: self.clone(),
@@ -97,7 +95,7 @@ impl CommitFaults {
     }
 
     /// The error the commit of a reservation meets, if a fault is armed for it.
-    fn meets(&self, reservation: &Reservation) -> Option<MemoryError> {
+    fn meets(&self, reservation: &Reservation) -> Option<LogError> {
         match reservation.part() {
             Some(part) => {
                 if self
@@ -106,37 +104,31 @@ impl CommitFaults {
                     .expect("the faults are not poisoned")
                     .remove(part)
                 {
-                    return Some(MemoryError::Store("the store stopped taking writes".into()));
+                    return Some(LogError::Store("the store stopped taking writes".into()));
                 }
                 self.refused_parts
                     .lock()
                     .expect("the faults are not poisoned")
                     .get(part)
-                    .map(|words| MemoryError::Refused(words.clone()))
+                    .map(|words| LogError::Refused(words.clone()))
             }
             None => {
                 if self.next_whole.swap(false, Ordering::SeqCst) {
-                    return Some(MemoryError::Store("the store stopped taking writes".into()));
+                    return Some(LogError::Store("the store stopped taking writes".into()));
                 }
                 self.refused_wholes
                     .lock()
                     .expect("the faults are not poisoned")
                     .clone()
-                    .map(MemoryError::Refused)
+                    .map(LogError::Refused)
             }
         }
     }
 }
 
 struct FaultingPort {
-    inner: Arc<dyn WritePort>,
+    inner: Arc<dyn FamilyPort>,
     faults: Arc<CommitFaults>,
-}
-
-impl ClaimsLender for FaultingPort {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-    }
 }
 
 impl jojobot_domain::log::projection::FamilyLender for FaultingPort {
@@ -146,13 +138,9 @@ impl jojobot_domain::log::projection::FamilyLender for FaultingPort {
 }
 
 #[async_trait::async_trait]
-impl WritePort for FaultingPort {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for FaultingPort {
+    async fn settle(&self) -> Result<(), LogError> {
         self.inner.settle().await
-    }
-
-    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
-        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -162,10 +150,9 @@ impl WritePort for FaultingPort {
     async fn submit(
         &self,
         receipt: Option<(Reservation, String)>,
-        ledger: Vec<LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
+    ) -> Result<(), LogError> {
         let met = receipt
             .as_ref()
             .and_then(|(reservation, _)| self.faults.meets(reservation));
@@ -176,17 +163,7 @@ impl WritePort for FaultingPort {
             }
             return Err(error);
         }
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.inner.app_attempt(key)
+        self.inner.submit(receipt, members, at).await
     }
 }
 
@@ -203,7 +180,7 @@ impl jojobot_domain::log::projection::FamilyLender for FaultingFamilyPort {
 
 #[async_trait::async_trait]
 impl jojobot_domain::log::projection::FamilyPort for FaultingFamilyPort {
-    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
+    async fn settle(&self) -> Result<(), LogError> {
         self.inner.settle().await
     }
     fn needs_the_writer(&self) -> bool {
@@ -214,7 +191,7 @@ impl jojobot_domain::log::projection::FamilyPort for FaultingFamilyPort {
         receipt: Option<(Reservation, String)>,
         members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::log::LogError> {
+    ) -> Result<(), LogError> {
         let counts = members.iter().any(|member| {
             matches!(
                 member,
@@ -227,9 +204,7 @@ impl jojobot_domain::log::projection::FamilyPort for FaultingFamilyPort {
             )
         });
         if counts && self.faults.refusing_counts.load(Ordering::SeqCst) {
-            return Err(jojobot_domain::log::LogError::Store(
-                "the store stopped taking counts".into(),
-            ));
+            return Err(LogError::Store("the store stopped taking counts".into()));
         }
         if let Some(error) = receipt
             .as_ref()
@@ -253,10 +228,7 @@ impl jojobot_domain::log::projection::FamilyPort for FaultingFamilyPort {
             if let Some((held, _)) = receipt {
                 held.failed();
             }
-            return Err(match error {
-                MemoryError::Refused(reason) => jojobot_domain::log::LogError::Refused(reason),
-                other => jojobot_domain::log::LogError::Store(other.to_string()),
-            });
+            return Err(error);
         }
         self.inner.submit(receipt, members, at).await
     }

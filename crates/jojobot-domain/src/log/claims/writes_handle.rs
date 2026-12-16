@@ -25,10 +25,11 @@ use super::lease_home::{LeaseHome, after_append, renew_in_place, renewal_moment}
 use super::patch_write;
 use super::type_change::{FoldOverride, TypeDeclaration};
 use super::{
-    ClaimEvent, Declined, MergeRequest, RenameInputs, RenameRequest, State, WritePort, job,
-    prepare_merge, prepare_rename,
+    ClaimEvent, Declined, MergeRequest, RenameInputs, RenameRequest, State, job, prepare_merge,
+    prepare_rename,
 };
 use crate::clock::Clock;
+use crate::log::projection::{FamilyPort, Member};
 use crate::log::{Event, ObjectId};
 use crate::memory::mention::{self, roster::NameSource};
 use crate::memory::{
@@ -46,7 +47,7 @@ pub struct Writes {
 /// The log a write body reaches, and the clock it stamps with.
 #[derive(Clone)]
 struct LogPath {
-    port: Arc<dyn WritePort>,
+    port: Arc<dyn FamilyPort>,
     clock: Clock,
     /// **A clock a case moves between two writes.** When it is held, the log path reads the
     /// clock from it at each write, and the fixed `clock` is the one it was made with.
@@ -113,7 +114,7 @@ impl LogPath {
         }
     }
 
-    fn new(port: Arc<dyn WritePort>, clock: Clock) -> LogPath {
+    fn new(port: Arc<dyn FamilyPort>, clock: Clock) -> LogPath {
         LogPath {
             port,
             clock,
@@ -142,6 +143,17 @@ impl LogPath {
             runs.extend(session.map(|run| crate::log::RunId(run.into())));
             job::run_bots(&view, runs)
         })?
+    }
+
+    /// **Commit the claims events of one write as one append**, with the id it spends.
+    async fn append(
+        &self,
+        receipt: Option<(crate::request::Reservation, String)>,
+        claims: &[Event<ClaimEvent>],
+        at: jiff::Timestamp,
+    ) -> Result<(), MemoryError> {
+        let members = claims.iter().cloned().map(Member::Claims).collect();
+        Ok(self.port.submit(receipt, members, at).await?)
     }
 
     /// **The kinds the State holds**, and no others. A State no reconcile has filled with
@@ -288,9 +300,7 @@ impl LogPath {
                 );
                 (reservation, taken_back)
             });
-            self.port
-                .submit(receipt, Vec::new(), landed.staged.events.clone(), at)
-                .await?;
+            self.append(receipt, &landed.staged.events, at).await?;
             self.after_the_append(&call, &landed.staged.events, None)
                 .await;
             let held = |record: &crate::log::RecordId| {
@@ -362,9 +372,7 @@ impl LogPath {
             .map(|payload| live(payload, at, session.map(str::to_string)))
             .collect();
         let receipt = crate::request::take().map(|reservation| (reservation, landed));
-        self.port
-            .submit(receipt, Vec::new(), events.clone(), at)
-            .await?;
+        self.append(receipt, &events, at).await?;
         self.after_the_append(call, &events, None).await;
         Ok(())
     }
@@ -456,9 +464,7 @@ impl LogPath {
     /// **Commit a batch as one append**, spending the id of the call with `landed`.
     async fn finish(&self, call: &Call, batch: &Batch, landed: String) -> Result<(), MemoryError> {
         let receipt = crate::request::take().map(|reservation| (reservation, landed));
-        self.port
-            .submit(receipt, Vec::new(), batch.events.clone(), batch.at)
-            .await?;
+        self.append(receipt, &batch.events, batch.at).await?;
         self.after_the_append(call, &batch.events, None).await;
         Ok(())
     }
@@ -474,7 +480,7 @@ fn handle_of_revision(state: &State, events: &[ClaimEvent]) -> Option<EntityId> 
 
 impl Writes {
     /// **The handle over the log**: each verb decides over its State and commits through it.
-    pub fn over_log(port: Arc<dyn WritePort>, clock: Clock) -> Writes {
+    pub fn over_log(port: Arc<dyn FamilyPort>, clock: Clock) -> Writes {
         Writes {
             log: LogPath::new(port, clock),
         }
@@ -1378,9 +1384,7 @@ impl Writes {
                     MemoryError::Store("the merge's survivor and account are not held".to_string())
                 })?
         };
-        log.port
-            .submit(receipt, Vec::new(), events.clone(), at)
-            .await?;
+        log.append(receipt, &events, at).await?;
         // The batch has landed. A claim of a seat it writes clears the home of that role,
         // and so does the fold of a role, whose renewal the survivor does not keep.
         log.kept(&events, None).await;
@@ -1478,9 +1482,7 @@ impl Writes {
                 ),
             )
         });
-        log.port
-            .submit(receipt, Vec::new(), events.clone(), at)
-            .await?;
+        log.append(receipt, &events, at).await?;
         log.after_the_append(&call, &events, None).await;
         Ok(mention::rendered(&known.kinds, &stored, &known))
     }
@@ -1693,9 +1695,7 @@ impl Writes {
                     .map_or_else(|| "null".to_string(), crate::request::json_text);
                 (reservation, format!("{{\"address\":{landed}}}"))
             });
-            log.port
-                .submit(receipt, Vec::new(), admitted.events.clone(), at)
-                .await?;
+            log.append(receipt, &admitted.events, at).await?;
             log.after_the_append(&call, &admitted.events, None).await;
             let mut stored = log
                 .read(|state| state.fact(&admitted.record))?
@@ -1816,9 +1816,7 @@ impl Writes {
                     format!("{{\"addresses\":[{}]}}", addresses.join(",")),
                 )
             });
-            log.port
-                .submit(receipt, Vec::new(), events.clone(), at)
-                .await?;
+            log.append(receipt, &events, at).await?;
             log.after_the_append(&call, &events, None).await;
         }
         Box::pin(mention::rendered_facts_in(log, &mut written)).await?;
@@ -1923,9 +1921,7 @@ impl Writes {
             let landed =
                 log.read(|state| patch_write::landed_of(state, address, &patched.edited))?;
             let receipt = crate::request::take().map(|reservation| (reservation, landed));
-            log.port
-                .submit(receipt, Vec::new(), patched.staged.events.clone(), at)
-                .await?;
+            log.append(receipt, &patched.staged.events, at).await?;
             log.after_the_append(&call, &patched.staged.events, renewal.as_deref())
                 .await;
             let mut stored = log
@@ -2141,11 +2137,12 @@ impl Writes {
             app_id: event.app.clone(),
             event_key: event.attempt.clone(),
         };
-        if let Some((digest, receipt)) = log.port.app_attempt(&key)? {
-            return Ok(if digest != event.digest {
+        let spent = Lent(log.port.as_ref()).families(|view| view.ledger.app(&key).cloned())?;
+        if let Some(attempt) = spent {
+            return Ok(if attempt.digest != event.digest {
                 AppOutcome::Conflict
             } else {
-                AppOutcome::Repeat(receipt)
+                AppOutcome::Repeat(attempt.landed)
             });
         }
         let job = match job::current() {
@@ -2202,9 +2199,10 @@ impl Writes {
             landed,
             written_at: at,
         });
-        log.port
-            .submit(None, vec![attempt], batch.events.clone(), at)
-            .await?;
+        let members = std::iter::once(Member::Ledger(attempt))
+            .chain(batch.events.iter().cloned().map(Member::Claims))
+            .collect();
+        log.port.submit(None, members, at).await?;
         log.landed(&call, &batch.events).await;
         Box::pin(mention::rendered_facts_in(
             log,
@@ -2326,9 +2324,7 @@ impl Writes {
         if events.is_empty() && receipt.is_none() {
             return Ok(TypeDeclaration { declared, moved });
         }
-        log.port
-            .submit(receipt, Vec::new(), events.clone(), at)
-            .await?;
+        log.append(receipt, &events, at).await?;
         log.landed(&call, &events).await;
         Ok(TypeDeclaration { declared, moved })
     }

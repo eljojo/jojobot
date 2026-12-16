@@ -28,12 +28,15 @@ use jojobot_domain::log::projection::{Member, State as Projection};
 use jojobot_domain::log::sessions::{Change, SessionEvent};
 use jojobot_domain::log::{Append, BatchId, Event, LogStore, Position, SealedBatch};
 use jojobot_domain::request::Reservation;
-use jojobot_domain::request::events::{LedgerEvent, State};
+#[cfg(any(test, feature = "testing"))]
+use jojobot_domain::request::events::LedgerEvent;
+#[cfg(test)]
+use jojobot_domain::request::events::State;
 use jojobot_domain::session::SessionState;
 use sqlx::{MySql, Transaction};
 
 use crate::dolt_log::{DoltLog, Staged};
-use crate::ledger_log::{LedgerError, REPRESENTATION_VERSION, codec, refused};
+use crate::ledger_log::{LedgerError, REPRESENTATION_VERSION, refused};
 use crate::replica::{READ_BOUND, Replica, StoredBatch};
 use crate::writer::publish::Change as PublishedChange;
 use crate::writer::{Writer, sql};
@@ -115,7 +118,7 @@ mod rows_submit_tests;
 
 /// **The batch id prefix of the claims import.** A log that holds a batch with
 /// this prefix holds a completed import; until it does, no claims event is staged
-/// (see [`Seam::stage_with`]).
+/// (see [`Seam::admit`]).
 pub(crate) const CLAIMS_IMPORT_PREFIX: &str = "claims-import:";
 
 /// Bounds the encoded import row and a replay page of READ_BOUND batches.
@@ -434,7 +437,19 @@ impl Seam {
         claims: Vec<Event<ClaimEvent>>,
         at: Timestamp,
     ) -> Result<(), LedgerError> {
-        self.submit_with(None, events, claims, at).await
+        self.submit_members(None, Self::members(events, claims), at)
+            .await
+    }
+
+    /// The ledger events of a batch and its claims, in the order a batch holds them.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn members(events: Vec<LedgerEvent>, claims: Vec<Event<ClaimEvent>>) -> Vec<Member> {
+        let claims = claims.into_iter().map(Member::Claims);
+        events
+            .into_iter()
+            .map(Member::Ledger)
+            .chain(claims)
+            .collect()
     }
 
     /// **Commit a write that spends the id of its call**, in the same batch. The ledger
@@ -444,29 +459,13 @@ impl Seam {
     /// call; a commit whose outcome is not known leaves the id unspent for this call and
     /// the seam behind, so the next call settles from the log first and a resend finds
     /// the id and answers as a repeat; any other failure hands the id back.
-    pub(crate) async fn submit_with(
-        self: &Arc<Self>,
-        receipt: Option<(Reservation, String)>,
-        events: Vec<LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
-        at: Timestamp,
-    ) -> Result<(), LedgerError> {
-        self.submit_members(receipt, events, claims, Vec::new(), at)
-            .await
-    }
-
-    /// Each log-owned family joins the call's ledger and claims in this one batch.
     pub(crate) async fn submit_members(
         self: &Arc<Self>,
         receipt: Option<(Reservation, String)>,
-        events: Vec<LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<(), LedgerError> {
-        let outcome = self
-            .submit_attempts(receipt.as_ref(), events, claims, members, at)
-            .await;
+        let outcome = self.submit_attempts(receipt.as_ref(), members, at).await;
         match (outcome, receipt) {
             (Ok(Some(key)), Some((reservation, landed))) => {
                 reservation.spent_as(key, landed);
@@ -483,36 +482,6 @@ impl Seam {
             }
             (Err(error), None) => Err(error),
         }
-    }
-
-    /// The ledger events of this attempt: what the caller sent and the event that
-    /// spends the id, built over the State as it is now, and the key it is filed under.
-    fn with_receipt(
-        &self,
-        receipt: Option<&(Reservation, String)>,
-        events: &[LedgerEvent],
-        at: Timestamp,
-    ) -> Result<
-        (
-            Vec<LedgerEvent>,
-            Option<jojobot_domain::request::events::RequestKey>,
-        ),
-        LedgerError,
-    > {
-        let mut all = events.to_vec();
-        let Some((reservation, landed)) = receipt else {
-            return Ok((all, None));
-        };
-        let spent =
-            self.spend_id(reservation, landed.clone(), at)
-                .map_err(|error| match error {
-                    // The id is spent, or a batch another family sealed spent it: the write
-                    // was not committed, and sending it again finds the id.
-                    jojobot_domain::request::events::NotSpent::Spent => LedgerError::Conflict,
-                    other => LedgerError::Refused(other.to_string()),
-                })?;
-        all.push(spent.event);
-        Ok((all, Some(spent.key)))
     }
 
     /// **Spend the id of a call over the State a write is decided on.** The ledger is
@@ -545,29 +514,47 @@ impl Seam {
     async fn submit_attempts(
         self: &Arc<Self>,
         receipt: Option<&(Reservation, String)>,
-        events: Vec<LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
         members: Vec<Member>,
         at: Timestamp,
     ) -> Result<Option<jojobot_domain::request::events::RequestKey>, LedgerError> {
-        self.admit(&events, &claims).await?;
-        let claims = self.checked_claims(self.numbered(claims, at))?;
-        let members = self.checked_members(members)?;
+        let mut members = self.admit(members, at).await?;
+        // The event that spends the id stands after the ledger events the batch opens with.
+        let spend_at = members
+            .iter()
+            .take_while(|member| matches!(member, Member::Ledger(_)))
+            .count();
         for attempt in 0..2 {
-            let (all, key) = self.with_receipt(receipt, &events, at)?;
+            let mut key = None;
+            if let Some((reservation, landed)) = receipt {
+                let spent = self
+                    .spend_id(reservation, landed.clone(), at)
+                    .map_err(|error| match error {
+                        // The id is spent, or a batch another family sealed spent it: the
+                        // write was not committed, and sending it again finds the id.
+                        jojobot_domain::request::events::NotSpent::Spent => LedgerError::Conflict,
+                        other => LedgerError::Refused(other.to_string()),
+                    })?;
+                if attempt == 1 {
+                    members.remove(spend_at);
+                }
+                members.insert(spend_at, Member::Ledger(spent.event));
+                key = Some(spent.key);
+            }
             self.lock("commit_check")
                 .0
                 .replica
                 .projection
-                .ledger
-                .check(&all)
+                .check_members(
+                    members
+                        .iter()
+                        .filter(|member| matches!(member, Member::Ledger(_))),
+                )
                 .map_err(|error| LedgerError::Refused(error.to_string()))?;
             let head = self.lock("commit_head").0.replica.applied;
-            let batch = Self::seal(head.0, &all, &claims, &members, at, None)?;
+            let batch = Self::seal(head.0, &members, at, None)?;
             match self.store.append(head, &batch).await {
                 Ok(Append::Committed(range)) => {
-                    let batch = self
-                        .applied_commit(StoredBatch::committed(range, all, claims, members, false));
+                    let batch = self.applied_commit(StoredBatch::committed(range, members, false));
                     self.mark_sessions(batch.members.iter().map(|(_, member)| member));
                     return Ok(key);
                 }
@@ -797,9 +784,15 @@ impl Seam {
                 // State as it was.
                 held.replica
                     .projection
-                    .check_members(batch.members.iter().filter_map(|(_, member)| {
-                        (!matches!(member, Member::Ledger(_))).then_some(member)
-                    }))
+                    .check_members(
+                        batch
+                            .members
+                            .iter()
+                            .map(|(_, member)| member)
+                            .filter(|member| {
+                                matches!(member, Member::Mail(_) | Member::Sessions(_))
+                            }),
+                    )
                     .map_err(|error| LedgerError::Store(error.to_string()))?;
                 held.replica
                     .apply(&batch)
@@ -820,25 +813,34 @@ impl Seam {
         events: Vec<LedgerEvent>,
         at: Timestamp,
     ) -> Result<Pending, LedgerError> {
-        self.stage_with(tx, events, Vec::new(), at).await
+        self.stage_members(tx, Self::members(events, Vec::new()), at)
+            .await
     }
 
-    /// **Stage the events of two families as one batch in `tx`**: one batch per
-    /// transaction, the ledger members first and the claims members after them.
-    /// The claims events are read back through their codec before anything is
-    /// staged, so an event the log could not read again is refused here, before
-    /// the transaction commits, and never after it.
-    ///
-    /// **A claims event is refused while the log holds no completed claims
-    /// import** (see [`CLAIMS_IMPORT_PREFIX`]); a write of the ledgers alone goes on.
-    pub(crate) async fn stage_with(
+    /// **Stage `members` as one batch in `tx`**: one batch per transaction, the ledger
+    /// members first and the claims members after them. What is staged passed
+    /// [`Seam::admit`], so a member the log could not read again, or a claims event while
+    /// the log holds no completed claims import (see [`CLAIMS_IMPORT_PREFIX`]), is refused
+    /// before the transaction commits and never after it.
+    pub(crate) async fn stage_members(
         self: &Arc<Self>,
         tx: &mut Transaction<'_, MySql>,
-        events: Vec<LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
+        members: Vec<Member>,
         at: Timestamp,
     ) -> Result<Pending, LedgerError> {
-        self.stage_batch(tx, events, claims, Vec::new(), at).await
+        let members = self.admit(members, at).await?;
+        let head = self.rows()?.head_in(tx).await.map_err(refused)?;
+        let batch = Self::seal(head, &members, at, None)?;
+        let staged = self
+            .rows()?
+            .stage(tx, Position(head), &batch)
+            .await
+            .map_err(refused)?;
+        Ok(Pending {
+            seam: Arc::clone(self),
+            staged,
+            batch: StoredBatch::committed(batch.range(), members, false),
+        })
     }
 
     /// **Stage the claims import as bounded batches in `tx`**. Every batch has
@@ -860,12 +862,12 @@ impl Seam {
         // Admission covers the whole import, including bindings that straddle
         // a batch boundary, before its first stored row is staged.
         // The import carries the numbers its rows held, and none is made for it.
-        let claims = self.checked_claims(claims)?;
+        let members = self.checked(claims.into_iter().map(Member::Claims).collect())?;
         let mut head = Position(self.rows()?.head_in(tx).await.map_err(refused)?);
-        let claims_from = Position(head.0 + 1);
+        let first = Position(head.0 + 1);
         let mut staged = None;
-        for (index, chunk) in claims.chunks(CLAIMS_IMPORT_BATCH_SIZE).enumerate() {
-            let batch = Self::seal(head.0, &[], chunk, &[], at, Some(index))?;
+        for (index, chunk) in members.chunks(CLAIMS_IMPORT_BATCH_SIZE).enumerate() {
+            let batch = Self::seal(head.0, chunk, at, Some(index))?;
             staged = Some(
                 match index {
                     0 => self.rows()?.stage(tx, head, &batch).await,
@@ -875,67 +877,30 @@ impl Seam {
             );
             head = batch.range().last;
         }
-        let range = jojobot_domain::log::Range {
-            first: claims_from,
-            last: head,
-        };
+        let range = jojobot_domain::log::Range { first, last: head };
         Ok(Pending {
             seam: Arc::clone(self),
             staged: staged.ok_or_else(|| refused(jojobot_domain::log::LogError::InvalidBatch))?,
-            batch: StoredBatch::committed(range, Vec::new(), claims, Vec::new(), true),
-        })
-    }
-
-    pub(crate) async fn stage_batch(
-        self: &Arc<Self>,
-        tx: &mut Transaction<'_, MySql>,
-        events: Vec<LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
-        members: Vec<Member>,
-        at: Timestamp,
-    ) -> Result<Pending, LedgerError> {
-        self.admit(&events, &claims).await?;
-        let claims = self.checked_claims(self.numbered(claims, at))?;
-        let members = self.checked_members(members)?;
-        let head = self.rows()?.head_in(tx).await.map_err(refused)?;
-        let batch = Self::seal(head, &events, &claims, &members, at, None)?;
-        let staged = self
-            .rows()?
-            .stage(tx, Position(head), &batch)
-            .await
-            .map_err(refused)?;
-        Ok(Pending {
-            seam: Arc::clone(self),
-            staged,
-            batch: StoredBatch::committed(batch.range(), events, claims, members, false),
+            batch: StoredBatch::committed(range, members, true),
         })
     }
 
     /// **What a batch must pass before it is sealed**, whichever way it commits: the
-    /// seam is settled from the log, the ledgers can apply the events, and the claims
-    /// state is current and holds a completed import.
-    async fn admit(
-        &self,
-        events: &[LedgerEvent],
-        claims: &[Event<ClaimEvent>],
-    ) -> Result<(), LedgerError> {
+    /// seam is settled from the log, the claims state is current and holds a completed
+    /// import when the batch carries claims, and the State can apply every member. The
+    /// answer is the members to seal.
+    async fn admit(&self, members: Vec<Member>, at: Timestamp) -> Result<Vec<Member>, LedgerError> {
         if self.lock("admit_behind").0.behind {
             self.catch_up().await?;
         }
-        // **A batch the state cannot apply never reaches the log.** Boot replays
-        // the log and nothing takes an event back out of it.
-        self.lock("admit_check")
-            .0
-            .replica
-            .projection
-            .ledger
-            .check(events)
-            .map_err(|error| LedgerError::Refused(error.to_string()))?;
         // **A write that carries claims is prepared against the claims state, so it
         // is refused while that state is behind the log**: an event built on what
         // the log has moved past would be wrong. A write of the ledgers alone does
         // not need it and goes on.
-        if !claims.is_empty() {
+        if members
+            .iter()
+            .any(|member| matches!(member, Member::Claims(_)))
+        {
             self.settle_claims().await?;
             if !self.lock("admit_import").0.replica.claims_import {
                 return Err(LedgerError::Refused(
@@ -943,30 +908,24 @@ impl Seam {
                 ));
             }
         }
-        Ok(())
+        self.checked(self.numbered(members, at))
     }
 
-    fn checked_claims(
-        &self,
-        claims: Vec<Event<ClaimEvent>>,
-    ) -> Result<Vec<Event<ClaimEvent>>, LedgerError> {
-        let claims: Vec<Event<ClaimEvent>> = claims
-            .iter()
-            .map(|event| {
-                crate::claims_log::codec::decode(&crate::claims_log::codec::encode(event))
-                    .map_err(|error| LedgerError::Refused(error.to_string()))
+    /// **A batch the State cannot apply never reaches the log.** Boot replays the log and
+    /// nothing takes an event back out of it. A claims event is taken as its stored form
+    /// reads back, so one the log could not read again is refused here.
+    fn checked(&self, members: Vec<Member>) -> Result<Vec<Member>, LedgerError> {
+        let members = members
+            .into_iter()
+            .map(|member| match member {
+                Member::Claims(event) => {
+                    crate::claims_log::codec::decode(&crate::claims_log::codec::encode(&event))
+                        .map(Member::Claims)
+                        .map_err(|error| LedgerError::Refused(error.to_string()))
+                }
+                other => Ok(other),
             })
-            .collect::<Result<_, _>>()?;
-        self.lock("claims_check")
-            .0
-            .replica
-            .projection
-            .claims
-            .check(&claims)
-            .map_err(|error| LedgerError::Refused(error.to_string()))?;
-        Ok(claims)
-    }
-    fn checked_members(&self, members: Vec<Member>) -> Result<Vec<Member>, LedgerError> {
+            .collect::<Result<Vec<_>, _>>()?;
         self.lock("members_check")
             .0
             .replica
@@ -978,21 +937,13 @@ impl Seam {
 
     fn seal(
         head: u64,
-        events: &[LedgerEvent],
-        claims: &[Event<ClaimEvent>],
-        families: &[Member],
+        members: &[Member],
         at: Timestamp,
         import: Option<usize>,
     ) -> Result<SealedBatch, LedgerError> {
-        let members: Vec<Vec<u8>> = events
+        let members: Vec<Vec<u8>> = members
             .iter()
-            .map(|event| Ok(codec::encode(event)))
-            .chain(
-                claims
-                    .iter()
-                    .map(|event| Ok(crate::claims_log::codec::encode(event))),
-            )
-            .chain(families.iter().map(crate::family_codec::encode_member))
+            .map(crate::family_codec::encode_member)
             .collect::<Result<_, _>>()
             .map_err(|error| LedgerError::Refused(error.to_string()))?;
         let identity = jojobot_domain::request::digest_of(&format!(
@@ -1021,30 +972,42 @@ impl Seam {
     /// number is made, for every writer: the batch is complete here and not yet
     /// applied, so the State still holds the spec as it was. A caller never sends
     /// the number.
-    fn numbered(
-        &self,
-        mut claims: Vec<Event<ClaimEvent>>,
-        at: Timestamp,
-    ) -> Vec<Event<ClaimEvent>> {
-        let Some(envelope) = claims.first().cloned() else {
-            return claims;
+    fn numbered(&self, mut members: Vec<Member>, at: Timestamp) -> Vec<Member> {
+        let claims = || {
+            members.iter().filter_map(|member| match member {
+                Member::Claims(event) => Some(event),
+                _ => None,
+            })
         };
+        let Some(envelope) = claims().next().cloned() else {
+            return members;
+        };
+        let payloads: Vec<ClaimEvent> = claims().map(|event| event.payload.clone()).collect();
         let (held, _hold) = self.lock("number_claims");
-        let payloads: Vec<ClaimEvent> = claims.iter().map(|event| event.payload.clone()).collect();
         let declared = held.replica.projection.claims.declared_types();
         // **The day is the server's moment of the batch**, never the wall clock.
         let day = at.to_zoned(jiff::tz::TimeZone::UTC).date();
-        for payload in held.replica.projection.claims.generation_events(
+        let numbers = held.replica.projection.claims.generation_events(
             &payloads,
             &declared,
             day,
             jojobot_domain::log::claims::job::fresh_record,
-        ) {
-            let mut event = envelope.clone();
-            event.payload = payload;
-            claims.push(event);
-        }
-        claims
+        );
+        // The numbers stand after the last claim, before the members of another family.
+        let after = members
+            .iter()
+            .rposition(|member| matches!(member, Member::Claims(_)))
+            .map_or(0, |last| last + 1);
+        members.splice(
+            after..after,
+            numbers.into_iter().map(|payload| {
+                Member::Claims(Event {
+                    payload,
+                    ..envelope.clone()
+                })
+            }),
+        );
+        members
     }
 
     /// Append `events` as a batch of their own, in a transaction of their own.
@@ -1141,33 +1104,18 @@ impl Seam {
         }
     }
 
-    /// Read the held state.
+    /// Read the held ledgers. Only the cases ask.
+    #[cfg(test)]
     pub(crate) fn read<T>(&self, read: impl FnOnce(&State) -> T) -> T {
         read(&self.lock("ledger_read").0.replica.projection.ledger)
     }
 
+    /// **Lend the State to a served read, at its last applied batch**, while the seam is
+    /// behind as well: a commit whose outcome was not known may have left the State without
+    /// the write, and a read then answers with the document from before it rather than
+    /// crossing the rail into the store. `false` runs nothing: not before the import is in
+    /// the log, and not while a claims member cannot be read, which leaves the State short.
     pub(crate) fn lend_families(&self, read: &mut dyn FnMut(&Projection, Position)) -> bool {
-        let (held, _hold) = self.lock("family_lend");
-        if held.replay_required
-            || held.replica.claims_unreadable.is_some()
-            || !held.replica.claims_import
-        {
-            return false;
-        }
-        read(&held.replica.projection, held.replica.applied);
-        true
-    }
-
-    /// **Lend the claims state to a served read, at its last applied batch**, while
-    /// the seam is behind as well: a commit whose outcome was not known may have
-    /// left the State without the write, and a read then answers with the document
-    /// from before it rather than crossing the rail into the store. `false` runs
-    /// nothing: not before the import is in the log, and not while a claims member
-    /// cannot be read, which leaves the State short.
-    pub(crate) fn read_claims_served(
-        &self,
-        read: &mut dyn FnMut(&jojobot_domain::log::claims::State),
-    ) -> bool {
         let (held, _hold) = self.lock("served_read");
         if held.replay_required
             || held.replica.claims_unreadable.is_some()
@@ -1175,7 +1123,7 @@ impl Seam {
         {
             return false;
         }
-        read(&held.replica.projection.claims);
+        read(&held.replica.projection, held.replica.applied);
         true
     }
 

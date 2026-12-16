@@ -2052,13 +2052,7 @@ async fn a_moves_plan_keeps_its_seams_and_an_older_plan_still_reads() {
 }
 
 struct UnstampedDocumentWrites {
-    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
-}
-
-impl jojobot_domain::log::claims::ClaimsLender for UnstampedDocumentWrites {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-    }
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
 }
 
 impl jojobot_domain::log::projection::FamilyLender for UnstampedDocumentWrites {
@@ -2068,8 +2062,8 @@ impl jojobot_domain::log::projection::FamilyLender for UnstampedDocumentWrites {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for UnstampedDocumentWrites {
-    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for UnstampedDocumentWrites {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.inner.settle().await
     }
 
@@ -2080,24 +2074,15 @@ impl jojobot_domain::log::claims::WritePort for UnstampedDocumentWrites {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        mut claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        mut members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
-        for event in &mut claims {
-            event.written_at = None;
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        for member in &mut members {
+            if let jojobot_domain::log::projection::Member::Claims(event) = member {
+                event.written_at = None;
+            }
         }
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.inner.app_attempt(key)
+        self.inner.submit(receipt, members, at).await
     }
 }
 

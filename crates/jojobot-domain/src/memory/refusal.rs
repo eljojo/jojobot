@@ -1108,3 +1108,19 @@ pub(super) fn nearest_handles(nearest: &[guard::EntityMatch]) -> String {
         .collect();
     format!("; did you mean: {}", list.join(", "))
 }
+
+/// **What the one port answers, as the memory error a caller handles.** An append whose
+/// outcome is not known is indeterminate and one the log moved under is a conflict; the
+/// rest is the store.
+impl From<crate::log::LogError> for MemoryError {
+    fn from(error: crate::log::LogError) -> Self {
+        use crate::log::LogError;
+        match error {
+            LogError::Indeterminate => Self::Indeterminate,
+            LogError::Conflict => Self::Conflict,
+            LogError::Store(why) => Self::Store(why),
+            LogError::Refused(reason) => Self::Refused(reason),
+            LogError::InvalidBatch => Self::Store(error.to_string()),
+        }
+    }
+}

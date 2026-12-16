@@ -64,7 +64,7 @@ async fn a_rename_writes_its_own_rows_however_many_records_name_the_handle() {
     let writer = Writer::default();
     crate::testing::open_seam(&writer, &store).await;
     let memory = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
+        writer.family_port(),
         Clock::stating(date(2026, 4, 22)),
     )
     .serialised_by(writer.serial());

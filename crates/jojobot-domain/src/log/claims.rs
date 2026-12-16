@@ -429,22 +429,6 @@ pub struct Applied {
     pub replaced_handle: Option<String>,
 }
 
-/// **A holder of the claims State that lends it to a read.**
-pub trait ClaimsLender: Send + Sync {
-    /// Run `read` on the State and say so, or return `false` and run nothing
-    /// when the State cannot answer: it is behind the log, or the import has not
-    /// filled it yet. The caller then reads the store, slower and correct.
-    fn lend(&self, read: &mut dyn FnMut(&State)) -> bool;
-}
-
-/// A State behind a lock answers always: nothing it was fed can be missing.
-impl ClaimsLender for std::sync::Mutex<State> {
-    fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-        read(&self.lock().expect("claims state lock"));
-        true
-    }
-}
-
 fn text_bytes(text: &str) -> u64 {
     text.len() as u64
 }
@@ -2157,11 +2141,9 @@ mod prepare;
 mod reads;
 mod reads_handle;
 mod writes_handle;
-mod writes_port;
 pub use after_append::{AfterAppend, CallOutcome, Finished, Landed, touched_by};
 pub use reads_handle::{EntityHeld, LeaseGate, ReadGate, Reads};
 pub use writes_handle::{Serial, Writes};
-pub use writes_port::WritePort;
 mod rules;
 pub mod supplied;
 pub mod type_change;

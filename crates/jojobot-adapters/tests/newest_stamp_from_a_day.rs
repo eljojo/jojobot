@@ -192,7 +192,7 @@ async fn a_push_row_stamped_on_the_wall_clock_is_not_a_stamp_of_the_stated_day()
     let writer = clock_writer(&pool).await;
     // The rest of a boot: without it this process cannot read a handle.
     let clock = Clock::stating(date(2026, 6, 1));
-    let writes = jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+    let writes = jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
         .serialised_by(writer.serial());
     let mail = jojobot_domain::log::mail::Mail::over_log(writer.family_port(), clock)
         .serialised_by(writer.serial())

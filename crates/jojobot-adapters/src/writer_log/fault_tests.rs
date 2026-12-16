@@ -858,7 +858,7 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
     );
     let setup = Writer::default();
     crate::testing::open_seam(&setup, &store).await;
-    let dolt = Writes::over_log(setup.write_port(), Clock::Real).serialised_by(setup.serial());
+    let dolt = Writes::over_log(setup.family_port(), Clock::Real).serialised_by(setup.serial());
     {
         let (dolt, bot, homer) = (dolt.clone(), bot.clone(), homer.clone());
         setup
@@ -916,7 +916,7 @@ async fn a_write_whose_commit_was_lost_over_the_real_store_spends_its_id_once() 
             .await
             .expect("the ledger opens")
     };
-    let writes = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
+    let writes = Writes::over_log(writer.family_port(), Clock::Real).serialised_by(writer.serial());
     let call = || {
         request::Scope::new(request::Request {
             bot: bot.clone(),
@@ -1061,7 +1061,7 @@ async fn declaration_recovery_precedes_redeclaring_the_old_type() {
             .await
             .expect("the ledger opens")
     };
-    let writes = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
+    let writes = Writes::over_log(writer.family_port(), Clock::Real).serialised_by(writer.serial());
     let control = declaration("beta", "hat");
     writes
         .declare_type(control.clone(), None)

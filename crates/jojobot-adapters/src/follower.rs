@@ -13,22 +13,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
-use jojobot_domain::log::claims::{AfterAppend, ClaimsLender, Landed, LeaseGate, Reads};
+use jojobot_domain::log::claims::{AfterAppend, Landed, LeaseGate, Reads};
+use jojobot_domain::log::projection::FamilyLender;
 
+use crate::ledger_seam::WriterPort;
 use crate::writer::Writer;
 use crate::writer::publish::Change;
-
-/// The lender of the writer's State, found at each lend because the ledgers open on the
-/// writer's first job: a [`Reads`] made before they open answers once they do.
-pub(crate) struct WriterState(pub(crate) Writer);
-
-impl ClaimsLender for WriterState {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        self.0
-            .claims_lender()
-            .is_some_and(|lender| lender.lend(read))
-    }
-}
 
 /// **The handle the process writes memory through, as the served process holds it**: the
 /// verbs decide over the claims State and commit through `writer`'s own ledgers in its
@@ -41,7 +31,7 @@ pub fn served_writes(
     clock: jojobot_domain::clock::Clock,
     home: &crate::dolt::lease_note::HeartbeatHome,
 ) -> jojobot_domain::log::claims::Writes {
-    jojobot_domain::log::claims::Writes::over_log(writer.write_port(), clock)
+    jojobot_domain::log::claims::Writes::over_log(writer.family_port(), clock)
         .serialised_by(writer.serial())
         .with_lease_home(Arc::new(home.clone()))
         .with_after_append(Arc::new(Follower::over(writer.clone())))
@@ -51,7 +41,7 @@ pub fn served_writes(
 #[derive(Clone)]
 pub struct Follower {
     writer: Writer,
-    lender: Arc<dyn ClaimsLender>,
+    lender: Arc<dyn FamilyLender>,
     generation: Arc<AtomicU64>,
     leases: Option<LeaseGate>,
 }
@@ -60,7 +50,7 @@ impl Follower {
     /// The follower of `writer`'s own State, whichever ledgers it opens.
     pub fn over(writer: Writer) -> Follower {
         Follower {
-            lender: Arc::new(WriterState(writer.clone())),
+            lender: Arc::new(WriterPort(writer.clone())),
             writer,
             generation: Arc::new(AtomicU64::new(0)),
             leases: None,
@@ -69,7 +59,7 @@ impl Follower {
 
     /// The follower of `writer`'s publication over a State `lender` lends, for a case that
     /// holds its own seam.
-    pub fn over_lender(writer: Writer, lender: Arc<dyn ClaimsLender>) -> Follower {
+    pub fn over_lender(writer: Writer, lender: Arc<dyn FamilyLender>) -> Follower {
         Follower {
             writer,
             lender,
@@ -119,7 +109,8 @@ impl AfterAppend for Follower {
         if landed.names_changed {
             for id in &landed.touched {
                 let mut held = Vec::new();
-                self.lender.lend(&mut |state| held = state.holders_of(id));
+                self.lender
+                    .lend_claims(&mut |state| held = state.holders_of(id));
                 for holder in held {
                     if !touched.contains(&holder) {
                         touched.push(holder);

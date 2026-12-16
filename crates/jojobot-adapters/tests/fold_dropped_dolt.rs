@@ -18,24 +18,16 @@ use jojobot_adapters::follower::Follower;
 use jojobot_adapters::testing::{TestStore, booted, claims_events, shared_database};
 use jojobot_adapters::writer::publish::{Change, Subscriber};
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::Event;
-use jojobot_domain::log::claims::{ClaimEvent, ClaimsLender, Reads, State, WritePort, Writes};
+use jojobot_domain::log::claims::{Reads, State, Writes};
+use jojobot_domain::log::projection::FamilyPort;
 use jojobot_domain::memory::types::{DeclaredType, Field, ValueType};
-use jojobot_domain::memory::{
-    EntityId, EntityPatch, FactPatch, MemoryError, NewEntity, NewFact, Override,
-};
+use jojobot_domain::memory::{EntityId, EntityPatch, FactPatch, NewEntity, NewFact, Override};
 
 /// A port that holds every commit after it landed, until the case lets it go.
 struct HoldsAfterTheCommit {
-    inner: Arc<dyn WritePort>,
+    inner: Arc<dyn FamilyPort>,
     landed: Arc<AtomicUsize>,
     held: Arc<tokio::sync::Semaphore>,
-}
-
-impl ClaimsLender for HoldsAfterTheCommit {
-    fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-    }
 }
 
 impl jojobot_domain::log::projection::FamilyLender for HoldsAfterTheCommit {
@@ -45,8 +37,8 @@ impl jojobot_domain::log::projection::FamilyLender for HoldsAfterTheCommit {
 }
 
 #[async_trait::async_trait]
-impl WritePort for HoldsAfterTheCommit {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for HoldsAfterTheCommit {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.inner.settle().await
     }
     fn needs_the_writer(&self) -> bool {
@@ -55,11 +47,10 @@ impl WritePort for HoldsAfterTheCommit {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
-        self.inner.submit(receipt, ledger, claims, at).await?;
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.submit(receipt, members, at).await?;
         self.landed.fetch_add(1, Ordering::SeqCst);
         self.held
             .acquire()
@@ -67,12 +58,6 @@ impl WritePort for HoldsAfterTheCommit {
             .expect("the hold is never closed")
             .forget();
         Ok(())
-    }
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
-        self.inner.app_attempt(key)
     }
 }
 
@@ -123,7 +108,7 @@ impl World {
         writer.subscribe_borrowed(Arc::downgrade(&told) as _);
         let hanging = Writes::over_log(
             Arc::new(HoldsAfterTheCommit {
-                inner: writer.write_port(),
+                inner: writer.family_port(),
                 landed: landed.clone(),
                 held: held.clone(),
             }),

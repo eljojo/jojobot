@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::Position;
-use jojobot_domain::log::claims::{ClaimsLender, Reads, Writes};
+use jojobot_domain::log::claims::{Reads, Writes};
+use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::memory::{EntityId, MemoryError, NewEntity};
 
 use crate::dolt::Dolt;
@@ -24,7 +25,7 @@ async fn world(name: &str) -> (Scratch, Dolt, Writer, sqlx::MySqlPool, Writes, E
     let writer = Writer::default();
     let homer = EntityId("person:homer".into());
     crate::testing::open_seam(&writer, &pool).await;
-    let adding = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
+    let adding = Writes::over_log(writer.family_port(), Clock::Real).serialised_by(writer.serial());
     let added = homer.clone();
     writer
         .run(async move {
@@ -36,14 +37,14 @@ async fn world(name: &str) -> (Scratch, Dolt, Writer, sqlx::MySqlPool, Writes, E
                 .expect("written");
         })
         .await;
-    let writes = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
+    let writes = Writes::over_log(writer.family_port(), Clock::Real).serialised_by(writer.serial());
     (scratch, server, writer, pool, writes, homer)
 }
 
 fn reads_of(writer: &Writer) -> Reads {
     let seam = writer.seam().expect("the ledgers are open");
     Reads::new(
-        seam as Arc<dyn ClaimsLender>,
+        seam as Arc<dyn FamilyLender>,
         Arc::new(|| Ok::<(), MemoryError>(())),
     )
 }
@@ -127,7 +128,7 @@ async fn a_verb_called_inside_a_job_runs_in_place_over_the_real_store() {
 #[tokio::test]
 async fn a_handle_over_the_writers_log_with_no_runner_refuses_before_the_store() {
     let (_scratch, mut server, writer, pool, _writes, homer) = world("serial-bare").await;
-    let bare = Writes::over_log(writer.write_port(), Clock::Real);
+    let bare = Writes::over_log(writer.family_port(), Clock::Real);
 
     let refused = bare.set_prose(&homer, "Homer keeps bees.", None).await;
 

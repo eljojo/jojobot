@@ -29,7 +29,7 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
 
     let folded = opened.into_folded();
     let setup = Writes::over_log(
-        folded.writer().write_port(),
+        folded.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(folded.writer().serial());
@@ -38,7 +38,7 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
 
     let pause = std::sync::Arc::new(MergePause::default());
     let port = std::sync::Arc::new(PausedMerge {
-        port: folded.writer().write_port(),
+        port: folded.writer().family_port(),
         pause: pause.clone(),
     });
     let writes =
@@ -91,14 +91,8 @@ async fn a_second_merge_does_not_read_the_state_while_the_first_is_between_its_r
 
 // Pause after the decision reaches submit, while the writer still owns the job.
 struct PausedMerge {
-    port: std::sync::Arc<dyn jojobot_domain::log::claims::WritePort>,
+    port: std::sync::Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     pause: std::sync::Arc<MergePause>,
-}
-
-impl jojobot_domain::log::claims::ClaimsLender for PausedMerge {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.port.as_ref(), read)
-    }
 }
 
 impl jojobot_domain::log::projection::FamilyLender for PausedMerge {
@@ -108,12 +102,12 @@ impl jojobot_domain::log::projection::FamilyLender for PausedMerge {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for PausedMerge {
+impl jojobot_domain::log::projection::FamilyPort for PausedMerge {
     fn needs_the_writer(&self) -> bool {
         self.port.needs_the_writer()
     }
 
-    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.pause
             .entries
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -123,25 +117,14 @@ impl jojobot_domain::log::claims::WritePort for PausedMerge {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         if self.pause.entries.load(std::sync::atomic::Ordering::SeqCst) == 1 {
             self.pause.entered.notify_one();
             self.pause.release.notified().await;
         }
-        self.port.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.port.app_attempt(key)
+        self.port.submit(receipt, members, at).await
     }
 }
 

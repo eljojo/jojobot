@@ -449,7 +449,7 @@ impl LogBoard {
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
         let writer = self.stack.harness.follower.writer();
         let lender = LentUnlessDown {
-            port: writer.write_port(),
+            port: writer.family_port(),
             down: self.state_down.clone(),
         };
         jojobot_adapters::follower::Follower::over_lender(writer, Arc::new(lender)).reads()
@@ -459,14 +459,13 @@ impl LogBoard {
 /// The writer's own State, which is not lent while `down` is set, as the writer lends none
 /// while its State is behind the log.
 struct LentUnlessDown {
-    port: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    port: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     down: Arc<std::sync::atomic::AtomicBool>,
 }
 
-impl jojobot_domain::log::claims::ClaimsLender for LentUnlessDown {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        !self.down.load(std::sync::atomic::Ordering::SeqCst)
-            && jojobot_domain::log::claims::ClaimsLender::lend(self.port.as_ref(), read)
+impl jojobot_domain::log::projection::FamilyLender for LentUnlessDown {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
+        !self.down.load(std::sync::atomic::Ordering::SeqCst) && self.port.lend(read)
     }
 }
 

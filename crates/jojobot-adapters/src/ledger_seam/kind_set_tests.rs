@@ -341,10 +341,9 @@ async fn while_the_claims_are_behind_ledger_writes_land_and_claims_writes_are_re
     let mut tx = opened.pool.writer().begin().await.expect("a transaction");
     let refused = opened
         .seam
-        .stage_with(
+        .stage_members(
             &mut tx,
-            Vec::new(),
-            vec![declaration_event()],
+            Seam::members(Vec::new(), vec![declaration_event()]),
             jiff::Timestamp::now(),
         )
         .await;
@@ -364,7 +363,7 @@ async fn while_the_claims_are_behind_ledger_writes_land_and_claims_writes_are_re
 /// while a claims member cannot be read, which leaves the State short.
 #[tokio::test]
 async fn the_seam_lends_a_served_read_the_state_while_it_is_behind() {
-    use jojobot_domain::log::claims::ClaimsLender;
+    use jojobot_domain::log::projection::FamilyLender;
     let _kinds = KINDS.lock().await;
     let opened = open_over(vec![vec![declaration_member()]])
         .await

@@ -16,7 +16,7 @@ async fn a_merge_with_no_writer_seam_is_a_store_refusal() {
     migrate::run(&pool).await.expect("the schema");
     let writer = crate::writer::Writer::default();
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
+        writer.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.serial());

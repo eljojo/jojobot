@@ -119,8 +119,11 @@ impl Folded {
     /// they open answers once they do.
     pub fn reads(&self) -> jojobot_domain::log::claims::Reads {
         struct Lent(Folded);
-        impl jojobot_domain::log::claims::ClaimsLender for Lent {
-            fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+        impl jojobot_domain::log::projection::FamilyLender for Lent {
+            fn lend(
+                &self,
+                read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>),
+            ) -> bool {
                 match self.0.writer.seam() {
                     Some(seam) => seam.lend(read),
                     None => false,
@@ -178,7 +181,7 @@ impl Folded {
         &self,
         read: impl FnOnce(&jojobot_domain::log::claims::State) -> T,
     ) -> Result<T, Unseen> {
-        use jojobot_domain::log::claims::ClaimsLender;
+        use jojobot_domain::log::projection::FamilyLender;
         let mut read = Some(read);
         let mut out = None;
         let mut take = |state: &jojobot_domain::log::claims::State| {
@@ -187,7 +190,7 @@ impl Folded {
             }
         };
         let answered = match self.writer.seam() {
-            Some(seam) => seam.lend(&mut take),
+            Some(seam) => seam.lend_claims(&mut take),
             None => return Err(Unseen::Missing),
         };
         match (answered, out) {

@@ -132,7 +132,7 @@ async fn over_the_real_store_readiness_is_read_from_the_store() {
         .await
         .into_folded();
     let rail = writer.writer();
-    let writes = Writes::over_log(rail.write_port(), jojobot_domain::clock::Clock::Real)
+    let writes = Writes::over_log(rail.family_port(), jojobot_domain::clock::Clock::Real)
         .serialised_by(rail.serial());
     readiness_is_read_from_the_store(&writes, &writer.reads()).await;
     store.stop().await;

@@ -1505,8 +1505,7 @@ mod tests {
     }
     /// **A single capture under a request id wears the class of the store error
     /// that refused it**, as it does without one: a rule the store enforces is a
-    /// `change`, an outage is a `retry`, and damage is a `person`. The id changes
-    /// none of the three. Paired in one case so a build that answered every cause
+    /// `change` and an outage is a `retry`. The id changes neither. Paired in one case so a build that answered every cause
     /// the same word would not pass.
     #[tokio::test]
     async fn a_capture_under_an_id_wears_the_class_of_the_store_error() {
@@ -1514,7 +1513,6 @@ mod tests {
         for (cause, word) in [
             (Cause::Outage, "retry"),
             (Cause::Refusal("a constraint"), "change"),
-            (Cause::Damage("a row edited by hand"), "person"),
         ] {
             for id in [None, Some("single-r1")] {
                 let (healthy, blind) = healthy_and_down(Down::WritesAfter(0, cause));

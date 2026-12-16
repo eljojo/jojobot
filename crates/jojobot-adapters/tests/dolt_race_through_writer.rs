@@ -26,7 +26,7 @@ use tokio::time::timeout;
 /// bound costs time only when the writer works. The count is the evidence that
 /// the race was run and not merely started.
 struct Rendezvous {
-    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     armed: AtomicBool,
     meet: Barrier,
     inside: AtomicUsize,
@@ -36,12 +36,6 @@ struct Rendezvous {
 /// How long a capture waits for a second one when the writer keeps them apart.
 const WAIT_FOR_THE_OTHER: Duration = Duration::from_secs(2);
 
-impl jojobot_domain::log::claims::ClaimsLender for Rendezvous {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 impl jojobot_domain::log::projection::FamilyLender for Rendezvous {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
@@ -49,8 +43,8 @@ impl jojobot_domain::log::projection::FamilyLender for Rendezvous {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for Rendezvous {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for Rendezvous {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.inside.fetch_add(1, Ordering::SeqCst);
         if self.armed.load(Ordering::SeqCst) {
             let _ = timeout(WAIT_FOR_THE_OTHER, self.meet.wait()).await;
@@ -69,18 +63,10 @@ impl jojobot_domain::log::claims::WritePort for Rendezvous {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
-        self.inner.app_attempt(key)
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        self.inner.submit(receipt, members, at).await
     }
 }
 
@@ -110,7 +96,7 @@ async fn the_race() {
         .into_folded();
     let writer = served.writer();
     let door = Arc::new(Rendezvous {
-        inner: writer.write_port(),
+        inner: writer.family_port(),
         armed: AtomicBool::new(false),
         meet: Barrier::new(2),
         inside: AtomicUsize::new(0),

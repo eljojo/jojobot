@@ -484,14 +484,8 @@ async fn s3_a_refused_takeover_reports_the_roles_and_run_it_changed() {
 
 /// A claim of the released role meets the caller's typed conflict; other writes land.
 struct ConflictsRoleClaim {
-    inner: std::sync::Arc<dyn jojobot_domain::log::claims::WritePort>,
+    inner: std::sync::Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-}
-
-impl jojobot_domain::log::claims::ClaimsLender for ConflictsRoleClaim {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-    }
 }
 
 impl jojobot_domain::log::projection::FamilyLender for ConflictsRoleClaim {
@@ -501,13 +495,9 @@ impl jojobot_domain::log::projection::FamilyLender for ConflictsRoleClaim {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for ConflictsRoleClaim {
-    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for ConflictsRoleClaim {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.inner.settle().await
-    }
-
-    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
-        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -517,24 +507,24 @@ impl jojobot_domain::log::claims::WritePort for ConflictsRoleClaim {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
 
         let mut retry = false;
-        for event in &claims {
-            if let ClaimEvent::FieldWritten {
-                subject,
-                key,
-                write: FieldValue::Set(holder),
-                ..
-            } = &event.payload
+        for member in &members {
+            if let jojobot_domain::log::projection::Member::Claims(event) = member
+                && let ClaimEvent::FieldWritten {
+                    subject,
+                    key,
+                    write: FieldValue::Set(holder),
+                    ..
+                } = &event.payload
                 && key.0 == jojobot_domain::session::ROLE_HOLDER
                 && !holder.is_empty()
             {
-                jojobot_domain::log::claims::ClaimsLender::lend(
+                jojobot_domain::log::projection::FamilyLender::lend_claims(
                     self.inner.as_ref(),
                     &mut |state| {
                         retry |= state
@@ -549,19 +539,9 @@ impl jojobot_domain::log::claims::WritePort for ConflictsRoleClaim {
             if let Some((reservation, _)) = receipt {
                 reservation.failed();
             }
-            return Err(jojobot_domain::memory::MemoryError::Conflict);
+            return Err(jojobot_domain::log::LogError::Conflict);
         }
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.inner.app_attempt(key)
+        self.inner.submit(receipt, members, at).await
     }
 }
 

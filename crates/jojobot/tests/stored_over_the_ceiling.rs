@@ -202,7 +202,7 @@ async fn over_the_real_store_the_scan_names_exactly_the_record_over_the_ceiling(
     let (mut store, writer, dir) = a_real_store("names").await;
     let rail = writer.writer();
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        rail.write_port(),
+        rail.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(rail.serial());
@@ -216,7 +216,7 @@ async fn over_the_real_store_a_store_holding_none_reports_none() {
     let (mut store, writer, dir) = a_real_store("none").await;
     let rail = writer.writer();
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        rail.write_port(),
+        rail.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(rail.serial());

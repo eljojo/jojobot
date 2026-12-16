@@ -34,7 +34,11 @@ async fn a_batch_carries_both_families_and_the_seam_applies_both() {
             .run(async move {
                 let mut tx = pool.writer().begin().await.unwrap();
                 let pending = seam
-                    .stage_with(&mut tx, vec![spent()], claims_events(), at(1))
+                    .stage_members(
+                        &mut tx,
+                        super::Seam::members(vec![spent()], claims_events()),
+                        at(1),
+                    )
                     .await
                     .unwrap();
                 sql::commit(tx).await.unwrap();
@@ -116,7 +120,11 @@ async fn a_rolled_back_transaction_leaves_neither_family() {
             .run(async move {
                 let mut tx = pool.writer().begin().await.unwrap();
                 let pending = seam
-                    .stage_with(&mut tx, vec![spent()], claims_events(), at(1))
+                    .stage_members(
+                        &mut tx,
+                        super::Seam::members(vec![spent()], claims_events()),
+                        at(1),
+                    )
                     .await
                     .unwrap();
                 tx.rollback().await.unwrap();

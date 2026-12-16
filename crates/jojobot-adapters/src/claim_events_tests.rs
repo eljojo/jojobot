@@ -35,7 +35,7 @@ async fn world(name: &str) -> (Scratch, Dolt, Writer, sqlx::MySqlPool) {
     let writer = Writer::default();
     crate::testing::open_seam(&writer, &pool).await;
     let adding = jojobot_domain::log::claims::Writes::over_log(
-        writer.write_port(),
+        writer.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.serial());
@@ -70,7 +70,7 @@ async fn store_world(name: &str) -> (Scratch, Dolt, Store, Writer, sqlx::MySqlPo
         std::sync::Arc::new(crate::fold::Folded::new(home.clone()).with_writer(writer.clone()));
     let store = Store {
         writes: jojobot_domain::log::claims::Writes::over_log(
-            writer.write_port(),
+            writer.family_port(),
             jojobot_domain::clock::Clock::Real,
         )
         .serialised_by(writer.serial())

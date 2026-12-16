@@ -165,7 +165,7 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
         .expect("the store comes up");
     let (seed, counter) = store_of(&store, "writecost").await;
     let memory_store = jojobot_domain::log::claims::Writes::over_log(
-        seed.writer().write_port(),
+        seed.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(seed.writer().serial());
@@ -220,7 +220,7 @@ async fn a_capture_through_the_fold_costs_no_more_for_a_thing_of_48_claims() {
     );
     indexed.rebuild().await.expect("the boot scan reads");
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        folded.writer().write_port(),
+        folded.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(folded.writer().serial());
@@ -304,7 +304,7 @@ async fn the_fold_lists_who_points_at_a_name_as_a_full_ask_does_after_each_claim
         .expect("the store comes up");
     let (bare, _pool) = store_of(&store, "writecostdiff").await;
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        bare.writer().write_port(),
+        bare.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(bare.writer().serial());

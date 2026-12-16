@@ -1,4 +1,5 @@
-use crate::log::claims::{ClaimsLender, Reads, State, Writes};
+use crate::log::claims::{Reads, Writes};
+use crate::log::projection::{FamilyLender, FamilyView};
 use crate::memory::testing::state_log::{StateLog, state_log};
 use crate::memory::*;
 use std::sync::Arc;
@@ -51,8 +52,8 @@ async fn rename(writes: &Writes, from: &str, to: &str) {
 /// A store whose State cannot be read: it lends nothing, as a declined read does.
 struct Withheld;
 
-impl ClaimsLender for Withheld {
-    fn lend(&self, _read: &mut dyn FnMut(&State)) -> bool {
+impl FamilyLender for Withheld {
+    fn lend(&self, _read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
         false
     }
 }

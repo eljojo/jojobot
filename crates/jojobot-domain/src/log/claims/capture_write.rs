@@ -2,7 +2,7 @@
 //! caller.** In order: the State is brought level with the log, the verb's builder
 //! fills the request from that State, the verb's measure renders the sizes from that
 //! same State, and [`prepare`] decides. What it admits comes back as events; the
-//! caller appends them as one batch through the [`WritePort`](super::WritePort).
+//! caller appends them as one batch through the [`FamilyPort`](crate::log::projection::FamilyPort).
 //!
 //! **Nothing is measured or read before the decision and taken again inside it.** The
 //! one writer serialises every write, so the State read here is the State the batch is
@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use super::import::live;
 use super::job::{self, CaptureJob};
 use super::{CaptureRequest, ClaimEvent, Declined, Measures, Refusal, Route, State, prepare};
-use crate::log::projection::{FamilyImage, FamilyLender, FamilyView};
+use crate::log::projection::{FamilyImage, FamilyPort, FamilyView};
 use crate::log::{Event, RecordId, RunId};
 use crate::memory::{MemoryError, NewFact, types::DeclaredType};
 
@@ -43,13 +43,13 @@ impl StateView for FamilyImage {
 }
 
 /// The writer's families, borrowed in place.
-pub struct Lent<'a>(pub &'a dyn super::WritePort);
+pub struct Lent<'a>(pub &'a dyn FamilyPort);
 
 impl StateView for Lent<'_> {
     fn families<T>(&self, read: impl FnOnce(FamilyView<'_>) -> T) -> Result<T, MemoryError> {
         let mut read = Some(read);
         let mut out = None;
-        let answered = FamilyLender::lend(self.0, &mut |view| {
+        let answered = self.0.lend(&mut |view| {
             if let Some(read) = read.take() {
                 out = Some(read(view));
             }

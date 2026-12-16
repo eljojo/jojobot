@@ -24,8 +24,8 @@ use crate::dolt::Dolt;
 use crate::ledger_seam::{Seam, SeamPort};
 use crate::testing::{Scratch, free_port, migrated_database};
 use crate::writer::{Writer, sql};
-use jojobot_domain::log::claims::WritePort;
 use jojobot_domain::log::claims::capture_write::{self, Admission, Build, Lent};
+use jojobot_domain::log::projection::FamilyPort;
 
 type ClaimsMeasure<'a> =
     Box<dyn Fn(&jojobot_domain::log::claims::State, &CaptureRequest) -> Measures + Send + 'a>;
@@ -48,7 +48,7 @@ async fn admit(
     .await?;
     let decided = capture_write::decide(&Lent(&port), request, at)?;
     if let Ok(admitted) = &decided {
-        port.submit(None, Vec::new(), admitted.events.clone(), at)
+        port.submit(None, Seam::members(Vec::new(), admitted.events.clone()), at)
             .await?;
     }
     Ok(decided)
@@ -246,7 +246,7 @@ async fn world(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, sql::Pool, Writer
                 let seam = opener.ensure_seam(&pool).await.unwrap();
                 let mut tx = pool.writer().begin().await.unwrap();
                 let pending = seam
-                    .stage_with(&mut tx, Vec::new(), seeded(), at())
+                    .stage_members(&mut tx, Seam::members(Vec::new(), seeded()), at())
                     .await
                     .unwrap();
                 sql::commit(tx).await.unwrap();
@@ -391,7 +391,7 @@ async fn a_capture_through_a_former_handle_is_written_under_the_current_one() {
                     }),
                 ];
                 let pending = seam
-                    .stage_with(&mut tx, Vec::new(), renamed, at())
+                    .stage_members(&mut tx, Seam::members(Vec::new(), renamed), at())
                     .await
                     .unwrap();
                 sql::commit(tx).await.unwrap();
@@ -815,7 +815,7 @@ async fn a_capture_of_a_request_spec_through_the_port_is_numbered_once() {
                     }),
                 ];
                 let pending = seam
-                    .stage_with(&mut tx, Vec::new(), request, at())
+                    .stage_members(&mut tx, Seam::members(Vec::new(), request), at())
                     .await
                     .unwrap();
                 sql::commit(tx).await.unwrap();
@@ -1066,7 +1066,7 @@ async fn declared(
 ) -> Arc<jojobot_domain::log::claims::Writes> {
     crate::testing::open_seam(writer, pool).await;
     Arc::new(
-        jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
+        jojobot_domain::log::claims::Writes::over_log(writer.family_port(), Clock::Real)
             .serialised_by(writer.serial()),
     )
 }

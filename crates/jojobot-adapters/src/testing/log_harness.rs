@@ -18,9 +18,8 @@ use jojobot_domain::clock::Clock;
 use jojobot_domain::log::claims::import::{
     import_completed, reconcile_kinds, reconcile_shipped_declarations,
 };
-use jojobot_domain::log::claims::{
-    ClaimEvent, ClaimsLender, Reads, State, WritePort, Writes, supplied,
-};
+use jojobot_domain::log::claims::{ClaimEvent, Reads, State, Writes, supplied};
+use jojobot_domain::log::projection::{FamilyLender, FamilyPort};
 use jojobot_domain::log::testing::InMemoryLog;
 use jojobot_domain::log::{BatchId, Event, LogStore, Position, SealedBatch};
 use jojobot_domain::memory::kinds;
@@ -290,7 +289,7 @@ impl LogHarness {
                 imported_source_time: None,
                 payload: jojobot_domain::log::mail::MailEvent::MailImportCompleted,
             });
-            seam.submit_members(None, Vec::new(), Vec::new(), vec![marker], at)
+            seam.submit_members(None, vec![marker], at)
                 .await
                 .expect("the empty mail import commits");
         }
@@ -308,7 +307,7 @@ impl LogHarness {
                     jojobot_domain::log::sessions::SessionEvent::SessionsImportCompleted,
                 )
             });
-            seam.submit_members(None, Vec::new(), Vec::new(), vec![marker], at)
+            seam.submit_members(None, vec![marker], at)
                 .await
                 .expect("the empty sessions import commits");
         }
@@ -321,7 +320,7 @@ impl LogHarness {
         );
         // **The layer that follows the log is the follower the served stack uses**: a landed
         // write is counted and published to the writer the index subscribes to.
-        let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn ClaimsLender>);
+        let follower = Follower::over_lender(writer.clone(), seam.clone() as Arc<dyn FamilyLender>);
         let lease_home = Arc::new(MapLeaseHome::default());
         let writes = Writes::over_log(Arc::new(SeamPort(seam.clone())), clock)
             .serialised_by(writer.serial())
@@ -437,7 +436,7 @@ impl LogHarness {
         let seam = self.seam.clone();
         self.writer
             .run(async move {
-                seam.submit_members(None, Vec::new(), Vec::new(), members, at)
+                seam.submit_members(None, members, at)
                     .await
                     .expect("the mail fixtures commit");
             })
@@ -588,7 +587,7 @@ impl LogHarness {
     /// **The port the write verbs commit through**, so a case can wrap it, as a port that
     /// gives way or fails is, and build its own `Writes::over_log(wrapper(port), clock)`
     /// over the State this harness's `reads` answer from.
-    pub fn port(&self) -> Arc<dyn WritePort> {
+    pub fn port(&self) -> Arc<dyn FamilyPort> {
         Arc::new(SeamPort(self.seam.clone()))
     }
 
@@ -602,7 +601,7 @@ impl LogHarness {
     /// **The write verbs of this harness over a port a case wraps**, stamping with `clock`: the
     /// same seam, writer, lease home and follower, and the commits go through the port given, so
     /// a case can fail the ones it names.
-    pub fn writes_over(&self, port: Arc<dyn WritePort>, clock: Clock) -> Writes {
+    pub fn writes_over(&self, port: Arc<dyn FamilyPort>, clock: Clock) -> Writes {
         Writes::over_log(port, clock)
             .serialised_by(self.writer.serial())
             .with_lease_home(self.lease_home.clone())
@@ -622,7 +621,7 @@ impl LogHarness {
     }
 
     /// The same ledger, with spends passing through the case's faulting port.
-    pub fn requests_over(&self, port: Arc<dyn WritePort>) -> Arc<jojobot_domain::request::Ledger> {
+    pub fn requests_over(&self, port: Arc<dyn FamilyPort>) -> Arc<jojobot_domain::request::Ledger> {
         Arc::new(
             jojobot_domain::request::Ledger::over_log(port, self.clock)
                 .serialised_by(self.writer.serial()),
@@ -997,19 +996,11 @@ mod tests {
     /// fault injected on the log the caller kept is the log's own.
     #[tokio::test]
     async fn a_case_wraps_the_port_and_keeps_the_harness_reads() {
-        use jojobot_domain::log::claims::ClaimsLender;
         use jojobot_domain::log::testing::{Fault, FaultLog};
         use jojobot_domain::request::Reservation;
-        use jojobot_domain::request::events::LedgerEvent;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        struct Counts(Arc<dyn WritePort>, Arc<AtomicUsize>);
-        impl ClaimsLender for Counts {
-            fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-                jojobot_domain::log::claims::ClaimsLender::lend(self.0.as_ref(), read)
-            }
-        }
-
+        struct Counts(Arc<dyn FamilyPort>, Arc<AtomicUsize>);
         impl jojobot_domain::log::projection::FamilyLender for Counts {
             fn lend(
                 &self,
@@ -1019,27 +1010,18 @@ mod tests {
             }
         }
         #[async_trait::async_trait]
-        impl WritePort for Counts {
-            async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+        impl jojobot_domain::log::projection::FamilyPort for Counts {
+            async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
                 self.0.settle().await
             }
             async fn submit(
                 &self,
                 receipt: Option<(Reservation, String)>,
-                ledger: Vec<LedgerEvent>,
-                claims: Vec<jojobot_domain::log::Event<ClaimEvent>>,
+                members: Vec<jojobot_domain::log::projection::Member>,
                 at: jiff::Timestamp,
-            ) -> Result<(), jojobot_domain::memory::MemoryError> {
+            ) -> Result<(), jojobot_domain::log::LogError> {
                 self.1.fetch_add(1, Ordering::SeqCst);
-                self.0.submit(receipt, ledger, claims, at).await
-            }
-
-            fn app_attempt(
-                &self,
-                key: &jojobot_domain::request::events::AppKey,
-            ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError>
-            {
-                self.0.app_attempt(key)
+                self.0.submit(receipt, members, at).await
             }
         }
 
@@ -1398,22 +1380,16 @@ mod tests {
     /// batch is on the log cannot cut what follows the commit, and a search finds the write.
     #[tokio::test]
     async fn a_write_whose_caller_was_dropped_after_the_commit_still_reaches_the_index() {
-        use jojobot_domain::log::claims::{ClaimsLender, WritePort};
+        use jojobot_domain::log::projection::FamilyPort;
         use jojobot_domain::memory::search::{Hit, Search, SearchQuery};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         /// A port that holds every commit after it landed, until the case lets it go.
         struct HoldsAfterTheCommit {
-            inner: Arc<dyn WritePort>,
+            inner: Arc<dyn FamilyPort>,
             landed: Arc<AtomicUsize>,
             held: Arc<tokio::sync::Semaphore>,
         }
-        impl ClaimsLender for HoldsAfterTheCommit {
-            fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-                jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-            }
-        }
-
         impl jojobot_domain::log::projection::FamilyLender for HoldsAfterTheCommit {
             fn lend(
                 &self,
@@ -1423,8 +1399,8 @@ mod tests {
             }
         }
         #[async_trait::async_trait]
-        impl WritePort for HoldsAfterTheCommit {
-            async fn settle(&self) -> Result<(), MemoryError> {
+        impl jojobot_domain::log::projection::FamilyPort for HoldsAfterTheCommit {
+            async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
                 self.inner.settle().await
             }
             fn needs_the_writer(&self) -> bool {
@@ -1433,11 +1409,10 @@ mod tests {
             async fn submit(
                 &self,
                 receipt: Option<(jojobot_domain::request::Reservation, String)>,
-                ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-                claims: Vec<Event<ClaimEvent>>,
+                members: Vec<jojobot_domain::log::projection::Member>,
                 at: jiff::Timestamp,
-            ) -> Result<(), MemoryError> {
-                self.inner.submit(receipt, ledger, claims, at).await?;
+            ) -> Result<(), jojobot_domain::log::LogError> {
+                self.inner.submit(receipt, members, at).await?;
                 self.landed.fetch_add(1, Ordering::SeqCst);
                 self.held
                     .acquire()
@@ -1445,13 +1420,6 @@ mod tests {
                     .expect("the hold is never closed")
                     .forget();
                 Ok(())
-            }
-            fn app_attempt(
-                &self,
-                key: &jojobot_domain::request::events::AppKey,
-            ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError>
-            {
-                self.inner.app_attempt(key)
             }
         }
 

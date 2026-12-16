@@ -402,8 +402,9 @@ pub enum AppOutcome {
     /// The attempt was new. The guard may still have blocked the write, and then
     /// nothing was written and the attempt is not spent.
     Landed(Box<crate::memory::Guarded<(crate::memory::Entity, crate::memory::Fact)>>),
-    /// The attempt had landed with this body. Nothing was written.
-    Repeat(AppReceipt),
+    /// The attempt had landed with this body. Nothing was written. It holds the
+    /// [`AppReceipt`] as the log stored it: the domain reads no wire format.
+    Repeat(String),
     /// The attempt had landed with a different body. Nothing was written.
     Conflict,
 }

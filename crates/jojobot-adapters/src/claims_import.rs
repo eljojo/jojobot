@@ -8,6 +8,7 @@
 use jiff::Timestamp;
 use jojobot_domain::log::Position;
 use jojobot_domain::log::claims::import::import_completed;
+use jojobot_domain::log::projection::Member;
 use jojobot_domain::memory::owned::Provisions;
 use jojobot_domain::memory::types::DeclaredType;
 use sqlx::MySqlPool;
@@ -371,7 +372,11 @@ async fn append_over_the_seam(
         .await
         .map_err(|e| ClaimsImportError::Store(sql::why(&e)))?;
     let pending = seam
-        .stage_with(&mut tx, Vec::new(), events, at)
+        .stage_members(
+            &mut tx,
+            events.into_iter().map(Member::Claims).collect(),
+            at,
+        )
         .await
         .map_err(|e| ClaimsImportError::Refused(e.to_string()))?;
     match sql::commit(tx).await {

@@ -2,17 +2,13 @@
 //! replay, the seam's catch-up and a write's own commit all apply a [`StoredBatch`] here, so
 //! a State replayed from the log is the State the writes built.
 
-use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::log::projection::{ApplyError, Member, State};
-use jojobot_domain::log::{Event, Position, Range, SealedBatch};
-use jojobot_domain::request::events::LedgerEvent;
+use jojobot_domain::log::{Position, Range, SealedBatch};
 
-use crate::family_codec::{CodecError, Stored, decode_stored};
+use crate::family_codec::{CodecError, Undecoded, decode_member};
 
 /// The batches one read of the log returns.
 pub(crate) const READ_BOUND: usize = 256;
-
-type Placed<T> = Vec<(Position, T)>;
 
 /// **One batch of the log, read.** Every member keeps its own position, which is the batch's
 /// first position plus its place in the batch. The writer publishes a batch in this form once
@@ -20,10 +16,11 @@ type Placed<T> = Vec<(Position, T)>;
 #[derive(Debug)]
 pub struct StoredBatch {
     pub range: Range,
-    /// The members of every family but the claims.
-    pub members: Placed<Member>,
-    /// The claims events, or why one of them could not be read.
-    claims: Result<Placed<Event<ClaimEvent>>, String>,
+    /// The members this build could read, of every family.
+    pub members: Vec<(Position, Member)>,
+    /// Why the first claims member that could not be read could not. None of the batch's
+    /// claims is applied then.
+    unreadable_claim: Option<String>,
     /// The batch is the claims import, by the id it carries.
     import: bool,
 }
@@ -35,72 +32,49 @@ impl StoredBatch {
     pub(crate) fn read(batch: &SealedBatch) -> Result<Self, CodecError> {
         let range = batch.range();
         let mut members = Vec::new();
-        let mut claims = Ok(Vec::new());
+        let mut unreadable_claim = None;
         for (index, bytes) in batch.members().iter().enumerate() {
-            let position = Position(range.first.0 + index as u64);
-            match decode_stored(bytes)? {
-                Some(Stored::Member(member)) => members.push((position, member)),
-                Some(Stored::Claim(Ok(event))) => {
-                    if let Ok(read) = &mut claims {
-                        read.push((position, event));
-                    }
+            match decode_member(bytes) {
+                Ok(Some(member)) => {
+                    members.push((Position(range.first.0 + index as u64), member));
                 }
-                Some(Stored::Claim(Err(why))) if claims.is_ok() => {
-                    claims = Err(format!("the batch ending at {}: {why}", range.last.0));
+                Ok(None) => {}
+                Err(Undecoded::Claim(why)) => {
+                    unreadable_claim.get_or_insert_with(|| {
+                        format!("the batch ending at {}: {why}", range.last.0)
+                    });
                 }
-                Some(Stored::Claim(Err(_))) | None => {}
+                Err(Undecoded::Other(error)) => return Err(error),
             }
         }
         Ok(Self {
             range,
             members,
-            claims,
+            unreadable_claim,
             import: crate::ledger_seam::is_claims_import(batch),
         })
     }
 
-    /// **The batch a write committed**, from the events it was sealed of and in their order:
-    /// the ledger events, the claims events, then the other members.
-    pub(crate) fn committed(
-        range: Range,
-        events: Vec<LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
-        members: Vec<Member>,
-        import: bool,
-    ) -> Self {
-        let mut positions = (range.first.0..).map(Position);
-        let mut placed: Placed<Member> = positions
-            .by_ref()
-            .zip(events.into_iter().map(Member::Ledger))
-            .collect();
-        let claims = claims
-            .into_iter()
-            .map(|claim| (positions.next().expect("positions go on"), claim))
-            .collect();
-        placed.extend(
-            members
-                .into_iter()
-                .map(|member| (positions.next().expect("positions go on"), member)),
-        );
+    /// **The batch a write committed**, from the members it was sealed of, in their order.
+    pub(crate) fn committed(range: Range, members: Vec<Member>, import: bool) -> Self {
         Self {
             range,
-            members: placed,
-            claims: Ok(claims),
+            members: (range.first.0..).map(Position).zip(members).collect(),
+            unreadable_claim: None,
             import,
         }
     }
 
     /// The members a write may have been decided over. No write is decided over the teaching
     /// family. A claims member that could not be read counts: it moved the head with no change
-    /// to the claims State, which is as much a move past a decision as one that applied. A
-    /// caller reads only whether its sum of these moved, so such a batch counts as one.
+    /// to the claims State, which is as much a move past a decision as one that applied.
     pub(crate) fn decided_over(&self) -> u64 {
         let members = self
             .members
             .iter()
             .filter(|(_, member)| !matches!(member, Member::Teaching(_)))
             .count();
-        (members + self.claims.as_ref().map_or(1, Vec::len)) as u64
+        members as u64 + u64::from(self.unreadable_claim.is_some())
     }
 }
 
@@ -147,7 +121,9 @@ impl Replica {
     /// applied in part, so the caller replays before the State is read again.
     pub(crate) fn apply(&mut self, batch: &StoredBatch) -> Result<(), ApplyError> {
         for (position, member) in &batch.members {
-            self.projection.apply(member, *position)?;
+            if !matches!(member, Member::Claims(_)) {
+                self.projection.apply(member, *position)?;
+            }
         }
         // While the claims State is behind the log nothing more is applied to it, so it never
         // skips a batch it could not read. It may also have read ahead of `applied`.
@@ -162,8 +138,14 @@ impl Replica {
     /// **Apply the claims events of one batch, all of them or none**, and say why when one
     /// cannot be read.
     pub(crate) fn apply_claims(&mut self, batch: &StoredBatch) -> Result<(), String> {
-        for (position, event) in batch.claims.as_ref().map_err(Clone::clone)? {
-            crate::claims_log::apply(&mut self.projection.claims, event, *position);
+        if let Some(why) = &batch.unreadable_claim {
+            return Err(why.clone());
+        }
+        for (position, member) in &batch.members {
+            if matches!(member, Member::Claims(_)) {
+                crate::claims_log::apply(&mut self.projection, member, *position)
+                    .map_err(|error| error.to_string())?;
+            }
         }
         self.claims_applied = batch.range.last;
         self.claims_import |= self.projection.claims.import_completed();

@@ -59,9 +59,13 @@ fn assert_applied(seam: &Seam) {
 async fn mail_and_claims_and_the_receipt_commit_as_one_batch_and_replay() {
     let log = InMemoryLog::default();
     let seam = booted(&log).await;
-    seam.submit_members(None, vec![spent()], claims_events(), mail(), at(1))
-        .await
-        .unwrap();
+    seam.submit_members(
+        None,
+        [Seam::members(vec![spent()], claims_events()), mail()].concat(),
+        at(1),
+    )
+    .await
+    .unwrap();
     assert_applied(&seam);
     let batches = log.read_from(Position(0), 16).await.unwrap();
     assert_eq!(batches.len(), 2, "the import and one mixed write");
@@ -76,9 +80,13 @@ async fn a_mail_batch_that_does_not_commit_moves_no_family() {
     let seam = booted(&log).await;
     log.inject(Fault::BetweenMembers).await;
     assert!(
-        seam.submit_members(None, vec![spent()], claims_events(), mail(), at(1))
-            .await
-            .is_err()
+        seam.submit_members(
+            None,
+            [Seam::members(vec![spent()], claims_events()), mail()].concat(),
+            at(1)
+        )
+        .await
+        .is_err()
     );
     assert!(seam.read(|state| state.lookup(&actor(), &request_id(), at(1)).is_none()));
     assert!(seam.lend_families(&mut |state, _| {
@@ -95,7 +103,11 @@ async fn a_lost_mail_acknowledgement_settles_every_family_before_answering() {
     let seam = booted(&log).await;
     log.inject(Fault::LostAcknowledgement).await;
     let answer = seam
-        .submit_members(None, vec![spent()], claims_events(), mail(), at(1))
+        .submit_members(
+            None,
+            [Seam::members(vec![spent()], claims_events()), mail()].concat(),
+            at(1),
+        )
         .await;
     assert_eq!(answer, Err(LedgerError::Indeterminate));
     assert!(!seam.behind());
@@ -133,9 +145,13 @@ async fn a_mail_range_is_published_once_after_all_families_apply() {
     writer.subscribe_borrowed(Arc::downgrade(&subscribed));
     writer
         .run(async move {
-            seam.submit_members(None, vec![spent()], claims_events(), mail(), at(1))
-                .await
-                .unwrap();
+            seam.submit_members(
+                None,
+                [Seam::members(vec![spent()], claims_events()), mail()].concat(),
+                at(1),
+            )
+            .await
+            .unwrap();
         })
         .await;
     let batches = log.read_from(Position(0), 16).await.unwrap();
@@ -267,7 +283,7 @@ async fn mail_handle(log: &InMemoryLog) -> (Arc<Seam>, jojobot_domain::log::mail
         seam.submit(Vec::new(), events, at(1)).await.unwrap();
     }
     let completion = mail().pop().unwrap();
-    seam.submit_members(None, Vec::new(), Vec::new(), vec![completion], at(1))
+    seam.submit_members(None, vec![completion], at(1))
         .await
         .unwrap();
     let writer = crate::writer::Writer::default();
@@ -722,8 +738,6 @@ async fn mail_history_positions_follow_members_through_live_replay_and_snapshot(
         copy.thread_root = imported_id.clone();
         seam.submit_members(
             None,
-            Vec::new(),
-            Vec::new(),
             vec![Member::Mail(Event {
                 payload: MailEvent::MessageImported(Box::new(Imported {
                     posted: *copy,
@@ -1230,9 +1244,17 @@ async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
     let seam = booted(&log).await;
     let before = seam.lock("repair").0.replica.applied;
     let members = mail();
-    seam.submit_members(None, vec![spent()], claims_events(), members.clone(), at(1))
-        .await
-        .unwrap();
+    seam.submit_members(
+        None,
+        [
+            Seam::members(vec![spent()], claims_events()),
+            members.clone(),
+        ]
+        .concat(),
+        at(1),
+    )
+    .await
+    .unwrap();
     let batches = log.read_from(before, 16).await.unwrap();
     let range = batches[0].range();
     // Re-enter the post-append boundary with the first mail member already applied.
@@ -1246,17 +1268,10 @@ async fn a_mail_commit_apply_failure_withholds_the_image_until_replay() {
             .apply(&members[0], range.first)
             .unwrap();
     }
-    seam.applied_commit(StoredBatch::committed(
-        range,
-        Vec::new(),
-        Vec::new(),
-        members,
-        false,
-    ));
+    seam.applied_commit(StoredBatch::committed(range, members, false));
     assert_eq!(seam.lock("repair").0.replica.applied, before);
     assert!(seam.behind(), "a failed apply must require recovery");
     assert!(!seam.lend_families(&mut |_, _| panic!("partial image was lent")));
-    assert!(!seam.read_claims_served(&mut |_| panic!("partial claims were lent")));
     seam.settle().await.unwrap();
     assert!(!seam.behind());
     assert_applied(&seam);
@@ -1271,7 +1286,11 @@ async fn a_mail_commit_with_an_unappliable_prepared_event_appends_nothing() {
     let mut members = mail();
     members.push(members[0].clone());
     let error = seam
-        .submit_members(None, vec![spent()], claims_events(), members, at(1))
+        .submit_members(
+            None,
+            [Seam::members(vec![spent()], claims_events()), members].concat(),
+            at(1),
+        )
         .await
         .unwrap_err();
     assert!(matches!(error, LedgerError::Refused(_)), "{error:?}");

@@ -19,7 +19,7 @@ pub(super) fn blind_when(
     let reads = healthy.reads.clone().with_read_fault(move |read| {
         if read == "kind_set" {
             let mut written = false;
-            assert!(lender.lend(&mut |state| written = landed(state)));
+            assert!(lender.lend_claims(&mut |state| written = landed(state)));
             if written && seen.fetch_add(1, Ordering::SeqCst) + 1 == nth {
                 counted.fetch_add(1, Ordering::SeqCst);
                 return Err(MemoryError::Store("the kinds cannot be read".into()));

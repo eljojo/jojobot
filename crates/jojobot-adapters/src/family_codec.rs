@@ -10,7 +10,6 @@
 //! error; it belongs to that family's reader and answers `None`.
 
 use jojobot_domain::log::Event;
-use jojobot_domain::log::claims::ClaimEvent;
 use jojobot_domain::log::mail::MailEvent;
 use jojobot_domain::log::projection::Member;
 use jojobot_domain::log::sessions::SessionEvent;
@@ -59,8 +58,7 @@ pub enum CodecError {
 /// Attribution and source times remain those of the supplied envelope.
 pub fn encode<P: FamilyEvent>(event: &Event<P>) -> Result<Vec<u8>, CodecError> {
     let kind = format!("{}{}", P::FAMILY, event.payload.kind());
-    serde_json::to_vec(&event.stored_as(&kind, MEANING_VERSION, &event.payload))
-        .map_err(unreadable)
+    serde_json::to_vec(&event.stored_as(&kind, MEANING_VERSION, &event.payload)).map_err(unreadable)
 }
 
 /// Whether the event in `bytes` is one of `family`'s, by the kind its envelope names.
@@ -100,34 +98,32 @@ fn unreadable(error: impl std::fmt::Display) -> CodecError {
     CodecError::Unreadable(error.to_string())
 }
 
-/// **One member of a stored batch, read.**
-#[expect(
-    clippy::large_enum_variant,
-    reason = "it is taken apart as soon as it is read, and none is kept"
-)]
-pub(crate) enum Stored {
-    Member(Member),
-    /// A claims event, or why it could not be read: its reader decides what that stops.
-    Claim(Result<Event<ClaimEvent>, String>),
+/// Why a stored member is not one this build reads, and whether it is a claim: a claims
+/// State may stop behind the log, where every other family fails the read.
+#[derive(Debug)]
+pub enum Undecoded {
+    Claim(String),
+    Other(CodecError),
 }
 
 /// **The one reader of every family's events.** The kind is read once and names the family,
 /// and that family's codec reads the event. A kind of no family this build knows is `None`.
-pub(crate) fn decode_stored(bytes: &[u8]) -> Result<Option<Stored>, CodecError> {
-    let kind = kind_of(bytes).map_err(unreadable)?;
+pub fn decode_member(bytes: &[u8]) -> Result<Option<Member>, Undecoded> {
+    fn other(error: impl std::fmt::Display) -> Undecoded {
+        Undecoded::Other(unreadable(error))
+    }
+    let kind = kind_of(bytes).map_err(other)?;
     let of = |family: &str| kind.starts_with(family);
     Ok(Some(if of(teaching::FAMILY) {
-        Stored::Member(Member::Teaching(
-            teaching::decode(bytes).map_err(unreadable)?,
-        ))
+        Member::Teaching(teaching::decode(bytes).map_err(other)?)
     } else if of(ledger::FAMILY) {
-        Stored::Member(Member::Ledger(ledger::decode(bytes).map_err(unreadable)?))
+        Member::Ledger(ledger::decode(bytes).map_err(other)?)
     } else if of(MailEvent::FAMILY) {
-        Stored::Member(Member::Mail(decode(bytes)?))
+        Member::Mail(decode(bytes).map_err(Undecoded::Other)?)
     } else if of(SessionEvent::FAMILY) {
-        Stored::Member(Member::Sessions(decode(bytes)?))
+        Member::Sessions(decode(bytes).map_err(Undecoded::Other)?)
     } else if of(claims::FAMILY) {
-        Stored::Claim(claims::decode(bytes).map_err(|e| e.to_string()))
+        Member::Claims(claims::decode(bytes).map_err(|e| Undecoded::Claim(e.to_string()))?)
     } else {
         return Ok(None);
     }))
@@ -138,6 +134,7 @@ pub fn encode_member(member: &Member) -> Result<Vec<u8>, CodecError> {
     match member {
         Member::Teaching(event) => Ok(teaching::encode(event)),
         Member::Ledger(event) => Ok(ledger::encode(event)),
+        Member::Claims(event) => Ok(claims::encode(event)),
         Member::Mail(event) => encode(event),
         Member::Sessions(event) => encode(event),
     }

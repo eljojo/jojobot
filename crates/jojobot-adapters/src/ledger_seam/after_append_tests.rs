@@ -350,12 +350,6 @@ async fn a_call_of_unknown_outcome_is_counted_as_a_refusal() {
 /// A port whose append fails as the store does.
 struct FailsToAppend(crate::ledger_seam::SeamPort);
 
-impl jojobot_domain::log::claims::ClaimsLender for FailsToAppend {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(&self.0, read)
-    }
-}
-
 impl jojobot_domain::log::projection::FamilyLender for FailsToAppend {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         jojobot_domain::log::projection::FamilyLender::lend(&self.0, read)
@@ -363,26 +357,20 @@ impl jojobot_domain::log::projection::FamilyLender for FailsToAppend {
 }
 
 #[async_trait]
-impl jojobot_domain::log::claims::WritePort for FailsToAppend {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for FailsToAppend {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.0.settle().await
     }
 
     async fn submit(
         &self,
         _receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        _ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        _claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        _members: Vec<jojobot_domain::log::projection::Member>,
         _at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
-        Err(MemoryError::Store("the log is down".into()))
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
-        self.0.app_attempt(key)
+    ) -> Result<(), jojobot_domain::log::LogError> {
+        Err(jojobot_domain::log::LogError::Store(
+            "the log is down".into(),
+        ))
     }
 }
 

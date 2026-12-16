@@ -3,7 +3,8 @@
 use super::events::{Commit, LedgerEvent, Request as Filed, State};
 use super::{KEPT_FOR, PartRow, Receipt, RequestError, RequestId, Stored};
 use crate::clock::Clock;
-use crate::log::claims::{Serial, WritePort};
+use crate::log::claims::Serial;
+use crate::log::projection::{FamilyPort, Member};
 use crate::log::watch::{End, Operation, Rail, Watched};
 use crate::memory::{EntityId, MemoryError};
 use std::future::Future;
@@ -13,7 +14,7 @@ use std::time::Instant;
 /// A cheap handle on the ledger shared by the write families.
 #[derive(Clone)]
 pub struct Ledger {
-    port: Arc<dyn WritePort>,
+    port: Arc<dyn FamilyPort>,
     clock: Clock,
     serial: Option<Serial>,
     watched: Watched,
@@ -24,7 +25,7 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    pub fn over_log(port: Arc<dyn WritePort>, clock: Clock) -> Self {
+    pub fn over_log(port: Arc<dyn FamilyPort>, clock: Clock) -> Self {
         Self {
             port,
             clock,
@@ -97,8 +98,8 @@ impl Ledger {
     fn read<T>(&self, read: impl FnOnce(&State) -> T) -> Result<T, RequestError> {
         let mut read = Some(read);
         let mut answer = None;
-        self.port.read_ledger(&mut |state| {
-            answer = Some(read.take().expect("one ledger read")(state));
+        self.port.lend(&mut |view| {
+            answer = Some(read.take().expect("one ledger read")(view.ledger));
         });
         answer
             .ok_or_else(|| RequestError::Store("the writer's ledger State is not readable".into()))
@@ -106,9 +107,10 @@ impl Ledger {
 
     fn actor(&self, bot: &EntityId) -> Result<Option<crate::log::ObjectId>, RequestError> {
         let mut actor = None;
-        if !crate::log::claims::ClaimsLender::lend(self.port.as_ref(), &mut |state| {
-            actor = state.wearer_of(bot.as_str()).cloned()
-        }) {
+        if !self
+            .port
+            .lend_claims(&mut |state| actor = state.wearer_of(bot.as_str()).cloned())
+        {
             return Err(RequestError::Store(
                 "the claims state is not readable, so a bot's identity cannot be served".into(),
             ));
@@ -118,7 +120,11 @@ impl Ledger {
 
     async fn append(&self, events: Vec<LedgerEvent>) -> Result<(), RequestError> {
         self.port
-            .submit(None, events, Vec::new(), self.clock.now())
+            .submit(
+                None,
+                events.into_iter().map(Member::Ledger).collect(),
+                self.clock.now(),
+            )
             .await
             .map_err(failed)
     }
@@ -302,16 +308,12 @@ impl crate::request::testing::SpendRequests for Ledger {
             .run(async move {
                 if let Err(error) = me.port.settle().await {
                     reservation.failed();
-                    return Err(error);
+                    return Err(error.into());
                 }
                 me.port
-                    .submit(
-                        Some((reservation, landed)),
-                        Vec::new(),
-                        Vec::new(),
-                        me.clock.now(),
-                    )
+                    .submit(Some((reservation, landed)), Vec::new(), me.clock.now())
                     .await
+                    .map_err(MemoryError::from)
             })
             .await;
         *self.refusal.lock().expect("the ledger refusal") = match &result {
@@ -326,8 +328,8 @@ impl crate::request::testing::SpendRequests for Ledger {
     }
 }
 
-fn failed(error: MemoryError) -> RequestError {
-    match error {
+fn failed(error: impl Into<MemoryError>) -> RequestError {
+    match error.into() {
         MemoryError::Indeterminate => RequestError::Indeterminate,
         other => RequestError::Store(other.to_string()),
     }

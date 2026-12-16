@@ -15,9 +15,6 @@ use crate::teaching::events::TeachingEvent;
 pub struct State {
     pub teaching: Arc<crate::teaching::events::State>,
     pub ledger: Arc<crate::request::events::State>,
-    /// **The claims family's State.** Claim, field and identity events apply to it through
-    /// the claims interpreter, which the adapter wraps to warn on a repaired duplicate handle,
-    /// so it is not a member of [`State::apply`].
     pub claims: crate::log::claims::State,
     pub mail: crate::log::mail::State,
     #[serde(default)]
@@ -28,10 +25,16 @@ pub struct State {
     pub ledger_seen: bool,
 }
 
+/// One event of one family, as a batch holds it.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a claim is the largest member and the most common one, so a box would cost an allocation each"
+)]
 pub enum Member {
     Teaching(TeachingEvent),
     Ledger(LedgerEvent),
+    Claims(crate::log::Event<crate::log::claims::ClaimEvent>),
     Mail(crate::log::Event<crate::log::mail::MailEvent>),
     Sessions(crate::log::Event<crate::log::sessions::SessionEvent>),
 }
@@ -51,14 +54,17 @@ pub enum CheckError {
     #[error(transparent)]
     Ledger(#[from] crate::request::events::Unsealable),
     #[error(transparent)]
+    Claims(#[from] crate::memory::MemoryError),
+    #[error(transparent)]
     Mail(#[from] crate::log::mail::ApplyError),
     #[error(transparent)]
     Sessions(#[from] crate::log::sessions::ApplyError),
 }
 
-/// The shared families and the claims they name, borrowed at one applied position.
+/// Every family a write decides over, borrowed at one applied position.
 #[derive(Clone, Copy)]
 pub struct FamilyView<'a> {
+    pub ledger: &'a Arc<crate::request::events::State>,
     pub claims: &'a crate::log::claims::State,
     pub mail: &'a crate::log::mail::State,
     pub sessions: &'a crate::log::sessions::State,
@@ -68,6 +74,7 @@ pub struct FamilyView<'a> {
 /// The families retained by a batch while its earlier claims are applied.
 #[derive(Clone)]
 pub struct FamilyImage {
+    ledger: Arc<crate::request::events::State>,
     pub claims: crate::log::claims::State,
     pub mail: crate::log::mail::State,
     pub sessions: crate::log::sessions::State,
@@ -77,6 +84,7 @@ pub struct FamilyImage {
 impl FamilyView<'_> {
     pub fn to_owned(&self) -> FamilyImage {
         FamilyImage {
+            ledger: Arc::clone(self.ledger),
             claims: self.claims.clone(),
             mail: self.mail.clone(),
             sessions: self.sessions.clone(),
@@ -88,6 +96,7 @@ impl FamilyView<'_> {
 impl FamilyImage {
     pub fn view(&self) -> FamilyView<'_> {
         FamilyView {
+            ledger: &self.ledger,
             claims: &self.claims,
             mail: &self.mail,
             sessions: &self.sessions,
@@ -96,21 +105,45 @@ impl FamilyImage {
     }
 }
 
-/// The writer's projections, borrowed for one synchronous read or decision.
+/// **A holder of the State that lends it to one synchronous read or decision.**
 pub trait FamilyLender: Send + Sync {
+    /// Run `read` on the State and say so, or answer `false` and run nothing when the
+    /// State cannot answer: it is short of the log, or no import has filled it yet.
     fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool;
+
+    /// [`FamilyLender::lend`] for a read of the claims alone.
+    fn lend_claims(&self, read: &mut dyn FnMut(&crate::log::claims::State)) -> bool {
+        self.lend(&mut |view| read(view.claims))
+    }
 }
 
-/// A log-owned family settles, decides over the borrowed State, and submits one batch.
+/// **The one port a write reaches the log through.** A write settles, decides over the
+/// State it borrows, and submits one batch. The ledger seam implements it, so a write runs
+/// the same over the stored log and over one in memory (rule 806).
 #[async_trait::async_trait]
 pub trait FamilyPort: FamilyLender {
+    /// Bring the State level with the log when an earlier commit's outcome was not known,
+    /// so the write is decided over what the log holds.
     async fn settle(&self) -> Result<(), super::LogError>;
+
+    /// **Commit one write as one append**: the log holds every member of it or none.
+    /// `receipt` is the call's reservation and what the write landed; the port builds the
+    /// event that spends the id over the State the batch is sealed on, places it after the
+    /// ledger events the batch opens with, and tells the reservation how it went. A commit
+    /// whose outcome is not known answers [`LogError::Indeterminate`](super::LogError) and
+    /// leaves the next write to settle first, so a resend finds the id. A log that another
+    /// writer moved, or an id that is spent, answers [`LogError::Conflict`](super::LogError),
+    /// and the caller decides the write again.
     async fn submit(
         &self,
         receipt: Option<(crate::request::Reservation, String)>,
         members: Vec<Member>,
         at: jiff::Timestamp,
     ) -> Result<(), super::LogError>;
+
+    /// **Whether a write through this port has to run in the writer's queue.** A port over
+    /// the store's own log commits from inside the writer's job and refuses a write made
+    /// outside one; a port over a log of its own does not.
     fn needs_the_writer(&self) -> bool {
         false
     }
@@ -119,6 +152,7 @@ pub trait FamilyPort: FamilyLender {
 impl State {
     pub fn family_view(&self, position: super::Position) -> FamilyView<'_> {
         FamilyView {
+            ledger: &self.ledger,
             claims: &self.claims,
             mail: &self.mail,
             sessions: &self.sessions,
@@ -129,35 +163,41 @@ impl State {
     /// Admission borrows each fallible family. Teaching interpretation is infallible.
     pub fn check_members<'a>(
         &self,
-        members: impl Iterator<Item = &'a Member> + Clone,
+        members: impl IntoIterator<Item = &'a Member, IntoIter: Clone>,
     ) -> Result<(), CheckError> {
-        self.ledger.check(members.clone().filter_map(|member| {
-            if let Member::Ledger(event) = member {
-                Some(event)
-            } else {
-                None
-            }
-        }))?;
-        self.mail.check(members.clone().filter_map(|member| {
-            if let Member::Mail(event) = member {
-                Some(&event.payload)
-            } else {
-                None
-            }
-        }))?;
-        self.sessions.check(members.filter_map(|member| {
-            if let Member::Sessions(event) = member {
-                Some(&event.payload)
-            } else {
-                None
-            }
-        }))?;
+        let members = members.into_iter();
+        self.ledger
+            .check(members.clone().filter_map(|member| match member {
+                Member::Ledger(event) => Some(event),
+                _ => None,
+            }))?;
+        self.claims
+            .check(members.clone().filter_map(|member| match member {
+                Member::Claims(event) => Some(event),
+                _ => None,
+            }))?;
+        self.mail
+            .check(members.clone().filter_map(|member| match member {
+                Member::Mail(event) => Some(&event.payload),
+                _ => None,
+            }))?;
+        self.sessions
+            .check(members.filter_map(|member| match member {
+                Member::Sessions(event) => Some(&event.payload),
+                _ => None,
+            }))?;
         Ok(())
     }
 
-    /// Boot and live writes use the same family interpreters.
-    pub fn apply(&mut self, member: &Member, position: super::Position) -> Result<(), ApplyError> {
+    /// **Apply one member**, at boot and for a live write alike. The answer says what the
+    /// caller has to report, because an interpreter does no I/O.
+    pub fn apply(
+        &mut self,
+        member: &Member,
+        position: super::Position,
+    ) -> Result<crate::log::claims::Applied, ApplyError> {
         match member {
+            Member::Claims(event) => return Ok(self.claims.apply_at(event, position)),
             Member::Teaching(event) => Arc::make_mut(&mut self.teaching).apply(event),
             Member::Ledger(event) => self.apply_ledger(event)?,
             Member::Mail(event) => self.mail.apply_in_run(
@@ -167,7 +207,7 @@ impl State {
             )?,
             Member::Sessions(event) => self.sessions.apply(&event.payload)?,
         }
-        Ok(())
+        Ok(Default::default())
     }
 
     /// Apply one ledger event and note that the log holds one.

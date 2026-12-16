@@ -126,7 +126,7 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
         .await
         .into_folded();
     let warm_writes = jojobot_domain::log::claims::Writes::over_log(
-        warm.writer().write_port(),
+        warm.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(warm.writer().serial());
@@ -155,7 +155,7 @@ async fn a_cold_store_merges_on_a_pool_of_one_connection() {
         .into_folded();
     writer.rebuild().await.expect("the image fills");
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.writer().write_port(),
+        writer.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.writer().serial());
@@ -198,7 +198,7 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
         .await
         .into_folded();
     let warm_writes = jojobot_domain::log::claims::Writes::over_log(
-        warm_folded.writer().write_port(),
+        warm_folded.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(warm_folded.writer().serial());
@@ -221,7 +221,7 @@ async fn an_entity_write_on_a_pool_of_one_connection_finishes() {
         .into_folded();
     writer.rebuild().await.expect("the image fills");
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.writer().write_port(),
+        writer.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.writer().serial());

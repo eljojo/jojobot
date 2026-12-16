@@ -4,6 +4,7 @@
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::Event;
 use jojobot_domain::log::claims::ClaimEvent;
+use jojobot_domain::log::projection::Member;
 use sqlx::{MySql, Transaction};
 
 use super::NATIVE;
@@ -45,7 +46,11 @@ pub(crate) async fn stage_claims(
                     .into(),
             )
         })?;
-    seam.stage_with(tx, Vec::new(), claims, clock.now())
-        .await
-        .map_err(|e| sqlx::Error::Protocol(e.to_string()))
+    seam.stage_members(
+        tx,
+        claims.into_iter().map(Member::Claims).collect(),
+        clock.now(),
+    )
+    .await
+    .map_err(|e| sqlx::Error::Protocol(e.to_string()))
 }

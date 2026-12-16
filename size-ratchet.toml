@@ -42,8 +42,3 @@ base = "deploy-9.2.4"
 paths = ["crates/jojobot-adapters/src/observe/teachings.rs", "crates/jojobot-adapters/src/search/decorators.rs"]
 step = "9.3.7"
 fate = "delete"
-
-[[retirement]]
-paths = ["crates/jojobot-adapters/src/fold/claims_view.rs"]
-step = "9.3.6"
-fate = "move"

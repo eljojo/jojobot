@@ -73,9 +73,11 @@ async fn a_repeat_answers_the_receipt_and_writes_nothing() {
         .await
         .expect("the repeat answers");
 
-    let AppOutcome::Repeat(receipt) = again else {
+    let AppOutcome::Repeat(landed) = again else {
         panic!("the attempt had landed: {again:?}");
     };
+    let receipt: jojobot_domain::app::AppReceipt =
+        serde_json::from_str(&landed).expect("a receipt");
     assert_eq!(receipt.handle, first.0.id.to_string());
     assert_eq!(receipt.address, first.1.address().to_string());
     assert_eq!(batches(&log).await, before, "a repeat appends nothing");
@@ -169,12 +171,6 @@ struct Beaten {
         std::sync::Mutex<Option<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>>>,
 }
 
-impl jojobot_domain::log::claims::ClaimsLender for Beaten {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(&self.own, read)
-    }
-}
-
 impl jojobot_domain::log::projection::FamilyLender for Beaten {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         jojobot_domain::log::projection::FamilyLender::lend(&self.own, read)
@@ -182,30 +178,22 @@ impl jojobot_domain::log::projection::FamilyLender for Beaten {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for Beaten {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for Beaten {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.own.settle().await
     }
 
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         let foreign = self.foreign.lock().expect("the foreign write").take();
         if let Some(foreign) = foreign {
             foreign.await;
         }
-        self.own.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
-        self.own.app_attempt(key)
+        self.own.submit(receipt, members, at).await
     }
 }
 
@@ -262,9 +250,11 @@ async fn a_rival_that_spent_the_same_attempt_is_answered_as_a_repeat() {
         .await
         .expect("the attempt answers");
 
-    let AppOutcome::Repeat(receipt) = outcome else {
+    let AppOutcome::Repeat(landed) = outcome else {
         panic!("the rival's attempt is answered as a repeat: {outcome:?}");
     };
+    let receipt: jojobot_domain::app::AppReceipt =
+        serde_json::from_str(&landed).expect("a receipt");
     assert_eq!(receipt.handle, "event:alpha");
     assert_eq!(
         batches(&log).await,

@@ -275,8 +275,8 @@ impl Served {
     pub(crate) fn over(
         &self,
         wrap: impl FnOnce(
-            Arc<dyn jojobot_domain::log::claims::WritePort>,
-        ) -> Arc<dyn jojobot_domain::log::claims::WritePort>,
+            Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+        ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     ) -> Served {
         let writes = jojobot_domain::log::claims::Writes::over_log(
             wrap(self.harness.port()),
@@ -619,20 +619,14 @@ fn staged_fields_events(
 /// two calls make when a verb waits on the store, made certain; the log-world twin of a store
 /// that yields between its steps.
 pub(crate) struct YieldsAround {
-    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
 }
 
 impl YieldsAround {
     pub(crate) fn wrapping() -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         |inner| Arc::new(YieldsAround { inner })
-    }
-}
-
-impl jojobot_domain::log::claims::ClaimsLender for YieldsAround {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
     }
 }
 
@@ -643,14 +637,10 @@ impl jojobot_domain::log::projection::FamilyLender for YieldsAround {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for YieldsAround {
-    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for YieldsAround {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         tokio::task::yield_now().await;
         self.inner.settle().await
-    }
-
-    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
-        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -660,22 +650,11 @@ impl jojobot_domain::log::claims::WritePort for YieldsAround {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         tokio::task::yield_now().await;
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.inner.app_attempt(key)
+        self.inner.submit(receipt, members, at).await
     }
 }
 
@@ -683,7 +662,7 @@ impl jojobot_domain::log::claims::WritePort for YieldsAround {
 /// and before the commit lands: the log-world twin of a store call held between a read and the
 /// write built on it. It yields like [`YieldsAround`], so a second verb can run meanwhile.
 pub(crate) struct HoldsTheNextCommit {
-    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     gate: Arc<crate::memory::testing::ListingPause>,
 }
 
@@ -691,20 +670,14 @@ impl HoldsTheNextCommit {
     pub(crate) fn wrapping(
         gate: Arc<crate::memory::testing::ListingPause>,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         move |inner| {
             Arc::new(HoldsTheNextCommit {
                 inner: YieldsAround::wrapping()(inner),
                 gate,
             })
         }
-    }
-}
-
-impl jojobot_domain::log::claims::ClaimsLender for HoldsTheNextCommit {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
     }
 }
 
@@ -715,13 +688,9 @@ impl jojobot_domain::log::projection::FamilyLender for HoldsTheNextCommit {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for HoldsTheNextCommit {
-    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for HoldsTheNextCommit {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.inner.settle().await
-    }
-
-    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
-        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -731,22 +700,11 @@ impl jojobot_domain::log::claims::WritePort for HoldsTheNextCommit {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         self.gate.hold().await;
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.inner.app_attempt(key)
+        self.inner.submit(receipt, members, at).await
     }
 }
 
@@ -755,7 +713,7 @@ impl jojobot_domain::log::claims::WritePort for HoldsTheNextCommit {
 /// while every read and every settle answers. It is the log-world twin of a store that
 /// stops taking writes: a commit is one append, so what is counted is commits, not claims.
 pub(crate) struct FailsFromCommit {
-    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     fails_from: usize,
     cause: crate::memory::testing::Cause,
     seen: std::sync::atomic::AtomicUsize,
@@ -765,19 +723,19 @@ impl FailsFromCommit {
     pub(crate) fn wrapping(
         fails_from: usize,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         FailsFromCommit::wrapping_for(fails_from, crate::memory::testing::Cause::Outage)
     }
 
-    /// [`FailsFromCommit::wrapping`], failing with the stated cause: an outage, stored damage or
+    /// [`FailsFromCommit::wrapping`], failing with the stated cause: an outage or
     /// a refusal by a rule.
     pub(crate) fn wrapping_for(
         fails_from: usize,
         cause: crate::memory::testing::Cause,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         move |inner| {
             Arc::new(FailsFromCommit {
                 inner,
@@ -789,12 +747,6 @@ impl FailsFromCommit {
     }
 }
 
-impl jojobot_domain::log::claims::ClaimsLender for FailsFromCommit {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 impl jojobot_domain::log::projection::FamilyLender for FailsFromCommit {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
@@ -802,13 +754,9 @@ impl jojobot_domain::log::projection::FamilyLender for FailsFromCommit {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
-    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for FailsFromCommit {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.inner.settle().await
-    }
-
-    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
-        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -818,10 +766,9 @@ impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         let nth = self.seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if nth >= self.fails_from {
             // A port that fails a commit tells the reservation, as the seam's port does: the
@@ -831,35 +778,15 @@ impl jojobot_domain::log::claims::WritePort for FailsFromCommit {
             }
             return Err(match self.cause {
                 crate::memory::testing::Cause::Outage => {
-                    jojobot_domain::memory::MemoryError::Store(
-                        "the store stopped taking writes".into(),
-                    )
-                }
-                crate::memory::testing::Cause::Damage(what) => {
-                    jojobot_domain::memory::MemoryError::StoredDamage {
-                        what: what.into(),
-                        things: Vec::new(),
-                    }
+                    jojobot_domain::log::LogError::Store("the store stopped taking writes".into())
                 }
                 crate::memory::testing::Cause::Refusal(what) => {
-                    jojobot_domain::memory::MemoryError::Refused(what.into())
+                    jojobot_domain::log::LogError::Refused(what.into())
                 }
-                crate::memory::testing::Cause::Conflict => {
-                    jojobot_domain::memory::MemoryError::Conflict
-                }
+                crate::memory::testing::Cause::Conflict => jojobot_domain::log::LogError::Conflict,
             });
         }
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.inner.app_attempt(key)
+        self.inner.submit(receipt, members, at).await
     }
 }
 
@@ -879,7 +806,7 @@ pub(crate) enum ReleasesRefused {
 /// subject answers to, so a holder of two roles can lose one and keep the other. A refused
 /// commit tells its reservation, as the seam's port does.
 pub(crate) struct FailsRoleRelease {
-    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     refused: ReleasesRefused,
 }
 
@@ -887,25 +814,23 @@ impl FailsRoleRelease {
     pub(crate) fn wrapping(
         refused: ReleasesRefused,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         move |inner| Arc::new(FailsRoleRelease { inner, refused })
     }
 
     /// The slug of each role the commit's events release.
-    fn released_by(
-        &self,
-        claims: &[jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>],
-    ) -> Vec<String> {
+    fn released_by(&self, members: &[jojobot_domain::log::projection::Member]) -> Vec<String> {
         use jojobot_domain::log::claims::{ClaimEvent, FieldValue};
         let mut released = Vec::new();
-        for event in claims {
-            if let ClaimEvent::FieldWritten {
-                subject,
-                key,
-                write,
-                ..
-            } = &event.payload
+        for member in members {
+            if let jojobot_domain::log::projection::Member::Claims(event) = member
+                && let ClaimEvent::FieldWritten {
+                    subject,
+                    key,
+                    write,
+                    ..
+                } = &event.payload
                 && key.0 == jojobot_domain::session::ROLE_HOLDER
                 && match write {
                     FieldValue::Clear => true,
@@ -913,7 +838,7 @@ impl FailsRoleRelease {
                     FieldValue::Removed => false,
                 }
             {
-                jojobot_domain::log::claims::ClaimsLender::lend(
+                jojobot_domain::log::projection::FamilyLender::lend_claims(
                     self.inner.as_ref(),
                     &mut |state| {
                         if let Some(handle) = state.handle(subject) {
@@ -935,12 +860,6 @@ impl FailsRoleRelease {
     }
 }
 
-impl jojobot_domain::log::claims::ClaimsLender for FailsRoleRelease {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
-    }
-}
-
 impl jojobot_domain::log::projection::FamilyLender for FailsRoleRelease {
     fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         jojobot_domain::log::projection::FamilyLender::lend(self.inner.as_ref(), read)
@@ -948,13 +867,9 @@ impl jojobot_domain::log::projection::FamilyLender for FailsRoleRelease {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for FailsRoleRelease {
-    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for FailsRoleRelease {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.inner.settle().await
-    }
-
-    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
-        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -964,42 +879,31 @@ impl jojobot_domain::log::claims::WritePort for FailsRoleRelease {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         if self
-            .released_by(&claims)
+            .released_by(&members)
             .iter()
             .any(|role| self.refuses(role))
         {
             if let Some((reservation, _)) = receipt {
                 reservation.failed();
             }
-            return Err(jojobot_domain::memory::MemoryError::Store(
+            return Err(jojobot_domain::log::LogError::Store(
                 "a role cannot be released".into(),
             ));
         }
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.inner.app_attempt(key)
+        self.inner.submit(receipt, members, at).await
     }
 }
 
 /// **A port that fails the commits of one named part of a request**, and passes the rest. The
-/// failure is an outage, stored damage or a refusal by a rule, as the case says; it hits every
+/// failure is an outage or a refusal by a rule, as the case says; it hits every
 /// commit of the part, or the next one only. A failed commit tells its reservation, as the
 /// seam's port does, so a resend finds the part open.
 pub(crate) struct FailsPart {
-    inner: Arc<dyn jojobot_domain::log::claims::WritePort>,
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyPort>,
     part: &'static str,
     cause: crate::memory::testing::Cause,
     /// Set for a failure that happens once; cleared by the commit it hits.
@@ -1012,8 +916,8 @@ impl FailsPart {
         cause: crate::memory::testing::Cause,
         once: bool,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         move |inner| {
             Arc::new(FailsPart {
                 inner,
@@ -1029,8 +933,8 @@ impl FailsPart {
         part: &'static str,
         words: &'static str,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         FailsPart::wrapping(part, crate::memory::testing::Cause::Refusal(words), false)
     }
 
@@ -1038,8 +942,8 @@ impl FailsPart {
     pub(crate) fn stopping(
         part: &'static str,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         FailsPart::wrapping(part, crate::memory::testing::Cause::Outage, false)
     }
 
@@ -1048,15 +952,9 @@ impl FailsPart {
         part: &'static str,
         cause: crate::memory::testing::Cause,
     ) -> impl FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort> {
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort> {
         FailsPart::wrapping(part, cause, true)
-    }
-}
-
-impl jojobot_domain::log::claims::ClaimsLender for FailsPart {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
-        jojobot_domain::log::claims::ClaimsLender::lend(self.inner.as_ref(), read)
     }
 }
 
@@ -1067,13 +965,9 @@ impl jojobot_domain::log::projection::FamilyLender for FailsPart {
 }
 
 #[async_trait::async_trait]
-impl jojobot_domain::log::claims::WritePort for FailsPart {
-    async fn settle(&self) -> Result<(), jojobot_domain::memory::MemoryError> {
+impl jojobot_domain::log::projection::FamilyPort for FailsPart {
+    async fn settle(&self) -> Result<(), jojobot_domain::log::LogError> {
         self.inner.settle().await
-    }
-
-    fn read_ledger(&self, read: &mut dyn FnMut(&jojobot_domain::request::events::State)) -> bool {
-        self.inner.read_ledger(read)
     }
 
     fn needs_the_writer(&self) -> bool {
@@ -1083,10 +977,9 @@ impl jojobot_domain::log::claims::WritePort for FailsPart {
     async fn submit(
         &self,
         receipt: Option<(jojobot_domain::request::Reservation, String)>,
-        ledger: Vec<jojobot_domain::request::events::LedgerEvent>,
-        claims: Vec<jojobot_domain::log::Event<jojobot_domain::log::claims::ClaimEvent>>,
+        members: Vec<jojobot_domain::log::projection::Member>,
         at: jiff::Timestamp,
-    ) -> Result<(), jojobot_domain::memory::MemoryError> {
+    ) -> Result<(), jojobot_domain::log::LogError> {
         if receipt
             .as_ref()
             .is_some_and(|(reservation, _)| reservation.part() == Some(self.part))
@@ -1100,35 +993,15 @@ impl jojobot_domain::log::claims::WritePort for FailsPart {
             }
             return Err(match self.cause {
                 crate::memory::testing::Cause::Outage => {
-                    jojobot_domain::memory::MemoryError::Store(
-                        "the store stopped taking writes".into(),
-                    )
-                }
-                crate::memory::testing::Cause::Damage(what) => {
-                    jojobot_domain::memory::MemoryError::StoredDamage {
-                        what: what.into(),
-                        things: Vec::new(),
-                    }
+                    jojobot_domain::log::LogError::Store("the store stopped taking writes".into())
                 }
                 crate::memory::testing::Cause::Refusal(what) => {
-                    jojobot_domain::memory::MemoryError::Refused(what.into())
+                    jojobot_domain::log::LogError::Refused(what.into())
                 }
-                crate::memory::testing::Cause::Conflict => {
-                    jojobot_domain::memory::MemoryError::Conflict
-                }
+                crate::memory::testing::Cause::Conflict => jojobot_domain::log::LogError::Conflict,
             });
         }
-        self.inner.submit(receipt, ledger, claims, at).await
-    }
-
-    fn app_attempt(
-        &self,
-        key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<
-        Option<(String, jojobot_domain::app::AppReceipt)>,
-        jojobot_domain::memory::MemoryError,
-    > {
-        self.inner.app_attempt(key)
+        self.inner.submit(receipt, members, at).await
     }
 }
 

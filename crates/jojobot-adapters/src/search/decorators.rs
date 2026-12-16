@@ -6,13 +6,13 @@ use crate::writer::owned;
 /// the flag on.
 #[cfg(test)]
 struct BlindableLender {
-    inner: Arc<dyn jojobot_domain::log::claims::ClaimsLender>,
+    inner: Arc<dyn jojobot_domain::log::projection::FamilyLender>,
     blind: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(test)]
-impl jojobot_domain::log::claims::ClaimsLender for BlindableLender {
-    fn lend(&self, read: &mut dyn FnMut(&jojobot_domain::log::claims::State)) -> bool {
+impl jojobot_domain::log::projection::FamilyLender for BlindableLender {
+    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
         if self.blind.load(std::sync::atomic::Ordering::SeqCst) {
             return false;
         }

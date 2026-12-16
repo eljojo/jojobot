@@ -47,7 +47,7 @@ impl World {
     async fn writes(&self) -> jojobot_domain::log::claims::Writes {
         crate::testing::open_seam(&self.writer, &self.store).await;
         jojobot_domain::log::claims::Writes::over_log(
-            self.writer.write_port(),
+            self.writer.family_port(),
             jojobot_domain::clock::Clock::Real,
         )
         .serialised_by(self.writer.serial())
@@ -1186,7 +1186,7 @@ async fn a_write_after_a_merge_leaves_the_held_fields_what_a_fold_makes() {
     let mut world = world("folded-write-newest").await;
     crate::testing::open_seam(&world.writer, &world.store).await;
     let memory = jojobot_domain::log::claims::Writes::over_log(
-        world.writer.write_port(),
+        world.writer.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(world.writer.serial());
@@ -1380,7 +1380,7 @@ async fn a_claim_revised_after_sixty_five_merges_lands_under_the_last_survivor()
     let mut world = world("folded-write-chain").await;
     crate::testing::open_seam(&world.writer, &world.store).await;
     let memory = jojobot_domain::log::claims::Writes::over_log(
-        world.writer.write_port(),
+        world.writer.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(world.writer.serial());

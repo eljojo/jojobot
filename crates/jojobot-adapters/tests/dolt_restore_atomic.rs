@@ -46,7 +46,7 @@ async fn a_restore_and_its_history_claim_land_together() {
         .await
         .into_folded();
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        writer.writer().write_port(),
+        writer.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(writer.writer().serial());

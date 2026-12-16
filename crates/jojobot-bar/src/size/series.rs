@@ -929,7 +929,6 @@ mod real;
         let files: Vec<(String, Option<usize>)> = [
             ("observe/teachings.rs", Some(0)),
             ("search/decorators.rs", Some(0)),
-            ("fold/claims_view.rs", Some(1)),
             ("writer/requests.rs", None),
             ("fold/mod.rs", None),
             ("dolt/lease_note.rs", None),
@@ -967,8 +966,7 @@ mod real;
             assert_eq!(now.get(&format!("{a}/{path}")), Some(&lines), "{path}");
         }
         let fates: Vec<Fate> = series.retirements.iter().map(|e| e.fate).collect();
-        let (delete, mv) = (Fate::Delete, Fate::Move);
-        assert_eq!(fates, vec![delete, mv]);
+        assert_eq!(fates, vec![Fate::Delete]);
     }
 
     /// A glob that matches nothing counts 0 without a word, so a typo in the

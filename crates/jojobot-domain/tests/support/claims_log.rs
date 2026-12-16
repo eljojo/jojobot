@@ -1,70 +1,44 @@
 use std::sync::{Arc, Mutex};
 
 use jojobot_domain::clock::Clock;
-use jojobot_domain::log::Event;
-use jojobot_domain::log::claims::{
-    ClaimEvent, ClaimsLender, Reads, State, WritePort, Writes, import,
-};
-use jojobot_domain::memory::MemoryError;
+use jojobot_domain::log::claims::{ClaimEvent, Reads, State, Writes, import};
+use jojobot_domain::log::projection::{FamilyLender, FamilyPort, FamilyView, Member};
+use jojobot_domain::log::{Event, LogError};
 use jojobot_domain::request::Reservation;
-use jojobot_domain::request::events::LedgerEvent;
 
 struct Port {
     state: Mutex<State>,
 }
 
-impl ClaimsLender for Port {
-    fn lend(&self, read: &mut dyn FnMut(&State)) -> bool {
-        read(&self.state.lock().unwrap());
-        true
-    }
-}
-
-impl jojobot_domain::log::projection::FamilyLender for Port {
-    fn lend(&self, read: &mut dyn FnMut(jojobot_domain::log::projection::FamilyView<'_>)) -> bool {
-        let claims = self.state.lock().unwrap();
-        // This fixture appends claims alone, so its other families stay empty.
-        read(jojobot_domain::log::projection::FamilyView {
-            claims: &claims,
-            mail: &Default::default(),
-            sessions: &Default::default(),
-            position: jojobot_domain::log::Position(0),
-        });
-        true
+impl FamilyLender for Port {
+    fn lend(&self, read: &mut dyn FnMut(FamilyView<'_>)) -> bool {
+        self.state.lend(read)
     }
 }
 
 #[async_trait::async_trait]
-impl WritePort for Port {
-    async fn settle(&self) -> Result<(), MemoryError> {
+impl FamilyPort for Port {
+    async fn settle(&self) -> Result<(), LogError> {
         Ok(())
     }
 
     async fn submit(
         &self,
         receipt: Option<(Reservation, String)>,
-        ledger: Vec<LedgerEvent>,
-        claims: Vec<Event<ClaimEvent>>,
+        members: Vec<Member>,
         _at: jiff::Timestamp,
-    ) -> Result<(), MemoryError> {
-        assert!(
-            receipt.is_none() && ledger.is_empty(),
-            "these cases write claims only"
-        );
+    ) -> Result<(), LogError> {
+        assert!(receipt.is_none(), "these cases write claims only");
         // The events are applied straight to the State: this isolated port holds no
         // encoded log, so the cases read exactly what the State folds from the events.
         let mut state = self.state.lock().unwrap();
-        for event in &claims {
+        for member in &members {
+            let Member::Claims(event) = member else {
+                panic!("these cases write claims only");
+            };
             state.apply(event);
         }
         Ok(())
-    }
-
-    fn app_attempt(
-        &self,
-        _key: &jojobot_domain::request::events::AppKey,
-    ) -> Result<Option<(String, jojobot_domain::app::AppReceipt)>, MemoryError> {
-        Ok(None)
     }
 }
 
@@ -95,7 +69,11 @@ impl World {
 
     pub async fn append(&self, events: Vec<Event<ClaimEvent>>) {
         self.port
-            .submit(None, Vec::new(), events, jiff::Timestamp::now())
+            .submit(
+                None,
+                events.into_iter().map(Member::Claims).collect(),
+                jiff::Timestamp::now(),
+            )
             .await
             .unwrap();
     }

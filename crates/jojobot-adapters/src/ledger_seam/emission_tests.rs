@@ -72,7 +72,7 @@ async fn store_with_homer(name: &str) -> (Scratch, Dolt, sqlx::MySqlPool, sql::P
         let writer = Writer::default();
         crate::testing::open_seam(&writer, &store).await;
         let writes =
-            jojobot_domain::log::claims::Writes::over_log(writer.write_port(), Clock::Real)
+            jojobot_domain::log::claims::Writes::over_log(writer.family_port(), Clock::Real)
                 .serialised_by(writer.serial());
         writes
             .add_entity(jojobot_domain::memory::NewEntity::new(

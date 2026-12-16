@@ -203,7 +203,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     mail_index.subscribe();
     let nudge = crate::nudge::NudgeOnPost::subscribe(&first, Arc::new(Quiet));
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        first.write_port(),
+        first.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(first.serial());
@@ -226,7 +226,7 @@ async fn writer_recovery_a_dropped_index_frees_the_native_fence_for_a_fresh_writ
     let fresh = ServedState::new(second.clone(), Arc::new(home.clone()));
     fresh.rebuild().await.expect("published rail");
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        second.write_port(),
+        second.family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(second.serial());

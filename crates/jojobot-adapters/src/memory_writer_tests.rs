@@ -367,7 +367,7 @@ async fn a_drawn_badge_that_collides_retries_until_one_is_free() {
     let first = EntityId::person("person:contract-badge-collision-holder");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(),
+        memory.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());
@@ -437,7 +437,7 @@ async fn a_badge_draw_that_never_frees_gives_up_rather_than_duplicating() {
     let first = EntityId::person("person:contract-badge-collision-blocker");
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(),
+        memory.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());
@@ -499,7 +499,7 @@ async fn a_dropped_thought_is_archived_by_the_capturing_session_in_the_real_stor
     use jojobot_domain::memory::THOUGHT_CAPACITY;
     use jojobot_domain::memory::{Edge, EdgeShape};
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(),
+        memory.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());
@@ -638,7 +638,7 @@ async fn a_nested_merge_keeps_a_foreign_thoughts_author_in_the_real_store() {
 
     use jojobot_domain::memory::{Edge, EdgeShape, MemoryError, THOUGHT_BODY_CAP};
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(),
+        memory.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());
@@ -793,7 +793,7 @@ async fn a_bot_folded_into_another_reads_as_the_survivor_in_the_real_stores_hist
     let memory = crate::testing::TestStore::open(&pool).await.into_folded();
 
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(),
+        memory.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());
@@ -907,7 +907,7 @@ async fn a_record_filed_by_a_folded_bot_makes_its_survivor_a_writer_in_the_real_
     use jojobot_domain::memory::MemoryError;
     use jojobot_domain::memory::capacity::RECORD_CAPACITY;
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(),
+        memory.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());
@@ -1050,7 +1050,7 @@ async fn a_record_setting_a_request_key_makes_its_filer_a_writer_in_the_real_sto
     use jojobot_domain::memory::MemoryError;
     use jojobot_domain::memory::capacity::RECORD_CAPACITY;
     let writes = jojobot_domain::log::claims::Writes::over_log(
-        memory.writer().write_port(),
+        memory.writer().family_port(),
         jojobot_domain::clock::Clock::Real,
     )
     .serialised_by(memory.writer().serial());

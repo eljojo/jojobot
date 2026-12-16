@@ -642,11 +642,13 @@ impl Metrics {
     /// **The State's own count of what it holds**, or `None` when it cannot answer:
     /// a store with no State to lend, or one that is behind the log.
     fn payload_of(
-        lender: &dyn jojobot_domain::log::claims::ClaimsLender,
+        lender: &dyn jojobot_domain::log::projection::FamilyLender,
     ) -> Option<(jojobot_domain::log::claims::Payload, u64)> {
         let mut payload = None;
         lender
-            .lend(&mut |state| payload = Some((state.payload(), state.history_payload_bytes())))
+            .lend_claims(&mut |state| {
+                payload = Some((state.payload(), state.history_payload_bytes()))
+            })
             .then_some(payload)
             .flatten()
     }
@@ -770,7 +772,7 @@ pub struct Overhead {
 }
 
 /// **The overhead now**, or `None` when the State cannot answer.
-pub fn overhead(lender: &dyn jojobot_domain::log::claims::ClaimsLender) -> Option<Overhead> {
+pub fn overhead(lender: &dyn jojobot_domain::log::projection::FamilyLender) -> Option<Overhead> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     let resident_bytes = resident_bytes().unwrap_or_default();
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
@@ -1143,7 +1145,7 @@ mod tests {
             .reads
             .claims_lender()
             .expect("the fake lends its State")
-            .lend(&mut |state| held = state.payload());
+            .lend_claims(&mut |state| held = state.payload());
         assert!(held.bytes > 0 && held.records >= 2, "{held:?}");
 
         let metrics = Metrics::new();
@@ -1206,9 +1208,9 @@ mod tests {
             sessions: served.mail.door("sessions"),
             mailboxes: served.mail.clone(),
         };
-        let count = |lender: Arc<dyn jojobot_domain::log::claims::ClaimsLender>| {
+        let count = |lender: Arc<dyn jojobot_domain::log::projection::FamilyLender>| {
             let mut held = jojobot_domain::log::claims::Payload::default();
-            lender.lend(&mut |state| held = state.payload());
+            lender.lend_claims(&mut |state| held = state.payload());
             held
         };
         let other = LogHarness::boot(&Default::default(), &[]).await;
@@ -1247,7 +1249,7 @@ mod tests {
             .reads
             .claims_lender()
             .expect("the fake lends its State");
-        lender.lend(&mut |state| held = state.payload());
+        lender.lend_claims(&mut |state| held = state.payload());
         let overhead = overhead(lender.as_ref()).expect("the State answers");
         assert_eq!(overhead.payload, held);
         assert!(held.bytes > 0, "{held:?}");

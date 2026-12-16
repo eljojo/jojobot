@@ -252,9 +252,10 @@ pub async fn an_app_event_lands_once_and_a_retry_writes_nothing(store: &LogMemor
     // The same attempt, sent again as a new event value: the store answers from
     // the first receipt and writes nothing.
     let again = send(authorized("run-1", "abc1234", "host-alpha"));
-    let AppOutcome::Repeat(receipt) = store.record_app_event(again).await.expect("answers") else {
+    let AppOutcome::Repeat(landed) = store.record_app_event(again).await.expect("answers") else {
         panic!("the same attempt must repeat");
     };
+    let receipt: crate::app::AppReceipt = serde_json::from_str(&landed).expect("a receipt");
     assert_eq!(receipt.handle, entity.id.to_string());
     assert_eq!(receipt.address, fact.address().to_string());
     assert_eq!(

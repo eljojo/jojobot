@@ -8,7 +8,8 @@ use std::sync::Arc;
 use jiff::civil::date;
 use jojobot_domain::clock::Clock;
 use jojobot_domain::log::RequestId as LogRequestId;
-use jojobot_domain::log::claims::{ClaimsLender, Reads, Writes};
+use jojobot_domain::log::claims::{Reads, Writes};
+use jojobot_domain::log::projection::FamilyLender;
 use jojobot_domain::memory::{EntityId, FactPatch, MemoryError, NewEntity, NewFact};
 use jojobot_domain::request::{self, Scope};
 use jojobot_domain::session::role_write::RoleWrite;
@@ -48,7 +49,7 @@ async fn world(name: &str) -> World {
         EntityId("role:contract-lease-stamp".into()),
     );
     crate::testing::open_seam(&writer, &pool).await;
-    let adding = Writes::over_log(writer.write_port(), Clock::Real).serialised_by(writer.serial());
+    let adding = Writes::over_log(writer.family_port(), Clock::Real).serialised_by(writer.serial());
     let (b, h, r) = (bot.clone(), homer.clone(), role.clone());
     writer
         .run(async move {
@@ -69,7 +70,7 @@ async fn world(name: &str) -> World {
             }
         })
         .await;
-    let writes = Writes::over_log(writer.write_port(), Clock::Real)
+    let writes = Writes::over_log(writer.family_port(), Clock::Real)
         .serialised_by(writer.serial())
         .with_lease_home(Arc::new(home.clone()));
     World {
@@ -104,7 +105,7 @@ impl World {
     fn reads(&self) -> Reads {
         let seam = self.writer.seam().expect("the ledgers are open");
         Reads::new(
-            seam as Arc<dyn ClaimsLender>,
+            seam as Arc<dyn FamilyLender>,
             Arc::new(|| Ok::<(), MemoryError>(())),
         )
     }

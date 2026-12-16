@@ -1,5 +1,4 @@
-//! The claims view and the test-only historical memory harness.
-pub mod claims_view;
+//! The test-only historical memory harness.
 #[cfg(any(test, feature = "testing"))]
 mod testing;
 mod uncertain;

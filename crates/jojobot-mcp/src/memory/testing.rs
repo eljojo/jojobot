@@ -418,7 +418,6 @@ pub(crate) fn search_args() -> SearchArgs {
 #[derive(Clone, Copy)]
 pub(crate) enum Cause {
     Outage,
-    Damage(&'static str),
     Refusal(&'static str),
     /// A write that met another at the same instant: the caller sends it again.
     Conflict,
@@ -471,8 +470,8 @@ pub(crate) fn blind_reads(jojobot: &Jojobot) -> jojobot_domain::log::claims::Rea
 /// one lets through is visible through the healthy one.
 type Wrapper = Box<
     dyn FnOnce(
-        Arc<dyn jojobot_domain::log::claims::WritePort>,
-    ) -> Arc<dyn jojobot_domain::log::claims::WritePort>,
+        Arc<dyn jojobot_domain::log::projection::FamilyPort>,
+    ) -> Arc<dyn jojobot_domain::log::projection::FamilyPort>,
 >;
 
 pub(crate) fn healthy_and_down(down: Down) -> (Jojobot, Jojobot) {

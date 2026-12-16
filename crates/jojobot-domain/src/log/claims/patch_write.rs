@@ -2,7 +2,7 @@
 //! caller**, as [`capture_write`](super::capture_write) decides a capture. The door is
 //! filled and [`prepare_patch_sized`] decides. What it admits comes back as events;
 //! the caller appends them as one batch through the
-//! [`WritePort`](super::WritePort). Nothing is read from the store before or after.
+//! [`FamilyPort`](crate::log::projection::FamilyPort). Nothing is read from the store before or after.
 
 use std::collections::BTreeMap;
 

@@ -186,9 +186,9 @@ impl State {
 
     /// Refuse malformed new bindings before they become durable. Only the
     /// batch's touched addresses and handles are copied; replay never calls this.
-    pub fn check(
+    pub fn check<'a>(
         &self,
-        events: &[super::Event<super::ClaimEvent>],
+        events: impl IntoIterator<Item = &'a super::Event<super::ClaimEvent>>,
     ) -> Result<(), memory::MemoryError> {
         use super::ClaimEvent;
 
