@@ -462,26 +462,22 @@ async fn a_listing_row_says_how_much_sits_under_a_thing_directly_and_in_all() {
     ct.cancel();
 }
 
-/// **Answers as the handle it holds, and notes each read the page makes**: which
-/// read it was, and how long it took.
-struct TimedQueries {
+/// **Answers as the handle it holds, and notes which reads the page makes.**
+struct NotedQueries {
     inner: QueryHandle,
-    phases: Arc<std::sync::Mutex<Vec<(&'static str, std::time::Duration)>>>,
+    reads: Arc<std::sync::Mutex<Vec<&'static str>>>,
 }
 #[async_trait::async_trait]
-impl Answerer for TimedQueries {
+impl Answerer for NotedQueries {
     async fn ask(&self, asker: &Actor, question: Question) -> Result<Answered, Failed> {
-        let phase = if question.view.is_some() {
-            "due"
-        } else if question.query.include.counted {
+        let counted = question.view.is_none() && question.query.include.counted;
+        let read = if counted {
             "counted_question"
         } else {
-            "other_query"
+            "question"
         };
-        let started = std::time::Instant::now();
-        let answer = self.inner.ask(asker, question).await;
-        self.phases.lock().unwrap().push((phase, started.elapsed()));
-        answer
+        self.reads.lock().unwrap().push(read);
+        self.inner.ask(asker, question).await
     }
     async fn search(
         &self,
@@ -491,187 +487,50 @@ impl Answerer for TimedQueries {
         self.inner.search(asker, question).await
     }
     async fn entity_index(&self, asker: &Actor) -> Result<Vec<Entity>, MemoryError> {
-        let started = std::time::Instant::now();
-        let answer = self.inner.entity_index(asker).await;
-        self.phases
-            .lock()
-            .unwrap()
-            .push(("entity_index", started.elapsed()));
-        answer
+        self.inner.entity_index(asker).await
     }
     async fn counted(
         &self,
         asker: &Actor,
         things: &[EntityId],
     ) -> Result<std::collections::HashMap<EntityId, jojobot_query_api::Counts>, MemoryError> {
-        let started = std::time::Instant::now();
-        let answer = self.inner.counted(asker, things).await;
-        self.phases
-            .lock()
-            .unwrap()
-            .push(("counted", started.elapsed()));
-        answer
+        self.reads.lock().unwrap().push("counted");
+        self.inner.counted(asker, things).await
     }
 }
 
-/// The index must stay usable at the instance's entity and claim counts.
+/// **The homepage reads the document of a thing that is due and of no thing that is
+/// not.** Its due box asks about every thing that stands, so a document for each made
+/// the page slower with every thing added. The documents are counted and the page is
+/// not timed, because a time also measures what else the host runs.
 #[tokio::test]
-async fn the_homepage_renders_a_production_sized_world_within_its_budget() {
-    use jojobot_domain::log::claims::entity_change::{EntityChange, entity_change_events};
-    use jojobot_domain::log::claims::{emit, import};
-    use jojobot_domain::log::{ObjectId, RecordId};
-    use tower::ServiceExt;
-
+async fn the_homepage_reads_no_document_of_a_thing_that_is_not_due() {
     let board = memory_for_the_homepage().await;
-    let sample = board
-        .reads()
-        .recall(&EntityId("topic:stunt-rehearsals".into()))
-        .await
-        .expect("sample claims")
-        .remove(0);
-    let at: jiff::Timestamp = "2026-10-09T12:00:00Z".parse().unwrap();
-    let origin = emit::Origin {
-        written_at: Some(at),
-        ..Default::default()
-    };
-    let mut events = Vec::new();
-    for n in 0..3700 {
-        let kind = if n < 2300 {
-            "work"
-        } else {
-            jojobot_domain::memory::kinds::SHIPPED[(n - 2300) % 25]
-        };
-        let key = ObjectId(format!("load-{n}"));
-        let row = import::EntityRow {
-            key: key.clone(),
-            handle: match n {
-                0 => "work:alpha".into(),
-                99 => "work:omega".into(),
-                _ => format!("{kind}:alpha-{n}"),
-            },
-            kind: kind.into(),
-            name: format!("Alpha {n}"),
-            source: "contract-fixture".into(),
-            boot: None,
-            parent: (n >= 100).then(|| ObjectId(format!("load-{}", n % 100))),
-            aliases: Vec::new(),
-            crm: None,
-            prose: String::new(),
-            badge: Some(key.0.clone()),
-            archived: None,
-            merged_into: None,
-            taken_in: Some(at),
-        };
-        events.extend(entity_change_events(&row, EntityChange::Created, at, None));
-        for claim in 0..7 {
-            let record = RecordId(format!("load-{n}-{claim}"));
-            let body = emit::claim_body(
-                &sample,
-                emit::Served {
-                    home: key.clone(),
-                    label: format!("f{claim}"),
-                    edge: None,
-                    derived_from: None,
-                    refs: Vec::new(),
-                    stands_for: Vec::new(),
-                },
-            );
-            for ordinal in 1..=if claim < 5 { 2 } else { 1 } {
-                events.push(emit::claim_write(
-                    record.clone(),
-                    ordinal,
-                    body.clone(),
-                    &origin,
-                ));
-            }
-            events.push(emit::key_write(
-                record,
-                key.clone(),
-                "status",
-                1,
-                jojobot_domain::memory::WriteClass::Sets,
-                &Some("next".into()),
-                Vec::new(),
-                &origin,
-            ));
+    let documents = Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+    let noted = documents.clone();
+    let reads = board.reads().with_subject_fault(move |read, subject| {
+        if read == "scan_entity" {
+            noted.lock().unwrap().insert(subject.to_string());
         }
-    }
-    board.stack.harness.submit_events(events).await;
-    let phases = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let queries = QueryHandle::from(Arc::new(TimedQueries {
-        inner: jojobot_mcp::memory::view_run::handle(
-            board.reads(),
-            board.stack.harness.sessions.clone(),
-            board.stack.search.clone(),
-        ),
-        phases: phases.clone(),
-    }) as Arc<dyn Answerer>);
-    // The production page router and query implementation, with timing only in this test.
-    let router: axum::Router = jojobot_ui::pages_router(jojobot_ui::PageState {
-        queries,
-        mail: jojobot_mcp::mailboxes::operator_rail::rail(board.reads(), board.mailboxes.clone()),
-        commands: jojobot_mcp::mailboxes::operator_rail::commands(
-            board.reads(),
-            board.mailboxes.clone(),
-            Clock::Real,
-        ),
-        clock: Clock::Real,
-        admits_exactly_one_person: true,
-        origin: "http://localhost".into(),
+        Ok(())
     });
-    let started = std::time::Instant::now();
-    let response = router
-        .oneshot(
-            axum::http::Request::builder()
-                .uri("/")
-                .body(axum::body::Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let elapsed = started.elapsed();
-    let body = String::from_utf8(bytes.to_vec()).unwrap();
-    let measured = phases.lock().unwrap();
-    let mut queries_elapsed = std::time::Duration::ZERO;
-    let mut table = String::new();
-    for (phase, duration) in measured.iter() {
-        queries_elapsed += *duration;
-        let line = format!("INDEXPHASE {phase} {duration:?}");
-        eprintln!("{line}");
-        table.push_str(&line);
-        table.push('\n');
-    }
-    let remaining = elapsed.saturating_sub(queries_elapsed);
-    let tail = format!("INDEXPHASE html_and_handler {remaining:?}\nINDEXPHASE total {elapsed:?}");
-    eprintln!("{tail}");
-    table.push_str(&tail);
-    assert_eq!(status, axum::http::StatusCode::OK, "{table}");
-    let work = element(&body, "kind-work", "section");
-    assert!(work.contains("<span class=\"n\">2360</span>"), "{work}");
-    let projects = element(&body, "kind-project", "section");
-    assert!(
-        projects.contains("<span class=\"n\">56</span>"),
-        "{projects}"
+    let queries = jojobot_mcp::memory::view_run::handle(
+        reads,
+        board.stack.harness.sessions.clone(),
+        board.stack.search.clone(),
     );
-    let topics = element(&body, "kind-topic", "section");
-    assert!(topics.contains("<span class=\"n\">62</span>"), "{topics}");
-    let roots = element(&body, "roots", "table");
-    for handle in ["work:alpha", "work:omega"] {
-        let row = roots
-            .split("<tr>")
-            .find(|row| row.contains(&format!("href=\"/{handle}/\"")))
-            .unwrap_or_else(|| panic!("seeded root {handle} is absent: {roots}"));
-        assert!(row.contains("<td class=\"k\">work</td>"), "{row}");
-        assert!(row.contains("<td class=\"n\">36</td>"), "{row}");
+    page_through(&board, queries, "/").await;
+    let documents = documents.lock().unwrap();
+    assert!(documents.contains("rhythm:descale"), "{documents:?}");
+    for quiet in [
+        "person:alpha",
+        "place:shelbyville",
+        "topic:all-rules",
+        "topic:stunt-rehearsals",
+        "rhythm:worming",
+    ] {
+        assert!(!documents.contains(quiet), "{quiet}: {documents:?}");
     }
-    assert!(
-        elapsed < std::time::Duration::from_millis(500),
-        "index render exceeded 500ms: {elapsed:?}\n{table}"
-    );
 }
 
 // The homepage orders its top level by the newest write of any kind on a thing,
@@ -945,10 +804,10 @@ async fn the_homepage_counts_render_the_page_the_counted_question_renders() {
         "{counts:?}"
     );
     for uri in ["/", "/?sort=written"] {
-        let phases = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let noted = QueryHandle::from(Arc::new(TimedQueries {
+        let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let noted = QueryHandle::from(Arc::new(NotedQueries {
             inner: production.clone(),
-            phases: phases.clone(),
+            reads: reads.clone(),
         }) as Arc<dyn Answerer>);
         assert_eq!(
             page_through(&board, noted, uri).await,
@@ -957,12 +816,7 @@ async fn the_homepage_counts_render_the_page_the_counted_question_renders() {
         );
         // Both reads give one page, so the bytes cannot say which one it used. A
         // counted question reads the document of every thing it answers.
-        let reads: Vec<&str> = phases
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(read, _)| *read)
-            .collect();
+        let reads = reads.lock().unwrap();
         let asked = |wanted: &str| reads.iter().filter(|read| **read == wanted).count();
         assert_eq!(asked("counted"), 1, "{uri}: {reads:?}");
         assert_eq!(asked("counted_question"), 0, "{uri}: {reads:?}");
